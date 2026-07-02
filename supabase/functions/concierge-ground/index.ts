@@ -1,0 +1,346 @@
+// concierge-ground — the grounding organ (L'Officiel Concierge, P2).
+//
+// Three verbs, one invariant: no client-facing fact without source DNA.
+//   decompose  brief → transitive need-tree over dependency_rules (operator-seeded)
+//   ground     need-tree → real supply (v_villa_canonical + concierge_supply_stbarth)
+//              with per-claim source DNA, overlaid with the freshest non-superseded
+//              price_observations for the exact dates. PURE SQL SCORING — no model
+//              ever touches the fact path. Unknown → status SOURCING, never a number.
+//   assemble   fold the grounded picks into a concierge_quotes 'assembling' row;
+//              every demotion becomes an agent_tasks(concierge-sourcing) row the
+//              operator answers via ingest-observation, which re-grounds.
+//
+// Claim statuses map 1:1 onto the app's RootedValue ladder:
+//   GROUNDED → .attributed   PROJECTED → .projected
+//   SOURCING → .pending      ON_REQUEST → .facade ("on request")
+//
+// Bindability is NOT decided here — price_claim_bindable() + the quote bind gate
+// own that at the data layer. This function only reports which claims carry a
+// live bind ceiling so the app can render "confirming exact pricing now".
+
+import { createClient } from "jsr:@supabase/supabase-js@2";
+
+const supabase = createClient(
+  Deno.env.get("SUPABASE_URL")!,
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+);
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Content-Type": "application/json",
+};
+
+// Need slug → supply-view category. Taxonomy plumbing only — WHICH needs a brief
+// implies stays operator knowledge (dependency_rules); where each need shops in
+// the catalog is ours.
+const NEED_CATEGORY: Record<string, string> = {
+  villa_stay: "villa",
+  housekeeping: "home_services",
+  home_services: "home_services",
+  transport: "transport",
+  marina_transport: "transport",
+  provisioning: "provisioning",
+  chef: "dining_nightlife",
+  dining: "dining_nightlife",
+  experience: "experience",
+  yacht_day: "experience",
+  shopping: "retail",
+};
+
+interface Brief {
+  needs: string[];
+  guests?: number;
+  arrival?: string;    // yyyy-mm-dd
+  departure?: string;  // yyyy-mm-dd
+  budget_weekly?: number;
+  notes?: string;
+}
+
+interface Claim {
+  label: string;
+  value: string | number | null;
+  unit?: string;
+  currency?: string;
+  status: "GROUNDED" | "PROJECTED" | "SOURCING" | "ON_REQUEST";
+  source: string | null;
+  method: string | null;
+  observed_at: string | null;
+  bindable: boolean;
+  price_observation_id?: string;
+}
+
+interface NeedNode {
+  need: string;
+  via: string;          // 'brief' or the trigger need that implied it
+  relation: string;     // 'ask' | 'requires' | 'suggests'
+  depth: number;
+}
+
+// ── decompose: transitive closure of the brief over the anticipation graph ──
+async function decompose(brief: Brief): Promise<NeedNode[]> {
+  const { data: rules, error } = await supabase
+    .from("dependency_rules")
+    .select("trigger_need, implies_need, relation, priority")
+    .eq("active", true)
+    .order("priority");
+  if (error) throw error;
+
+  const tree: NeedNode[] = [];
+  const seen = new Set<string>();
+  const queue: NeedNode[] = (brief.needs ?? []).map((n) => ({
+    need: n, via: "brief", relation: "ask", depth: 0,
+  }));
+
+  while (queue.length) {
+    const node = queue.shift()!;
+    if (seen.has(node.need)) continue;
+    seen.add(node.need);
+    tree.push(node);
+    for (const r of rules ?? []) {
+      if (r.trigger_need === node.need && !seen.has(r.implies_need)) {
+        queue.push({
+          need: r.implies_need, via: node.need,
+          relation: r.relation, depth: node.depth + 1,
+        });
+      }
+    }
+  }
+  return tree;
+}
+
+// ── ground: score real supply per need, claims carrying source DNA ──────────
+async function groundVillas(brief: Brief) {
+  let q = supabase
+    .from("v_villa_canonical")
+    .select("id, name, region, base_price, price_currency, bedrooms_max, guests_estimate, price_verdict, lead_image, source_url")
+    .order("price_verdict", { ascending: true })       // GROUNDED < ON_REQUEST
+    .order("base_price", { ascending: true, nullsFirst: false })
+    .limit(5);
+  if (brief.guests) q = q.gte("guests_estimate", brief.guests);
+  if (brief.budget_weekly) {
+    q = q.or(`base_price.lte.${brief.budget_weekly},base_price.is.null`);
+  }
+  const { data: villas, error } = await q;
+  if (error) throw error;
+
+  // Overlay: freshest non-superseded seasonal claims covering the exact dates.
+  const ids = (villas ?? []).map((v) => v.id);
+  let overlays: Record<string, any> = {};
+  if (ids.length && brief.arrival && brief.departure) {
+    const { data: obs, error: obsErr } = await supabase
+      .from("price_observations")
+      .select("id, entity_id, season_label, rate, rate_unit, currency, source, method, observed_at, bindable_until")
+      .in("entity_id", ids)
+      .eq("is_superseded", false)
+      .lte("season_start", brief.arrival)
+      .gte("season_end", brief.departure)
+      .order("observed_at", { ascending: false });
+    if (obsErr) throw obsErr;
+    for (const o of obs ?? []) {
+      if (!overlays[o.entity_id]) overlays[o.entity_id] = o; // freshest wins
+    }
+  }
+
+  return (villas ?? []).map((v) => {
+    const o = overlays[v.id];
+    const price: Claim = o
+      ? {
+          label: o.season_label ? `rate · ${o.season_label}` : "rate",
+          value: o.rate, unit: o.rate_unit, currency: o.currency,
+          status: "GROUNDED", source: o.source, method: o.method,
+          observed_at: o.observed_at,
+          bindable: !!o.bindable_until && new Date(o.bindable_until) > new Date(),
+          price_observation_id: o.id,
+        }
+      : v.price_verdict === "GROUNDED" && v.base_price != null
+      ? {
+          label: "rate · listed",
+          value: v.base_price, unit: "per_week", currency: v.price_currency ?? "USD",
+          status: "GROUNDED", source: v.source_url, method: "listing_scrape",
+          observed_at: null, bindable: false,
+        }
+      : {
+          label: "rate", value: null, status: "ON_REQUEST",
+          source: null, method: null, observed_at: null, bindable: false,
+        };
+
+    const guests: Claim = {
+      label: "guests", value: v.guests_estimate, status: "PROJECTED",
+      source: "v_villa_canonical", method: "bedrooms×2",
+      observed_at: null, bindable: false,
+    };
+    const availability: Claim = {
+      label: "availability", value: null, status: "SOURCING",
+      source: null, method: null, observed_at: null, bindable: false,
+    };
+
+    return {
+      entity_type: "villa", entity_id: v.id, name: v.name, region: v.region,
+      lead_image: v.lead_image,
+      claims: { price, guests, availability },
+    };
+  });
+}
+
+async function groundService(need: string) {
+  const category = NEED_CATEGORY[need];
+  if (!category || category === "villa") return [];
+  const { data, error } = await supabase
+    .from("concierge_supply_stbarth")
+    .select("org_id, name, city, concierge_category, relevance_tier, price_low, price_high, phone, website, lead_image, source")
+    .eq("concierge_category", category)
+    .lte("relevance_tier", 3)
+    .order("relevance_tier")
+    .order("lead_image", { ascending: false, nullsFirst: false })
+    .limit(5);
+  if (error) throw error;
+
+  return (data ?? []).map((s) => {
+    const price: Claim = s.price_low != null
+      ? {
+          label: "from", value: s.price_low, currency: "USD",
+          status: "PROJECTED", source: s.source, method: "directory_range",
+          observed_at: null, bindable: false,
+        }
+      : {
+          label: "price", value: null, status: "ON_REQUEST",
+          source: null, method: null, observed_at: null, bindable: false,
+        };
+    const contact: Claim = s.phone
+      ? {
+          label: "contact", value: s.phone, status: "GROUNDED",
+          source: s.source, method: "directory", observed_at: null, bindable: false,
+        }
+      : {
+          label: "contact", value: null, status: "SOURCING",
+          source: null, method: null, observed_at: null, bindable: false,
+        };
+    return {
+      entity_type: "organization", entity_id: s.org_id, name: s.name,
+      region: s.city, lead_image: s.lead_image,
+      claims: { price, contact },
+    };
+  });
+}
+
+async function ground(brief: Brief, tree: NeedNode[]) {
+  const grounded = [];
+  for (const node of tree) {
+    const candidates = node.need === "villa_stay" || NEED_CATEGORY[node.need] === "villa"
+      ? await groundVillas(brief)
+      : await groundService(node.need);
+    grounded.push({
+      ...node,
+      candidates,
+      demoted: candidates.length === 0
+        ? "no grounded supply — sourcing task required"
+        : null,
+    });
+  }
+  return grounded;
+}
+
+// ── assemble: fold into an 'assembling' quote + sourcing tasks ───────────────
+async function assemble(brief: Brief, selections?: Record<string, string>) {
+  const tree = await decompose(brief);
+  const grounded = await ground(brief, tree);
+
+  const line_items = [];
+  const sourcing: { title: string; metadata: Record<string, unknown> }[] = [];
+
+  for (const g of grounded) {
+    const pick = (selections && g.candidates.find((c: any) => c.entity_id === selections[g.need]))
+      ?? g.candidates[0];
+    if (!pick) {
+      sourcing.push({
+        title: `Source supply: ${g.need} (no grounded candidates)`,
+        metadata: { need: g.need, brief },
+      });
+      continue;
+    }
+    const price = pick.claims.price;
+    line_items.push({
+      title: `${pick.name} — ${g.need.replace(/_/g, " ")}`,
+      need: g.need,
+      entity_type: pick.entity_type,
+      entity_id: pick.entity_id,
+      unit_rate: price.value,
+      currency: price.currency ?? "USD",
+      // indicative until an operator-confirmed observation binds it — the DB
+      // gate refuses any payable transition while this is not 'bindable'
+      price_status: price.status === "ON_REQUEST" ? "on_request" : "indicative",
+      price_observation_id: price.price_observation_id ?? null,
+      source: price.source,
+    });
+    // availability is always sourced in v1; exact-date pricing rides the same call
+    sourcing.push({
+      title: `Confirm availability + exact-date pricing: ${pick.name} (${brief.arrival} → ${brief.departure})`,
+      metadata: {
+        need: g.need, entity_type: pick.entity_type, entity_id: pick.entity_id,
+        arrival: brief.arrival, departure: brief.departure, guests: brief.guests,
+      },
+    });
+  }
+
+  const { data: quote, error } = await supabase
+    .from("concierge_quotes")
+    .insert({
+      status: "assembling",
+      brief,
+      need_tree: tree,
+      line_items,
+      arrival_date: brief.arrival,
+      departure_date: brief.departure,
+      guest_count: brief.guests,
+      request_summary: brief.notes ?? `${brief.needs?.join(", ")} · ${brief.guests ?? "?"} guests`,
+    })
+    .select("id, status, line_items, need_tree, created_at")
+    .single();
+  if (error) throw error;
+
+  if (sourcing.length) {
+    const { error: taskErr } = await supabase.from("agent_tasks").insert(
+      sourcing.map((s) => ({
+        title: s.title,
+        agent_type: "concierge-sourcing",
+        status: "pending",
+        metadata: { ...s.metadata, quote_id: quote.id },
+      })),
+    );
+    if (taskErr) throw taskErr;
+  }
+
+  return { quote, sourcing_tasks: sourcing.length, grounded };
+}
+
+// ── HTTP surface ─────────────────────────────────────────────────────────────
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  try {
+    const { action, brief, selections } = await req.json();
+    if (!brief?.needs?.length) {
+      return new Response(JSON.stringify({ error: "brief.needs required" }), { status: 400, headers: CORS });
+    }
+    switch (action) {
+      case "decompose": {
+        const tree = await decompose(brief);
+        return new Response(JSON.stringify({ need_tree: tree }), { headers: CORS });
+      }
+      case "ground": {
+        const tree = await decompose(brief);
+        const grounded = await ground(brief, tree);
+        return new Response(JSON.stringify({ need_tree: tree, grounded }), { headers: CORS });
+      }
+      case "assemble": {
+        const result = await assemble(brief, selections);
+        return new Response(JSON.stringify(result), { headers: CORS });
+      }
+      default:
+        return new Response(JSON.stringify({ error: `unknown action: ${action}` }), { status: 400, headers: CORS });
+    }
+  } catch (e) {
+    console.error("concierge-ground error:", e);
+    return new Response(JSON.stringify({ error: String(e?.message ?? e) }), { status: 500, headers: CORS });
+  }
+});
