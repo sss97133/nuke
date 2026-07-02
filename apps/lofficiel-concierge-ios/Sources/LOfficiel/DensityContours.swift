@@ -32,7 +32,7 @@ enum DensityField {
 
         // Kernel constant on the ground (~360m) — tight enough that radiance
         // hugs its sources instead of bathing the island.
-        let kernelLat = 0.0033
+        let kernelLat = 0.0020
         let sigmaCells = max(1.4, kernelLat / region.span.latitudeDelta * Double(H))
         let reach = Int(sigmaCells * 3)
 
@@ -149,7 +149,7 @@ struct ThermalLayer: View {
                     let x = (pin.lon - lonMin) / region.span.longitudeDelta * size.width
                     let y = (1 - (pin.lat - latMin) / region.span.latitudeDelta) * size.height
                     guard x > -10, x < size.width + 10, y > -10, y < size.height + 10 else { continue }
-                    let r: CGFloat = pin.isFeatured ? 5 : 2.5
+                    let r: CGFloat = pin.isFeatured ? 4 : 2
                     let a: Double = (pin.isFeatured ? 0.85 : 0.4) * intensity
                     ctx.fill(
                         Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)),
@@ -160,7 +160,7 @@ struct ThermalLayer: View {
                     )
                 }
             }
-            .blur(radius: 9)
+            .blur(radius: 6)
             .clipShape(coastPath(geo.size))
             .blendMode(.plusLighter)   // emitted light over the dark ground
         }

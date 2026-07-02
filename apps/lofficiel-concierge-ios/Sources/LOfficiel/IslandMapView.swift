@@ -106,11 +106,10 @@ struct IslandMapView: View {
         // didn't choose. Prominence on this island is curated, not inherited.
         .mapStyle(imagery ? .hybrid(pointsOfInterest: .excludingAll)
                           : .standard(pointsOfInterest: .excludingAll))
-        // The thermal ground: zoomed out, the island is seen through the
-        // lens at night — the dark map is what lets the radiance EMIT.
-        // Zooming in returns daylight with the particles.
-        .environment(\.colorScheme, (collapse < 0.55 && !imagery) ? .dark : .light)
-        .animation(.easeInOut(duration: 0.5), value: collapse < 0.55)
+        // The dark ground is PERMANENT in standard mode — swapping tilesets
+        // mid-zoom was the clunk. Radiance needs night; night looks premium
+        // at every zoom. Satellite is the one alternate, and it gets no thermal.
+        .environment(\.colorScheme, imagery ? .light : .dark)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -135,10 +134,9 @@ struct IslandMapView: View {
                                     Text(cat.replacingOccurrences(of: "_", with: " "))
                                         .font(.caption)
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(.regularMaterial, in: Capsule())
-                                .overlay(Capsule().stroke(isOn ? Color.lofficielGold : .clear, lineWidth: 1.5))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .glassEffect(isOn ? .regular.tint(Color.lofficielGold.opacity(0.45)) : .regular, in: .capsule)
                             }
                             .buttonStyle(.plain)
                         }
@@ -169,7 +167,7 @@ struct IslandMapView: View {
                     .onAppear { canvasSize = geo.size; recomputeContours() }
                     .onChange(of: geo.size) { _, s in canvasSize = s; recomputeContours() }
                     .onChange(of: pins.count) { _, _ in recomputeContours() }
-                if collapse < 1, contoursVisible, let grid = thermalGrid, let region = visibleRegion {
+                if collapse < 1, !imagery, contoursVisible, let grid = thermalGrid, let region = visibleRegion {
                     ThermalLayer(grid: grid, intensity: 1 - collapse, pins: visible, region: region)
                         .transition(.opacity)
                 }
@@ -190,9 +188,8 @@ struct IslandMapView: View {
             } label: {
                 Image(systemName: "magnifyingglass")
                     .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .background(.regularMaterial, in: Circle())
-                    .overlay(Circle().stroke(loupeMode ? Color.lofficielGold : .clear, lineWidth: 2))
+                    .frame(width: 46, height: 46)
+                    .glassEffect(loupeMode ? .regular.tint(Color.lofficielGold.opacity(0.5)) : .regular, in: .circle)
             }
             .padding(.leading)
             .padding(.bottom, 64)
@@ -214,7 +211,8 @@ struct IslandMapView: View {
                     .kerning(2)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.glassProminent)
+            .tint(.lofficielGold)
             .padding(.horizontal)
             .padding(.bottom, 6)
         }
