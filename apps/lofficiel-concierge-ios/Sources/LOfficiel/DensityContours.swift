@@ -30,8 +30,9 @@ enum DensityField {
         let latMin = region.center.latitude - region.span.latitudeDelta / 2
         let lonMin = region.center.longitude - region.span.longitudeDelta / 2
 
-        // Kernel constant on the ground (~500m), in grid cells.
-        let kernelLat = 0.0045
+        // Kernel constant on the ground (~360m) — tight enough that radiance
+        // hugs its sources instead of bathing the island.
+        let kernelLat = 0.0033
         let sigmaCells = max(1.4, kernelLat / region.span.latitudeDelta * Double(H))
         let reach = Int(sigmaCells * 3)
 
@@ -67,17 +68,20 @@ enum DensityField {
 struct ThermalLayer: View {
     let grid: DensityField.Grid
     let intensity: Double
+    /// The sources themselves — drawn as hot cores INSIDE the field (pre-blur)
+    /// so a real place reads as an emission spike, never a sticker on top.
+    let pins: [ConciergeService.MapPin]
 
     /// FLIR ramp. v is log-normalized density 0…1.
     private static func thermal(_ v: Double) -> (r: Double, g: Double, b: Double, a: Double) {
-        // IRONBOW (the FLIR signature, per the operator's references):
-        // deep violet → magenta → red-orange → orange-yellow → white-hot.
+        // SDK-native heat (operator's correction: ironbow violated C5) —
+        // the Apple-Weather register: deep umber → orange → warm white,
+        // the brand's own temperature. No violet, no alien palette.
         let stops: [(Double, (Double, Double, Double))] = [
-            (0.08, (0.14, 0.02, 0.30)),
-            (0.30, (0.55, 0.06, 0.48)),
-            (0.55, (0.92, 0.25, 0.10)),
-            (0.80, (1.00, 0.66, 0.05)),
-            (1.00, (1.00, 0.97, 0.72)),
+            (0.17, (0.38, 0.20, 0.06)),
+            (0.50, (0.85, 0.45, 0.08)),
+            (0.75, (1.00, 0.68, 0.15)),
+            (1.00, (1.00, 0.95, 0.78)),
         ]
         var color = stops[0].1
         for i in 1..<stops.count {
@@ -89,8 +93,9 @@ struct ThermalLayer: View {
             }
             color = c1
         }
-        // Emission strength: nothing below a threshold, then rising with density.
-        let a = v < 0.07 ? 0 : min(0.9, pow((v - 0.07) / 0.93, 0.8) * 0.9)
+        // Heat permeates FROM ITS SOURCE only (operator's law): empty land is
+        // as cold as the sea. Hard floor, then emission rises with density.
+        let a = v < 0.17 ? 0 : min(0.88, pow((v - 0.17) / 0.83, 0.75) * 0.88)
         return (color.0, color.1, color.2, a)
     }
 
@@ -135,6 +140,24 @@ struct ThermalLayer: View {
                                  with: .color(Color(red: c.r, green: c.g, blue: c.b)
                                     .opacity(c.a * intensity)))
                     }
+                }
+                // Emission spikes: each source is a hot point in the field.
+                // Featured burn brighter. Blurred with everything — one physics.
+                let latMin = region.center.latitude - region.span.latitudeDelta / 2
+                let lonMin = region.center.longitude - region.span.longitudeDelta / 2
+                for pin in pins {
+                    let x = (pin.lon - lonMin) / region.span.longitudeDelta * size.width
+                    let y = (1 - (pin.lat - latMin) / region.span.latitudeDelta) * size.height
+                    guard x > -10, x < size.width + 10, y > -10, y < size.height + 10 else { continue }
+                    let r: CGFloat = pin.isFeatured ? 5 : 2.5
+                    let a: Double = (pin.isFeatured ? 0.85 : 0.4) * intensity
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)),
+                        with: .radialGradient(
+                            Gradient(colors: [Color(red: 1, green: 0.98, blue: 0.85).opacity(a), .clear]),
+                            center: CGPoint(x: x, y: y), startRadius: 0, endRadius: r
+                        )
+                    )
                 }
             }
             .blur(radius: 9)

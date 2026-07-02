@@ -44,11 +44,28 @@ struct IslandMapView: View {
         return min(1, max(0, (0.055 - span) / 0.035))
     }
 
+    /// Thermal mode: the dark ground + radiance; daylight returns on zoom.
+    private var thermalMode: Bool { collapse < 0.55 && !imagery }
+
     /// Particles: address-grade only, and non-featured dots only materialize
     /// as the cloud collapses. Featured are always particles — the house's
-    /// editorial layer never dissolves.
+    /// editorial layer never dissolves (as reticles under thermal).
     private var particles: [ConciergeService.MapPin] {
-        visible.filter { $0.isParticle && ($0.isFeatured || collapse > 0.35) }
+        visible.filter { $0.isParticle && ($0.isFeatured || collapse > 0.55) }
+    }
+
+    /// Thermal marker: no chrome at all — the pin's own emission in the field
+    /// is the visual; this is only the invisible tap target + a pinprick core.
+    @ViewBuilder
+    private func pinReticle(_ pin: ConciergeService.MapPin) -> some View {
+        Circle().fill(.white.opacity(0.9))
+            .frame(width: 2.5, height: 2.5)
+            .frame(width: 36, height: 36)
+            .contentShape(Circle())
+            .onTapGesture {
+                Haptics.touch()
+                selected = pin
+            }
     }
 
     private var presentCategories: [String] {
@@ -67,9 +84,15 @@ struct IslandMapView: View {
             ForEach(particles) { pin in
                 if pin.isFeatured {
                     // The house's editorial layer — the only names on the island.
+                    // Thermal mode: a thin FLIR instrument ring over the pin's own
+                    // emission spike in the field. Daylight: the gold puck.
                     Annotation(pin.name, coordinate: pin.coordinate) {
-                        pinDot(pin, size: 14, fill: Color.lofficielGold, stroke: 2)
-                            .shadow(radius: 2)
+                        if thermalMode {
+                            pinReticle(pin)
+                        } else {
+                            pinDot(pin, size: 14, fill: Color.lofficielGold, stroke: 2)
+                                .shadow(radius: 2)
+                        }
                     }
                 } else {
                     Annotation(pin.name, coordinate: pin.coordinate) {
@@ -147,7 +170,7 @@ struct IslandMapView: View {
                     .onChange(of: geo.size) { _, s in canvasSize = s; recomputeContours() }
                     .onChange(of: pins.count) { _, _ in recomputeContours() }
                 if collapse < 1, contoursVisible, let grid = thermalGrid, let region = visibleRegion {
-                    ThermalLayer(grid: grid, intensity: 1 - collapse, region: region)
+                    ThermalLayer(grid: grid, intensity: 1 - collapse, pins: visible, region: region)
                         .transition(.opacity)
                 }
             }
@@ -281,8 +304,7 @@ struct IslandMapView: View {
         Circle()
             .fill(fill)
             .frame(width: size, height: size)
-            .overlay(Circle().stroke(.white, lineWidth: stroke))
-            .frame(width: 34, height: 34)          // tap target ≫ dot
+            .frame(width: 34, height: 34)          // tap target ≫ dot (no stroke — operator's call)
             .contentShape(Circle())
             .onTapGesture {
                 Haptics.touch()
