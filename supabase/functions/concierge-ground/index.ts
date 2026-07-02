@@ -446,8 +446,9 @@ Deno.serve(async (req: Request) => {
         if (!orgId) {
           return new Response(JSON.stringify({ error: "org_id required (pass as brief.org_id)" }), { status: 400, headers: CORS });
         }
-        const [{ data: org, error: orgErr }, { data: feats, error: featErr }, { data: products, error: prodErr, count: productCount }] = await Promise.all([
+        const [{ data: org, error: orgErr }, { data: orgRow }, { data: feats, error: featErr }, { data: products, error: prodErr, count: productCount }] = await Promise.all([
           supabase.from("concierge_supply_stbarth").select("*").eq("org_id", orgId).maybeSingle(),
+          supabase.from("organizations").select("website, metadata").eq("id", orgId).maybeSingle(),
           supabase.from("publication_features")
             .select("page, printed_page, feature_kind, details, source_url, publication_id")
             .eq("org_id", orgId)
@@ -486,7 +487,23 @@ Deno.serve(async (req: Request) => {
           for (const p of pages ?? []) imgByPage[p.page_number] = p.image_url;
           features = features.map((f) => ({ ...f, page_image_url: imgByPage[f.page] ?? null }));
         }
-        return new Response(JSON.stringify({ org, features, products: products ?? [], product_count: productCount ?? 0 }), { headers: CORS });
+        // The org's own imagery, held in the substrate since the site sweep
+        // but never surfaced (the "boring tap" gap). Logos/maps/icons filtered.
+        const meta = orgRow?.metadata ?? {};
+        const rawImgs: string[] = [
+          ...(Array.isArray(meta.images) ? meta.images : []),
+          ...(Array.isArray(meta.photos) ? meta.photos : []),
+        ].filter((u) => typeof u === "string");
+        const photos = [...new Set(rawImgs)]
+          .filter((u) => !/logo|icon|favicon|placeholder|sprite|map[_.-]|\.svg/i.test(u))
+          .slice(0, 12);
+        return new Response(JSON.stringify({
+          org: org ? { ...org, website: org.website ?? orgRow?.website ?? null } : (orgRow ? { website: orgRow.website } : null),
+          photos,
+          features,
+          products: products ?? [],
+          product_count: productCount ?? 0,
+        }), { headers: CORS });
       }
       case "rules": {
         const { data, error } = await supabase

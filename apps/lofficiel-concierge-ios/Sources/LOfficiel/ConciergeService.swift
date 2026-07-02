@@ -245,6 +245,7 @@ enum ConciergeService {
         let subcategory: String?
     }
 
+
     struct MenuItem: Codable {
         let item: String?
         let price_eur: Double?
@@ -292,6 +293,7 @@ enum ConciergeService {
         let org: DossierOrg?
         let features: [DossierFeature]
         var products: [Product] = []
+        var photos: [String] = []
     }
 
     /// Everything the substrate holds on one org — exactly as deep as the testimony.

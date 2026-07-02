@@ -13,7 +13,9 @@ struct IslandMapView: View {
     @State private var pins: [ConciergeService.MapPin] = []
     @State private var loadError: String?
     @State private var selected: ConciergeService.MapPin?
-    @State private var activeCategories: Set<String> = []
+    @State private var activeCategories: Set<String> = [
+        "villa", "dining_nightlife", "retail", "experience",
+    ]
     @AppStorage("mapImagery") private var imagery = false   // standard ↔ satellite
     @State private var loupeMode = false                     // the jeweler's glass
     @State private var examining: ConciergeService.MapPin?  // loupe release target

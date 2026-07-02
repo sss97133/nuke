@@ -157,6 +157,13 @@ struct DossierSheet: View {
                             if let url = URL(string: "tel:\(digits.prefix(14))") { UIApplication.shared.open(url) }
                         })
                     }
+                    if let site = dossier?.org?.website, !site.isEmpty {
+                        RootedValueView(label: "site",
+                                        value: site.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+                                        status: .attributed, onDrill: {
+                            if let url = URL(string: site) { UIApplication.shared.open(url) }
+                        })
+                    }
                     if let ig = dossier?.org?.instagram, !ig.isEmpty {
                         RootedValueView(label: "instagram", value: "@\(ig.replacingOccurrences(of: "@", with: ""))",
                                         status: .attributed, onDrill: {
@@ -164,6 +171,27 @@ struct DossierSheet: View {
                                 UIApplication.shared.open(url)
                             }
                         })
+                    }
+                }
+
+                // The house's picture of them — their own imagery, swept from
+                // their public surface; held since the site sweep, now shown.
+                if let photos = dossier?.photos, !photos.isEmpty {
+                    Section {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(photos, id: \.self) { u in
+                                    if let url = URL(string: u) {
+                                        CachedAsyncImage(url: url) { image in
+                                            image.resizable().scaledToFill()
+                                        } placeholder: { Color(.secondarySystemBackground) }
+                                        .frame(width: 190, height: 130)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                }
+                            }
+                        }
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                     }
                 }
 
