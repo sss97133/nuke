@@ -17,13 +17,7 @@ struct IslandMapView: View {
     @AppStorage("mapImagery") private var imagery = false   // standard ↔ satellite
     @State private var loupeMode = false                     // the jeweler's glass
     @State private var examining: ConciergeService.MapPin?  // loupe release target
-    /// The electron rule: at distance the island is a probability cloud
-    /// (heat, colored by source data); zooming collapses it into particles.
     @State private var visibleRegion: MKCoordinateRegion?
-    /// The thermal field, computed only when the camera RESTS — radiance
-    /// never swims under a gesture; it glows back in when the map settles.
-    @State private var thermalGrid: DensityField.Grid?
-    @State private var contoursVisible = false
     @State private var canvasSize: CGSize = .zero
     @State private var navBrief = false        // L'O tap → the brief
     @State private var showingAgent = false    // L'O hold → the agent
@@ -40,20 +34,20 @@ struct IslandMapView: View {
         activeCategories.isEmpty ? pins : pins.filter { activeCategories.contains($0.concierge_category) }
     }
 
-    /// Zoom factor 0…1: 0 = whole-island (cloud), 1 = street level (particles).
-    private var collapse: Double {
-        guard let span = visibleRegion?.span.latitudeDelta else { return 0 }
-        return min(1, max(0, (0.055 - span) / 0.035))
+    /// Ground-true stone: a loupe must never outgrow the building it marks.
+    /// ~16 m of footprint projected to points at the current zoom, clamped so
+    /// it stays a visible fleck at the island frame and a jewel at street level.
+    private var stoneDiameter: CGFloat {
+        guard let span = visibleRegion?.span.latitudeDelta, span > 0, canvasSize.height > 0
+        else { return 5 }
+        let groundDegrees = 16.0 / 111_320.0
+        let pts = CGFloat(groundDegrees / span) * canvasSize.height
+        return min(max(pts, 3.5), 22)
     }
 
-    /// Thermal mode: the dark ground + radiance; daylight returns on zoom.
-    private var thermalMode: Bool { collapse < 0.55 && !imagery }
-
-    /// Particles: address-grade only, and non-featured dots only materialize
-    /// as the cloud collapses. Featured are always particles — the house's
-    /// editorial layer never dissolves (as reticles under thermal).
+    /// Particles: address-grade pins only — coarse geocodes never fake a point.
     private var particles: [ConciergeService.MapPin] {
-        let base = visible.filter { $0.isParticle && ($0.isFeatured || collapse > 0.55) }
+        let base = visible.filter(\.isParticle)
         // Viewport cull + cap: only pins in (padded) view, max 220 — SwiftUI
         // annotation diffing is the frame-rate ceiling, not MapKit.
         guard let r = visibleRegion else { return Array(base.prefix(220)) }
@@ -62,18 +56,6 @@ struct IslandMapView: View {
             abs($0.lat - r.center.latitude) < latPad && abs($0.lon - r.center.longitude) < lonPad
         }
         return Array(culled.prefix(220))
-    }
-
-    /// Thermal marker: the seer stone over the pin's own emission.
-    @ViewBuilder
-    private func pinReticle(_ pin: ConciergeService.MapPin) -> some View {
-        seerStone(diameter: 16, ring: Self.color(for: pin.concierge_category), featured: pin.isFeatured)
-            .frame(width: 36, height: 36)
-            .contentShape(Circle())
-            .onTapGesture {
-                Haptics.touch()
-                selected = pin
-            }
     }
 
     /// The seer stone, color-swapped (operator: category must READ) — the
@@ -121,19 +103,12 @@ struct IslandMapView: View {
             ForEach(particles) { pin in
                 if pin.isFeatured {
                     // The house's editorial layer — the only names on the island.
-                    // Thermal mode: a thin FLIR instrument ring over the pin's own
-                    // emission spike in the field. Daylight: the gold puck.
                     Annotation(pin.name, coordinate: pin.coordinate) {
-                        if thermalMode {
-                            pinReticle(pin)
-                        } else {
-                            pinDot(pin, size: 14, fill: Color.lofficielGold, stroke: 2)
-                                .shadow(radius: 2)
-                        }
+                        pinDot(pin, diameter: min(stoneDiameter * 1.35 + 2, 26))
                     }
                 } else {
                     Annotation(pin.name, coordinate: pin.coordinate) {
-                        pinDot(pin, size: 9, fill: Self.color(for: pin.concierge_category), stroke: 1)
+                        pinDot(pin, diameter: stoneDiameter)
                     }
                     .annotationTitles(.hidden)
                 }
@@ -195,7 +170,6 @@ struct IslandMapView: View {
             // Throttle: only mutate state on MEANINGFUL camera change —
             // per-frame @State writes re-diffed every annotation per frame
             // (the clunk). Threshold: 2% span change or 5%-of-span pan.
-            if contoursVisible { withAnimation(.easeOut(duration: 0.15)) { contoursVisible = false } }
             guard let old = visibleRegion else { visibleRegion = context.region; return }
             let new = context.region
             let spanDelta = abs(new.span.latitudeDelta - old.span.latitudeDelta) / old.span.latitudeDelta
@@ -207,19 +181,13 @@ struct IslandMapView: View {
         }
         .onMapCameraChange(frequency: .onEnd) { context in
             visibleRegion = context.region
-            recomputeContours()
         }
         .overlay {
-            // The cartographer's heat: gold isopleths over the density field.
+            // Canvas metrics feed the ground-true stone scale.
             GeometryReader { geo in
                 Color.clear
-                    .onAppear { canvasSize = geo.size; recomputeContours() }
-                    .onChange(of: geo.size) { _, s in canvasSize = s; recomputeContours() }
-                    .onChange(of: pins.count) { _, _ in recomputeContours() }
-                if collapse < 1, !imagery, contoursVisible, let grid = thermalGrid, let region = visibleRegion {
-                    ThermalLayer(grid: grid, intensity: 1 - collapse, pins: visible, region: region)
-                        .transition(.opacity)
-                }
+                    .onAppear { canvasSize = geo.size }
+                    .onChange(of: geo.size) { _, s in canvasSize = s }
             }
             .allowsHitTesting(false)
         }
@@ -283,7 +251,6 @@ struct IslandMapView: View {
         .task {
             do {
                 pins = try await ConciergeService.mapPins()
-                recomputeContours()
             }
             catch { loadError = "Could not reach the concierge — \(error.localizedDescription)" }
         }
@@ -291,82 +258,16 @@ struct IslandMapView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// The probability cloud as a GOLD INK WASH — the artist's hand, not a
-    /// thermal camera. Density is a magnitude job: ONE hue, light→dark
-    /// (cream wash → gold → deep amber core), never seven category colors
-    /// multiplying to mud (that version was shit; Skylar said so; he was right).
-    /// Category identity lives in the particles and chips, never the cloud.
-    ///
-    /// Two-pass accumulated-alpha wash: blooms drawn into a clip layer where
-    /// overlap accumulates opacity, then ONE gold fill through the mask —
-    /// dense areas saturate toward the hue's own dark end, structurally unable
-    /// to go muddy. A tighter second pass inks the amber core only where
-    /// density genuinely stacks. Pure mercator-linear math, no per-frame MapKit.
-    private struct HeatLayer: View {
-        let pins: [ConciergeService.MapPin]
-        let region: MKCoordinateRegion
-        let intensity: Double   // 1 = full cloud, 0 = collapsed
-
-        private static let wash = Color(red: 0.78, green: 0.64, blue: 0.36)   // gold ink
-        private static let core = Color(red: 0.47, green: 0.34, blue: 0.12)   // deep amber
-
-        var body: some View {
-            Canvas { ctx, size in
-                let latMin = region.center.latitude - region.span.latitudeDelta / 2
-                let lonMin = region.center.longitude - region.span.longitudeDelta / 2
-
-                func point(_ pin: ConciergeService.MapPin) -> CGPoint? {
-                    let x = (pin.lon - lonMin) / region.span.longitudeDelta * size.width
-                    let y = (1 - (pin.lat - latMin) / region.span.latitudeDelta) * size.height
-                    guard x > -70, x < size.width + 70, y > -70, y < size.height + 70 else { return nil }
-                    return CGPoint(x: x, y: y)
-                }
-
-                // Kernels are constant ON THE GROUND (degrees), not on screen —
-                // zooming out shrinks the blooms so density stays a signal
-                // instead of saturating the whole island into sepia tint.
-                func washPass(kernelDegrees: Double, alpha: Double, ink: Color, maxOpacity: Double) {
-                    let radius = max(6, CGFloat(kernelDegrees / region.span.latitudeDelta) * size.height)
-                    ctx.drawLayer { layer in
-                        layer.clipToLayer(opacity: maxOpacity) { mask in
-                            for pin in pins {
-                                guard let p = point(pin) else { continue }
-                                let r = pin.isParticle ? radius : radius * 1.4  // coarse data washes wider
-                                let rect = CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
-                                mask.fill(
-                                    Path(ellipseIn: rect),
-                                    with: .radialGradient(
-                                        Gradient(colors: [.white.opacity(alpha), .white.opacity(0)]),
-                                        center: p, startRadius: 0, endRadius: r
-                                    )
-                                )
-                            }
-                        }
-                        layer.fill(Path(CGRect(origin: .zero, size: size)), with: .color(ink))
-                    }
-                }
-
-                // Pass 1 — the wash (~440m kernel): a lone org is a visible
-                // cream breath; 3-4 neighbors reach full gold. Between "sepia
-                // everywhere" (α.32) and "invisible" (α.11) — both simulated.
-                washPass(kernelDegrees: 0.004, alpha: 0.20 * intensity, ink: Self.wash, maxOpacity: 0.6 * intensity)
-                // Pass 2 — the amber core (~170m kernel): only real clusters ink.
-                washPass(kernelDegrees: 0.0016, alpha: 0.12 * intensity, ink: Self.core, maxOpacity: 0.5 * intensity)
-            }
-            .blur(radius: 5)
-            .allowsHitTesting(false)
-        }
-    }
-
     /// One dot, full hand: tap = open (light click), long-press = the
     /// possibilities (the island's right-click). Generous tap target — the
     /// visible dot is small, the finger's landing zone is not.
     @ViewBuilder
-    private func pinDot(_ pin: ConciergeService.MapPin, size: CGFloat, fill: Color, stroke: CGFloat) -> some View {
+    private func pinDot(_ pin: ConciergeService.MapPin, diameter: CGFloat) -> some View {
         // A seer stone: clear transparent orb — glass with a specular glint
-        // and a hairline rim. Category speaks only through the faint ring;
-        // featured stones are a touch larger with a gold whisper.
-        seerStone(diameter: size + 8, ring: fill, featured: pin.isFeatured)
+        // and a hairline rim. Category speaks only through the tinted glass;
+        // featured stones are gold. Visual size is ground-true; the finger's
+        // landing zone never shrinks with it.
+        seerStone(diameter: diameter, ring: Self.color(for: pin.concierge_category), featured: pin.isFeatured)
             .frame(width: 34, height: 34)          // tap target ≫ stone
             .contentShape(Circle())
             .onTapGesture {
@@ -388,29 +289,9 @@ struct IslandMapView: View {
                     mapItem.name = pin.name
                     mapItem.openInMaps()
                 } label: { Label("Directions", systemImage: "arrow.triangle.turn.up.right.circle") }
-                if pin.isFeatured, let page = pin.featured_page {
-                    Button {
-                        if let url = URL(string: "https://online.anyflip.com/ukwp/iciy/mobile/index.html#p=\(page)") {
-                            UIApplication.shared.open(url)
-                        }
-                    } label: { Label("Guest Book · p.\(page)", systemImage: "book") }
-                }
             } preview: {
                 PinSheet(pin: pin)
             }
-    }
-
-    private func recomputeContours() {
-        guard let region = visibleRegion ?? Self.island.region, !visible.isEmpty,
-              canvasSize.width > 0 else { return }
-        let pinsSnapshot = visible
-        Task.detached(priority: .userInitiated) {
-            let result = DensityField.grid(pins: pinsSnapshot, region: region)
-            await MainActor.run {
-                thermalGrid = result
-                withAnimation(.easeIn(duration: 0.45)) { contoursVisible = true }
-            }
-        }
     }
 
     static func color(for category: String) -> Color {

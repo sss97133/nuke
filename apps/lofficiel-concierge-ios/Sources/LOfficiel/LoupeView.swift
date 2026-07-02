@@ -167,6 +167,30 @@ struct DossierSheet: View {
                     }
                 }
 
+                // The record — the actual captured testimony (printed menu
+                // pages, mirrored by the house). Nuke DNA: the entity's page
+                // IS its evidence; every derived row drills back to these.
+                if !evidenceImages.isEmpty {
+                    Section("The record") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(evidenceImages, id: \.self) { u in
+                                    if let url = URL(string: u) {
+                                        CachedAsyncImage(url: url) { image in
+                                            image.resizable().scaledToFill()
+                                        } placeholder: { Color(.secondarySystemBackground) }
+                                        .frame(width: 108, height: 148)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                        .contentShape(RoundedRectangle(cornerRadius: 8))
+                                        .onTapGesture { Haptics.touch(); provenanceURL = u }
+                                    }
+                                }
+                            }
+                        }
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                    }
+                }
+
                 if let products = dossier?.products, !products.isEmpty {
                     productSections(products)
                 } else if let features = dossier?.features, !features.isEmpty {
@@ -229,6 +253,17 @@ struct DossierSheet: View {
                 }
             }
         }
+    }
+
+    /// Every mirrored page image the dossier's testimony cites, in page order.
+    private var evidenceImages: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for u in (dossier?.features ?? []).compactMap(\.page_image_url)
+               + (dossier?.products ?? []).compactMap({ $0.provenance?.page_image_url }) {
+            if seen.insert(u).inserted { out.append(u) }
+        }
+        return out
     }
 
     private static let kindTitles: [(String, String)] = [
