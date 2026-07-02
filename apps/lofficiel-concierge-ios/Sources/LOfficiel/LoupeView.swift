@@ -286,10 +286,7 @@ struct DossierSheet: View {
                                 label: product.name,
                                 value: product.priceLabel,
                                 status: product.price == nil ? .pending : .attributed,
-                                decay: product.observed_at.map { String($0.prefix(10)) },
-                                onDrill: (product.provenance?.page_image_url ?? product.provenance?.url) != nil
-                                    ? { provenanceURL = product.provenance?.page_image_url ?? product.provenance?.url }
-                                    : nil
+                                decay: product.observed_at.map { String($0.prefix(10)) }
                             )
                         }
                         .contentShape(Rectangle())
