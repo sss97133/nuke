@@ -58,10 +58,15 @@ struct IslandMapView: View {
     /// is the visual; this is only the invisible tap target + a pinprick core.
     @ViewBuilder
     private func pinReticle(_ pin: ConciergeService.MapPin) -> some View {
-        Circle().fill(.white.opacity(0.9))
-            .frame(width: 2.5, height: 2.5)
-            .frame(width: 36, height: 36)
-            .contentShape(Circle())
+        ZStack {
+            Circle().fill(.clear)
+                .frame(width: 14, height: 14)
+                .glassEffect(.regular.interactive(), in: .circle)
+            Circle().fill(.white.opacity(0.9))
+                .frame(width: 2, height: 2)
+        }
+        .frame(width: 36, height: 36)
+        .contentShape(Circle())
             .onTapGesture {
                 Haptics.touch()
                 selected = pin
@@ -213,10 +218,11 @@ struct IslandMapView: View {
                 Text("DEVELOP A BRIEF")
                     .font(.headline)
                     .kerning(2)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(Color.lofficielGold)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .glassEffect(.regular.tint(Color.lofficielGold.opacity(0.28)).interactive(), in: .capsule)
             }
-            .buttonStyle(.glassProminent)
-            .tint(.lofficielGold)
+            .buttonStyle(.plain)
             .padding(.horizontal)
             .padding(.bottom, 6)
         }
@@ -303,10 +309,15 @@ struct IslandMapView: View {
     /// visible dot is small, the finger's landing zone is not.
     @ViewBuilder
     private func pinDot(_ pin: ConciergeService.MapPin, size: CGFloat, fill: Color, stroke: CGFloat) -> some View {
-        Circle()
-            .fill(fill)
-            .frame(width: size, height: size)
-            .frame(width: 34, height: 34)          // tap target ≫ dot (no stroke — operator's call)
+        // A miniature loupe: a glass lens refracting the map, pip at center.
+        ZStack {
+            Circle().fill(.clear)
+                .frame(width: size + 6, height: size + 6)
+                .glassEffect(.regular.tint(fill.opacity(0.45)).interactive(), in: .circle)
+            Circle().fill(fill)
+                .frame(width: 3, height: 3)
+        }
+        .frame(width: 34, height: 34)              // tap target ≫ lens
             .contentShape(Circle())
             .onTapGesture {
                 Haptics.touch()
