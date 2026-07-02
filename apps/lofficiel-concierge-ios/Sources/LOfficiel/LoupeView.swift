@@ -263,7 +263,7 @@ struct DossierSheet: View {
                             .foregroundStyle(chosen.contains(name) ? Color.lofficielGold : .secondary)
                             .font(.footnote)
                         RootedValueView(
-                            label: String(name.prefix(46)),
+                            label: name,
                             value: item.price_eur.map { "\(Int($0))€" } ?? "",
                             status: .attributed
                         )

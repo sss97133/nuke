@@ -247,8 +247,8 @@ struct IslandMapView: View {
             .padding(.bottom, 64)
         }
         .sheet(item: $selected) { pin in
-            PinSheet(pin: pin)
-                .presentationDetents([.height(430), .large])
+            DossierSheet(pin: pin)
+                .presentationDetents([.large, .medium])
                 .preferredColorScheme(imagery ? .light : .dark)   // sheets follow the ground
         }
         .sheet(item: $examining) { pin in
