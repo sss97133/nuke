@@ -266,9 +266,32 @@ enum ConciergeService {
         var page_image_url: String? = nil
     }
 
+    struct Product: Codable, Identifiable {
+        let id: String
+        let name: String
+        let kind: String
+        let price: Double?
+        let currency: String?
+        let description: String?
+        let observed_at: String?
+        let trust: String?
+        let provenance: ProductProvenance?
+        var priceLabel: String {
+            guard let price else { return "on request" }
+            let sym = (currency ?? "EUR") == "EUR" ? "€" : "$"
+            return "\(Int(price))\(sym)"
+        }
+    }
+
+    struct ProductProvenance: Codable {
+        let page_image_url: String?
+        let url: String?
+    }
+
     struct Dossier: Codable {
         let org: DossierOrg?
         let features: [DossierFeature]
+        var products: [Product] = []
     }
 
     /// Everything the substrate holds on one org — exactly as deep as the testimony.

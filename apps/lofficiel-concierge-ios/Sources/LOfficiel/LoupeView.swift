@@ -131,6 +131,7 @@ struct DossierSheet: View {
     @State private var chosen: Set<String> = []
     @State private var ordering = false
     @State private var orderResult: String?
+    @State private var provenanceURL: String?
 
     var body: some View {
         NavigationStack {
@@ -166,7 +167,9 @@ struct DossierSheet: View {
                     }
                 }
 
-                if let features = dossier?.features, !features.isEmpty {
+                if let products = dossier?.products, !products.isEmpty {
+                    productSections(products)
+                } else if let features = dossier?.features, !features.isEmpty {
                     ForEach(Array(features.enumerated()), id: \.offset) { _, feature in
                         featureSection(feature)
                     }
@@ -184,6 +187,16 @@ struct DossierSheet: View {
             }
             .navigationTitle(pin.name)
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: Binding(get: { provenanceURL != nil }, set: { if !$0 { provenanceURL = nil } })) {
+                if let u = provenanceURL, let url = URL(string: u) {
+                    ScrollView {
+                        CachedAsyncImage(url: url) { image in
+                            image.resizable().scaledToFit()
+                        } placeholder: { ProgressView().padding(60) }
+                    }
+                    .presentationDetents([.large])
+                }
+            }
             .overlay {
                 if dossier == nil && loadError == nil { ProgressView() }
             }
@@ -213,6 +226,43 @@ struct DossierSheet: View {
                     .disabled(ordering || orderResult != nil)
                     .padding(.horizontal)
                     .padding(.bottom, 4)
+                }
+            }
+        }
+    }
+
+    private static let kindTitles: [(String, String)] = [
+        ("dish", "Menu"), ("drink", "Bar"), ("retail_item", "Boutique"),
+        ("artwork", "Works"), ("treatment", "Spa"), ("experience", "Experiences"), ("other", "Offerings"),
+    ]
+
+    @ViewBuilder
+    private func productSections(_ products: [ConciergeService.Product]) -> some View {
+        ForEach(Self.kindTitles, id: \.0) { kind, title in
+            let group = products.filter { $0.kind == kind }
+            if !group.isEmpty {
+                Section(title) {
+                    ForEach(group) { product in
+                        HStack {
+                            Image(systemName: chosen.contains(product.name) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(chosen.contains(product.name) ? Color.lofficielGold : .secondary)
+                                .font(.footnote)
+                            RootedValueView(
+                                label: product.name,
+                                value: product.priceLabel,
+                                status: product.price == nil ? .pending : .attributed,
+                                decay: product.observed_at.map { String($0.prefix(10)) },
+                                onDrill: (product.provenance?.page_image_url ?? product.provenance?.url) != nil
+                                    ? { provenanceURL = product.provenance?.page_image_url ?? product.provenance?.url }
+                                    : nil
+                            )
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            Haptics.touch()
+                            if chosen.contains(product.name) { chosen.remove(product.name) } else { chosen.insert(product.name) }
+                        }
+                    }
                 }
             }
         }

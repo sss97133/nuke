@@ -446,15 +446,28 @@ Deno.serve(async (req: Request) => {
         if (!orgId) {
           return new Response(JSON.stringify({ error: "org_id required (pass as brief.org_id)" }), { status: 400, headers: CORS });
         }
-        const [{ data: org, error: orgErr }, { data: feats, error: featErr }] = await Promise.all([
+        const [{ data: org, error: orgErr }, { data: feats, error: featErr }, { data: products, error: prodErr }] = await Promise.all([
           supabase.from("concierge_supply_stbarth").select("*").eq("org_id", orgId).maybeSingle(),
           supabase.from("publication_features")
             .select("page, printed_page, feature_kind, details, source_url, publication_id")
             .eq("org_id", orgId)
             .order("page"),
+          // PRODUCTS are the entity now (operator, 2026-07-02): item-level
+          // profiles with their own price claims + provenance. Public tier
+          // only on this unauthenticated surface — gated products never leave
+          // the house's port.
+          supabase.from("concierge_products")
+            .select("id, name, kind, price, currency, description, observed_at, trust, provenance, structured_data")
+            .eq("org_id", orgId)
+            .eq("status", "live")
+            .eq("access_tier", "public")
+            .eq("is_superseded", false)
+            .order("kind")
+            .order("name"),
         ]);
         if (orgErr) throw orgErr;
         if (featErr) throw featErr;
+        if (prodErr) throw prodErr;
         // The evidence terminal: each feature's actual printed page, served
         // from the house's own mirror (never the ad-wrapped flipbook host).
         let features = feats ?? [];
@@ -469,7 +482,7 @@ Deno.serve(async (req: Request) => {
           for (const p of pages ?? []) imgByPage[p.page_number] = p.image_url;
           features = features.map((f) => ({ ...f, page_image_url: imgByPage[f.page] ?? null }));
         }
-        return new Response(JSON.stringify({ org, features }), { headers: CORS });
+        return new Response(JSON.stringify({ org, features, products: products ?? [] }), { headers: CORS });
       }
       case "rules": {
         const { data, error } = await supabase
