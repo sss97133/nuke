@@ -126,6 +126,11 @@ struct DossierSheet: View {
 
     @State private var dossier: ConciergeService.Dossier?
     @State private var loadError: String?
+    /// The menu is PRODUCT (operator, 2026-07-02): items are selectable and a
+    /// selection becomes a real order — an assembling quote the house executes.
+    @State private var chosen: Set<String> = []
+    @State private var ordering = false
+    @State private var orderResult: String?
 
     var body: some View {
         NavigationStack {
@@ -186,6 +191,55 @@ struct DossierSheet: View {
                 do { dossier = try await ConciergeService.dossier(orgId: pin.org_id) }
                 catch { loadError = error.localizedDescription }
             }
+            .safeAreaInset(edge: .bottom) {
+                if !chosen.isEmpty {
+                    Button {
+                        placeOrder()
+                    } label: {
+                        Group {
+                            if ordering { ProgressView() }
+                            else if let orderResult {
+                                Text(orderResult).font(.subheadline.weight(.semibold))
+                            } else {
+                                Text("Request via the house · \(chosen.count)")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                        }
+                        .foregroundStyle(Color.lofficielGold)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .glassEffect(.regular.tint(Color.lofficielGold.opacity(0.28)).interactive(), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(ordering || orderResult != nil)
+                    .padding(.horizontal)
+                    .padding(.bottom, 4)
+                }
+            }
+        }
+    }
+
+    /// The order: a real assembling quote pinned to THIS org, the chosen
+    /// items verbatim in the brief. A sourcing task rings the house, which
+    /// confirms and executes the delivery. Nothing invented, nothing bound.
+    private func placeOrder() {
+        ordering = true
+        let items = chosen.sorted().joined(separator: "; ")
+        let brief = ConciergeService.Brief(
+            needs: ["dining"], guests: nil, arrival: nil, departure: nil,
+            budget_weekly: nil,
+            notes: "DELIVERY ORDER — \(pin.name): \(items)"
+        )
+        Task {
+            do {
+                let res = try await ConciergeService.assemble(brief, selections: ["dining": pin.org_id])
+                orderResult = "With the house — \(res.quote.id.prefix(8))"
+                Haptics.commit()
+            } catch {
+                orderResult = nil
+                loadError = error.localizedDescription
+                Haptics.reject()
+            }
+            ordering = false
         }
     }
 
@@ -202,12 +256,23 @@ struct DossierSheet: View {
                 .listRowInsets(EdgeInsets())
             }
             if let items = f.details?.menu_items, !items.isEmpty {
-                ForEach(Array(items.prefix(14).enumerated()), id: \.offset) { _, item in
-                    RootedValueView(
-                        label: String(item.item?.prefix(46) ?? "—"),
-                        value: item.price_eur.map { "\(Int($0))€" } ?? "",
-                        status: .attributed
-                    )
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    let name = item.item ?? "—"
+                    HStack {
+                        Image(systemName: chosen.contains(name) ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(chosen.contains(name) ? Color.lofficielGold : .secondary)
+                            .font(.footnote)
+                        RootedValueView(
+                            label: String(name.prefix(46)),
+                            value: item.price_eur.map { "\(Int($0))€" } ?? "",
+                            status: .attributed
+                        )
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        Haptics.touch()
+                        if chosen.contains(name) { chosen.remove(name) } else { chosen.insert(name) }
+                    }
                 }
             }
             if let chef = f.details?.chef, !chef.isEmpty {

@@ -18,10 +18,12 @@
 		71EBE3EEF6E6CBF72E6EA98A /* LoupeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4941D2D97BEC01CB5A9FAB71 /* LoupeView.swift */; };
 		76D49778D51BEE98AB6C3EEE /* LocalBriefStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17E0009949522FBA756B421 /* LocalBriefStore.swift */; };
 		7CA5900CC59C04B96131B224 /* AnticipationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAABB7E8715C2056FEC2CB12 /* AnticipationEngine.swift */; };
+		87AD48863B75FB95468DF9EF /* AgentSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A5E88DDA46606A130ABC0B8 /* AgentSheet.swift */; };
 		8F69B4BF4280829F5B94C336 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 06BD328056E341443D6AECF1 /* Assets.xcassets */; };
 		AB5762FA7587B6521BE60B55 /* DarkroomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8965D4FA2598C635FF5995F8 /* DarkroomView.swift */; };
 		AD1E3799AC1F6190568AAFCC /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D51EC4D4C7B45BCF3BB550D /* SignInView.swift */; };
 		B52FC1DE831C2C733376B6CF /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 88A74AC0B48CD798F12F0F9C /* Supabase */; };
+		BD44511695AAC07FECE09DA7 /* ConciergeAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7AB16385EE01FD277D4D095 /* ConciergeAgent.swift */; };
 		BE20EEA24C805255AB09A57D /* IslandCoast.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEF2119899231A7639623EB4 /* IslandCoast.swift */; };
 		C722C9B701543FB152AA9EF5 /* IslandMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4739A8E9F775DDC35336B697 /* IslandMapView.swift */; };
 		CE090E41300C077FE7E0A8F2 /* ConciergeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DD6A97D38C25D314AFA8FDD /* ConciergeService.swift */; };
@@ -35,6 +37,7 @@
 		0C5E50CE15DC86A2B0909584 /* BriefView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BriefView.swift; sourceTree = "<group>"; };
 		11BB05CDF88D1826C82E4AD8 /* Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Config.swift; sourceTree = "<group>"; };
 		17747866CC00155404B8C4F3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		3A5E88DDA46606A130ABC0B8 /* AgentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSheet.swift; sourceTree = "<group>"; };
 		3DD6A97D38C25D314AFA8FDD /* ConciergeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConciergeService.swift; sourceTree = "<group>"; };
 		4739A8E9F775DDC35336B697 /* IslandMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandMapView.swift; sourceTree = "<group>"; };
 		4941D2D97BEC01CB5A9FAB71 /* LoupeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoupeView.swift; sourceTree = "<group>"; };
@@ -44,6 +47,7 @@
 		994CBEF20E46192E3E8905AA /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Haptics.swift; sourceTree = "<group>"; };
 		A17E0009949522FBA756B421 /* LocalBriefStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBriefStore.swift; sourceTree = "<group>"; };
 		AAABB7E8715C2056FEC2CB12 /* AnticipationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnticipationEngine.swift; sourceTree = "<group>"; };
+		B7AB16385EE01FD277D4D095 /* ConciergeAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConciergeAgent.swift; sourceTree = "<group>"; };
 		BDB7FECFEF6C05F59D369163 /* NetworkMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkMonitor.swift; sourceTree = "<group>"; };
 		DC6283968D59832B13D8AE69 /* LOfficielApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LOfficielApp.swift; sourceTree = "<group>"; };
 		EEF2119899231A7639623EB4 /* IslandCoast.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandCoast.swift; sourceTree = "<group>"; };
@@ -67,8 +71,10 @@
 		21C72D045244A686C57B8C95 /* LOfficiel */ = {
 			isa = PBXGroup;
 			children = (
+				3A5E88DDA46606A130ABC0B8 /* AgentSheet.swift */,
 				AAABB7E8715C2056FEC2CB12 /* AnticipationEngine.swift */,
 				0C5E50CE15DC86A2B0909584 /* BriefView.swift */,
+				B7AB16385EE01FD277D4D095 /* ConciergeAgent.swift */,
 				3DD6A97D38C25D314AFA8FDD /* ConciergeService.swift */,
 				11BB05CDF88D1826C82E4AD8 /* Config.swift */,
 				8965D4FA2598C635FF5995F8 /* DarkroomView.swift */,
@@ -191,8 +197,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				87AD48863B75FB95468DF9EF /* AgentSheet.swift in Sources */,
 				7CA5900CC59C04B96131B224 /* AnticipationEngine.swift in Sources */,
 				4C2B1DBDE4F66377D4E76337 /* BriefView.swift in Sources */,
+				BD44511695AAC07FECE09DA7 /* ConciergeAgent.swift in Sources */,
 				CE090E41300C077FE7E0A8F2 /* ConciergeService.swift in Sources */,
 				E44DE6B9074FE4175C58B433 /* Config.swift in Sources */,
 				AB5762FA7587B6521BE60B55 /* DarkroomView.swift in Sources */,

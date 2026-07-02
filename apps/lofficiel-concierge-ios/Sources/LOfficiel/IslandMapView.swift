@@ -25,6 +25,8 @@ struct IslandMapView: View {
     @State private var thermalGrid: DensityField.Grid?
     @State private var contoursVisible = false
     @State private var canvasSize: CGSize = .zero
+    @State private var navBrief = false        // L'O tap → the brief
+    @State private var showingAgent = false    // L'O hold → the agent
 
     // St Barth, whole-island frame.
     private static let island = MapCameraPosition.region(
@@ -51,26 +53,59 @@ struct IslandMapView: View {
     /// as the cloud collapses. Featured are always particles — the house's
     /// editorial layer never dissolves (as reticles under thermal).
     private var particles: [ConciergeService.MapPin] {
-        visible.filter { $0.isParticle && ($0.isFeatured || collapse > 0.55) }
+        let base = visible.filter { $0.isParticle && ($0.isFeatured || collapse > 0.55) }
+        // Viewport cull + cap: only pins in (padded) view, max 220 — SwiftUI
+        // annotation diffing is the frame-rate ceiling, not MapKit.
+        guard let r = visibleRegion else { return Array(base.prefix(220)) }
+        let latPad = r.span.latitudeDelta * 0.6, lonPad = r.span.longitudeDelta * 0.6
+        let culled = base.filter {
+            abs($0.lat - r.center.latitude) < latPad && abs($0.lon - r.center.longitude) < lonPad
+        }
+        return Array(culled.prefix(220))
     }
 
-    /// Thermal marker: no chrome at all — the pin's own emission in the field
-    /// is the visual; this is only the invisible tap target + a pinprick core.
+    /// Thermal marker: the seer stone over the pin's own emission.
     @ViewBuilder
     private func pinReticle(_ pin: ConciergeService.MapPin) -> some View {
-        ZStack {
-            Circle().fill(.clear)
-                .frame(width: 14, height: 14)
-                .glassEffect(.regular.interactive(), in: .circle)
-            Circle().fill(.white.opacity(0.9))
-                .frame(width: 2, height: 2)
-        }
-        .frame(width: 36, height: 36)
-        .contentShape(Circle())
+        seerStone(diameter: 16, ring: Color.lofficielGold, featured: pin.isFeatured)
+            .frame(width: 36, height: 36)
+            .contentShape(Circle())
             .onTapGesture {
                 Haptics.touch()
                 selected = pin
             }
+    }
+
+    /// The seer stone — a clear orb: untinted interactive glass, a specular
+    /// glint high-left, a gradient hairline rim. Category speaks only through
+    /// the faint outer ring; featured stones carry the gold whisper.
+    @ViewBuilder
+    func seerStone(diameter: CGFloat, ring: Color, featured: Bool) -> some View {
+        ZStack {
+            Circle().fill(.clear)
+                .frame(width: diameter, height: diameter)
+                .glassEffect(.regular.interactive(), in: .circle)
+            Circle()
+                .strokeBorder(
+                    LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.05)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    lineWidth: 0.8
+                )
+                .frame(width: diameter, height: diameter)
+            Circle().fill(.white.opacity(0.85))
+                .frame(width: diameter * 0.16, height: diameter * 0.16)
+                .blur(radius: 0.4)
+                .offset(x: -diameter * 0.22, y: -diameter * 0.22)
+            if featured {
+                Circle()
+                    .strokeBorder(Color.lofficielGold.opacity(0.8), lineWidth: 1.1)
+                    .frame(width: diameter + 4, height: diameter + 4)
+            } else {
+                Circle()
+                    .strokeBorder(ring.opacity(0.5), lineWidth: 0.9)
+                    .frame(width: diameter + 3, height: diameter + 3)
+            }
+        }
     }
 
     private var presentCategories: [String] {
@@ -160,8 +195,18 @@ struct IslandMapView: View {
             }
         }
         .onMapCameraChange(frequency: .continuous) { context in
-            visibleRegion = context.region
+            // Throttle: only mutate state on MEANINGFUL camera change —
+            // per-frame @State writes re-diffed every annotation per frame
+            // (the clunk). Threshold: 2% span change or 5%-of-span pan.
             if contoursVisible { withAnimation(.easeOut(duration: 0.15)) { contoursVisible = false } }
+            guard let old = visibleRegion else { visibleRegion = context.region; return }
+            let new = context.region
+            let spanDelta = abs(new.span.latitudeDelta - old.span.latitudeDelta) / old.span.latitudeDelta
+            let panDelta = abs(new.center.latitude - old.center.latitude) / old.span.latitudeDelta
+                         + abs(new.center.longitude - old.center.longitude) / old.span.longitudeDelta
+            if spanDelta > 0.02 || panDelta > 0.05 {
+                visibleRegion = new
+            }
         }
         .onMapCameraChange(frequency: .onEnd) { context in
             visibleRegion = context.region
@@ -212,19 +257,31 @@ struct IslandMapView: View {
                 .preferredColorScheme(imagery ? .light : .dark)
         }
         .safeAreaInset(edge: .bottom) {
-            NavigationLink {
-                BriefView()
-            } label: {
-                Text("DEVELOP A BRIEF")
-                    .font(.headline)
-                    .kerning(2)
-                    .foregroundStyle(Color.lofficielGold)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .glassEffect(.regular.tint(Color.lofficielGold.opacity(0.28)).interactive(), in: .capsule)
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal)
-            .padding(.bottom, 6)
+            // The monogram is the action (operator's call): tap = the brief,
+            // hold = the agent on your own subscription (first-haptic key
+            // onboarding). No jargon on the button.
+            Text("L'O")
+                .font(.system(size: 24, weight: .heavy, design: .serif))
+                .kerning(1)
+                .foregroundStyle(Color.lofficielGold)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .glassEffect(.regular.tint(Color.lofficielGold.opacity(0.28)).interactive(), in: .capsule)
+                .contentShape(Capsule())
+                .onTapGesture {
+                    Haptics.touch()
+                    navBrief = true
+                }
+                .onLongPressGesture(minimumDuration: 0.45) {
+                    Haptics.press()
+                    showingAgent = true
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 6)
+        }
+        .navigationDestination(isPresented: $navBrief) { BriefView() }
+        .sheet(isPresented: $showingAgent) {
+            AgentSheet()
+                .preferredColorScheme(imagery ? .light : .dark)
         }
         .task {
             do {
@@ -309,15 +366,11 @@ struct IslandMapView: View {
     /// visible dot is small, the finger's landing zone is not.
     @ViewBuilder
     private func pinDot(_ pin: ConciergeService.MapPin, size: CGFloat, fill: Color, stroke: CGFloat) -> some View {
-        // A miniature loupe: a glass lens refracting the map, pip at center.
-        ZStack {
-            Circle().fill(.clear)
-                .frame(width: size + 6, height: size + 6)
-                .glassEffect(.regular.tint(fill.opacity(0.45)).interactive(), in: .circle)
-            Circle().fill(fill)
-                .frame(width: 3, height: 3)
-        }
-        .frame(width: 34, height: 34)              // tap target ≫ lens
+        // A seer stone: clear transparent orb — glass with a specular glint
+        // and a hairline rim. Category speaks only through the faint ring;
+        // featured stones are a touch larger with a gold whisper.
+        seerStone(diameter: size + 8, ring: fill, featured: pin.isFeatured)
+            .frame(width: 34, height: 34)          // tap target ≫ stone
             .contentShape(Circle())
             .onTapGesture {
                 Haptics.touch()
