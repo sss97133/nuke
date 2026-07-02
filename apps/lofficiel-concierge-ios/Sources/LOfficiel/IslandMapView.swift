@@ -37,12 +37,16 @@ struct IslandMapView: View {
     /// Ground-true stone: a loupe must never outgrow the building it marks.
     /// ~16 m of footprint projected to points at the current zoom, clamped so
     /// it stays a visible fleck at the island frame and a jewel at street level.
+    /// QUANTIZED to whole points: a camera tick that doesn't cross a 1pt
+    /// boundary leaves every stone's view tree identical, so SwiftUI's diff
+    /// costs nothing — fractional per-tick resizes re-laid-out all ~220
+    /// annotations every gesture update (the glitch).
     private var stoneDiameter: CGFloat {
         guard let span = visibleRegion?.span.latitudeDelta, span > 0, canvasSize.height > 0
         else { return 5 }
         let groundDegrees = 16.0 / 111_320.0
         let pts = CGFloat(groundDegrees / span) * canvasSize.height
-        return min(max(pts, 3.5), 22)
+        return min(max(pts.rounded(), 4), 22)
     }
 
     /// Particles: address-grade pins only — coarse geocodes never fake a point.
@@ -64,25 +68,35 @@ struct IslandMapView: View {
     @ViewBuilder
     func seerStone(diameter: CGFloat, ring: Color, featured: Bool) -> some View {
         let stone = featured ? Color.lofficielGold : ring
-        ZStack {
-            Circle().fill(.clear)
-                .frame(width: diameter, height: diameter)
-                .glassEffect(.regular.tint(stone.opacity(0.62)).interactive(), in: .circle)
+        if diameter < 9 {
+            // Fleck scale: rim and glint are sub-pixel here, and ~220 live
+            // glass composites was the other half of the frame-rate glitch.
+            // A tinted disc is visually identical below jewel size.
             Circle()
-                .strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.8), .white.opacity(0.08)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 0.9
-                )
+                .fill(stone.opacity(0.85))
+                .overlay(Circle().strokeBorder(.white.opacity(featured ? 0.9 : 0.45), lineWidth: 0.7))
                 .frame(width: diameter, height: diameter)
-            Circle().fill(.white.opacity(0.9))
-                .frame(width: diameter * 0.16, height: diameter * 0.16)
-                .blur(radius: 0.4)
-                .offset(x: -diameter * 0.22, y: -diameter * 0.22)
-            if featured {
+        } else {
+            ZStack {
+                Circle().fill(.clear)
+                    .frame(width: diameter, height: diameter)
+                    .glassEffect(.regular.tint(stone.opacity(0.62)).interactive(), in: .circle)
                 Circle()
-                    .strokeBorder(Color.lofficielGold.opacity(0.9), lineWidth: 1.1)
-                    .frame(width: diameter + 4, height: diameter + 4)
+                    .strokeBorder(
+                        LinearGradient(colors: [.white.opacity(0.8), .white.opacity(0.08)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 0.9
+                    )
+                    .frame(width: diameter, height: diameter)
+                Circle().fill(.white.opacity(0.9))
+                    .frame(width: diameter * 0.16, height: diameter * 0.16)
+                    .blur(radius: 0.4)
+                    .offset(x: -diameter * 0.22, y: -diameter * 0.22)
+                if featured {
+                    Circle()
+                        .strokeBorder(Color.lofficielGold.opacity(0.9), lineWidth: 1.1)
+                        .frame(width: diameter + 4, height: diameter + 4)
+                }
             }
         }
     }
