@@ -14,11 +14,39 @@ struct LOfficielApp: App {
 
     var body: some Scene {
         WindowGroup {
-            BriefView()
+            rootView
                 .environmentObject(session)
                 .tint(Color(red: 0.72, green: 0.60, blue: 0.35))   // the gold, on the walls only
         }
     }
+
+    /// DEBUG-only screenshot-loop deep link (never ships): SIMCTL_CHILD_LOFFICIEL_DEBUG_SCREEN=darkroom
+    /// roots straight on the darkroom with a fixed brief so the loop needs no taps.
+    @ViewBuilder
+    private var rootView: some View {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SCREEN"] == "darkroom" {
+            NavigationStack {
+                DarkroomView(brief: ConciergeService.Brief(
+                    needs: ["villa_stay"], guests: 8,
+                    arrival: Self.debugDay(30), departure: Self.debugDay(37),
+                    budget_weekly: nil, notes: nil))
+            }
+        } else {
+            BriefView()
+        }
+        #else
+        BriefView()
+        #endif
+    }
+
+    #if DEBUG
+    private static func debugDay(_ offset: Int) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Calendar.current.date(byAdding: .day, value: offset, to: .now) ?? .now)
+    }
+    #endif
 }
 
 /// Watches supabase-swift's auth state stream — verbatim contract from the

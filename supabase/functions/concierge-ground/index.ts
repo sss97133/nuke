@@ -303,12 +303,17 @@ async function assemble(brief: Brief, selections?: Record<string, string>) {
     const { error: taskErr } = await supabase.from("agent_tasks").insert(
       sourcing.map((s) => ({
         title: s.title,
-        agent_type: "concierge-sourcing",
+        agent_type: "concierge-sourcing",   // registered in agent_registry
         status: "pending",
         metadata: { ...s.metadata, quote_id: quote.id },
       })),
     );
-    if (taskErr) throw taskErr;
+    if (taskErr) {
+      // No orphan quotes: the two inserts aren't one transaction over REST,
+      // so compensate — a quote whose sourcing loop never opened is not real.
+      await supabase.from("concierge_quotes").delete().eq("id", quote.id);
+      throw taskErr;
+    }
   }
 
   return { quote, sourcing_tasks: sourcing.length, grounded };

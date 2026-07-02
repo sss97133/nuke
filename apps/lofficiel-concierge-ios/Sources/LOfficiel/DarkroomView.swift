@@ -128,10 +128,14 @@ struct DarkroomView: View {
     private func candidateRow(_ candidate: ConciergeService.Candidate) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
-                if let lead = candidate.lead_image, let url = URL(string: lead) {
-                    RemoteImage(url: url)
-                        .frame(width: 56, height: 56)
-                        .clipped()
+                if let url = NukeImage.thumb(candidate.lead_image, width: 112) {
+                    CachedAsyncImage(url: url) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Color(.secondarySystemBackground)
+                    }
+                    .frame(width: 56, height: 56)
+                    .clipped()
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(candidate.name)
