@@ -67,7 +67,7 @@ struct IslandMapView: View {
     /// Thermal marker: the seer stone over the pin's own emission.
     @ViewBuilder
     private func pinReticle(_ pin: ConciergeService.MapPin) -> some View {
-        seerStone(diameter: 16, ring: Color.lofficielGold, featured: pin.isFeatured)
+        seerStone(diameter: 16, ring: Self.color(for: pin.concierge_category), featured: pin.isFeatured)
             .frame(width: 36, height: 36)
             .contentShape(Circle())
             .onTapGesture {
@@ -76,34 +76,31 @@ struct IslandMapView: View {
             }
     }
 
-    /// The seer stone — a clear orb: untinted interactive glass, a specular
-    /// glint high-left, a gradient hairline rim. Category speaks only through
-    /// the faint outer ring; featured stones carry the gold whisper.
+    /// The seer stone, color-swapped (operator: category must READ) — the
+    /// COLOR is the glass itself: a tinted transparent orb, white hairline
+    /// rim + specular glint for the jewel read. Featured stones are gold glass.
     @ViewBuilder
     func seerStone(diameter: CGFloat, ring: Color, featured: Bool) -> some View {
+        let stone = featured ? Color.lofficielGold : ring
         ZStack {
             Circle().fill(.clear)
                 .frame(width: diameter, height: diameter)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .glassEffect(.regular.tint(stone.opacity(0.62)).interactive(), in: .circle)
             Circle()
                 .strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.75), .white.opacity(0.05)],
+                    LinearGradient(colors: [.white.opacity(0.8), .white.opacity(0.08)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing),
-                    lineWidth: 0.8
+                    lineWidth: 0.9
                 )
                 .frame(width: diameter, height: diameter)
-            Circle().fill(.white.opacity(0.85))
+            Circle().fill(.white.opacity(0.9))
                 .frame(width: diameter * 0.16, height: diameter * 0.16)
                 .blur(radius: 0.4)
                 .offset(x: -diameter * 0.22, y: -diameter * 0.22)
             if featured {
                 Circle()
-                    .strokeBorder(Color.lofficielGold.opacity(0.8), lineWidth: 1.1)
+                    .strokeBorder(Color.lofficielGold.opacity(0.9), lineWidth: 1.1)
                     .frame(width: diameter + 4, height: diameter + 4)
-            } else {
-                Circle()
-                    .strokeBorder(ring.opacity(0.5), lineWidth: 0.9)
-                    .frame(width: diameter + 3, height: diameter + 3)
             }
         }
     }
