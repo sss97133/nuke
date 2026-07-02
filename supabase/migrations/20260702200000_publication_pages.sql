@@ -1,0 +1,17 @@
+-- SUPERSEDED BEFORE USE — kept for the migration ledger.
+--
+-- This migration originally CREATE TABLE IF NOT EXISTS publication_pages —
+-- and silently no-op'd: the mainframe ALREADY HAS a publications organ
+-- (publications + publication_pages with extracted_text / ai_scan_metadata /
+-- a full OCR work-queue), built for the vehicle domain's catalog scanning.
+-- Don't mint — use the repo. The Guest Book landed in the EXISTING organ:
+--
+--   publications: 'Saint Barth Guest Book 2024' (c033ba62-8208-4476-9a58-d5df0f30a23d,
+--     platform anyflip ukwp/iciy, 390 pages, milcom-editions)
+--   publication_pages: 330 feature-bearing pages, image_url → our mirrored
+--     copies in concierge-media storage, OCR text lands in extracted_text.
+--   publication_features.publication_id → publications(id)
+--     (added in publication_features_link_publication)
+--
+-- No DDL here.
+select 1;

@@ -449,13 +449,27 @@ Deno.serve(async (req: Request) => {
         const [{ data: org, error: orgErr }, { data: feats, error: featErr }] = await Promise.all([
           supabase.from("concierge_supply_stbarth").select("*").eq("org_id", orgId).maybeSingle(),
           supabase.from("publication_features")
-            .select("page, printed_page, feature_kind, details, source_url")
+            .select("page, printed_page, feature_kind, details, source_url, publication_id")
             .eq("org_id", orgId)
             .order("page"),
         ]);
         if (orgErr) throw orgErr;
         if (featErr) throw featErr;
-        return new Response(JSON.stringify({ org, features: feats ?? [] }), { headers: CORS });
+        // The evidence terminal: each feature's actual printed page, served
+        // from the house's own mirror (never the ad-wrapped flipbook host).
+        let features = feats ?? [];
+        const pageNums = [...new Set(features.map((f) => f.page))];
+        if (pageNums.length) {
+          const { data: pages } = await supabase
+            .from("publication_pages")
+            .select("page_number, image_url")
+            .eq("publication_id", features[0].publication_id)
+            .in("page_number", pageNums);
+          const imgByPage: Record<number, string> = {};
+          for (const p of pages ?? []) imgByPage[p.page_number] = p.image_url;
+          features = features.map((f) => ({ ...f, page_image_url: imgByPage[f.page] ?? null }));
+        }
+        return new Response(JSON.stringify({ org, features }), { headers: CORS });
       }
       case "rules": {
         const { data, error } = await supabase

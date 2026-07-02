@@ -192,6 +192,15 @@ struct DossierSheet: View {
     @ViewBuilder
     private func featureSection(_ f: ConciergeService.DossierFeature) -> some View {
         Section {
+            // The evidence terminal: the printed page itself, from our mirror.
+            if let pageImg = f.page_image_url, let url = URL(string: pageImg) {
+                CachedAsyncImage(url: url) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: {
+                    Color(.secondarySystemBackground).frame(height: 180)
+                }
+                .listRowInsets(EdgeInsets())
+            }
             if let items = f.details?.menu_items, !items.isEmpty {
                 ForEach(Array(items.prefix(14).enumerated()), id: \.offset) { _, item in
                     RootedValueView(

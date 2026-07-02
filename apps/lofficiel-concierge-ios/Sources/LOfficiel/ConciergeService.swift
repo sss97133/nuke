@@ -262,6 +262,8 @@ enum ConciergeService {
         let feature_kind: String
         let details: FeatureDetails?
         let source_url: String?
+        /// The actual printed page, served from the house's own mirror.
+        var page_image_url: String? = nil
     }
 
     struct Dossier: Codable {
