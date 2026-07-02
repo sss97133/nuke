@@ -1,0 +1,234 @@
+// ConciergeService.swift — auth (forked from the capture app's SupabaseService)
+// + the grounding-organ client.
+//
+// Auth rides supabase-swift exactly as the capture app proved it (Keychain
+// session, SIWA id-token exchange). The organ calls (`ground`/`assemble`/
+// `rules`) go over plain URLSession to the concierge-ground edge function —
+// the app NEVER reads fact tables directly and NEVER invents a value; every
+// claim arrives with its source DNA or an honest demotion status.
+
+import AuthenticationServices
+import Foundation
+import Supabase
+
+enum ConciergeService {
+    /// Anon-key client — auth only. RLS denies the concierge tables to anon
+    /// and authenticated roles by design; facts flow through the organ.
+    static let client = SupabaseClient(
+        supabaseURL: Config.supabaseURL,
+        supabaseKey: Config.supabaseAnonKey,
+        options: SupabaseClientOptions(
+            auth: SupabaseClientOptions.AuthOptions(emitLocalSessionAsInitialSession: true)
+        )
+    )
+
+    // ─── Auth (verbatim contract from the capture app) ───────────────────────
+
+    static var currentUserId: String? {
+        client.auth.currentUser?.id.uuidString.lowercased()
+    }
+
+    static var currentUserEmail: String? {
+        client.auth.currentUser?.email
+    }
+
+    static func signIn(email: String, password: String) async throws {
+        try await client.auth.signIn(email: email, password: password)
+    }
+
+    static func signUp(email: String, password: String) async throws {
+        try await client.auth.signUp(email: email, password: password)
+    }
+
+    static func signInWithApple(idToken: String, nonce: String) async throws {
+        try await client.auth.signInWithIdToken(
+            credentials: OpenIDConnectCredentials(
+                provider: .apple,
+                idToken: idToken,
+                nonce: nonce
+            )
+        )
+    }
+
+    static func signOut() async throws {
+        try await client.auth.signOut()
+    }
+
+    // ─── The organ wire ──────────────────────────────────────────────────────
+
+    struct Brief: Codable, Equatable {
+        var needs: [String]
+        var guests: Int?
+        var arrival: String?     // yyyy-MM-dd
+        var departure: String?   // yyyy-MM-dd
+        var budget_weekly: Double?
+        var notes: String?
+    }
+
+    /// A claim's value can be a number or a string in the wire JSON.
+    enum ClaimValue: Codable, Equatable {
+        case number(Double)
+        case text(String)
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.singleValueContainer()
+            if let n = try? c.decode(Double.self) { self = .number(n); return }
+            self = .text(try c.decode(String.self))
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.singleValueContainer()
+            switch self {
+            case .number(let n): try c.encode(n)
+            case .text(let s): try c.encode(s)
+            }
+        }
+
+        /// Display form. Numbers render grouped, no fake precision.
+        var display: String {
+            switch self {
+            case .text(let s): return s
+            case .number(let n):
+                let f = NumberFormatter()
+                f.numberStyle = .decimal
+                f.maximumFractionDigits = n.truncatingRemainder(dividingBy: 1) == 0 ? 0 : 2
+                return f.string(from: NSNumber(value: n)) ?? String(n)
+            }
+        }
+    }
+
+    struct Claim: Codable, Equatable {
+        let label: String
+        let value: ClaimValue?
+        let unit: String?
+        let currency: String?
+        let status: String        // GROUNDED | PROJECTED | SOURCING | ON_REQUEST
+        let source: String?
+        let method: String?
+        let observed_at: String?
+        let bindable: Bool
+        let price_observation_id: String?
+    }
+
+    struct Candidate: Codable, Equatable, Identifiable {
+        let entity_type: String
+        let entity_id: String
+        let name: String
+        let region: String?
+        let lead_image: String?
+        let claims: [String: Claim]
+        var id: String { entity_id }
+    }
+
+    struct NeedNode: Codable, Equatable {
+        let need: String
+        let via: String
+        let relation: String
+        let depth: Int
+    }
+
+    struct GroundedNeed: Codable, Equatable, Identifiable {
+        let need: String
+        let via: String
+        let relation: String
+        let depth: Int
+        let candidates: [Candidate]
+        let demoted: String?
+        var id: String { need }
+    }
+
+    struct GroundResponse: Codable {
+        let need_tree: [NeedNode]
+        let grounded: [GroundedNeed]
+    }
+
+    struct AssembledQuote: Codable {
+        let id: String
+        let status: String
+        let created_at: String?
+    }
+
+    struct AssembleResponse: Codable {
+        let quote: AssembledQuote
+        let sourcing_tasks: Int
+    }
+
+    struct Rule: Codable, Equatable {
+        let trigger_need: String
+        let implies_need: String
+        let relation: String
+        let priority: Int
+    }
+
+    private struct RulesResponse: Codable { let rules: [Rule] }
+    private struct OrganError: Codable { let error: String }
+
+    private static func call<T: Decodable>(_ payload: [String: Any]) async throws -> T {
+        var req = URLRequest(url: Config.groundFunctionURL)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // Signed-in JWT when present (P7 promote path); anon otherwise.
+        let token = client.auth.currentSession?.accessToken ?? Config.supabaseAnonKey
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            let msg = (try? JSONDecoder().decode(OrganError.self, from: data))?.error
+                ?? String(data: data, encoding: .utf8) ?? "unknown"
+            throw NSError(domain: "ConciergeService", code: (response as? HTTPURLResponse)?.statusCode ?? -1,
+                          userInfo: [NSLocalizedDescriptionKey: msg])
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private static func briefDict(_ brief: Brief) throws -> [String: Any] {
+        let data = try JSONEncoder().encode(brief)
+        return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+    }
+
+    static func ground(_ brief: Brief) async throws -> GroundResponse {
+        try await call(["action": "ground", "brief": briefDict(brief)])
+    }
+
+    static func assemble(_ brief: Brief, selections: [String: String]? = nil) async throws -> AssembleResponse {
+        var payload: [String: Any] = ["action": "assemble", "brief": try briefDict(brief)]
+        if let selections { payload["selections"] = selections }
+        return try await call(payload)
+    }
+
+    /// The active anticipation graph, for the on-device T0 cache.
+    static func fetchRules() async throws -> [Rule] {
+        let res: RulesResponse = try await call(["action": "rules"])
+        return res.rules
+    }
+}
+
+// ─── Claim → RootedValue bridge ──────────────────────────────────────────────
+
+extension ConciergeService.Claim {
+    /// The organ's claim statuses map 1:1 onto the RootedValue trust ladder.
+    var rootStatus: RootStatus {
+        switch status {
+        case "GROUNDED":   return .attributed   // sourced to a real observation
+        case "PROJECTED":  return .projected
+        case "SOURCING":   return .pending
+        case "ON_REQUEST": return .facade       // honest absence — never a number
+        default:           return .pending
+        }
+    }
+
+    /// Rendered value. A claim with no value renders its honest absence.
+    var displayValue: String {
+        guard let value else { return status == "ON_REQUEST" ? "on request" : "sourcing…" }
+        var s = value.display
+        if let currency { s = currency == "USD" ? "$\(s)" : "\(s) \(currency)" }
+        if let unit { s += " /\(unit.replacingOccurrences(of: "per_", with: ""))" }
+        return s
+    }
+
+    /// Freshness line — only when the claim genuinely carries a date.
+    var decayLine: String? {
+        guard let observed_at, !observed_at.isEmpty else { return nil }
+        return String(observed_at.prefix(10))
+    }
+}

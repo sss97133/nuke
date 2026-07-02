@@ -319,10 +319,21 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
     const { action, brief, selections } = await req.json();
-    if (!brief?.needs?.length) {
+    // `rules` needs no brief — it feeds the on-device T0 cache so anticipation
+    // runs offline; everything else requires brief.needs.
+    if (action !== "rules" && !brief?.needs?.length) {
       return new Response(JSON.stringify({ error: "brief.needs required" }), { status: 400, headers: CORS });
     }
     switch (action) {
+      case "rules": {
+        const { data, error } = await supabase
+          .from("dependency_rules")
+          .select("trigger_need, implies_need, relation, priority")
+          .eq("active", true)
+          .order("priority");
+        if (error) throw error;
+        return new Response(JSON.stringify({ rules: data ?? [] }), { headers: CORS });
+      }
       case "decompose": {
         const tree = await decompose(brief);
         return new Response(JSON.stringify({ need_tree: tree }), { headers: CORS });
