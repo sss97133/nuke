@@ -122,7 +122,8 @@ struct IslandMapView: View {
         .overlay(alignment: .top) {
             if !pins.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(spacing: 8) {
                         ForEach(presentCategories, id: \.self) { cat in
                             let isOn = activeCategories.contains(cat)
                             Button {
@@ -141,8 +142,9 @@ struct IslandMapView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal)
-                    .padding(.top, 8)
+                        .padding(.horizontal)
+                        .padding(.top, 8)
+                    }
                 }
             }
         }
@@ -197,10 +199,12 @@ struct IslandMapView: View {
         .sheet(item: $selected) { pin in
             PinSheet(pin: pin)
                 .presentationDetents([.height(430), .large])
+                .preferredColorScheme(imagery ? .light : .dark)   // sheets follow the ground
         }
         .sheet(item: $examining) { pin in
             DossierSheet(pin: pin)
                 .presentationDetents([.large, .medium])
+                .preferredColorScheme(imagery ? .light : .dark)
         }
         .safeAreaInset(edge: .bottom) {
             NavigationLink {
