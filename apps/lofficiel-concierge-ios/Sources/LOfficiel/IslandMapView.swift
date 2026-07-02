@@ -38,20 +38,12 @@ struct IslandMapView: View {
                 if pin.isFeatured {
                     // The house's editorial layer — the only names on the island.
                     Annotation(pin.name, coordinate: pin.coordinate) {
-                        Circle()
-                            .fill(Color.lofficielGold)
-                            .frame(width: 14, height: 14)
-                            .overlay(Circle().stroke(.white, lineWidth: 2))
+                        pinDot(pin, size: 14, fill: Color.lofficielGold, stroke: 2)
                             .shadow(radius: 2)
-                            .onTapGesture { selected = pin }
                     }
                 } else {
                     Annotation(pin.name, coordinate: pin.coordinate) {
-                        Circle()
-                            .fill(Self.color(for: pin.concierge_category))
-                            .frame(width: 9, height: 9)
-                            .overlay(Circle().stroke(.white, lineWidth: 1))
-                            .onTapGesture { selected = pin }
+                        pinDot(pin, size: 9, fill: Self.color(for: pin.concierge_category), stroke: 1)
                     }
                     .annotationTitles(.hidden)
                 }
@@ -77,6 +69,7 @@ struct IslandMapView: View {
                         ForEach(presentCategories, id: \.self) { cat in
                             let isOn = activeCategories.contains(cat)
                             Button {
+                                Haptics.touch()
                                 if isOn { activeCategories.remove(cat) } else { activeCategories.insert(cat) }
                             } label: {
                                 HStack(spacing: 5) {
@@ -105,7 +98,7 @@ struct IslandMapView: View {
         }
         .sheet(item: $selected) { pin in
             PinSheet(pin: pin)
-                .presentationDetents([.height(260)])
+                .presentationDetents([.height(430), .large])
         }
         .safeAreaInset(edge: .bottom) {
             NavigationLink {
@@ -126,6 +119,48 @@ struct IslandMapView: View {
         }
         .navigationTitle("St Barth")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// One dot, full hand: tap = open (light click), long-press = the
+    /// possibilities (the island's right-click). Generous tap target — the
+    /// visible dot is small, the finger's landing zone is not.
+    @ViewBuilder
+    private func pinDot(_ pin: ConciergeService.MapPin, size: CGFloat, fill: Color, stroke: CGFloat) -> some View {
+        Circle()
+            .fill(fill)
+            .frame(width: size, height: size)
+            .overlay(Circle().stroke(.white, lineWidth: stroke))
+            .frame(width: 34, height: 34)          // tap target ≫ dot
+            .contentShape(Circle())
+            .onTapGesture {
+                Haptics.touch()
+                selected = pin
+            }
+            .contextMenu {
+                Button {
+                    Haptics.touch(); selected = pin
+                } label: { Label(pin.name, systemImage: "doc.text.magnifyingglass") }
+                if let phone = pin.phone, !phone.isEmpty {
+                    Button {
+                        let digits = phone.filter { !$0.isWhitespace && $0 != "/" }
+                        if let url = URL(string: "tel:\(digits.prefix(14))") { UIApplication.shared.open(url) }
+                    } label: { Label("Call", systemImage: "phone") }
+                }
+                Button {
+                    let mapItem = MKMapItem(placemark: MKPlacemark(coordinate: pin.coordinate))
+                    mapItem.name = pin.name
+                    mapItem.openInMaps()
+                } label: { Label("Directions", systemImage: "arrow.triangle.turn.up.right.circle") }
+                if pin.isFeatured, let page = pin.featured_page {
+                    Button {
+                        if let url = URL(string: "https://online.anyflip.com/ukwp/iciy/mobile/index.html#p=\(page)") {
+                            UIApplication.shared.open(url)
+                        }
+                    } label: { Label("Guest Book · p.\(page)", systemImage: "book") }
+                }
+            } preview: {
+                PinSheet(pin: pin)
+            }
     }
 
     static func color(for category: String) -> Color {
@@ -149,6 +184,18 @@ private struct PinSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let url = NukeImage.thumb(pin.lead_image, width: 640) {
+                    Section {
+                        CachedAsyncImage(url: url) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: {
+                            Color(.secondarySystemBackground)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 140, maxHeight: 140)
+                        .clipped()
+                        .listRowInsets(EdgeInsets())
+                    }
+                }
                 Section {
                     RootedValueView(label: "category",
                                     value: pin.concierge_category.replacingOccurrences(of: "_", with: " "),

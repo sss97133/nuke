@@ -219,8 +219,10 @@ struct DarkroomView: View {
         Task {
             do {
                 assembled = try await ConciergeService.assemble(brief)
+                Haptics.commit()
             } catch {
                 assembleError = error.localizedDescription
+                Haptics.reject()
             }
             assembling = false
         }
