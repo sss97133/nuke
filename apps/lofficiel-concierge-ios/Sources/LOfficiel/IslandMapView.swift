@@ -15,6 +15,8 @@ struct IslandMapView: View {
     @State private var selected: ConciergeService.MapPin?
     @State private var activeCategories: Set<String> = []
     @AppStorage("mapImagery") private var imagery = false   // standard ↔ satellite
+    @State private var loupeMode = false                     // the jeweler's glass
+    @State private var examining: ConciergeService.MapPin?  // loupe release target
 
     // St Barth, whole-island frame.
     private static let island = MapCameraPosition.region(
@@ -33,6 +35,13 @@ struct IslandMapView: View {
     }
 
     var body: some View {
+        MapReader { proxy in
+            mapBody(proxy)
+        }
+    }
+
+    @ViewBuilder
+    private func mapBody(_ proxy: MapProxy) -> some View {
         Map(initialPosition: Self.island) {
             ForEach(visible) { pin in
                 if pin.isFeatured {
@@ -96,9 +105,34 @@ struct IslandMapView: View {
                 Text(loadError).font(.footnote).foregroundStyle(.red).padding()
             }
         }
+        .overlay {
+            if loupeMode {
+                LoupeOverlay(pins: visible, proxy: proxy) { hit in
+                    examining = hit
+                }
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            Button {
+                loupeMode.toggle()
+                loupeMode ? Haptics.press() : Haptics.touch()
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.title3)
+                    .frame(width: 44, height: 44)
+                    .background(.regularMaterial, in: Circle())
+                    .overlay(Circle().stroke(loupeMode ? Color.lofficielGold : .clear, lineWidth: 2))
+            }
+            .padding(.leading)
+            .padding(.bottom, 64)
+        }
         .sheet(item: $selected) { pin in
             PinSheet(pin: pin)
                 .presentationDetents([.height(430), .large])
+        }
+        .sheet(item: $examining) { pin in
+            DossierSheet(pin: pin)
+                .presentationDetents([.large, .medium])
         }
         .safeAreaInset(edge: .bottom) {
             NavigationLink {

@@ -1,0 +1,222 @@
+// LoupeView.swift — the jeweler's glass over the island.
+//
+// Skylar, 2026-07-02: "the map needs a haptic magnifying glass. like into the
+// data examining what's there." Press and hold anywhere on the map: the lens
+// rises above the finger showing what's under it; dragging sweeps the island
+// and each entity crossing the lens TICKS (selection haptic — the feel of
+// data under glass). Release on an entity → its dossier: every claim and
+// every Guest Book feature the substrate holds, menus with verbatim prices,
+// page-cited. The dossier is exactly as deep as the testimony — nothing
+// invented, honest absence rendered as absence.
+
+import CoreLocation
+import MapKit
+import SwiftUI
+
+// ─── The lens overlay ────────────────────────────────────────────────────────
+
+struct LoupeOverlay: View {
+    let pins: [ConciergeService.MapPin]
+    let proxy: MapProxy
+    /// Release over an entity opens its dossier.
+    let onExamine: (ConciergeService.MapPin) -> Void
+
+    @State private var fingerPoint: CGPoint?
+    @State private var nearest: ConciergeService.MapPin?
+    private let selectionTick = UISelectionFeedbackGenerator()
+
+    var body: some View {
+        GeometryReader { geo in
+            Color.clear
+                .contentShape(Rectangle())
+                .gesture(
+                    LongPressGesture(minimumDuration: 0.35)
+                        .onEnded { _ in Haptics.press() }
+                        .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+                        .onChanged { value in
+                            guard case .second(true, let drag) = value, let drag else { return }
+                            fingerPoint = drag.location
+                            sweep(to: drag.location)
+                        }
+                        .onEnded { value in
+                            if case .second(true, _) = value, let hit = nearest {
+                                Haptics.commit()
+                                onExamine(hit)
+                            }
+                            fingerPoint = nil
+                            nearest = nil
+                        }
+                )
+                .overlay {
+                    if let p = fingerPoint {
+                        lens(at: p, in: geo.size)
+                    }
+                }
+        }
+    }
+
+    /// Track the entity under the glass; tick when it changes.
+    private func sweep(to point: CGPoint) {
+        guard let coord = proxy.convert(point, from: .local) else { return }
+        let here = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+        var best: (pin: ConciergeService.MapPin, meters: Double)?
+        for pin in pins {
+            let d = here.distance(from: CLLocation(latitude: pin.lat, longitude: pin.lon))
+            if best == nil || d < best!.meters { best = (pin, d) }
+        }
+        // The lens "catches" within ~140 points of screen travel — approximate
+        // via meters using the current span (good enough for the tick feel).
+        let caught = best.flatMap { $0.meters < 400 ? $0.pin : nil }
+        if caught?.id != nearest?.id {
+            nearest = caught
+            if caught != nil { selectionTick.selectionChanged() }
+        }
+    }
+
+    @ViewBuilder
+    private func lens(at point: CGPoint, in size: CGSize) -> some View {
+        let lensY = max(70, point.y - 110)   // ride above the finger
+        VStack(spacing: 6) {
+            ZStack {
+                Circle()
+                    .fill(.regularMaterial)
+                    .frame(width: 120, height: 120)
+                    .overlay(Circle().stroke(Color.lofficielGold, lineWidth: 2.5))
+                    .shadow(radius: 6)
+                if let n = nearest {
+                    VStack(spacing: 3) {
+                        Circle()
+                            .fill(n.isFeatured ? Color.lofficielGold : IslandMapView.color(for: n.concierge_category))
+                            .frame(width: 10, height: 10)
+                        Text(n.name)
+                            .font(.caption.weight(.semibold))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                            .padding(.horizontal, 8)
+                        Text(n.concierge_category.replacingOccurrences(of: "_", with: " "))
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(width: 110)
+                } else {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if nearest != nil {
+                Text("release to examine")
+                    .font(.system(size: 9, weight: .medium))
+                    .kerning(1)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.regularMaterial, in: Capsule())
+            }
+        }
+        .position(x: min(max(70, point.x), size.width - 70), y: lensY)
+        .allowsHitTesting(false)
+        .animation(.easeOut(duration: 0.12), value: nearest?.id)
+    }
+}
+
+// ─── The dossier: what the substrate holds on one entity ────────────────────
+
+struct DossierSheet: View {
+    let pin: ConciergeService.MapPin
+
+    @State private var dossier: ConciergeService.Dossier?
+    @State private var loadError: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let url = NukeImage.thumb(pin.lead_image, width: 640) {
+                    Section {
+                        CachedAsyncImage(url: url) { image in
+                            image.resizable().scaledToFill()
+                        } placeholder: { Color(.secondarySystemBackground) }
+                        .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 150)
+                        .clipped()
+                        .listRowInsets(EdgeInsets())
+                    }
+                }
+
+                Section {
+                    RootedValueView(label: "category",
+                                    value: pin.concierge_category.replacingOccurrences(of: "_", with: " "),
+                                    status: .attributed)
+                    if let phone = pin.phone, !phone.isEmpty {
+                        RootedValueView(label: "contact", value: phone, status: .attributed, onDrill: {
+                            let digits = phone.filter { !$0.isWhitespace && $0 != "/" }
+                            if let url = URL(string: "tel:\(digits.prefix(14))") { UIApplication.shared.open(url) }
+                        })
+                    }
+                    if let ig = dossier?.org?.instagram, !ig.isEmpty {
+                        RootedValueView(label: "instagram", value: "@\(ig.replacingOccurrences(of: "@", with: ""))",
+                                        status: .attributed, onDrill: {
+                            if let url = URL(string: "https://instagram.com/\(ig.replacingOccurrences(of: "@", with: ""))") {
+                                UIApplication.shared.open(url)
+                            }
+                        })
+                    }
+                }
+
+                if let features = dossier?.features, !features.isEmpty {
+                    ForEach(Array(features.enumerated()), id: \.offset) { _, feature in
+                        featureSection(feature)
+                    }
+                } else if dossier != nil && !(pin.isFeatured) {
+                    // Honest absence: the substrate holds nothing deeper yet.
+                    Section {
+                        RootedValueView(label: "depth", value: "sourcing…", status: .pending,
+                                        decay: "no house testimony on file yet")
+                    }
+                }
+
+                if let loadError {
+                    Section { Text(loadError).font(.footnote).foregroundStyle(.red) }
+                }
+            }
+            .navigationTitle(pin.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .overlay {
+                if dossier == nil && loadError == nil { ProgressView() }
+            }
+            .task {
+                do { dossier = try await ConciergeService.dossier(orgId: pin.org_id) }
+                catch { loadError = error.localizedDescription }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func featureSection(_ f: ConciergeService.DossierFeature) -> some View {
+        Section {
+            if let items = f.details?.menu_items, !items.isEmpty {
+                ForEach(Array(items.prefix(14).enumerated()), id: \.offset) { _, item in
+                    RootedValueView(
+                        label: String(item.item?.prefix(46) ?? "—"),
+                        value: item.price_eur.map { "\(Int($0))€" } ?? "",
+                        status: .attributed
+                    )
+                }
+            }
+            if let chef = f.details?.chef, !chef.isEmpty {
+                RootedValueView(label: "chef", value: chef, status: .attributed)
+            }
+            if let quote = f.details?.description_verbatim, !quote.isEmpty {
+                Text("“\(quote)”")
+                    .font(.footnote.italic())
+                    .foregroundStyle(.secondary)
+            }
+            if let src = f.source_url, let url = URL(string: src) {
+                Link(destination: url) {
+                    Label("Open the page", systemImage: "book")
+                        .font(.footnote)
+                }
+            }
+        } header: {
+            Text("Guest Book 2024 · p.\(f.printed_page ?? f.page) · \(f.feature_kind)")
+        }
+    }
+}

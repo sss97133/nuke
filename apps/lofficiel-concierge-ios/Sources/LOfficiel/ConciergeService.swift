@@ -231,6 +231,44 @@ enum ConciergeService {
         let res: MapResponse = try await call(["action": "map"])
         return res.pins
     }
+
+    // ─── The dossier (the loupe's payload) ───────────────────────────────────
+
+    struct DossierOrg: Codable {
+        let org_id: String?
+        let instagram: String?
+        let website: String?
+        let subcategory: String?
+    }
+
+    struct MenuItem: Codable {
+        let item: String?
+        let price_eur: Double?
+    }
+
+    struct FeatureDetails: Codable {
+        let menu_items: [MenuItem]?
+        let chef: String?
+        let description_verbatim: String?
+    }
+
+    struct DossierFeature: Codable {
+        let page: Int
+        let printed_page: Int?
+        let feature_kind: String
+        let details: FeatureDetails?
+        let source_url: String?
+    }
+
+    struct Dossier: Codable {
+        let org: DossierOrg?
+        let features: [DossierFeature]
+    }
+
+    /// Everything the substrate holds on one org — exactly as deep as the testimony.
+    static func dossier(orgId: String) async throws -> Dossier {
+        try await call(["action": "dossier", "brief": ["org_id": orgId]])
+    }
 }
 
 // ─── Claim → RootedValue bridge ──────────────────────────────────────────────

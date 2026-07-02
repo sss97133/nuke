@@ -389,9 +389,9 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
     const { action, brief, selections } = await req.json();
-    // `rules` and `map` need no brief — pure catalog reads; everything else
-    // requires brief.needs.
-    if (action !== "rules" && action !== "map" && !brief?.needs?.length) {
+    // `rules`, `map`, `dossier` need no brief.needs — pure catalog reads;
+    // everything else requires them.
+    if (!["rules", "map", "dossier"].includes(action) && !brief?.needs?.length) {
       return new Response(JSON.stringify({ error: "brief.needs required" }), { status: 400, headers: CORS });
     }
     switch (action) {
@@ -428,6 +428,26 @@ Deno.serve(async (req: Request) => {
             };
           });
         return new Response(JSON.stringify({ pins }), { headers: CORS });
+      }
+      case "dossier": {
+        // The loupe's payload: everything the substrate holds on one org —
+        // its claims, and every Guest Book feature (menus with verbatim
+        // prices, editorials, ads) page-cited. Nothing invented: the dossier
+        // is exactly as deep as the testimony.
+        const orgId = brief?.org_id ?? selections?.org_id;
+        if (!orgId) {
+          return new Response(JSON.stringify({ error: "org_id required (pass as brief.org_id)" }), { status: 400, headers: CORS });
+        }
+        const [{ data: org, error: orgErr }, { data: feats, error: featErr }] = await Promise.all([
+          supabase.from("concierge_supply_stbarth").select("*").eq("org_id", orgId).maybeSingle(),
+          supabase.from("publication_features")
+            .select("page, printed_page, feature_kind, details, source_url")
+            .eq("org_id", orgId)
+            .order("page"),
+        ]);
+        if (orgErr) throw orgErr;
+        if (featErr) throw featErr;
+        return new Response(JSON.stringify({ org, features: feats ?? [] }), { headers: CORS });
       }
       case "rules": {
         const { data, error } = await supabase
