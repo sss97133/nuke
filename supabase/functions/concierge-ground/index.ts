@@ -241,8 +241,22 @@ async function ground(brief: Brief, tree: NeedNode[]) {
   return grounded;
 }
 
+// ── caller identity: the P7 promote seam ─────────────────────────────────────
+// The app sends the signed-in user's JWT when a session exists (anon key
+// otherwise). A real user's assemble stamps their identity on the quote —
+// the local brief promotes itself the moment they sign in; profile absorbed,
+// never asked (C2).
+async function callerIdentity(req: Request): Promise<{ id: string; email: string | null } | null> {
+  const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!jwt) return null;
+  const { data, error } = await supabase.auth.getUser(jwt);
+  if (error || !data?.user) return null;   // the bare anon key is not a user
+  return { id: data.user.id, email: data.user.email ?? null };
+}
+
 // ── assemble: fold into an 'assembling' quote + sourcing tasks ───────────────
-async function assemble(brief: Brief, selections?: Record<string, string>) {
+async function assemble(brief: Brief, selections?: Record<string, string>,
+                        identity?: { id: string; email: string | null } | null) {
   const tree = await decompose(brief);
   const grounded = await ground(brief, tree);
 
@@ -287,12 +301,13 @@ async function assemble(brief: Brief, selections?: Record<string, string>) {
     .from("concierge_quotes")
     .insert({
       status: "assembling",
-      brief,
+      brief: identity ? { ...brief, client_user_id: identity.id } : brief,
       need_tree: tree,
       line_items,
       arrival_date: brief.arrival,
       departure_date: brief.departure,
       guest_count: brief.guests,
+      guest_email: identity?.email ?? null,
       request_summary: brief.notes ?? `${brief.needs?.join(", ")} · ${brief.guests ?? "?"} guests`,
     })
     .select("id, status, line_items, need_tree, created_at")
@@ -349,7 +364,8 @@ Deno.serve(async (req: Request) => {
         return new Response(JSON.stringify({ need_tree: tree, grounded }), { headers: CORS });
       }
       case "assemble": {
-        const result = await assemble(brief, selections);
+        const identity = await callerIdentity(req);
+        const result = await assemble(brief, selections, identity);
         return new Response(JSON.stringify(result), { headers: CORS });
       }
       default:
