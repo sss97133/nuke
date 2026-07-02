@@ -8,6 +8,7 @@
 // claim arrives with its source DNA or an honest demotion status.
 
 import AuthenticationServices
+import CoreLocation
 import Foundation
 import Supabase
 
@@ -200,6 +201,31 @@ enum ConciergeService {
     static func fetchRules() async throws -> [Rule] {
         let res: RulesResponse = try await call(["action": "rules"])
         return res.rules
+    }
+
+    // ─── The island map ──────────────────────────────────────────────────────
+
+    struct MapPin: Codable, Identifiable {
+        let org_id: String
+        let name: String
+        let concierge_category: String
+        let relevance_tier: Int
+        let phone: String?
+        let lead_image: String?
+        let lat: Double
+        let lon: Double
+        var id: String { org_id }
+        var coordinate: CLLocationCoordinate2D {
+            CLLocationCoordinate2D(latitude: lat, longitude: lon)
+        }
+    }
+
+    private struct MapResponse: Codable { let pins: [MapPin] }
+
+    /// Every luxury-relevant org with real coordinates. Pure catalog read.
+    static func mapPins() async throws -> [MapPin] {
+        let res: MapResponse = try await call(["action": "map"])
+        return res.pins
     }
 }
 

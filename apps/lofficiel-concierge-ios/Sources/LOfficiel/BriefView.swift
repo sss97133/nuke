@@ -87,6 +87,13 @@ struct BriefView: View {
             }
             .navigationTitle("L'Officiel")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    NavigationLink {
+                        IslandMapView()
+                    } label: {
+                        Image(systemName: "map")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showingSignIn = true

@@ -339,12 +339,35 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
     const { action, brief, selections } = await req.json();
-    // `rules` needs no brief — it feeds the on-device T0 cache so anticipation
-    // runs offline; everything else requires brief.needs.
-    if (action !== "rules" && !brief?.needs?.length) {
+    // `rules` and `map` need no brief — pure catalog reads; everything else
+    // requires brief.needs.
+    if (action !== "rules" && action !== "map" && !brief?.needs?.length) {
       return new Response(JSON.stringify({ error: "brief.needs required" }), { status: 400, headers: CORS });
     }
     switch (action) {
+      case "map": {
+        // The island, all at once: every luxury-relevant org with real
+        // coordinates. Pure catalog read — no client context involved.
+        const { data, error } = await supabase
+          .from("concierge_supply_stbarth")
+          .select("org_id, name, concierge_category, relevance_tier, phone, lead_image")
+          .lte("relevance_tier", 3);
+        if (error) throw error;
+        // One filtered query, joined in memory — an .in() with 1,171 uuids
+        // blows the PostgREST URL limit (learned by 500).
+        const { data: orgs, error: orgErr } = await supabase
+          .from("organizations")
+          .select("id, latitude, longitude")
+          .eq("metadata->>project", "lofficiel-concierge")
+          .not("latitude", "is", null);
+        if (orgErr) throw orgErr;
+        const coords: Record<string, { lat: number; lon: number }> = {};
+        for (const o of orgs ?? []) coords[o.id] = { lat: o.latitude, lon: o.longitude };
+        const pins = (data ?? [])
+          .filter((r) => coords[r.org_id])
+          .map((r) => ({ ...r, ...coords[r.org_id] }));
+        return new Response(JSON.stringify({ pins }), { headers: CORS });
+      }
       case "rules": {
         const { data, error } = await supabase
           .from("dependency_rules")
