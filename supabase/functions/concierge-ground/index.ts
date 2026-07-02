@@ -183,45 +183,95 @@ async function groundVillas(brief: Brief) {
   });
 }
 
+// The endorsement layer: org_id → its strongest Guestbook feature (menu >
+// editorial > listing > ad). Featured-by-the-house is THE ranking signal —
+// taste is what the house printed, not what a scraper found.
+const FEATURE_RANK: Record<string, number> = { menu: 0, editorial: 1, profile: 2, listing: 3, ad: 4 };
+async function houseEndorsements(): Promise<Map<string, { page: number; printed_page: number | null; feature_kind: string; source_url: string | null }>> {
+  const { data, error } = await supabase
+    .from("publication_features")
+    .select("org_id, page, printed_page, feature_kind, source_url")
+    .not("org_id", "is", null);
+  if (error) throw error;
+  const best = new Map<string, { page: number; printed_page: number | null; feature_kind: string; source_url: string | null }>();
+  for (const f of data ?? []) {
+    const cur = best.get(f.org_id);
+    if (!cur || (FEATURE_RANK[f.feature_kind] ?? 9) < (FEATURE_RANK[cur.feature_kind] ?? 9)) {
+      best.set(f.org_id, f);
+    }
+  }
+  return best;
+}
+
 async function groundService(need: string) {
   const category = NEED_CATEGORY[need];
   if (!category || category === "villa") return [];
-  const { data, error } = await supabase
-    .from("concierge_supply_stbarth")
-    .select("org_id, name, city, concierge_category, relevance_tier, price_low, price_high, phone, website, lead_image, source")
-    .eq("concierge_category", category)
-    .lte("relevance_tier", 3)
-    .order("relevance_tier")
-    .order("lead_image", { ascending: false, nullsFirst: false })
-    .limit(5);
+  const [{ data, error }, endorsements] = await Promise.all([
+    supabase
+      .from("concierge_supply_stbarth")
+      .select("org_id, name, city, concierge_category, relevance_tier, price_low, price_high, phone, website, lead_image, source")
+      .eq("concierge_category", category)
+      .lte("relevance_tier", 3)
+      .order("relevance_tier")
+      .order("lead_image", { ascending: false, nullsFirst: false })
+      .limit(15),
+    houseEndorsements(),
+  ]);
   if (error) throw error;
 
-  return (data ?? []).map((s) => {
-    const price: Claim = s.price_low != null
+  // Endorsed first, then tier, then imaged — the house's edit leads the tray.
+  const ranked = (data ?? []).sort((a, b) => {
+    const ea = endorsements.has(a.org_id) ? 0 : 1;
+    const eb = endorsements.has(b.org_id) ? 0 : 1;
+    if (ea !== eb) return ea - eb;
+    if (a.relevance_tier !== b.relevance_tier) return a.relevance_tier - b.relevance_tier;
+    return (b.lead_image ? 1 : 0) - (a.lead_image ? 1 : 0);
+  }).slice(0, 5);
+
+  return ranked.map((s) => {
+    const e = endorsements.get(s.org_id);
+    const house: Claim | null = e
       ? {
-          label: "from", value: s.price_low, currency: "USD",
-          status: "PROJECTED", source: s.source, method: "directory_range",
-          observed_at: null, bindable: false,
+          label: "the house",
+          value: `Guest Book 2024 · p.${e.printed_page ?? e.page}`,
+          status: "GROUNDED",
+          source: e.source_url,
+          method: `publication_${e.feature_kind}`,
+          observed_at: null,
+          bindable: false,
         }
-      : {
-          label: "price", value: null, status: "ON_REQUEST",
-          source: null, method: null, observed_at: null, bindable: false,
-        };
-    const contact: Claim = s.phone
-      ? {
-          label: "contact", value: s.phone, status: "GROUNDED",
-          source: s.source, method: "directory", observed_at: null, bindable: false,
-        }
-      : {
-          label: "contact", value: null, status: "SOURCING",
-          source: null, method: null, observed_at: null, bindable: false,
-        };
-    return {
-      entity_type: "organization", entity_id: s.org_id, name: s.name,
-      region: s.city, lead_image: s.lead_image,
-      claims: { price, contact },
-    };
+      : null;
+    return withServiceClaims(s, house);
   });
+}
+
+function withServiceClaims(s: any, house: Claim | null) {
+  const price: Claim = s.price_low != null
+    ? {
+        label: "from", value: s.price_low, currency: "USD",
+        status: "PROJECTED", source: s.source, method: "directory_range",
+        observed_at: null, bindable: false,
+      }
+    : {
+        label: "price", value: null, status: "ON_REQUEST",
+        source: null, method: null, observed_at: null, bindable: false,
+      };
+  const contact: Claim = s.phone
+    ? {
+        label: "contact", value: s.phone, status: "GROUNDED",
+        source: s.source, method: "directory", observed_at: null, bindable: false,
+      }
+    : {
+        label: "contact", value: null, status: "SOURCING",
+        source: null, method: null, observed_at: null, bindable: false,
+      };
+  const claims: Record<string, Claim> = { price, contact };
+  if (house) claims.house = house;
+  return {
+    entity_type: "organization", entity_id: s.org_id, name: s.name,
+    region: s.city, lead_image: s.lead_image,
+    claims,
+  };
 }
 
 async function ground(brief: Brief, tree: NeedNode[]) {
