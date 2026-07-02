@@ -182,38 +182,70 @@ struct IslandMapView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// The probability cloud — every geocoded org as a soft radial bloom,
-    /// colored by its source data, blurred into heat. Locality-grade orgs
-    /// live ONLY here; address-grade orgs hand over to particles on zoom.
-    /// Pure mercator-linear math over a 0.1° island — no per-frame MapKit calls.
+    /// The probability cloud as a GOLD INK WASH — the artist's hand, not a
+    /// thermal camera. Density is a magnitude job: ONE hue, light→dark
+    /// (cream wash → gold → deep amber core), never seven category colors
+    /// multiplying to mud (that version was shit; Skylar said so; he was right).
+    /// Category identity lives in the particles and chips, never the cloud.
+    ///
+    /// Two-pass accumulated-alpha wash: blooms drawn into a clip layer where
+    /// overlap accumulates opacity, then ONE gold fill through the mask —
+    /// dense areas saturate toward the hue's own dark end, structurally unable
+    /// to go muddy. A tighter second pass inks the amber core only where
+    /// density genuinely stacks. Pure mercator-linear math, no per-frame MapKit.
     private struct HeatLayer: View {
         let pins: [ConciergeService.MapPin]
         let region: MKCoordinateRegion
         let intensity: Double   // 1 = full cloud, 0 = collapsed
 
+        private static let wash = Color(red: 0.78, green: 0.64, blue: 0.36)   // gold ink
+        private static let core = Color(red: 0.47, green: 0.34, blue: 0.12)   // deep amber
+
         var body: some View {
             Canvas { ctx, size in
                 let latMin = region.center.latitude - region.span.latitudeDelta / 2
                 let lonMin = region.center.longitude - region.span.longitudeDelta / 2
-                for pin in pins {
+
+                func point(_ pin: ConciergeService.MapPin) -> CGPoint? {
                     let x = (pin.lon - lonMin) / region.span.longitudeDelta * size.width
                     let y = (1 - (pin.lat - latMin) / region.span.latitudeDelta) * size.height
-                    guard x > -60, x < size.width + 60, y > -60, y < size.height + 60 else { continue }
-                    let base = IslandMapView.color(for: pin.concierge_category)
-                    let r: CGFloat = pin.isParticle ? 22 : 34   // coarse data blooms wider
-                    let rect = CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)
-                    ctx.fill(
-                        Path(ellipseIn: rect),
-                        with: .radialGradient(
-                            Gradient(colors: [base.opacity(0.42 * intensity), base.opacity(0)]),
-                            center: CGPoint(x: x, y: y),
-                            startRadius: 0, endRadius: r
-                        )
-                    )
+                    guard x > -70, x < size.width + 70, y > -70, y < size.height + 70 else { return nil }
+                    return CGPoint(x: x, y: y)
                 }
+
+                // Kernels are constant ON THE GROUND (degrees), not on screen —
+                // zooming out shrinks the blooms so density stays a signal
+                // instead of saturating the whole island into sepia tint.
+                func washPass(kernelDegrees: Double, alpha: Double, ink: Color, maxOpacity: Double) {
+                    let radius = max(6, CGFloat(kernelDegrees / region.span.latitudeDelta) * size.height)
+                    ctx.drawLayer { layer in
+                        layer.clipToLayer(opacity: maxOpacity) { mask in
+                            for pin in pins {
+                                guard let p = point(pin) else { continue }
+                                let r = pin.isParticle ? radius : radius * 1.4  // coarse data washes wider
+                                let rect = CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
+                                mask.fill(
+                                    Path(ellipseIn: rect),
+                                    with: .radialGradient(
+                                        Gradient(colors: [.white.opacity(alpha), .white.opacity(0)]),
+                                        center: p, startRadius: 0, endRadius: r
+                                    )
+                                )
+                            }
+                        }
+                        layer.fill(Path(CGRect(origin: .zero, size: size)), with: .color(ink))
+                    }
+                }
+
+                // Pass 1 — the wash (~440m kernel): a lone org is a visible
+                // cream breath; 3-4 neighbors reach full gold. Between "sepia
+                // everywhere" (α.32) and "invisible" (α.11) — both simulated.
+                washPass(kernelDegrees: 0.004, alpha: 0.20 * intensity, ink: Self.wash, maxOpacity: 0.6 * intensity)
+                // Pass 2 — the amber core (~170m kernel): only real clusters ink.
+                washPass(kernelDegrees: 0.0016, alpha: 0.12 * intensity, ink: Self.core, maxOpacity: 0.5 * intensity)
             }
-            .blur(radius: 10)
-            .blendMode(.plusDarker)
+            .blur(radius: 5)
+            .allowsHitTesting(false)
         }
     }
 
