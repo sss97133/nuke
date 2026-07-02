@@ -214,7 +214,11 @@ enum ConciergeService {
         let lead_image: String?
         let lat: Double
         let lon: Double
+        /// House-featured (Guestbook) — prominence is curated, never inherited.
+        var featured: Bool? = nil
+        var featured_page: Int? = nil
         var id: String { org_id }
+        var isFeatured: Bool { featured ?? false }
         var coordinate: CLLocationCoordinate2D {
             CLLocationCoordinate2D(latitude: lat, longitude: lon)
         }

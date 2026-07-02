@@ -42,7 +42,8 @@ struct BriefView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        // No NavigationStack of its own — pushed from the island (the root stack).
+        Group {
             Form {
                 Section("The ask") {
                     FlowChips(options: Config.needVocabulary, selection: $selectedNeeds)
@@ -87,13 +88,6 @@ struct BriefView: View {
             }
             .navigationTitle("L'Officiel")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    NavigationLink {
-                        IslandMapView()
-                    } label: {
-                        Image(systemName: "map")
-                    }
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showingSignIn = true

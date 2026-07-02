@@ -413,9 +413,20 @@ Deno.serve(async (req: Request) => {
         if (orgErr) throw orgErr;
         const coords: Record<string, { lat: number; lon: number }> = {};
         for (const o of orgs ?? []) coords[o.id] = { lat: o.latitude, lon: o.longitude };
+        // Prominence is curated, never inherited: house-featured orgs carry
+        // their Guestbook page and render with a name; the rest are quiet dots.
+        const endorsements = await houseEndorsements();
         const pins = (data ?? [])
           .filter((r) => coords[r.org_id])
-          .map((r) => ({ ...r, ...coords[r.org_id] }));
+          .map((r) => {
+            const e = endorsements.get(r.org_id);
+            return {
+              ...r,
+              ...coords[r.org_id],
+              featured: !!e,
+              featured_page: e?.printed_page ?? e?.page ?? null,
+            };
+          });
         return new Response(JSON.stringify({ pins }), { headers: CORS });
       }
       case "rules": {

@@ -14,6 +14,7 @@ struct IslandMapView: View {
     @State private var loadError: String?
     @State private var selected: ConciergeService.MapPin?
     @State private var activeCategories: Set<String> = []
+    @AppStorage("mapImagery") private var imagery = false   // standard ↔ satellite
 
     // St Barth, whole-island frame.
     private static let island = MapCameraPosition.region(
@@ -34,14 +35,39 @@ struct IslandMapView: View {
     var body: some View {
         Map(initialPosition: Self.island) {
             ForEach(visible) { pin in
-                Annotation(pin.name, coordinate: pin.coordinate) {
-                    Circle()
-                        .fill(Self.color(for: pin.concierge_category))
-                        .frame(width: 10, height: 10)
-                        .overlay(Circle().stroke(.white, lineWidth: 1.5))
-                        .onTapGesture { selected = pin }
+                if pin.isFeatured {
+                    // The house's editorial layer — the only names on the island.
+                    Annotation(pin.name, coordinate: pin.coordinate) {
+                        Circle()
+                            .fill(Color.lofficielGold)
+                            .frame(width: 14, height: 14)
+                            .overlay(Circle().stroke(.white, lineWidth: 2))
+                            .shadow(radius: 2)
+                            .onTapGesture { selected = pin }
+                    }
+                } else {
+                    Annotation(pin.name, coordinate: pin.coordinate) {
+                        Circle()
+                            .fill(Self.color(for: pin.concierge_category))
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().stroke(.white, lineWidth: 1))
+                            .onTapGesture { selected = pin }
+                    }
+                    .annotationTitles(.hidden)
                 }
-                .annotationTitles(.hidden)
+            }
+        }
+        // Apple's POI layer is silenced: nothing renders that the house
+        // didn't choose. Prominence on this island is curated, not inherited.
+        .mapStyle(imagery ? .hybrid(pointsOfInterest: .excludingAll)
+                          : .standard(pointsOfInterest: .excludingAll))
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    imagery.toggle()
+                } label: {
+                    Image(systemName: imagery ? "map" : "globe.americas.fill")
+                }
             }
         }
         .overlay(alignment: .top) {
@@ -80,6 +106,19 @@ struct IslandMapView: View {
         .sheet(item: $selected) { pin in
             PinSheet(pin: pin)
                 .presentationDetents([.height(260)])
+        }
+        .safeAreaInset(edge: .bottom) {
+            NavigationLink {
+                BriefView()
+            } label: {
+                Text("DEVELOP A BRIEF")
+                    .font(.headline)
+                    .kerning(2)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.horizontal)
+            .padding(.bottom, 6)
         }
         .task {
             do { pins = try await ConciergeService.mapPins() }

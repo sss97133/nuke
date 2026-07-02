@@ -39,10 +39,12 @@ struct LOfficielApp: App {
                     budget_weekly: nil, notes: nil))
             }
         } else {
-            BriefView()
+            // The island is the front door (Skylar, 2026-07-02: forms get
+            // blank stares; the map got asked for). The brief is one tap in.
+            NavigationStack { IslandMapView() }
         }
         #else
-        BriefView()
+        NavigationStack { IslandMapView() }
         #endif
     }
 
