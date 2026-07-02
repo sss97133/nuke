@@ -109,7 +109,7 @@ struct DarkroomView: View {
             if let demoted = need.demoted {
                 RootedValueView(label: "supply", value: "sourcing", status: .pending, decay: demoted)
             } else {
-                ForEach(need.candidates.prefix(3)) { candidate in
+                ForEach(need.candidates) { candidate in
                     candidateRow(candidate)
                 }
             }
@@ -170,7 +170,7 @@ struct DarkroomView: View {
     }
 
     private func orderedClaims(_ candidate: ConciergeService.Candidate) -> [ConciergeService.Claim] {
-        let order = ["price", "guests", "availability", "contact"]
+        let order = ["house", "price", "guests", "availability", "contact"]
         return candidate.claims
             .sorted { (order.firstIndex(of: $0.key) ?? 99) < (order.firstIndex(of: $1.key) ?? 99) }
             .map(\.value)
