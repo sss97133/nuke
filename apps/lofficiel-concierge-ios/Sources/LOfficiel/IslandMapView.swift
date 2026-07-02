@@ -17,6 +17,9 @@ struct IslandMapView: View {
     @AppStorage("mapImagery") private var imagery = false   // standard ↔ satellite
     @State private var loupeMode = false                     // the jeweler's glass
     @State private var examining: ConciergeService.MapPin?  // loupe release target
+    /// The electron rule: at distance the island is a probability cloud
+    /// (heat, colored by source data); zooming collapses it into particles.
+    @State private var visibleRegion: MKCoordinateRegion?
 
     // St Barth, whole-island frame.
     private static let island = MapCameraPosition.region(
@@ -28,6 +31,19 @@ struct IslandMapView: View {
 
     private var visible: [ConciergeService.MapPin] {
         activeCategories.isEmpty ? pins : pins.filter { activeCategories.contains($0.concierge_category) }
+    }
+
+    /// Zoom factor 0…1: 0 = whole-island (cloud), 1 = street level (particles).
+    private var collapse: Double {
+        guard let span = visibleRegion?.span.latitudeDelta else { return 0 }
+        return min(1, max(0, (0.055 - span) / 0.035))
+    }
+
+    /// Particles: address-grade only, and non-featured dots only materialize
+    /// as the cloud collapses. Featured are always particles — the house's
+    /// editorial layer never dissolves.
+    private var particles: [ConciergeService.MapPin] {
+        visible.filter { $0.isParticle && ($0.isFeatured || collapse > 0.35) }
     }
 
     private var presentCategories: [String] {
@@ -43,7 +59,7 @@ struct IslandMapView: View {
     @ViewBuilder
     private func mapBody(_ proxy: MapProxy) -> some View {
         Map(initialPosition: Self.island) {
-            ForEach(visible) { pin in
+            ForEach(particles) { pin in
                 if pin.isFeatured {
                     // The house's editorial layer — the only names on the island.
                     Annotation(pin.name, coordinate: pin.coordinate) {
@@ -105,9 +121,20 @@ struct IslandMapView: View {
                 Text(loadError).font(.footnote).foregroundStyle(.red).padding()
             }
         }
+        .onMapCameraChange(frequency: .continuous) { context in
+            visibleRegion = context.region
+        }
+        .overlay {
+            // The cloud: every geocoded org blurred into heat, colored by its
+            // own category, dissolving as the zoom collapses it into particles.
+            if collapse < 1, let region = visibleRegion {
+                HeatLayer(pins: visible, region: region, intensity: 1 - collapse)
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay {
             if loupeMode {
-                LoupeOverlay(pins: visible, proxy: proxy) { hit in
+                LoupeOverlay(pins: visible.filter(\.isParticle), proxy: proxy) { hit in
                     examining = hit
                 }
             }
@@ -153,6 +180,41 @@ struct IslandMapView: View {
         }
         .navigationTitle("St Barth")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// The probability cloud — every geocoded org as a soft radial bloom,
+    /// colored by its source data, blurred into heat. Locality-grade orgs
+    /// live ONLY here; address-grade orgs hand over to particles on zoom.
+    /// Pure mercator-linear math over a 0.1° island — no per-frame MapKit calls.
+    private struct HeatLayer: View {
+        let pins: [ConciergeService.MapPin]
+        let region: MKCoordinateRegion
+        let intensity: Double   // 1 = full cloud, 0 = collapsed
+
+        var body: some View {
+            Canvas { ctx, size in
+                let latMin = region.center.latitude - region.span.latitudeDelta / 2
+                let lonMin = region.center.longitude - region.span.longitudeDelta / 2
+                for pin in pins {
+                    let x = (pin.lon - lonMin) / region.span.longitudeDelta * size.width
+                    let y = (1 - (pin.lat - latMin) / region.span.latitudeDelta) * size.height
+                    guard x > -60, x < size.width + 60, y > -60, y < size.height + 60 else { continue }
+                    let base = IslandMapView.color(for: pin.concierge_category)
+                    let r: CGFloat = pin.isParticle ? 22 : 34   // coarse data blooms wider
+                    let rect = CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)
+                    ctx.fill(
+                        Path(ellipseIn: rect),
+                        with: .radialGradient(
+                            Gradient(colors: [base.opacity(0.42 * intensity), base.opacity(0)]),
+                            center: CGPoint(x: x, y: y),
+                            startRadius: 0, endRadius: r
+                        )
+                    )
+                }
+            }
+            .blur(radius: 10)
+            .blendMode(.plusDarker)
+        }
     }
 
     /// One dot, full hand: tap = open (light click), long-press = the

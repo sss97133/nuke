@@ -217,8 +217,12 @@ enum ConciergeService {
         /// House-featured (Guestbook) — prominence is curated, never inherited.
         var featured: Bool? = nil
         var featured_page: Int? = nil
+        /// Geocode grade: 'address' collapses to a particle; 'locality'/'city_fallback'
+        /// may only ever render as heat (coarse data never fakes a point).
+        var precision: String? = nil
         var id: String { org_id }
         var isFeatured: Bool { featured ?? false }
+        var isParticle: Bool { (precision ?? "address") == "address" }
         var coordinate: CLLocationCoordinate2D {
             CLLocationCoordinate2D(latitude: lat, longitude: lon)
         }

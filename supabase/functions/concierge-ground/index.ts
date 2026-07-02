@@ -404,15 +404,23 @@ Deno.serve(async (req: Request) => {
           .lte("relevance_tier", 3);
         if (error) throw error;
         // One filtered query, joined in memory — an .in() with 1,171 uuids
-        // blows the PostgREST URL limit (learned by 500).
+        // blows the PostgREST URL limit (learned by 500). Precision rides
+        // along: address-grade renders as a particle; locality-grade may only
+        // ever be heat (the electron rule — coarse data never fakes a point).
         const { data: orgs, error: orgErr } = await supabase
           .from("organizations")
-          .select("id, latitude, longitude")
+          .select("id, latitude, longitude, metadata->geocode->>precision")
           .eq("metadata->>project", "lofficiel-concierge")
           .not("latitude", "is", null);
         if (orgErr) throw orgErr;
-        const coords: Record<string, { lat: number; lon: number }> = {};
-        for (const o of orgs ?? []) coords[o.id] = { lat: o.latitude, lon: o.longitude };
+        const coords: Record<string, { lat: number; lon: number; precision: string }> = {};
+        for (const o of orgs ?? []) {
+          coords[o.id] = {
+            lat: o.latitude,
+            lon: o.longitude,
+            precision: (o as any).precision ?? "address",
+          };
+        }
         // Prominence is curated, never inherited: house-featured orgs carry
         // their Guestbook page and render with a name; the rest are quiet dots.
         const endorsements = await houseEndorsements();
