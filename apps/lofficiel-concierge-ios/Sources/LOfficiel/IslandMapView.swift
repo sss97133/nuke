@@ -20,6 +20,11 @@ struct IslandMapView: View {
     /// The electron rule: at distance the island is a probability cloud
     /// (heat, colored by source data); zooming collapses it into particles.
     @State private var visibleRegion: MKCoordinateRegion?
+    /// The thermal field, computed only when the camera RESTS — radiance
+    /// never swims under a gesture; it glows back in when the map settles.
+    @State private var thermalGrid: DensityField.Grid?
+    @State private var contoursVisible = false
+    @State private var canvasSize: CGSize = .zero
 
     // St Barth, whole-island frame.
     private static let island = MapCameraPosition.region(
@@ -78,6 +83,11 @@ struct IslandMapView: View {
         // didn't choose. Prominence on this island is curated, not inherited.
         .mapStyle(imagery ? .hybrid(pointsOfInterest: .excludingAll)
                           : .standard(pointsOfInterest: .excludingAll))
+        // The thermal ground: zoomed out, the island is seen through the
+        // lens at night — the dark map is what lets the radiance EMIT.
+        // Zooming in returns daylight with the particles.
+        .environment(\.colorScheme, (collapse < 0.55 && !imagery) ? .dark : .light)
+        .animation(.easeInOut(duration: 0.5), value: collapse < 0.55)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -123,14 +133,25 @@ struct IslandMapView: View {
         }
         .onMapCameraChange(frequency: .continuous) { context in
             visibleRegion = context.region
+            if contoursVisible { withAnimation(.easeOut(duration: 0.15)) { contoursVisible = false } }
+        }
+        .onMapCameraChange(frequency: .onEnd) { context in
+            visibleRegion = context.region
+            recomputeContours()
         }
         .overlay {
-            // The cloud: every geocoded org blurred into heat, colored by its
-            // own category, dissolving as the zoom collapses it into particles.
-            if collapse < 1, let region = visibleRegion {
-                HeatLayer(pins: visible, region: region, intensity: 1 - collapse)
-                    .allowsHitTesting(false)
+            // The cartographer's heat: gold isopleths over the density field.
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { canvasSize = geo.size; recomputeContours() }
+                    .onChange(of: geo.size) { _, s in canvasSize = s; recomputeContours() }
+                    .onChange(of: pins.count) { _, _ in recomputeContours() }
+                if collapse < 1, contoursVisible, let grid = thermalGrid, let region = visibleRegion {
+                    ThermalLayer(grid: grid, intensity: 1 - collapse, region: region)
+                        .transition(.opacity)
+                }
             }
+            .allowsHitTesting(false)
         }
         .overlay {
             if loupeMode {
@@ -175,7 +196,10 @@ struct IslandMapView: View {
             .padding(.bottom, 6)
         }
         .task {
-            do { pins = try await ConciergeService.mapPins() }
+            do {
+                pins = try await ConciergeService.mapPins()
+                recomputeContours()
+            }
             catch { loadError = "Could not reach the concierge — \(error.localizedDescription)" }
         }
         .navigationTitle("St Barth")
@@ -289,6 +313,19 @@ struct IslandMapView: View {
             } preview: {
                 PinSheet(pin: pin)
             }
+    }
+
+    private func recomputeContours() {
+        guard let region = visibleRegion ?? Self.island.region, !visible.isEmpty,
+              canvasSize.width > 0 else { return }
+        let pinsSnapshot = visible
+        Task.detached(priority: .userInitiated) {
+            let result = DensityField.grid(pins: pinsSnapshot, region: region)
+            await MainActor.run {
+                thermalGrid = result
+                withAnimation(.easeIn(duration: 0.45)) { contoursVisible = true }
+            }
+        }
     }
 
     static func color(for category: String) -> Color {
