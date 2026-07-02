@@ -129,10 +129,18 @@ struct DarkroomView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 if let url = NukeImage.thumb(candidate.lead_image, width: 112) {
+                    // Monogram placeholder — the Sibarth image CDN restructured
+                    // (lead_image URLs 404, verified 2026-07-02); a letter tile
+                    // reads intentional while the re-scrape refreshes them.
                     CachedAsyncImage(url: url) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
-                        Color(.secondarySystemBackground)
+                        ZStack {
+                            Color(.secondarySystemBackground)
+                            Text(candidate.name.prefix(1))
+                                .font(.headline)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .frame(width: 56, height: 56)
                     .clipped()

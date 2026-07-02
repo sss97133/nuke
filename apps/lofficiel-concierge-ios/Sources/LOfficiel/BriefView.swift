@@ -132,7 +132,9 @@ private struct FlowChips: View {
                         .frame(maxWidth: .infinity, minHeight: 32)
                 }
                 .buttonStyle(.bordered)
-                .tint(isOn ? nil : Color.secondary)
+                // .tint(nil) resets to the system accent (blue), not the
+                // inherited gold — the brand color must be explicit here.
+                .tint(isOn ? .lofficielGold : Color.secondary)
             }
         }
         .padding(.vertical, 2)

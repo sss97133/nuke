@@ -8,6 +8,12 @@
 import SwiftUI
 import Supabase
 
+extension Color {
+    /// The gold — L'Officiel's ink on Apple's walls (C5). One constant so the
+    /// accent never drifts per-view.
+    static let lofficielGold = Color(red: 0.72, green: 0.60, blue: 0.35)
+}
+
 @main
 struct LOfficielApp: App {
     @StateObject private var session = SessionStore()
@@ -16,7 +22,7 @@ struct LOfficielApp: App {
         WindowGroup {
             rootView
                 .environmentObject(session)
-                .tint(Color(red: 0.72, green: 0.60, blue: 0.35))   // the gold, on the walls only
+                .tint(.lofficielGold)   // the gold, on the walls only
         }
     }
 
