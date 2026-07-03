@@ -126,3 +126,50 @@ synonym of an existing concept — if you need a thesaurus, you needed §1.
 7. §7 — migration file, WHY comment, live-verification notes, RLS posture?
 
 Seven questions, two minutes, and the schema compounds instead of forking.
+
+---
+
+## 10. DOMAIN BOUNDARIES — copy the grammar, never the table
+
+*Earned 2026-07-03: the concierge lead proposed rerouting trip events into
+`timeline_events` (1M vehicle rows) because the shape fit. The operator's
+instinct was right: that is pollution. Name the anti-pattern: **spine envy**
+— reaching for the big table because it is big.*
+
+Three moves exist when a new domain needs an organ the vehicle domain
+already has. A pro picks by this ladder:
+
+**1. SHARE only the commons.** Tables that are genuinely cross-domain by
+IDENTITY, not by shape: `organizations`, auth/users, `vault`,
+`agent_registry`/`agent_tasks`, `publications`/`publication_pages` (media
+library), `user_observations` (testimony), `geocoding_cache`. A domain may
+FK into the commons. Nothing else is shared.
+
+**2. COPY THE GRAMMAR (the default).** High-volume domain organs — events,
+evidence, milestones, executions, media — get a domain-prefixed table that
+ADOPTS the proven column grammar verbatim: `evidence_id` on milestones,
+`supporting_signals`/`contradicting_signals` on evidence, `price_paid`/
+`payment_id` on executions, the DNA quintuple everywhere. Shared shape means
+tooling, drills, and mental models transfer; disjoint storage means disjoint
+writers, disjoint migrations, disjoint blast radius. The mainframe is a
+mainframe OF THOUGHT — the thought transfers through this file, not through
+shared rows.
+
+Never share a write table across domains when: row cardinalities differ by
+~1000×; hot paths differ (batch scrape-hammering vs. client-facing p99); a
+migration on one domain could lock or reindex the other; or domain-specific
+NOT NULL columns (`vehicle_id`, `mileage_at_event`) would go nullable to
+accommodate the guest. Any one of these = separate table.
+
+**3. GENERALIZE only bottom-up, at the third tenant.** The entity-generic
+spine is extracted FROM working, parallel, same-grammar organs when a third
+domain proves the abstraction — never speculated in advance (speculative
+generality is how frameworks eat products). Even then, prefer a read-side
+union (views, search indexes) over a storage merge.
+
+**FORK the project (separate database) on any of:** an external licensee
+whose books must be provably separate; compliance separation (client
+identity, payments/KYC); operational divergence (one domain's batch load
+threatens the other's latency); spin-out/sale of the engine. **Design for
+fork-day now**: a domain's tables FK only into the commons, so the domain
+slice lifts out with a schema-filtered dump. Fork-ready, not forked.
