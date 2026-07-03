@@ -391,7 +391,7 @@ Deno.serve(async (req: Request) => {
     const { action, brief, selections } = await req.json();
     // `rules`, `map`, `dossier` need no brief.needs — pure catalog reads;
     // everything else requires them.
-    if (!["rules", "map", "dossier", "requests"].includes(action) && !brief?.needs?.length) {
+    if (!["rules", "map", "dossier", "requests", "directory"].includes(action) && !brief?.needs?.length) {
       return new Response(JSON.stringify({ error: "brief.needs required" }), { status: 400, headers: CORS });
     }
     switch (action) {
@@ -444,6 +444,76 @@ Deno.serve(async (req: Request) => {
           .gte("ends_at", new Date().toISOString())
           .order("starts_at");
         return new Response(JSON.stringify({ pins, pulse: pulse ?? [] }), { headers: CORS });
+      }
+      case "directory": {
+        // The island, downloadable — a real directory the client carries.
+        // St Barth has bad internet; the concierge cannot depend on signal.
+        // One snapshot: pins + org meta + every live public product. The
+        // device stores it and serves the map & dossiers offline; the network
+        // is then only for freshness and binding (a price shows offline from
+        // the last snapshot, but NEVER binds without a live re-ground).
+        const [{ data: supply }, { data: orgRows }, { data: pulse }] = await Promise.all([
+          supabase.from("concierge_supply_stbarth")
+            .select("org_id, name, concierge_category, relevance_tier, phone, lead_image, instagram, website, subcategory")
+            .lte("relevance_tier", 3),
+          supabase.from("organizations")
+            .select("id, latitude, longitude, website, metadata")
+            .eq("metadata->>project", "lofficiel-concierge")
+            .not("latitude", "is", null),
+          supabase.from("concierge_pulse")
+            .select("org_id, headline, note, starts_at, ends_at, source")
+            .gte("ends_at", new Date().toISOString()).order("starts_at"),
+        ]);
+
+        const meta: Record<string, { lat: number; lon: number; precision: string; website: string | null; m: Record<string, unknown> }> = {};
+        for (const o of orgRows ?? []) {
+          meta[o.id] = {
+            lat: o.latitude, lon: o.longitude,
+            precision: ((o.metadata as any)?.geocode?.precision) ?? "address",
+            website: o.website, m: (o.metadata as Record<string, unknown>) ?? {},
+          };
+        }
+        const endorsements = await houseEndorsements();
+        const orgs = (supply ?? [])
+          .filter((r) => meta[r.org_id])
+          .map((r) => {
+            const md = meta[r.org_id];
+            const rawImgs = [
+              ...(Array.isArray(md.m.images) ? md.m.images as string[] : []),
+              ...(Array.isArray(md.m.photos) ? md.m.photos as string[] : []),
+            ].filter((u) => typeof u === "string");
+            const photos = [...new Set(rawImgs)]
+              .filter((u) => !/logo|icon|favicon|placeholder|sprite|map[_.-]|\.svg/i.test(u)).slice(0, 8);
+            const e = endorsements.get(r.org_id);
+            const dead = !!md.m.website_dead_at;
+            return {
+              org_id: r.org_id, name: r.name, concierge_category: r.concierge_category,
+              relevance_tier: r.relevance_tier, phone: r.phone, lead_image: r.lead_image,
+              instagram: r.instagram ?? (md.m.instagram as string ?? null),
+              website: dead ? null : (r.website ?? md.website ?? null),
+              description: (md.m.description as string) ?? null,
+              photos,
+              lat: md.lat, lon: md.lon, precision: md.precision,
+              featured: !!e, featured_page: e?.printed_page ?? e?.page ?? null,
+            };
+          });
+
+        // Every live public product, paginated past PostgREST's 1k cap.
+        const products: unknown[] = [];
+        for (let from = 0; ; from += 1000) {
+          const { data: page, error: pErr } = await supabase.from("concierge_products")
+            .select("id, org_id, name, kind, price, currency, description, observed_at, trust, provenance")
+            .eq("status", "live").eq("access_tier", "public").eq("is_superseded", false)
+            .order("org_id").range(from, from + 999);
+          if (pErr) throw pErr;
+          products.push(...(page ?? []));
+          if ((page ?? []).length < 1000) break;
+        }
+
+        return new Response(JSON.stringify({
+          version: new Date().toISOString(),
+          orgs, products, pulse: pulse ?? [],
+        }), { headers: { ...CORS, "Cache-Control": "public, max-age=300" } });
       }
       case "dossier": {
         // The loupe's payload: everything the substrate holds on one org —

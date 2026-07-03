@@ -164,9 +164,10 @@ enum ConciergeService {
     private struct RulesResponse: Codable { let rules: [Rule] }
     private struct OrganError: Codable { let error: String }
 
-    private static func call<T: Decodable>(_ payload: [String: Any]) async throws -> T {
+    private static func call<T: Decodable>(_ payload: [String: Any], timeout: TimeInterval = 60) async throws -> T {
         var req = URLRequest(url: Config.groundFunctionURL)
         req.httpMethod = "POST"
+        req.timeoutInterval = timeout   // short on offline-first paths → fast local fallback
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         // Signed-in JWT when present (P7 promote path); anon otherwise.
         let token = client.auth.currentSession?.accessToken ?? Config.supabaseAnonKey
@@ -244,9 +245,32 @@ enum ConciergeService {
 
     /// Every luxury-relevant org with real coordinates. Pure catalog read.
     static func mapPins() async throws -> [MapPin] {
+        // Directory carried → serve the island from disk instantly (works with
+        // no signal), and refresh the pulse in the background, best-effort.
+        if IslandStore.shared.isDownloaded {
+            let local = IslandStore.shared.pins()
+            Task {
+                if let res: MapResponse = try? await call(["action": "map"], timeout: 8) {
+                    livePulse = res.pulse
+                }
+            }
+            return local
+        }
         let res: MapResponse = try await call(["action": "map"])
         livePulse = res.pulse
         return res.pins
+    }
+
+    // ─── The carried directory (offline-first) ───────────────────────────────
+
+    /// Download the whole island for offline use — the real directory the
+    /// client carries. Returns the org count landed.
+    @discardableResult
+    static func downloadDirectory() async throws -> Int {
+        let snap: IslandStore.Snapshot = try await call(["action": "directory"], timeout: 120)
+        try IslandStore.shared.save(snap)
+        livePulse = snap.pulse
+        return snap.orgs.count
     }
 
     // ─── The dossier (the loupe's payload) ───────────────────────────────────
@@ -283,6 +307,7 @@ enum ConciergeService {
 
     struct Product: Codable, Identifiable {
         let id: String
+        var org_id: String? = nil          // present in the directory snapshot
         let name: String
         let kind: String
         let price: Double?
@@ -291,10 +316,42 @@ enum ConciergeService {
         let observed_at: String?
         let trust: String?
         let provenance: ProductProvenance?
+        var org_id_value: String { org_id ?? "" }
         var priceLabel: String {
             guard let price else { return "on request" }
             let sym = (currency ?? "EUR") == "EUR" ? "€" : "$"
             return "\(Int(price))\(sym)"
+        }
+    }
+
+    /// One org as the downloadable directory carries it — enough for the map
+    /// and a full dossier with no signal.
+    struct DirectoryOrg: Codable {
+        let org_id: String
+        let name: String
+        let concierge_category: String
+        let relevance_tier: Int
+        let phone: String?
+        let lead_image: String?
+        let instagram: String?
+        let website: String?
+        let description: String?
+        let photos: [String]?
+        let lat: Double
+        let lon: Double
+        let precision: String?
+        let featured: Bool?
+        let featured_page: Int?
+
+        var asPin: MapPin {
+            MapPin(org_id: org_id, name: name, concierge_category: concierge_category,
+                   relevance_tier: relevance_tier, phone: phone, lead_image: lead_image,
+                   lat: lat, lon: lon, featured: featured, featured_page: featured_page,
+                   precision: precision)
+        }
+        var asDossierOrg: DossierOrg {
+            DossierOrg(org_id: org_id, instagram: instagram, website: website,
+                       subcategory: nil, description: description)
         }
     }
 
@@ -317,9 +374,18 @@ enum ConciergeService {
         var story: [StoryEvent] = []
     }
 
-    /// Everything the substrate holds on one org — exactly as deep as the testimony.
+    /// Everything the substrate holds on one org. Online: the full dossier
+    /// (features + story). Offline / bad signal: the carried directory dossier
+    /// (org + every product + photos) — served fast after a short network
+    /// attempt fails, so a dead connection never hangs the loupe.
     static func dossier(orgId: String) async throws -> Dossier {
-        try await call(["action": "dossier", "brief": ["org_id": orgId]])
+        if IslandStore.shared.isDownloaded {
+            if let net: Dossier = try? await call(["action": "dossier", "brief": ["org_id": orgId]], timeout: 6) {
+                return net
+            }
+            if let local = IslandStore.shared.dossier(orgId: orgId) { return local }
+        }
+        return try await call(["action": "dossier", "brief": ["org_id": orgId]])
     }
 
     // ─── The living request thread ───────────────────────────────────────────

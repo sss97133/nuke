@@ -26,6 +26,24 @@ struct IslandMapView: View {
     @State private var navRequests = false     // the living thread
     @AppStorage("houseGreeted") private var houseGreeted = false
     @AppStorage("guestName") private var guestName = ""
+    /// The carried directory: downloaded the whole island for offline use.
+    enum DirState { case none, downloading, carried }
+    @State private var directoryState: DirState = IslandStore.shared.isDownloaded ? .carried : .none
+
+    /// Pull the whole island to disk so the map & dossiers work with no signal.
+    private func ensureDirectory(force: Bool = false) async {
+        if directoryState == .carried && !force { return }
+        directoryState = .downloading
+        Haptics.touch()
+        do {
+            _ = try await ConciergeService.downloadDirectory()
+            pins = try await ConciergeService.mapPins()
+            directoryState = .carried
+            Haptics.commit()
+        } catch {
+            directoryState = IslandStore.shared.isDownloaded ? .carried : .none
+        }
+    }
 
     // St Barth, whole-island frame.
     private static let island = MapCameraPosition.region(
@@ -149,6 +167,18 @@ struct IslandMapView: View {
                 } label: {
                     Image(systemName: "tray")
                 }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await ensureDirectory(force: true) }
+                } label: {
+                    switch directoryState {
+                    case .downloading: ProgressView()
+                    case .carried:     Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.lofficielGold)
+                    case .none:        Image(systemName: "arrow.down.circle")
+                    }
+                }
+                .disabled(directoryState == .downloading)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -301,6 +331,11 @@ struct IslandMapView: View {
                 pins = try await ConciergeService.mapPins()
             }
             catch { loadError = "Could not reach the concierge — \(error.localizedDescription)" }
+            // First run online: silently carry the island so the next time
+            // signal is bad, the whole directory is already on the phone.
+            if !IslandStore.shared.isDownloaded {
+                await ensureDirectory()
+            }
         }
         .navigationTitle("St Barth")
         .navigationBarTitleDisplayMode(.inline)
