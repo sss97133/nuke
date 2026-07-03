@@ -14,6 +14,7 @@ struct RequestsView: View {
     @State private var labels: [String: String] = [:]
     @State private var loading = true
     @State private var loadError: String?
+    @State private var emptyLine: String?
 
     var body: some View {
         Group {
@@ -21,7 +22,11 @@ struct RequestsView: View {
                 ContentUnavailableView {
                     Label("Nothing with the house yet", systemImage: "tray")
                 } description: {
-                    Text("Choose from a menu, or develop a brief with L'O — your requests live here from then on.")
+                    Text(emptyLine ?? "Anything you choose on the island lands here.")
+                        .task {
+                            emptyLine = await HouseVoice.line(for: "requests_empty",
+                                context: .init(pulses: ConciergeService.livePulse))
+                        }
                 }
             } else {
                 List {
@@ -47,6 +52,7 @@ struct RequestsView: View {
                                 RootedValueView(label: "dates", value: "\(a) → \(d)", status: .attributed)
                             }
                         }
+                        .listRowBackground(Color.white.opacity(0.07))
                     }
                 }
             }

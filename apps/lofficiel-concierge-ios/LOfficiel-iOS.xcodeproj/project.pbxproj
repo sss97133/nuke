@@ -31,6 +31,7 @@
 		CE090E41300C077FE7E0A8F2 /* ConciergeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DD6A97D38C25D314AFA8FDD /* ConciergeService.swift */; };
 		DB35D57AE54C3BAE8D533FFA /* GreetingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 548C13A922F4CFCE69A9A7DD /* GreetingSheet.swift */; };
 		E44DE6B9074FE4175C58B433 /* Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BB05CDF88D1826C82E4AD8 /* Config.swift */; };
+		F985926C1F6461733DDB89DF /* HouseVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B3C1388D4713426B472C116 /* HouseVoice.swift */; };
 		FBE394D3AEFFD5FE2F0C95ED /* ClientComprehension.swift in Sources */ = {isa = PBXBuildFile; fileRef = 264649D628FF7F31C1232950 /* ClientComprehension.swift */; };
 /* End PBXBuildFile section */
 
@@ -39,6 +40,7 @@
 		0C5E50CE15DC86A2B0909584 /* BriefView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BriefView.swift; sourceTree = "<group>"; };
 		11BB05CDF88D1826C82E4AD8 /* Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Config.swift; sourceTree = "<group>"; };
 		17747866CC00155404B8C4F3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		1B3C1388D4713426B472C116 /* HouseVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseVoice.swift; sourceTree = "<group>"; };
 		264649D628FF7F31C1232950 /* ClientComprehension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientComprehension.swift; sourceTree = "<group>"; };
 		37DCCE98B87B0F214BCA8C12 /* RequestsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestsView.swift; sourceTree = "<group>"; };
 		3A5E88DDA46606A130ABC0B8 /* AgentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSheet.swift; sourceTree = "<group>"; };
@@ -89,6 +91,7 @@
 				548C13A922F4CFCE69A9A7DD /* GreetingSheet.swift */,
 				994CBEF20E46192E3E8905AA /* Haptics.swift */,
 				7AC9B215F879F186439A4FA8 /* HouseModel.swift */,
+				1B3C1388D4713426B472C116 /* HouseVoice.swift */,
 				4739A8E9F775DDC35336B697 /* IslandMapView.swift */,
 				A17E0009949522FBA756B421 /* LocalBriefStore.swift */,
 				DC6283968D59832B13D8AE69 /* LOfficielApp.swift */,
@@ -218,6 +221,7 @@
 				DB35D57AE54C3BAE8D533FFA /* GreetingSheet.swift in Sources */,
 				6027E24CC6F8CEC265494B05 /* Haptics.swift in Sources */,
 				BA4C888E39578516EF3B8342 /* HouseModel.swift in Sources */,
+				F985926C1F6461733DDB89DF /* HouseVoice.swift in Sources */,
 				C722C9B701543FB152AA9EF5 /* IslandMapView.swift in Sources */,
 				6AEB329ECEEAD826BF6ADBDA /* LOfficielApp.swift in Sources */,
 				76D49778D51BEE98AB6C3EEE /* LocalBriefStore.swift in Sources */,

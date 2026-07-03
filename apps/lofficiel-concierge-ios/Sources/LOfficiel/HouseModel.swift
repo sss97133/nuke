@@ -14,6 +14,10 @@
 import Foundation
 import FoundationModels
 
+private extension String {
+    func ifEmpty(_ sub: String) -> String { isEmpty ? sub : self }
+}
+
 @Generable
 struct BriefDraft {
     @Guide(description: "Need slugs, only from: villa_stay, chef, yacht_day, transport, provisioning, experience, dining, shopping")
@@ -50,6 +54,9 @@ enum HouseModel {
 
         What the house knows of this client (private, on this device only):
         \(digest)
+
+        Live on the island right now (dated, sourced pulses — usable):
+        \(ConciergeService.livePulse.map { "\($0.headline)" }.joined(separator: "; ").ifEmpty("nothing on the pulse"))
         """)
         let draft = try await session.respond(generating: BriefDraft.self) {
             utterance

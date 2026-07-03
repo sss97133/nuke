@@ -228,11 +228,24 @@ enum ConciergeService {
         }
     }
 
-    private struct MapResponse: Codable { let pins: [MapPin] }
+    struct Pulse: Codable, Hashable {
+        let org_id: String?
+        let headline: String
+        let note: String?
+        let starts_at: String
+        let ends_at: String
+        let source: String
+    }
+
+    private struct MapResponse: Codable { let pins: [MapPin]; var pulse: [Pulse] = [] }
+
+    /// Live pulses from the last map fetch — the whisper the voice speaks from.
+    static private(set) var livePulse: [Pulse] = []
 
     /// Every luxury-relevant org with real coordinates. Pure catalog read.
     static func mapPins() async throws -> [MapPin] {
         let res: MapResponse = try await call(["action": "map"])
+        livePulse = res.pulse
         return res.pins
     }
 

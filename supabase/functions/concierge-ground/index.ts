@@ -435,7 +435,15 @@ Deno.serve(async (req: Request) => {
               featured_page: e?.printed_page ?? e?.page ?? null,
             };
           });
-        return new Response(JSON.stringify({ pins }), { headers: CORS });
+        // The whisper layer: live pulses ride the map payload — the app's
+        // awareness of tonight comes from dated, sourced rows, never copy.
+        const { data: pulse } = await supabase
+          .from("concierge_pulse")
+          .select("org_id, headline, note, starts_at, ends_at, source")
+          .lte("starts_at", new Date().toISOString())
+          .gte("ends_at", new Date().toISOString())
+          .order("starts_at");
+        return new Response(JSON.stringify({ pins, pulse: pulse ?? [] }), { headers: CORS });
       }
       case "dossier": {
         // The loupe's payload: everything the substrate holds on one org —

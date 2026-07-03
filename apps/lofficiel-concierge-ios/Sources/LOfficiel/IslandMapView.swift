@@ -287,7 +287,7 @@ struct IslandMapView: View {
                 .preferredColorScheme(imagery ? .light : .dark)
         }
         .sheet(isPresented: Binding(get: { !houseGreeted }, set: { if $0 == false { houseGreeted = true } })) {
-            GreetingSheet(guestName: $guestName) { houseGreeted = true }
+            GreetingSheet(guestName: $guestName, onEnter: { houseGreeted = true }, pinCount: pins.count)
                 .presentationDetents([.medium])
                 .interactiveDismissDisabled(false)
                 .preferredColorScheme(.dark)

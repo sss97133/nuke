@@ -20,6 +20,7 @@ struct BriefView: View {
     @State private var rules: [ConciergeService.Rule] = LocalBriefStore.shared.loadRules()
     @State private var showingSignIn = false
     @State private var utterance = ""
+    @State private var composerPrompt = "Tell the house what you need…"
     @State private var composing = false
     @State private var composedNotes: String?
     @AppStorage("guestName") private var guestName = ""
@@ -80,8 +81,12 @@ struct BriefView: View {
                 if HouseModel.isAvailable {
                     Section {
                         HStack(spacing: 8) {
-                            TextField("Tell the house what you need…", text: $utterance, axis: .vertical)
+                            TextField(composerPrompt, text: $utterance, axis: .vertical)
                                 .lineLimit(1...3)
+                                .task {
+                                    composerPrompt = await HouseVoice.line(for: "composer",
+                                        context: .init(pulses: ConciergeService.livePulse, guestName: guestName))
+                                }
                             Button {
                                 compose()
                             } label: {
@@ -94,21 +99,25 @@ struct BriefView: View {
                             Text(composedNotes).font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    .listRowBackground(Color.white.opacity(0.07))
                 }
 
                 Section("The ask") {
                     FlowChips(options: Config.needVocabulary, selection: $selectedNeeds)
                 }
+                .listRowBackground(Color.white.opacity(0.07))
 
                 Section("Party") {
                     Stepper("Guests  \(guests)", value: $guests, in: 1...24)
                 }
+                .listRowBackground(Color.white.opacity(0.07))
 
                 Section("Dates") {
                     DatePicker("Arrival", selection: $arrival, displayedComponents: .date)
                     DatePicker("Departure", selection: $departure,
                                in: arrival..., displayedComponents: .date)
                 }
+                .listRowBackground(Color.white.opacity(0.07))
 
                 // The T0 proof: computed on-device from cached operator rules.
                 // Empty graph → the section does not exist. No guessed needs.
@@ -123,6 +132,7 @@ struct BriefView: View {
                             )
                         }
                     }
+                    .listRowBackground(Color.white.opacity(0.07))
                 }
 
                 Section {
@@ -136,9 +146,19 @@ struct BriefView: View {
                     }
                     .disabled(selectedNeeds.isEmpty)
                 }
+                .listRowBackground(Color.white.opacity(0.07))
             }
             .scrollContentBackground(.hidden)
-        .navigationTitle("L'Officiel")
+            .environment(\.defaultMinListRowHeight, 42)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Image("LOfficielWordmark")
+                    .resizable().renderingMode(.template).scaledToFit()
+                    .frame(height: 13)
+                    .foregroundStyle(Color.lofficielGold)
+            }
+        }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
