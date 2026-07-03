@@ -490,6 +490,10 @@ Deno.serve(async (req: Request) => {
         // The org's own imagery, held in the substrate since the site sweep
         // but never surfaced (the "boring tap" gap). Logos/maps/icons filtered.
         const meta = orgRow?.metadata ?? {};
+        // A dead/hijacked domain never gets a drill (one site now serves a
+        // gambling SEO farm) — the URL stays in the substrate as history,
+        // but the concierge won't hand a client a rotten link.
+        const siteDead = !!meta.website_dead_at;
         const rawImgs: string[] = [
           ...(Array.isArray(meta.images) ? meta.images : []),
           ...(Array.isArray(meta.photos) ? meta.photos : []),
@@ -499,8 +503,8 @@ Deno.serve(async (req: Request) => {
           .slice(0, 12);
         return new Response(JSON.stringify({
           org: org
-            ? { ...org, website: org.website ?? orgRow?.website ?? null, description: meta.description ?? null }
-            : (orgRow ? { website: orgRow.website, description: meta.description ?? null } : null),
+            ? { ...org, website: siteDead ? null : (org.website ?? orgRow?.website ?? null), description: meta.description ?? null }
+            : (orgRow ? { website: siteDead ? null : orgRow.website, description: meta.description ?? null } : null),
           photos,
           features,
           products: products ?? [],
