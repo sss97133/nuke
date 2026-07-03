@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		022CC72AC87520EA5F99DCC0 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDB7FECFEF6C05F59D369163 /* NetworkMonitor.swift */; };
+		178B7BCF40EA3EA837755C07 /* HouseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07AE0D20BE83EF49E88BDDD9 /* HouseView.swift */; };
 		1C4C53B86EB51D8DCDC8C0EF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C24F31172FC948160E105658 /* Assets.xcassets */; };
 		1FC1949946FED636271FCE3D /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = E7033073D674641D18280EFD /* GRDB */; };
 		29CEA87737FC46D970B17F10 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 17747866CC00155404B8C4F3 /* PrivacyInfo.xcprivacy */; };
@@ -37,6 +38,7 @@
 
 /* Begin PBXFileReference section */
 		06BD328056E341443D6AECF1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		07AE0D20BE83EF49E88BDDD9 /* HouseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseView.swift; sourceTree = "<group>"; };
 		0C5E50CE15DC86A2B0909584 /* BriefView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BriefView.swift; sourceTree = "<group>"; };
 		11BB05CDF88D1826C82E4AD8 /* Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Config.swift; sourceTree = "<group>"; };
 		17747866CC00155404B8C4F3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -91,6 +93,7 @@
 				548C13A922F4CFCE69A9A7DD /* GreetingSheet.swift */,
 				994CBEF20E46192E3E8905AA /* Haptics.swift */,
 				7AC9B215F879F186439A4FA8 /* HouseModel.swift */,
+				07AE0D20BE83EF49E88BDDD9 /* HouseView.swift */,
 				1B3C1388D4713426B472C116 /* HouseVoice.swift */,
 				4739A8E9F775DDC35336B697 /* IslandMapView.swift */,
 				A17E0009949522FBA756B421 /* LocalBriefStore.swift */,
@@ -221,6 +224,7 @@
 				DB35D57AE54C3BAE8D533FFA /* GreetingSheet.swift in Sources */,
 				6027E24CC6F8CEC265494B05 /* Haptics.swift in Sources */,
 				BA4C888E39578516EF3B8342 /* HouseModel.swift in Sources */,
+				178B7BCF40EA3EA837755C07 /* HouseView.swift in Sources */,
 				F985926C1F6461733DDB89DF /* HouseVoice.swift in Sources */,
 				C722C9B701543FB152AA9EF5 /* IslandMapView.swift in Sources */,
 				6AEB329ECEEAD826BF6ADBDA /* LOfficielApp.swift in Sources */,

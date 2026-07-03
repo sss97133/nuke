@@ -346,6 +346,52 @@ enum ConciergeService {
         let res: RequestsResponse = try await call(["action": "requests", "brief": ["quote_ids": quoteIds]])
         return res.requests
     }
+
+    // ─── The house wire (house devices only; key from Keychain) ─────────────
+
+    private static var houseFunctionURL: URL {
+        Config.supabaseURL.appendingPathComponent("functions/v1/concierge-house")
+    }
+
+    private static func houseCall<T: Decodable>(_ payload: [String: Any]) async throws -> T {
+        guard let key = HouseKey.load() else {
+            throw NSError(domain: "ConciergeService", code: 401,
+                          userInfo: [NSLocalizedDescriptionKey: "no house key on this device"])
+        }
+        var req = URLRequest(url: houseFunctionURL)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(Config.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
+        req.setValue(key, forHTTPHeaderField: "x-house-key")
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            let msg = (try? JSONDecoder().decode(OrganError.self, from: data))?.error ?? "house wire error"
+            throw NSError(domain: "ConciergeService", code: (response as? HTTPURLResponse)?.statusCode ?? -1,
+                          userInfo: [NSLocalizedDescriptionKey: msg])
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private struct BoardResponse: Codable { let quotes: [HouseQuote] }
+    private struct OKResponse: Codable { let ok: Bool }
+
+    static func houseBoard() async throws -> [HouseQuote] {
+        let res: BoardResponse = try await houseCall(["action": "board"])
+        return res.quotes
+    }
+
+    static func housePropose(quoteId: String, spokenPrice: Double?, note: String?, laborMinutes: Int?) async throws {
+        var p: [String: Any] = ["action": "propose", "quote_id": quoteId]
+        if let spokenPrice { p["spoken_price"] = spokenPrice }
+        if let note { p["note"] = note }
+        if let laborMinutes { p["labor_minutes"] = laborMinutes }
+        let _: OKResponse = try await houseCall(p)
+    }
+
+    static func houseWhisper(headline: String, hours: Int) async throws {
+        let _: OKResponse = try await houseCall(["action": "whisper", "headline": headline, "hours": hours])
+    }
 }
 
 // ─── Claim → RootedValue bridge ──────────────────────────────────────────────

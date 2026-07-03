@@ -61,6 +61,13 @@ struct RequestsView: View {
         .scrollContentBackground(.hidden)
         .navigationTitle("With the house")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink { HouseView() } label: {
+                    Image(systemName: "building.columns").font(.footnote)
+                }
+            }
+        }
         .task { await refresh() }
         .refreshable { await refresh() }
     }
