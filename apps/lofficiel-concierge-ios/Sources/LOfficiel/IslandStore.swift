@@ -100,6 +100,61 @@ final class IslandStore {
             .map(\.asPin)
     }
 
+    // ── offline search: find anything in the carried island ─────────────────
+
+    struct SearchHit: Identifiable {
+        let id: String            // org_id
+        let name: String
+        let category: String
+        let lead_image: String?
+        let matchedProduct: String?   // the dish/item that matched, if any
+        let lat: Double
+        let lon: Double
+        let featured: Bool
+    }
+
+    /// Search names, categories, and every product/menu item — all on disk,
+    /// no signal needed. This is what makes the carried directory usable.
+    func search(_ query: String) -> [SearchHit] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard q.count >= 2 else { return [] }
+        let dec = JSONDecoder()
+        let orgRows = (try? dbQueue.read { db in
+            try String.fetchAll(db, sql: "SELECT json FROM dir_org")
+        }) ?? []
+        let orgs = orgRows.compactMap { try? dec.decode(ConciergeService.DirectoryOrg.self, from: Data($0.utf8)) }
+        let byId = Dictionary(uniqueKeysWithValues: orgs.map { ($0.org_id, $0) })
+
+        var hits: [String: SearchHit] = [:]
+        // direct org matches (name / category / description)
+        for o in orgs {
+            let hay = "\(o.name) \(o.concierge_category) \(o.description ?? "")".lowercased()
+            if hay.contains(q) {
+                hits[o.org_id] = SearchHit(id: o.org_id, name: o.name,
+                    category: o.concierge_category, lead_image: o.lead_image,
+                    matchedProduct: nil, lat: o.lat, lon: o.lon, featured: o.featured ?? false)
+            }
+        }
+        // product/menu matches → surface the org, name the item
+        let prodRows = (try? dbQueue.read { db in
+            try Row.fetchAll(db, sql: "SELECT org_id, json FROM dir_product WHERE lower(json) LIKE ? LIMIT 120",
+                             arguments: ["%\(q)%"])
+        }) ?? []
+        for row in prodRows {
+            let orgId: String = row["org_id"]
+            guard hits[orgId] == nil, let o = byId[orgId],
+                  let p = try? dec.decode(ConciergeService.Product.self, from: Data((row["json"] as String).utf8)),
+                  p.name.lowercased().contains(q) else { continue }
+            hits[orgId] = SearchHit(id: orgId, name: o.name, category: o.concierge_category,
+                lead_image: o.lead_image, matchedProduct: p.name, lat: o.lat, lon: o.lon,
+                featured: o.featured ?? false)
+        }
+        // featured first, then alphabetical
+        return hits.values.sorted {
+            $0.featured != $1.featured ? $0.featured : $0.name < $1.name
+        }
+    }
+
     /// A dossier built entirely from the carried directory — works with no signal.
     func dossier(orgId: String) -> ConciergeService.Dossier? {
         guard let orgJSON = (try? dbQueue.read({ db in
