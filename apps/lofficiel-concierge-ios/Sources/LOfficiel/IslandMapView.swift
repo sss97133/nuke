@@ -23,6 +23,9 @@ struct IslandMapView: View {
     @State private var canvasSize: CGSize = .zero
     @State private var navBrief = false        // L'O tap → the brief
     @State private var showingAgent = false    // L'O hold → the agent
+    @State private var navRequests = false     // the living thread
+    @AppStorage("houseGreeted") private var houseGreeted = false
+    @AppStorage("guestName") private var guestName = ""
 
     // St Barth, whole-island frame.
     private static let island = MapCameraPosition.region(
@@ -139,6 +142,14 @@ struct IslandMapView: View {
         // at every zoom. Satellite is the one alternate, and it gets no thermal.
         .environment(\.colorScheme, imagery ? .light : .dark)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    Haptics.touch()
+                    navRequests = true
+                } label: {
+                    Image(systemName: "tray")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     imagery.toggle()
@@ -260,6 +271,13 @@ struct IslandMapView: View {
                 .padding(.bottom, 6)
         }
         .navigationDestination(isPresented: $navBrief) { BriefView() }
+        .navigationDestination(isPresented: $navRequests) { RequestsView() }
+        .sheet(isPresented: Binding(get: { !houseGreeted }, set: { if $0 == false { houseGreeted = true } })) {
+            GreetingSheet(guestName: $guestName) { houseGreeted = true }
+                .presentationDetents([.medium])
+                .interactiveDismissDisabled(false)
+                .preferredColorScheme(.dark)
+        }
         .sheet(isPresented: $showingAgent) {
             AgentSheet()
                 .preferredColorScheme(imagery ? .light : .dark)

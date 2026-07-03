@@ -290,16 +290,48 @@ enum ConciergeService {
         let url: String?
     }
 
+    struct StoryEvent: Codable, Hashable {
+        let at: String
+        let label: String
+        let source: String
+    }
+
     struct Dossier: Codable {
         let org: DossierOrg?
         let features: [DossierFeature]
         var products: [Product] = []
         var photos: [String] = []
+        var story: [StoryEvent] = []
     }
 
     /// Everything the substrate holds on one org — exactly as deep as the testimony.
     static func dossier(orgId: String) async throws -> Dossier {
         try await call(["action": "dossier", "brief": ["org_id": orgId]])
+    }
+
+    // ─── The living request thread ───────────────────────────────────────────
+
+    struct RequestStatus: Codable, Identifiable {
+        let id: String
+        let status: String
+        let summary: String?
+        let arrival: String?
+        let departure: String?
+        let guests: Int?
+        let lines: Int
+        let sourcing_open: Int
+        let sourcing_done: Int
+        let created_at: String
+    }
+
+    private struct RequestsResponse: Codable { let requests: [RequestStatus] }
+
+    /// Fresh server state for the device's requests — never cached, never
+    /// invented: the thread's heartbeat is the house's actual ledger.
+    static func requests(quoteIds: [String]) async throws -> [RequestStatus] {
+        guard !quoteIds.isEmpty else { return [] }
+        let res: RequestsResponse = try await call(["action": "requests", "brief": ["quote_ids": quoteIds]])
+        return res.requests
     }
 }
 

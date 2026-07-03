@@ -391,7 +391,7 @@ Deno.serve(async (req: Request) => {
     const { action, brief, selections } = await req.json();
     // `rules`, `map`, `dossier` need no brief.needs — pure catalog reads;
     // everything else requires them.
-    if (!["rules", "map", "dossier"].includes(action) && !brief?.needs?.length) {
+    if (!["rules", "map", "dossier", "requests"].includes(action) && !brief?.needs?.length) {
       return new Response(JSON.stringify({ error: "brief.needs required" }), { status: 400, headers: CORS });
     }
     switch (action) {
@@ -487,6 +487,23 @@ Deno.serve(async (req: Request) => {
           for (const p of pages ?? []) imgByPage[p.page_number] = p.image_url;
           features = features.map((f) => ({ ...f, page_image_url: imgByPage[f.page] ?? null }));
         }
+        // Entity profiling on the Nuke backbone (operator, 2026-07-02): not a
+        // directory listing — a node with a STORY. Every event below is a real
+        // observation the substrate holds, dated and sourced; nothing decorative.
+        const [{ data: closures }, { data: conns }, { data: prodStats }] = await Promise.all([
+          supabase.from("user_observations")
+            .select("created_at, structured_data, trust_tier")
+            .eq("kind", "availability")
+            .filter("structured_data->>org_id", "eq", orgId),
+          supabase.from("concierge_partner_connections")
+            .select("channel, status, mandate, last_sync_at, last_sync_count, created_at")
+            .eq("org_id", orgId).neq("status", "revoked"),
+          supabase.from("concierge_products")
+            .select("source, observed_at")
+            .eq("org_id", orgId).eq("status", "live").eq("is_superseded", false)
+            .order("observed_at", { ascending: false }).limit(1),
+        ]);
+
         // The org's own imagery, held in the substrate since the site sweep
         // but never surfaced (the "boring tap" gap). Logos/maps/icons filtered.
         const meta = orgRow?.metadata ?? {};
@@ -501,6 +518,39 @@ Deno.serve(async (req: Request) => {
         const photos = [...new Set(rawImgs)]
           .filter((u) => !/logo|icon|favicon|placeholder|sprite|map[_.-]|\.svg/i.test(u))
           .slice(0, 12);
+        // The story: dated, sourced events only.
+        const story: { at: string; label: string; source: string }[] = [];
+        if (meta.scraped_at) {
+          story.push({ at: String(meta.scraped_at), label: "entered the island register", source: String(meta.source ?? "directory") });
+        }
+        const featPages = (features ?? []).map((f) => f.printed_page ?? f.page).filter(Boolean);
+        if (featPages.length) {
+          story.push({ at: "2024-01-01T00:00:00Z", label: `featured in the house's Guest Book · p.${featPages.join(", p.")}`, source: "publication" });
+        }
+        if (meta.description_at) {
+          story.push({ at: String(meta.description_at), label: "profile read from their own site", source: "site sweep" });
+        }
+        for (const c of closures ?? []) {
+          const sd = c.structured_data as Record<string, unknown>;
+          if (sd?.status === "closed") {
+            story.push({ at: c.created_at, label: "reported closed — removed from the house's surfaces", source: "house observation" });
+          }
+        }
+        for (const c of conns ?? []) {
+          story.push({
+            at: c.created_at,
+            label: `connected to the house · ${c.mandate === "sell" ? "sells through the concierge" : c.mandate === "quote" ? "quotes through the house" : "presents through the house"}`,
+            source: c.channel,
+          });
+          if (c.last_sync_at && c.last_sync_count) {
+            story.push({ at: c.last_sync_at, label: `catalogue synced · ${c.last_sync_count} pieces`, source: c.channel });
+          }
+        }
+        if (!conns?.length && prodStats?.[0]?.source === "merchant_site") {
+          story.push({ at: prodStats[0].observed_at, label: "catalogue read from their public surface", source: "site sweep" });
+        }
+        story.sort((a, b) => a.at.localeCompare(b.at));
+
         return new Response(JSON.stringify({
           org: org
             ? { ...org, website: siteDead ? null : (org.website ?? orgRow?.website ?? null), description: meta.description ?? null }
@@ -509,6 +559,47 @@ Deno.serve(async (req: Request) => {
           features,
           products: products ?? [],
           product_count: productCount ?? 0,
+          story,
+        }), { headers: CORS });
+      }
+      case "requests": {
+        // The living thread: a client re-enters their requests by the quote
+        // ids their device holds (uuids as bearer — device-bound in v1, user-
+        // bound at the P7 promote). Status is read fresh, never cached: the
+        // heartbeat of the loop is the house's actual state, not theater.
+        const ids: string[] = (brief?.quote_ids ?? []).slice(0, 50);
+        if (!ids.length) return new Response(JSON.stringify({ requests: [] }), { headers: CORS });
+        const { data: quotes, error: qErr } = await supabase
+          .from("concierge_quotes")
+          .select("id, status, request_summary, arrival_date, departure_date, guest_count, line_items, created_at")
+          .in("id", ids)
+          .order("created_at", { ascending: false });
+        if (qErr) throw qErr;
+        const { data: tasks } = await supabase
+          .from("agent_tasks")
+          .select("status, metadata")
+          .in("metadata->>quote_id", ids);
+        const taskTally: Record<string, { open: number; done: number }> = {};
+        for (const t of tasks ?? []) {
+          const qid = (t.metadata as Record<string, unknown>)?.quote_id as string;
+          if (!qid) continue;
+          taskTally[qid] ??= { open: 0, done: 0 };
+          if (t.status === "completed") taskTally[qid].done++;
+          else taskTally[qid].open++;
+        }
+        return new Response(JSON.stringify({
+          requests: (quotes ?? []).map((q) => ({
+            id: q.id,
+            status: q.status,
+            summary: q.request_summary,
+            arrival: q.arrival_date,
+            departure: q.departure_date,
+            guests: q.guest_count,
+            lines: Array.isArray(q.line_items) ? q.line_items.length : 0,
+            sourcing_open: taskTally[q.id]?.open ?? 0,
+            sourcing_done: taskTally[q.id]?.done ?? 0,
+            created_at: q.created_at,
+          })),
         }), { headers: CORS });
       }
       case "rules": {

@@ -56,7 +56,34 @@ final class LocalBriefStore {
                 t.column("fetchedAt", .datetime).notNull()
             }
         }
+        m.registerMigration("v2_request_ledger") { db in
+            // The device's pointer into the house's ledger: quote ids this
+            // client created. The STATE always comes fresh from the organ.
+            try db.create(table: "request") { t in
+                t.column("quoteId", .text).primaryKey()
+                t.column("label", .text).notNull()
+                t.column("createdAt", .datetime).notNull()
+            }
+        }
         return m
+    }
+
+    // ── the request ledger ───────────────────────────────────────────────────
+
+    func rememberRequest(quoteId: String, label: String) {
+        do {
+            try dbQueue.write { db in
+                try db.execute(sql: "INSERT OR REPLACE INTO request (quoteId, label, createdAt) VALUES (?, ?, ?)",
+                               arguments: [quoteId, label, Date()])
+            }
+        } catch { NSLog("LocalBriefStore: rememberRequest failed: %@", String(describing: error)) }
+    }
+
+    func requestIds() -> [(id: String, label: String)] {
+        (try? dbQueue.read { db in
+            try Row.fetchAll(db, sql: "SELECT quoteId, label FROM request ORDER BY createdAt DESC LIMIT 50")
+                .map { (id: $0["quoteId"] as String, label: $0["label"] as String) }
+        }) ?? []
     }
 
     // ── rules: the T0 anticipation cache ─────────────────────────────────────

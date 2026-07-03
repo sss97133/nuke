@@ -241,6 +241,24 @@ struct DossierSheet: View {
                     }
                 }
 
+                // The story — the entity as the house has witnessed it: dated,
+                // sourced events from the substrate. The Nuke backbone showing.
+                if let story = dossier?.story, !story.isEmpty {
+                    Section("Story") {
+                        ForEach(story, id: \.self) { e in
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(String(e.at.prefix(10)))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(Color.lofficielGold)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(e.label).font(.footnote)
+                                    Text(e.source).font(.caption2).foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if let loadError {
                     Section { Text(loadError).font(.footnote).foregroundStyle(.red) }
                 }
@@ -350,6 +368,7 @@ struct DossierSheet: View {
         Task {
             do {
                 let res = try await ConciergeService.assemble(brief, selections: ["dining": pin.org_id])
+                LocalBriefStore.shared.rememberRequest(quoteId: res.quote.id, label: "\(pin.name) · \(chosen.count) items")
                 orderResult = "With the house — \(res.quote.id.prefix(8))"
                 Haptics.commit()
             } catch {

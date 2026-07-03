@@ -219,6 +219,9 @@ struct DarkroomView: View {
         Task {
             do {
                 assembled = try await ConciergeService.assemble(brief)
+                if let q = assembled?.quote {
+                    LocalBriefStore.shared.rememberRequest(quoteId: q.id, label: brief.needs.joined(separator: ", "))
+                }
                 Haptics.commit()
             } catch {
                 assembleError = error.localizedDescription
