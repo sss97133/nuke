@@ -243,6 +243,7 @@ enum ConciergeService {
         let instagram: String?
         let website: String?
         let subcategory: String?
+        var description: String? = nil
     }
 
 

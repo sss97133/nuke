@@ -147,6 +147,14 @@ struct DossierSheet: View {
                     }
                 }
 
+                if let desc = dossier?.org?.description, !desc.isEmpty {
+                    Section {
+                        Text(desc)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Section {
                     RootedValueView(label: "category",
                                     value: pin.concierge_category.replacingOccurrences(of: "_", with: " "),

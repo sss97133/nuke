@@ -498,7 +498,9 @@ Deno.serve(async (req: Request) => {
           .filter((u) => !/logo|icon|favicon|placeholder|sprite|map[_.-]|\.svg/i.test(u))
           .slice(0, 12);
         return new Response(JSON.stringify({
-          org: org ? { ...org, website: org.website ?? orgRow?.website ?? null } : (orgRow ? { website: orgRow.website } : null),
+          org: org
+            ? { ...org, website: org.website ?? orgRow?.website ?? null, description: meta.description ?? null }
+            : (orgRow ? { website: orgRow.website, description: meta.description ?? null } : null),
           photos,
           features,
           products: products ?? [],
