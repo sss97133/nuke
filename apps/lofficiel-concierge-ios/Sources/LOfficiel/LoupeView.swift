@@ -279,6 +279,7 @@ struct DossierSheet: View {
                 if dossier == nil && loadError == nil { ProgressView() }
             }
             .task {
+                ClientComprehension.note("viewed", pin.name, detail: pin.concierge_category)
                 do { dossier = try await ConciergeService.dossier(orgId: pin.org_id) }
                 catch { loadError = error.localizedDescription }
             }
@@ -369,6 +370,7 @@ struct DossierSheet: View {
             do {
                 let res = try await ConciergeService.assemble(brief, selections: ["dining": pin.org_id])
                 LocalBriefStore.shared.rememberRequest(quoteId: res.quote.id, label: "\(pin.name) · \(chosen.count) items")
+                ClientComprehension.note("chose", pin.name, detail: items)
                 orderResult = "With the house — \(res.quote.id.prefix(8))"
                 Haptics.commit()
             } catch {

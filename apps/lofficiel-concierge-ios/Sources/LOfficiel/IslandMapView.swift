@@ -252,9 +252,11 @@ struct IslandMapView: View {
             // The monogram is the action (operator's call): tap = the brief,
             // hold = the agent on your own subscription (first-haptic key
             // onboarding). No jargon on the button.
-            Text("L'O")
-                .font(.system(size: 24, weight: .heavy, design: .serif))
-                .kerning(1)
+            Image("LOfficielWordmark")
+                .resizable()
+                .renderingMode(.template)
+                .scaledToFit()
+                .frame(height: 17)
                 .foregroundStyle(Color.lofficielGold)
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .glassEffect(.regular.tint(Color.lofficielGold.opacity(0.28)).interactive(), in: .capsule)
@@ -270,8 +272,20 @@ struct IslandMapView: View {
                 .padding(.horizontal)
                 .padding(.bottom, 6)
         }
-        .navigationDestination(isPresented: $navBrief) { BriefView() }
-        .navigationDestination(isPresented: $navRequests) { RequestsView() }
+        // The map is the backdrop (operator): the brief and the thread are
+        // GLASS over the living island, never a painted page.
+        .sheet(isPresented: $navBrief) {
+            NavigationStack { BriefView() }
+                .presentationBackground(.ultraThinMaterial)
+                .presentationDetents([.large])
+                .preferredColorScheme(imagery ? .light : .dark)
+        }
+        .sheet(isPresented: $navRequests) {
+            NavigationStack { RequestsView() }
+                .presentationBackground(.ultraThinMaterial)
+                .presentationDetents([.medium, .large])
+                .preferredColorScheme(imagery ? .light : .dark)
+        }
         .sheet(isPresented: Binding(get: { !houseGreeted }, set: { if $0 == false { houseGreeted = true } })) {
             GreetingSheet(guestName: $guestName) { houseGreeted = true }
                 .presentationDetents([.medium])

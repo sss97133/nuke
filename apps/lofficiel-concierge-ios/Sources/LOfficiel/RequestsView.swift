@@ -52,6 +52,7 @@ struct RequestsView: View {
             }
         }
         .overlay { if loading { ProgressView() } }
+        .scrollContentBackground(.hidden)
         .navigationTitle("With the house")
         .navigationBarTitleDisplayMode(.inline)
         .task { await refresh() }

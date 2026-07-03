@@ -61,6 +61,7 @@ struct DarkroomView: View {
                 assembleSection
             }
         }
+        .scrollContentBackground(.hidden)
         .navigationTitle("Darkroom")
         .navigationBarTitleDisplayMode(.inline)
         .overlay {
@@ -221,6 +222,7 @@ struct DarkroomView: View {
                 assembled = try await ConciergeService.assemble(brief)
                 if let q = assembled?.quote {
                     LocalBriefStore.shared.rememberRequest(quoteId: q.id, label: brief.needs.joined(separator: ", "))
+                    ClientComprehension.note("requested", brief.needs.joined(separator: ", "), detail: brief.notes)
                 }
                 Haptics.commit()
             } catch {

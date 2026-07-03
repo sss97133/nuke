@@ -15,9 +15,13 @@ struct GreetingSheet: View {
     var body: some View {
         VStack(spacing: 18) {
             Spacer()
-            Text("L'O")
-                .font(.system(size: 44, weight: .heavy, design: .serif))
+            Image("LOfficielWordmark")
+                .resizable()
+                .renderingMode(.template)
+                .scaledToFit()
+                .frame(height: 26)
                 .foregroundStyle(Color.lofficielGold)
+                .padding(.horizontal, 40)
             Text("The house, at your service")
                 .font(.title3.weight(.light))
             Text("Saint-Barthélemy — its tables, its boutiques, its villas — held to one standard: nothing shown that isn't real, nothing promised that isn't held.")

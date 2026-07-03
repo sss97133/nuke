@@ -56,6 +56,17 @@ final class LocalBriefStore {
                 t.column("fetchedAt", .datetime).notNull()
             }
         }
+        m.registerMigration("v3_comprehension") { db in
+            // On-device client comprehension: factual signals only, sandbox-
+            // resident, never synced. (kind, subject, detail, at).
+            try db.create(table: "signal") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("kind", .text).notNull()
+                t.column("subject", .text).notNull()
+                t.column("detail", .text)
+                t.column("at", .datetime).notNull()
+            }
+        }
         m.registerMigration("v2_request_ledger") { db in
             // The device's pointer into the house's ledger: quote ids this
             // client created. The STATE always comes fresh from the organ.
@@ -66,6 +77,26 @@ final class LocalBriefStore {
             }
         }
         return m
+    }
+
+    // ── the comprehension signals ────────────────────────────────────────────
+
+    struct Signal { let kind: String; let subject: String; let detail: String? }
+
+    func noteSignal(kind: String, subject: String, detail: String?) {
+        do {
+            try dbQueue.write { db in
+                try db.execute(sql: "INSERT INTO signal (kind, subject, detail, at) VALUES (?, ?, ?, ?)",
+                               arguments: [kind, subject, detail, Date()])
+            }
+        } catch { NSLog("LocalBriefStore: noteSignal failed: %@", String(describing: error)) }
+    }
+
+    func recentSignals(limit: Int) -> [Signal] {
+        (try? dbQueue.read { db in
+            try Row.fetchAll(db, sql: "SELECT kind, subject, detail FROM signal ORDER BY at DESC LIMIT ?", arguments: [limit])
+                .map { Signal(kind: $0["kind"], subject: $0["subject"], detail: $0["detail"]) }
+        }) ?? []
     }
 
     // ── the request ledger ───────────────────────────────────────────────────

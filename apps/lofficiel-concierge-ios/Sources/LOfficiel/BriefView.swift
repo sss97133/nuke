@@ -19,6 +19,10 @@ struct BriefView: View {
     @State private var departure = Calendar.current.date(byAdding: .day, value: 37, to: .now) ?? .now
     @State private var rules: [ConciergeService.Rule] = LocalBriefStore.shared.loadRules()
     @State private var showingSignIn = false
+    @State private var utterance = ""
+    @State private var composing = false
+    @State private var composedNotes: String?
+    @AppStorage("guestName") private var guestName = ""
 
     private static let dayFormat: DateFormatter = {
         let f = DateFormatter()
@@ -33,8 +37,32 @@ struct BriefView: View {
             arrival: Self.dayFormat.string(from: arrival),
             departure: Self.dayFormat.string(from: departure),
             budget_weekly: nil,
-            notes: nil
+            notes: composedNotes
         )
+    }
+
+    /// The harness: utterance + on-device comprehension → structured brief.
+    /// The composed result LANDS IN THE CONTROLS (chips, dates, party) so the
+    /// client sees exactly what the house understood — nothing hidden.
+    private func compose() {
+        composing = true
+        let text = utterance
+        Task {
+            do {
+                let b = try await HouseModel.composeBrief(utterance: text, guestName: guestName)
+                selectedNeeds = Set(b.needs)
+                if let g = b.guests { guests = g }
+                if let a = b.arrival, let d = Self.dayFormat.date(from: a) { arrival = d }
+                if let dep = b.departure, let d = Self.dayFormat.date(from: dep) { departure = d }
+                composedNotes = b.notes
+                ClientComprehension.note("asked", text)
+                Haptics.commit()
+            } catch {
+                composedNotes = "The house didn't catch that — choose below."
+                Haptics.reject()
+            }
+            composing = false
+        }
     }
 
     private var anticipated: [AnticipationEngine.Node] {
@@ -45,6 +73,29 @@ struct BriefView: View {
         // No NavigationStack of its own — pushed from the island (the root stack).
         Group {
             Form {
+                // The spoken ask: one sentence to the house, composed into a
+                // structured brief by the ON-DEVICE model (sandboxed, private,
+                // fed the client's local comprehension). The chips below stay
+                // the honest fallback — and the visible result of composition.
+                if HouseModel.isAvailable {
+                    Section {
+                        HStack(spacing: 8) {
+                            TextField("Tell the house what you need…", text: $utterance, axis: .vertical)
+                                .lineLimit(1...3)
+                            Button {
+                                compose()
+                            } label: {
+                                if composing { ProgressView() }
+                                else { Image(systemName: "arrow.up.circle.fill").font(.title3).foregroundStyle(Color.lofficielGold) }
+                            }
+                            .disabled(composing || utterance.trimmingCharacters(in: .whitespaces).count < 3)
+                        }
+                        if let composedNotes {
+                            Text(composedNotes).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
                 Section("The ask") {
                     FlowChips(options: Config.needVocabulary, selection: $selectedNeeds)
                 }
@@ -86,7 +137,8 @@ struct BriefView: View {
                     .disabled(selectedNeeds.isEmpty)
                 }
             }
-            .navigationTitle("L'Officiel")
+            .scrollContentBackground(.hidden)
+        .navigationTitle("L'Officiel")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
