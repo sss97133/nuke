@@ -36,6 +36,7 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: Sources
+      - path: Resources
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
     dependencies:
@@ -73,8 +74,15 @@ targets:
             CFBundleURLSchemes:
               - ag.nuke.lofficiel
         UILaunchScreen: {}
+        # Reader supports landscape (double-page spread); the rest of the app is
+        # portrait-first but the system honors whatever a view requests.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Bundled editorial display face (Didot HTF). Avenir Next ships with iOS.
+        UIAppFonts:
+          - DidotHTF-Medium.ttf
         ITSAppUsesNonExemptEncryption: false
 
 schemes:

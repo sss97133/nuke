@@ -25,6 +25,7 @@ struct IslandMapView: View {
     @State private var showingAgent = false    // L'O hold → the agent
     @State private var navRequests = false     // the living thread
     @State private var showingSearch = false   // offline directory search
+    @State private var showingLibrary = false  // the reading room
     @AppStorage("houseGreeted") private var houseGreeted = false
     @AppStorage("guestName") private var guestName = ""
     /// The carried directory: downloaded the whole island for offline use.
@@ -175,6 +176,14 @@ struct IslandMapView: View {
                     showingSearch = true
                 } label: {
                     Image(systemName: "magnifyingglass")
+                }
+            }
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    Haptics.touch()
+                    showingLibrary = true
+                } label: {
+                    Image(systemName: "books.vertical")
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -338,6 +347,10 @@ struct IslandMapView: View {
         .sheet(isPresented: $showingSearch) {
             SearchView()
                 .preferredColorScheme(imagery ? .light : .dark)
+        }
+        .fullScreenCover(isPresented: $showingLibrary) {
+            NavigationStack { MagazineShelfView() }
+                .preferredColorScheme(.dark)
         }
         .task {
             do {

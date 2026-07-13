@@ -18,6 +18,8 @@ extension Color {
 struct LOfficielApp: App {
     @StateObject private var session = SessionStore()
 
+    init() { Typeface.ensureRegistered() }
+
     var body: some Scene {
         WindowGroup {
             rootView
@@ -38,6 +40,14 @@ struct LOfficielApp: App {
                     arrival: Self.debugDay(30), departure: Self.debugDay(37),
                     budget_weekly: nil, notes: nil))
             }
+        } else if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SCREEN"] == "reader" {
+            // Screenshot loop: root straight on the reading room shelf.
+            NavigationStack { MagazineShelfView() }
+        } else if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SCREEN"] == "reader_issue" {
+            // Screenshot loop: open the reader straight on a slug + page.
+            DebugReaderLoader(
+                slug: ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SLUG"] ?? "lofficiel-stbarth-01",
+                page: Int(ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_PAGE"] ?? "1") ?? 1)
         } else {
             // The island is the front door (Skylar, 2026-07-02: forms get
             // blank stares; the map got asked for). The brief is one tap in.
@@ -49,6 +59,22 @@ struct LOfficielApp: App {
     }
 
     #if DEBUG
+    /// DEBUG-only: resolve a slug to its Issue and open the reader on a page.
+    struct DebugReaderLoader: View {
+        let slug: String
+        let page: Int
+        @State private var issue: MagazineService.Issue?
+        var body: some View {
+            Group {
+                if let issue { ReaderView(issue: issue, initialPage: page) }
+                else { ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black) }
+            }
+            .task {
+                issue = (try? await MagazineService.issues())?.first { $0.slug == slug }
+            }
+        }
+    }
+
     private static func debugDay(_ offset: Int) -> String {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
