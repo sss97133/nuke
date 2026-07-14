@@ -118,11 +118,8 @@ struct MagazineShelfView: View {
                 Text(issue.title)
                     .font(.didot(16)).foregroundStyle(Color.roomInk)
                     .lineLimit(1)
-                HStack(spacing: 6) {
-                    Text(issue.caption)
-                    Text("· \(issue.pageCount)p")
-                }
-                .font(.avenir(10)).foregroundStyle(Color.roomInkSoft)
+                Text([issue.caption, "\(issue.pageCount)p"].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.avenir(10)).foregroundStyle(Color.roomInkSoft)
             }
         }
         .buttonStyle(.plain)

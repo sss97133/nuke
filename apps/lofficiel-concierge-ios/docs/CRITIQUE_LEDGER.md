@@ -24,6 +24,21 @@ Grade date: 2026-07-14 · Build: the fable5/lofficiel-concierge worktree HEAD.
 
 ## Known-open (explicitly deferred, not silently failing)
 
+- **Semantic zoom ladder (NEXT UP — approved dedicated pass)** — owner's revised
+  spec: SPREAD is the resting/default view; pinch-IN descends spread → single
+  page → magnify; pinch-OUT ascends page → spread → grid; haptic tick at each
+  boundary. **Pickup point**: `ZoomableSpread.swift` `magnify(in:)` — the
+  `.onEnded` currently clamps `scale` to min 1. Add: when at min scale and the
+  pinch ends below a threshold (value < ~0.75), fire a new `onZoomOutPastMin()`
+  callback (with `Haptics.detent()`); the reader steps a `ReaderModel.zoomLevel`
+  (add enum `.page`/`.spread`) up (page→spread→grid) and the stage renders
+  `pagesFor()` accordingly (spread level shows the bound pair even in portrait).
+  Pinch-IN or tapping a page at spread level descends to `.page` on that page.
+  Do it as gesture arbitration, NOT half-wired. Cannot be sim-verified (no
+  multi-touch under simctl/cliclick) — code-review + on-device.
+- **Story DATE in dock header** — issue year after the author byline (owner ask).
+- **Across-the-issue footer stats tappable** → analysis toolbox sheet; feed live:
+  `GET /api/mag/analytics?pub=<publisher>&metric=<presence|editorial|ads|reach|loyalty>`.
 - **Data-split by page (3.5 #1)** — the dock groups by spread; per-page columns
   with Didot page headers + straddler/opposite-page-credit placement are v2. The
   wide-layout dock is a ~360 pt rail, so a two-column split needs a layout pass.

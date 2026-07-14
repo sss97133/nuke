@@ -479,9 +479,11 @@ struct AnalystDock: View {
             HStack(spacing: 10) {
                 ForEach(Array(faces.prefix(12))) { f in
                     Button { Haptics.select(); model.flip(to: f.page) } label: {
+                        // A loading tile blends into the panel (roomBackground), not a
+                        // gray "skeleton" box; the row only renders when faces exist.
                         CachedAsyncImage(url: NukeImage.thumb(f.url, width: 200)) { img in
                             img.resizable().scaledToFill()
-                        } placeholder: { Color.roomHairline }
+                        } placeholder: { Color.roomBackground }
                         .frame(width: 76, height: 96).clipShape(RoundedRectangle(cornerRadius: 8))
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.roomHairline, lineWidth: 1))
                     }
