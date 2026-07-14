@@ -25,15 +25,23 @@ struct MagazineShelfView: View {
 
     var body: some View {
         ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                Eyebrow("The reading room")
+                Text("L’Officiel").font(.didot(40)).foregroundStyle(Color.roomInk)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal).padding(.top, 8).padding(.bottom, 4)
+
             if issues.isEmpty && loadError == nil {
                 ProgressView("Opening the reading room…")
+                    .font(.avenir(13)).tint(Color.roomInkSoft)
                     .frame(maxWidth: .infinity, minHeight: 320)
             }
             LazyVStack(alignment: .leading, spacing: 28) {
                 ForEach(sections, id: \.brand) { section in
                     VStack(alignment: .leading, spacing: 12) {
                         Text(section.brand)
-                            .font(.title3.weight(.semibold))
+                            .font(.didot(22)).foregroundStyle(Color.roomInk)
                             .padding(.horizontal, 4)
                         LazyVGrid(columns: columns, spacing: 20) {
                             ForEach(section.issues) { issue in
@@ -45,11 +53,11 @@ struct MagazineShelfView: View {
             }
             .padding()
             if let loadError {
-                Text(loadError).font(.footnote).foregroundStyle(.red).padding()
+                Text(loadError).font(.avenir(12)).foregroundStyle(Color.roomRed).padding()
             }
         }
-        .navigationTitle("Reading Room")
-        .navigationBarTitleDisplayMode(.inline)
+        .background(Color.roomBackground.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(item: $reading) { issue in
             ReaderView(issue: issue)
         }
@@ -71,24 +79,21 @@ struct MagazineShelfView: View {
                 ) { image in
                     image.resizable().scaledToFill()
                 } placeholder: {
-                    Rectangle().fill(Color(.secondarySystemBackground))
-                        .overlay(ProgressView())
+                    Rectangle().fill(Color.roomHairline).overlay(ProgressView().tint(Color.roomInkSoft))
                 }
                 .aspectRatio(0.707, contentMode: .fit)   // A-series print trim
                 .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.08)))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.roomHairline))
                 .shadow(color: .black.opacity(0.35), radius: 6, y: 4)
 
                 Text(issue.title)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.primary)
+                    .font(.didot(16)).foregroundStyle(Color.roomInk)
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     Text(issue.caption)
                     Text("· \(issue.pageCount)p")
                 }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(.avenir(10)).foregroundStyle(Color.roomInkSoft)
             }
         }
         .buttonStyle(.plain)

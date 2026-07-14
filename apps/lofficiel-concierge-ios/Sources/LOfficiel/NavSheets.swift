@@ -165,7 +165,7 @@ struct PageGridSheet: View {
             .overlay(RoundedRectangle(cornerRadius: 4)
                 .stroke(current ? Color.roomRed : Color.roomHairline, lineWidth: current ? 2 : 1))
             .clipShape(RoundedRectangle(cornerRadius: 4))
-            Text("\(n)").font(.avenir(9, .medium))
+            Text("\(n)").font(.didot(13)).monospacedDigit()
                 .foregroundStyle(current ? Color.roomRed : Color.roomInkFaint)
         }
     }

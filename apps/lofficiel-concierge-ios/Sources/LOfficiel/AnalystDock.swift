@@ -370,7 +370,7 @@ struct AnalystDock: View {
                             .clipShape(RoundedRectangle(cornerRadius: 5))
                             .overlay(RoundedRectangle(cornerRadius: 5)
                                 .stroke(onSpread ? Color.roomRed : Color.roomHairline, lineWidth: onSpread ? 2 : 1))
-                            Text(g.label).font(.avenir(9, .medium)).monospacedDigit()
+                            Text(g.label).font(.didot(12)).monospacedDigit()
                                 .foregroundStyle(onSpread ? Color.roomRed : Color.roomInkFaint)
                         }
                     }
