@@ -1,24 +1,25 @@
-// ReaderView.swift — the reading room. The spread is the atom.
+// ReaderView.swift — the reading room.
 //
-// The reader renders the BOUND SPREAD, always (cover alone, then facing pairs).
-// Opening it detonates it into everything the system knows — the AnalystDock
-// reshapes to what the spread IS and recalcs on every turn. The dock lives
-// where the layout affords it: a fixed side-rail in the landscape margin (the
-// instrument in the wings), a glass bottom sheet on a portrait phone.
+// The reading UNIT is size-class driven (owner's law):
+//   • compact-width portrait phone → a SINGLE full-bleed page, the natural
+//     phone read. No two-up, no shrunk spread, no nudge to rotate. The "spread"
+//     shows up only as citations ("pp. 40–41") and how the drawer groups.
+//   • regular-width / landscape (iPad, iPhone landscape) → the BOUND SPREAD on
+//     stage and the analyst dock as a fixed glass rail in the freed margin.
 //
-// Reading is primary; you PINCH a spread to zoom into a page. A firm tap at rest
-// lassos the subject under the finger (Apple Vision) and reveals its data,
-// orderable straight through the concierge. Swipe DOWN to leave.
-//
-// Reader state lives in ReaderModel (ObservableObject) so the dock reads it LIVE
-// — a sheet's content closure otherwise captures a stale snapshot.
+// Navigation is first-class (#7): instant swipe turns, edge taps turn, a bottom
+// scrubber with a live page-thumbnail preview, a Contents sheet (the spine as
+// the TOC), an all-pages grid — and nothing ever traps you (swipe-down leaves,
+// pinch-out un-zooms, tap toggles the chrome). Haptics are genuine (#8): primed
+// generators fired at gesture commit.
 
 import SwiftUI
 
 @MainActor
 final class ReaderModel: ObservableObject {
     let issue: MagazineService.Issue
-    /// The LEADING page of the current spread (1 for the cover, then evens).
+    /// The pager selection: a single page (compact) or a spread's LEADING page
+    /// (wide). `pagerEntries` enumerates the valid values for the current mode.
     @Published var page: Int
     @Published var entities: [Int: MagazineService.PageEntities] = [:]
     @Published var stories: [MagazineService.Story] = []
@@ -26,23 +27,34 @@ final class ReaderModel: ObservableObject {
     @Published var lifted: SubjectLiftEngine.Subject?
     @Published var liftedPage: Int?
     @Published var detent: PresentationDetent
-    /// True while the current spread is magnified — chrome hides, the pager
-    /// yields horizontal drags to the pan.
+    /// Wide canvas = spread + wings; compact = single page + drawer.
+    @Published var wide = false
     @Published var zoomed = false
 
-    init(issue: MagazineService.Issue, initialPage: Int, initialDetent: PresentationDetent = ReaderView.peekDetent) {
+    init(issue: MagazineService.Issue, initialPage: Int, initialDetent: PresentationDetent = ReaderView.handleDetent) {
         self.issue = issue
-        self.page = MagazineService.spreadOf(initialPage).first ?? 1
+        self.page = initialPage
         self.detent = initialDetent
     }
 
-    /// The pages the reader is showing: a facing pair, or a lone cover/last page.
-    var spreadPages: [Int] {
+    /// The pager's valid selections in the current mode.
+    var pagerEntries: [Int] {
+        wide ? MagazineService.spreads(pageCount: issue.pageCount).map { $0.first ?? 1 }
+             : Array(1...max(issue.pageCount, 1))
+    }
+
+    /// The page images the stage renders right now: a facing pair when wide,
+    /// a single page when compact.
+    var stagePages: [Int] {
+        guard wide else { return [page] }
         if page <= 1 { return [1] }
         return page + 1 <= issue.pageCount ? [page, page + 1] : [page]
     }
 
-    /// Every entity across the current spread — the dock's citation unit.
+    /// The spread the reader is inside — the drawer ALWAYS groups by spread, even
+    /// in single-page mode (the spread concept surfaces as drawer grouping).
+    var spreadPages: [Int] { MagazineService.spreadOf(page).filter { $0 <= issue.pageCount } }
+
     var spreadEntities: MagazineService.PageEntities {
         spreadPages.reduce(into: MagazineService.PageEntities()) { acc, n in
             guard let e = entities[n] else { return }
@@ -52,14 +64,16 @@ final class ReaderModel: ObservableObject {
         }
     }
 
-    /// Any spine section the spread sits in (ad / masthead / toc included) — the
-    /// dock uses this to self-describe structural pages.
     var currentSection: MagazineService.Story? {
         stories.first { s in spreadPages.contains { s.contains($0) } }
     }
-    /// The editorial story the spread belongs to (ad/structural excluded).
     var currentStory: MagazineService.Story? {
         stories.first { s in s.isEditorial && spreadPages.contains { s.contains($0) } }
+    }
+    /// The story title (or kind) for a page — the scrubber preview caption.
+    func sectionTitle(for p: Int) -> String? {
+        guard let s = stories.first(where: { $0.contains(p) }) else { return nil }
+        return s.title?.isEmpty == false ? s.title : s.kindLabel
     }
 
     func load() async {
@@ -69,12 +83,29 @@ final class ReaderModel: ObservableObject {
         if let stories = try? await s { self.stories = stories }
     }
 
-    /// Flip the book to a page — snaps to that page's spread; the dock stays.
+    /// Snap `page` to a valid entry for the current mode (called on rotate).
+    func normalizeForMode() {
+        if wide { page = MagazineService.spreadOf(page).first ?? 1 }
+        page = min(max(page, 1), issue.pageCount)
+    }
+
+    /// Jump to a page — snaps to its spread lead when wide; the drawer stays.
     func flip(to target: Int) {
-        let lead = MagazineService.spreadOf(min(max(target, 1), issue.pageCount)).first ?? 1
-        guard lead != page else { return }
+        let clamped = min(max(target, 1), issue.pageCount)
+        let dest = wide ? (MagazineService.spreadOf(clamped).first ?? 1) : clamped
+        guard dest != page else { return }
         clearLift()
-        withAnimation(.easeInOut(duration: 0.28)) { page = lead }
+        withAnimation(.easeInOut(duration: 0.28)) { page = dest }
+    }
+
+    /// Step one pager entry in `dir` (−1 prev, +1 next).
+    func advance(_ dir: Int) {
+        let entries = pagerEntries
+        guard let i = entries.firstIndex(of: page) else { page = entries.first ?? 1; return }
+        let j = min(max(i + dir, 0), entries.count - 1)
+        guard j != i else { return }
+        clearLift()
+        withAnimation(.easeInOut(duration: 0.28)) { page = entries[j] }
     }
 
     func clearLift() { lifted = nil; liftedPage = nil }
@@ -82,38 +113,43 @@ final class ReaderModel: ObservableObject {
 
 struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.verticalSizeClass) private var vSize
+    @Environment(\.horizontalSizeClass) private var hSize
     @StateObject private var model: ReaderModel
     @StateObject private var lift = SubjectLiftEngine()
     @AppStorage("readerRoom") private var roomRaw = ReaderRoom.system.rawValue
-    @State private var dragY: CGFloat = 0
-    /// The portrait bottom sheet is driven by an EXPLICIT flag (not by swapping
-    /// view subtrees) so it reliably tears down when the device rotates into the
-    /// landscape rail — swapping the subtree left the sheet stranded over the rail.
-    @State private var portraitDock = true
 
-    init(issue: MagazineService.Issue, initialPage: Int = 1, initialDetent: PresentationDetent = ReaderView.peekDetent) {
+    @State private var dragY: CGFloat = 0
+    @State private var portraitDock = true
+    @State private var chromeShown = true
+    @State private var interaction = 0           // bumps to reschedule the auto-hide
+    @State private var showContents = false
+    @State private var showGrid = false
+
+    init(issue: MagazineService.Issue, initialPage: Int = 1, initialDetent: PresentationDetent = ReaderView.handleDetent) {
         _model = StateObject(wrappedValue: ReaderModel(issue: issue, initialPage: initialPage, initialDetent: initialDetent))
     }
 
-    static let handleDetent = PresentationDetent.height(92)
-    static let peekDetent = PresentationDetent.fraction(0.44)
+    static let handleDetent = PresentationDetent.height(96)
+    static let peekDetent = PresentationDetent.fraction(0.5)
 
     private var issue: MagazineService.Issue { model.issue }
     private var room: ReaderRoom { ReaderRoom(rawValue: roomRaw) ?? .system }
-    /// The spreads of the issue, as leading pages — the pager's spine.
-    private var leadingPages: [Int] { MagazineService.spreads(pageCount: issue.pageCount).map { $0.first ?? 1 } }
-    private var isLandscape: Bool { vSize == .compact }
 
     var body: some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
-            let railW = landscape ? min(360, geo.size.width * 0.36) : 0
+            let wide = landscape || hSize == .regular
+            let railW = wide ? min(360, geo.size.width * 0.36) : 0
             ZStack {
                 Color.roomBackground.ignoresSafeArea()
                 HStack(spacing: 0) {
-                    stagePresentation
-                    if landscape {
+                    stage
+                        .scaleEffect(1 - min(dragY, 320) / 1600, anchor: .center)
+                        .offset(y: max(0, dragY))
+                        .opacity(Double(1 - min(dragY, 320) / 560))
+                        .overlay(edgeTurnZones)
+                        .simultaneousGesture(model.zoomed ? nil : dismissDrag)
+                    if wide {
                         AnalystDock(model: model, rail: true)
                             .frame(width: railW)
                             .background(.ultraThinMaterial)
@@ -123,12 +159,28 @@ struct ReaderView: View {
                             .ignoresSafeArea(edges: .bottom)
                     }
                 }
-                topChrome(railInset: railW)
+                chrome(wide: wide, railInset: railW)
+
+                // Nav surfaces ride ABOVE everything as in-hierarchy overlays —
+                // no system-sheet host to fight the drawer, and swipe-down leaves.
+                if showContents {
+                    ContentsSheet(model: model, onJump: { model.flip(to: $0) },
+                                  onClose: { withAnimation(.easeOut(duration: 0.22)) { showContents = false } })
+                        .transition(.move(edge: .bottom))
+                        .zIndex(10)
+                }
+                if showGrid {
+                    PageGridSheet(model: model, onJump: { model.flip(to: $0) },
+                                  onClose: { withAnimation(.easeOut(duration: 0.22)) { showGrid = false } })
+                        .transition(.move(edge: .bottom))
+                        .zIndex(10)
+                }
             }
-            .onAppear { portraitDock = !landscape }
-            .onChange(of: landscape) { _, now in portraitDock = !now }
-            // The portrait dock — a glass bottom sheet with Apple-Maps detents.
-            .sheet(isPresented: $portraitDock) {
+            .onAppear { applyMode(wide: wide) }
+            .onChange(of: wide) { _, now in applyMode(wide: now) }
+            // The portrait dock — a glass bottom sheet, at rest a slim grabber so
+            // the page reads full-bleed; swipe up for the analyst depth.
+            .sheet(isPresented: Binding(get: { portraitDock && !wide }, set: { portraitDock = $0 })) {
                 AnalystDock(model: model)
                     .presentationDetents([Self.handleDetent, Self.peekDetent, .large], selection: $model.detent)
                     .presentationBackgroundInteraction(.enabled(upThrough: Self.peekDetent))
@@ -142,71 +194,99 @@ struct ReaderView: View {
         .preferredColorScheme(room.scheme)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .task { await model.load() }
+        .task { await model.load(); Haptics.prime() }
+        .task(id: interaction) { await autoHideChrome() }
     }
 
-    /// The stage with the leave-drag transform applied once.
-    private var stagePresentation: some View {
-        stage
-            .scaleEffect(1 - min(dragY, 320) / 1600, anchor: .center)
-            .offset(y: max(0, dragY))
-            .opacity(Double(1 - min(dragY, 320) / 560))
-            .simultaneousGesture(model.zoomed ? nil : dismissDrag)
+    private func applyMode(wide: Bool) {
+        model.wide = wide
+        model.normalizeForMode()
+        portraitDock = !wide
     }
 
-    // ─── The stage: a paged run of zoomable spreads ──────────────────────────
+    // ─── The stage: the current page(s), zoomable, lasso-able ────────────────
 
     private var stage: some View {
         TabView(selection: $model.page) {
-            ForEach(leadingPages, id: \.self) { lead in
+            ForEach(model.pagerEntries, id: \.self) { sel in
                 ZoomableSpread(
                     issue: issue,
-                    pages: pagesOf(lead),
+                    pages: pagesFor(sel),
                     lift: lift,
                     lifted: $model.lifted,
                     liftedPage: $model.liftedPage,
                     zoomed: $model.zoomed,
                     onLift: { page, subject in handleLift(page: page, subject: subject) })
-                .tag(lead)
-                .padding(.vertical, 8)
+                .tag(sel)
+                .padding(.vertical, model.wide ? 8 : 0)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .onChange(of: model.page) { _, _ in Haptics.touch(); model.clearLift() }
+        .onChange(of: model.page) { _, _ in Haptics.turn(); model.clearLift(); bump() }
     }
 
-    private func pagesOf(_ lead: Int) -> [Int] {
-        if lead <= 1 { return [1] }
-        return lead + 1 <= issue.pageCount ? [lead, lead + 1] : [lead]
+    private func pagesFor(_ sel: Int) -> [Int] {
+        guard model.wide else { return [sel] }
+        if sel <= 1 { return [1] }
+        return sel + 1 <= issue.pageCount ? [sel, sel + 1] : [sel]
     }
 
-    // ─── Chrome: leave · room toggle · spread label + scrubber ───────────────
+    /// Thin left/right tap targets that turn the page (Haptic tick). Taps only —
+    /// they never swallow the pinch/pan drags that pass through.
+    private var edgeTurnZones: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: 64).contentShape(Rectangle())
+                .onTapGesture { model.advance(-1) }
+            Spacer()
+            Color.clear.frame(width: 64).contentShape(Rectangle())
+                .onTapGesture { model.advance(1) }
+        }
+        .allowsHitTesting(!model.zoomed)
+    }
 
-    private func topChrome(railInset: CGFloat) -> some View {
-        VStack {
-            HStack(alignment: .top) {
-                chromeButton("chevron.down") { Haptics.touch(); dismiss() }
+    // ─── Chrome: top controls + the live scrubber, auto-hiding ───────────────
+
+    private func chrome(wide: Bool, railInset: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 10) {
+                chromeButton("chevron.down") { Haptics.select(); dismiss() }
                 Spacer()
                 VStack(spacing: 1) {
                     Text(issue.brandName).font(.avenir(8, .semibold)).kerning(1.4)
                         .foregroundStyle(Color.roomInkFaint)
-                    Text(MagazineService.spreadLabel(model.page, pageCount: issue.pageCount))
-                        .font(.didot(17)).foregroundStyle(Color.roomInk)
+                    Text(pageLabel(wide: wide)).font(.didot(17)).foregroundStyle(Color.roomInk)
                 }
                 .padding(.vertical, 6).padding(.horizontal, 14)
                 .glassEffect(.regular, in: .capsule)
                 Spacer()
-                chromeButton(room.symbol) { Haptics.touch(); roomRaw = room.next.rawValue }
+                chromeButton("list.bullet") { Haptics.select(); withAnimation(.easeOut(duration: 0.25)) { showContents = true } }
+                chromeButton("square.grid.2x2") { Haptics.select(); withAnimation(.easeOut(duration: 0.25)) { showGrid = true } }
+                chromeButton(room.symbol) { Haptics.select(); roomRaw = room.next.rawValue }
             }
             .padding(.leading, 16).padding(.trailing, 16 + railInset).padding(.top, 8)
 
             Spacer()
-            if isLandscape {
-                scrubber.padding(.leading, 20).padding(.trailing, 20 + railInset).padding(.bottom, 12)
-            }
+            ScrubberBar(model: model)
+                .padding(.leading, 20).padding(.trailing, 20 + railInset)
+                .padding(.bottom, wide ? 12 : bottomScrubberInset)
         }
-        .opacity(model.zoomed ? 0 : Double(1 - min(dragY, 200) / 260))
+        .opacity(chromeOpacity)
+        .animation(.easeInOut(duration: 0.25), value: chromeShown)
         .animation(.easeInOut(duration: 0.2), value: model.zoomed)
+    }
+
+    /// In portrait the drawer's grabber owns the very bottom; lift the scrubber
+    /// to sit just above it.
+    private var bottomScrubberInset: CGFloat { 104 }
+
+    private var chromeOpacity: Double {
+        if model.zoomed { return 0 }
+        if !chromeShown { return 0 }
+        return Double(1 - min(dragY, 200) / 260)
+    }
+
+    private func pageLabel(wide: Bool) -> String {
+        wide ? MagazineService.spreadLabel(model.page, pageCount: issue.pageCount) : "p. \(model.page)"
     }
 
     private func chromeButton(_ symbol: String, _ action: @escaping () -> Void) -> some View {
@@ -220,28 +300,13 @@ struct ReaderView: View {
         .buttonStyle(.plain)
     }
 
-    /// A slim glass scrubber over the issue's spreads (landscape edge).
-    private var scrubber: some View {
-        GeometryReader { geo in
-            let leads = leadingPages
-            let idx = Double(leads.firstIndex(of: model.page) ?? 0)
-            let maxIdx = Double(max(leads.count - 1, 1))
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.roomHairline).frame(height: 3)
-                Capsule().fill(Color.roomRed).frame(width: geo.size.width * (idx / maxIdx), height: 3)
-            }
-            .frame(maxHeight: .infinity, alignment: .center)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0).onChanged { v in
-                    let f = min(max(v.location.x / geo.size.width, 0), 1)
-                    let target = leads[Int(round(f * maxIdx))]
-                    if target != model.page { model.flip(to: target) }
-                })
-        }
-        .frame(height: 22)
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .glassEffect(.regular, in: .capsule)
+    // ─── Auto-hide ───────────────────────────────────────────────────────────
+
+    private func bump() { interaction &+= 1; if !chromeShown { withAnimation { chromeShown = true } } }
+    private func autoHideChrome() async {
+        guard chromeShown else { return }
+        try? await Task.sleep(for: .seconds(4))
+        if !Task.isCancelled { withAnimation { chromeShown = false } }
     }
 
     // ─── Gestures ────────────────────────────────────────────────────────────
@@ -255,7 +320,7 @@ struct ReaderView: View {
             }
             .onEnded { v in
                 if dragY > 130 || v.predictedEndTranslation.height > 340 {
-                    Haptics.touch(); dismiss()
+                    Haptics.select(); dismiss()
                 } else {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { dragY = 0 }
                 }
@@ -269,6 +334,83 @@ struct ReaderView: View {
             if model.detent == Self.handleDetent { model.detent = Self.peekDetent }
         } else if model.lifted != nil {
             withAnimation(.easeOut(duration: 0.15)) { model.clearLift() }
+        } else {
+            // A tap on empty page = toggle the chrome (Apple-Books immersive read).
+            withAnimation { chromeShown.toggle() }
+            if chromeShown { bump() }
         }
+    }
+}
+
+// ─── The scrubber: a glass rail with a live page-thumbnail preview ───────────
+
+private struct ScrubberBar: View {
+    @ObservedObject var model: ReaderModel
+    @State private var dragging = false
+    @State private var previewPage = 0
+    @State private var lastTick = 0
+
+    private var issue: MagazineService.Issue { model.issue }
+    private var pageCount: Int { max(issue.pageCount, 1) }
+
+    var body: some View {
+        GeometryReader { geo in
+            let W = geo.size.width
+            let shown = dragging ? previewPage : model.page
+            let frac = pageCount > 1 ? Double(shown - 1) / Double(pageCount - 1) : 0
+            ZStack(alignment: .bottom) {
+                if dragging { preview(page: previewPage, x: CGFloat(frac) * W, in: W) }
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.roomHairline).frame(height: 3)
+                    Capsule().fill(Color.roomRed).frame(width: max(0, CGFloat(frac) * W), height: 3)
+                }
+                .frame(maxHeight: .infinity, alignment: .center)
+            }
+            .frame(height: 22)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { v in
+                        if !dragging { dragging = true; Haptics.prime() }
+                        let f = min(max(v.location.x / W, 0), 1)
+                        let p = Int(round(f * Double(pageCount - 1))) + 1
+                        if p != previewPage {
+                            previewPage = p
+                            if p != lastTick { Haptics.select(); lastTick = p }   // boundary tick
+                        }
+                    }
+                    .onEnded { _ in
+                        dragging = false
+                        model.flip(to: previewPage)
+                    }
+            )
+        }
+        .frame(height: 22)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    /// The floating card: the page you'd land on + "p.N · Story".
+    private func preview(page p: Int, x: CGFloat, in width: CGFloat) -> some View {
+        VStack(spacing: 6) {
+            CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: p, width: 240)) { img in
+                img.resizable().scaledToFit()
+            } placeholder: { Color.roomHairline.aspectRatio(0.707, contentMode: .fit) }
+            .frame(width: 96, height: 136)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.roomHairline, lineWidth: 1))
+
+            VStack(spacing: 1) {
+                Text("p. \(p)").font(.avenir(12, .semibold)).foregroundStyle(Color.roomInk)
+                if let title = model.sectionTitle(for: p) {
+                    Text(title).font(.avenir(9)).foregroundStyle(Color.roomInkSoft).lineLimit(1)
+                }
+            }
+        }
+        .padding(10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.roomHairline, lineWidth: 1))
+        .fixedSize()
+        .position(x: min(max(x, 70), width - 70), y: -96)
     }
 }

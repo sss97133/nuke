@@ -20,6 +20,7 @@
 		4C2B1DBDE4F66377D4E76337 /* BriefView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C5E50CE15DC86A2B0909584 /* BriefView.swift */; };
 		6027E24CC6F8CEC265494B05 /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994CBEF20E46192E3E8905AA /* Haptics.swift */; };
 		65C981CBD2AC7A99B9D3EE24 /* MagazineShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B631F4816E22E583FC783271 /* MagazineShelfView.swift */; };
+		67E3B0FE70D4C4C05A1BAFFB /* NavSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6C2BDE3C7F12316D2F38A76 /* NavSheets.swift */; };
 		6AEB329ECEEAD826BF6ADBDA /* LOfficielApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6283968D59832B13D8AE69 /* LOfficielApp.swift */; };
 		6EA5ACD7595E26B3E97A39F3 /* SubjectLift.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D85742CDB392A854FBBB579 /* SubjectLift.swift */; };
 		71EBE3EEF6E6CBF72E6EA98A /* LoupeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4941D2D97BEC01CB5A9FAB71 /* LoupeView.swift */; };
@@ -81,6 +82,7 @@
 		DC6283968D59832B13D8AE69 /* LOfficielApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LOfficielApp.swift; sourceTree = "<group>"; };
 		EFABC6B137256B206A09B398 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		F6974F309DDA5292EFD3552E /* RemoteImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteImage.swift; sourceTree = "<group>"; };
+		F6C2BDE3C7F12316D2F38A76 /* NavSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavSheets.swift; sourceTree = "<group>"; };
 		F6EF75ECAF080ECF2E7C04AE /* LOfficiel-iOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "LOfficiel-iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		F88F0680B60E69FB8B9C7EA6 /* SearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -123,6 +125,7 @@
 				4941D2D97BEC01CB5A9FAB71 /* LoupeView.swift */,
 				6AC1D0F292DDD79C3A364A85 /* MagazineService.swift */,
 				B631F4816E22E583FC783271 /* MagazineShelfView.swift */,
+				F6C2BDE3C7F12316D2F38A76 /* NavSheets.swift */,
 				BDB7FECFEF6C05F59D369163 /* NetworkMonitor.swift */,
 				516341AF08AF5637317B74B9 /* ReaderView.swift */,
 				F6974F309DDA5292EFD3552E /* RemoteImage.swift */,
@@ -281,6 +284,7 @@
 				71EBE3EEF6E6CBF72E6EA98A /* LoupeView.swift in Sources */,
 				3D896ED13D80FE87F49288A0 /* MagazineService.swift in Sources */,
 				65C981CBD2AC7A99B9D3EE24 /* MagazineShelfView.swift in Sources */,
+				67E3B0FE70D4C4C05A1BAFFB /* NavSheets.swift in Sources */,
 				022CC72AC87520EA5F99DCC0 /* NetworkMonitor.swift in Sources */,
 				1D4E6DF1324FA435681FC8A5 /* ReaderView.swift in Sources */,
 				48BF9574489A51D33B2A76E8 /* RemoteImage.swift in Sources */,
