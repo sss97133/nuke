@@ -11,6 +11,9 @@ struct MagazineShelfView: View {
     @State private var issues: [MagazineService.Issue] = []
     @State private var loadError: String?
     @State private var reading: MagazineService.Issue?
+    @State private var readingPage = 1
+    @State private var showCloset = false
+    @StateObject private var closet = Closet.shared
 
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 16)]
 
@@ -25,9 +28,26 @@ struct MagazineShelfView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                Eyebrow("The reading room")
-                Text("L’Officiel").font(.didot(40)).foregroundStyle(Color.roomInk)
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Eyebrow("The reading room")
+                    Text("L’Officiel").font(.didot(40)).foregroundStyle(Color.roomInk)
+                }
+                Spacer()
+                Button { Haptics.select(); showCloset = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "square.grid.2x2").font(.system(size: 12))
+                        Text("Closet").font(.avenir(11, .semibold))
+                        if closet.count > 0 {
+                            Text("\(closet.count)").font(.avenir(10, .semibold)).monospacedDigit()
+                                .foregroundStyle(Color.roomRed)
+                        }
+                    }
+                    .foregroundStyle(Color.roomInk)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .overlay(Capsule().stroke(Color.roomHairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal).padding(.top, 8).padding(.bottom, 4)
@@ -59,7 +79,16 @@ struct MagazineShelfView: View {
         .background(Color.roomBackground.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(item: $reading) { issue in
-            ReaderView(issue: issue)
+            ReaderView(issue: issue, initialPage: readingPage)
+        }
+        .sheet(isPresented: $showCloset) {
+            ClosetSheet(
+                onOpen: { slug, page in
+                    showCloset = false
+                    if let match = issues.first(where: { $0.slug == slug }) { readingPage = page; reading = match }
+                },
+                onClose: { showCloset = false })
+            .presentationBackground(.ultraThinMaterial)
         }
         .task {
             do { issues = try await MagazineService.issues() }

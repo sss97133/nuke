@@ -1,98 +1,105 @@
 // AnalystDock.swift — the instrument the spread speaks through.
 //
-// The spread is the atom; opening the dock detonates it into everything the
-// system knows — its story, the faces in frame, the pieces, the brands, and
-// where to buy them in the territory. The dock is PLASTIC: it reshapes to what
-// the spread IS (editorial → looks + faces; ad → brand portal; masthead → the
-// team) and RECALCS on every page turn because it reads ReaderModel live.
-//
-// Every datum is a portal, and drilling NEVER leaves the book: a page chip
-// flips the reader in place, a brand/person drills IN THE DOCK (footprint +
-// where to shop it), a piece opens its detail + the concierge order path. This
-// is a verbatim behavioral mirror of the web reader's data dock (Flipbook.tsx).
-//
-// The same view fills two vessels: a bottom sheet on a portrait phone and a
-// fixed side-rail in the landscape margin — the instrument in the wings.
+// The spread is the atom; the dock detonates it into what the platform can PROVE
+// — the story, the look, the people, where to buy it, who made the cover. It is
+// PLASTIC (reshapes to the spread) and CURATED (the $1M-per-element rule): at
+// rest it shows the header + at most three ranked elements, everything else
+// behind one quiet disclosure. Every datum is a portal; drilling never leaves
+// the book. Every displayed piece/brand carries a purchase path (order, shop,
+// or a routed concierge inquiry — a human, never a faked price).
 
 import SwiftUI
-
-// ─── Where the dock is pointed right now ─────────────────────────────────────
 
 enum DockRoute: Hashable {
     case spread
     case story
-    case entity(kind: String, name: String)   // "brand" | "person"
+    case cover
+    case entity(kind: String, name: String)     // "brand" | "person"
     case piece(MagazineService.GarmentCredit)
+    case inquiry(kind: String, subject: String) // "piece" | "brand" | "ad"
 
     var key: String {
         switch self {
-        case .spread: return "spread"
-        case .story: return "story"
+        case .spread: return "spread"; case .story: return "story"; case .cover: return "cover"
         case .entity(let k, let n): return "entity:\(k):\(n)"
         case .piece(let c): return "piece:\(c.id)"
+        case .inquiry(let k, let s): return "inq:\(k):\(s)"
         }
     }
 }
 
 struct AnalystDock: View {
     @ObservedObject var model: ReaderModel
-    /// Rail mode drops the grabber affordance and lets the header sit flush.
     var rail: Bool = false
 
     @State private var route: DockRoute = .spread
+    @State private var expanded = false            // de-slop disclosure
     @State private var entity: MagazineService.EntitySummary?
     @State private var entityLoading = false
+    @State private var cover: MagazineService.CoverInfo?
+    /// The cover star as an entity (keyed by the per-variant `issue.title`, which
+    /// is reliable where the collapsed `cover_star` metadata is not) — carries the
+    /// real feature story + boutique + faces for the cover powerhouse.
+    @State private var coverStar: MagazineService.EntitySummary?
 
     private var issue: MagazineService.Issue { model.issue }
     private var entities: MagazineService.PageEntities { model.spreadEntities }
     private var story: MagazineService.Story? { model.currentStory }
     private var section: MagazineService.Story? { model.currentSection }
+    /// A cover spread — page 1, or a spine row of kind "cover".
+    private var isCover: Bool { section?.kind == "cover" || model.spreadPages.contains(1) }
 
     var body: some View {
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, 20)
-                .padding(.top, rail ? 18 : 12)
+                .padding(.top, rail ? 20 : 16)     // headline breathing room (no clip)
                 .padding(.bottom, 12)
             Divider().overlay(Color.roomHairline)
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    routeBody
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
-                .padding(.bottom, 28)
+                VStack(alignment: .leading, spacing: 20) { routeBody }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 28)
             }
             .scrollIndicators(.hidden)
             footer
         }
-        // Turning the page while drilled snaps back to the fresh spread.
-        .onChange(of: model.page) { _, _ in if route != .spread { route = .spread } }
-        .task(id: route.key) { await loadEntityIfNeeded() }
+        .onChange(of: model.page) { _, _ in
+            if route != .spread { route = .spread }
+            expanded = false
+        }
+        .task(id: route.key) { await loadRouteData() }
+        .task(id: model.page) {
+            guard isCover else { return }
+            async let c = MagazineService.cover(slug: issue.slug)
+            async let s = MagazineService.entitySummary(type: "person", name: issue.title)
+            cover = try? await c
+            coverStar = try? await s
+        }
     }
 
-    // ─── Header — the story spine speaks, with back/close controls ───────────
+    // ─── Header — story/section aware, NEVER the publication title as a story ──
 
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 Eyebrow(headerEyebrow)
-                Text(headerTitle)
-                    .font(.didot(26)).foregroundStyle(Color.roomInk)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let title = headerTitle {
+                    Text(title)
+                        .font(.didot(26)).tracking(-0.3).foregroundStyle(Color.roomInk)
+                        .fixedSize(horizontal: false, vertical: true)   // ascenders/descenders never clip
+                        .lineSpacing(2)
+                }
                 if route == .spread, let byline = storyByline {
-                    Text(byline).font(.avenir(11)).foregroundStyle(Color.roomInkSoft).padding(.top, 1)
+                    Text(byline).font(.avenir(11)).foregroundStyle(Color.roomInkSoft)
                 }
             }
             Spacer(minLength: 4)
             if route != .spread {
-                Button {
-                    Haptics.select(); route = .spread
-                } label: {
+                Button { Haptics.select(); back() } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
-                        Text("Spread").font(.avenir(11, .medium))
+                        Text("Back").font(.avenir(11, .medium))
                     }
                     .foregroundStyle(Color.roomInk)
                     .padding(.horizontal, 11).padding(.vertical, 7)
@@ -105,79 +112,191 @@ struct AnalystDock: View {
 
     private var headerEyebrow: String {
         switch route {
-        case .spread: return section?.kindLabel ?? "On this spread"
-        case .story: return "The story · pp. \(story?.pageStart ?? 0)–\(story?.pageEnd ?? 0)"
-        case .entity(let kind, _): return kind
-        case .piece: return "The piece"
+        case .spread:
+            if isCover { return "The cover" }
+            if story != nil { return "Story" }
+            return section?.kindLabel ?? "On this spread"
+        case .story:  return "The story · pp. \(story?.pageStart ?? 0)–\(story?.pageEnd ?? 0)"
+        case .cover:  return "The cover"
+        case .entity(let kind, _): return kind == "person" ? "Person" : "Brand"
+        case .piece:  return "The piece"
+        case .inquiry: return "Talk to the concierge"
         }
     }
-    private var headerTitle: String {
+
+    /// nil ⇒ the header shows NO big title (never the publication name as a story).
+    private var headerTitle: String? {
         switch route {
         case .spread:
+            if isCover { return issue.title }            // per-variant star (reliable)
             if let t = story?.title, !t.isEmpty { return t }
-            return section?.kindLabel ?? issue.brandName
-        case .story: return story?.title ?? "Untitled"
+            return nil                                   // L6: no fake title
+        case .story:  return (story?.title?.isEmpty == false) ? story?.title : nil
+        case .cover:  return issue.title
         case .entity(_, let name): return name
         case .piece(let c): return c.product ?? c.category ?? "Look"
+        case .inquiry(_, let subject): return subject
         }
     }
     private var storyByline: String? {
-        guard let credits = story?.credits, !credits.isEmpty else { return nil }
+        guard route == .spread, !isCover, let credits = story?.credits, !credits.isEmpty else { return nil }
         return credits.prefix(3).map { "\($0.label) \($0.name)" }.joined(separator: " · ")
     }
 
-    // ─── The body reshapes to the route ──────────────────────────────────────
+    // ─── Body reshapes to the route ───────────────────────────────────────────
 
     @ViewBuilder
     private var routeBody: some View {
         switch route {
         case .spread: spreadBody
         case .story:  storyBody
+        case .cover:  coverBody
         case .entity: entityBody
-        case .piece(let c): PieceDetail(issue: issue, page: model.page, credit: c) { openEntity("brand", c.brand) }
+        case .piece(let c): PieceDetail(issue: issue, page: model.page, credit: c,
+                                        onBrand: { openEntity("brand", c.brand) },
+                                        onEnquire: { route = .inquiry(kind: "piece", subject: pieceSubject(c)) })
+        case .inquiry(let kind, let subject): InquiryForm(issue: issue, page: model.page, kind: kind, subject: subject)
         }
     }
 
-    // ─── Spread: plastic to what the spread is ───────────────────────────────
+    // ─── Spread: curated (≤3 at rest) with one disclosure ─────────────────────
 
     @ViewBuilder
     private var spreadBody: some View {
-        if let s = story {                                    // editorial matter
-            if s.pages.count > 1 { spineChips(for: s) }
-            if !faces.isEmpty { section("In the picture") { facePills } }
-            if !entities.credits.isEmpty { section("The pieces") { pieceRows } }
-            if !brands.isEmpty { section("Brands") { brandPills } }
-            Button { Haptics.select(); route = .story } label: {
-                Label("The story — credits & spreads", systemImage: "text.alignleft")
-                    .font(.avenir(12, .medium)).foregroundStyle(Color.roomRed)
-            }
-            .buttonStyle(.plain).padding(.top, 2)
-        } else if section?.kind == "ad" {                     // an ad is a brand portal
-            if brands.isEmpty {
-                emptyLine("Advertisement — brand not identified yet.")
-            } else {
-                section("Whose page is this") {
-                    brandPills
-                    Text("Tap the brand — footprint, every page, where to shop it.")
-                        .font(.avenir(10)).foregroundStyle(Color.roomInkFaint).padding(.top, 4)
-                }
-                if !entities.credits.isEmpty { section("The pieces") { pieceRows } }
-            }
-        } else if let kind = section?.kind, kind == "masthead" || kind == "toc" {
-            structuralNote(kind)
-        } else {                                              // plain spread
-            if entities.credits.isEmpty && brands.isEmpty && faces.isEmpty {
-                emptyLine(section == nil
-                    ? "The analyst hasn’t read this spread yet."
-                    : "Nothing tagged on these pages yet.")
-            }
-            if !entities.credits.isEmpty { section("The pieces") { pieceRows } }
-            if !faces.isEmpty { section("In the picture") { facePills } }
-            if !brands.isEmpty { section("Brands") { brandPills } }
+        if isCover { coverBody }
+        else if section?.kind == "ad" { adBody }
+        else if let kind = section?.kind, kind == "masthead" || kind == "toc" { structuralNote(kind) }
+        else if entities.credits.isEmpty && faces.isEmpty && brands.isEmpty {
+            emptyLine(section == nil ? "The analyst hasn’t read this spread yet." : "Nothing tagged on these pages yet.")
+        } else if expanded {
+            fullLook
+        } else {
+            // At rest: the three best, ranked pieces-with-images > faces > brands.
+            VStack(alignment: .leading, spacing: 12) { ForEach(topThree, id: \.id) { $0.view } }
+            disclosure
         }
     }
 
-    // ─── Story: credits + every spread ───────────────────────────────────────
+    /// The best three elements — one piece, one face, one brand where available,
+    /// filled by priority (pieces > faces > brands) otherwise.
+    private var topThree: [RankedElement] {
+        var out: [RankedElement] = []
+        if let c = entities.credits.first { out.append(pieceElement(c)) }
+        if let f = faces.first { out.append(faceElement(f)) }
+        if let b = brands.first { out.append(brandElement(b)) }
+        // Backfill to 3 from the priority stream if a category was empty.
+        if out.count < 3 {
+            for c in entities.credits.dropFirst() where out.count < 3 { out.append(pieceElement(c)) }
+            for f in faces.dropFirst() where out.count < 3 { out.append(faceElement(f)) }
+            for b in brands.dropFirst() where out.count < 3 { out.append(brandElement(b)) }
+        }
+        return Array(out.prefix(3))
+    }
+
+    private var disclosure: some View {
+        Button { Haptics.select(); withAnimation(.easeInOut(duration: 0.2)) { expanded = true } } label: {
+            HStack(spacing: 6) {
+                Text("Everything on this spread").font(.avenir(12, .medium))
+                Text("\(entities.credits.count + faces.count + brands.count)")
+                    .font(.avenir(10, .semibold)).foregroundStyle(Color.roomInkFaint)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(Color.roomRed)
+        }
+        .buttonStyle(.plain).padding(.top, 2)
+    }
+
+    /// The full look (fashion) or full spread contents when disclosed.
+    @ViewBuilder
+    private var fullLook: some View {
+        if let s = story, s.pages.count > 1 { section("Spreads") { spreadThumbs(for: s.pages) } }
+        if !entities.credits.isEmpty {
+            section(story != nil ? "The pieces" : "On this spread") { pieceRows }
+        }
+        if !faces.isEmpty { section("In the picture") { facePills } }
+        if !brands.isEmpty { section("Brands") { brandPills } }
+        if story != nil {
+            Button { Haptics.select(); route = .story } label: {
+                Label("Story credits & spreads", systemImage: "text.alignleft")
+                    .font(.avenir(12, .medium)).foregroundStyle(Color.roomRed)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    // ─── Ad: a brand portal + a route to a human ──────────────────────────────
+
+    @ViewBuilder
+    private var adBody: some View {
+        if brands.isEmpty {
+            emptyLine("Advertisement — brand not identified yet.")
+        } else {
+            section("Whose page is this") {
+                brandPills
+                Text("Tap the brand — footprint, every page, where to shop it.")
+                    .font(.avenir(10)).foregroundStyle(Color.roomInkFaint).padding(.top, 2)
+            }
+            if !entities.credits.isEmpty { section("The pieces") { pieceRows } }
+        }
+        concierge("Talk to the concierge about this", kind: "ad", subject: brands.first?.name ?? issue.title)
+    }
+
+    // ─── Cover: the powerhouse (who · who shot it · where · inside · shop) ─────
+
+    @ViewBuilder
+    private var coverBody: some View {
+        // Faces + feature + shop come from the name-keyed entity (reliable);
+        // production comes from the cover API (email-layer ground truth).
+        let faces = coverStar?.faces ?? cover?.faces ?? []
+        let feature = coverStar?.featuredIn.first
+        let stockists = (coverStar?.stockists.isEmpty == false ? coverStar?.stockists : cover?.stockists) ?? []
+
+        if !faces.isEmpty { faceStrip(faces) }
+        if let feat = feature { featureHero(feat, label: "Their feature") }
+        if let p = cover?.production { productionBlock(p) }
+        if !stockists.isEmpty { section("Shop it in St Barth") { stockistCards(stockists) } }
+
+        // A drill into the star's full dossier.
+        Button { Haptics.select(); openEntity("person", issue.title) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "person.crop.circle").font(.system(size: 12))
+                Text("Everything about \(issue.title)").font(.avenir(12, .medium))
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.roomInkFaint)
+            }
+            .foregroundStyle(Color.roomInk).padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+
+        if faces.isEmpty && feature == nil && cover?.production == nil && stockists.isEmpty {
+            spreadFallbackContents
+        }
+    }
+
+    /// When the cover API holds nothing, still show what the spread analysis knows.
+    @ViewBuilder
+    private var spreadFallbackContents: some View {
+        if !faces.isEmpty { section("In the picture") { facePills } }
+        else if !brands.isEmpty { section("Brands") { brandPills } }
+        else { emptyLine("The cover.") }
+    }
+
+    private func productionBlock(_ p: MagazineService.CoverInfo.Production) -> some View {
+        section("The production") {
+            VStack(alignment: .leading, spacing: 6) {
+                if let loc = p.location { detailLine("Location", loc) }
+                if !p.dates.isEmpty { detailLine("Shot", p.dates.map { String($0.prefix(10)) }.joined(separator: " – ")) }
+                ForEach(p.team) { m in
+                    Text("\(m.name)")
+                        .font(.avenir(13)).foregroundStyle(Color.roomInk)
+                    + Text(m.role.map { "  \($0.uppercased())" } ?? "")
+                        .font(.avenir(9, .medium)).foregroundStyle(Color.roomInkFaint)
+                }
+            }
+        }
+    }
+
+    // ─── Story ────────────────────────────────────────────────────────────────
 
     @ViewBuilder
     private var storyBody: some View {
@@ -202,14 +321,16 @@ struct AnalystDock: View {
         }
     }
 
-    // ─── Entity drill: footprint + where to shop it, in place ────────────────
+    // ─── Entity drill (person powerhouse / brand) ─────────────────────────────
 
     @ViewBuilder
     private var entityBody: some View {
-        // The person leads with their FACE — verified crops from the pages.
+        // The feature story is the HEADLINE — pinned first.
+        if let e = entity, let feat = e.featuredIn.first {
+            featureHero(feat, label: e.type == "person" ? "Their feature" : "Featured")
+        }
         if let e = entity, !e.faces.isEmpty { faceStrip(e.faces) }
 
-        // Footprint line
         Group {
             if entityLoading && entity == nil {
                 HStack(spacing: 8) { ProgressView().tint(Color.roomInkSoft)
@@ -221,8 +342,8 @@ struct AnalystDock: View {
             }
         }
 
-        // In this issue — this entity's spreads as thumbnails, tap to flip
-        let mine = entityPagesInIssue
+        // IN THIS ISSUE — only pages where they appear IN IMAGE, as spreads.
+        let mine = entityImagePagesInIssue
         if !mine.isEmpty {
             section("In this issue") {
                 spreadThumbs(for: mine)
@@ -230,47 +351,53 @@ struct AnalystDock: View {
                     .font(.avenir(10)).foregroundStyle(Color.roomInkFaint).padding(.top, 2)
             }
         }
-
         if let e = entity, !e.stockists.isEmpty {
-            section("Shop it in St Barth") {
-                VStack(spacing: 8) {
-                    ForEach(e.stockists) { s in stockistCard(s) }
-                }
-            }
+            section("Shop it in St Barth") { stockistCards(e.stockists) }
         }
-
         if let e = entity, !e.alongside.isEmpty {
             section("Appears alongside") {
                 flow(e.alongside) { name in
-                    Button { Haptics.select(); openEntity("brand", name) } label: { pill(name) }
-                        .buttonStyle(.plain)
+                    Button { Haptics.select(); openEntity("brand", name) } label: { pill(name) }.buttonStyle(.plain)
                 }
             }
         }
-    }
-
-    /// The face(s): the lead crop large next to nothing (the name is in the
-    /// header), then a small strip if the archive holds several. Tapping a crop
-    /// turns the book to the page it was cut from.
-    private func faceStrip(_ faces: [MagazineService.EntitySummary.Face]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(Array(faces.prefix(12))) { f in
-                    Button { Haptics.select(); model.flip(to: f.page) } label: {
-                        CachedAsyncImage(url: NukeImage.thumb(f.url, width: 200)) { img in
-                            img.resizable().scaledToFill()
-                        } placeholder: { Color.roomHairline }
-                        .frame(width: 76, height: 96)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.roomHairline, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.vertical, 2)
+        if case .entity(let kind, let name) = route, kind == "brand" {
+            concierge("Talk to the concierge about \(name)", kind: "brand", subject: name)
         }
     }
 
+    // ─── Shared building blocks ───────────────────────────────────────────────
+
+    /// A hero row for a feature story: Didot title + spread thumbnail; tap turns
+    /// the book to its first page.
+    private func featureHero(_ f: MagazineService.EntitySummary.Feature, label: String) -> some View {
+        Button { Haptics.select(); model.flip(to: f.pageStart) } label: {
+            HStack(spacing: 12) {
+                CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: f.pageStart, width: 200)) { img in
+                    img.resizable().scaledToFill()
+                } placeholder: { Color.roomHairline }
+                .frame(width: 60, height: 82).clipShape(RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.roomHairline, lineWidth: 1))
+                VStack(alignment: .leading, spacing: 3) {
+                    Eyebrow(label)
+                    Text(f.title).font(.didot(20)).tracking(-0.2).foregroundStyle(Color.roomInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(MagazineService.spreadLabel(f.pageStart, pageCount: issue.pageCount)
+                        .replacingOccurrences(of: "Cover", with: "pp. \(f.pageStart)–\(f.pageEnd)"))
+                        .font(.avenir(10, .medium)).foregroundStyle(Color.roomInkFaint)
+                }
+                Spacer(minLength: 4)
+            }
+            .contentShape(Rectangle())
+            .padding(12)
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.roomHairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func stockistCards(_ list: [MagazineService.EntitySummary.Stockist]) -> some View {
+        VStack(spacing: 8) { ForEach(list) { s in stockistCard(s) } }
+    }
     private func stockistCard(_ s: MagazineService.EntitySummary.Stockist) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(s.boutique).font(.didot(18)).foregroundStyle(Color.roomInk)
@@ -289,37 +416,48 @@ struct AnalystDock: View {
                     .font(.avenir(11)).foregroundStyle(Color.roomInkSoft).padding(.top, 1)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(14)
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline, lineWidth: 1))
     }
 
-    // ─── Reusable rows / pills ───────────────────────────────────────────────
+    private func faceStrip(_ faces: [MagazineService.EntitySummary.Face]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(Array(faces.prefix(12))) { f in
+                    Button { Haptics.select(); model.flip(to: f.page) } label: {
+                        CachedAsyncImage(url: NukeImage.thumb(f.url, width: 200)) { img in
+                            img.resizable().scaledToFill()
+                        } placeholder: { Color.roomHairline }
+                        .frame(width: 76, height: 96).clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.roomHairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
 
     private var pieceRows: some View {
-        VStack(spacing: 0) {
-            ForEach(entities.credits) { c in
-                Button { Haptics.select(); route = .piece(c) } label: {
-                    HStack(spacing: 8) {
-                        Rectangle().fill(Color.roomRed.opacity(0.6)).frame(width: 2, height: 30)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(c.product ?? c.category ?? "Look")
-                                .font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
-                            if let brand = c.brand {
-                                Text(brand.uppercased()).font(.avenir(9, .semibold)).kerning(1)
-                                    .foregroundStyle(Color.roomInkFaint)
-                            }
-                        }
-                        Spacer(minLength: 6)
-                        Text("the piece").font(.avenir(9, .medium)).foregroundStyle(Color.roomRed)
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(Color.roomInkFaint)
+        VStack(spacing: 0) { ForEach(entities.credits) { c in pieceRow(c) } }
+    }
+    private func pieceRow(_ c: MagazineService.GarmentCredit) -> some View {
+        Button { Haptics.select(); route = .piece(c) } label: {
+            HStack(spacing: 8) {
+                Rectangle().fill(Color.roomRed.opacity(0.6)).frame(width: 2, height: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(c.product ?? c.category ?? "Look").font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
+                    if let brand = c.brand {
+                        Text(brand.uppercased()).font(.avenir(9, .semibold)).kerning(1).foregroundStyle(Color.roomInkFaint)
                     }
-                    .contentShape(Rectangle()).padding(.vertical, 6)
                 }
-                .buttonStyle(.plain)
+                Spacer(minLength: 6)
+                Text("the piece").font(.avenir(9, .medium)).foregroundStyle(Color.roomRed)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.roomInkFaint)
             }
+            .contentShape(Rectangle()).padding(.vertical, 6)
         }
+        .buttonStyle(.plain)
     }
 
     private var facePills: some View {
@@ -329,32 +467,52 @@ struct AnalystDock: View {
                     if p.bbox != nil { Image(systemName: "smallcircle.filled.circle").font(.system(size: 9)).foregroundStyle(Color.roomRed) }
                     Text(p.name).font(.avenir(12)).foregroundStyle(Color.roomInk)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .glassEffect(.regular, in: .capsule)
+                .padding(.horizontal, 12).padding(.vertical, 7).glassEffect(.regular, in: .capsule)
             }
             .buttonStyle(.plain)
         }
     }
-
     private var brandPills: some View {
         flow(brands.map(\.self)) { b in
             Button { Haptics.select(); openEntity("brand", b.name) } label: {
                 Text(b.name).font(.avenir(12)).foregroundStyle(Color.roomInk)
-                    .padding(.horizontal, 12).padding(.vertical, 7)
-                    .glassEffect(.regular, in: .capsule)
+                    .padding(.horizontal, 12).padding(.vertical, 7).glassEffect(.regular, in: .capsule)
             }
             .buttonStyle(.plain)
         }
     }
 
-    // ─── Spread thumbnails: a visual index of spreads, tap flips the book ────
-
-    private func spineChips(for s: MagazineService.Story) -> some View {
-        spreadThumbs(for: s.pages)
+    // Ranked-element wrappers for the top-three resting view.
+    private struct RankedElement: Identifiable { let id: String; let view: AnyView }
+    private func pieceElement(_ c: MagazineService.GarmentCredit) -> RankedElement {
+        RankedElement(id: "p\(c.id)", view: AnyView(pieceRow(c)))
+    }
+    private func faceElement(_ p: MagazineService.PersonTag) -> RankedElement {
+        RankedElement(id: "f\(p.id)", view: AnyView(
+            Button { Haptics.select(); openEntity("person", p.name) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "person.crop.circle").font(.system(size: 13)).foregroundStyle(Color.roomRed)
+                    Text(p.name).font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.roomInkFaint)
+                }
+                .contentShape(Rectangle()).padding(.vertical, 5)
+            }.buttonStyle(.plain)))
+    }
+    private func brandElement(_ b: MagazineService.BrandTag) -> RankedElement {
+        RankedElement(id: "b\(b.id)", view: AnyView(
+            Button { Haptics.select(); openEntity("brand", b.name) } label: {
+                HStack(spacing: 6) {
+                    Text(b.name.uppercased()).font(.avenir(11, .semibold)).kerning(1).foregroundStyle(Color.roomInk)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.roomInkFaint)
+                }
+                .contentShape(Rectangle()).padding(.vertical, 5)
+            }.buttonStyle(.plain)))
     }
 
-    /// A horizontal strip of small page images (one per spread), each captioned
-    /// "pp. X–Y" beneath — a visual index, not a text list. Tap turns the book.
+    // ─── Spread thumbnails ────────────────────────────────────────────────────
+
     private func spreadThumbs(for pages: [Int]) -> some View {
         let groups = spreadGroups(pages)
         return ScrollView(.horizontal, showsIndicators: false) {
@@ -366,8 +524,7 @@ struct AnalystDock: View {
                             CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: g.anchor, width: 160)) { img in
                                 img.resizable().scaledToFill()
                             } placeholder: { Color.roomHairline }
-                            .frame(width: 52, height: 72)
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                            .frame(width: 52, height: 72).clipShape(RoundedRectangle(cornerRadius: 5))
                             .overlay(RoundedRectangle(cornerRadius: 5)
                                 .stroke(onSpread ? Color.roomRed : Color.roomHairline, lineWidth: onSpread ? 2 : 1))
                             Text(g.label).font(.didot(12)).monospacedDigit()
@@ -381,7 +538,20 @@ struct AnalystDock: View {
         }
     }
 
-    // ─── Footer: the issue at a glance ───────────────────────────────────────
+    // ─── Concierge affordance + footer ────────────────────────────────────────
+
+    private func concierge(_ label: String, kind: String, subject: String) -> some View {
+        Button { Haptics.select(); route = .inquiry(kind: kind, subject: subject) } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 12))
+                Text(label).font(.avenir(12, .medium))
+            }
+            .foregroundStyle(Color.roomInk)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain).padding(.top, 2)
+    }
 
     @ViewBuilder
     private var footer: some View {
@@ -390,42 +560,39 @@ struct AnalystDock: View {
             Divider().overlay(Color.roomHairline)
             Text("Across the issue · \(t.brands) brands · \(t.people) people · \(t.credits) credits".uppercased())
                 .font(.avenir(9, .medium)).kerning(0.8).foregroundStyle(Color.roomInkFaint)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20).padding(.vertical, 11)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 11)
         }
     }
 
-    // ─── Small building blocks ───────────────────────────────────────────────
+    // ─── Small primitives ─────────────────────────────────────────────────────
 
     @ViewBuilder
     private func section<Content: View>(_ label: String, @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            SectionLabel(label)
-            content()
+        VStack(alignment: .leading, spacing: 9) { SectionLabel(label); content() }
+    }
+    private func detailLine(_ k: String, _ v: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(k.uppercased()).font(.avenir(9, .medium)).kerning(0.8).foregroundStyle(Color.roomInkFaint)
+            Spacer(minLength: 8)
+            Text(v).font(.avenir(12)).foregroundStyle(Color.roomInk).multilineTextAlignment(.trailing)
         }
     }
-
     private func pill(_ text: String) -> some View {
         Text(text).font(.avenir(12)).foregroundStyle(Color.roomInk)
             .padding(.horizontal, 11).padding(.vertical, 6)
             .overlay(Capsule().stroke(Color.roomHairline, lineWidth: 1))
     }
-
     private func emptyLine(_ text: String) -> some View {
-        Text(text).font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        Text(text).font(.avenir(13)).foregroundStyle(Color.roomInkSoft).frame(maxWidth: .infinity, alignment: .leading)
     }
-
     @ViewBuilder
     private func structuralNote(_ kind: String) -> some View {
-        if kind == "masthead" {
-            emptyLine("The people who made this issue — every credit drills where you stand.")
-        } else {
-            emptyLine("The issue’s own map — every story is drillable from here.")
-        }
+        emptyLine(kind == "masthead"
+            ? "The people who made this issue — every credit drills where you stand."
+            : "The issue’s own map — every story is drillable from here.")
     }
 
-    // ─── Derived data ────────────────────────────────────────────────────────
+    // ─── Derived data ─────────────────────────────────────────────────────────
 
     private var faces: [MagazineService.PersonTag] {
         var seen = Set<String>()
@@ -435,63 +602,67 @@ struct AnalystDock: View {
         var seen = Set<String>()
         return entities.brands.filter { seen.insert($0.name.lowercased()).inserted }
     }
-
-    /// Pages across the WHOLE issue where the drilled entity appears — grouped
-    /// into spreads for the "In this issue" chip row.
-    private var entityPagesInIssue: [Int] {
+    /// Pages across the issue where the entity appears IN IMAGE (not credit-line
+    /// mentions — that's what wrongly put ad pages in a subject's strip).
+    private var entityImagePagesInIssue: [Int] {
         guard case .entity(let kind, let name) = route else { return [] }
         let key = name.lowercased()
-        var pages: [Int] = []
-        for (n, e) in model.entities {
+        return model.entities.compactMap { (n, e) in
             let hit = kind == "brand"
                 ? e.brands.contains { $0.name.lowercased() == key }
-                : e.people.contains { $0.name.lowercased() == key }
-            if hit { pages.append(n) }
-        }
-        return pages.sorted()
+                : e.people.contains { $0.isFace && $0.name.lowercased() == key }
+            return hit ? n : nil
+        }.sorted()
     }
 
-    /// Roles the model over-emits or that aren't a professional identity.
-    private static let junkRoles: Set<String> = ["str", "unknown", "person", "cover", "n/a", "model", "mannequin"]
-    /// Byline authority — the one role worth surfacing when several are claimed.
+    private static let junkRoles: Set<String> = [
+        "str", "unknown", "person", "cover", "cover star", "n/a", "model", "mannequin",
+        "brand representative", "fashion brand", "subject",
+    ]
     private static let roleRank = ["photographer", "stylist", "creative director", "art director",
                                    "designer", "writer", "author", "editor", "illustrator"]
-
-    /// One meaningful role, junk filtered — roles arrive display-formatted.
-    private func primaryRole(_ roles: [String]) -> String? {
-        let clean = roles.filter { !Self.junkRoles.contains($0.lowercased()) }
+    private func primaryRole(_ e: MagazineService.EntitySummary) -> String? {
+        // A person who IS a brand (has a boutique) is defined by the brand, not a
+        // scraped credit role — never crown a cover star "Photographer".
+        if !e.stockists.isEmpty { return nil }
+        let clean = e.roles.filter { !Self.junkRoles.contains($0.lowercased()) }
         return clean.min { a, b in
             let ra = Self.roleRank.firstIndex(of: a.lowercased()) ?? Int.max
             let rb = Self.roleRank.firstIndex(of: b.lowercased()) ?? Int.max
             return ra != rb ? ra < rb : a < b
         }
     }
-
     private func footprintLine(_ e: MagazineService.EntitySummary) -> String {
         var parts = [pluralize(e.total, "appearance"), pluralize(e.issues, "issue")]
         if let c = e.category { parts.append(c) }
-        if let r = primaryRole(e.roles) { parts.append(r) }
+        if let r = primaryRole(e) { parts.append(r) }
         return parts.joined(separator: " · ")
     }
-
     private func pluralize(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+    private func pieceSubject(_ c: MagazineService.GarmentCredit) -> String {
+        [c.brand, c.product ?? c.category].compactMap { $0 }.joined(separator: " ")
+    }
 
-    // ─── Actions ─────────────────────────────────────────────────────────────
+    // ─── Actions / data ───────────────────────────────────────────────────────
 
+    private func back() {
+        switch route {
+        case .piece, .cover, .story, .entity: route = .spread
+        case .inquiry: route = .spread
+        case .spread: break
+        }
+    }
     private func openEntity(_ kind: String, _ name: String?) {
         guard let name, !name.isEmpty else { return }
         entity = nil
         route = .entity(kind: kind, name: name)
     }
-
-    private func loadEntityIfNeeded() async {
+    private func loadRouteData() async {
         guard case .entity(let kind, let name) = route else { return }
         if entity?.name.lowercased() == name.lowercased() { return }
         entityLoading = true; defer { entityLoading = false }
         entity = try? await MagazineService.entitySummary(type: kind, name: name)
     }
-
-    // ─── Spread grouping (mirror of web groupIntoSpreads) ────────────────────
 
     private struct SpreadGroup: Identifiable { let anchor: Int; let label: String; var pages: [Int]; var id: Int { anchor } }
     private func spreadGroups(_ pages: [Int]) -> [SpreadGroup] {
@@ -505,10 +676,9 @@ struct AnalystDock: View {
         }
         return m.values.sorted { $0.anchor < $1.anchor }
     }
-
 }
 
-// ─── A wrapping flow row — chips that breathe on the 8pt grid ────────────────
+// ─── Wrapping flow row ───────────────────────────────────────────────────────
 
 private struct FlowLayout: Layout {
     var spacing: CGFloat = 8
@@ -533,32 +703,22 @@ private struct FlowLayout: Layout {
         }
     }
 }
-
 extension AnalystDock {
-    /// A wrapping row of chips built from a collection.
     fileprivate func flow<Data: RandomAccessCollection, Content: View>(
         _ data: Data, @ViewBuilder _ content: @escaping (Data.Element) -> Content
     ) -> some View where Data.Element: Hashable {
-        FlowLayout(spacing: 8) {
-            ForEach(Array(data), id: \.self) { content($0) }
-        }
-    }
-    fileprivate func flow<Data: RandomAccessCollection, ID: Hashable, Content: View>(
-        _ data: Data, id: KeyPath<Data.Element, ID>, @ViewBuilder _ content: @escaping (Data.Element) -> Content
-    ) -> some View {
-        FlowLayout(spacing: 8) {
-            ForEach(Array(data), id: id) { content($0) }
-        }
+        FlowLayout(spacing: 8) { ForEach(Array(data), id: \.self) { content($0) } }
     }
 }
 
-// ─── One look, blown up: name / brand / price(honest) + the order path ───────
+// ─── One look, blown up: honest price + a purchase path (order / shop / ask) ──
 
 private struct PieceDetail: View {
     let issue: MagazineService.Issue
     let page: Int
     let credit: MagazineService.GarmentCredit
     var onBrand: () -> Void
+    var onEnquire: () -> Void
 
     @State private var ordering = false
     @State private var result: String?
@@ -568,25 +728,18 @@ private struct PieceDetail: View {
             VStack(alignment: .leading, spacing: 4) {
                 if let brand = credit.brand {
                     Button { Haptics.select(); onBrand() } label: {
-                        Text(brand.uppercased()).font(.avenir(11, .semibold)).kerning(1.4)
-                            .foregroundStyle(Color.roomRed)
+                        Text(brand.uppercased()).font(.avenir(11, .semibold)).kerning(1.4).foregroundStyle(Color.roomRed)
                     }
                     .buttonStyle(.plain)
                 }
-                Text(credit.product ?? credit.category ?? "Look")
-                    .font(.didot(26)).foregroundStyle(Color.roomInk)
-                if let cat = credit.category {
-                    Text(cat.capitalized).font(.avenir(12)).foregroundStyle(Color.roomInkSoft)
-                }
+                Text(credit.product ?? credit.category ?? "Look").font(.didot(26)).tracking(-0.2).foregroundStyle(Color.roomInk)
+                if let cat = credit.category { Text(cat.capitalized).font(.avenir(12)).foregroundStyle(Color.roomInkSoft) }
             }
-
-            // Commerce facts land here when they exist; until then, honest absence.
             VStack(spacing: 0) {
                 RootedValueView(label: "price", value: "on request", status: .facade)
                 RootedValueView(label: "size", value: "on request", status: .facade)
                 RootedValueView(label: "availability", value: "sourcing…", status: .pending)
             }
-
             Button { placeOrder() } label: {
                 Group {
                     if ordering { ProgressView().tint(Color.roomBackground) }
@@ -596,50 +749,101 @@ private struct PieceDetail: View {
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(Color.roomRed, in: RoundedRectangle(cornerRadius: 14))
             }
+            .buttonStyle(.plain).disabled(ordering || result != nil)
+
+            Button { Haptics.select(); onEnquire() } label: {
+                Text("Ask the concierge about this piece").font(.avenir(12, .medium)).foregroundStyle(Color.roomInk)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline, lineWidth: 1))
+            }
             .buttonStyle(.plain)
-            .disabled(ordering || result != nil)
 
             HStack(spacing: 8) {
-                secondary("Save", "bookmark") {
-                    Haptics.select(); ClientComprehension.note("saved", credit.product ?? "look", detail: credit.brand ?? "")
-                }
-                secondary("Closet", "square.grid.2x2") {
-                    Haptics.commit(); ClientComprehension.note("closet", credit.product ?? "look", detail: issue.title)
-                }
+                secondary("Save", "bookmark") { Haptics.select(); Closet.shared.save(credit, issue: issue, page: page) }
+                secondary("Closet", "square.grid.2x2") { Haptics.commit(); Closet.shared.save(credit, issue: issue, page: page) }
             }
         }
     }
-
     private func secondary(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 15))
-                Text(title).font(.avenir(9, .medium))
-            }
-            .foregroundStyle(Color.roomInk)
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .glassEffect(.regular, in: .rect(cornerRadius: 12))
+            VStack(spacing: 4) { Image(systemName: icon).font(.system(size: 15)); Text(title).font(.avenir(9, .medium)) }
+                .foregroundStyle(Color.roomInk).frame(maxWidth: .infinity, minHeight: 48)
+                .glassEffect(.regular, in: .rect(cornerRadius: 12))
         }
         .buttonStyle(.plain)
     }
-
     private func placeOrder() {
         ordering = true
         let look = [credit.brand, credit.product].compactMap { $0 }.joined(separator: " ")
-        let brief = ConciergeService.Brief(
-            needs: ["shopping"], guests: nil, arrival: nil, departure: nil, budget_weekly: nil,
-            notes: "MAGAZINE ORDER — \(issue.title) p.\(page): \(look)")
+        let brief = ConciergeService.Brief(needs: ["shopping"], guests: nil, arrival: nil, departure: nil,
+                                           budget_weekly: nil, notes: "MAGAZINE ORDER — \(issue.title) p.\(page): \(look)")
         Task {
             do {
                 let res = try await ConciergeService.assemble(brief)
                 LocalBriefStore.shared.rememberRequest(quoteId: res.quote.id, label: "\(look) · \(issue.brandName)")
-                ClientComprehension.note("ordered", look, detail: issue.title)
-                result = "With the house — \(res.quote.id.prefix(8))"
-                Haptics.commit()
-            } catch {
-                Haptics.reject(); result = "Try again"
-            }
+                result = "With the house — \(res.quote.id.prefix(8))"; Haptics.commit()
+            } catch { Haptics.reject(); result = "Try again" }
             ordering = false
+        }
+    }
+}
+
+// ─── The inquiry form — intent capture routed to a human (no faked price) ─────
+
+private struct InquiryForm: View {
+    let issue: MagazineService.Issue
+    let page: Int
+    let kind: String
+    let subject: String
+
+    @State private var message = ""
+    @State private var contact = ""
+    @State private var sending = false
+    @State private var sent = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Tell the house what you’re after — someone will reach out. No checkout, no obligation.")
+                .font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
+
+            if sent {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.roomRed)
+                    Text("With the house — we’ll be in touch.").font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
+                }
+                .frame(maxWidth: .infinity, minHeight: 60)
+            } else {
+                field("Your request", text: $message, axis: .vertical)
+                field("Email or phone", text: $contact, axis: .horizontal)
+                Button { send() } label: {
+                    Group { if sending { ProgressView().tint(Color.roomBackground) } else { Text("Send to the concierge") } }
+                        .font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(Color.roomRed, in: RoundedRectangle(cornerRadius: 14))
+                }
+                .buttonStyle(.plain).disabled(sending || contact.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+    }
+    private func field(_ label: String, text: Binding<String>, axis: Axis) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SectionLabel(label)
+            TextField("", text: text, axis: axis)
+                .font(.avenir(14)).foregroundStyle(Color.roomInk).tint(Color.roomRed)
+                .lineLimit(axis == .vertical ? 6 : 1)
+                .padding(10)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.roomHairline, lineWidth: 1))
+        }
+    }
+    private func send() {
+        sending = true
+        Task {
+            do {
+                try await MagazineService.inquire(subjectKind: kind, subject: subject, slug: issue.slug, page: page,
+                                                  message: message, contact: contact)
+                sent = true; Haptics.commit()
+            } catch { Haptics.reject() }
+            sending = false
         }
     }
 }

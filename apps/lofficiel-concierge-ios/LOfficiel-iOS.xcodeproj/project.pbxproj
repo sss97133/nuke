@@ -25,6 +25,7 @@
 		6EA5ACD7595E26B3E97A39F3 /* SubjectLift.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D85742CDB392A854FBBB579 /* SubjectLift.swift */; };
 		71EBE3EEF6E6CBF72E6EA98A /* LoupeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4941D2D97BEC01CB5A9FAB71 /* LoupeView.swift */; };
 		759CFC871DFEB3EB59648A94 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F88F0680B60E69FB8B9C7EA6 /* SearchView.swift */; };
+		7654F6CB6EC3378A5C4E8E03 /* Closet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EEF9FD4531C4EE08E64F136 /* Closet.swift */; };
 		76D49778D51BEE98AB6C3EEE /* LocalBriefStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17E0009949522FBA756B421 /* LocalBriefStore.swift */; };
 		7CA5900CC59C04B96131B224 /* AnticipationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAABB7E8715C2056FEC2CB12 /* AnticipationEngine.swift */; };
 		8765E4804EFF8F2ECE866826 /* AnalystDock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A87E8C4F7C015F6F3665363F /* AnalystDock.swift */; };
@@ -59,6 +60,7 @@
 		3A1A5841C2A647A42BDB60DC /* ZoomableSpread.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoomableSpread.swift; sourceTree = "<group>"; };
 		3A5E88DDA46606A130ABC0B8 /* AgentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSheet.swift; sourceTree = "<group>"; };
 		3DD6A97D38C25D314AFA8FDD /* ConciergeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConciergeService.swift; sourceTree = "<group>"; };
+		3EEF9FD4531C4EE08E64F136 /* Closet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Closet.swift; sourceTree = "<group>"; };
 		4739A8E9F775DDC35336B697 /* IslandMapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandMapView.swift; sourceTree = "<group>"; };
 		4941D2D97BEC01CB5A9FAB71 /* LoupeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoupeView.swift; sourceTree = "<group>"; };
 		4D51EC4D4C7B45BCF3BB550D /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
@@ -109,6 +111,7 @@
 				C24F31172FC948160E105658 /* Assets.xcassets */,
 				0C5E50CE15DC86A2B0909584 /* BriefView.swift */,
 				264649D628FF7F31C1232950 /* ClientComprehension.swift */,
+				3EEF9FD4531C4EE08E64F136 /* Closet.swift */,
 				B7AB16385EE01FD277D4D095 /* ConciergeAgent.swift */,
 				3DD6A97D38C25D314AFA8FDD /* ConciergeService.swift */,
 				11BB05CDF88D1826C82E4AD8 /* Config.swift */,
@@ -268,6 +271,7 @@
 				7CA5900CC59C04B96131B224 /* AnticipationEngine.swift in Sources */,
 				4C2B1DBDE4F66377D4E76337 /* BriefView.swift in Sources */,
 				FBE394D3AEFFD5FE2F0C95ED /* ClientComprehension.swift in Sources */,
+				7654F6CB6EC3378A5C4E8E03 /* Closet.swift in Sources */,
 				BD44511695AAC07FECE09DA7 /* ConciergeAgent.swift in Sources */,
 				CE090E41300C077FE7E0A8F2 /* ConciergeService.swift in Sources */,
 				E44DE6B9074FE4175C58B433 /* Config.swift in Sources */,

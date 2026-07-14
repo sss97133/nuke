@@ -303,10 +303,12 @@ struct ReaderView: View {
                 }
                 .padding(.vertical, 6).padding(.horizontal, 14)
                 .glassEffect(.regular, in: .capsule)
+                // Follows system appearance by default (no stupid toggle button);
+                // long-press the title to override the room when you want to.
+                .onLongPressGesture(minimumDuration: 0.4) { Haptics.detent(); roomRaw = room.next.rawValue }
                 Spacer()
                 chromeButton("list.bullet") { Haptics.select(); withAnimation(.easeOut(duration: 0.25)) { showContents = true } }
                 chromeButton("square.grid.2x2") { Haptics.select(); withAnimation(.easeOut(duration: 0.25)) { showGrid = true } }
-                chromeButton(room.symbol) { Haptics.select(); roomRaw = room.next.rawValue }
             }
             .padding(.leading, 16).padding(.trailing, 16 + railInset).padding(.top, 8)
             .opacity(model.zoomed ? 0 : Double(1 - min(dragY, 200) / 260))

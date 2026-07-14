@@ -146,6 +146,7 @@ enum MagazineService {
         let alongside: [String]
         let stockists: [Stockist]
         let faces: [Face]
+        let featuredIn: [Feature]
 
         /// A verified crop of this person's face on a page — the panel leads with
         /// it (a person panel without the person is a failure).
@@ -155,6 +156,16 @@ enum MagazineService {
             let slug: String
             let page: Int
             let wearing: [String]
+        }
+
+        /// The entity's headline feature story in the issue — pinned first as a
+        /// hero row ("His feature · Perse in Paradise · pp. 85–100").
+        struct Feature: Identifiable, Hashable {
+            let id: String
+            let title: String
+            let issue: String
+            let pageStart: Int
+            let pageEnd: Int
         }
 
         struct Stockist: Identifiable, Hashable {
@@ -401,6 +412,13 @@ enum MagazineService {
             return EntitySummary.Face(url: url, slug: slug, page: page,
                                       wearing: (f["wearing"] as? [String]) ?? [])
         }
+        let featured: [EntitySummary.Feature] = ((j["featuredIn"] as? [[String: Any]]) ?? []).compactMap { s in
+            guard let id = s["id"] as? String,
+                  let title = (s["title"] as? String)?.trimmingCharacters(in: .whitespaces), !title.isEmpty,
+                  let ps = (s["pageStart"] as? Int) ?? Int((s["pageStart"] as? String) ?? "") else { return nil }
+            let pe = (s["pageEnd"] as? Int) ?? Int((s["pageEnd"] as? String) ?? "") ?? ps
+            return EntitySummary.Feature(id: id, title: title, issue: (s["issue"] as? String) ?? "", pageStart: ps, pageEnd: pe)
+        }
         return EntitySummary(
             name: (j["name"] as? String) ?? name,
             type: type,
@@ -412,7 +430,86 @@ enum MagazineService {
             editorial: j["editorial"] as? Int,
             alongside: (j["alongside"] as? [String]) ?? [],
             stockists: stockists,
-            faces: faces)
+            faces: faces,
+            featuredIn: featured)
+    }
+
+    // ─── The cover powerhouse + intent capture ───────────────────────────────
+
+    /// Everything the platform can PROVE about a cover variant (star, production,
+    /// their feature inside, star-as-brand commerce, faces). Mirror of the web
+    /// `/api/mag/cover/<slug>` route; absent layers are omitted, never faked.
+    struct CoverInfo: Hashable {
+        let star: String?
+        let issueLabel: String?
+        let production: Production?
+        let inside: [EntitySummary.Feature]
+        let stockists: [EntitySummary.Stockist]
+        let faces: [EntitySummary.Face]
+
+        struct Production: Hashable {
+            let theme: String?
+            let location: String?
+            let dates: [String]
+            let team: [Member]
+            struct Member: Identifiable, Hashable { let id = UUID(); let name: String; let role: String? }
+        }
+    }
+
+    static func cover(slug: String) async throws -> CoverInfo? {
+        guard let url = URL(string: "\(webBase)/api/mag/cover/\(slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug)") else { return nil }
+        let (data, resp) = try await URLSession.shared.data(from: url)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let prod: CoverInfo.Production? = (j["production"] as? [String: Any]).map { p in
+            CoverInfo.Production(
+                theme: p["theme"] as? String,
+                location: p["location"] as? String,
+                dates: (p["dates"] as? [String]) ?? [],
+                team: ((p["team"] as? [[String: Any]]) ?? []).compactMap { t in
+                    guard let n = t["name"] as? String, !n.isEmpty else { return nil }
+                    return CoverInfo.Production.Member(name: n, role: t["role"] as? String)
+                })
+        }
+        let inside: [EntitySummary.Feature] = ((j["inside"] as? [[String: Any]]) ?? []).compactMap { s in
+            guard let id = s["id"] as? String, let t = s["title"] as? String, !t.isEmpty,
+                  let ps = (s["pageStart"] as? Int) ?? Int((s["pageStart"] as? String) ?? "") else { return nil }
+            return EntitySummary.Feature(id: id, title: t, issue: "", pageStart: ps, pageEnd: ps)
+        }
+        let stockists = ((j["stockists"] as? [[String: Any]]) ?? []).map { s in
+            EntitySummary.Stockist(boutique: (s["boutique"] as? String) ?? "Boutique",
+                                   orgId: s["orgId"] as? String, level: s["level"] as? String,
+                                   inventory: (s["inventory"] as? Int) ?? 0)
+        }
+        let faces: [EntitySummary.Face] = ((j["faces"] as? [[String: Any]]) ?? []).compactMap { f in
+            guard let raw = f["url"] as? String else { return nil }
+            let u = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !u.isEmpty, let slug = f["slug"] as? String,
+                  let page = (f["page"] as? Int) ?? Int((f["page"] as? String) ?? "") else { return nil }
+            return EntitySummary.Face(url: u, slug: slug, page: page, wearing: [])
+        }
+        return CoverInfo(star: j["star"] as? String, issueLabel: j["issueLabel"] as? String,
+                         production: prod, inside: inside, stockists: stockists, faces: faces)
+    }
+
+    /// Intent capture — "I want to talk about buying this." POSTs to the web
+    /// `/api/mag/inquire`; the concierge triages in /studio. No price invented,
+    /// no checkout — a routed request for a human.
+    static func inquire(subjectKind: String, subject: String, slug: String, page: Int,
+                        message: String?, contact: String?) async throws {
+        guard let url = URL(string: "\(webBase)/api/mag/inquire") else { throw URLError(.badURL) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let body: [String: Any] = [
+            "subjectKind": subjectKind, "subject": subject,
+            "context": ["slug": slug, "page": page],
+            "message": message ?? "", "contact": contact ?? ""]
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
+            throw NSError(domain: "MagazineService", code: -1, userInfo: [NSLocalizedDescriptionKey: "inquiry failed"])
+        }
     }
 
     /// The public web reader — source of truth for the entity-drill API.
