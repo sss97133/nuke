@@ -131,6 +131,8 @@ struct ReaderView: View {
 
     static let handleDetent = PresentationDetent.height(96)
     static let peekDetent = PresentationDetent.fraction(0.5)
+    /// Caps below full-screen so the ⌄ exit strip always shows above the drawer.
+    static let expandedDetent = PresentationDetent.fraction(0.9)
 
     private var issue: MagazineService.Issue { model.issue }
     private var room: ReaderRoom { ReaderRoom(rawValue: roomRaw) ?? .system }
@@ -185,8 +187,8 @@ struct ReaderView: View {
             .sheet(isPresented: Binding(get: { portraitDock && !wide && !showContents && !showGrid },
                                         set: { portraitDock = $0 })) {
                 AnalystDock(model: model)
-                    .presentationDetents([Self.handleDetent, Self.peekDetent, .large], selection: $model.detent)
-                    .presentationBackgroundInteraction(.enabled(upThrough: Self.peekDetent))
+                    .presentationDetents([Self.handleDetent, Self.peekDetent, Self.expandedDetent], selection: $model.detent)
+                    .presentationBackgroundInteraction(.enabled(upThrough: Self.expandedDetent))
                     .presentationBackground(.ultraThinMaterial)
                     .presentationCornerRadius(28)
                     .presentationDragIndicator(.visible)
@@ -199,6 +201,18 @@ struct ReaderView: View {
         .persistentSystemOverlays(.hidden)
         .task { await model.load(); Haptics.prime(); openDebugNavIfRequested() }
         .task(id: interaction) { await autoHideChrome() }
+        .task { await debugAutoExitIfRequested() }
+    }
+
+    /// DEBUG-only: proves the ⌄ exit path (dismiss()) works without depending on
+    /// a scripted tap landing on the small button. Never ships.
+    private func debugAutoExitIfRequested() async {
+        #if DEBUG
+        guard let s = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_AUTOEXIT"],
+              let secs = Double(s) else { return }
+        try? await Task.sleep(for: .seconds(secs))
+        dismiss()
+        #endif
     }
 
     /// DEBUG-only: open a nav surface straight away so the screenshot loop can
@@ -237,7 +251,20 @@ struct ReaderView: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .onChange(of: model.page) { _, _ in Haptics.turn(); model.clearLift(); bump() }
+        .onChange(of: model.page) { _, _ in Haptics.turn(); model.clearLift(); bump(); prefetchNeighbors() }
+        .onAppear { prefetchNeighbors() }
+    }
+
+    /// Warm the pages around the current one so a turn lands on cached bytes: the
+    /// next/prev few at full res, a wider band as thumbnails (near-free at ~11 KB).
+    private func prefetchNeighbors() {
+        let n = model.page, count = issue.pageCount
+        var full: [URL?] = [], thumb: [URL?] = []
+        for d in 1...3 { for p in [n + d, n - d] where p >= 1 && p <= count {
+            full.append(MagazineService.pageRenderURL(slug: issue.slug, page: p, width: 1400)) } }
+        for d in 1...8 { for p in [n + d, n - d] where p >= 1 && p <= count {
+            thumb.append(MagazineService.pageRenderURL(slug: issue.slug, page: p, width: 200)) } }
+        RemoteImageCache.shared.prefetch(full + thumb)
     }
 
     private func pagesFor(_ sel: Int) -> [Int] {
@@ -263,6 +290,9 @@ struct ReaderView: View {
 
     private func chrome(wide: Bool, railInset: CGFloat) -> some View {
         VStack(spacing: 0) {
+            // The top row is ALWAYS visible — the ⌄ is the reader's obvious exit
+            // to the shelf and must never disappear (the owner had to quit the app
+            // to get back). Only the scrubber auto-hides for immersion.
             HStack(alignment: .top, spacing: 10) {
                 chromeButton("chevron.down") { Haptics.select(); dismiss() }
                 Spacer()
@@ -279,13 +309,14 @@ struct ReaderView: View {
                 chromeButton(room.symbol) { Haptics.select(); roomRaw = room.next.rawValue }
             }
             .padding(.leading, 16).padding(.trailing, 16 + railInset).padding(.top, 8)
+            .opacity(model.zoomed ? 0 : Double(1 - min(dragY, 200) / 260))
 
             Spacer()
             ScrubberBar(model: model)
                 .padding(.leading, 20).padding(.trailing, 20 + railInset)
                 .padding(.bottom, wide ? 12 : bottomScrubberInset)
+                .opacity(chromeOpacity)
         }
-        .opacity(chromeOpacity)
         .animation(.easeInOut(duration: 0.25), value: chromeShown)
         .animation(.easeInOut(duration: 0.2), value: model.zoomed)
     }
@@ -421,7 +452,7 @@ private struct ScrubberBar: View {
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.roomHairline, lineWidth: 1))
 
             VStack(spacing: 1) {
-                Text("p. \(p)").font(.avenir(12, .semibold)).foregroundStyle(Color.roomInk)
+                Text("p. \(p)").font(.didot(15)).monospacedDigit().foregroundStyle(Color.roomInk)
                 if let title = model.sectionTitle(for: p) {
                     Text(title).font(.avenir(9)).foregroundStyle(Color.roomInkSoft).lineLimit(1)
                 }

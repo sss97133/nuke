@@ -54,14 +54,27 @@ final class RemoteImageCache {
     private let session: URLSession
 
     private init() {
-        let cache = URLCache(memoryCapacity: 64 * 1024 * 1024,
-                             diskCapacity: 512 * 1024 * 1024,
-                             directory: nil)
+        // A NAMED on-disk cache so the HTTP bytes survive app restarts (a re-read
+        // of an issue you've opened before is instant, not a re-download). One
+        // 172-page issue ≈ 50 MB of full renders, so 1 GB holds several issues.
+        let cache = URLCache(memoryCapacity: 96 * 1024 * 1024,
+                             diskCapacity: 1024 * 1024 * 1024,
+                             directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)
+                                .first?.appendingPathComponent("lofficiel-images"))
         let cfg = URLSessionConfiguration.default
         cfg.urlCache = cache
         cfg.requestCachePolicy = .returnCacheDataElseLoad
         session = URLSession(configuration: cfg)
-        decoded.countLimit = 400
+        // Bound the DECODED cache by BYTES, not count: a 1400px page decodes to
+        // ~11 MB, so a 400-count limit could pin ~4 GB and jetsam the app. 320 MB
+        // still holds ~30 full pages + many thumbnails — plenty for prefetch.
+        decoded.totalCostLimit = 320 * 1024 * 1024
+        decoded.countLimit = 600
+    }
+
+    private func cost(of img: UIImage) -> Int {
+        guard let cg = img.cgImage else { return 1 }
+        return cg.bytesPerRow * cg.height
     }
 
     /// Synchronous decoded-cache hit (lets the view show instantly, no flash).
@@ -74,10 +87,19 @@ final class RemoteImageCache {
             let (data, _) = try await session.data(from: url)
             guard let raw = UIImage(data: data) else { return nil }
             let img = raw.preparingForDisplay() ?? raw   // force decode off the draw path
-            decoded.setObject(img, forKey: url as NSURL)
+            decoded.setObject(img, forKey: url as NSURL, cost: cost(of: img))
             return img
         } catch {
             return nil
+        }
+    }
+
+    /// Warm a set of URLs in the background so a page-turn lands on already-cached
+    /// bytes (and, ideally, an already-decoded bitmap). Skips anything decoded.
+    /// Fire-and-forget at utility priority — never blocks the turn in front of it.
+    func prefetch(_ urls: [URL?]) {
+        for case let url? in urls where decoded.object(forKey: url as NSURL) == nil {
+            Task.detached(priority: .utility) { [weak self] in _ = await self?.image(url) }
         }
     }
 }
