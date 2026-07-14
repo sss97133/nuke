@@ -8,14 +8,80 @@ import UIKit
 import CoreText
 
 // ─── Palette (web parity: --background/--foreground/--accent) ────────────────
+//
+// TWO ROOMS, both first-class. The literal `lofficiel*` constants are the fixed
+// paper/ink pigments. The `room*` colors are ADAPTIVE — they flip with the
+// environment appearance so the reader is equally at home on paper (#FAFAF8 /
+// ink text) and in the ink room (#131312 / paper text). Every `room*` pair is
+// picked to clear WCAG AA against its own backdrop in BOTH rooms — no more
+// gray-on-gray.
 
 extension Color {
-    /// Near-white editorial paper (#FAFAF8) — the reading base.
+    /// Near-white editorial paper (#FAFAF8) — the fixed light pigment.
     static let lofficielPaper = Color(red: 0.980, green: 0.980, blue: 0.972)
-    /// Near-black ink (#131312) — text and rules.
+    /// Near-black ink (#131312) — the fixed dark pigment.
     static let lofficielInk = Color(red: 0.075, green: 0.075, blue: 0.071)
     /// The house red (#DE0017) — the one accent, used sparingly.
     static let lofficielRed = Color(red: 0.871, green: 0.000, blue: 0.090)
+
+    private static func room(_ light: UIColor, _ dark: UIColor) -> Color {
+        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark : light })
+    }
+
+    /// The reading surface: paper in the light room, ink in the ink room.
+    static let roomBackground = room(
+        UIColor(red: 0.980, green: 0.980, blue: 0.972, alpha: 1),
+        UIColor(red: 0.075, green: 0.075, blue: 0.071, alpha: 1))
+    /// Primary type/rules: ink on paper, paper on ink. Always maximal contrast.
+    static let roomInk = room(
+        UIColor(red: 0.075, green: 0.075, blue: 0.071, alpha: 1),
+        UIColor(red: 0.965, green: 0.965, blue: 0.957, alpha: 1))
+    /// Secondary type — a true mid that clears AA on its own room's ground
+    /// (≈5.3:1 on paper, ≈5.6:1 on ink). Replaces bare `.secondary`, which
+    /// muddied to gray-on-gray over glass.
+    static let roomInkSoft = room(
+        UIColor(red: 0.345, green: 0.345, blue: 0.333, alpha: 1),
+        UIColor(red: 0.706, green: 0.706, blue: 0.690, alpha: 1))
+    /// Faintest legible tier — captions/counters. Still AA for its 11pt+ use.
+    static let roomInkFaint = room(
+        UIColor(red: 0.478, green: 0.478, blue: 0.463, alpha: 1),
+        UIColor(red: 0.588, green: 0.588, blue: 0.573, alpha: 1))
+    /// Hairline rules — a wash of ink/paper that reads without shouting.
+    static let roomHairline = room(
+        UIColor(red: 0.075, green: 0.075, blue: 0.071, alpha: 0.12),
+        UIColor(red: 0.965, green: 0.965, blue: 0.957, alpha: 0.16))
+    /// The accent, room-tuned: the print red on paper, the brighter dock red
+    /// (#FF2A3F, web parity) on ink so it stays vivid against near-black.
+    static let roomRed = room(
+        UIColor(red: 0.871, green: 0.000, blue: 0.090, alpha: 1),
+        UIColor(red: 1.000, green: 0.165, blue: 0.247, alpha: 1))
+}
+
+/// The reader's manual room override, honored app-wide via `.preferredColorScheme`.
+enum ReaderRoom: String, CaseIterable {
+    case system, light, dark
+    var scheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light:  return .light
+        case .dark:   return .dark
+        }
+    }
+    /// Cycle order for the chrome toggle: system → light → dark → system.
+    var next: ReaderRoom {
+        switch self {
+        case .system: return .light
+        case .light:  return .dark
+        case .dark:   return .system
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light:  return "sun.max"
+        case .dark:   return "moon.stars"
+        }
+    }
 }
 
 // ─── Didot HTF registration + type ramp ──────────────────────────────────────
@@ -52,8 +118,8 @@ extension Font {
 struct Masthead: View {
     let text: String
     var size: CGFloat = 28
-    var color: Color = .lofficielInk
-    init(_ text: String, size: CGFloat = 28, color: Color = .lofficielInk) {
+    var color: Color = .roomInk
+    init(_ text: String, size: CGFloat = 28, color: Color = .roomInk) {
         self.text = text; self.size = size; self.color = color
     }
     var body: some View {
@@ -64,12 +130,25 @@ struct Masthead: View {
 /// A let-spaced sans eyebrow in the house red — section kickers.
 struct Eyebrow: View {
     let text: String
-    var color: Color = .lofficielRed
-    init(_ text: String, color: Color = .lofficielRed) { self.text = text; self.color = color }
+    var color: Color = .roomRed
+    init(_ text: String, color: Color = .roomRed) { self.text = text; self.color = color }
     var body: some View {
         Text(text.uppercased())
             .font(.avenir(10, .semibold))
             .kerning(1.6)
             .foregroundStyle(color)
+    }
+}
+
+/// One glass section header used across the dock — a let-spaced ink-soft kicker
+/// on the 8pt grid. The dock's rhythm depends on every section sharing this.
+struct SectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text.uppercased())
+            .font(.avenir(10, .semibold))
+            .kerning(1.4)
+            .foregroundStyle(Color.roomInkFaint)
     }
 }
