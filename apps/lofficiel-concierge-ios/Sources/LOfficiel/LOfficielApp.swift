@@ -66,7 +66,7 @@ struct LOfficielApp: App {
         @State private var issue: MagazineService.Issue?
         var body: some View {
             Group {
-                if let issue { ReaderView(issue: issue, initialPage: page) }
+                if let issue { ReaderView(issue: issue, initialPage: page, initialDetent: ReaderView.peekDetent) }
                 else { ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black) }
             }
             .task {

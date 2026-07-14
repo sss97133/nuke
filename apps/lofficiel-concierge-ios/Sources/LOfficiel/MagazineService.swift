@@ -35,8 +35,20 @@ enum MagazineService {
         let pageCount: Int
         let issueNumber: String?
         let date: String?         // yyyy-MM-dd
+        let season: String?       // metadata.season ("été"), canon fallback
+        let year: Int?            // metadata.year, canon year source
 
         var coverURL: URL { MagazineService.pageURL(slug: slug, page: 1) }
+
+        /// The story-spine key for this issue — a VERBATIM mirror of the web's
+        /// `/api/mag/[slug]/pages` canon (`publisher:num:year`, num =
+        /// issue_number → season → slug). `mag_stories.issue_canon` joins on it.
+        var storyCanon: String {
+            let trimmed = issueNumber?.trimmingCharacters(in: .whitespaces)
+            let num = (trimmed?.isEmpty == false ? trimmed : nil) ?? season ?? slug
+            let yr = year.map(String.init) ?? (date.map { String($0.prefix(4)) } ?? "")
+            return "\(publisher):\(num):\(yr)"
+        }
 
         /// "L'Officiel Riviera" / "L'Officiel St Barth" — the library name.
         var brandName: String {
@@ -62,6 +74,53 @@ enum MagazineService {
         let name: String
         let role: String?
         let bbox: CGRect?         // normalized 0…1, nil when off-image (a credit)
+        let src: Source           // where the name came from
+
+        /// A face located IN the image vs. a name lifted from a printed credit
+        /// block. Faces become pills on the spread; printed credits render
+        /// through the story-spine header, never as a people table (web parity).
+        enum Source: String, Hashable { case image, credit }
+
+        var isFace: Bool { src == .image }
+    }
+
+    /// One row of the issue's verified story spine (`mag_stories`). The spread a
+    /// reader is on belongs to exactly one story; its title + credits headline
+    /// the drawer instead of a raw page-level entity dump.
+    struct Story: Identifiable, Hashable {
+        let id: String
+        let kind: String          // story | edito | cover | ad | toc | masthead
+        let title: String?
+        let pageStart: Int
+        let pageEnd: Int
+        let credits: [Credit]     // ordered role→name from the spine
+
+        func contains(_ page: Int) -> Bool { page >= pageStart && page <= pageEnd }
+        var pages: [Int] { Array(pageStart...max(pageStart, pageEnd)) }
+
+        /// Editorial matter carries a title a reader recognizes; ads / structural
+        /// pages (toc/masthead) are spine scaffolding, headlined by kind alone.
+        var isEditorial: Bool { ["story", "edito", "cover"].contains(kind) }
+
+        /// The eyebrow above the title — the kind, in the house's words.
+        var kindLabel: String {
+            switch kind {
+            case "story": return "Story"
+            case "edito": return "Editorial"
+            case "cover": return "Cover"
+            case "ad": return "Advertisement"
+            case "toc": return "Contents"
+            case "masthead": return "Masthead"
+            default: return kind.capitalized
+            }
+        }
+    }
+
+    struct Credit: Identifiable, Hashable {
+        let id = UUID()
+        let role: String
+        let name: String
+        var label: String { role.replacingOccurrences(of: "_", with: " ").capitalized }
     }
 
     struct BrandTag: Identifiable, Hashable {
@@ -122,7 +181,7 @@ enum MagazineService {
     /// The shelf: every owned, self-hosted issue, newest first.
     static func issues() async throws -> [Issue] {
         let rows = try await restGET("publications", query: [
-            .init(name: "select", value: "id,slug,title,publisher_slug,page_count,issue_number,publication_date,storage_cover_path"),
+            .init(name: "select", value: "id,slug,title,publisher_slug,page_count,issue_number,publication_date,storage_cover_path,metadata"),
             .init(name: "publisher_slug", value: "in.(\(ownedPublishers.joined(separator: ",")))"),
             .init(name: "order", value: "publication_date.desc.nullslast"),
             .init(name: "limit", value: "200"),
@@ -133,6 +192,8 @@ enum MagazineService {
                   let pc = r["page_count"] as? Int, pc > 0,
                   r["storage_cover_path"] is String   // self-hosted only
             else { return nil }
+            let meta = r["metadata"] as? [String: Any]
+            let year: Int? = (meta?["year"] as? Int) ?? Int((meta?["year"] as? String) ?? "")
             return Issue(
                 id: id,
                 slug: slug,
@@ -140,7 +201,53 @@ enum MagazineService {
                 publisher: (r["publisher_slug"] as? String) ?? "",
                 pageCount: pc,
                 issueNumber: r["issue_number"] as? String,
-                date: r["publication_date"] as? String)
+                date: r["publication_date"] as? String,
+                season: meta?["season"] as? String,
+                year: year)
+        }
+    }
+
+    /// The verified story spine for one issue, ordered by page — the mirror of
+    /// the web route's `mag_stories` read (`issue_canon = <storyCanon>`, only
+    /// `status = verified`, which anon RLS exposes). Empty is a valid answer
+    /// (an issue the spine hasn't been verified for yet).
+    static func stories(canon: String) async throws -> [Story] {
+        let rows = try await restGET("mag_stories", query: [
+            .init(name: "select", value: "id,kind,title,page_start,page_end,credits"),
+            .init(name: "issue_canon", value: "eq.\(canon)"),
+            .init(name: "status", value: "eq.verified"),
+            .init(name: "order", value: "page_start"),
+            .init(name: "limit", value: "500"),
+        ])
+        return rows.compactMap { r in
+            guard let id = r["id"] as? String,
+                  let ps = r["page_start"] as? Int,
+                  let pe = r["page_end"] as? Int else { return nil }
+            var credits: [Credit] = []
+            if let c = r["credits"] as? [String: Any] {
+                for (role, v) in c {
+                    let name = ((v as? String) ?? "").trimmingCharacters(in: .whitespaces)
+                    if !name.isEmpty { credits.append(Credit(role: role, name: name)) }
+                }
+            }
+            return Story(
+                id: id,
+                kind: (r["kind"] as? String) ?? "story",
+                title: (r["title"] as? String)?.trimmingCharacters(in: .whitespaces),
+                pageStart: ps,
+                pageEnd: pe,
+                credits: credits.sorted { creditRank($0.role) < creditRank($1.role) })
+        }
+    }
+
+    /// Byline order the house reads a masthead in: lead image-makers first.
+    private static func creditRank(_ role: String) -> Int {
+        switch role.lowercased() {
+        case "photographer": return 0
+        case "stylist": return 1
+        case "author", "writer": return 2
+        case "creative_director", "art_director": return 3
+        default: return 9
         }
     }
 
@@ -192,12 +299,12 @@ enum MagazineService {
             for p in (st["people_in_image"] as? [[String: Any]]) ?? [] {
                 let name = ((p["name"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
                 if name.isEmpty || personNoise.contains(name.lowercased()) { continue }
-                rec.people.append(PersonTag(name: name, role: p["role"] as? String, bbox: normBox(p["bounding_box"])))
+                rec.people.append(PersonTag(name: name, role: p["role"] as? String, bbox: normBox(p["bounding_box"]), src: .image))
             }
             for c in (st["creative_credits"] as? [[String: Any]]) ?? [] {
                 let name = ((c["name"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
                 if name.isEmpty || name.lowercased() == "str" { continue }
-                rec.people.append(PersonTag(name: name, role: (c["role"] as? String) ?? "credit", bbox: nil))
+                rec.people.append(PersonTag(name: name, role: (c["role"] as? String) ?? "credit", bbox: nil, src: .credit))
             }
             for b in (st["brands"] as? [[String: Any]]) ?? [] {
                 let name = ((b["name"] as? String) ?? "").trimmingCharacters(in: .whitespaces)

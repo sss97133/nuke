@@ -22,20 +22,63 @@ final class ReaderModel: ObservableObject {
     let issue: MagazineService.Issue
     @Published var page: Int
     @Published var entities: [Int: MagazineService.PageEntities] = [:]
+    @Published var stories: [MagazineService.Story] = []
     @Published var lifted: SubjectLiftEngine.Subject?
     @Published var selectedCredit: MagazineService.GarmentCredit?
     @Published var detent: PresentationDetent
+    /// The reader turns two-page spreads in landscape; the drawer treats that
+    /// spread as one citation unit (both pages' entities merge). ReaderView sets
+    /// this from the geometry.
+    @Published var landscape: Bool = false
 
-    init(issue: MagazineService.Issue, initialPage: Int) {
+    init(issue: MagazineService.Issue, initialPage: Int, initialDetent: PresentationDetent = ReaderView.handleDetent) {
         self.issue = issue
         self.page = initialPage
-        self.detent = ReaderView.handleDetent
+        self.detent = initialDetent
     }
 
     var current: MagazineService.PageEntities { entities[page] ?? .init() }
 
+    /// The pages the reader is actually showing right now: a spread in landscape,
+    /// a single page in portrait. `page` is the leading page of the spread.
+    var spreadPages: [Int] {
+        guard landscape, page + 1 <= issue.pageCount, page >= 1 else { return [page] }
+        return [page, page + 1]
+    }
+
+    /// Every entity across the current spread — the drawer's citation unit.
+    var spreadEntities: MagazineService.PageEntities {
+        spreadPages.reduce(into: MagazineService.PageEntities()) { acc, n in
+            guard let e = entities[n] else { return }
+            acc.people.append(contentsOf: e.people)
+            acc.brands.append(contentsOf: e.brands)
+            acc.credits.append(contentsOf: e.credits)
+        }
+    }
+
+    /// The story this spread belongs to. Editorial matter wins over ad/structural
+    /// scaffolding when a boundary page overlaps both.
+    var currentStory: MagazineService.Story? {
+        let hits = stories.filter { s in spreadPages.contains { s.contains($0) } }
+        return hits.first(where: \.isEditorial) ?? hits.first
+    }
+
     func load() async {
-        if let e = try? await MagazineService.entities(pubId: issue.id) { entities = e }
+        async let e = MagazineService.entities(pubId: issue.id)
+        async let s = MagazineService.stories(canon: issue.storyCanon)
+        if let entities = try? await e { self.entities = entities }
+        if let stories = try? await s { self.stories = stories }
+    }
+
+    /// Flip the book to a page from a spine chip — the reader turns in place,
+    /// the drawer never dismisses.
+    func flip(to target: Int) {
+        let clamped = min(max(target, 1), issue.pageCount)
+        // In landscape the pager tags spreads by their leading (even) page.
+        let dest = landscape && clamped % 2 == 1 && clamped > 1 ? clamped - 1 : clamped
+        guard dest != page else { return }
+        clearLift()
+        withAnimation(.easeInOut(duration: 0.28)) { page = dest }
     }
 
     func clearLift() {
@@ -50,8 +93,8 @@ struct ReaderView: View {
     @StateObject private var lift = SubjectLiftEngine()
     @State private var dragY: CGFloat = 0
 
-    init(issue: MagazineService.Issue, initialPage: Int = 1) {
-        _model = StateObject(wrappedValue: ReaderModel(issue: issue, initialPage: initialPage))
+    init(issue: MagazineService.Issue, initialPage: Int = 1, initialDetent: PresentationDetent = ReaderView.handleDetent) {
+        _model = StateObject(wrappedValue: ReaderModel(issue: issue, initialPage: initialPage, initialDetent: initialDetent))
     }
 
     static let handleDetent = PresentationDetent.height(88)
@@ -74,6 +117,8 @@ struct ReaderView: View {
 
                 topChrome
             }
+            .onAppear { model.landscape = landscape }
+            .onChange(of: landscape) { _, now in model.landscape = now }
         }
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
