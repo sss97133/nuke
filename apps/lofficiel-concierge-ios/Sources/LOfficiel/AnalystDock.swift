@@ -206,15 +206,21 @@ struct AnalystDock: View {
         .buttonStyle(.plain).padding(.top, 2)
     }
 
-    /// The full look (fashion) or full spread contents when disclosed.
+    /// The full look (fashion) or full spread contents when disclosed. Data is
+    /// ATTRIBUTED TO ITS PAGE: when the spread is a bound pair, each page's
+    /// pieces/faces/brands sit under its own Didot page header (a straggler-free
+    /// v1; two-column asymmetry is a later pass). A lone page shows one group.
     @ViewBuilder
     private var fullLook: some View {
         if let s = story, s.pages.count > 1 { section("Spreads") { spreadThumbs(for: s.pages) } }
-        if !entities.credits.isEmpty {
-            section(story != nil ? "The pieces" : "On this spread") { pieceRows }
+        let pages = model.spreadPages.filter { !pageEntities($0).isEmpty }
+        if pages.count > 1 {
+            ForEach(pages, id: \.self) { p in pageColumn(p) }
+        } else {
+            // single populated page — no header noise
+            let e = pages.first.map(pageEntities) ?? entities
+            pieceList(e.credits); facesList(e.people); brandsList(e.brands)
         }
-        if !faces.isEmpty { section("In the picture") { facePills } }
-        if !brands.isEmpty { section("Brands") { brandPills } }
         if story != nil {
             Button { Haptics.select(); route = .story } label: {
                 Label("Story credits & spreads", systemImage: "text.alignleft")
@@ -222,6 +228,42 @@ struct AnalystDock: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    /// One page's contribution to the look, under its Didot page numeral.
+    @ViewBuilder
+    private func pageColumn(_ page: Int) -> some View {
+        let e = pageEntities(page)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text("Page \(page)").font(.didot(17)).foregroundStyle(Color.roomInk)
+                Rectangle().fill(Color.roomHairline).frame(height: 1)
+            }
+            pieceList(e.credits); facesList(e.people); brandsList(e.brands)
+        }
+    }
+    @ViewBuilder private func pieceList(_ credits: [MagazineService.GarmentCredit]) -> some View {
+        if !credits.isEmpty { section("The pieces") { VStack(spacing: 0) { ForEach(credits) { pieceRow($0) } } } }
+    }
+    @ViewBuilder private func facesList(_ people: [MagazineService.PersonTag]) -> some View {
+        let f = dedupFaces(people)
+        if !f.isEmpty { section("In the picture") { flow(f.map(\.self)) { facePill($0) } } }
+    }
+    @ViewBuilder private func brandsList(_ tags: [MagazineService.BrandTag]) -> some View {
+        let b = dedupBrands(tags)
+        if !b.isEmpty { section("Brands") { flow(b.map(\.self)) { brandPill($0) } } }
+    }
+
+    private func pageEntities(_ page: Int) -> MagazineService.PageEntities {
+        model.entities[page] ?? MagazineService.PageEntities()
+    }
+    private func dedupFaces(_ people: [MagazineService.PersonTag]) -> [MagazineService.PersonTag] {
+        var seen = Set<String>()
+        return people.filter { $0.isFace && seen.insert($0.name.lowercased()).inserted }
+    }
+    private func dedupBrands(_ tags: [MagazineService.BrandTag]) -> [MagazineService.BrandTag] {
+        var seen = Set<String>()
+        return tags.filter { seen.insert($0.name.lowercased()).inserted }
     }
 
     // ─── Ad: a brand portal + a route to a human ──────────────────────────────
@@ -460,26 +502,25 @@ struct AnalystDock: View {
         .buttonStyle(.plain)
     }
 
-    private var facePills: some View {
-        flow(faces.map(\.self)) { p in
-            Button { Haptics.select(); openEntity("person", p.name) } label: {
-                HStack(spacing: 5) {
-                    if p.bbox != nil { Image(systemName: "smallcircle.filled.circle").font(.system(size: 9)).foregroundStyle(Color.roomRed) }
-                    Text(p.name).font(.avenir(12)).foregroundStyle(Color.roomInk)
-                }
-                .padding(.horizontal, 12).padding(.vertical, 7).glassEffect(.regular, in: .capsule)
+    private var facePills: some View { flow(faces.map(\.self)) { facePill($0) } }
+    private var brandPills: some View { flow(brands.map(\.self)) { brandPill($0) } }
+
+    private func facePill(_ p: MagazineService.PersonTag) -> some View {
+        Button { Haptics.select(); openEntity("person", p.name) } label: {
+            HStack(spacing: 5) {
+                if p.bbox != nil { Image(systemName: "smallcircle.filled.circle").font(.system(size: 9)).foregroundStyle(Color.roomRed) }
+                Text(p.name).font(.avenir(12)).foregroundStyle(Color.roomInk)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 12).padding(.vertical, 7).glassEffect(.regular, in: .capsule)
         }
+        .buttonStyle(.plain)
     }
-    private var brandPills: some View {
-        flow(brands.map(\.self)) { b in
-            Button { Haptics.select(); openEntity("brand", b.name) } label: {
-                Text(b.name).font(.avenir(12)).foregroundStyle(Color.roomInk)
-                    .padding(.horizontal, 12).padding(.vertical, 7).glassEffect(.regular, in: .capsule)
-            }
-            .buttonStyle(.plain)
+    private func brandPill(_ b: MagazineService.BrandTag) -> some View {
+        Button { Haptics.select(); openEntity("brand", b.name) } label: {
+            Text(b.name).font(.avenir(12)).foregroundStyle(Color.roomInk)
+                .padding(.horizontal, 12).padding(.vertical, 7).glassEffect(.regular, in: .capsule)
         }
+        .buttonStyle(.plain)
     }
 
     // Ranked-element wrappers for the top-three resting view.

@@ -40,8 +40,15 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   (Didot 16) + `Issue N · YEAR · Np` caption (Avenir 10 · roomInkSoft). Background = roomBackground.
 - **Data**: `MagazineService.issues()` → `publications` (REST, `publisher_slug in
   (lofficiel_stbarth,lofficiel_riviera)`, self-hosted only). Covers → `pageRenderURL(page:1,width:420)` STORAGE.
-- **Controls / leads**: tap a cover → **R2 Reader** (`.fullScreenCover(item:)`).
+- **Controls / leads**: tap a cover → **R2 Reader** (`.fullScreenCover(item:)`, opens at
+  `readingPage`). Header `Closet · N` chip → **R1.3 Closet**.
 - **States**: loading (`ProgressView "Opening the reading room…"`), error (roomRed line), loaded.
+
+### R1.3 — Closet (`Closet.swift` · `ClosetSheet`)
+- **Trigger**: shelf `Closet · N` chip. **Shows**: `The closet / Your collection` (Didot) +
+  live count; a grid of saved pieces (source-spread image + brand + product + `issue · p.N`).
+- **Controls**: tap a card → opens the reader at that piece's spread; long-press → Remove.
+- **Data**: `Closet.shared` (local, UserDefaults-persisted). Fed by piece Save/Closet (R2.4.5).
 
 ### R2 — Reader (`ReaderView.swift`, `ReaderModel`)
 - **Trigger**: tap a shelf cover; **exit** = ⌄ button (always visible) → `dismiss()` back to R1
@@ -63,22 +70,24 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   - Turn: horizontal swipe or **left/right edge tap** (64 pt zones), light haptic on turn.
 - **R2.2 Chrome** (top row, ALWAYS visible) —
   - `⌄` exit (glass circle) → dismiss to R1. `list.bullet` → **R2.5 Contents**.
-    `square.grid.2x2` → **R2.6 Grid**. Room toggle (sun/moon/half) → cycles system/light/dark
-    (`@AppStorage readerRoom`). Center: issue brand (Avenir 8) + `p. N` / `pp. N–M` (Didot 17).
+    `square.grid.2x2` → **R2.6 Grid**. Center: issue brand (Avenir 8) + `p. N` / `pp. N–M`
+    (Didot 17). **No light/dark button** — the reader follows system appearance; long-press
+    the title capsule to override the room (`@AppStorage readerRoom`).
 - **R2.3 Scrubber** (`ScrubberBar`, bottom; auto-hides idle, returns on tap; landscape edge) —
   glass rail; drag shows a floating **live page-thumbnail preview** + `p. N` (Didot 15) +
   story title (Avenir 9). Release jumps; boundary crossings tick (selection haptic).
 - **R2.4 Analyst Dock** (`AnalystDock.swift`) — bottom sheet in portrait (detents: handle 96 pt
   / peek 0.5 / expanded 0.9 — capped so the ⌄ strip always shows and stays tappable), fixed
   glass side-rail in landscape. Plastic: reshapes to the spread and recalcs on every turn.
-  - Header: story eyebrow + title (Didot 26) + printed byline (Avenir). Back-to-spread chip
-    when drilled. Footer: `Across the issue · N brands · N people · N credits` (Avenir 9).
-  - **R2.4.1 Spread view** (default) — reshapes by spine kind:
-    - *editorial* → spread thumbnails (R2.4.7) · In the picture (face pills) · The pieces ·
-      Brands · "The story →" (to R2.4.2).
-    - *ad* → "Whose page is this" brand portal + The pieces.
-    - *masthead/toc* → self-describing note.
-    - *plain* → pieces / faces / brands, or "analyst hasn't read this spread yet".
+  - Header: story eyebrow + title (Didot 26, tracked/`fixedSize` so it never clips) + printed
+    byline (Avenir). **Fallback (L6): never the publication name — story title > per-variant
+    cover star (`issue.title`) > no title.** Back chip when drilled. Footer: `Across the issue…`.
+  - **R2.4.1 Spread view** (default, CURATED — L12): header + AT MOST 3 ranked elements (best
+    piece > face > brand) + one `Everything on this spread (N) ⌄` disclosure. Expanded →
+    the full look, **attributed to its page** (each page's pieces/faces/brands under a Didot
+    `Page N` header when the spread is a bound pair; data-split v1). Reshapes by kind:
+    *cover* → R2.4.8; *ad* → brand portal + The pieces + "Talk to the concierge" (R2.4.9);
+    *masthead/toc* → self-describing note.
   - **R2.4.2 Story view** — Credits (role→name, tap → R2.4.3) · The spreads (thumbnails). No external link.
   - **R2.4.3 Person panel** — leads with the **face crop strip** (verified crops; tap a crop
     turns the book to its page); footprint `N appearances · N issues · Role` (pluralized, one
@@ -89,12 +98,21 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     Brand pills that resolve to `total=0` are filtered (category leaks like "hospitality").
   - **R2.4.5 Piece detail** (`PieceDetail`) — brand (Avenir·roomRed, tap → R2.4.4) + product
     (Didot 26); price/size/availability via `RootedValueView` (honest absence, never a guessed
-    price); **Order — brought by your concierge** (real `ConciergeService.assemble`); Save / Closet.
+    price); **Order — brought by your concierge** (real `ConciergeService.assemble`); **Ask the
+    concierge about this piece** → R2.4.9; Save / Closet → `Closet.shared` (R1.3).
   - **R2.4.6 Shop-it stockist card** — boutique (Didot 18) + level·inventory; "Browse the
     boutique" opens `/read/shop/<orgId>` (the one outward commerce link) when shoppable, else
     "order through the concierge". **Data**: stockists from `/api/mag/entity`.
   - **R2.4.7 Spread thumbnails** — a horizontal strip of small page images, one per spread,
     captioned `pp. X–Y` (Didot 12); current spread red-bordered; tap flips the book.
+  - **R2.4.8 Cover powerhouse** — on a cover: `THE COVER · <star>` (star = `issue.title`) +
+    face strip + `Their feature` hero (the star's story, pinned, tap turns the book) + `The
+    production` (photographer/CD, location, dates — email layer) + Shop it in St Barth + drill
+    to the full dossier. **Data**: `/api/mag/cover/<slug>` (production) + `/api/mag/entity`
+    keyed by `issue.title` (feature/boutique/faces — reliable where cover_star metadata isn't).
+  - **R2.4.9 Inquiry form** (`InquiryForm`) — intent capture from a piece/brand/ad: request +
+    contact fields → `POST /api/mag/inquire` (subjectKind, subject, {slug,page}); success
+    haptic + confirmation. **No price/availability invented** — a routed request for a human.
 - **R2.5 Contents sheet** (`ContentsSheet`, NavSheets.swift) — the spine AS the TOC. In-hierarchy
   overlay (not a system sheet — the drawer owns that channel), grabber + swipe-down + `✕`. Rows:
   page thumbnail + story title (Didot 19) + `pp. X–Y` (Avenir) + first credit. Tap → jump. **Data**: `model.stories`.
