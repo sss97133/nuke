@@ -60,7 +60,15 @@ struct ZoomableSpread: View {
                 CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: n, width: 1400)) { image in
                     image.resizable().scaledToFit()
                 } placeholder: {
-                    Color.roomBackground.overlay(ProgressView().tint(Color.roomInkSoft))
+                    // The stage must never sit black while the full page paints.
+                    // A tiny (fast-loading) render of the SAME page, blurred, is
+                    // the page's own colour field — it fills instantly, then the
+                    // sharp image lands over it.
+                    CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: n, width: 96)) { low in
+                        low.resizable().scaledToFit().blur(radius: 14).opacity(0.9)
+                    } placeholder: {
+                        Color.roomBackground.overlay(ProgressView().tint(Color.roomInkSoft))
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 

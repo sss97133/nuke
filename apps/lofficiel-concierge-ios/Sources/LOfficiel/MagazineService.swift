@@ -290,9 +290,15 @@ enum MagazineService {
         }
     }
 
-    // Mirror of the web route's BRAND_NOISE / person filters.
+    // Mirror of the web route's BRAND_NOISE / person filters, plus category
+    // words that leak in as "brands" (the "hospitality" pill): a category is not
+    // a brand, and drilling one returns total=0. The canonicalizer fixes these
+    // server-side; this keeps the dock resilient if one slips through.
     private static let brandNoise: Set<String> = [
         "str", "l'officiel", "lofficiel", "lofficier_stbarth", "n/a", "unknown", "logo",
+        "hospitality", "hotel", "hotels", "dining", "restaurant", "restaurants",
+        "fashion", "beauty", "jewelry", "jewellery", "watches", "spa", "wellness",
+        "nightlife", "real estate", "lifestyle", "travel", "art", "culture",
     ]
     private static let personNoise: Set<String> = ["str", "model"]
 
