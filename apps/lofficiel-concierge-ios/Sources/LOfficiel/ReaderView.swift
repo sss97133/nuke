@@ -179,8 +179,11 @@ struct ReaderView: View {
             .onAppear { applyMode(wide: wide) }
             .onChange(of: wide) { _, now in applyMode(wide: now) }
             // The portrait dock — a glass bottom sheet, at rest a slim grabber so
-            // the page reads full-bleed; swipe up for the analyst depth.
-            .sheet(isPresented: Binding(get: { portraitDock && !wide }, set: { portraitDock = $0 })) {
+            // the page reads full-bleed; swipe up for the analyst depth. It yields
+            // to a nav overlay (Contents/Grid) so the overlay owns the full screen
+            // — a system sheet would otherwise float above the overlay.
+            .sheet(isPresented: Binding(get: { portraitDock && !wide && !showContents && !showGrid },
+                                        set: { portraitDock = $0 })) {
                 AnalystDock(model: model)
                     .presentationDetents([Self.handleDetent, Self.peekDetent, .large], selection: $model.detent)
                     .presentationBackgroundInteraction(.enabled(upThrough: Self.peekDetent))
@@ -194,8 +197,20 @@ struct ReaderView: View {
         .preferredColorScheme(room.scheme)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .task { await model.load(); Haptics.prime() }
+        .task { await model.load(); Haptics.prime(); openDebugNavIfRequested() }
         .task(id: interaction) { await autoHideChrome() }
+    }
+
+    /// DEBUG-only: open a nav surface straight away so the screenshot loop can
+    /// verify it without a tap (never ships).
+    private func openDebugNavIfRequested() {
+        #if DEBUG
+        switch ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_OPEN"] {
+        case "contents": showContents = true
+        case "grid": showGrid = true
+        default: break
+        }
+        #endif
     }
 
     private func applyMode(wide: Bool) {
@@ -305,6 +320,11 @@ struct ReaderView: View {
     private func bump() { interaction &+= 1; if !chromeShown { withAnimation { chromeShown = true } } }
     private func autoHideChrome() async {
         guard chromeShown else { return }
+        #if DEBUG
+        // Screenshot-loop escape hatch: keep the chrome up so scripted taps can
+        // reach the nav controls (never ships — DEBUG only).
+        if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_NOAUTOHIDE"] != nil { return }
+        #endif
         try? await Task.sleep(for: .seconds(4))
         if !Task.isCancelled { withAnimation { chromeShown = false } }
     }
