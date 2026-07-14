@@ -101,8 +101,17 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     price); **Order — brought by your concierge** (real `ConciergeService.assemble`); **Ask the
     concierge about this piece** → R2.4.9; Save / Closet → `Closet.shared` (R1.3).
   - **R2.4.6 Shop-it stockist card** — boutique (Didot 18) + level·inventory; "Browse the
-    boutique" opens `/read/shop/<orgId>` (the one outward commerce link) when shoppable, else
-    "order through the concierge". **Data**: stockists from `/api/mag/entity`.
+    boutique" opens **R3 Boutique (native, in-app)** when shoppable, else "order through the
+    concierge". **Data**: stockists from `/api/mag/entity`.
+
+### R3 — Boutique (`Boutique.swift` · `BoutiqueSheet`) — NATIVE storefront (L1)
+- **Trigger**: stockist "Browse the boutique" (bubbled to ReaderView, presented full-screen
+  ZStack overlay). **Shows**: `THE BOUTIQUE · ST BARTH` + boutique name (Didot) + `N pieces`;
+  category chips w/ counts (selectable); paginated product grid (packshot on paper-white,
+  name, price). **Data**: `GET /api/mag/shop/<orgId>?page=N&type=<optional>`.
+- **R3.1 Product detail** — big packshot, name (Didot), price, description; **Order via
+  concierge** → R2.4.9 inquiry (subjectKind `product`); **Save to closet** → `Closet.shared`.
+  No checkout, no invented stock — the only path to buy is a human.
   - **R2.4.7 Spread thumbnails** — a horizontal strip of small page images, one per spread,
     captioned `pp. X–Y` (Didot 12); current spread red-bordered; tap flips the book.
   - **R2.4.8 Cover powerhouse** — on a cover: `THE COVER · <star>` (star = `issue.title`) +

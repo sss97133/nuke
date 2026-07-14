@@ -9,7 +9,7 @@ Grade date: 2026-07-14 · Build: the fable5/lofficiel-concierge worktree HEAD.
 
 | # | Invariant | Grade | Evidence / note |
 |---|-----------|-------|-----------------|
-| L1 | Never navigate away — every datum drills IN the dock; page refs flip the book | **PASS** | spread→story→entity→piece→cover→inquiry all in-dock; only the boutique storefront opens outward (intended commerce). |
+| L1 | Never navigate away — every datum drills IN the dock; nothing opens Safari | **PASS** | spread→story→entity→piece→cover→inquiry all in-dock; the boutique is now a NATIVE in-app storefront (was a Safari Link — fixed, boutique.png). No web opens remain. |
 | L2 | Spreads only on wide canvases; portrait phone = single full-bleed page | **PASS** | size-class driven (`wide = landscape || hSize==.regular`); portrait pages single (v2-portrait-single.png), spread survives as citations + dock grouping. |
 | L3 | Face-first person panels | **PASS** | `faceStrip` + `featuredIn` hero lead the entity/cover panels (cover-power3.png, person-loaded.png). |
 | L4 | No emojis; no hotlink/↗ glyphs (drilling in place) | **PASS** | no emoji in product strings; all ↗ removed; only the boutique "Browse the boutique" commerce Link remains. |
