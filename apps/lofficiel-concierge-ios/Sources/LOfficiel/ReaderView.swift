@@ -1,52 +1,48 @@
-// ReaderView.swift — the native reading room.
+// ReaderView.swift — the reading room. The spread is the atom.
 //
-// Reading is primary; data and commerce reveal on intent. Two haptic
-// affordances, non-conflicting:
-//   • swipe DOWN → leave (interactive, rubber-banding, Instagram-story feel)
-//   • swipe UP  → the data drawer (Apple-Maps multi-detent: handle → peek →
-//                 expanded), and a firm TAP on a subject lassos it with Apple
-//                 Vision (the iOS-Photos subject-lift) and reveals its data,
-//                 orderable straight through the concierge.
+// The reader renders the BOUND SPREAD, always (cover alone, then facing pairs).
+// Opening it detonates it into everything the system knows — the AnalystDock
+// reshapes to what the spread IS and recalcs on every turn. The dock lives
+// where the layout affords it: a fixed side-rail in the landscape margin (the
+// instrument in the wings), a glass bottom sheet on a portrait phone.
 //
-// Spread is the natural mode: landscape reads as a two-page spread, portrait as
-// a single page. Editorial light base, Didot + Avenir on Liquid Glass.
+// Reading is primary; you PINCH a spread to zoom into a page. A firm tap at rest
+// lassos the subject under the finger (Apple Vision) and reveals its data,
+// orderable straight through the concierge. Swipe DOWN to leave.
 //
-// Reader state lives in ReaderModel (an ObservableObject) so the presented data
-// drawer reads it LIVE — a sheet's content closure otherwise captures a stale
-// snapshot and never refreshes when the page's entities finish loading.
+// Reader state lives in ReaderModel (ObservableObject) so the dock reads it LIVE
+// — a sheet's content closure otherwise captures a stale snapshot.
 
 import SwiftUI
 
 @MainActor
 final class ReaderModel: ObservableObject {
     let issue: MagazineService.Issue
+    /// The LEADING page of the current spread (1 for the cover, then evens).
     @Published var page: Int
     @Published var entities: [Int: MagazineService.PageEntities] = [:]
     @Published var stories: [MagazineService.Story] = []
+    @Published var totals = MagazineService.IssueTotals()
     @Published var lifted: SubjectLiftEngine.Subject?
-    @Published var selectedCredit: MagazineService.GarmentCredit?
+    @Published var liftedPage: Int?
     @Published var detent: PresentationDetent
-    /// The reader turns two-page spreads in landscape; the drawer treats that
-    /// spread as one citation unit (both pages' entities merge). ReaderView sets
-    /// this from the geometry.
-    @Published var landscape: Bool = false
+    /// True while the current spread is magnified — chrome hides, the pager
+    /// yields horizontal drags to the pan.
+    @Published var zoomed = false
 
-    init(issue: MagazineService.Issue, initialPage: Int, initialDetent: PresentationDetent = ReaderView.handleDetent) {
+    init(issue: MagazineService.Issue, initialPage: Int, initialDetent: PresentationDetent = ReaderView.peekDetent) {
         self.issue = issue
-        self.page = initialPage
+        self.page = MagazineService.spreadOf(initialPage).first ?? 1
         self.detent = initialDetent
     }
 
-    var current: MagazineService.PageEntities { entities[page] ?? .init() }
-
-    /// The pages the reader is actually showing right now: a spread in landscape,
-    /// a single page in portrait. `page` is the leading page of the spread.
+    /// The pages the reader is showing: a facing pair, or a lone cover/last page.
     var spreadPages: [Int] {
-        guard landscape, page + 1 <= issue.pageCount, page >= 1 else { return [page] }
-        return [page, page + 1]
+        if page <= 1 { return [1] }
+        return page + 1 <= issue.pageCount ? [page, page + 1] : [page]
     }
 
-    /// Every entity across the current spread — the drawer's citation unit.
+    /// Every entity across the current spread — the dock's citation unit.
     var spreadEntities: MagazineService.PageEntities {
         spreadPages.reduce(into: MagazineService.PageEntities()) { acc, n in
             guard let e = entities[n] else { return }
@@ -56,189 +52,209 @@ final class ReaderModel: ObservableObject {
         }
     }
 
-    /// The story this spread belongs to. Editorial matter wins over ad/structural
-    /// scaffolding when a boundary page overlaps both.
+    /// Any spine section the spread sits in (ad / masthead / toc included) — the
+    /// dock uses this to self-describe structural pages.
+    var currentSection: MagazineService.Story? {
+        stories.first { s in spreadPages.contains { s.contains($0) } }
+    }
+    /// The editorial story the spread belongs to (ad/structural excluded).
     var currentStory: MagazineService.Story? {
-        let hits = stories.filter { s in spreadPages.contains { s.contains($0) } }
-        return hits.first(where: \.isEditorial) ?? hits.first
+        stories.first { s in s.isEditorial && spreadPages.contains { s.contains($0) } }
     }
 
     func load() async {
         async let e = MagazineService.entities(pubId: issue.id)
         async let s = MagazineService.stories(canon: issue.storyCanon)
-        if let entities = try? await e { self.entities = entities }
+        if let entities = try? await e { self.entities = entities; self.totals = MagazineService.totals(entities) }
         if let stories = try? await s { self.stories = stories }
     }
 
-    /// Flip the book to a page from a spine chip — the reader turns in place,
-    /// the drawer never dismisses.
+    /// Flip the book to a page — snaps to that page's spread; the dock stays.
     func flip(to target: Int) {
-        let clamped = min(max(target, 1), issue.pageCount)
-        // In landscape the pager tags spreads by their leading (even) page.
-        let dest = landscape && clamped % 2 == 1 && clamped > 1 ? clamped - 1 : clamped
-        guard dest != page else { return }
+        let lead = MagazineService.spreadOf(min(max(target, 1), issue.pageCount)).first ?? 1
+        guard lead != page else { return }
         clearLift()
-        withAnimation(.easeInOut(duration: 0.28)) { page = dest }
+        withAnimation(.easeInOut(duration: 0.28)) { page = lead }
     }
 
-    func clearLift() {
-        if lifted != nil { lifted = nil }
-        selectedCredit = nil
-    }
+    func clearLift() { lifted = nil; liftedPage = nil }
 }
 
 struct ReaderView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var vSize
     @StateObject private var model: ReaderModel
     @StateObject private var lift = SubjectLiftEngine()
+    @AppStorage("readerRoom") private var roomRaw = ReaderRoom.system.rawValue
     @State private var dragY: CGFloat = 0
+    /// The portrait bottom sheet is driven by an EXPLICIT flag (not by swapping
+    /// view subtrees) so it reliably tears down when the device rotates into the
+    /// landscape rail — swapping the subtree left the sheet stranded over the rail.
+    @State private var portraitDock = true
 
-    init(issue: MagazineService.Issue, initialPage: Int = 1, initialDetent: PresentationDetent = ReaderView.handleDetent) {
+    init(issue: MagazineService.Issue, initialPage: Int = 1, initialDetent: PresentationDetent = ReaderView.peekDetent) {
         _model = StateObject(wrappedValue: ReaderModel(issue: issue, initialPage: initialPage, initialDetent: initialDetent))
     }
 
-    static let handleDetent = PresentationDetent.height(88)
-    static let peekDetent = PresentationDetent.fraction(0.42)
+    static let handleDetent = PresentationDetent.height(92)
+    static let peekDetent = PresentationDetent.fraction(0.44)
 
-    private let pageAspect: CGFloat = 0.707
     private var issue: MagazineService.Issue { model.issue }
+    private var room: ReaderRoom { ReaderRoom(rawValue: roomRaw) ?? .system }
+    /// The spreads of the issue, as leading pages — the pager's spine.
+    private var leadingPages: [Int] { MagazineService.spreads(pageCount: issue.pageCount).map { $0.first ?? 1 } }
+    private var isLandscape: Bool { vSize == .compact }
 
     var body: some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
+            let railW = landscape ? min(360, geo.size.width * 0.36) : 0
             ZStack {
-                Color.lofficielPaper.ignoresSafeArea()
-
-                reader(in: geo.size, landscape: landscape)
-                    .scaleEffect(1 - min(dragY, 320) / 1600, anchor: .center)
-                    .offset(y: max(0, dragY))
-                    .opacity(Double(1 - min(dragY, 320) / 560))
-                    .simultaneousGesture(dismissDrag)
-
-                topChrome
+                Color.roomBackground.ignoresSafeArea()
+                HStack(spacing: 0) {
+                    stagePresentation
+                    if landscape {
+                        AnalystDock(model: model, rail: true)
+                            .frame(width: railW)
+                            .background(.ultraThinMaterial)
+                            .overlay(alignment: .leading) {
+                                Rectangle().fill(Color.roomHairline).frame(width: 1).ignoresSafeArea()
+                            }
+                            .ignoresSafeArea(edges: .bottom)
+                    }
+                }
+                topChrome(railInset: railW)
             }
-            .onAppear { model.landscape = landscape }
-            .onChange(of: landscape) { _, now in model.landscape = now }
+            .onAppear { portraitDock = !landscape }
+            .onChange(of: landscape) { _, now in portraitDock = !now }
+            // The portrait dock — a glass bottom sheet with Apple-Maps detents.
+            .sheet(isPresented: $portraitDock) {
+                AnalystDock(model: model)
+                    .presentationDetents([Self.handleDetent, Self.peekDetent, .large], selection: $model.detent)
+                    .presentationBackgroundInteraction(.enabled(upThrough: Self.peekDetent))
+                    .presentationBackground(.ultraThinMaterial)
+                    .presentationCornerRadius(28)
+                    .presentationDragIndicator(.visible)
+                    .interactiveDismissDisabled(true)
+                    .preferredColorScheme(room.scheme)
+            }
         }
+        .preferredColorScheme(room.scheme)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .task { await model.load() }
-        .sheet(isPresented: .constant(true)) {
-            PageDrawer(model: model, onExpand: { model.detent = .large })
-                .presentationDetents([Self.handleDetent, Self.peekDetent, .large], selection: $model.detent)
-                .presentationBackgroundInteraction(.enabled(upThrough: Self.peekDetent))
-                .presentationBackground(.ultraThinMaterial)
-                .presentationCornerRadius(26)
-                .presentationDragIndicator(.visible)
-                .interactiveDismissDisabled(true)
-        }
     }
 
-    // ─── The pages ───────────────────────────────────────────────────────────
+    /// The stage with the leave-drag transform applied once.
+    private var stagePresentation: some View {
+        stage
+            .scaleEffect(1 - min(dragY, 320) / 1600, anchor: .center)
+            .offset(y: max(0, dragY))
+            .opacity(Double(1 - min(dragY, 320) / 560))
+            .simultaneousGesture(model.zoomed ? nil : dismissDrag)
+    }
 
-    @ViewBuilder
-    private func reader(in size: CGSize, landscape: Bool) -> some View {
-        if landscape {
-            TabView(selection: $model.page) {
-                ForEach(spreads, id: \.self) { pair in
-                    HStack(spacing: 0) {
-                        ForEach(pair, id: \.self) { n in pageImage(n, width: 1200) }
-                    }
-                    .tag(pair.first ?? 1)
-                }
+    // ─── The stage: a paged run of zoomable spreads ──────────────────────────
+
+    private var stage: some View {
+        TabView(selection: $model.page) {
+            ForEach(leadingPages, id: \.self) { lead in
+                ZoomableSpread(
+                    issue: issue,
+                    pages: pagesOf(lead),
+                    lift: lift,
+                    lifted: $model.lifted,
+                    liftedPage: $model.liftedPage,
+                    zoomed: $model.zoomed,
+                    onLift: { page, subject in handleLift(page: page, subject: subject) })
+                .tag(lead)
+                .padding(.vertical, 8)
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .onChange(of: model.page) { _, _ in Haptics.touch(); model.clearLift() }
-        } else {
-            TabView(selection: $model.page) {
-                ForEach(1...max(issue.pageCount, 1), id: \.self) { n in
-                    interactivePage(n).tag(n)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .onChange(of: model.page) { _, _ in Haptics.touch(); model.clearLift() }
         }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .onChange(of: model.page) { _, _ in Haptics.touch(); model.clearLift() }
     }
 
-    /// A portrait page you can lasso: the image + Vision subject overlay + the
-    /// firm-tap that lifts the subject under the finger.
-    @ViewBuilder
-    private func interactivePage(_ n: Int) -> some View {
-        GeometryReader { geo in
-            let rect = fittedRect(in: geo.size)
-            ZStack {
-                pageImage(n, width: 1400)
-                if n == model.page {
-                    SubjectLiftOverlay(analysis: lift.analysis(for: n), lifted: model.lifted, pageRect: rect)
-                }
-            }
-            .contentShape(Rectangle())
-            .gesture(
-                SpatialTapGesture().onEnded { v in
-                    guard rect.contains(v.location) else { return }
-                    let p = CGPoint(x: (v.location.x - rect.minX) / rect.width,
-                                    y: (v.location.y - rect.minY) / rect.height)
-                    handleLassoTap(page: n, at: p)
-                }
-            )
-            .task(id: n) { await primeLift(page: n) }
-        }
+    private func pagesOf(_ lead: Int) -> [Int] {
+        if lead <= 1 { return [1] }
+        return lead + 1 <= issue.pageCount ? [lead, lead + 1] : [lead]
     }
 
-    @ViewBuilder
-    private func pageImage(_ n: Int, width: Int) -> some View {
-        CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: n, width: width)) { image in
-            image.resizable().scaledToFit()
-        } placeholder: {
-            ProgressView().tint(Color.lofficielInk)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
+    // ─── Chrome: leave · room toggle · spread label + scrubber ───────────────
 
-    // ─── Chrome: a grabber that also leaves, the page number in Didot ────────
-
-    private var topChrome: some View {
+    private func topChrome(railInset: CGFloat) -> some View {
         VStack {
             HStack(alignment: .top) {
-                Button { Haptics.touch(); dismiss() } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.lofficielInk)
-                        .frame(width: 38, height: 38)
-                        .glassEffect(.regular, in: .circle)
-                }
+                chromeButton("chevron.down") { Haptics.touch(); dismiss() }
                 Spacer()
-                VStack(spacing: 0) {
-                    Text("\(model.page)").font(.didot(20)).foregroundStyle(Color.lofficielInk)
-                    Text("of \(issue.pageCount)").font(.avenir(9, .medium)).foregroundStyle(.secondary)
+                VStack(spacing: 1) {
+                    Text(issue.brandName).font(.avenir(8, .semibold)).kerning(1.4)
+                        .foregroundStyle(Color.roomInkFaint)
+                    Text(MagazineService.spreadLabel(model.page, pageCount: issue.pageCount))
+                        .font(.didot(17)).foregroundStyle(Color.roomInk)
                 }
-                .frame(minWidth: 54)
-                .padding(.vertical, 6)
-                .padding(.horizontal, 12)
+                .padding(.vertical, 6).padding(.horizontal, 14)
                 .glassEffect(.regular, in: .capsule)
                 Spacer()
-                Color.clear.frame(width: 38, height: 38)   // balance the leading button
+                chromeButton(room.symbol) { Haptics.touch(); roomRaw = room.next.rawValue }
             }
-            .padding(.horizontal)
-            .padding(.top, 6)
-            .opacity(Double(1 - min(dragY, 200) / 260))
+            .padding(.leading, 16).padding(.trailing, 16 + railInset).padding(.top, 8)
+
             Spacer()
+            if isLandscape {
+                scrubber.padding(.leading, 20).padding(.trailing, 20 + railInset).padding(.bottom, 12)
+            }
         }
+        .opacity(model.zoomed ? 0 : Double(1 - min(dragY, 200) / 260))
+        .animation(.easeInOut(duration: 0.2), value: model.zoomed)
     }
 
-    // ─── Gestures / lift plumbing ────────────────────────────────────────────
+    private func chromeButton(_ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.roomInk)
+                .frame(width: 40, height: 40)
+                .glassEffect(.regular, in: .circle)
+        }
+        .buttonStyle(.plain)
+    }
 
-    /// Down = leave. Vertical-biased so horizontal page turns pass to the pager
-    /// and up-swipes belong to the data drawer.
+    /// A slim glass scrubber over the issue's spreads (landscape edge).
+    private var scrubber: some View {
+        GeometryReader { geo in
+            let leads = leadingPages
+            let idx = Double(leads.firstIndex(of: model.page) ?? 0)
+            let maxIdx = Double(max(leads.count - 1, 1))
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.roomHairline).frame(height: 3)
+                Capsule().fill(Color.roomRed).frame(width: geo.size.width * (idx / maxIdx), height: 3)
+            }
+            .frame(maxHeight: .infinity, alignment: .center)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0).onChanged { v in
+                    let f = min(max(v.location.x / geo.size.width, 0), 1)
+                    let target = leads[Int(round(f * maxIdx))]
+                    if target != model.page { model.flip(to: target) }
+                })
+        }
+        .frame(height: 22)
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .glassEffect(.regular, in: .capsule)
+    }
+
+    // ─── Gestures ────────────────────────────────────────────────────────────
+
     private var dismissDrag: some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: 14)
             .onChanged { v in
                 guard v.translation.height > 0,
-                      abs(v.translation.height) > abs(v.translation.width) else { return }
+                      abs(v.translation.height) > abs(v.translation.width) * 1.4 else { return }
                 dragY = v.translation.height
             }
             .onEnded { v in
-                if dragY > 130 || v.predictedEndTranslation.height > 320 {
+                if dragY > 130 || v.predictedEndTranslation.height > 340 {
                     Haptics.touch(); dismiss()
                 } else {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { dragY = 0 }
@@ -246,40 +262,13 @@ struct ReaderView: View {
             }
     }
 
-    private func handleLassoTap(page n: Int, at p: CGPoint) {
-        if let s = lift.subject(for: n, at: p) {
-            Haptics.press()                     // the crisp lock
-            withAnimation(.easeOut(duration: 0.18)) { model.lifted = s }
-            model.selectedCredit = model.current.credits.first
-            model.detent = Self.peekDetent
+    private func handleLift(page n: Int, subject: SubjectLiftEngine.Subject?) {
+        if let s = subject {
+            Haptics.press()
+            withAnimation(.easeOut(duration: 0.18)) { model.lifted = s; model.liftedPage = n }
+            if model.detent == Self.handleDetent { model.detent = Self.peekDetent }
         } else if model.lifted != nil {
             withAnimation(.easeOut(duration: 0.15)) { model.clearLift() }
         }
-    }
-
-    private func primeLift(page n: Int) async {
-        guard let url = MagazineService.pageRenderURL(slug: issue.slug, page: n, width: 1400),
-              let img = await RemoteImageCache.shared.image(url) else { return }
-        lift.analyze(page: n, image: img)
-    }
-
-    // ─── Layout helpers ──────────────────────────────────────────────────────
-
-    /// Two-page spreads: the cover stands alone, then even/odd pairs.
-    private var spreads: [[Int]] {
-        var out: [[Int]] = [[1]]
-        var n = 2
-        while n <= issue.pageCount {
-            if n + 1 <= issue.pageCount { out.append([n, n + 1]); n += 2 }
-            else { out.append([n]); n += 1 }
-        }
-        return out
-    }
-
-    private func fittedRect(in size: CGSize) -> CGRect {
-        let target = size.width / size.height
-        var w = size.width, h = size.height
-        if pageAspect > target { h = w / pageAspect } else { w = h * pageAspect }
-        return CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
     }
 }
