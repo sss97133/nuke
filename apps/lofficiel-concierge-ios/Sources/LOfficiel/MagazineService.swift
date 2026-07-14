@@ -145,6 +145,17 @@ enum MagazineService {
         let editorial: Int?
         let alongside: [String]
         let stockists: [Stockist]
+        let faces: [Face]
+
+        /// A verified crop of this person's face on a page — the panel leads with
+        /// it (a person panel without the person is a failure).
+        struct Face: Identifiable, Hashable {
+            let id = UUID()
+            let url: String          // whitespace-stripped (the API embeds a newline)
+            let slug: String
+            let page: Int
+            let wearing: [String]
+        }
 
         struct Stockist: Identifiable, Hashable {
             let id = UUID()
@@ -376,6 +387,14 @@ enum MagazineService {
                 level: s["level"] as? String,
                 inventory: (s["inventory"] as? Int) ?? Int((s["inventory"] as? String) ?? "0") ?? 0)
         }
+        let faces: [EntitySummary.Face] = ((j["faces"] as? [[String: Any]]) ?? []).compactMap { f in
+            guard let rawUrl = f["url"] as? String else { return nil }
+            let url = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !url.isEmpty, let slug = f["slug"] as? String,
+                  let page = (f["page"] as? Int) ?? Int((f["page"] as? String) ?? "") else { return nil }
+            return EntitySummary.Face(url: url, slug: slug, page: page,
+                                      wearing: (f["wearing"] as? [String]) ?? [])
+        }
         return EntitySummary(
             name: (j["name"] as? String) ?? name,
             type: type,
@@ -386,7 +405,8 @@ enum MagazineService {
             ads: j["ads"] as? Int,
             editorial: j["editorial"] as? Int,
             alongside: (j["alongside"] as? [String]) ?? [],
-            stockists: stockists)
+            stockists: stockists,
+            faces: faces)
     }
 
     /// The public web reader — source of truth for the entity-drill API.
