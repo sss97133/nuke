@@ -185,6 +185,7 @@ enum MagazineService {
         let category: String?
         let product: String?
         let brand: String?
+        var packshot: String? = nil     // attributes.packshot_url when acquired
     }
 
     struct PageEntities: Hashable {
@@ -377,10 +378,12 @@ enum MagazineService {
             let n: Int? = (attrs["page_number"] as? Int) ?? Int((attrs["page_number"] as? String) ?? "")
             guard let page = n else { continue }
             var rec = byPage[page] ?? PageEntities()
+            let packshot = (attrs["packshot_url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             rec.credits.append(GarmentCredit(
                 category: g["category"] as? String,
                 product: g["product_name"] as? String,
-                brand: g["brand_name"] as? String))
+                brand: g["brand_name"] as? String,
+                packshot: packshot))
             byPage[page] = rec
         }
 

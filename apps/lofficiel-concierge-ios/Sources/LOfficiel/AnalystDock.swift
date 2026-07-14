@@ -31,6 +31,9 @@ enum DockRoute: Hashable {
 struct AnalystDock: View {
     @ObservedObject var model: ReaderModel
     var rail: Bool = false
+    /// Opens the NATIVE boutique (orgId, name) — never Safari (L1). Bubbled to
+    /// ReaderView, which presents the full-screen storefront.
+    var onOpenBoutique: (String, String) -> Void = { _, _ in }
 
     @State private var route: DockRoute = .spread
     @State private var expanded = false            // de-slop disclosure
@@ -155,7 +158,7 @@ struct AnalystDock: View {
         case .piece(let c): PieceDetail(issue: issue, page: model.page, credit: c,
                                         onBrand: { openEntity("brand", c.brand) },
                                         onEnquire: { route = .inquiry(kind: "piece", subject: pieceSubject(c)) })
-        case .inquiry(let kind, let subject): InquiryForm(issue: issue, page: model.page, kind: kind, subject: subject)
+        case .inquiry(let kind, let subject): InquiryForm(subjectKind: kind, subject: subject, slug: issue.slug, page: model.page)
         }
     }
 
@@ -325,14 +328,23 @@ struct AnalystDock: View {
 
     private func productionBlock(_ p: MagazineService.CoverInfo.Production) -> some View {
         section("The production") {
-            VStack(alignment: .leading, spacing: 6) {
-                if let loc = p.location { detailLine("Location", loc) }
-                if !p.dates.isEmpty { detailLine("Shot", p.dates.map { String($0.prefix(10)) }.joined(separator: " – ")) }
+            VStack(alignment: .leading, spacing: 2) {
+                if let loc = p.location { detailLine("Location", loc); Spacer().frame(height: 4) }
+                if !p.dates.isEmpty { detailLine("Shot", p.dates.map { String($0.prefix(10)) }.joined(separator: " – ")); Spacer().frame(height: 4) }
+                // Each contributor pops their own panel — one tap, selection tick.
                 ForEach(p.team) { m in
-                    Text("\(m.name)")
-                        .font(.avenir(13)).foregroundStyle(Color.roomInk)
-                    + Text(m.role.map { "  \($0.uppercased())" } ?? "")
-                        .font(.avenir(9, .medium)).foregroundStyle(Color.roomInkFaint)
+                    Button { Haptics.select(); openEntity("person", m.name) } label: {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(m.name).font(.avenir(13)).foregroundStyle(Color.roomInk)
+                            Spacer(minLength: 8)
+                            if let r = m.role {
+                                Text(r.uppercased()).font(.avenir(9, .medium)).kerning(0.8).foregroundStyle(Color.roomInkFaint)
+                            }
+                            Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Color.roomInkFaint)
+                        }
+                        .contentShape(Rectangle()).padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -445,14 +457,14 @@ struct AnalystDock: View {
             Text(s.boutique).font(.didot(18)).foregroundStyle(Color.roomInk)
             Text((s.levelLabel + (s.inventory > 0 ? " · \(s.inventory) pieces" : " · catalog arriving")).uppercased())
                 .font(.avenir(9, .medium)).kerning(1).foregroundStyle(Color.roomInkFaint)
-            if s.shoppable, let org = s.orgId, let url = URL(string: "\(MagazineService.webBase)/read/shop/\(org)") {
-                Link(destination: url) {
+            if s.shoppable, let org = s.orgId {
+                Button { Haptics.select(); onOpenBoutique(org, s.boutique) } label: {
                     Text("Browse the boutique").font(.avenir(10, .semibold)).kerning(0.8)
                         .foregroundStyle(Color.roomBackground)
                         .padding(.horizontal, 12).padding(.vertical, 7)
                         .background(Color.roomInk, in: .capsule)
                 }
-                .padding(.top, 2)
+                .buttonStyle(.plain).padding(.top, 2)
             } else {
                 Text("Order or reserve through the L’Officiel concierge.")
                     .font(.avenir(11)).foregroundStyle(Color.roomInkSoft).padding(.top, 1)
@@ -766,10 +778,14 @@ private struct PieceDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+            packshot                                  // the image slot — always reserved
+            VStack(alignment: .leading, spacing: 6) {
                 if let brand = credit.brand {
                     Button { Haptics.select(); onBrand() } label: {
-                        Text(brand.uppercased()).font(.avenir(11, .semibold)).kerning(1.4).foregroundStyle(Color.roomRed)
+                        HStack(spacing: 7) {
+                            BrandMark(brand: brand, size: 20)
+                            Text(brand.uppercased()).font(.avenir(11, .semibold)).kerning(1.4).foregroundStyle(Color.roomRed)
+                        }
                     }
                     .buttonStyle(.plain)
                 }
@@ -805,6 +821,31 @@ private struct PieceDetail: View {
             }
         }
     }
+    /// The packshot frame — always reserved. A real image on paper-white when we
+    /// hold one; otherwise a DESIGNED empty state (never a gray skeleton): a thin
+    /// frame, the brand's mark, "packshot on the way".
+    @ViewBuilder
+    private var packshot: some View {
+        ZStack {
+            if let url = credit.packshot, let u = URL(string: url) {
+                CachedAsyncImage(url: u) { img in img.resizable().scaledToFit() }
+                placeholder: { Color.white.overlay(ProgressView().tint(Color.roomInkSoft)) }
+                .background(Color.white)
+            } else {
+                VStack(spacing: 8) {
+                    if let b = credit.brand { BrandMark(brand: b, size: 34) }
+                    else { Image(systemName: "camera.aperture").font(.system(size: 26)).foregroundStyle(Color.roomInkFaint) }
+                    Text("Packshot on the way").font(.avenir(9, .medium)).kerning(0.5).foregroundStyle(Color.roomInkFaint)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 200)
+        .background(Color.roomBackground)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
     private func secondary(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) { Image(systemName: icon).font(.system(size: 15)); Text(title).font(.avenir(9, .medium)) }
@@ -829,62 +870,3 @@ private struct PieceDetail: View {
     }
 }
 
-// ─── The inquiry form — intent capture routed to a human (no faked price) ─────
-
-private struct InquiryForm: View {
-    let issue: MagazineService.Issue
-    let page: Int
-    let kind: String
-    let subject: String
-
-    @State private var message = ""
-    @State private var contact = ""
-    @State private var sending = false
-    @State private var sent = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Tell the house what you’re after — someone will reach out. No checkout, no obligation.")
-                .font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
-
-            if sent {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.roomRed)
-                    Text("With the house — we’ll be in touch.").font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
-                }
-                .frame(maxWidth: .infinity, minHeight: 60)
-            } else {
-                field("Your request", text: $message, axis: .vertical)
-                field("Email or phone", text: $contact, axis: .horizontal)
-                Button { send() } label: {
-                    Group { if sending { ProgressView().tint(Color.roomBackground) } else { Text("Send to the concierge") } }
-                        .font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Color.roomRed, in: RoundedRectangle(cornerRadius: 14))
-                }
-                .buttonStyle(.plain).disabled(sending || contact.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        }
-    }
-    private func field(_ label: String, text: Binding<String>, axis: Axis) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            SectionLabel(label)
-            TextField("", text: text, axis: axis)
-                .font(.avenir(14)).foregroundStyle(Color.roomInk).tint(Color.roomRed)
-                .lineLimit(axis == .vertical ? 6 : 1)
-                .padding(10)
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.roomHairline, lineWidth: 1))
-        }
-    }
-    private func send() {
-        sending = true
-        Task {
-            do {
-                try await MagazineService.inquire(subjectKind: kind, subject: subject, slug: issue.slug, page: page,
-                                                  message: message, contact: contact)
-                sent = true; Haptics.commit()
-            } catch { Haptics.reject() }
-            sending = false
-        }
-    }
-}

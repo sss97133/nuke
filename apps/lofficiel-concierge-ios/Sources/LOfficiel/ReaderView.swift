@@ -124,6 +124,9 @@ struct ReaderView: View {
     @State private var interaction = 0           // bumps to reschedule the auto-hide
     @State private var showContents = false
     @State private var showGrid = false
+    @State private var boutique: BoutiqueRef?
+
+    struct BoutiqueRef: Identifiable, Equatable { let org: String; let name: String; var id: String { org } }
 
     init(issue: MagazineService.Issue, initialPage: Int = 1, initialDetent: PresentationDetent = ReaderView.handleDetent) {
         _model = StateObject(wrappedValue: ReaderModel(issue: issue, initialPage: initialPage, initialDetent: initialDetent))
@@ -152,7 +155,7 @@ struct ReaderView: View {
                         .overlay(edgeTurnZones)
                         .simultaneousGesture(model.zoomed ? nil : dismissDrag)
                     if wide {
-                        AnalystDock(model: model, rail: true)
+                        AnalystDock(model: model, rail: true, onOpenBoutique: { org, name in boutique = BoutiqueRef(org: org, name: name) })
                             .frame(width: railW)
                             .background(.ultraThinMaterial)
                             .overlay(alignment: .leading) {
@@ -177,16 +180,23 @@ struct ReaderView: View {
                         .transition(.move(edge: .bottom))
                         .zIndex(10)
                 }
+                if let b = boutique {
+                    BoutiqueSheet(orgId: b.org, fallbackName: b.name,
+                                  onClose: { withAnimation(.easeOut(duration: 0.22)) { boutique = nil } })
+                        .transition(.move(edge: .bottom))
+                        .zIndex(20)
+                }
             }
+            .animation(.easeOut(duration: 0.25), value: boutique)
             .onAppear { applyMode(wide: wide) }
             .onChange(of: wide) { _, now in applyMode(wide: now) }
             // The portrait dock — a glass bottom sheet, at rest a slim grabber so
             // the page reads full-bleed; swipe up for the analyst depth. It yields
             // to a nav overlay (Contents/Grid) so the overlay owns the full screen
             // — a system sheet would otherwise float above the overlay.
-            .sheet(isPresented: Binding(get: { portraitDock && !wide && !showContents && !showGrid },
+            .sheet(isPresented: Binding(get: { portraitDock && !wide && !showContents && !showGrid && boutique == nil },
                                         set: { portraitDock = $0 })) {
-                AnalystDock(model: model)
+                AnalystDock(model: model, onOpenBoutique: { org, name in boutique = BoutiqueRef(org: org, name: name) })
                     .presentationDetents([Self.handleDetent, Self.peekDetent, Self.expandedDetent], selection: $model.detent)
                     .presentationBackgroundInteraction(.enabled(upThrough: Self.expandedDetent))
                     .presentationBackground(.ultraThinMaterial)
@@ -222,6 +232,7 @@ struct ReaderView: View {
         switch ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_OPEN"] {
         case "contents": showContents = true
         case "grid": showGrid = true
+        case "boutique": boutique = BoutiqueRef(org: "f39d6996-a6b0-4c9d-80b8-e74b641fcc1c", name: "James Perse St Barth")
         default: break
         }
         #endif

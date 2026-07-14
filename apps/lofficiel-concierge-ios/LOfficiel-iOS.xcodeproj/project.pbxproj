@@ -21,6 +21,7 @@
 		6027E24CC6F8CEC265494B05 /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994CBEF20E46192E3E8905AA /* Haptics.swift */; };
 		65C981CBD2AC7A99B9D3EE24 /* MagazineShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B631F4816E22E583FC783271 /* MagazineShelfView.swift */; };
 		67E3B0FE70D4C4C05A1BAFFB /* NavSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6C2BDE3C7F12316D2F38A76 /* NavSheets.swift */; };
+		6809A2A740E5C79E829982D1 /* Boutique.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30202C9FD3934857AF615F47 /* Boutique.swift */; };
 		6AEB329ECEEAD826BF6ADBDA /* LOfficielApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC6283968D59832B13D8AE69 /* LOfficielApp.swift */; };
 		6EA5ACD7595E26B3E97A39F3 /* SubjectLift.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D85742CDB392A854FBBB579 /* SubjectLift.swift */; };
 		71EBE3EEF6E6CBF72E6EA98A /* LoupeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4941D2D97BEC01CB5A9FAB71 /* LoupeView.swift */; };
@@ -39,6 +40,7 @@
 		B52FC1DE831C2C733376B6CF /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 88A74AC0B48CD798F12F0F9C /* Supabase */; };
 		BA4C888E39578516EF3B8342 /* HouseModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AC9B215F879F186439A4FA8 /* HouseModel.swift */; };
 		BD44511695AAC07FECE09DA7 /* ConciergeAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7AB16385EE01FD277D4D095 /* ConciergeAgent.swift */; };
+		BDFA848E7C8F0BFFB64DDC59 /* Inquiry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01CC3CDF3D93DCBA79C03B4D /* Inquiry.swift */; };
 		C722C9B701543FB152AA9EF5 /* IslandMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4739A8E9F775DDC35336B697 /* IslandMapView.swift */; };
 		CE090E41300C077FE7E0A8F2 /* ConciergeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DD6A97D38C25D314AFA8FDD /* ConciergeService.swift */; };
 		DB35D57AE54C3BAE8D533FFA /* GreetingSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 548C13A922F4CFCE69A9A7DD /* GreetingSheet.swift */; };
@@ -49,6 +51,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		01CC3CDF3D93DCBA79C03B4D /* Inquiry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Inquiry.swift; sourceTree = "<group>"; };
 		06BD328056E341443D6AECF1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		07AE0D20BE83EF49E88BDDD9 /* HouseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseView.swift; sourceTree = "<group>"; };
 		0C5E50CE15DC86A2B0909584 /* BriefView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BriefView.swift; sourceTree = "<group>"; };
@@ -56,6 +59,7 @@
 		17747866CC00155404B8C4F3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		1B3C1388D4713426B472C116 /* HouseVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseVoice.swift; sourceTree = "<group>"; };
 		264649D628FF7F31C1232950 /* ClientComprehension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClientComprehension.swift; sourceTree = "<group>"; };
+		30202C9FD3934857AF615F47 /* Boutique.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Boutique.swift; sourceTree = "<group>"; };
 		37DCCE98B87B0F214BCA8C12 /* RequestsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestsView.swift; sourceTree = "<group>"; };
 		3A1A5841C2A647A42BDB60DC /* ZoomableSpread.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoomableSpread.swift; sourceTree = "<group>"; };
 		3A5E88DDA46606A130ABC0B8 /* AgentSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSheet.swift; sourceTree = "<group>"; };
@@ -109,6 +113,7 @@
 				A87E8C4F7C015F6F3665363F /* AnalystDock.swift */,
 				AAABB7E8715C2056FEC2CB12 /* AnticipationEngine.swift */,
 				C24F31172FC948160E105658 /* Assets.xcassets */,
+				30202C9FD3934857AF615F47 /* Boutique.swift */,
 				0C5E50CE15DC86A2B0909584 /* BriefView.swift */,
 				264649D628FF7F31C1232950 /* ClientComprehension.swift */,
 				3EEF9FD4531C4EE08E64F136 /* Closet.swift */,
@@ -121,6 +126,7 @@
 				7AC9B215F879F186439A4FA8 /* HouseModel.swift */,
 				07AE0D20BE83EF49E88BDDD9 /* HouseView.swift */,
 				1B3C1388D4713426B472C116 /* HouseVoice.swift */,
+				01CC3CDF3D93DCBA79C03B4D /* Inquiry.swift */,
 				4739A8E9F775DDC35336B697 /* IslandMapView.swift */,
 				77FCEFC324E8F1AF2A268034 /* IslandStore.swift */,
 				A17E0009949522FBA756B421 /* LocalBriefStore.swift */,
@@ -269,6 +275,7 @@
 				87AD48863B75FB95468DF9EF /* AgentSheet.swift in Sources */,
 				8765E4804EFF8F2ECE866826 /* AnalystDock.swift in Sources */,
 				7CA5900CC59C04B96131B224 /* AnticipationEngine.swift in Sources */,
+				6809A2A740E5C79E829982D1 /* Boutique.swift in Sources */,
 				4C2B1DBDE4F66377D4E76337 /* BriefView.swift in Sources */,
 				FBE394D3AEFFD5FE2F0C95ED /* ClientComprehension.swift in Sources */,
 				7654F6CB6EC3378A5C4E8E03 /* Closet.swift in Sources */,
@@ -281,6 +288,7 @@
 				BA4C888E39578516EF3B8342 /* HouseModel.swift in Sources */,
 				178B7BCF40EA3EA837755C07 /* HouseView.swift in Sources */,
 				F985926C1F6461733DDB89DF /* HouseVoice.swift in Sources */,
+				BDFA848E7C8F0BFFB64DDC59 /* Inquiry.swift in Sources */,
 				C722C9B701543FB152AA9EF5 /* IslandMapView.swift in Sources */,
 				36D46336C67DB383D7C18C67 /* IslandStore.swift in Sources */,
 				6AEB329ECEEAD826BF6ADBDA /* LOfficielApp.swift in Sources */,
@@ -375,7 +383,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1784059175;
+				CURRENT_PROJECT_VERSION = 1784062109;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
@@ -455,7 +463,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Generated/LOfficiel-iOS.entitlements";
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1784059175;
+				CURRENT_PROJECT_VERSION = 1784062109;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				INFOPLIST_FILE = Generated/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;

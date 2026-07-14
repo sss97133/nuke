@@ -6,13 +6,14 @@
 import SwiftUI
 
 struct ClosetItem: Identifiable, Codable, Hashable {
-    var id: String                 // stable: slug#page#product
+    var id: String                 // stable: slug#page#product (or boutique#product)
     var product: String
     var brand: String?
-    var slug: String
+    var slug: String               // "" for a boutique product (no source spread)
     var issueTitle: String
     var page: Int
     var savedAt: Date
+    var imageURL: String? = nil    // boutique product packshot, when saved from the store
 }
 
 @MainActor
@@ -31,6 +32,13 @@ final class Closet: ObservableObject {
         guard !items.contains(where: { $0.id == id }) else { return }   // idempotent
         items.insert(ClosetItem(id: id, product: product, brand: credit.brand, slug: issue.slug,
                                 issueTitle: issue.title, page: page, savedAt: .now), at: 0)
+        persist()
+    }
+    func saveProduct(_ p: BoutiqueProduct, boutique: String) {
+        let id = "shop#\(p.id)".lowercased()
+        guard !items.contains(where: { $0.id == id }) else { return }
+        items.insert(ClosetItem(id: id, product: p.name, brand: boutique, slug: "", issueTitle: boutique,
+                                page: 0, savedAt: .now, imageURL: p.image), at: 0)
         persist()
     }
     func remove(_ item: ClosetItem) { items.removeAll { $0.id == item.id }; persist() }
@@ -95,11 +103,17 @@ struct ClosetSheet: View {
     }
 
     private func card(_ item: ClosetItem) -> some View {
-        Button { Haptics.select(); onOpen(item.slug, item.page) } label: {
+        Button { Haptics.select(); if !item.slug.isEmpty { onOpen(item.slug, item.page) } } label: {
             VStack(alignment: .leading, spacing: 8) {
-                CachedAsyncImage(url: MagazineService.pageRenderURL(slug: item.slug, page: item.page, width: 420)) { img in
-                    img.resizable().scaledToFill()
-                } placeholder: { Color.roomHairline.overlay(ProgressView().tint(Color.roomInkSoft)) }
+                Group {
+                    if let img = item.imageURL, let u = URL(string: img) {   // boutique product
+                        ZStack { Color.white; CachedAsyncImage(url: u) { i in i.resizable().scaledToFit() } placeholder: { ProgressView().tint(Color.roomInkSoft) } }
+                    } else {                                                  // magazine piece → source spread
+                        CachedAsyncImage(url: MagazineService.pageRenderURL(slug: item.slug, page: item.page, width: 420)) { img in
+                            img.resizable().scaledToFill()
+                        } placeholder: { Color.roomHairline.overlay(ProgressView().tint(Color.roomInkSoft)) }
+                    }
+                }
                 .aspectRatio(0.707, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.roomHairline))
                 VStack(alignment: .leading, spacing: 2) {
@@ -107,7 +121,8 @@ struct ClosetSheet: View {
                         Text(b.uppercased()).font(.avenir(9, .semibold)).kerning(1).foregroundStyle(Color.roomRed)
                     }
                     Text(item.product).font(.didot(15)).foregroundStyle(Color.roomInk).lineLimit(2)
-                    Text("\(item.issueTitle) · p. \(item.page)").font(.avenir(9)).foregroundStyle(Color.roomInkFaint)
+                    Text(item.page > 0 ? "\(item.issueTitle) · p. \(item.page)" : item.issueTitle)
+                        .font(.avenir(9)).foregroundStyle(Color.roomInkFaint)
                 }
             }
             .contentShape(Rectangle())
