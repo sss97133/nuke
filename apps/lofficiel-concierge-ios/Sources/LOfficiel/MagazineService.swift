@@ -127,6 +127,34 @@ enum MagazineService {
         let id = UUID()
         let name: String
         let category: String?
+        var bbox: CGRect? = nil          // normalized 0…1 when the model placed it
+    }
+
+    /// The in-dock entity drill — footprint + where to shop it in the territory.
+    /// A VERBATIM mirror of the web reader's `/api/mag/entity` response (same RPCs:
+    /// footprint + network + stockists). Drilling a brand/person NEVER leaves the
+    /// book; this is the payload that fills the dock in place.
+    struct EntitySummary: Hashable {
+        let name: String
+        let type: String                 // "brand" | "person"
+        let total: Int
+        let issues: Int
+        let category: String?
+        let roles: [String]
+        let ads: Int?
+        let editorial: Int?
+        let alongside: [String]
+        let stockists: [Stockist]
+
+        struct Stockist: Identifiable, Hashable {
+            let id = UUID()
+            let boutique: String
+            let orgId: String?
+            let level: String?           // "exclusive" (Flagship) | "partner" (Stockist)
+            let inventory: Int
+            var levelLabel: String { level == "exclusive" ? "Flagship" : "Stockist" }
+            var shoppable: Bool { orgId != nil && inventory > 0 }
+        }
     }
 
     /// A fashion credit parsed from a caption (the `garments` table).
@@ -309,7 +337,7 @@ enum MagazineService {
             for b in (st["brands"] as? [[String: Any]]) ?? [] {
                 let name = ((b["name"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
                 if name.isEmpty || brandNoise.contains(name.lowercased()) { continue }
-                rec.brands.append(BrandTag(name: name, category: b["category"] as? String))
+                rec.brands.append(BrandTag(name: name, category: b["category"] as? String, bbox: normBox(b["bounding_box"])))
             }
             byPage[n] = rec
         }
@@ -327,5 +355,85 @@ enum MagazineService {
         }
 
         return byPage
+    }
+
+    /// The in-dock entity drill. Calls the web reader's own `/api/mag/entity`
+    /// route (identical RPC join) so the app's stockists / footprint / network
+    /// match the website exactly and stay in lockstep as the RPCs evolve.
+    static func entitySummary(type: String, name: String) async throws -> EntitySummary {
+        var comps = URLComponents(string: "\(webBase)/api/mag/entity")!
+        comps.queryItems = [.init(name: "type", value: type), .init(name: "name", value: name)]
+        let (data, resp) = try await URLSession.shared.data(from: comps.url!)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "MagazineService", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "entity fetch failed"])
+        }
+        let stockists = ((j["stockists"] as? [[String: Any]]) ?? []).map { s in
+            EntitySummary.Stockist(
+                boutique: (s["boutique"] as? String) ?? "Boutique",
+                orgId: s["orgId"] as? String,
+                level: s["level"] as? String,
+                inventory: (s["inventory"] as? Int) ?? Int((s["inventory"] as? String) ?? "0") ?? 0)
+        }
+        return EntitySummary(
+            name: (j["name"] as? String) ?? name,
+            type: type,
+            total: (j["total"] as? Int) ?? 0,
+            issues: (j["issues"] as? Int) ?? 0,
+            category: j["category"] as? String,
+            roles: (j["roles"] as? [String]) ?? [],
+            ads: j["ads"] as? Int,
+            editorial: j["editorial"] as? Int,
+            alongside: (j["alongside"] as? [String]) ?? [],
+            stockists: stockists)
+    }
+
+    /// The public web reader — source of truth for the entity-drill API.
+    static let webBase = "https://lofficiel-concierge.vercel.app"
+
+    // ─── Spread math (verbatim mirror of web src/lib/spreads.ts) ─────────────
+
+    /// The bound spreads of an issue: the cover stands alone, then (2,3) (4,5)…
+    /// A trailing odd page stands alone. This is the reader's paging unit.
+    static func spreads(pageCount: Int) -> [[Int]] {
+        guard pageCount >= 1 else { return [] }
+        var out: [[Int]] = [[1]]
+        var n = 2
+        while n <= pageCount {
+            if n + 1 <= pageCount { out.append([n, n + 1]); n += 2 }
+            else { out.append([n]); n += 1 }
+        }
+        return out
+    }
+
+    /// The spread that contains a page (leading page first): 1→[1], even→[n,n+1],
+    /// odd→[n-1,n]. Mirror of web `spreadOf`.
+    static func spreadOf(_ n: Int) -> [Int] {
+        if n <= 1 { return [1] }
+        return n % 2 == 0 ? [n, n + 1] : [n - 1, n]
+    }
+
+    /// "Cover" / "pp. 2–3" / "p. 12" — the citation label for a spread.
+    static func spreadLabel(_ n: Int, pageCount: Int? = nil) -> String {
+        let s = spreadOf(n)
+        if s.count == 1 { return n <= 1 ? "Cover" : "p. \(n)" }
+        let a = s[0], b = s[1]
+        if let pc = pageCount, b > pc { return "p. \(a)" }
+        return "pp. \(a)–\(b)"
+    }
+
+    /// Distinct-entity counts across a whole issue — the dock's footer line
+    /// ("Across the issue · N brands · N people · N credits"). Deduped by name
+    /// the way the reader footer reads them.
+    struct IssueTotals: Equatable { var brands = 0; var people = 0; var credits = 0 }
+    static func totals(_ byPage: [Int: PageEntities]) -> IssueTotals {
+        var brands = Set<String>(), people = Set<String>(); var credits = 0
+        for (_, e) in byPage {
+            for b in e.brands { brands.insert(b.name.lowercased()) }
+            for p in e.people where p.isFace { people.insert(p.name.lowercased()) }
+            credits += e.credits.count
+        }
+        return IssueTotals(brands: brands.count, people: people.count, credits: credits)
     }
 }
