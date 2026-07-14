@@ -22,6 +22,8 @@ struct ZoomableSpread: View {
     /// pager stops stealing horizontal drags.
     @Binding var zoomed: Bool
     var onLift: (_ page: Int, _ subject: SubjectLiftEngine.Subject?) -> Void
+    /// Pinch-OUT at min zoom ascends one ladder rung (page → spread).
+    var onAscend: () -> Void = {}
 
     private let maxZoom: CGFloat = 4
     @GestureState private var pinch: CGFloat = 1
@@ -96,6 +98,8 @@ struct ZoomableSpread: View {
         MagnificationGesture()
             .updating($pinch) { value, state, _ in state = value }
             .onEnded { value in
+                // Pinch-OUT while already at the page's min zoom = ascend a rung.
+                if scale <= 1.01 && value < 0.82 { resetZoom(); onAscend(); return }
                 scale = clampedScale(scale * value)
                 if scale <= 1.01 { resetZoom() }
                 syncZoomedFlag()
@@ -155,5 +159,61 @@ struct ZoomableSpread: View {
         var w = size.width, h = size.height
         if aspect > target { h = w / aspect } else { w = h * aspect }
         return CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
+    }
+}
+
+// ─── SpreadRest — the ladder's resting rung: the bound spread, fit to width ──
+//
+// The default view (owner: "see spread first"). It does not magnify; it reads
+// pinch INTENT: pinch-IN commits to the single page under the fingers (descend),
+// pinch-OUT opens the whole-issue grid (ascend). A tap toggles chrome. The
+// parent pager owns horizontal swipes here — one rung up from the page.
+
+struct SpreadRest: View {
+    let issue: MagazineService.Issue
+    let pages: [Int]
+    var onDescend: (_ page: Int) -> Void
+    var onGrid: () -> Void
+    var onTapChrome: () -> Void
+
+    @GestureState private var touch: CGPoint = .zero
+
+    var body: some View {
+        GeometryReader { geo in
+            HStack(spacing: 0) {
+                ForEach(pages, id: \.self) { n in
+                    CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: n, width: 1400)) { img in
+                        img.resizable().scaledToFit()
+                    } placeholder: {
+                        CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: n, width: 96)) { low in
+                            low.resizable().scaledToFit().blur(radius: 14).opacity(0.9)
+                        } placeholder: { Color.roomBackground }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                SpatialTapGesture().onEnded { _ in onTapChrome() }
+            )
+            // A single-finger tracker gives the pinch a rough centroid → which page.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0).updating($touch) { v, s, _ in s = v.location }
+            )
+            .simultaneousGesture(
+                MagnificationGesture()
+                    .onEnded { value in
+                        if value > 1.2 { onDescend(pageUnder(x: touch.x, width: geo.size.width)) }
+                        else if value < 0.8 { onGrid() }
+                    }
+            )
+        }
+        .clipped()
+    }
+
+    private func pageUnder(x: CGFloat, width: CGFloat) -> Int {
+        guard pages.count > 1 else { return pages.first ?? 1 }
+        return x < width / 2 ? pages[0] : pages[1]
     }
 }

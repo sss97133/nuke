@@ -10,7 +10,7 @@ Grade date: 2026-07-14 · Build: the fable5/lofficiel-concierge worktree HEAD.
 | # | Invariant | Grade | Evidence / note |
 |---|-----------|-------|-----------------|
 | L1 | Never navigate away — every datum drills IN the dock; nothing opens Safari | **PASS** | spread→story→entity→piece→cover→inquiry all in-dock; the boutique is now a NATIVE in-app storefront (was a Safari Link — fixed, boutique.png). No web opens remain. |
-| L2 | Spreads only on wide canvases; portrait phone = single full-bleed page | **PASS** | size-class driven (`wide = landscape || hSize==.regular`); portrait pages single (v2-portrait-single.png), spread survives as citations + dock grouping. |
+| L2 | **REVISED (owner "see spread first"):** SPREAD is the resting rung; a semantic zoom ladder descends to the page | **PASS** | ladder: spread (rest) ⇄ page ⇄ magnify, pinch-out from spread → grid; both rungs verified (rung-spread.png / rung-page.png), dock recalcs per rung (spread=merged 11, page=split 10). Supersedes the earlier "portrait=single page". |
 | L3 | Face-first person panels | **PASS** | `faceStrip` + `featuredIn` hero lead the entity/cover panels (cover-power3.png, person-loaded.png). |
 | L4 | No emojis; no hotlink/↗ glyphs (drilling in place) | **PASS** | no emoji in product strings; all ↗ removed; only the boutique "Browse the boutique" commerce Link remains. |
 | L5 | Fonts Didot (display) / Avenir (body) everywhere — zero SF leaks | **PASS** | shelf masthead+titles Didot (shelf-fonts.png), page-pill numerals Didot, dock/sheets audited; no `Text` without an explicit face in the reader flow. |
@@ -24,18 +24,16 @@ Grade date: 2026-07-14 · Build: the fable5/lofficiel-concierge worktree HEAD.
 
 ## Known-open (explicitly deferred, not silently failing)
 
-- **Semantic zoom ladder (NEXT UP — approved dedicated pass)** — owner's revised
-  spec: SPREAD is the resting/default view; pinch-IN descends spread → single
-  page → magnify; pinch-OUT ascends page → spread → grid; haptic tick at each
-  boundary. **Pickup point**: `ZoomableSpread.swift` `magnify(in:)` — the
-  `.onEnded` currently clamps `scale` to min 1. Add: when at min scale and the
-  pinch ends below a threshold (value < ~0.75), fire a new `onZoomOutPastMin()`
-  callback (with `Haptics.detent()`); the reader steps a `ReaderModel.zoomLevel`
-  (add enum `.page`/`.spread`) up (page→spread→grid) and the stage renders
-  `pagesFor()` accordingly (spread level shows the bound pair even in portrait).
-  Pinch-IN or tapping a page at spread level descends to `.page` on that page.
-  Do it as gesture arbitration, NOT half-wired. Cannot be sim-verified (no
-  multi-touch under simctl/cliclick) — code-review + on-device.
+- **Semantic zoom ladder — SHIPPED (build 6).** SPREAD is the resting rung
+  (`ReaderModel.rung`); `SpreadRest` reads pinch INTENT (pinch-in → `descend(to:)`
+  the page under the fingers; pinch-out → grid); `ZoomableSpread` at the page rung
+  free-magnifies and pinch-out at min → `ascendToSpread()`. `Haptics.detent()` at
+  every boundary; the dock recalcs to the resting rung (spread=merged, page=split).
+  The rung transitions + per-rung rendering are verified in sim; **the PINCH
+  gestures themselves are NOT sim-verifiable (no multi-touch under simctl) —
+  code-reviewed, needs on-device feel.** Follow-ups: tune the magnification
+  thresholds (descend >1.2, ascend/grid <0.8) on device; the descend centroid is
+  a single-finger approximation (left/right half), fine for a facing pair.
 - **Story DATE in dock header** — issue year after the author byline (owner ask).
 - **Across-the-issue footer stats tappable** → analysis toolbox sheet; feed live:
   `GET /api/mag/analytics?pub=<publisher>&metric=<presence|editorial|ads|reach|loyalty>`.

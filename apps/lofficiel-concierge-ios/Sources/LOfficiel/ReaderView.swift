@@ -37,23 +37,31 @@ final class ReaderModel: ObservableObject {
         self.detent = initialDetent
     }
 
-    /// The pager's valid selections in the current mode.
-    var pagerEntries: [Int] {
-        wide ? MagazineService.spreads(pageCount: issue.pageCount).map { $0.first ?? 1 }
-             : Array(1...max(issue.pageCount, 1))
-    }
+    /// The semantic zoom ladder's resting rung. SPREAD is the default view
+    /// (owner: "see spread first"); pinch-IN descends to the single page, pinch-
+    /// OUT ascends spread → grid. `activePage` is the page being read at `.page`.
+    enum Rung { case spread, page }
+    @Published var rung: Rung = .spread
+    @Published var activePage: Int = 1
 
-    /// The page images the stage renders right now: a facing pair when wide,
-    /// a single page when compact.
-    var stagePages: [Int] {
-        guard wide else { return [page] }
+    /// The pager pages by SPREAD, always — resting on the spread rung.
+    var pagerEntries: [Int] { MagazineService.spreads(pageCount: issue.pageCount).map { $0.first ?? 1 } }
+
+    /// The two pages of the current spread (cover/last stand alone).
+    var currentSpreadPages: [Int] {
         if page <= 1 { return [1] }
         return page + 1 <= issue.pageCount ? [page, page + 1] : [page]
     }
 
-    /// The spread the reader is inside — the drawer ALWAYS groups by spread, even
-    /// in single-page mode (the spread concept surfaces as drawer grouping).
-    var spreadPages: [Int] { MagazineService.spreadOf(page).filter { $0 <= issue.pageCount } }
+    /// The page images the stage renders right now: the bound pair at the spread
+    /// rung, the single active page once descended.
+    var stagePages: [Int] { rung == .page ? [activePage] : currentSpreadPages }
+
+    /// The dock's citation unit RECALCS to the resting rung: the spread merges
+    /// both pages; a descended page shows only that page's data (the split).
+    var spreadPages: [Int] {
+        rung == .page ? [activePage] : MagazineService.spreadOf(page).filter { $0 <= issue.pageCount }
+    }
 
     var spreadEntities: MagazineService.PageEntities {
         spreadPages.reduce(into: MagazineService.PageEntities()) { acc, n in
@@ -83,19 +91,33 @@ final class ReaderModel: ObservableObject {
         if let stories = try? await s { self.stories = stories }
     }
 
-    /// Snap `page` to a valid entry for the current mode (called on rotate).
+    /// Snap `page` to the leading page of its spread (called on rotate).
     func normalizeForMode() {
-        if wide { page = MagazineService.spreadOf(page).first ?? 1 }
+        page = MagazineService.spreadOf(page).first ?? 1
         page = min(max(page, 1), issue.pageCount)
     }
 
-    /// Jump to a page — snaps to its spread lead when wide; the drawer stays.
+    /// Jump to a page — rests on its SPREAD rung; the drawer stays.
     func flip(to target: Int) {
         let clamped = min(max(target, 1), issue.pageCount)
-        let dest = wide ? (MagazineService.spreadOf(clamped).first ?? 1) : clamped
-        guard dest != page else { return }
+        let dest = MagazineService.spreadOf(clamped).first ?? 1
         clearLift()
-        withAnimation(.easeInOut(duration: 0.28)) { page = dest }
+        withAnimation(.easeInOut(duration: 0.28)) { page = dest; rung = .spread }
+    }
+
+    // ─── The ladder ────────────────────────────────────────────────────────────
+
+    /// Pinch-IN on the spread commits to the single page under the fingers.
+    func descend(to target: Int) {
+        let p = min(max(target, 1), issue.pageCount)
+        Haptics.detent()
+        withAnimation(.easeInOut(duration: 0.22)) { activePage = p; rung = .page }
+    }
+    /// Pinch-OUT from a page returns to its spread.
+    func ascendToSpread() {
+        guard rung == .page else { return }
+        Haptics.detent()
+        withAnimation(.easeInOut(duration: 0.22)) { page = MagazineService.spreadOf(activePage).first ?? 1; rung = .spread }
     }
 
     /// Step one pager entry in `dir` (−1 prev, +1 next).
@@ -235,6 +257,10 @@ struct ReaderView: View {
         case "boutique": boutique = BoutiqueRef(org: "f39d6996-a6b0-4c9d-80b8-e74b641fcc1c", name: "James Perse St Barth")
         default: break
         }
+        // Force a ladder rung so the (un-pinch-able) sim can screenshot each rung.
+        if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_RUNG"] == "page" {
+            model.descend(to: model.currentSpreadPages.first ?? model.page)
+        }
         #endif
     }
 
@@ -246,22 +272,36 @@ struct ReaderView: View {
 
     // ─── The stage: the current page(s), zoomable, lasso-able ────────────────
 
+    @ViewBuilder
     private var stage: some View {
-        TabView(selection: $model.page) {
-            ForEach(model.pagerEntries, id: \.self) { sel in
+        Group {
+            if model.rung == .page {
+                // Page rung — free magnify/pan; pinch-OUT at min ascends to spread.
                 ZoomableSpread(
-                    issue: issue,
-                    pages: pagesFor(sel),
-                    lift: lift,
-                    lifted: $model.lifted,
-                    liftedPage: $model.liftedPage,
+                    issue: issue, pages: [model.activePage],
+                    lift: lift, lifted: $model.lifted, liftedPage: $model.liftedPage,
                     zoomed: $model.zoomed,
-                    onLift: { page, subject in handleLift(page: page, subject: subject) })
-                .tag(sel)
+                    onLift: { page, subject in handleLift(page: page, subject: subject) },
+                    onAscend: { model.ascendToSpread() })
                 .padding(.vertical, model.wide ? 8 : 0)
+            } else {
+                // Spread rung (resting) — pager owns swipes; pinch-IN descends to
+                // the page under the fingers, pinch-OUT opens the grid.
+                TabView(selection: $model.page) {
+                    ForEach(model.pagerEntries, id: \.self) { sel in
+                        SpreadRest(
+                            issue: issue, pages: pagesFor(sel),
+                            onDescend: { model.descend(to: $0) },
+                            onGrid: { Haptics.detent(); withAnimation(.easeOut(duration: 0.25)) { showGrid = true } },
+                            onTapChrome: { withAnimation { chromeShown.toggle() }; if chromeShown { bump() } })
+                        .tag(sel)
+                        .padding(.vertical, model.wide ? 8 : 0)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
             }
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
+        .animation(.easeInOut(duration: 0.22), value: model.rung)
         .onChange(of: model.page) { _, _ in Haptics.turn(); model.clearLift(); bump(); prefetchNeighbors() }
         .onAppear { prefetchNeighbors() }
     }
@@ -279,7 +319,6 @@ struct ReaderView: View {
     }
 
     private func pagesFor(_ sel: Int) -> [Int] {
-        guard model.wide else { return [sel] }
         if sel <= 1 { return [1] }
         return sel + 1 <= issue.pageCount ? [sel, sel + 1] : [sel]
     }
@@ -294,7 +333,7 @@ struct ReaderView: View {
             Color.clear.frame(width: 64).contentShape(Rectangle())
                 .onTapGesture { model.advance(1) }
         }
-        .allowsHitTesting(!model.zoomed)
+        .allowsHitTesting(!model.zoomed && model.rung == .spread)   // pager owns turns at spread rest only
     }
 
     // ─── Chrome: top controls + the live scrubber, auto-hiding ───────────────
@@ -345,7 +384,8 @@ struct ReaderView: View {
     }
 
     private func pageLabel(wide: Bool) -> String {
-        wide ? MagazineService.spreadLabel(model.page, pageCount: issue.pageCount) : "p. \(model.page)"
+        model.rung == .page ? "p. \(model.activePage)"
+                            : MagazineService.spreadLabel(model.page, pageCount: issue.pageCount)
     }
 
     private func chromeButton(_ symbol: String, _ action: @escaping () -> Void) -> some View {

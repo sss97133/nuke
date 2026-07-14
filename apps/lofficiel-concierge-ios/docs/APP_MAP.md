@@ -62,12 +62,17 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   bounded decoded cache (320 MB). `prefetchNeighbors()` warms N±3 full + N±8 thumbnails on
   every turn/appear (cold fetch ≈1.5 s → turns land warm/decoded).
 
-- **R2.1 Stage** (`ZoomableSpread.swift`) — the page(s) on a paged `TabView`.
-  - Pinch to zoom into a page; drag to pan while zoomed; pinch-out un-zooms (never traps).
-  - Firm tap on a subject → **R2.7 Subject lift**; tap empty page → toggle chrome.
-  - Page paint: a blurred width-96 render of the same page fills instantly (never black),
-    then the sharp width-1400 image lands over it.
-  - Turn: horizontal swipe or **left/right edge tap** (64 pt zones), light haptic on turn.
+- **R2.1 Stage — the semantic zoom ladder** (`ReaderModel.rung` = `.spread`/`.page`):
+  - **Spread rung (resting, default — owner "see spread first")**: `SpreadRest` renders the
+    bound pair fit-to-width in a paged `TabView` (pager owns horizontal swipes + edge taps).
+    Pinch-IN → `descend(to:)` the page under the fingers (→ page rung); pinch-OUT → **R2.6
+    Grid** (escape hatch, never quits the book). Tap → toggle chrome.
+  - **Page rung**: `ZoomableSpread` shows the single active page; pinch-IN free-magnifies +
+    pan; pinch-OUT at min zoom → `ascendToSpread()`. Firm tap on a subject → **R2.7 Subject
+    lift**; tap empty → chrome.
+  - `Haptics.detent()` at EVERY rung boundary. The dock (R2.4) recalcs to the resting rung —
+    spread = both pages merged, page = that page's split. Chrome label = `pp. N–M` / `p. N`.
+  - Page paint: a blurred width-96 render fills instantly (never black), then width-1400 lands.
 - **R2.2 Chrome** (top row, ALWAYS visible) —
   - `⌄` exit (glass circle) → dismiss to R1. `list.bullet` → **R2.5 Contents**.
     `square.grid.2x2` → **R2.6 Grid**. Center: issue brand (Avenir 8) + `p. N` / `pp. N–M`
