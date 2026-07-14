@@ -78,7 +78,7 @@ final class ReaderModel: ObservableObject {
 
     func load() async {
         async let e = MagazineService.entities(pubId: issue.id)
-        async let s = MagazineService.stories(canon: issue.storyCanon)
+        async let s = MagazineService.stories(slug: issue.slug)
         if let entities = try? await e { self.entities = entities; self.totals = MagazineService.totals(entities) }
         if let stories = try? await s { self.stories = stories }
     }

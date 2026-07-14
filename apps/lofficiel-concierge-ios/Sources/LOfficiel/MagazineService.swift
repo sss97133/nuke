@@ -261,14 +261,16 @@ enum MagazineService {
     /// the web route's `mag_stories` read (`issue_canon = <storyCanon>`, only
     /// `status = verified`, which anon RLS exposes). Empty is a valid answer
     /// (an issue the spine hasn't been verified for yet).
-    static func stories(canon: String) async throws -> [Story] {
-        let rows = try await restGET("mag_stories", query: [
-            .init(name: "select", value: "id,kind,title,page_start,page_end,credits"),
-            .init(name: "issue_canon", value: "eq.\(canon)"),
-            .init(name: "status", value: "eq.verified"),
-            .init(name: "order", value: "page_start"),
-            .init(name: "limit", value: "500"),
-        ])
+    /// The verified spine for one issue, consumed from the web reader's own
+    /// `/api/mag/<slug>/pages` route (its `stories` field) — ONE source of truth,
+    /// so the cover-variant star fix (cover rows carry THIS variant's cover_star,
+    /// not the collapsed representative) is inherited automatically. Parity forever.
+    static func stories(slug: String) async throws -> [Story] {
+        guard let url = URL(string: "\(webBase)/api/mag/\(slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug)/pages") else { return [] }
+        let (data, resp) = try await URLSession.shared.data(from: url)
+        guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let j = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = j["stories"] as? [[String: Any]] else { return [] }
         return rows.compactMap { r in
             guard let id = r["id"] as? String,
                   let ps = r["page_start"] as? Int,
