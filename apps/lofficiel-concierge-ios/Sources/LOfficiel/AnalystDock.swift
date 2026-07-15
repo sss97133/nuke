@@ -57,6 +57,44 @@ struct AnalystDock: View {
     /// A cover spread — page 1, or a spine row of kind "cover".
     private var isCover: Bool { section?.kind == "cover" || model.spreadPages.contains(1) }
 
+    /// One page-run of the current spread that shares a spine section — the unit
+    /// the per-page-section contract renders. `id` is stable for ForEach.
+    struct DockSection: Identifiable {
+        let section: MagazineService.Story?
+        var pages: [Int]
+        var id: String { (section?.id ?? "untagged") + "-" + pages.map(String.init).joined(separator: ".") }
+    }
+
+    /// The spread's pages grouped by their spine section. One group ⇒ a normal
+    /// single-section spread; two ⇒ a straddle (edito facing an ad, masthead
+    /// facing an ad). Never merges across a section boundary.
+    private var spreadSectionGroups: [DockSection] {
+        var groups: [DockSection] = []
+        for p in model.spreadPages.sorted() {
+            let sec = model.stories.first { $0.contains(p) }
+            if let last = groups.last, last.section?.id == sec?.id {
+                groups[groups.count - 1].pages.append(p)
+            } else {
+                groups.append(DockSection(section: sec, pages: [p]))
+            }
+        }
+        return groups
+    }
+    /// True when the spread shows two distinct sections — the header goes neutral
+    /// and each section carries its own mini-header instead.
+    private var isStraddle: Bool { route == .spread && !isCover && spreadSectionGroups.count > 1 }
+
+    /// Atoms pooled across `pages` — safe ONLY within a single section (a straddle
+    /// scopes each section to its own pages so nothing crosses the boundary).
+    private func scoped(_ pages: [Int]) -> MagazineService.PageEntities {
+        pages.reduce(into: MagazineService.PageEntities()) { acc, n in
+            guard let e = model.entities[n] else { return }
+            acc.people.append(contentsOf: e.people)
+            acc.brands.append(contentsOf: e.brands)
+            acc.credits.append(contentsOf: e.credits)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -134,6 +172,7 @@ struct AnalystDock: View {
         switch route {
         case .spread:
             if isCover { return "The cover" }
+            if isStraddle { return "On this spread" }
             if story != nil { return "Story" }
             return section?.kindLabel ?? "On this spread"
         case .story:  return "The story · pp. \(story?.pageStart ?? 0)–\(story?.pageEnd ?? 0)"
@@ -149,6 +188,7 @@ struct AnalystDock: View {
         switch route {
         case .spread:
             if isCover { return issue.title }            // per-variant star (reliable)
+            if isStraddle { return nil }                 // each section carries its own header
             if let t = story?.title, !t.isEmpty { return t }
             return nil                                   // L6: no fake title
         case .story:  return (story?.title?.isEmpty == false) ? story?.title : nil
@@ -159,7 +199,7 @@ struct AnalystDock: View {
         }
     }
     private var storyByline: String? {
-        guard route == .spread, !isCover, let credits = story?.credits, !credits.isEmpty else { return nil }
+        guard route == .spread, !isCover, !isStraddle, let credits = story?.credits, !credits.isEmpty else { return nil }
         return credits.prefix(3).map { "\($0.label) \($0.name)" }.joined(separator: " · ")
     }
 
@@ -184,17 +224,82 @@ struct AnalystDock: View {
     @ViewBuilder
     private var spreadBody: some View {
         if isCover { coverBody }
-        else if section?.kind == "ad" { adBody }
-        else if section?.kind == "toc" { contentsBody }
-        else if section?.kind == "masthead" { structuralNote("masthead") }
-        else if entities.credits.isEmpty && faces.isEmpty && brands.isEmpty {
-            emptyLine(section == nil ? "The analyst hasn’t read this spread yet." : "Nothing tagged on these pages yet.")
-        } else if expanded {
-            fullLook
+        else if spreadSectionGroups.count > 1 {
+            // The spread straddles two spine sections (e.g. an editorial page
+            // facing an ad). Render each as its OWN labelled panel, scoped to its
+            // page — an ad's brand never contaminates its editorial neighbour.
+            // This is the per-page-section contract.
+            VStack(alignment: .leading, spacing: 20) {
+                ForEach(spreadSectionGroups) { g in
+                    VStack(alignment: .leading, spacing: 10) {
+                        miniSectionHeader(g)
+                        sectionContent(g.section, pages: g.pages)
+                    }
+                }
+            }
         } else {
-            // At rest: the three best, ranked pieces-with-images > faces > brands.
-            VStack(alignment: .leading, spacing: 12) { ForEach(topThree, id: \.id) { $0.view } }
-            disclosure
+            singleSectionBody(spreadSectionGroups.first?.section)
+        }
+    }
+
+    /// One section fills the whole spread — the curated resting view (≤3 + one
+    /// disclosure) for editorial, or the kind-specific panel.
+    @ViewBuilder
+    private func singleSectionBody(_ sec: MagazineService.Story?) -> some View {
+        switch sec?.kind {
+        case "ad": adBody(entities)
+        case "toc": contentsBody
+        case "masthead": mastheadBody(model.spreadPages)
+        default:
+            if entities.credits.isEmpty && faces.isEmpty && brands.isEmpty {
+                emptyLine(sec == nil ? "The analyst hasn’t read this spread yet." : "Nothing tagged on these pages yet.")
+            } else if expanded {
+                fullLook
+            } else {
+                // At rest: the three best, ranked pieces-with-images > faces > brands.
+                VStack(alignment: .leading, spacing: 12) { ForEach(topThree, id: \.id) { $0.view } }
+                disclosure
+            }
+        }
+    }
+
+    /// A straddling spread's per-page section, rendered from ONLY that section's
+    /// atoms — same organs as the single-section view, never pooled across the
+    /// section boundary.
+    @ViewBuilder
+    private func sectionContent(_ sec: MagazineService.Story?, pages: [Int]) -> some View {
+        let e = scoped(pages)
+        switch sec?.kind {
+        case "ad": adBody(e)
+        case "masthead": mastheadBody(pages)
+        case "toc": contentsBody
+        default:
+            if e.credits.isEmpty && dedupFaces(e.people).isEmpty && dedupBrands(e.brands).isEmpty {
+                emptyLine("Nothing tagged on \(pages.count == 1 ? "this page" : "these pages") yet.")
+            } else {
+                pieceList(e.credits); facesList(e.people); brandsList(e.brands)
+            }
+        }
+    }
+
+    /// The per-section label inside a straddling spread — kind + page, and (for
+    /// editorial) the section's own title + byline. Keeps the ad's identity on
+    /// the ad's panel, the editor's letter labelled as itself.
+    private func miniSectionHeader(_ g: DockSection) -> some View {
+        let s = g.section
+        let pageStr = g.pages.count == 1 ? "p. \(g.pages[0])" : "pp. \(g.pages.first!)–\(g.pages.last!)"
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text("\((s?.kindLabel ?? "On this page").uppercased()) · \(pageStr)")
+                    .font(.avenir(9, .semibold)).kerning(1.1).foregroundStyle(Color.roomRed)
+                Rectangle().fill(Color.roomHairline).frame(height: 1)
+            }
+            if let t = s?.title, !t.isEmpty {
+                Text(t).font(.didot(20)).foregroundStyle(Color.roomInk).fixedSize(horizontal: false, vertical: true)
+            }
+            if let by = s?.credits.first {
+                Text("\(by.label) \(by.name)").font(.avenir(10)).foregroundStyle(Color.roomInkSoft)
+            }
         }
     }
 
@@ -290,18 +395,57 @@ struct AnalystDock: View {
     // ─── Ad: a brand portal + a route to a human ──────────────────────────────
 
     @ViewBuilder
-    private var adBody: some View {
-        if brands.isEmpty {
+    private func adBody(_ e: MagazineService.PageEntities) -> some View {
+        let b = dedupBrands(e.brands)
+        if b.isEmpty {
             emptyLine("Advertisement — brand not identified yet.")
         } else {
             section("Whose page is this") {
-                brandPills
+                flow(b.map(\.self)) { brandPill($0) }
                 Text("Tap the brand — footprint, every page, where to shop it.")
                     .font(.avenir(10)).foregroundStyle(Color.roomInkFaint).padding(.top, 2)
             }
-            if !entities.credits.isEmpty { section("The pieces") { pieceRows } }
+            if !e.credits.isEmpty { section("The pieces") { pieceRows(e.credits) } }
         }
-        concierge("Talk to the concierge about this", kind: "ad", subject: brands.first?.name ?? issue.title)
+        concierge("Talk to the concierge about this", kind: "ad", subject: b.first?.name ?? issue.title)
+    }
+
+    /// The masthead spread = the people who made the issue, as an org chart:
+    /// contributors grouped by role, each drillable to their dossier. This is the
+    /// densest page in the book — it must render its people, never a placeholder
+    /// sentence. (Names are vision-OCR and can be slightly off — spelling is a
+    /// data-pass item; where a mag_people row exists the drill resolves it.)
+    @ViewBuilder
+    private func mastheadBody(_ pages: [Int]) -> some View {
+        let people = pages.flatMap { model.entities[$0]?.people ?? [] }
+        var seen = Set<String>()
+        let unique = people.filter { !$0.name.isEmpty && seen.insert($0.name.lowercased()).inserted }
+        if unique.isEmpty {
+            structuralNote("masthead")
+        } else {
+            let byRole = Dictionary(grouping: unique) { $0.role?.isEmpty == false ? $0.role!.lowercased() : "contributor" }
+            let roles = byRole.keys.sorted {
+                let ra = Self.roleRank.firstIndex(of: $0) ?? 99, rb = Self.roleRank.firstIndex(of: $1) ?? 99
+                return ra != rb ? ra < rb : $0 < $1
+            }
+            Text("The people who made this issue — tap any name for their dossier.")
+                .font(.avenir(11)).foregroundStyle(Color.roomInkFaint)
+            ForEach(roles, id: \.self) { role in
+                section(roleGroupLabel(role, count: byRole[role]!.count)) {
+                    flow(byRole[role]!.map(\.name)) { name in
+                        Button { Haptics.select(); openEntity("person", name) } label: { pill(name) }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func roleGroupLabel(_ role: String, count: Int) -> String {
+        let r = role.replacingOccurrences(of: "_", with: " ").capitalized
+        guard count > 1 else { return r }
+        if r.hasSuffix("y") { return String(r.dropLast()) + "ies" }
+        if r.hasSuffix("s") { return r }
+        return r + "s"
     }
 
     // ─── Cover: the powerhouse (who · who shot it · where · inside · shop) ─────
@@ -538,8 +682,8 @@ struct AnalystDock: View {
             .sorted { (Self.roleRank.firstIndex(of: $0.lowercased()) ?? 99) < (Self.roleRank.firstIndex(of: $1.lowercased()) ?? 99) }
     }
 
-    private var pieceRows: some View {
-        VStack(spacing: 0) { ForEach(entities.credits) { c in pieceRow(c) } }
+    private func pieceRows(_ credits: [MagazineService.GarmentCredit]) -> some View {
+        VStack(spacing: 0) { ForEach(credits) { c in pieceRow(c) } }
     }
     private func pieceRow(_ c: MagazineService.GarmentCredit) -> some View {
         Button { Haptics.select(); go(.piece(c)) } label: {
@@ -698,8 +842,11 @@ struct AnalystDock: View {
     /// placeholder sentence promised "drillable" and delivered nothing.
     @ViewBuilder
     private var contentsBody: some View {
+        // A reader's "Contents" is the STORIES — story + edito, page-ordered.
+        // The scaffolding (cover, the Sommaire itself, masthead, ads) is spine
+        // plumbing, not a destination a reader browses to (owner).
         let entries = model.stories
-            .filter { ($0.title?.isEmpty == false) || $0.isEditorial }
+            .filter { ["story", "edito"].contains($0.kind) }
             .sorted { $0.pageStart < $1.pageStart }
         if entries.isEmpty {
             structuralNote("toc")   // spine not verified yet — keep the honest note

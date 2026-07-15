@@ -77,9 +77,10 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   - Page paint: a blurred width-96 render fills instantly (never black), then width-1400 lands.
 - **R2.2 Chrome** (top row, ALWAYS visible) —
   - `⌄` exit (glass circle) → dismiss to R1. `list.bullet` → **R2.5 Contents**.
-    `square.grid.2x2` → **R2.6 Grid**. Center: issue brand (Avenir 8) + `p. N` / `pp. N–M`
-    (Didot 17). **No light/dark button** — the reader follows system appearance; long-press
-    the title capsule to override the room (`@AppStorage readerRoom`).
+    `square.grid.2x2` → **R2.6 Grid**. Center capsule names the issue (L17): `<library> · N°<n>`
+    (Avenir 8, `issueChrome`) + `p. N` / `pp. N–M` (Didot 17) + `<Season> <Year>` (Avenir 7,
+    `issueSeason`) — all from `publications.metadata`. **No light/dark button** — the reader
+    follows system appearance; long-press the title capsule to override the room (`@AppStorage readerRoom`).
 - **R2.3 Scrubber** (`ScrubberBar`, bottom; auto-hides idle, returns on tap; landscape edge) —
   glass rail; drag shows a floating **live page-thumbnail preview** + `p. N` (Didot 15) +
   story title (Avenir 9). Release jumps; boundary crossings tick (selection haptic).
@@ -95,18 +96,27 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     collapses the drill back to the spread view). `back()` pops the snapshot and calls
     `model.restore(page:rung:activePage:)` so ONE Back undoes both the route change AND the
     book move — an accidental thumbnail jump is one gesture from fully undone.
-  - **R2.4.1 Spread view** (default, CURATED — L12): header + AT MOST 3 ranked elements (best
-    piece > face > brand) + one `Everything on this spread (N) ⌄` disclosure. Expanded →
-    the full look, **attributed to its page** (each page's pieces/faces/brands under a Didot
-    `Page N` header when the spread is a bound pair; data-split v1). Reshapes by kind:
-    *cover* → R2.4.8; *ad* → brand portal + The pieces + "Talk to the concierge" (R2.4.9);
-    *toc* → **R2.4.10 Contents map** (the live TOC); *masthead* → self-describing note.
+  - **R2.4.1 Spread view — the per-page-section contract (L15)**: `spreadSectionGroups` splits
+    the spread by spine section. **One section** → the curated resting view (header + AT MOST 3
+    ranked elements piece > face > brand + one `Everything on this spread (N) ⌄` disclosure;
+    expanded → the full per-page look). **A straddle** (two sections, e.g. an edito page facing
+    an ad) → the header goes neutral ("On this spread") and EACH section renders as its own
+    `miniSectionHeader` (`KIND · p.N` + title + byline) over `sectionContent` scoped to ONLY
+    that section's pages via `scoped(pages)` — an ad's brand never contaminates the editorial
+    neighbour. Kind dispatch (single or per-section): *cover* → R2.4.8; *ad* → brand portal +
+    The pieces + "Talk to the concierge" (R2.4.9); *toc* → **R2.4.10 Contents map**;
+    *masthead* → **R2.4.11 Masthead org chart**.
   - **R2.4.10 Contents map** (`contentsBody`) — on a Contents/Sommaire spread, the dock IS the
-    issue's own map: every spine destination (`model.stories`, titled/editorial, page-ordered)
-    as a drillable row — page thumbnail + Didot title + spread label + first credit. Tap →
+    issue's own map: the EDITORIAL spine (`model.stories` kind `story`+`edito`, page-ordered)
+    as drillable rows — page thumbnail + Didot title + spread label + first credit. Tap →
     `jump(to: pageStart)` turns the book to that story AND records the scene, so Back restores
-    the contents (L13). Same destination set as the R2.5 Contents sheet. Replaces the old
-    placeholder sentence (which promised "drillable" and rendered nothing).
+    the contents (L13). Scaffolding rows (cover, the Sommaire itself, masthead, ads) are
+    dropped — a reader's Contents is the stories. Replaces the old placeholder sentence.
+  - **R2.4.11 Masthead org chart** (`mastheadBody`) — on a masthead spread, the dock renders
+    the people who made the issue: `publication_pages` people grouped by role (`PHOTOGRAPHERS`
+    …), each a drillable pill → R2.4.3 person dossier. Replaces the placeholder sentence.
+    **Data caveat**: names are vision-OCR and can be slightly off; the drill resolves canonical
+    spelling where a `mag_people` row exists.
   - **R2.4.2 Story view** — Credits (role→name, tap → R2.4.3) · The spreads (thumbnails). No external link.
   - **R2.4.3 Person panel — a data DOSSIER (not issue filler)** — leads with the feature hero
     + **`FaceStrip`** (verified crops; tap a crop turns the book to its page); footprint

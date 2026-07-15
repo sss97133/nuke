@@ -361,9 +361,13 @@ struct ReaderView: View {
                 chromeButton("chevron.down") { Haptics.select(); dismiss() }
                 Spacer()
                 VStack(spacing: 1) {
-                    Text(issue.brandName).font(.avenir(8, .semibold)).kerning(1.4)
-                        .foregroundStyle(Color.roomInkFaint)
+                    Text(issueChrome).font(.avenir(8, .semibold)).kerning(1.4)
+                        .foregroundStyle(Color.roomInkFaint).lineLimit(1)
                     Text(pageLabel(wide: wide)).font(.didot(17)).foregroundStyle(Color.roomInk)
+                    if let s = issueSeason {
+                        Text(s).font(.avenir(7, .semibold)).kerning(1.2)
+                            .foregroundStyle(Color.roomInkFaint).lineLimit(1)
+                    }
                 }
                 .padding(.vertical, 6).padding(.horizontal, 14)
                 .glassEffect(.regular, in: .capsule)
@@ -400,6 +404,19 @@ struct ReaderView: View {
     private func pageLabel(wide: Bool) -> String {
         model.rung == .page ? "p. \(model.activePage)"
                             : MagazineService.spreadLabel(model.page, pageCount: issue.pageCount)
+    }
+
+    /// The pill eyebrow: the library name + the issue number (owner: name the
+    /// issue in the chrome). e.g. "L'Officiel St Barth · N°11".
+    private var issueChrome: String {
+        guard let n = issue.issueNumber?.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "#", with: ""),
+              !n.isEmpty else { return issue.brandName }
+        return "\(issue.brandName) · N°\(n)"
+    }
+    /// Season + year, under the page label (from publications.metadata). e.g. "Winter 2025".
+    private var issueSeason: String? {
+        let parts = [issue.season?.capitalized, issue.year.map(String.init)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     private func chromeButton(_ symbol: String, _ action: @escaping () -> Void) -> some View {
