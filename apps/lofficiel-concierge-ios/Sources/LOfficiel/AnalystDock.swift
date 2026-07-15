@@ -185,7 +185,8 @@ struct AnalystDock: View {
     private var spreadBody: some View {
         if isCover { coverBody }
         else if section?.kind == "ad" { adBody }
-        else if let kind = section?.kind, kind == "masthead" || kind == "toc" { structuralNote(kind) }
+        else if section?.kind == "toc" { contentsBody }
+        else if section?.kind == "masthead" { structuralNote("masthead") }
         else if entities.credits.isEmpty && faces.isEmpty && brands.isEmpty {
             emptyLine(section == nil ? "The analyst hasn’t read this spread yet." : "Nothing tagged on these pages yet.")
         } else if expanded {
@@ -688,6 +689,56 @@ struct AnalystDock: View {
         emptyLine(kind == "masthead"
             ? "The people who made this issue — every credit drills where you stand."
             : "The issue’s own map — every story is drillable from here.")
+    }
+
+    /// The Contents (Sommaire) spread: render the issue's own map — every spine
+    /// story as a drillable row (title + spread label + first credit), in page
+    /// order. Tap turns the book to the story AND records the scene, so Back
+    /// restores the contents (L13). This IS the printed TOC, made live — the old
+    /// placeholder sentence promised "drillable" and delivered nothing.
+    @ViewBuilder
+    private var contentsBody: some View {
+        let entries = model.stories
+            .filter { ($0.title?.isEmpty == false) || $0.isEditorial }
+            .sorted { $0.pageStart < $1.pageStart }
+        if entries.isEmpty {
+            structuralNote("toc")   // spine not verified yet — keep the honest note
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("The issue’s own map — tap any story to turn there.")
+                    .font(.avenir(11)).foregroundStyle(Color.roomInkFaint)
+                    .padding(.bottom, 6)
+                ForEach(entries) { s in tocRow(s) }
+            }
+        }
+    }
+
+    private func tocRow(_ s: MagazineService.Story) -> some View {
+        Button { Haptics.select(); jump(to: s.pageStart) } label: {
+            HStack(spacing: 12) {
+                CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: s.pageStart, width: 160)) { img in
+                    img.resizable().scaledToFill()
+                } placeholder: { Color.roomHairline }
+                .frame(width: 44, height: 58)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.roomHairline, lineWidth: 1))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(s.title?.isEmpty == false ? s.title! : s.kindLabel)
+                        .font(.didot(17)).foregroundStyle(Color.roomInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(MagazineService.spreadLabel(s.pageStart, pageCount: issue.pageCount))
+                        .font(.avenir(10, .medium)).foregroundStyle(Color.roomInkFaint)
+                    if let by = s.credits.first {
+                        Text("\(by.label) \(by.name)").font(.avenir(10)).foregroundStyle(Color.roomInkSoft).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.roomInkFaint)
+            }
+            .contentShape(Rectangle()).padding(.vertical, 8)
+        }
+        .buttonStyle(.plain)
     }
 
     // ─── Derived data ─────────────────────────────────────────────────────────

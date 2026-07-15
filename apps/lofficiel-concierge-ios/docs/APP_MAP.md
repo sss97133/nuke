@@ -100,7 +100,13 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     the full look, **attributed to its page** (each page's pieces/faces/brands under a Didot
     `Page N` header when the spread is a bound pair; data-split v1). Reshapes by kind:
     *cover* → R2.4.8; *ad* → brand portal + The pieces + "Talk to the concierge" (R2.4.9);
-    *masthead/toc* → self-describing note.
+    *toc* → **R2.4.10 Contents map** (the live TOC); *masthead* → self-describing note.
+  - **R2.4.10 Contents map** (`contentsBody`) — on a Contents/Sommaire spread, the dock IS the
+    issue's own map: every spine destination (`model.stories`, titled/editorial, page-ordered)
+    as a drillable row — page thumbnail + Didot title + spread label + first credit. Tap →
+    `jump(to: pageStart)` turns the book to that story AND records the scene, so Back restores
+    the contents (L13). Same destination set as the R2.5 Contents sheet. Replaces the old
+    placeholder sentence (which promised "drillable" and rendered nothing).
   - **R2.4.2 Story view** — Credits (role→name, tap → R2.4.3) · The spreads (thumbnails). No external link.
   - **R2.4.3 Person panel — a data DOSSIER (not issue filler)** — leads with the feature hero
     + **`FaceStrip`** (verified crops; tap a crop turns the book to its page); footprint
