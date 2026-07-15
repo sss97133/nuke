@@ -131,6 +131,17 @@ final class ReaderModel: ObservableObject {
     }
 
     func clearLift() { lifted = nil; liftedPage = nil }
+
+    /// Restore the whole book scene (page + rung) — used by dock Back so an
+    /// accidental jump/drill is one gesture from fully undone (L13).
+    func restore(page: Int, rung: Rung, activePage: Int) {
+        clearLift()
+        withAnimation(.easeInOut(duration: 0.28)) {
+            self.page = min(max(page, 1), issue.pageCount)
+            self.rung = rung
+            self.activePage = min(max(activePage, 1), issue.pageCount)
+        }
+    }
 }
 
 struct ReaderView: View {
@@ -333,7 +344,10 @@ struct ReaderView: View {
             Color.clear.frame(width: 64).contentShape(Rectangle())
                 .onTapGesture { model.advance(1) }
         }
-        .allowsHitTesting(!model.zoomed && model.rung == .spread)   // pager owns turns at spread rest only
+        // Turns belong to spread rest AND only when the drawer isn't covering the
+        // page (an expanded analyst drawer must not let an edge tap — e.g. near the
+        // Back button — turn the book).
+        .allowsHitTesting(!model.zoomed && model.rung == .spread && (model.wide || model.detent != Self.expandedDetent))
     }
 
     // ─── Chrome: top controls + the live scrubber, auto-hiding ───────────────

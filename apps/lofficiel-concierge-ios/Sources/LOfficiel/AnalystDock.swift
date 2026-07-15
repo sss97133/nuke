@@ -36,6 +36,11 @@ struct AnalystDock: View {
     var onOpenBoutique: (String, String) -> Void = { _, _ in }
 
     @State private var route: DockRoute = .spread
+    // L13: every drill/jump captures the WHOLE scene (route + book position) so
+    // Back restores both — an accidental thumbnail jump is one gesture from undone.
+    struct NavSnapshot { let route: DockRoute; let page: Int; let rung: ReaderModel.Rung; let activePage: Int }
+    @State private var history: [NavSnapshot] = []
+    @State private var programmatic = false     // suppresses the reading-swipe reset during a dock jump/restore
     @State private var expanded = false            // de-slop disclosure
     @State private var entity: MagazineService.EntitySummary?
     @State private var entityLoading = false
@@ -68,10 +73,22 @@ struct AnalystDock: View {
             footer
         }
         .onChange(of: model.page) { _, _ in
-            if route != .spread { route = .spread }
             expanded = false
+            if programmatic { programmatic = false; return }   // dock jump/restore — history owns it
+            // A reading swipe while drilled returns to the spread view, but the
+            // history survives so the last drill/jump is still one Back away (L13).
+            // (TabView can emit onChange twice for one flip — so we never wipe
+            // history here, only when Back exhausts it.)
+            if route != .spread { route = .spread }
         }
         .task(id: route.key) { await loadRouteData() }
+        .task {
+            #if DEBUG
+            if let name = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_ENTITY"] {
+                openEntity("person", name); model.detent = ReaderView.expandedDetent
+            }
+            #endif
+        }
         .task(id: model.page) {
             guard isCover else { return }
             async let c = MagazineService.cover(slug: issue.slug)
@@ -98,7 +115,7 @@ struct AnalystDock: View {
                 }
             }
             Spacer(minLength: 4)
-            if route != .spread {
+            if route != .spread || !history.isEmpty {
                 Button { Haptics.select(); back() } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
@@ -157,7 +174,7 @@ struct AnalystDock: View {
         case .entity: entityBody
         case .piece(let c): PieceDetail(issue: issue, page: model.page, credit: c,
                                         onBrand: { openEntity("brand", c.brand) },
-                                        onEnquire: { route = .inquiry(kind: "piece", subject: pieceSubject(c)) })
+                                        onEnquire: { go(.inquiry(kind: "piece", subject: pieceSubject(c))) })
         case .inquiry(let kind, let subject): InquiryForm(subjectKind: kind, subject: subject, slug: issue.slug, page: model.page)
         }
     }
@@ -225,7 +242,7 @@ struct AnalystDock: View {
             pieceList(e.credits); facesList(e.people); brandsList(e.brands)
         }
         if story != nil {
-            Button { Haptics.select(); route = .story } label: {
+            Button { Haptics.select(); go(.story) } label: {
                 Label("Story credits & spreads", systemImage: "text.alignleft")
                     .font(.avenir(12, .medium)).foregroundStyle(Color.roomRed)
             }
@@ -296,22 +313,15 @@ struct AnalystDock: View {
         let feature = coverStar?.featuredIn.first
         let stockists = (coverStar?.stockists.isEmpty == false ? coverStar?.stockists : cover?.stockists) ?? []
 
-        if !faces.isEmpty { faceStrip(faces) }
+        if !faces.isEmpty { FaceStrip(faces: faces, onTap: { jump(to: $0) }) }
         if let feat = feature { featureHero(feat, label: "Their feature") }
         if let p = cover?.production { productionBlock(p) }
         if !stockists.isEmpty { section("Shop it in St Barth") { stockistCards(stockists) } }
 
-        // A drill into the star's full dossier.
-        Button { Haptics.select(); openEntity("person", issue.title) } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "person.crop.circle").font(.system(size: 12))
-                Text("Everything about \(issue.title)").font(.avenir(12, .medium))
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Color.roomInkFaint)
-            }
-            .foregroundStyle(Color.roomInk).padding(.vertical, 4)
-        }
-        .buttonStyle(.plain)
+        // The star's dossier, INLINE (item d): their pages, roles, and the
+        // brands they're photographed in — no "Everything about X" drill hop.
+        // Stockists already rendered above, so don't repeat them here.
+        if let star = coverStar { personDossier(star, includeStockists: false) }
 
         if faces.isEmpty && feature == nil && cover?.production == nil && stockists.isEmpty {
             spreadFallbackContents
@@ -379,11 +389,14 @@ struct AnalystDock: View {
 
     @ViewBuilder
     private var entityBody: some View {
+        let isPerson = { if case .entity("person", _) = route { return true }; return false }()
+
         // The feature story is the HEADLINE — pinned first.
         if let e = entity, let feat = e.featuredIn.first {
-            featureHero(feat, label: e.type == "person" ? "Their feature" : "Featured")
+            featureHero(feat, label: isPerson ? "Their feature" : "Featured")
         }
-        if let e = entity, !e.faces.isEmpty { faceStrip(e.faces) }
+        // Their real crops — or nothing (self-collapsing, never a black box).
+        if let e = entity, !e.faces.isEmpty { FaceStrip(faces: e.faces, onTap: { jump(to: $0) }) }
 
         Group {
             if entityLoading && entity == nil {
@@ -396,28 +409,71 @@ struct AnalystDock: View {
             }
         }
 
-        // IN THIS ISSUE — only pages where they appear IN IMAGE, as spreads.
-        let mine = entityImagePagesInIssue
-        if !mine.isEmpty {
-            section("In this issue") {
-                spreadThumbs(for: mine)
-                Text("Tap a spread — the book turns to it.")
+        if isPerson {
+            personAnalytics
+        } else {
+            // A brand: its pages in this issue + who it runs alongside.
+            let mine = entityImagePagesInIssue
+            if !mine.isEmpty {
+                section("In this issue") {
+                    spreadThumbs(for: mine)
+                    Text("Tap a spread — the book turns to it.").font(.avenir(10)).foregroundStyle(Color.roomInkFaint).padding(.top, 2)
+                }
+            }
+            if let e = entity, !e.stockists.isEmpty { section("Shop it in St Barth") { stockistCards(e.stockists) } }
+            if let e = entity, !e.alongside.isEmpty {
+                section("Appears alongside") {
+                    flow(e.alongside) { name in
+                        Button { Haptics.select(); openEntity("brand", name) } label: { pill(name) }.buttonStyle(.plain)
+                    }
+                }
+            }
+            if case .entity(_, let name) = route {
+                concierge("Talk to the concierge about \(name)", kind: "brand", subject: name)
+            }
+        }
+    }
+
+    /// A PERSON panel shows analytics ABOUT the person — not the issue's random
+    /// pages (owner: "distracting… makes me think they're linked to those").
+    /// Their verified appearances, their roles, the brands they're photographed
+    /// in, and (if they are a brand) their boutique.
+    @ViewBuilder
+    private var personAnalytics: some View {
+        if let e = entity { personDossier(e, includeStockists: true) }
+    }
+
+    /// The person's data dossier, factored so the cover panel can render it
+    /// INLINE (item d — the cover IS the star's dossier, no "Everything about"
+    /// drill hop). `includeStockists: false` when the caller already showed the
+    /// shop section (the cover shows it above, before the dossier).
+    @ViewBuilder
+    private func personDossier(_ e: MagazineService.EntitySummary, includeStockists: Bool) -> some View {
+        // Their pages — from the VERIFIED crops (where they truly appear), as spreads.
+        let pages = Array(Set(e.faces.map(\.page))).sorted()
+        if !pages.isEmpty {
+            section("Their pages in this issue") {
+                spreadThumbs(for: pages)
+                Text("Every spread they appear on — tap to turn the book there.")
                     .font(.avenir(10)).foregroundStyle(Color.roomInkFaint).padding(.top, 2)
             }
         }
-        if let e = entity, !e.stockists.isEmpty {
-            section("Shop it in St Barth") { stockistCards(e.stockists) }
+        // The roles they've been credited in (filtered to real ones).
+        let roles = cleanRoles(e.roles)
+        if roles.count > 1 {
+            section("Credited as") { flow(roles) { pill($0) } }
         }
-        if let e = entity, !e.alongside.isEmpty {
-            section("Appears alongside") {
-                flow(e.alongside) { name in
+        // Brands they're photographed IN — from the crops' wearing tags.
+        let worn = Array(Set(e.faces.flatMap(\.wearing))).sorted()
+        if !worn.isEmpty {
+            section("Photographed in") {
+                flow(worn) { name in
                     Button { Haptics.select(); openEntity("brand", name) } label: { pill(name) }.buttonStyle(.plain)
                 }
             }
         }
-        if case .entity(let kind, let name) = route, kind == "brand" {
-            concierge("Talk to the concierge about \(name)", kind: "brand", subject: name)
-        }
+        // A person who IS a brand (James Perse) keeps the shop path.
+        if includeStockists && !e.stockists.isEmpty { section("Shop it in St Barth") { stockistCards(e.stockists) } }
     }
 
     // ─── Shared building blocks ───────────────────────────────────────────────
@@ -425,7 +481,7 @@ struct AnalystDock: View {
     /// A hero row for a feature story: Didot title + spread thumbnail; tap turns
     /// the book to its first page.
     private func featureHero(_ f: MagazineService.EntitySummary.Feature, label: String) -> some View {
-        Button { Haptics.select(); model.flip(to: f.pageStart) } label: {
+        Button { Haptics.select(); jump(to: f.pageStart) } label: {
             HStack(spacing: 12) {
                 CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: f.pageStart, width: 200)) { img in
                     img.resizable().scaledToFill()
@@ -474,31 +530,18 @@ struct AnalystDock: View {
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline, lineWidth: 1))
     }
 
-    private func faceStrip(_ faces: [MagazineService.EntitySummary.Face]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
-                ForEach(Array(faces.prefix(12))) { f in
-                    Button { Haptics.select(); model.flip(to: f.page) } label: {
-                        // A loading tile blends into the panel (roomBackground), not a
-                        // gray "skeleton" box; the row only renders when faces exist.
-                        CachedAsyncImage(url: NukeImage.thumb(f.url, width: 200)) { img in
-                            img.resizable().scaledToFill()
-                        } placeholder: { Color.roomBackground }
-                        .frame(width: 76, height: 96).clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.roomHairline, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.vertical, 2)
-        }
+    /// Real roles only, de-duped and display-ordered (drops the vision junk).
+    private func cleanRoles(_ roles: [String]) -> [String] {
+        var seen = Set<String>()
+        return roles.filter { !Self.junkRoles.contains($0.lowercased()) && seen.insert($0.lowercased()).inserted }
+            .sorted { (Self.roleRank.firstIndex(of: $0.lowercased()) ?? 99) < (Self.roleRank.firstIndex(of: $1.lowercased()) ?? 99) }
     }
 
     private var pieceRows: some View {
         VStack(spacing: 0) { ForEach(entities.credits) { c in pieceRow(c) } }
     }
     private func pieceRow(_ c: MagazineService.GarmentCredit) -> some View {
-        Button { Haptics.select(); route = .piece(c) } label: {
+        Button { Haptics.select(); go(.piece(c)) } label: {
             HStack(spacing: 8) {
                 Rectangle().fill(Color.roomRed.opacity(0.6)).frame(width: 2, height: 30)
                 VStack(alignment: .leading, spacing: 1) {
@@ -574,7 +617,7 @@ struct AnalystDock: View {
             HStack(spacing: 10) {
                 ForEach(groups) { g in
                     let onSpread = g.pages.contains { model.spreadPages.contains($0) }
-                    Button { Haptics.select(); model.flip(to: g.anchor) } label: {
+                    Button { Haptics.select(); jump(to: g.anchor) } label: {
                         VStack(spacing: 4) {
                             CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: g.anchor, width: 160)) { img in
                                 img.resizable().scaledToFill()
@@ -596,7 +639,7 @@ struct AnalystDock: View {
     // ─── Concierge affordance + footer ────────────────────────────────────────
 
     private func concierge(_ label: String, kind: String, subject: String) -> some View {
-        Button { Haptics.select(); route = .inquiry(kind: kind, subject: subject) } label: {
+        Button { Haptics.select(); go(.inquiry(kind: kind, subject: subject)) } label: {
             HStack(spacing: 6) {
                 Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 12))
                 Text(label).font(.avenir(12, .medium))
@@ -700,17 +743,35 @@ struct AnalystDock: View {
 
     // ─── Actions / data ───────────────────────────────────────────────────────
 
+    private var snapshot: NavSnapshot { .init(route: route, page: model.page, rung: model.rung, activePage: model.activePage) }
+    private func pushHistory() { history.append(snapshot); if history.count > 24 { history.removeFirst() } }
+
+    /// Drill to a route (piece/story/entity/inquiry/cover) — records the scene.
+    private func go(_ dest: DockRoute) { pushHistory(); route = dest }
+
+    /// Turn the book to a page from within the dock — records the scene so Back
+    /// restores where you were (L13), even for an accidental thumbnail tap.
+    private func jump(to page: Int) {
+        pushHistory()
+        programmatic = true
+        model.flip(to: page)
+        route = .spread
+    }
+
+    /// Restore the WHOLE scene (route + book position). Empty history = spread.
     private func back() {
-        switch route {
-        case .piece, .cover, .story, .entity: route = .spread
-        case .inquiry: route = .spread
-        case .spread: break
+        guard let s = history.popLast() else { route = .spread; return }
+        Haptics.select()
+        if s.page != model.page || s.rung != model.rung || s.activePage != model.activePage {
+            programmatic = (s.page != model.page)
+            model.restore(page: s.page, rung: s.rung, activePage: s.activePage)
         }
+        route = s.route
     }
     private func openEntity(_ kind: String, _ name: String?) {
         guard let name, !name.isEmpty else { return }
         entity = nil
-        route = .entity(kind: kind, name: name)
+        go(.entity(kind: kind, name: name))
     }
     private func loadRouteData() async {
         guard case .entity(let kind, let name) = route else { return }

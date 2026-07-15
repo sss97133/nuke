@@ -130,6 +130,17 @@ enum MagazineService {
         var bbox: CGRect? = nil          // normalized 0…1 when the model placed it
     }
 
+    /// Crop URLs from the web API arrive with a stray INTERIOR newline
+    /// (`...supabase.co\n/storage/...`) — a template-literal artifact in the
+    /// route. `trimmingCharacters` only strips the edges, so the interior `\n`
+    /// survived and `URL(string:)` returned nil → every face crop silently
+    /// dropped and the strip collapsed empty. A URL never contains whitespace,
+    /// so collapsing ALL of it is the correct, defensive normalization.
+    /// (Root cause is server-side; this keeps iOS correct regardless.)
+    static func sanitizeURLString(_ raw: String) -> String {
+        raw.components(separatedBy: .whitespacesAndNewlines).joined()
+    }
+
     /// The in-dock entity drill — footprint + where to shop it in the territory.
     /// A VERBATIM mirror of the web reader's `/api/mag/entity` response (same RPCs:
     /// footprint + network + stockists). Drilling a brand/person NEVER leaves the
@@ -411,7 +422,7 @@ enum MagazineService {
         }
         let faces: [EntitySummary.Face] = ((j["faces"] as? [[String: Any]]) ?? []).compactMap { f in
             guard let rawUrl = f["url"] as? String else { return nil }
-            let url = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            let url = sanitizeURLString(rawUrl)
             guard !url.isEmpty, let slug = f["slug"] as? String,
                   let page = (f["page"] as? Int) ?? Int((f["page"] as? String) ?? "") else { return nil }
             return EntitySummary.Face(url: url, slug: slug, page: page,
@@ -488,7 +499,7 @@ enum MagazineService {
         }
         let faces: [EntitySummary.Face] = ((j["faces"] as? [[String: Any]]) ?? []).compactMap { f in
             guard let raw = f["url"] as? String else { return nil }
-            let u = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let u = sanitizeURLString(raw)
             guard !u.isEmpty, let slug = f["slug"] as? String,
                   let page = (f["page"] as? Int) ?? Int((f["page"] as? String) ?? "") else { return nil }
             return EntitySummary.Face(url: u, slug: slug, page: page, wearing: [])

@@ -5,13 +5,16 @@ round re-grades this list PASS/FAIL against the current build. A FAIL is either
 fixed or listed under "Known-open" with the reason. This file ships in the same
 commit as the work and is the audit's contract.
 
-Grade date: 2026-07-14 · Build: the fable5/lofficiel-concierge worktree HEAD.
+Grade date: 2026-07-15 (round 5) · Build 1784062111 · the fable5/lofficiel-concierge worktree HEAD.
+Round-5 sample: 4 surfaces (cover dossier, person panel, face strip, L13 back) driven
+in the iPhone 17 Pro sim on `lofficiel-stbarth-01`. Defect rate this round: 2 face-strip
+bugs found and fixed (see L3); 1 known-open (crop CONTENT quality, server-side).
 
 | # | Invariant | Grade | Evidence / note |
 |---|-----------|-------|-----------------|
-| L1 | Never navigate away — every datum drills IN the dock; nothing opens Safari | **PASS** | spread→story→entity→piece→cover→inquiry all in-dock; the boutique is now a NATIVE in-app storefront (was a Safari Link — fixed, boutique.png). No web opens remain. |
+| L1 | Never navigate away — every datum drills IN the dock; nothing opens Safari | **PASS** | spread→story→entity→piece→cover→inquiry all in-dock; the boutique is a NATIVE in-app storefront. R5: the cover STAR DOSSIER is now inline in the cover panel (their pages / credited-as / photographed-in) — the "Everything about X" drill hop is GONE (d-cover-final.png). No web opens remain. |
 | L2 | **REVISED (owner "see spread first"):** SPREAD is the resting rung; a semantic zoom ladder descends to the page | **PASS** | ladder: spread (rest) ⇄ page ⇄ magnify, pinch-out from spread → grid; both rungs verified (rung-spread.png / rung-page.png), dock recalcs per rung (spread=merged 11, page=split 10). Supersedes the earlier "portrait=single page". |
-| L3 | Face-first person panels | **PASS** | `faceStrip` + `featuredIn` hero lead the entity/cover panels (cover-power3.png, person-loaded.png). |
+| L3 | Face-first person panels (real crops, or nothing) | **PASS (was silently FAILING)** | R5 found the face strip had NEVER actually rendered a crop: (1) the web `/api/mag/entity` face `url` embeds a stray INTERIOR newline (`...supabase.co\n/storage/...`) and the parser only edge-trimmed it, so `URL(string:)` returned nil and every crop dropped; (2) `.task` does not fire on a SwiftUI view that renders as an empty `Group`, so the load never ran even for people with crops. Both were masked because #1 made the strip always collapse and look "correct". Fixed: `MagazineService.sanitizeURLString` strips interior whitespace; `FaceStrip` now has a stable invisible host anchor + progressive per-crop load. Verified 7/7 crops render for Charly Sturm (c-anchor-6s.png, d-cover-final.png). Also R5: the PERSON panel is now a data dossier — "Their pages in this issue" (from verified crops), "Credited as", "Photographed in" — replacing the generic "In this issue" filler (owner: "makes me think they're linked to those"). **Open:** crop CONTENT quality is mixed (some `_crops/*-person-*.jpg` are body/text, not tight faces) — server-side crop generation, not iOS. |
 | L4 | No emojis; no hotlink/↗ glyphs (drilling in place) | **PASS** | no emoji in product strings; all ↗ removed; only the boutique "Browse the boutique" commerce Link remains. |
 | L5 | Fonts Didot (display) / Avenir (body) everywhere — zero SF leaks | **PASS** | shelf masthead+titles Didot (shelf-fonts.png), page-pill numerals Didot, dock/sheets audited; no `Text` without an explicit face in the reader flow. |
 | L6 | Never print the publication title as if it were the story | **PASS** | header fallback: story title > per-variant cover star (`issue.title`) > no title; "ON THIS SPREAD · L'Officiel St Barth" is gone (cover-power3.png). |
@@ -21,8 +24,19 @@ Grade date: 2026-07-14 · Build: the fable5/lofficiel-concierge worktree HEAD.
 | L10 | Speed: a warm page turn is instant | **PASS** | prefetch N±3 full + N±8 thumb on every turn + persistent 1 GB disk cache; measured cold fetch 1.5 s → prefetched turn hits the decoded cache. Blur-up so never black. |
 | L11 | Every displayed price/piece/brand carries a purchase path | **PASS** | piece → order (concierge) + "Ask the concierge" (inquiry) + boutique when present; brand/ad → "Talk to the concierge" (inquiry); stockist → Browse the boutique. |
 | L12 | Curation over dumps ($1M-per-element) | **PASS** | at rest the dock shows header + ≤3 ranked elements (piece > face > brand) + one "Everything on this spread" disclosure (deslop.png). |
+| L13 | Back restores the WHOLE scene (route + book position) | **PASS** | every dock drill (`go`) and every in-dock book jump (`jump`) pushes a `NavSnapshot {route, page, rung, activePage}`; `back()` pops it and calls `model.restore(...)` so ONE Back undoes both. Verified: from the person panel, jump the book to pp.80-81 (dock recalcs to that spread) → one Back restores BOTH the PERSON / Charly Sturm panel AND page 1 (a-l13-auto-jumped.png → a-l13-auto-restored.png). The Back chip shows whenever history is non-empty, even after a reading swipe collapses the drill to the spread view. |
 
 ## Known-open (explicitly deferred, not silently failing)
+
+- **Face-crop CONTENT quality (server-side)** — the iOS strip now reliably loads
+  and displays whatever `/api/mag/entity` returns, but several `_crops/*-person-*.jpg`
+  are not tight faces (a legs/body crop, a magazine-title text crop). This is the
+  server's crop-generation step, not the client. The strip renders them faithfully;
+  fixing "face-first" fully needs better crops (or a face-tightness filter) upstream.
+- **Person `roles` bleed (server-side)** — the entity `roles` for a cover model
+  (Charly Sturm) include "Photographer" and "Director Of Brand Development", and the
+  footprint line picks "Photographer" as her top role. `cleanRoles` drops junk roles
+  but can't tell a mistagged credit from a real one; the fix is upstream role tagging.
 
 - **Semantic zoom ladder — SHIPPED (build 6).** SPREAD is the resting rung
   (`ReaderModel.rung`); `SpreadRest` reads pinch INTENT (pinch-in → `descend(to:)`

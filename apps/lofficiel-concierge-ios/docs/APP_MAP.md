@@ -26,7 +26,9 @@ Conventions
 
 DEBUG-only launch hooks (never ship; gated `#if DEBUG`): `LOFFICIEL_DEBUG_NOAUTOHIDE` keeps
 reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on launch;
-`LOFFICIEL_DEBUG_AUTOEXIT=<secs>` calls the reader's `dismiss()` after a delay (exit-path test).
+`LOFFICIEL_DEBUG_AUTOEXIT=<secs>` calls the reader's `dismiss()` after a delay (exit-path test);
+`LOFFICIEL_DEBUG_DETENT=expanded` roots the analyst dock expanded (screenshot loop);
+`LOFFICIEL_DEBUG_ENTITY=<name>` opens the person panel for that name with the dock expanded.
 
 ---
 
@@ -86,7 +88,13 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   glass side-rail in landscape. Plastic: reshapes to the spread and recalcs on every turn.
   - Header: story eyebrow + title (Didot 26, tracked/`fixedSize` so it never clips) + printed
     byline (Avenir). **Fallback (L6): never the publication name — story title > per-variant
-    cover star (`issue.title`) > no title.** Back chip when drilled. Footer: `Across the issue…`.
+    cover star (`issue.title`) > no title.** Footer: `Across the issue…`.
+  - **Back = whole-scene restore (L13)**: every drill (`go(route)`) and every in-dock book
+    jump (`jump(to:page)`) pushes a `NavSnapshot {route, page, rung, activePage}` onto
+    `history`; the Back chip shows whenever `history` is non-empty (even after a reading swipe
+    collapses the drill back to the spread view). `back()` pops the snapshot and calls
+    `model.restore(page:rung:activePage:)` so ONE Back undoes both the route change AND the
+    book move — an accidental thumbnail jump is one gesture from fully undone.
   - **R2.4.1 Spread view** (default, CURATED — L12): header + AT MOST 3 ranked elements (best
     piece > face > brand) + one `Everything on this spread (N) ⌄` disclosure. Expanded →
     the full look, **attributed to its page** (each page's pieces/faces/brands under a Didot
@@ -94,11 +102,21 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     *cover* → R2.4.8; *ad* → brand portal + The pieces + "Talk to the concierge" (R2.4.9);
     *masthead/toc* → self-describing note.
   - **R2.4.2 Story view** — Credits (role→name, tap → R2.4.3) · The spreads (thumbnails). No external link.
-  - **R2.4.3 Person panel** — leads with the **face crop strip** (verified crops; tap a crop
-    turns the book to its page); footprint `N appearances · N issues · Role` (pluralized, one
-    filtered role); In this issue (spread thumbnails); Shop it in St Barth (R2.4.6); Appears
-    alongside (brand pills). **No "Full profile" link, no ↗ glyphs.**
-    - **Data**: `entitySummary(type:person)` → WEB `/api/mag/entity` (footprint + crops + stockists).
+  - **R2.4.3 Person panel — a data DOSSIER (not issue filler)** — leads with the feature hero
+    + **`FaceStrip`** (verified crops; tap a crop turns the book to its page); footprint
+    `N appearances · N issues · Role`; then person ANALYTICS: **Their pages in this issue**
+    (spreads derived from the verified crops, NOT the issue's random pages), **Credited as**
+    (cleaned roles), **Photographed in** (brands from the crops' `wearing` tags), Shop it in
+    St Barth (R2.4.6) when they're a brand. The generic "In this issue" filler was removed
+    (owner: "makes me think they're linked to those pages"). **No "Full profile" link, no ↗.**
+    - **Data**: `entitySummary(type:person)` → WEB `/api/mag/entity` (footprint + crops +
+      roles + stockists). Crop URLs are run through `MagazineService.sanitizeURLString` (the
+      API embeds a stray interior newline that otherwise nulls the URL).
+  - **`FaceStrip`** (`FaceStrip.swift`) — the shared face-crop row (person, entity, cover).
+    Loads each crop off `RemoteImageCache` and appends it AS it decodes; renders ONLY the
+    crops that arrive and collapses to an imperceptible sliver when none do (no black tiles,
+    no skeletons). Has a 1 pt invisible host anchor so its load `.task` fires even when the
+    row is empty (an empty `Group`'s `.task` never runs).
   - **R2.4.4 Brand panel** — footprint; In this issue; Shop it in St Barth; Appears alongside.
     Brand pills that resolve to `total=0` are filtered (category leaks like "hospitality").
   - **R2.4.5 Piece detail** (`PieceDetail`) — brand (Avenir·roomRed, tap → R2.4.4) + product
@@ -120,10 +138,12 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   - **R2.4.7 Spread thumbnails** — a horizontal strip of small page images, one per spread,
     captioned `pp. X–Y` (Didot 12); current spread red-bordered; tap flips the book.
   - **R2.4.8 Cover powerhouse** — on a cover: `THE COVER · <star>` (star = `issue.title`) +
-    face strip + `Their feature` hero (the star's story, pinned, tap turns the book) + `The
-    production` (photographer/CD, location, dates — email layer) + Shop it in St Barth + drill
-    to the full dossier. **Data**: `/api/mag/cover/<slug>` (production) + `/api/mag/entity`
-    keyed by `issue.title` (feature/boutique/faces — reliable where cover_star metadata isn't).
+    `FaceStrip` + `Their feature` hero (the star's story, pinned, tap turns the book) + `The
+    production` (photographer/CD, location, dates — email layer) + Shop it in St Barth. The
+    star's DOSSIER now renders INLINE here (their pages / credited-as / photographed-in via
+    `personDossier(coverStar, includeStockists:false)`) — the old "Everything about X" drill
+    hop is gone. **Data**: `/api/mag/cover/<slug>` (production) + `/api/mag/entity` keyed by
+    `issue.title` (feature/boutique/faces/roles — reliable where cover_star metadata isn't).
   - **R2.4.9 Inquiry form** (`InquiryForm`) — intent capture from a piece/brand/ad: request +
     contact fields → `POST /api/mag/inquire` (subjectKind, subject, {slug,page}); success
     haptic + confirmation. **No price/availability invented** — a routed request for a human.

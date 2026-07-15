@@ -66,12 +66,17 @@ struct LOfficielApp: App {
         @State private var issue: MagazineService.Issue?
         var body: some View {
             Group {
-                if let issue { ReaderView(issue: issue, initialPage: page, initialDetent: ReaderView.peekDetent) }
+                if let issue { ReaderView(issue: issue, initialPage: page, initialDetent: Self.debugDetent) }
                 else { ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black) }
             }
             .task {
                 issue = (try? await MagazineService.issues())?.first { $0.slug == slug }
             }
+        }
+        /// Screenshot loop: LOFFICIEL_DEBUG_DETENT=expanded roots the dock open.
+        static var debugDetent: PresentationDetent {
+            ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_DETENT"] == "expanded"
+                ? ReaderView.expandedDetent : ReaderView.peekDetent
         }
     }
 
