@@ -1,7 +1,8 @@
 // Inquiry.swift — intent capture routed to a human. Used from the dock (piece /
-// brand / ad) and the boutique (a product). One text field for the ask, one for
-// contact; POSTs /api/mag/inquire. No price/availability invented — a request
-// for a person, never a checkout.
+// brand / ad) and the boutique (a product). ONE ask, zero forms: identity is the
+// device (`MagazineService.clientId`), so there is NO contact field — asking for
+// email/phone was the lead-gen cruft the owner wanted gone. POSTs /api/mag/inquire.
+// No price/availability invented — a quiet request to a person, never a checkout.
 
 import SwiftUI
 
@@ -12,9 +13,10 @@ struct InquiryForm: View {
     let page: Int
 
     @State private var message = ""
-    @State private var contact = ""
     @State private var sending = false
     @State private var sent = false
+
+    private var canSend: Bool { !sending && !message.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -29,14 +31,20 @@ struct InquiryForm: View {
                 .frame(maxWidth: .infinity, minHeight: 60)
             } else {
                 field("Your request", text: $message, axis: .vertical)
-                field("Email or phone", text: $contact, axis: .horizontal)
-                Button { send() } label: {
-                    Group { if sending { ProgressView().tint(Color.roomBackground) } else { Text("Send to the concierge") } }
-                        .font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Color.roomRed, in: RoundedRectangle(cornerRadius: 14))
+                // A quiet, right-set send — the house, not a lead-gen slab.
+                HStack {
+                    Spacer()
+                    Button { send() } label: {
+                        Group {
+                            if sending { ProgressView().tint(Color.roomRed) }
+                            else { Text("Send to the house").font(.avenir(14, .semibold)) }
+                        }
+                        .foregroundStyle(canSend ? Color.roomRed : Color.roomInkFaint)
+                        .padding(.vertical, 9).padding(.horizontal, 18)
+                        .overlay(Capsule().stroke(canSend ? Color.roomRed.opacity(0.55) : Color.roomHairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain).disabled(!canSend)
                 }
-                .buttonStyle(.plain).disabled(sending || contact.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
     }
@@ -56,7 +64,7 @@ struct InquiryForm: View {
         Task {
             do {
                 try await MagazineService.inquire(subjectKind: subjectKind, subject: subject, slug: slug, page: page,
-                                                  message: message, contact: contact)
+                                                  message: message)
                 sent = true; Haptics.commit()
             } catch { Haptics.reject() }
             sending = false

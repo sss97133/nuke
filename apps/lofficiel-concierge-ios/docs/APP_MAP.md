@@ -160,9 +160,13 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     `personDossier(coverStar, includeStockists:false)`) — the old "Everything about X" drill
     hop is gone. **Data**: `/api/mag/cover/<slug>` (production) + `/api/mag/entity` keyed by
     `issue.title` (feature/boutique/faces/roles — reliable where cover_star metadata isn't).
-  - **R2.4.9 Inquiry form** (`InquiryForm`) — intent capture from a piece/brand/ad: request +
-    contact fields → `POST /api/mag/inquire` (subjectKind, subject, {slug,page}); success
-    haptic + confirmation. **No price/availability invented** — a routed request for a human.
+  - **R2.4.9 Inquiry form** (`InquiryForm`) — ONE ask, zero forms (L18): a single "Your request"
+    field → `POST /api/mag/inquire` (subjectKind, subject, {slug,page}, message, **clientId**).
+    NO contact field — identity is the device (`MagazineService.clientId`, persisted per-install
+    UUID); the web route treats `contact` as legacy-web-only. Send is a quiet right-set outlined
+    capsule ("Send to the house"), enabled when the request is non-empty — not a lead-gen CTA.
+    Success → seal haptic + "With the house — we'll be in touch." **No price/availability
+    invented** — a routed request for a human.
 - **R2.5 Contents sheet** (`ContentsSheet`, NavSheets.swift) — the spine AS the TOC. In-hierarchy
   overlay (not a system sheet — the drawer owns that channel), grabber + swipe-down + `✕`. Rows:
   page thumbnail + story title (Didot 19) + `pp. X–Y` (Avenir) + first credit. Tap → jump. **Data**: `model.stories`.
