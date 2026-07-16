@@ -56,9 +56,15 @@ ARCHIVE="/tmp/LOfficiel.xcarchive"
 EXPORT_DIR="/tmp/LOfficiel-export"
 EXPORT_OPTS="scripts/ExportOptions.plist"
 
-ASC_KEY_ID="${ASC_KEY_ID:-77637BYL66}"
+# Durable creds — survive a crash/new session (the issuer was lost once). Sourced
+# only when not already provided on the command line, so an explicit env still wins.
+if [ -z "${ASC_ISSUER_ID:-}" ] && [ -f "$HOME/.appstoreconnect/asc.env" ]; then
+  source "$HOME/.appstoreconnect/asc.env"
+fi
+
+ASC_KEY_ID="${ASC_KEY_ID:-9C4CV43289}"
 ASC_ISSUER_ID="${ASC_ISSUER_ID:-<PASTE-ISSUER-ID-HERE>}"   # App Store Connect ▸ Users and Access ▸ Integrations
-ASC_KEY_PATH="${ASC_KEY_PATH:-}"                            # /absolute/path/AuthKey_${ASC_KEY_ID}.p8
+ASC_KEY_PATH="${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8}"
 
 echo "▸ 0/3  preflight"
 if [[ "$ASC_ISSUER_ID" == "<PASTE-ISSUER-ID-HERE>" ]]; then
