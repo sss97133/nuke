@@ -87,7 +87,22 @@ final class ReaderModel: ObservableObject {
     func load() async {
         async let e = MagazineService.entities(pubId: issue.id)
         async let s = MagazineService.stories(slug: issue.slug)
-        if let entities = try? await e { self.entities = entities; self.totals = MagazineService.totals(entities) }
+        async let shopT = MagazineService.shopLinks(slug: issue.slug)
+        if var entities = try? await e {
+            // Merge the piece→product shop links (web JOIN) onto the REST credits.
+            if let shop = try? await shopT, !shop.isEmpty {
+                for (page, rec) in entities {
+                    var rec = rec
+                    rec.credits = rec.credits.map { c in
+                        let key = "\(page)|\(c.brand?.lowercased() ?? "")|\(c.product?.lowercased() ?? "")"
+                        guard let links = shop[key] else { return c }
+                        var c = c; c.shop = links; return c
+                    }
+                    entities[page] = rec
+                }
+            }
+            self.entities = entities; self.totals = MagazineService.totals(entities)
+        }
         if let stories = try? await s { self.stories = stories }
     }
 

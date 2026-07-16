@@ -214,7 +214,8 @@ struct AnalystDock: View {
         case .entity: entityBody
         case .piece(let c): PieceDetail(issue: issue, page: model.page, credit: c,
                                         onBrand: { openEntity("brand", c.brand) },
-                                        onEnquire: { go(.inquiry(kind: "piece", subject: pieceSubject(c))) })
+                                        onEnquire: { go(.inquiry(kind: "piece", subject: pieceSubject(c))) },
+                                        onShop: { onOpenBoutique($0.orgId, c.brand ?? "The boutique") })
         case .inquiry(let kind, let subject): InquiryForm(subjectKind: kind, subject: subject, slug: issue.slug, page: model.page)
         }
     }
@@ -1033,6 +1034,7 @@ private struct PieceDetail: View {
     let credit: MagazineService.GarmentCredit
     var onBrand: () -> Void
     var onEnquire: () -> Void
+    var onShop: (MagazineService.ShopLink) -> Void = { _ in }
 
     @State private var ordering = false
     @State private var result: String?
@@ -1052,6 +1054,16 @@ private struct PieceDetail: View {
                 }
                 Text(credit.product ?? credit.category ?? "Look").font(.didot(26)).tracking(-0.2).foregroundStyle(Color.roomInk)
                 if let cat = credit.category { Text(cat.capitalized).font(.avenir(12)).foregroundStyle(Color.roomInkSoft) }
+            }
+            // The exact piece — real products in a house-run boutique (the closed
+            // loop). Leads over the "on request" facade because it's concrete.
+            if !credit.shop.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionLabel("The exact piece — shop it")
+                    ForEach(credit.shop) { link in
+                        Button { Haptics.select(); onShop(link) } label: { shopRow(link) }.buttonStyle(.plain)
+                    }
+                }
             }
             VStack(spacing: 0) {
                 RootedValueView(label: "price", value: "on request", status: .facade)
@@ -1114,6 +1126,31 @@ private struct PieceDetail: View {
                 .glassEffect(.regular, in: .rect(cornerRadius: 12))
         }
         .buttonStyle(.plain)
+    }
+
+    /// One real product row: packshot + name + "€price · in the boutique". Tap
+    /// opens the native in-app boutique (never leaves the book — L1), no ↗.
+    private func shopRow(_ link: MagazineService.ShopLink) -> some View {
+        HStack(spacing: 12) {
+            CachedAsyncImage(url: link.image.flatMap { URL(string: $0) }) { img in
+                img.resizable().scaledToFill()
+            } placeholder: { Color.roomHairline }
+            .frame(width: 52, height: 66).clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.roomHairline, lineWidth: 1))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(link.productName).font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
+                    .fixedSize(horizontal: false, vertical: true).lineLimit(2)
+                Text(priceLine(link)).font(.avenir(12)).foregroundStyle(Color.roomRed)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.roomInkFaint)
+        }
+        .contentShape(Rectangle()).padding(.vertical, 6)
+    }
+    private func priceLine(_ link: MagazineService.ShopLink) -> String {
+        let sym = link.currency == "EUR" ? "€" : (link.currency == "USD" ? "$" : "\(link.currency) ")
+        let price = link.price.map { "\(sym)\(Int($0.rounded()))" } ?? "price on request"
+        return "\(price) · in the boutique"
     }
     private func placeOrder() {
         ordering = true

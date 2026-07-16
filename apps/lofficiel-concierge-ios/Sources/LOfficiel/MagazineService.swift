@@ -197,6 +197,21 @@ enum MagazineService {
         let product: String?
         let brand: String?
         var packshot: String? = nil     // attributes.packshot_url when acquired
+        var shop: [ShopLink] = []        // real products in a house-run store (JOIN, not a guess)
+    }
+
+    /// A credited piece linked to a REAL product in a house-run boutique (e.g.
+    /// Jacques Zolty) — the closed loop: page → the exact product → the boutique.
+    /// Present only when the store is one the house runs; a JOIN, never a guess.
+    struct ShopLink: Identifiable, Hashable {
+        let productId: String
+        let productName: String
+        let price: Double?
+        let currency: String
+        let image: String?
+        let orgId: String
+        let url: String
+        var id: String { productId }
     }
 
     struct PageEntities: Hashable {
@@ -345,6 +360,40 @@ enum MagazineService {
     /// Per-page entity map for one issue — the reader's live control table.
     /// Merges `publication_pages.spatial_tags` (people/brands) with `garments`
     /// (fashion credits), keyed by page number. Same shape the web serves.
+    /// The piece→product shop links for an issue, from the web `/pages` route
+    /// (which JOINs credited garments to `concierge_products` in house-run stores).
+    /// Keyed "page|brand|product" (both lowercased) so it merges onto the REST
+    /// credits. Empty for issues with no house-run store links.
+    static func shopLinks(slug: String) async throws -> [String: [ShopLink]] {
+        let path = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
+        guard let url = URL(string: "\(webBase)/api/mag/\(path)/pages") else { return [:] }
+        let (data, resp) = try await URLSession.shared.data(from: url)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200,
+              let j = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pages = j["pages"] as? [String: Any] else { return [:] }
+        var map: [String: [ShopLink]] = [:]
+        for (pageStr, v) in pages {
+            guard let page = Int(pageStr), let e = v as? [String: Any],
+                  let credits = e["credits"] as? [[String: Any]] else { continue }
+            for c in credits {
+                guard let shopArr = c["shop"] as? [[String: Any]], !shopArr.isEmpty else { continue }
+                let brand = ((c["brand"] as? String) ?? "").lowercased()
+                let product = ((c["product"] as? String) ?? "").lowercased()
+                let links: [ShopLink] = shopArr.compactMap { s in
+                    guard let orgId = s["org_id"] as? String, let name = s["product_name"] as? String else { return nil }
+                    let price = (s["price"] as? Double) ?? (s["price"] as? Int).map(Double.init)
+                    return ShopLink(productId: (s["product_id"] as? String) ?? UUID().uuidString,
+                                    productName: name, price: price,
+                                    currency: (s["currency"] as? String) ?? "EUR",
+                                    image: (s["image"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                                    orgId: orgId, url: (s["url"] as? String) ?? "")
+                }
+                if !links.isEmpty { map["\(page)|\(brand)|\(product)"] = links }
+            }
+        }
+        return map
+    }
+
     static func entities(pubId: String) async throws -> [Int: PageEntities] {
         async let pageRowsT = restGET("publication_pages", query: [
             .init(name: "select", value: "page_number,spatial_tags"),

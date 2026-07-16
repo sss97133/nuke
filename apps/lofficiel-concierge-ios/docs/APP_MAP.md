@@ -136,9 +136,14 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   - **R2.4.4 Brand panel** — footprint; In this issue; Shop it in St Barth; Appears alongside.
     Brand pills that resolve to `total=0` are filtered (category leaks like "hospitality").
   - **R2.4.5 Piece detail** (`PieceDetail`) — brand (Avenir·roomRed, tap → R2.4.4) + product
-    (Didot 26); price/size/availability via `RootedValueView` (honest absence, never a guessed
-    price); **Order — brought by your concierge** (real `ConciergeService.assemble`); **Ask the
-    concierge about this piece** → R2.4.9; Save / Closet → `Closet.shared` (R1.3).
+    (Didot 26). **The exact piece — shop it (L19)**: when the credit carries `shop` links (real
+    products in a house-run store, e.g. Jacques Zolty), a section of product rows (packshot +
+    name + "€price · in the boutique") leads over the facade; tap → R3 native boutique via
+    `org_id` (`onShop` → `onOpenBoutique`, never leaves the book). Then price/size/availability
+    via `RootedValueView` (honest absence, never a guessed price); **Order — brought by your
+    concierge** (real `ConciergeService.assemble`); **Ask the concierge about this piece** →
+    R2.4.9; Save / Closet → `Closet.shared` (R1.3). **Data**: `shop` = web `/pages` JOIN to
+    `concierge_products`, decoded to `GarmentCredit.shop`, merged onto REST credits by page+brand+product.
   - **R2.4.6 Shop-it stockist card** — boutique (Didot 18) + level·inventory; "Browse the
     boutique" opens **R3 Boutique (native, in-app)** when shoppable, else "order through the
     concierge". **Data**: stockists from `/api/mag/entity`.
