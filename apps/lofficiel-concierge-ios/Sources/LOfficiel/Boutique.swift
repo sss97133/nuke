@@ -23,6 +23,21 @@ struct BoutiqueProduct: Identifiable, Hashable {
     }
 }
 
+struct IgFeedPost: Identifiable, Hashable {
+    let id: String
+    let url: String
+    let caption: String?
+    let dateText: String?
+    let permalink: String?
+}
+
+struct BoutiqueInstagram {
+    let handle: String
+    let status: String          // connected | expired — rendered honestly, never faked
+    let syncedAgo: String?
+    let posts: [IgFeedPost]
+}
+
 enum BoutiqueService {
     struct Page {
         let boutique: String
@@ -30,6 +45,7 @@ enum BoutiqueService {
         let types: [(type: String, n: Int)]
         let products: [BoutiqueProduct]
         let page: Int
+        let instagram: BoutiqueInstagram?
     }
 
     static func shop(orgId: String, page: Int = 1, type: String? = nil) async throws -> Page {
@@ -54,9 +70,30 @@ enum BoutiqueService {
                 currency: p["currency"] as? String, image: img, type: p["type"] as? String,
                 colors: (p["colors"] as? [String]) ?? [])
         }
+        var instagram: BoutiqueInstagram? = nil
+        if let ig = j["instagram"] as? [String: Any], let handle = ig["handle"] as? String {
+            let df = ISO8601DateFormatter(); df.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let plain = ISO8601DateFormatter()
+            let out = DateFormatter(); out.dateFormat = "MMM d, yyyy"
+            let posts: [IgFeedPost] = ((ig["posts"] as? [[String: Any]]) ?? []).compactMap { m in
+                guard let id = m["id"] as? String, let url = m["url"] as? String else { return nil }
+                let taken = (m["taken_at"] as? String).flatMap { df.date(from: $0) ?? plain.date(from: $0) }
+                return IgFeedPost(id: id, url: url, caption: m["caption"] as? String,
+                                  dateText: taken.map { out.string(from: $0) }, permalink: m["permalink"] as? String)
+            }
+            var ago: String? = nil
+            if let syncedRaw = ig["synced_at"] as? String, let d = df.date(from: syncedRaw) ?? plain.date(from: syncedRaw) {
+                let mins = max(0, Int(Date().timeIntervalSince(d) / 60))
+                ago = mins < 60 ? "synced \(mins)m ago" : mins < 1440 ? "synced \(mins / 60)h ago" : "synced \(mins / 1440)d ago"
+            }
+            if !posts.isEmpty {
+                instagram = BoutiqueInstagram(handle: handle, status: (ig["status"] as? String) ?? "connected",
+                                              syncedAgo: ago, posts: posts)
+            }
+        }
         return Page(boutique: (j["boutique"] as? String) ?? "Boutique",
                     total: (j["total"] as? Int) ?? products.count, types: types, products: products,
-                    page: (j["page"] as? Int) ?? page)
+                    page: (j["page"] as? Int) ?? page, instagram: instagram)
     }
 }
 
@@ -76,6 +113,8 @@ struct BoutiqueSheet: View {
     @State private var loading = false
     @State private var reachedEnd = false
     @State private var detail: BoutiqueProduct?
+    @State private var ig: BoutiqueInstagram?
+    @State private var igOpen: IgFeedPost?
 
     private let cols = [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 14)]
 
@@ -90,6 +129,9 @@ struct BoutiqueSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.roomBackground.ignoresSafeArea())
         .task { if products.isEmpty { await load(reset: true) } }
+        .fullScreenCover(item: $igOpen) { start in
+            if let ig { IgFeedPager(feed: ig, start: start) { igOpen = nil } }
+        }
         .sheet(item: $detail) { p in
             BoutiqueProductDetail(orgId: orgId, product: p, boutique: boutique.isEmpty ? fallbackName : boutique)
                 .presentationDetents([.large]).presentationBackground(.ultraThinMaterial)
@@ -138,6 +180,7 @@ struct BoutiqueSheet: View {
 
     private var grid: some View {
         ScrollView {
+            if let ig { igSection(ig) }
             LazyVGrid(columns: cols, spacing: 18) {
                 ForEach(products) { p in
                     Button { Haptics.select(); detail = p } label: { card(p) }.buttonStyle(.plain)
@@ -148,6 +191,38 @@ struct BoutiqueSheet: View {
             if loading { ProgressView().tint(Color.roomInkSoft).padding(.bottom, 24) }
         }
         .scrollIndicators(.hidden)
+    }
+
+    /// The org's own Instagram — their physics (square grid, 1pt gutters), our
+    /// provenance (owner-verified line, mirrored media, honest freshness).
+    private func igSection(_ feed: BoutiqueInstagram) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Eyebrow("On Instagram · @\(feed.handle)")
+                Spacer()
+                Text(feed.status == "connected" ? (feed.syncedAgo ?? "") : "reconnect needed")
+                    .font(.avenir(9, .medium))
+                    .foregroundStyle(feed.status == "connected" ? Color.roomInkFaint : .orange)
+            }
+            .padding(.horizontal, 20)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 1), GridItem(.flexible(), spacing: 1), GridItem(.flexible(), spacing: 1)], spacing: 1) {
+                ForEach(feed.posts) { post in
+                    Button { Haptics.select(); igOpen = post } label: {
+                        ZStack {
+                            Color.roomHairline.opacity(0.3)
+                            if let u = URL(string: post.url) {
+                                CachedAsyncImage(url: u) { i in i.resizable().scaledToFill() } placeholder: { ProgressView().tint(Color.roomInkSoft) }
+                            }
+                        }
+                        .aspectRatio(1, contentMode: .fit)
+                        .clipped()
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Divider().overlay(Color.roomHairline).padding(.top, 12)
+        }
+        .padding(.top, 14)
     }
 
     private func card(_ p: BoutiqueProduct) -> some View {
@@ -177,7 +252,7 @@ struct BoutiqueSheet: View {
         guard let result = try? await BoutiqueService.shop(orgId: orgId, page: next, type: selectedType) else { return }
         boutique = result.boutique; total = result.total
         if types.isEmpty { types = result.types }
-        if reset { products = result.products } else { products += result.products }
+        if reset { products = result.products; if let feed = result.instagram { ig = feed } } else { products += result.products }
         page = next
         if result.products.isEmpty { reachedEnd = true }
     }
@@ -238,6 +313,71 @@ private struct BoutiqueProductDetail: View {
                     .padding(10).background(.ultraThinMaterial, in: .circle)
             }
             .padding(16)
+        }
+    }
+}
+
+
+// ─── The feed pager — full-bleed, native paging, the dock, one deliberate exit ↗
+
+private struct IgFeedPager: View {
+    let feed: BoutiqueInstagram
+    let start: IgFeedPost
+    let onClose: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    LazyVStack(spacing: 0) {
+                        ForEach(feed.posts) { post in
+                            slide(post)
+                                .containerRelativeFrame(.vertical)
+                                .id(post.id)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollTargetBehavior(.paging)
+                .ignoresSafeArea()
+                .onAppear { proxy.scrollTo(start.id, anchor: .top) }
+            }
+            Button { Haptics.select(); onClose() } label: {
+                Image(systemName: "xmark")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .padding(10).background(.white.opacity(0.15), in: .circle)
+            }
+            .padding(.trailing, 16).padding(.top, 8)
+        }
+        .statusBarHidden()
+    }
+
+    private func slide(_ post: IgFeedPost) -> some View {
+        ZStack(alignment: .bottom) {
+            if let u = URL(string: post.url) {
+                CachedAsyncImage(url: u) { i in i.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                if let c = post.caption, !c.isEmpty {
+                    Text(c).font(.avenir(13, .regular)).foregroundStyle(.white).lineLimit(4)
+                }
+                HStack(spacing: 14) {
+                    Text("@\(feed.handle)").font(.avenir(10, .semibold))
+                    if let d = post.dateText { Text(d).font(.avenir(10, .regular)) }
+                    if let link = post.permalink, let u = URL(string: link) {
+                        Link(destination: u) {
+                            Text("View on Instagram ↗").font(.avenir(10, .semibold))
+                        }
+                    }
+                    Spacer()
+                }
+                .foregroundStyle(.white.opacity(0.75))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).padding(.bottom, 28).padding(.top, 60)
+            .background(LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom))
         }
     }
 }
