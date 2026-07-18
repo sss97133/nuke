@@ -49,7 +49,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: ag.nuke.lofficiel
         PRODUCT_NAME: LOfficiel
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: 1784062117
+        CURRENT_PROJECT_VERSION: 1784413974
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"          # iPhone only
         CODE_SIGN_STYLE: Automatic
@@ -68,7 +68,7 @@ targets:
       properties:
         CFBundleDisplayName: L'Officiel
         CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: "1784062117"
+        CFBundleVersion: "1784413974"
         CFBundleURLTypes:
           - CFBundleURLName: ag.nuke.lofficiel.oauth
             CFBundleURLSchemes:
