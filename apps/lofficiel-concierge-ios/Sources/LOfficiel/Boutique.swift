@@ -320,7 +320,7 @@ private struct BoutiqueProductDetail: View {
 
 // ─── The feed pager — full-bleed, native paging, the dock, one deliberate exit ↗
 
-private struct IgFeedPager: View {
+struct IgFeedPager: View {
     let feed: BoutiqueInstagram
     let start: IgFeedPost
     let onClose: () -> Void

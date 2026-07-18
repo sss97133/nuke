@@ -384,6 +384,14 @@ struct IslandMapView: View {
                 .preferredColorScheme(.dark)
         }
         .task {
+            #if DEBUG
+            // Screenshot-loop hook: open any org profile on launch (simctl
+            // can't tap). LOFFICIEL_DEBUG_ORG=<uuid>|house — release ignores.
+            if let dbg = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_ORG"] {
+                selected = .bare(orgId: dbg == "house" ? Config.houseOrgId : dbg,
+                                 name: dbg == "house" ? Config.houseOrgName : "…")
+            }
+            #endif
             do {
                 pins = try await ConciergeService.mapPins()
             }

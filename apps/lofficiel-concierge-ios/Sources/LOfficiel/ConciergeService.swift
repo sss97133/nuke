@@ -230,6 +230,13 @@ enum ConciergeService {
         var coordinate: CLLocationCoordinate2D {
             CLLocationCoordinate2D(latitude: lat, longitude: lon)
         }
+
+        /// A pin-less door into an org profile (the house, a brand, search) —
+        /// the dossier's identity block fills in the real fields on load.
+        static func bare(orgId: String, name: String, category: String = "house") -> MapPin {
+            MapPin(org_id: orgId, name: name, concierge_category: category,
+                   relevance_tier: 1, phone: nil, lead_image: nil, lat: 0, lon: 0)
+        }
     }
 
     struct Pulse: Codable, Hashable {
@@ -370,12 +377,33 @@ enum ConciergeService {
         let source: String
     }
 
+    /// The org-profile spine (operator, 2026-07-18: "the pages that define org
+    /// profiles are an undeveloped domain"): EVERY org id resolves to the same
+    /// identity shape — the house itself, brands, boutiques. Sections render by
+    /// what the substrate holds; absence stays honest.
+    struct OrgIdentity: Codable {
+        let org_id: String
+        let name: String?
+        let category: String?
+        let city: String?
+        let logo: String?
+        let instagram: String?
+        let website: String?
+        let phone: String?
+        let lead_image: String?
+        let lat: Double?
+        let lon: Double?
+        let featured: Bool?
+        var guestbook_pages: [Int] = []
+    }
+
     struct Dossier: Codable {
         let org: DossierOrg?
         let features: [DossierFeature]
         var products: [Product] = []
         var photos: [String] = []
         var story: [StoryEvent] = []
+        var identity: OrgIdentity? = nil
     }
 
     /// Everything the substrate holds on one org. Online: the full dossier

@@ -40,4 +40,11 @@ enum Config {
         ("dining", "Dining"),
         ("shopping", "Shopping"),
     ]
+
+    // ─── The house (tenant-zero: Saint Barth Media Group) ────────────────────
+    /// The publisher's own org row — the app's "about the house" profile door.
+    /// Real prod org (L'Officiel St Barth, lofficielstbarth.com); its IG feed
+    /// appears here the day @lofficielstbarth connects its account.
+    static let houseOrgId = "eeff72cc-f871-414d-923b-13bb053267e4"
+    static let houseOrgName = "L'Officiel St Barth"
 }

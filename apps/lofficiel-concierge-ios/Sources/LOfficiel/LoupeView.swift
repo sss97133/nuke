@@ -133,11 +133,55 @@ struct DossierSheet: View {
     @State private var orderResult: String?
     @State private var provenanceURL: String?
     @State private var boutiqueOpen = false
+    @State private var ig: BoutiqueInstagram?
+    @State private var igOpen: IgFeedPost?
+
+    /// Identity resolved: the dossier's identity block outranks the pin's
+    /// fields (a search-path pin fabricates phone:nil; a bare door has nothing).
+    private var idn: ConciergeService.OrgIdentity? { dossier?.identity }
 
     var body: some View {
         NavigationStack {
             Form {
-                if let url = NukeImage.thumb(pin.lead_image, width: 640) {
+                // ── The identity header — every org page opens with WHO ──
+                Section {
+                    HStack(spacing: 12) {
+                        if let logo = idn?.logo, let url = URL(string: logo) {
+                            ZStack {
+                                Circle().fill(Color(red: 0.98, green: 0.98, blue: 0.97))
+                                CachedAsyncImage(url: url) { image in
+                                    image.resizable().scaledToFit()
+                                } placeholder: { Color.clear }
+                                .frame(width: 34, height: 34)
+                                .clipShape(Circle())
+                                Circle().strokeBorder(Color.lofficielGold.opacity(0.6), lineWidth: 0.8)
+                            }
+                            .frame(width: 46, height: 46)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(idn?.name ?? pin.name)
+                                .font(.headline)
+                            let cat = (idn?.category ?? pin.concierge_category).replacingOccurrences(of: "_", with: " ")
+                            Text([cat, idn?.city].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if let pages = idn?.guestbook_pages, !pages.isEmpty {
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text("GUEST BOOK")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(Color.lofficielGold)
+                                Text("p.\(pages.map(String.init).joined(separator: " · p."))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                }
+
+                if let url = NukeImage.thumb(idn?.lead_image ?? pin.lead_image, width: 640) {
                     Section {
                         CachedAsyncImage(url: url) { image in
                             image.resizable().scaledToFill()
@@ -145,6 +189,36 @@ struct DossierSheet: View {
                         .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 150)
                         .clipped()
                         .listRowInsets(EdgeInsets())
+                    }
+                }
+
+                // ── The connected feed — mirrored posts, owner-connected only,
+                // never faked for scraped handles (the IG Connect rule) ──
+                if let ig {
+                    Section {
+                        HStack {
+                            Text("@\(ig.handle)")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text(ig.syncedAgo ?? ig.status)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 3),
+                                            GridItem(.flexible(), spacing: 3),
+                                            GridItem(.flexible(), spacing: 3)], spacing: 3) {
+                            ForEach(ig.posts.prefix(6)) { post in
+                                CachedAsyncImage(url: URL(string: post.url)) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: { Color(.secondarySystemBackground) }
+                                .frame(minWidth: 0, maxWidth: .infinity)
+                                .aspectRatio(1, contentMode: .fill)
+                                .clipped()
+                                .contentShape(Rectangle())
+                                .onTapGesture { Haptics.touch(); igOpen = post }
+                            }
+                        }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
                     }
                 }
 
@@ -157,26 +231,25 @@ struct DossierSheet: View {
                 }
 
                 Section {
-                    RootedValueView(label: "category",
-                                    value: pin.concierge_category.replacingOccurrences(of: "_", with: " "),
-                                    status: .attributed)
-                    if let phone = pin.phone, !phone.isEmpty {
+                    // Identity block outranks the pin: the search path used to
+                    // fabricate phone:nil and the call affordance vanished.
+                    if let phone = idn?.phone ?? pin.phone, !phone.isEmpty {
                         RootedValueView(label: "contact", value: phone, status: .attributed, onDrill: {
                             let digits = phone.filter { !$0.isWhitespace && $0 != "/" }
                             if let url = URL(string: "tel:\(digits.prefix(14))") { UIApplication.shared.open(url) }
                         })
                     }
-                    if let site = dossier?.org?.website, !site.isEmpty {
+                    if let site = idn?.website ?? dossier?.org?.website, !site.isEmpty {
                         RootedValueView(label: "site",
                                         value: site.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "/")),
                                         status: .attributed, onDrill: {
                             if let url = URL(string: site) { UIApplication.shared.open(url) }
                         })
                     }
-                    if let ig = dossier?.org?.instagram, !ig.isEmpty {
-                        RootedValueView(label: "instagram", value: "@\(ig.replacingOccurrences(of: "@", with: ""))",
+                    if ig == nil, let handle = idn?.instagram ?? dossier?.org?.instagram, !handle.isEmpty {
+                        RootedValueView(label: "instagram", value: "@\(handle.replacingOccurrences(of: "@", with: ""))",
                                         status: .attributed, onDrill: {
-                            if let url = URL(string: "https://instagram.com/\(ig.replacingOccurrences(of: "@", with: ""))") {
+                            if let url = URL(string: "https://instagram.com/\(handle.replacingOccurrences(of: "@", with: ""))") {
                                 UIApplication.shared.open(url)
                             }
                         })
@@ -287,7 +360,7 @@ struct DossierSheet: View {
                     Section { Text(loadError).font(.footnote).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle(pin.name)
+            .navigationTitle(idn?.name ?? pin.name)
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: Binding(get: { provenanceURL != nil }, set: { if !$0 { provenanceURL = nil } })) {
                 if let u = provenanceURL, let url = URL(string: u) {
@@ -304,8 +377,12 @@ struct DossierSheet: View {
             }
             .task {
                 ClientComprehension.note("viewed", pin.name, detail: pin.concierge_category)
+                // The connected feed rides the shop endpoint — parallel, best-
+                // effort (an org with no connection simply has no feed section).
+                async let feed = try? BoutiqueService.shop(orgId: pin.org_id).instagram
                 do { dossier = try await ConciergeService.dossier(orgId: pin.org_id) }
                 catch { loadError = error.localizedDescription }
+                ig = await feed ?? nil
             }
             .safeAreaInset(edge: .bottom) {
                 if !chosen.isEmpty {
@@ -337,6 +414,9 @@ struct DossierSheet: View {
         .sheet(isPresented: $boutiqueOpen) {
             BoutiqueSheet(orgId: pin.org_id, fallbackName: pin.name) { boutiqueOpen = false }
                 .presentationDetents([.large])
+        }
+        .fullScreenCover(item: $igOpen) { start in
+            if let ig { IgFeedPager(feed: ig, start: start) { igOpen = nil } }
         }
     }
 
