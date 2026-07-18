@@ -125,6 +125,9 @@ struct AnalystDock: View {
             if let name = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_ENTITY"] {
                 openEntity("person", name); model.detent = ReaderView.expandedDetent
             }
+            if let name = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_BRAND"] {
+                openEntity("brand", name); model.detent = ReaderView.expandedDetent
+            }
             #endif
         }
         .task(id: model.page) {
@@ -548,17 +551,26 @@ struct AnalystDock: View {
             if entityLoading && entity == nil {
                 HStack(spacing: 8) { ProgressView().tint(Color.roomInkSoft)
                     Text("Reading the archive…").font(.avenir(12)).foregroundStyle(Color.roomInkSoft) }
-            } else if let e = entity, e.total > 0 {
-                Text(footprintLine(e)).font(.avenir(12)).foregroundStyle(Color.roomInkSoft)
-            } else {
-                Text("No footprint recorded yet.").font(.avenir(12)).foregroundStyle(Color.roomInkFaint)
+            } else if let e = entity {
+                if isPerson {
+                    Text(e.total > 0 ? footprintLine(e) : "No footprint recorded yet.")
+                        .font(.avenir(12)).foregroundStyle(e.total > 0 ? Color.roomInkSoft : Color.roomInkFaint)
+                } else {
+                    brandCard(e)   // the Google-knowledge-panel anchor: logo + name + category + stats
+                }
             }
         }
 
         if isPerson {
             personAnalytics
         } else {
-            // A brand: its pages in this issue + who it runs alongside.
+            // In L'Officiel's OWN words — cited published sentences about the brand.
+            if let e = entity, !e.published.isEmpty {
+                section("In L'Officiel’s words") {
+                    VStack(alignment: .leading, spacing: 12) { ForEach(e.published.prefix(4)) { quoteRow($0) } }
+                }
+            }
+            // Its pages in this issue + who it runs alongside.
             let mine = entityImagePagesInIssue
             if !mine.isEmpty {
                 section("In this issue") {
@@ -578,6 +590,58 @@ struct AnalystDock: View {
                 concierge("Talk to the concierge about \(name)", kind: "brand", subject: name)
             }
         }
+    }
+
+    /// The brand card — a Google-knowledge-panel anchor: prominent logo, name,
+    /// category, and the quick stats. The visual anchor of the brand view.
+    private func brandCard(_ e: MagazineService.EntitySummary) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            BrandMark(brand: e.name, size: 54)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(e.name).font(.didot(23)).foregroundStyle(Color.roomInk).fixedSize(horizontal: false, vertical: true)
+                if let cat = e.category, !cat.isEmpty {
+                    Text(cat.uppercased()).font(.avenir(9, .semibold)).kerning(1.1).foregroundStyle(Color.roomRed)
+                }
+                Text(brandStats(e)).font(.avenir(11)).foregroundStyle(Color.roomInkSoft)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.roomInk.opacity(0.04)))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.roomHairline, lineWidth: 1))
+    }
+    private func brandStats(_ e: MagazineService.EntitySummary) -> String {
+        var parts = [pluralize(e.total, "appearance"), pluralize(e.issues, "issue")]
+        if let ed = e.editorial, ed > 0 { parts.append("\(ed) editorial") }
+        if let ads = e.ads, ads > 0 { parts.append(pluralize(ads, "ad")) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// One cited published sentence. Same-issue quotes flip the book to the page;
+    /// cross-issue quotes carry the citation (the reader is bound to one issue).
+    @ViewBuilder
+    private func quoteRow(_ q: MagazineService.EntitySummary.PublishedQuote) -> some View {
+        let sameIssue = q.slug == issue.slug
+        let content = VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .top, spacing: 9) {
+                Rectangle().fill(Color.roomRed.opacity(0.6)).frame(width: 2)
+                Text("“\(q.quote)”").font(.avenir(13)).italic().foregroundStyle(Color.roomInk)
+                    .fixedSize(horizontal: false, vertical: true).lineSpacing(2)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Text(quoteCitation(q, sameIssue: sameIssue)).font(.avenir(10, .medium)).foregroundStyle(Color.roomInkFaint)
+                .padding(.leading, 11)
+        }
+        .contentShape(Rectangle())
+        if sameIssue {
+            Button { Haptics.select(); jump(to: q.page) } label: { content }.buttonStyle(.plain)
+        } else {
+            content   // cross-issue: cited, not live-navigable in a single-issue reader
+        }
+    }
+    private func quoteCitation(_ q: MagazineService.EntitySummary.PublishedQuote, sameIssue: Bool) -> String {
+        let pub = q.slug.contains("riviera") ? "L'Officiel Riviera" : "L'Officiel St Barth"
+        return "\(pub) · p. \(q.page)" + (sameIssue ? " · tap to turn there" : "")
     }
 
     /// A PERSON panel shows analytics ABOUT the person — not the issue's random

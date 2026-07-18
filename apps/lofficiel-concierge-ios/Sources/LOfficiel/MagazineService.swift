@@ -158,6 +158,19 @@ enum MagazineService {
         let stockists: [Stockist]
         let faces: [Face]
         let featuredIn: [Feature]
+        var published: [PublishedQuote] = []   // L'Officiel's own cited words about the brand
+
+        /// A sentence the magazine actually PUBLISHED about this entity — grounded
+        /// cited text (not synthesis), with the issue+page it came from so the
+        /// reader can drill to the source.
+        struct PublishedQuote: Identifiable, Hashable {
+            let id = UUID()
+            let quote: String
+            let issue: String?
+            let title: String?
+            let slug: String
+            let page: Int
+        }
 
         /// A verified crop of this person's face on a page — the panel leads with
         /// it (a person panel without the person is a failure).
@@ -484,6 +497,13 @@ enum MagazineService {
             let pe = (s["pageEnd"] as? Int) ?? Int((s["pageEnd"] as? String) ?? "") ?? ps
             return EntitySummary.Feature(id: id, title: title, issue: (s["issue"] as? String) ?? "", pageStart: ps, pageEnd: pe)
         }
+        let published: [EntitySummary.PublishedQuote] = ((j["published"] as? [[String: Any]]) ?? []).compactMap { q in
+            guard let quote = (q["quote"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !quote.isEmpty,
+                  let slug = q["slug"] as? String,
+                  let page = (q["page"] as? Int) ?? Int((q["page"] as? String) ?? "") else { return nil }
+            return EntitySummary.PublishedQuote(quote: quote, issue: q["issue"] as? String,
+                                                title: q["title"] as? String, slug: slug, page: page)
+        }
         return EntitySummary(
             name: (j["name"] as? String) ?? name,
             type: type,
@@ -496,7 +516,8 @@ enum MagazineService {
             alongside: (j["alongside"] as? [String]) ?? [],
             stockists: stockists,
             faces: faces,
-            featuredIn: featured)
+            featuredIn: featured,
+            published: published)
     }
 
     // ─── The cover powerhouse + intent capture ───────────────────────────────
