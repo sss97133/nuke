@@ -15,6 +15,9 @@ struct MagazineShelfView: View {
     @State private var showCloset = false
     @State private var showHouse = false
     @StateObject private var closet = Closet.shared
+    // The room had NO exit — a fullScreenCover with the nav bar hidden and no
+    // dismiss anywhere (nav audit 2026-07-18, trap #1: force-quit required).
+    @Environment(\.dismiss) private var dismiss
 
     private let columns = [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 16)]
 
@@ -61,6 +64,16 @@ struct MagazineShelfView: View {
                     .overlay(Capsule().stroke(Color.roomHairline, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
+                // The way back to the island — same chip grammar as its row.
+                Button { Haptics.select(); dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.roomInk)
+                        .padding(9)
+                        .overlay(Circle().stroke(Color.roomHairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close the reading room")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal).padding(.top, 8).padding(.bottom, 4)
