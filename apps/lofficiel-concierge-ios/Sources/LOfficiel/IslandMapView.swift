@@ -47,13 +47,20 @@ struct IslandMapView: View {
         }
     }
 
-    // St Barth, whole-island frame.
-    private static let island = MapCameraPosition.region(
-        MKCoordinateRegion(
+    // St Barth, whole-island frame. DEBUG env override drops the camera onto a
+    // quarter for the screenshot loop (simctl can't pinch) — release ignores it.
+    private static let island: MapCameraPosition = {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_REGION"] == "gustavia" {
+            return .region(MKCoordinateRegion(
+                center: CLLocationCoordinate2D(latitude: 17.8975, longitude: -62.8505),
+                span: MKCoordinateSpan(latitudeDelta: 0.009, longitudeDelta: 0.012)))
+        }
+        #endif
+        return .region(MKCoordinateRegion(
             center: CLLocationCoordinate2D(latitude: 17.905, longitude: -62.83),
-            span: MKCoordinateSpan(latitudeDelta: 0.075, longitudeDelta: 0.11)
-        )
-    )
+            span: MKCoordinateSpan(latitudeDelta: 0.075, longitudeDelta: 0.11)))
+    }()
 
     private var visible: [ConciergeService.MapPin] {
         activeCategories.isEmpty ? pins : pins.filter { activeCategories.contains($0.concierge_category) }
@@ -85,6 +92,30 @@ struct IslandMapView: View {
             abs($0.lat - r.center.latitude) < latPad && abs($0.lon - r.center.longitude) < lonPad
         }
         return Array(culled.prefix(220))
+    }
+
+    /// The store's own face where one exists (operator, 2026-07-18: "replace
+    /// the seer stones with logos of the stores"): the mirrored mark on a
+    /// paper chip, category speaking through the hairline ring, gold ring for
+    /// house-featured. Flat composite — cheaper than glass at ~220 annotations.
+    /// Below chip scale the mark is noise, so the fleck stone still rules there.
+    @ViewBuilder
+    func logoChip(_ logo: String, diameter: CGFloat, ring: Color, featured: Bool) -> some View {
+        ZStack {
+            Circle().fill(Color(red: 0.98, green: 0.98, blue: 0.97))
+            CachedAsyncImage(url: URL(string: logo)) { image in
+                image.resizable().scaledToFit()
+            } placeholder: {
+                Circle().fill(ring.opacity(0.35))
+            }
+            .frame(width: diameter * 0.72, height: diameter * 0.72)
+            .clipShape(Circle())
+            Circle().strokeBorder(featured ? Color.lofficielGold : ring.opacity(0.8),
+                                  lineWidth: featured ? 1.2 : 0.8)
+        }
+        .frame(width: diameter, height: diameter)
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
     }
 
     /// The seer stone, color-swapped (operator: category must READ) — the
@@ -372,11 +403,20 @@ struct IslandMapView: View {
     /// visible dot is small, the finger's landing zone is not.
     @ViewBuilder
     private func pinDot(_ pin: ConciergeService.MapPin, diameter: CGFloat) -> some View {
-        // A seer stone: clear transparent orb — glass with a specular glint
-        // and a hairline rim. Category speaks only through the tinted glass;
-        // featured stones are gold. Visual size is ground-true; the finger's
-        // landing zone never shrinks with it.
-        seerStone(diameter: diameter, ring: Self.color(for: pin.concierge_category), featured: pin.isFeatured)
+        // The store's face at chip scale, a seer stone otherwise. Category
+        // speaks through tint/ring; featured is gold. Visual size is
+        // ground-true; the finger's landing zone never shrinks with it.
+        Group {
+            if let logo = pin.logo, diameter >= 12 {
+                // Identity outranks the footprint conceit once the mark can
+                // read: floor the chip at 22pt (a 14pt logo is noise, and the
+                // 220-cap + viewport cull keep street-scale density sane).
+                logoChip(logo, diameter: max(diameter, 22),
+                         ring: Self.color(for: pin.concierge_category), featured: pin.isFeatured)
+            } else {
+                seerStone(diameter: diameter, ring: Self.color(for: pin.concierge_category), featured: pin.isFeatured)
+            }
+        }
             .frame(width: 34, height: 34)          // tap target ≫ stone
             .contentShape(Circle())
             .onTapGesture {

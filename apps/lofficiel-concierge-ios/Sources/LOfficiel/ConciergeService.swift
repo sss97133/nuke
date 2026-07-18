@@ -221,6 +221,9 @@ enum ConciergeService {
         /// Geocode grade: 'address' collapses to a particle; 'locality'/'city_fallback'
         /// may only ever render as heat (coarse data never fakes a point).
         var precision: String? = nil
+        /// Mirrored mark (org-assets/marks/…): the store's own face on the map.
+        /// Optional — old carried directories decode nil and keep the stone.
+        var logo: String? = nil
         var id: String { org_id }
         var isFeatured: Bool { featured ?? false }
         var isParticle: Bool { (precision ?? "address") == "address" }
@@ -342,12 +345,13 @@ enum ConciergeService {
         let precision: String?
         let featured: Bool?
         let featured_page: Int?
+        var logo: String? = nil
 
         var asPin: MapPin {
             MapPin(org_id: org_id, name: name, concierge_category: concierge_category,
                    relevance_tier: relevance_tier, phone: phone, lead_image: lead_image,
                    lat: lat, lon: lon, featured: featured, featured_page: featured_page,
-                   precision: precision)
+                   precision: precision, logo: logo)
         }
         var asDossierOrg: DossierOrg {
             DossierOrg(org_id: org_id, instagram: instagram, website: website,

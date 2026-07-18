@@ -203,6 +203,21 @@ async function houseEndorsements(): Promise<Map<string, { page: number; printed_
   return best;
 }
 
+// PostgREST caps any single response at 1,000 rows. The island outgrew that
+// (1,717 supply rows / 1,706 geocoded orgs) and both catalog queries were
+// silently truncated — stores vanished from the map AS coverage grew. Page
+// everything that reads the whole island.
+async function pagedAll<T>(build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build(from, from + 999);
+    if (error) throw error;
+    rows.push(...(data ?? []));
+    if ((data ?? []).length < 1000) break;
+  }
+  return rows;
+}
+
 async function groundService(need: string) {
   const category = NEED_CATEGORY[need];
   if (!category || category === "villa") return [];
@@ -397,34 +412,46 @@ Deno.serve(async (req: Request) => {
     switch (action) {
       case "map": {
         // The island, all at once: every luxury-relevant org with real
-        // coordinates. Pure catalog read — no client context involved.
-        const { data, error } = await supabase
-          .from("concierge_supply_stbarth")
-          .select("org_id, name, concierge_category, relevance_tier, phone, lead_image")
-          .lte("relevance_tier", 3);
-        if (error) throw error;
-        // One filtered query, joined in memory — an .in() with 1,171 uuids
-        // blows the PostgREST URL limit (learned by 500). Precision rides
+        // coordinates — plus anything the house's own Guest Book printed,
+        // whatever tier the scraper filed it under (the house's edit outranks
+        // the directory's). Pure catalog read — no client context involved.
+        // One filtered query per table, joined in memory — an .in() with 1,171
+        // uuids blows the PostgREST URL limit (learned by 500). Precision rides
         // along: address-grade renders as a particle; locality-grade may only
         // ever be heat (the electron rule — coarse data never fakes a point).
-        const { data: orgs, error: orgErr } = await supabase
-          .from("organizations")
-          .select("id, latitude, longitude, metadata->geocode->>precision")
-          .eq("metadata->>project", "lofficiel-concierge")
-          .not("latitude", "is", null);
-        if (orgErr) throw orgErr;
-        const coords: Record<string, { lat: number; lon: number; precision: string }> = {};
-        for (const o of orgs ?? []) {
+        // logo_url is the mirrored mark (org-assets/marks/) — the stone
+        // becomes the store's own face where one exists. All three reads are
+        // independent — parallel, or the cold call stacks their latencies.
+        const [endorsements, supply, orgs] = await Promise.all([
+          houseEndorsements(),
+          pagedAll<any>((from, to) =>
+            supabase
+              .from("concierge_supply_stbarth")
+              .select("org_id, name, concierge_category, relevance_tier, phone, lead_image")
+              .order("org_id")
+              .range(from, to)),
+          pagedAll<any>((from, to) =>
+            supabase
+              .from("organizations")
+              .select("id, latitude, longitude, logo_url, metadata->geocode->>precision")
+              .eq("metadata->>project", "lofficiel-concierge")
+              .not("latitude", "is", null)
+              .order("id")
+              .range(from, to)),
+        ]);
+        const data = supply.filter((r) => r.relevance_tier <= 3 || endorsements.has(r.org_id));
+        const coords: Record<string, { lat: number; lon: number; precision: string; logo: string | null }> = {};
+        for (const o of orgs) {
           coords[o.id] = {
             lat: o.latitude,
             lon: o.longitude,
             precision: (o as any).precision ?? "address",
+            logo: o.logo_url ?? null,
           };
         }
         // Prominence is curated, never inherited: house-featured orgs carry
         // their Guestbook page and render with a name; the rest are quiet dots.
-        const endorsements = await houseEndorsements();
-        const pins = (data ?? [])
+        const pins = data
           .filter((r) => coords[r.org_id])
           .map((r) => {
             const e = endorsements.get(r.org_id);
@@ -452,28 +479,35 @@ Deno.serve(async (req: Request) => {
         // device stores it and serves the map & dossiers offline; the network
         // is then only for freshness and binding (a price shows offline from
         // the last snapshot, but NEVER binds without a live re-ground).
-        const [{ data: supply }, { data: orgRows }, { data: pulse }] = await Promise.all([
-          supabase.from("concierge_supply_stbarth")
-            .select("org_id, name, concierge_category, relevance_tier, phone, lead_image, instagram, website, subcategory")
-            .lte("relevance_tier", 3),
-          supabase.from("organizations")
-            .select("id, latitude, longitude, website, metadata")
-            .eq("metadata->>project", "lofficiel-concierge")
-            .not("latitude", "is", null),
+        const endorsements = await houseEndorsements();
+        const [allSupply, orgRows, { data: pulse }] = await Promise.all([
+          pagedAll<any>((from, to) =>
+            supabase.from("concierge_supply_stbarth")
+              .select("org_id, name, concierge_category, relevance_tier, phone, lead_image, instagram, website, subcategory")
+              .order("org_id")
+              .range(from, to)),
+          pagedAll<any>((from, to) =>
+            supabase.from("organizations")
+              .select("id, latitude, longitude, website, logo_url, metadata")
+              .eq("metadata->>project", "lofficiel-concierge")
+              .not("latitude", "is", null)
+              .order("id")
+              .range(from, to)),
           supabase.from("concierge_pulse")
             .select("org_id, headline, note, starts_at, ends_at, source")
             .gte("ends_at", new Date().toISOString()).order("starts_at"),
         ]);
+        const supply = allSupply.filter((r) => r.relevance_tier <= 3 || endorsements.has(r.org_id));
 
-        const meta: Record<string, { lat: number; lon: number; precision: string; website: string | null; m: Record<string, unknown> }> = {};
-        for (const o of orgRows ?? []) {
+        const meta: Record<string, { lat: number; lon: number; precision: string; website: string | null; logo: string | null; m: Record<string, unknown> }> = {};
+        for (const o of orgRows) {
           meta[o.id] = {
             lat: o.latitude, lon: o.longitude,
             precision: ((o.metadata as any)?.geocode?.precision) ?? "address",
-            website: o.website, m: (o.metadata as Record<string, unknown>) ?? {},
+            website: o.website, logo: (o.logo_url as string | null) ?? null,
+            m: (o.metadata as Record<string, unknown>) ?? {},
           };
         }
-        const endorsements = await houseEndorsements();
         const orgs = (supply ?? [])
           .filter((r) => meta[r.org_id])
           .map((r) => {
@@ -493,7 +527,7 @@ Deno.serve(async (req: Request) => {
               website: dead ? null : (r.website ?? md.website ?? null),
               description: (md.m.description as string) ?? null,
               photos,
-              lat: md.lat, lon: md.lon, precision: md.precision,
+              lat: md.lat, lon: md.lon, precision: md.precision, logo: md.logo,
               featured: !!e, featured_page: e?.printed_page ?? e?.page ?? null,
             };
           });

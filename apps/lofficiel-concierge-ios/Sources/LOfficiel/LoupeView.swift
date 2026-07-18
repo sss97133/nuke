@@ -132,6 +132,7 @@ struct DossierSheet: View {
     @State private var ordering = false
     @State private var orderResult: String?
     @State private var provenanceURL: String?
+    @State private var boutiqueOpen = false
 
     var body: some View {
         NavigationStack {
@@ -227,6 +228,29 @@ struct DossierSheet: View {
                     }
                 }
 
+                // The bridge the map lacked (operator, 2026-07-18: integrations
+                // invisible): a shop's pin opens its NATIVE storefront — the
+                // same BoutiqueSheet the reader dock reaches — full catalog,
+                // paging, IG feed. Menus and services stay inline below.
+                if hasStorefront {
+                    Section {
+                        Button {
+                            Haptics.touch(); boutiqueOpen = true
+                        } label: {
+                            HStack {
+                                Image(systemName: "bag")
+                                    .foregroundStyle(Color.lofficielGold)
+                                Text("Enter the boutique")
+                                    .font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2).foregroundStyle(.tertiary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
                 if let products = dossier?.products, !products.isEmpty {
                     productSections(products)
                 } else if let features = dossier?.features, !features.isEmpty {
@@ -308,6 +332,18 @@ struct DossierSheet: View {
                 }
             }
         }
+        // Attached to the stack, not the Form — the Form already owns the
+        // provenance sheet (the two-`.sheet`-one-view pitfall, b17).
+        .sheet(isPresented: $boutiqueOpen) {
+            BoutiqueSheet(orgId: pin.org_id, fallbackName: pin.name) { boutiqueOpen = false }
+                .presentationDetents([.large])
+        }
+    }
+
+    /// A shop with a real catalog gets the native storefront door; menus and
+    /// services render inline and don't need one.
+    private var hasStorefront: Bool {
+        (dossier?.products ?? []).contains { $0.kind == "retail_item" || $0.kind == "artwork" }
     }
 
     /// Every mirrored page image the dossier's testimony cites, in page order.
