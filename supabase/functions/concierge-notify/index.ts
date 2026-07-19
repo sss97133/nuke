@@ -25,15 +25,15 @@ const STUDIO = "https://lofficiel-concierge.vercel.app/studio";
 
 Deno.serve(async (_req: Request) => {
   try {
-    // last digest time (first run: 30 days back so the stranded orders ping)
-    const { data: last } = await supabase
-      .from("admin_notifications")
-      .select("created_at")
-      .eq("notification_type", "concierge_digest")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const since = last?.created_at ?? new Date(Date.now() - 30 * 864e5).toISOString();
+    // Watermark lives on the HOUSE org's metadata (admin_notifications is
+    // nuke's enum-constrained admin queue — wrong home; two constraint
+    // rejections taught that). First run: 30 days back.
+    const HOUSE = "eeff72cc-f871-414d-923b-13bb053267e4";
+    const { data: houseRow } = await supabase
+      .from("organizations").select("metadata").eq("id", HOUSE).single();
+    const houseMeta = (houseRow?.metadata ?? {}) as Record<string, unknown>;
+    const since = (houseMeta.concierge_digest_watermark as string)
+      ?? new Date(Date.now() - 30 * 864e5).toISOString();
 
     const [{ data: inquiries }, { data: quotes }, { data: tasks }] = await Promise.all([
       supabase.from("concierge_inquiries")
@@ -71,6 +71,15 @@ Deno.serve(async (_req: Request) => {
         <p style="margin-top:16px"><a href="${STUDIO}" style="color:#de0017">Open the desk</a></p>
       </div>`;
 
+    // LEDGER FIRST (overnight lesson 2026-07-19: the insert failed silently
+    // on a NOT NULL action_required and the cron re-emailed the same digest
+    // every 5 minutes all night). If the ledger row can't land, we do NOT
+    // email — a missed digest beats a spam loop.
+    const { error: ledgerErr } = await supabase.from("organizations")
+      .update({ metadata: { ...houseMeta, concierge_digest_watermark: new Date().toISOString() } })
+      .eq("id", HOUSE);
+    if (ledgerErr) throw new Error(`watermark update failed: ${ledgerErr.message}`);
+
     const resendKey = Deno.env.get("RESEND_API_KEY");
     if (!resendKey) throw new Error("RESEND_API_KEY unset");
     const send = await fetch("https://api.resend.com/emails", {
@@ -84,12 +93,6 @@ Deno.serve(async (_req: Request) => {
     });
     if (!send.ok) throw new Error(`resend ${send.status}: ${await send.text()}`);
 
-    await supabase.from("admin_notifications").insert({
-      notification_type: "concierge_digest",
-      title: `concierge digest: ${nQ}q/${nI}i/${nT}t`,
-      message: `swept since ${since}`,
-      metadata: { since, quotes: nQ, inquiries: nI, tasks: nT },
-    });
     return new Response(JSON.stringify({ swept_since: since, sent: true, quotes: nQ, inquiries: nI, tasks: nT }), {
       headers: { "Content-Type": "application/json" },
     });
