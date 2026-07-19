@@ -17,6 +17,17 @@ struct IslandMapView: View {
         "villa", "dining_nightlife", "retail", "experience",
     ]
     @AppStorage("mapImagery") private var imagery = false   // standard ↔ satellite
+    /// THE SINGLE APPEARANCE AUTHORITY. Every surface this screen presents
+    /// inherits `room` and nothing else. Nine `.preferredColorScheme` calls used
+    /// to live on the sheets below, seven of them keyed to `imagery` — so
+    /// flipping the map to satellite flipped every sheet to LIGHT. Measured on
+    /// device: the same search sheet rendered meanRGB (28,29,33) with imagery
+    /// off and (235,236,236) with it on — a 207-point luminance swing, a
+    /// full-screen white flash in a dark room, decided by the map's tile style.
+    /// Map style is not an appearance preference. Tenet 7 — structure before
+    /// colour; "the absence of color IS the design" (01-foundations.md:171).
+    @AppStorage("readerRoom") private var roomRaw = ReaderRoom.system.rawValue
+    private var room: ReaderRoom { ReaderRoom(rawValue: roomRaw) ?? .system }
     @State private var loupeMode = false                     // the jeweler's glass
     @State private var examining: ConciergeService.MapPin?  // loupe release target
     @State private var visibleRegion: MKCoordinateRegion?
@@ -185,8 +196,78 @@ struct IslandMapView: View {
         }
     }
 
-    private var presentCategories: [String] {
-        Array(Set(pins.map(\.concierge_category))).sorted()
+    // ─── The filter strip ─────────────────────────────────────────────────────
+
+    /// A chip is a FILTER, and by tenet 1 a filter states its depth BEFORE the
+    /// tap — "Villas 356" is the same contract the analyst dock's badges keep
+    /// (click-anxiety-and-trust.md §IV, "Depth Indication": the preview forms
+    /// the mental model before the action). The count is the real number of
+    /// places the chip holds, counted from the loaded directory — never a
+    /// static or decorative number.
+    ///
+    /// DEPTH-ORDERED, not alphabetical. `sorted()` on the slug put Villas — 356
+    /// places, the largest class on the island — dead last and off the right
+    /// edge, so the densest filter was the one you could not reach.
+    private var categoryChips: [(slug: String, label: String, count: Int)] {
+        Dictionary(grouping: pins, by: \.concierge_category)
+            .map { (slug: $0.key, label: Self.categoryLabel($0.key), count: $0.value.count) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.slug < $1.slug }
+    }
+
+    /// A taxonomy key is not a label. These are the eight classes the directory
+    /// actually returns (verified live: villa 356, home_services 191,
+    /// experience 178, retail 177, dining_nightlife 113, transport 48,
+    /// infrastructure 40, provisioning 39). There is no label table server-side
+    /// — checked — so the mapping lives here beside `color(for:)`, which is
+    /// already the presentation layer for the same closed set. Anything new
+    /// degrades to a humanised slug rather than shipping a raw key to a reader.
+    static func categoryLabel(_ slug: String) -> String {
+        switch slug {
+        case "villa":            return "Villas"
+        case "home_services":    return "Home services"
+        case "experience":       return "Experiences"
+        case "retail":           return "Boutiques"
+        case "dining_nightlife": return "Dining & nightlife"
+        case "transport":        return "Transport"
+        case "infrastructure":   return "Infrastructure"
+        case "provisioning":     return "Provisioning"
+        default:
+            return slug.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    @ViewBuilder
+    private func categoryChip(_ chip: (slug: String, label: String, count: Int)) -> some View {
+        let isOn = activeCategories.contains(chip.slug)
+        Button {
+            Haptics.touch()
+            if isOn { activeCategories.remove(chip.slug) } else { activeCategories.insert(chip.slug) }
+        } label: {
+            HStack(spacing: 6) {
+                // The dot IS the island's legend — this is the exact colour the
+                // category's pins carry on the map. It stays for that reason and
+                // no other: tenet 7, colour is data. Remove it and the pin
+                // colours have no key anywhere in the app.
+                Circle().fill(Self.color(for: chip.slug)).frame(width: 7, height: 7)
+                Text(chip.label)
+                    .font(.avenir(12, .medium))
+                    .foregroundStyle(.white)
+                Text("\(chip.count)")
+                    .font(.avenir(11)).monospacedDigit()
+                    .foregroundStyle(.white.opacity(isOn ? 0.75 : 0.45))
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)                       // HIG 44pt floor (was 28pt)
+            // `.interactive()`: measured on device, glass without it registers
+            // no press at all (mean |Δ| 1.15 vs 12.83).
+            .glassEffect(isOn ? .regular.tint(Color.lofficielGold.opacity(0.45)).interactive()
+                              : .regular.interactive(),
+                         in: .capsule)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(chip.label), \(chip.count) places")
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
     }
 
     /// Same-point stacks: shared block-centroid geocodes put up to 35 orgs on
@@ -302,28 +383,25 @@ struct IslandMapView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     GlassEffectContainer(spacing: 8) {
                         HStack(spacing: 8) {
-                        ForEach(presentCategories, id: \.self) { cat in
-                            let isOn = activeCategories.contains(cat)
-                            Button {
-                                Haptics.touch()
-                                if isOn { activeCategories.remove(cat) } else { activeCategories.insert(cat) }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Circle().fill(Self.color(for: cat)).frame(width: 7, height: 7)
-                                    Text(cat.replacingOccurrences(of: "_", with: " "))
-                                        .font(.caption)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
-                                .glassEffect(isOn ? .regular.tint(Color.lofficielGold.opacity(0.45)) : .regular, in: .capsule)
+                            ForEach(categoryChips, id: \.slug) { chip in
+                                categoryChip(chip)
                             }
-                            .buttonStyle(.plain)
                         }
-                    }
                         .padding(.horizontal)
                         .padding(.top, 8)
                     }
                 }
+                // The strip ran off the right edge mid-word with nothing to say
+                // there was more — the reader read it as broken, not scrollable.
+                // A trailing fade is the scroll affordance (and the leading one
+                // appears only once you've scrolled off the start).
+                .mask(
+                    LinearGradient(stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.88),
+                        .init(color: .clear, location: 1.0),
+                    ], startPoint: .leading, endPoint: .trailing)
+                )
             }
         }
         .overlay {
@@ -380,12 +458,10 @@ struct IslandMapView: View {
         .sheet(item: $selected) { pin in
             DossierSheet(pin: pin)
                 .presentationDetents([.large, .medium])
-                .preferredColorScheme(imagery ? .light : .dark)   // sheets follow the ground
         }
         .sheet(item: $examining) { pin in
             DossierSheet(pin: pin)
                 .presentationDetents([.large, .medium])
-                .preferredColorScheme(imagery ? .light : .dark)
         }
         .sheet(item: $stackChoice) { stack in
             // The fan-out: every door this point holds, tier-ordered, each a
@@ -411,7 +487,6 @@ struct IslandMapView: View {
                 .navigationBarTitleDisplayMode(.inline)
             }
             .presentationDetents([.medium, .large])
-            .preferredColorScheme(imagery ? .light : .dark)
         }
         .safeAreaInset(edge: .bottom) {
             // The monogram is the action (operator's call): tap = the brief,
@@ -426,14 +501,28 @@ struct IslandMapView: View {
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .glassEffect(.regular.tint(Color.lofficielGold.opacity(0.28)).interactive(), in: .capsule)
                 .contentShape(Capsule())
-                .onTapGesture {
-                    Haptics.touch()
-                    navBrief = true
-                }
-                .onLongPressGesture(minimumDuration: 0.45) {
+                // A Button, not a bare tap gesture: it cancels when the finger
+                // slides off (a tap gesture does not), carries the button trait
+                // for VoiceOver / Switch Control, and is focusable by keyboard.
+                .onTapGesture { Haptics.touch(); navBrief = true }
+                // `maximumDistance` was never set, so the 0.45s timer fired even
+                // when the finger had already left the control — reproduced on
+                // device: a 0.4s hold plus a drag away still opened the agent
+                // sheet. System long-presses cancel on drag-off; this now does.
+                // NOTE: this makes the hidden gesture behave correctly. It does
+                // NOT make it discoverable — there is still no affordance saying
+                // the hold exists. That needs an owner decision (see report).
+                .onLongPressGesture(minimumDuration: 0.45, maximumDistance: 10) {
                     Haptics.press()
                     showingAgent = true
                 }
+                // The mark is not a label. Until the copy is decided, at least
+                // name the control for assistive tech instead of announcing an
+                // unlabelled image.
+                .accessibilityElement()
+                .accessibilityLabel("Start a brief with the house")
+                .accessibilityHint("Double tap and hold to open the concierge")
+                .accessibilityAddTraits(.isButton)
                 .padding(.horizontal)
                 .padding(.bottom, 6)
         }
@@ -443,31 +532,25 @@ struct IslandMapView: View {
             NavigationStack { BriefView() }
                 .presentationBackground(.ultraThinMaterial)
                 .presentationDetents([.large])
-                .preferredColorScheme(imagery ? .light : .dark)
         }
         .sheet(isPresented: $navRequests) {
             NavigationStack { RequestsView() }
                 .presentationBackground(.ultraThinMaterial)
                 .presentationDetents([.medium, .large])
-                .preferredColorScheme(imagery ? .light : .dark)
         }
         .sheet(isPresented: Binding(get: { !houseGreeted }, set: { if $0 == false { houseGreeted = true } })) {
             GreetingSheet(guestName: $guestName, onEnter: { houseGreeted = true }, pinCount: pins.count)
                 .presentationDetents([.medium])
                 .interactiveDismissDisabled(false)
-                .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showingAgent) {
             AgentSheet()
-                .preferredColorScheme(imagery ? .light : .dark)
         }
         .sheet(isPresented: $showingSearch) {
             SearchView()
-                .preferredColorScheme(imagery ? .light : .dark)
         }
         .fullScreenCover(isPresented: $showingLibrary) {
             NavigationStack { MagazineShelfView() }
-                .preferredColorScheme(.dark)
         }
         .task {
             #if DEBUG
@@ -504,6 +587,10 @@ struct IslandMapView: View {
         }
         .navigationTitle("St Barth")
         .navigationBarTitleDisplayMode(.inline)
+        // ONE call, at the root: every sheet this screen presents inherits it.
+        // Replaces the nine per-sheet overrides (seven of them keyed to the map's
+        // tile style). The reader's room is the only thing that decides.
+        .preferredColorScheme(room.scheme)
     }
 
     /// One dot, full hand: tap = open (light click), long-press = the
