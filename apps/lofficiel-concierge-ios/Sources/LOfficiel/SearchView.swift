@@ -40,7 +40,7 @@ struct SearchView: View {
                                 Circle().fill(IslandMapView.color(for: hit.category))
                                     .frame(width: 9, height: 9)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(hit.name).font(.body)
+                                    Text(ConciergeService.MapPin.displayName(hit.name)).font(.body)
                                     if let item = hit.matchedProduct {
                                         Text("has \(item)").font(.caption).foregroundStyle(Color.lofficielGold)
                                     } else {

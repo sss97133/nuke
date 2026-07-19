@@ -81,6 +81,16 @@ struct IslandMapView: View {
         return min(max(pts.rounded(), 4), 22)
     }
 
+    /// Street scale = identity scale. The chip gate keys on the CAMERA's span,
+    /// not stoneDiameter: MapKit portrait-fits the requested longitude across
+    /// a narrow width and inflates the effective latitude span ~2.3×, so the
+    /// old `diameter >= 12` gate never fired at any practical zoom (audit
+    /// 2026-07-18, blocker #18 — the chips were verified only at a hand-picked
+    /// debug frame).
+    private var chipScale: Bool {
+        (visibleRegion?.span.latitudeDelta ?? 1) < 0.035
+    }
+
     /// Particles: address-grade pins only — coarse geocodes never fake a point.
     private var particles: [ConciergeService.MapPin] {
         let base = visible.filter(\.isParticle)
@@ -173,11 +183,11 @@ struct IslandMapView: View {
             ForEach(particles) { pin in
                 if pin.isFeatured {
                     // The house's editorial layer — the only names on the island.
-                    Annotation(pin.name, coordinate: pin.coordinate) {
+                    Annotation(pin.displayName, coordinate: pin.coordinate) {
                         pinDot(pin, diameter: min(stoneDiameter * 1.35 + 2, 26))
                     }
                 } else {
-                    Annotation(pin.name, coordinate: pin.coordinate) {
+                    Annotation(pin.displayName, coordinate: pin.coordinate) {
                         pinDot(pin, diameter: stoneDiameter)
                     }
                     .annotationTitles(.hidden)
@@ -404,13 +414,17 @@ struct IslandMapView: View {
             #endif
             do {
                 pins = try await ConciergeService.mapPins()
+                loadError = nil
             }
-            catch { loadError = "Could not reach the concierge — \(error.localizedDescription)" }
+            catch { loadError = "The island didn't answer. Pull down or try again in a moment." }
             // First run online: silently carry the island so the next time
             // signal is bad, the whole directory is already on the phone.
             if !IslandStore.shared.isDownloaded {
                 await ensureDirectory()
             }
+            // A late success must retire the red line — the error used to
+            // outlive the recovery and sit over a working map forever.
+            if !pins.isEmpty { loadError = nil }
         }
         .navigationTitle("St Barth")
         .navigationBarTitleDisplayMode(.inline)
@@ -425,11 +439,10 @@ struct IslandMapView: View {
         // speaks through tint/ring; featured is gold. Visual size is
         // ground-true; the finger's landing zone never shrinks with it.
         Group {
-            if let logo = pin.logo, diameter >= 12 {
-                // Identity outranks the footprint conceit once the mark can
-                // read: floor the chip at 22pt (a 14pt logo is noise, and the
-                // 220-cap + viewport cull keep street-scale density sane).
-                logoChip(logo, diameter: max(diameter, 22),
+            if let logo = pin.logo, chipScale {
+                // Identity outranks the footprint conceit at street scale:
+                // floor the chip at 26pt (the viewport cull keeps density sane).
+                logoChip(logo, diameter: max(diameter, 26),
                          ring: Self.color(for: pin.concierge_category), featured: pin.isFeatured)
             } else {
                 seerStone(diameter: diameter, ring: Self.color(for: pin.concierge_category), featured: pin.isFeatured)
@@ -444,7 +457,7 @@ struct IslandMapView: View {
             .contextMenu {
                 Button {
                     Haptics.touch(); selected = pin
-                } label: { Label(pin.name, systemImage: "doc.text.magnifyingglass") }
+                } label: { Label(pin.displayName, systemImage: "doc.text.magnifyingglass") }
                 if let phone = pin.phone, !phone.isEmpty {
                     Button {
                         let digits = phone.filter { !$0.isWhitespace && $0 != "/" }
@@ -453,7 +466,7 @@ struct IslandMapView: View {
                 }
                 Button {
                     let mapItem = MKMapItem(placemark: MKPlacemark(coordinate: pin.coordinate))
-                    mapItem.name = pin.name
+                    mapItem.name = pin.displayName
                     mapItem.openInMaps()
                 } label: { Label("Directions", systemImage: "arrow.triangle.turn.up.right.circle") }
             } preview: {
@@ -511,7 +524,7 @@ private struct PinSheet: View {
                     }
                 }
             }
-            .navigationTitle(pin.name)
+            .navigationTitle(pin.displayName)
             .navigationBarTitleDisplayMode(.inline)
         }
     }

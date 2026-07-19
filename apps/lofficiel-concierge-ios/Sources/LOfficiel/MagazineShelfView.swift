@@ -32,52 +32,61 @@ struct MagazineShelfView: View {
 
     var body: some View {
         ScrollView {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Eyebrow("The reading room")
-                    Text("L’Officiel").font(.didot(40)).foregroundStyle(Color.roomInk)
-                }
-                Spacer()
-                // The publisher's own profile — the magazine drills to its
-                // house like any other entity (org-profile doctrine).
-                Button { Haptics.select(); showHouse = true } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "building.columns").font(.system(size: 12))
-                        Text("The house").font(.avenir(11, .semibold))
+            // The brand word NEVER breaks (audit blocker #25: three chips
+            // crammed beside Didot-40 wrapped it "L'Offici / el"). Title owns
+            // its line; the chips live on their own row beneath.
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Eyebrow("The reading room")
+                        Text("L’Officiel").font(.didot(40)).foregroundStyle(Color.roomInk)
+                            .lineLimit(1).layoutPriority(1)
                     }
-                    .foregroundStyle(Color.roomInk)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .overlay(Capsule().stroke(Color.roomHairline, lineWidth: 1))
+                    Spacer()
+                    // The way back to the island — a cover has no other exit.
+                    Button { Haptics.select(); dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.roomInk)
+                            .padding(9)
+                            .overlay(Circle().stroke(Color.roomHairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close the reading room")
                 }
-                .buttonStyle(.plain)
-                Button { Haptics.select(); showCloset = true } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "square.grid.2x2").font(.system(size: 12))
-                        Text("Closet").font(.avenir(11, .semibold))
-                        if closet.count > 0 {
-                            Text("\(closet.count)").font(.avenir(10, .semibold)).monospacedDigit()
-                                .foregroundStyle(Color.roomRed)
+                HStack(spacing: 8) {
+                    // The publisher's own profile — the magazine drills to its
+                    // house like any other entity (org-profile doctrine).
+                    Button { Haptics.select(); showHouse = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "building.columns").font(.system(size: 12))
+                            Text("The house").font(.avenir(11, .semibold))
                         }
-                    }
-                    .foregroundStyle(Color.roomInk)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .overlay(Capsule().stroke(Color.roomHairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                // The way back to the island — same chip grammar as its row.
-                Button { Haptics.select(); dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Color.roomInk)
-                        .padding(9)
-                        .overlay(Circle().stroke(Color.roomHairline, lineWidth: 1))
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .overlay(Capsule().stroke(Color.roomHairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    Button { Haptics.select(); showCloset = true } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.grid.2x2").font(.system(size: 12))
+                            Text("Closet").font(.avenir(11, .semibold))
+                            if closet.count > 0 {
+                                Text("\(closet.count)").font(.avenir(10, .semibold)).monospacedDigit()
+                                    .foregroundStyle(Color.roomRed)
+                            }
+                        }
+                        .foregroundStyle(Color.roomInk)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .overlay(Capsule().stroke(Color.roomHairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close the reading room")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal).padding(.top, 8).padding(.bottom, 4)
-            // On the header row, not the ScrollView — it already owns a sheet
+            // On the header block, not the ScrollView — it already owns a sheet
             // (the two-`.sheet`-one-view pitfall).
             .sheet(isPresented: $showHouse) {
                 DossierSheet(pin: .bare(orgId: Config.houseOrgId, name: Config.houseOrgName))

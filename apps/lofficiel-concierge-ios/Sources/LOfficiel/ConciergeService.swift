@@ -237,6 +237,38 @@ enum ConciergeService {
             MapPin(org_id: orgId, name: name, concierge_category: category,
                    relevance_tier: 1, phone: nil, lead_image: nil, lat: 0, lon: 0)
         }
+
+        /// The name as the house would print it — the registry ships ALL-CAPS
+        /// legal strings with literal HTML entities (59% of the payload, audit
+        /// 2026-07-18 blocker #12). Client stopgap until the ingest cleans it.
+        var displayName: String { Self.displayName(name) }
+
+        static func displayName(_ raw: String) -> String {
+            var s = raw
+            for (ent, ch) in [("&#039;", "'"), ("&#39;", "'"), ("&amp;", "&"), ("&quot;", "\""), ("&eacute;", "é"), ("&egrave;", "è")] {
+                s = s.replacingOccurrences(of: ent, with: ch)
+            }
+            s = s.replacingOccurrences(of: #"\s+(SAS|SARL|SASU|EURL|SNC)\b.*$"#,
+                                       with: "", options: [.regularExpression, .caseInsensitive])
+                 .trimmingCharacters(in: .whitespaces)
+            // Only tame strings that are SHOUTING; mixed-case names pass through.
+            guard s == s.uppercased(), s.rangeOfCharacter(from: .lowercaseLetters) == nil else { return s }
+            let particles: Set<String> = ["de", "la", "le", "les", "du", "des", "et", "au", "aux", "d'", "l'"]
+            let words = s.lowercased().split(separator: " ").enumerated().map { i, w -> String in
+                let word = String(w)
+                // Tokens with digits or ≤2 letters stay as shipped (MC2, SBH, TV).
+                if word.rangeOfCharacter(from: .decimalDigits) != nil || word.count <= 2 { return word.uppercased() }
+                if i > 0 && particles.contains(word) { return word }
+                // Apostrophe compounds: l'opticien → L'Opticien.
+                if let apos = word.firstIndex(of: "'"), word.distance(from: word.startIndex, to: apos) <= 1 {
+                    let head = String(word[...apos]).capitalized
+                    let tail = String(word[word.index(after: apos)...]).capitalized
+                    return head + tail
+                }
+                return word.capitalized
+            }
+            return words.joined(separator: " ")
+        }
     }
 
     struct Pulse: Codable, Hashable {

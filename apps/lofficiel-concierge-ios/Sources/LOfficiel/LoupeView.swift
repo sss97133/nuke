@@ -159,7 +159,7 @@ struct DossierSheet: View {
                             .frame(width: 46, height: 46)
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(idn?.name ?? pin.name)
+                            Text(ConciergeService.MapPin.displayName(idn?.name ?? pin.name))
                                 .font(.headline)
                             let cat = (idn?.category ?? pin.concierge_category).replacingOccurrences(of: "_", with: " ")
                             Text([cat, idn?.city].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
@@ -356,11 +356,31 @@ struct DossierSheet: View {
                     }
                 }
 
-                if let loadError {
-                    Section { Text(loadError).font(.footnote).foregroundStyle(.red) }
+                if loadError != nil {
+                    // One house line, never a server string (audit blocker #9:
+                    // a raw Postgres error rendered verbatim to a guest).
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("The record didn't answer.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Button {
+                                Haptics.touch()
+                                loadError = nil
+                                Task {
+                                    do { dossier = try await ConciergeService.dossier(orgId: pin.org_id) }
+                                    catch { loadError = "retry" }
+                                }
+                            } label: {
+                                Text("Try again").font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Color.lofficielGold)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
             }
-            .navigationTitle(idn?.name ?? pin.name)
+            .navigationTitle(ConciergeService.MapPin.displayName(idn?.name ?? pin.name))
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: Binding(get: { provenanceURL != nil }, set: { if !$0 { provenanceURL = nil } })) {
                 if let u = provenanceURL, let url = URL(string: u) {
@@ -385,7 +405,7 @@ struct DossierSheet: View {
                 // effort (an org with no connection simply has no feed section).
                 async let feed = try? BoutiqueService.shop(orgId: pin.org_id).instagram
                 do { dossier = try await ConciergeService.dossier(orgId: pin.org_id) }
-                catch { loadError = error.localizedDescription }
+                catch { loadError = "retry" }   // rendered as the house line, never the server string
                 ig = await feed ?? nil
             }
             .safeAreaInset(edge: .bottom) {
@@ -416,7 +436,7 @@ struct DossierSheet: View {
         // Attached to the stack, not the Form — the Form already owns the
         // provenance sheet (the two-`.sheet`-one-view pitfall, b17).
         .sheet(isPresented: $boutiqueOpen) {
-            BoutiqueSheet(orgId: pin.org_id, fallbackName: pin.name) { boutiqueOpen = false }
+            BoutiqueSheet(orgId: pin.org_id, fallbackName: pin.displayName) { boutiqueOpen = false }
                 .presentationDetents([.large])
         }
         .fullScreenCover(item: $igOpen) { start in
