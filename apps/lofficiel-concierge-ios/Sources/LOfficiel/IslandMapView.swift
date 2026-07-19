@@ -13,9 +13,12 @@ struct IslandMapView: View {
     @State private var pins: [ConciergeService.MapPin] = []
     @State private var loadError: String?
     @State private var selected: ConciergeService.MapPin?
-    @State private var activeCategories: Set<String> = [
-        "villa", "dining_nightlife", "retail", "experience",
-    ]
+    /// EMPTY MEANS ALL (see `visible`). It defaulted to four of the eight
+    /// categories, so the front door silently hid ~40% of the island with
+    /// nothing on screen saying so — and this file's own first line is "the
+    /// island, all at once." Narrowing is now an explicit, labelled act taken
+    /// inside a category's expansion, never the resting state.
+    @State private var activeCategories: Set<String> = []
     @AppStorage("mapImagery") private var imagery = false   // standard ↔ satellite
     /// THE SINGLE APPEARANCE AUTHORITY. Every surface this screen presents
     /// inherits `room` and nothing else. Nine `.preferredColorScheme` calls used
@@ -255,40 +258,6 @@ struct IslandMapView: View {
         }
     }
 
-    @ViewBuilder
-    private func categoryChip(_ chip: (slug: String, label: String, count: Int)) -> some View {
-        let isOn = activeCategories.contains(chip.slug)
-        Button {
-            Haptics.touch()
-            if isOn { activeCategories.remove(chip.slug) } else { activeCategories.insert(chip.slug) }
-        } label: {
-            HStack(spacing: 6) {
-                // The dot IS the island's legend — this is the exact colour the
-                // category's pins carry on the map. It stays for that reason and
-                // no other: tenet 7, colour is data. Remove it and the pin
-                // colours have no key anywhere in the app.
-                Circle().fill(Self.color(for: chip.slug)).frame(width: 7, height: 7)
-                Text(chip.label)
-                    .font(.avenir(12, .medium))
-                    .foregroundStyle(.white)
-                Text("\(chip.count)")
-                    .font(.avenir(11)).monospacedDigit()
-                    .foregroundStyle(.white.opacity(isOn ? 0.75 : 0.45))
-            }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 44)                       // HIG 44pt floor (was 28pt)
-            // `.interactive()`: measured on device, glass without it registers
-            // no press at all (mean |Δ| 1.15 vs 12.83).
-            .glassEffect(isOn ? .regular.tint(Color.lofficielGold.opacity(0.45)).interactive()
-                              : .regular.interactive(),
-                         in: .capsule)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(chip.label), \(chip.count) places")
-        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
-    }
-
     /// Same-point stacks: shared block-centroid geocodes put up to 35 orgs on
     /// ONE coordinate (Chrome Hearts was buried under 34 neighbors — operator,
     /// 2026-07-18). Until each has its own storefront point, the honest render
@@ -412,32 +381,13 @@ struct IslandMapView: View {
                 .accessibilityLabel(loupeMode ? "Turn the loupe off" : "Turn the loupe on")
             }
         }
-        .overlay(alignment: .top) {
-            if !pins.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    GlassEffectContainer(spacing: 8) {
-                        HStack(spacing: 8) {
-                            ForEach(categoryChips, id: \.slug) { chip in
-                                categoryChip(chip)
-                            }
-                        }
-                        .padding(.horizontal)
-                        .padding(.top, 8)
-                    }
-                }
-                // The strip ran off the right edge mid-word with nothing to say
-                // there was more — the reader read it as broken, not scrollable.
-                // A trailing fade is the scroll affordance (and the leading one
-                // appears only once you've scrolled off the start).
-                .mask(
-                    LinearGradient(stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.88),
-                        .init(color: .clear, location: 1.0),
-                    ], startPoint: .leading, endPoint: .trailing)
-                )
-            }
-        }
+        // THE CHIP STRIP IS GONE. It printed the same eight numbers the drawer's
+        // index prints, in near-identical treatment, for a DIFFERENT outcome —
+        // the chip subtracted pins from the map, the badge expands to the list.
+        // Identical appearance with different behaviour is the Badge Contract's
+        // own failure case; the contract is worth something only because "every
+        // badge everywhere behaves identically" (click-anxiety-and-trust.md §IV).
+        // One number, one place. The strip's ~60pt goes back to the island.
         .overlay {
             if pins.isEmpty && loadError == nil { ProgressView("Developing the island…") }
             if let loadError {
@@ -527,7 +477,7 @@ struct IslandMapView: View {
         //
         // Two heights, dragged between — the reader's grammar, kept by hand.
         .overlay(alignment: .bottom) {
-            IslandDock(pins: pins, selected: $selected,
+            IslandDock(pins: pins, selected: $selected, isolated: $activeCategories,
                        onFullDossier: { fullDossier = $0 },
                        onBrief: { navBrief = true },
                        onAgent: { showingAgent = true })
@@ -786,6 +736,8 @@ private struct PinSheet: View {
 struct IslandDock: View {
     let pins: [ConciergeService.MapPin]
     @Binding var selected: ConciergeService.MapPin?
+    /// Empty = the whole island is on the map. Non-empty = only those categories.
+    @Binding var isolated: Set<String>
     var onFullDossier: (ConciergeService.MapPin) -> Void
     var onBrief: () -> Void
     var onAgent: () -> Void
@@ -891,6 +843,36 @@ struct IslandDock: View {
                     // Real places, alphabetical — tapping one selects the pin,
                     // which swaps this same drawer to that place. No navigation.
                     VStack(alignment: .leading, spacing: 0) {
+                        // THE FILTER, made explicit — deliberately NOT folded
+                        // into the badge tap. Expansion must stay ADDITIVE ("I
+                        // will show you more"); narrowing the map REMOVES pins,
+                        // a different promise on a different surface. Merging
+                        // them would rebuild the same-look-different-outcome
+                        // problem the chips were deleted for, one layer down.
+                        // So it gets its own control that says what it will do
+                        // before it does it, and undoes itself on a second tap.
+                        Button {
+                            Haptics.touch()
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                isolated = (isolated == [cat.slug]) ? [] : [cat.slug]
+                            }
+                        } label: {
+                            let on = isolated == [cat.slug]
+                            HStack(spacing: 7) {
+                                Image(systemName: on ? "line.3.horizontal.decrease.circle.fill"
+                                                     : "line.3.horizontal.decrease.circle")
+                                    .font(.system(size: 13))
+                                Text(on ? "Showing only these — show the whole island"
+                                        : "Show only these on the map")
+                                    .font(.avenir(11, .medium))
+                                Spacer(minLength: 4)
+                            }
+                            .foregroundStyle(on ? Color.roomRed : Color.roomInkSoft)
+                            .frame(minHeight: 44)                    // HIG floor
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(Color.roomHairline)
                         ForEach(places(in: cat.slug).prefix(60), id: \.org_id) { p in
                             Button { Haptics.select(); selected = p } label: {
                                 HStack(spacing: 9) {
