@@ -196,7 +196,26 @@ struct ReaderView: View {
             ZStack {
                 Color.roomBackground.ignoresSafeArea()
                 HStack(spacing: 0) {
+                    // THE VOID FIX. The spread is WIDTH-constrained on a portrait
+                    // phone, so a full-height stage centred it and left ~222pt of
+                    // dead black above the page (measured) and as much below.
+                    // The stage is now a band that starts directly under the
+                    // chrome and is exactly as tall as the page can actually be —
+                    // nothing is scaled, nothing is cropped, the black is simply
+                    // no longer reserved. What it stops reserving is handed to the
+                    // dock below (see `restingDetentHeight`).
+                    // Tenet 3 — the layout is a DERIVATIVE OF THE DATA (the page's
+                    // own aspect × how many pages are on the rung), never a magic
+                    // number. 01-foundations.md:20,226.
                     stage
+                        .frame(height: wide ? nil : stageBand(width: geo.size.width - railW),
+                               alignment: .top)
+                        .frame(maxHeight: .infinity, alignment: wide ? .center : .top)
+                        // The stage already begins below the status bar, so the
+                        // inset is the chrome's ABSOLUTE bottom minus the safe area
+                        // the stage was given for free — adding the full value
+                        // double-counted it and left ~51pt of void behind.
+                        .padding(.top, wide ? 0 : max(0, chromeBottomInset - geo.safeAreaInsets.top))
                         .scaleEffect(1 - min(dragY, 320) / 1600, anchor: .center)
                         .offset(y: max(0, dragY))
                         .opacity(Double(1 - min(dragY, 320) / 560))
@@ -236,16 +255,50 @@ struct ReaderView: View {
                 }
             }
             .animation(.easeOut(duration: 0.25), value: boutique)
-            .onAppear { applyMode(wide: wide) }
+            .onAppear {
+                applyMode(wide: wide)
+                // The selection must name a detent that EXISTS in the set, or the
+                // sheet falls back and the derived rest height is never applied.
+                syncRestingDetent(fullHeight: fullScreenHeight(geo), width: geo.size.width)
+            }
             .onChange(of: wide) { _, now in applyMode(wide: now) }
+            // A rung change (spread ⇄ single page) changes the page's height, so
+            // the dead space it leaves changes with it — the dock follows the data.
+            .onChange(of: model.rung) { _, _ in
+                syncRestingDetent(fullHeight: fullScreenHeight(geo), width: geo.size.width)
+            }
             // The portrait dock — a glass bottom sheet, at rest a slim grabber so
             // the page reads full-bleed; swipe up for the analyst depth. It yields
             // to a nav overlay (Contents/Grid) so the overlay owns the full screen
             // — a system sheet would otherwise float above the overlay.
-            .sheet(isPresented: Binding(get: { portraitDock && !wide && !showContents && !showGrid && boutique == nil },
-                                        set: { portraitDock = $0 })) {
+            .sheet(isPresented: Binding(
+                get: { portraitDock && !wide && !showContents && !showGrid && boutique == nil },
+                // BUG FIX: the guard conditions above drive this binding false as a
+                // SIDE EFFECT of an overlay (Contents / Grid / Boutique) taking the
+                // screen — and the old `set: { portraitDock = $0 }` PERSISTED that
+                // false. Using the page grid once retired the analyst dock for the
+                // rest of the session (reproduced on device: open grid → jump to a
+                // page → no dock, ever). Dismissal is disabled anyway
+                // (`interactiveDismissDisabled`), so the only legitimate write is
+                // the restore.
+                set: { if $0 { portraitDock = true } })) {
                 AnalystDock(model: model, onOpenBoutique: { org, name in boutique = BoutiqueRef(org: org, name: name) })
-                    .presentationDetents([Self.handleDetent, Self.peekDetent, Self.expandedDetent], selection: $model.detent)
+                    // The resting detent is DERIVED, not chosen: it is exactly the
+                    // space the page cannot occupy. The dock therefore rests LARGER
+                    // than the old 96pt handle while covering zero points of the
+                    // spread — the owner's "don't shrink it" and a readable page are
+                    // not in tension once the void stops eating the difference.
+                    // This is Apple's detent model and the Badge Contract in the same
+                    // gesture: show the depth, let the reader commit to more
+                    // (click-anxiety-and-trust.md §IV).
+                    .presentationDetents(
+                        // FULL screen height: a detent is measured against the whole
+                        // sheet container, but `geo.size.height` excludes the safe
+                        // areas — passing it left a 67pt strip of black between the
+                        // page and the dock (measured).
+                        [.height(restingDetentHeight(screen: fullScreenHeight(geo), width: geo.size.width)),
+                         Self.expandedDetent],
+                        selection: $model.detent)
                     .presentationBackgroundInteraction(.enabled(upThrough: Self.expandedDetent))
                     .presentationBackground(.ultraThinMaterial)
                     .presentationCornerRadius(28)
@@ -406,6 +459,53 @@ struct ReaderView: View {
         .animation(.easeInOut(duration: 0.2), value: model.zoomed)
     }
 
+    // ─── Derived stage geometry (the void fix) ───────────────────────────────
+    //
+    // Measured on device before this change (iPhone 17 Pro, 874pt tall, page 6
+    // of issue #11): chrome ended at 96.7pt, the spread rendered 318.7–580.7pt.
+    // 222pt of black above the page, 293pt below, page = 30% of the screen.
+    // Nothing lived in either band.
+
+    /// The chrome's ABSOLUTE bottom edge (measured on device: the issue pill ends
+    /// at ~118pt from the top of the screen, safe area included).
+    private var chromeBottomInset: CGFloat { 118 }
+
+    /// A detent is measured against the WHOLE sheet container, but a GeometryReader
+    /// reports its size net of safe areas. Everything here works in absolute screen
+    /// points so the page's bottom edge and the dock's top edge can actually meet.
+    private func fullScreenHeight(_ geo: GeometryProxy) -> CGFloat {
+        geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+    }
+
+    /// Point `model.detent` at the derived resting height. Only moves the dock
+    /// when it is AT REST — a reader who has pulled the dock up to `expanded`
+    /// keeps it there (never yank a surface out from under an open hand).
+    private func syncRestingDetent(fullHeight: CGFloat, width: CGFloat) {
+        guard width > 0, fullHeight > 0 else { return }
+        let rest = PresentationDetent.height(restingDetentHeight(screen: fullHeight, width: width))
+        if model.detent != Self.expandedDetent { model.detent = rest }
+    }
+
+    /// The page's own aspect decides the band. A resting spread is two bound
+    /// pages side by side (≈1.41:1); the page rung is one page (≈0.707:1). The
+    /// stage is never taller than the space beneath the chrome.
+    private func stageBand(width: CGFloat) -> CGFloat {
+        guard width > 0 else { return 0 }
+        // MEASURED from the rendered spread, not assumed: pages 6–7 fit 402pt wide
+        // in 262pt tall, i.e. 201 × 262 per page = 0.767. L'Officiel's trim is
+        // wider than ISO — using 0.707 left a 22pt slack band the page never used.
+        let pageAspect: CGFloat = 0.767                       // page trim, w ÷ h
+        let n = CGFloat(model.rung == .page ? 1 : max(pagesFor(model.page).count, 1))
+        return width / (pageAspect * n)
+    }
+
+    /// The dock's resting height = everything the page cannot use. Floored so the
+    /// dock is always a real surface, capped so it can never crowd the page.
+    private func restingDetentHeight(screen: CGFloat, width: CGFloat) -> CGFloat {
+        let free = screen - chromeBottomInset - stageBand(width: width)
+        return max(150, min(free, screen * 0.62))
+    }
+
     /// In portrait the drawer's grabber owns the very bottom; lift the scrubber
     /// to sit just above it.
     private var bottomScrubberInset: CGFloat { 104 }
@@ -481,7 +581,10 @@ struct ReaderView: View {
         if let s = subject {
             Haptics.press()
             withAnimation(.easeOut(duration: 0.18)) { model.lifted = s; model.liftedPage = n }
-            if model.detent == Self.handleDetent { model.detent = Self.peekDetent }
+            // Lifting a subject is a request for depth — take the dock all the way
+            // up. (It used to step handle→peek; neither is in the detent set now
+            // that the resting height is derived from the page.)
+            if model.detent != Self.expandedDetent { model.detent = Self.expandedDetent }
         } else if model.lifted != nil {
             withAnimation(.easeOut(duration: 0.15)) { model.clearLift() }
         } else {

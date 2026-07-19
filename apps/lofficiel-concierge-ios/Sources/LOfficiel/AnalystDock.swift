@@ -45,6 +45,15 @@ struct AnalystDock: View {
     @State private var entity: MagazineService.EntitySummary?
     @State private var entityLoading = false
     @State private var cover: MagazineService.CoverInfo?
+    /// THE BADGE CONTRACT's single piece of state — the one open disclosure,
+    /// keyed. One at a time keeps the panel legible and makes "tap another"
+    /// behave identically to "tap again" (click-anxiety-and-trust.md §IV:
+    /// predictability is the whole product).
+    @State private var openBadge: String?
+    /// The advertiser's archive footprint, loaded for the ad panel AT REST so a
+    /// badge can state its depth BEFORE the tap (ibid. "Depth Indication").
+    @State private var adBrand: MagazineService.EntitySummary?
+    @State private var adBrandLoading = false
     /// The cover star as an entity (keyed by the per-variant `issue.title`, which
     /// is reliable where the collapsed `cover_star` metadata is not) — carries the
     /// real feature story + boutique + faces for the cover powerhouse.
@@ -56,6 +65,16 @@ struct AnalystDock: View {
     private var section: MagazineService.Story? { model.currentSection }
     /// A cover spread — page 1, or a spine row of kind "cover".
     private var isCover: Bool { section?.kind == "cover" || model.spreadPages.contains(1) }
+
+    /// The advertiser on this spread (a single-section ad, or the ad half of a
+    /// straddle) — the key the resting panel loads its archive depth for.
+    private var currentAdBrand: String? {
+        guard route == .spread, !isCover else { return nil }
+        for g in spreadSectionGroups where g.section?.kind == "ad" {
+            if let n = dedupBrands(scoped(g.pages).brands).first?.name, !n.isEmpty { return n }
+        }
+        return nil
+    }
 
     /// One page-run of the current spread that shares a spine section — the unit
     /// the per-page-section contract renders. `id` is stable for ForEach.
@@ -105,13 +124,25 @@ struct AnalystDock: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) { routeBody }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 28)
+                    // Bottom clearance for the pinned totals row — the last badge
+                    // ("Where to shop it") was being clipped by the footer divider.
+                    .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 52)
             }
             .scrollIndicators(.hidden)
             footer
         }
+        // The advertiser's depth is loaded AT REST so the badges can state their
+        // counts before the tap (click-anxiety-and-trust.md §IV Depth Indication).
+        .task(id: currentAdBrand) {
+            guard let name = currentAdBrand else { adBrand = nil; return }
+            if let a = adBrand, a.name.lowercased() == name.lowercased() { return }
+            adBrand = nil
+            adBrandLoading = true; defer { adBrandLoading = false }
+            adBrand = try? await MagazineService.entitySummary(type: "brand", name: name)
+        }
         .onChange(of: model.page) { _, _ in
             expanded = false
+            openBadge = nil                 // a page turn closes the disclosure
             if programmatic { programmatic = false; return }   // dock jump/restore — history owns it
             // A reading swipe while drilled returns to the spread view, but the
             // history survives so the last drill/jump is still one Back away (L13).
@@ -144,7 +175,9 @@ struct AnalystDock: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                Eyebrow(headerEyebrow)
+                // Empty ⇒ no eyebrow at all. The ad panel suppresses it so the
+                // red kicker doesn't headline a disclosure (tenet 7).
+                if !headerEyebrow.isEmpty { Eyebrow(headerEyebrow) }
                 if let title = headerTitle {
                     Text(title)
                         .font(.didot(26)).tracking(-0.3).foregroundStyle(Color.roomInk)
@@ -177,6 +210,9 @@ struct AnalystDock: View {
             if isCover { return "The cover" }
             if isStraddle { return "On this spread" }
             if story != nil { return "Story" }
+            // An ad spread shows NO red kicker — the brand's mark is the header
+            // and "Advertisement" is a gray footnote at the foot of the panel.
+            if section?.kind == "ad" { return "" }
             return section?.kindLabel ?? "On this spread"
         case .story:  return "The story · pp. \(story?.pageStart ?? 0)–\(story?.pageEnd ?? 0)"
         case .cover:  return "The cover"
@@ -398,20 +434,154 @@ struct AnalystDock: View {
 
     // ─── Ad: a brand portal + a route to a human ──────────────────────────────
 
+    // The ad panel is the ADVERTISER'S PORTAL, not a taxonomy of itself.
+    // Cut on doctrine:
+    //   "WHOSE PAGE IS THIS"  — tenet 2 / the interface narrating its own engine.
+    //                           The brand's mark at full size says it already.
+    //   "Tap the brand — …"   — a tooltip explaining a failed affordance. The
+    //                           label + count IS the preview now
+    //                           (click-anxiety-and-trust.md §IV Depth Indication).
+    //   red "ADVERTISEMENT"   — demoted to the gray disclosure at the foot;
+    //                           tenet 7, color is data, not a headline.
     @ViewBuilder
     private func adBody(_ e: MagazineService.PageEntities) -> some View {
         let b = dedupBrands(e.brands)
         if b.isEmpty {
             emptyLine("Advertisement — brand not identified yet.")
         } else {
-            section("Whose page is this") {
-                flow(b.map(\.self)) { brandPill($0) }
-                Text("Tap the brand — footprint, every page, where to shop it.")
-                    .font(.avenir(10)).foregroundStyle(Color.roomInkFaint).padding(.top, 2)
+            brandPortal(b[0].name)
+            if b.count > 1 {
+                section("Also on this page") { flow(b.dropFirst().map(\.self)) { brandPill($0) } }
             }
             if !e.credits.isEmpty { section("The pieces") { pieceRows(e.credits) } }
         }
-        concierge("Talk to the concierge about this", kind: "ad", subject: b.first?.name ?? issue.title)
+        // Demoted: a route to a human, not the loudest element on the panel.
+        concierge("Ask the concierge", kind: "ad",
+                  subject: b.first?.name ?? issue.title, prominence: .secondary)
+        adDisclosure
+    }
+
+    /// The advertiser AT FULL STRENGTH: its own mark beside its name set in the
+    /// magazine's display face. The old gray chip in the UI font was a datum you
+    /// could not read as an identity (tenet 1 — a datum you can't drill is a
+    /// failure; tenet 4 — beauty is functionality, in the house's own idiom).
+    /// `BrandMark` already exists (Inquiry.swift:84) and resolves the brand's
+    /// real favicon, falling back to a Didot initial — reused, not re-minted
+    /// ([[feedback_develop_from_what_exists]]).
+    @ViewBuilder
+    private func brandPortal(_ name: String) -> some View {
+        let s = (adBrand?.name.lowercased() == name.lowercased()) ? adBrand : nil
+        let here = brandPagesInIssue(name)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                BrandMark(brand: name, size: 40)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(.didot(30)).foregroundStyle(Color.roomInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                    // Depth BEFORE the tap. Absent layers degrade honestly —
+                    // never a placeholder number (tenet 8, cardinal).
+                    if let s, s.total > 0 {
+                        Text("\(s.total) pages · \(s.issues) \(s.issues == 1 ? "issue" : "issues")")
+                            .font(.avenir(11)).monospacedDigit().foregroundStyle(Color.roomInkSoft)
+                    } else if adBrandLoading {
+                        Text("Reading the archive…").font(.avenir(11)).foregroundStyle(Color.roomInkFaint)
+                    } else {
+                        Text("No archive footprint recorded yet.")
+                            .font(.avenir(11)).foregroundStyle(Color.roomInkFaint)
+                    }
+                }
+            }
+            // Every badge below states its depth and expands IN PLACE. A badge
+            // with nothing behind it is not rendered — an empty portal is worse
+            // than no portal (tenet 2: every element earns its slot).
+            if !here.isEmpty {
+                depthBadge("ad:here", "In this issue",
+                           depth: "\(here.count) \(here.count == 1 ? "page" : "pages")") {
+                    flow(here) { p in
+                        Button { Haptics.select(); jump(to: p) } label: { pill("p. \(p)") }
+                            .buttonStyle(.plain)
+                    }
+                }
+            }
+            if let s, s.total > 0 {
+                depthBadge("ad:archive", "Across the archive",
+                           depth: "\(s.total) pages · \(s.issues) \(s.issues == 1 ? "issue" : "issues")") {
+                    VStack(alignment: .leading, spacing: 7) {
+                        if let ads = s.ads, ads > 0 { detailLine("Advertising", "\(ads) pages") }
+                        if let ed = s.editorial, ed > 0 { detailLine("Editorial", "\(ed) pages") }
+                        if let c = s.category, !c.isEmpty { detailLine("Category", c.capitalized) }
+                        Button { Haptics.select(); openEntity("brand", name) } label: {
+                            HStack(spacing: 5) {
+                                Text("Open the full dossier").font(.avenir(12, .medium))
+                                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundStyle(Color.roomRed)
+                            .frame(minHeight: 44, alignment: .leading)      // HIG 44pt floor
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            if let s, !s.alongside.isEmpty {
+                depthBadge("ad:alongside", "Advertises alongside",
+                           depth: "\(s.alongside.count) \(s.alongside.count == 1 ? "house" : "houses")") {
+                    flow(s.alongside) { n in
+                        Button { Haptics.select(); openEntity("brand", n) } label: { pill(n) }
+                            .buttonStyle(.plain)
+                    }
+                }
+            }
+            if let s, !s.stockists.isEmpty {
+                depthBadge("ad:shop", "Where to shop it",
+                           depth: "\(s.stockists.count) \(s.stockists.count == 1 ? "boutique" : "boutiques")") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(s.stockists, id: \.boutique) { st in
+                            Button {
+                                Haptics.select()
+                                if let id = st.orgId { onOpenBoutique(id, st.boutique) }
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text(st.boutique).font(.avenir(12, .medium)).foregroundStyle(Color.roomInk)
+                                    if let lvl = st.level, !lvl.isEmpty {
+                                        Text(lvl.uppercased()).font(.avenir(8, .semibold)).kerning(0.8)
+                                            .foregroundStyle(Color.roomInkFaint)
+                                    }
+                                    Spacer(minLength: 6)
+                                    // An un-counted inventory says so — it never
+                                    // renders a 0 as if it were a stock level.
+                                    Text(st.inventory > 0 ? "\(st.inventory) in stock" : "stock not counted")
+                                        .font(.avenir(10)).monospacedDigit()
+                                        .foregroundStyle(Color.roomInkFaint)
+                                }
+                                .frame(minHeight: 44)                        // HIG 44pt floor
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(st.orgId == nil)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The native-ad disclosure. It is a real obligation, so it stays — but it is
+    /// a footnote, not the headline (tenet 7: the accent is reserved for data).
+    private var adDisclosure: some View {
+        Text("Advertisement")
+            .font(.avenir(9, .medium)).kerning(0.9)
+            .foregroundStyle(Color.roomInkFaint)
+            .padding(.top, 2)
+    }
+
+    /// Pages in THIS issue carrying the brand — read from the same in-memory map
+    /// the panel is built from, so the badge's count and its contents agree.
+    private func brandPagesInIssue(_ name: String) -> [Int] {
+        let key = name.lowercased()
+        return model.entities.compactMap { (n, e) in
+            e.brands.contains { $0.name.lowercased() == key } ? n : nil
+        }.sorted()
     }
 
     /// The masthead spread = the people who made the issue, as an org chart:
@@ -848,28 +1018,178 @@ struct AnalystDock: View {
 
     // ─── Concierge affordance + footer ────────────────────────────────────────
 
-    private func concierge(_ label: String, kind: String, subject: String) -> some View {
+    /// `.secondary` demotes the concierge to a quiet row: on the ad panel the
+    /// brand's own depth is the subject, and a bordered full-width button was
+    /// out-shouting it (tenet 2 — every element earns its slot, and only one
+    /// element can be the loudest).
+    enum Prominence { case primary, secondary }
+
+    private func concierge(_ label: String, kind: String, subject: String,
+                           prominence: Prominence = .primary) -> some View {
         Button { Haptics.select(); go(.inquiry(kind: kind, subject: subject)) } label: {
             HStack(spacing: 6) {
                 Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 12))
                 Text(label).font(.avenir(12, .medium))
+                if prominence == .secondary { Spacer(minLength: 0) }
             }
-            .foregroundStyle(Color.roomInk)
-            .frame(maxWidth: .infinity, minHeight: 46)
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline, lineWidth: 1))
+            .foregroundStyle(prominence == .primary ? Color.roomInk : Color.roomInkSoft)
+            // Demoted in weight, NEVER in hit area — still a 44pt+ target.
+            .frame(maxWidth: .infinity, minHeight: prominence == .primary ? 46 : 44,
+                   alignment: prominence == .primary ? .center : .leading)
+            .overlay {
+                if prominence == .primary {
+                    RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline, lineWidth: 1)
+                }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).padding(.top, 2)
     }
 
+    // ─── THE BADGE CONTRACT ───────────────────────────────────────────────────
+    //
+    // "I will show you more. I will not take you away."
+    //   — click-anxiety-and-trust.md §IV. The four properties that earn trust:
+    //     PREDICTABLE      every badge in this dock behaves identically;
+    //     REVERSIBLE       tap again collapses (the drawer's swipe-down still
+    //                      works — the gesture that closes is never the gesture
+    //                      that explores);
+    //     ADDITIVE         the panel opens BENEATH the badge; the parent stays
+    //                      on screen ("expansion augments context", ibid.);
+    //     DEPTH INDICATION the count rides on the badge BEFORE the tap — the
+    //                      "1991 · 847" preview that "forms the mental model
+    //                      before the action" (ibid. "Depth Indication").
+    // Tenet 1 (EVERYTHING IS A BUTTON): "never ship a static number." Each of
+    //   these counts was previously dead text.
+    // Tenet 7 (STRUCTURE BEFORE COLOR): no accent fill, no tint — structure and
+    //   the 44pt rhythm carry it. "The absence of color IS the design"
+    //   (01-foundations.md:171); the red on this panel stays data-only.
+    // The glass is `.interactive()` because the measured audit showed plain
+    //   Buttons under a non-interactive glassEffect register ZERO press feedback
+    //   (mean |Δ| 0.30–1.15 vs 12.83 for interactive glass).
+    @ViewBuilder
+    private func depthBadge<C: View>(_ key: String, _ label: String, depth: String?,
+                                     @ViewBuilder _ content: @escaping () -> C) -> some View {
+        let isOpen = openBadge == key
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                Haptics.select()
+                withAnimation(.easeInOut(duration: 0.22)) { openBadge = isOpen ? nil : key }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(label).font(.avenir(12, .medium)).foregroundStyle(Color.roomInk)
+                    if let depth, !depth.isEmpty {
+                        Text(depth).font(.avenir(11)).monospacedDigit()
+                            .foregroundStyle(Color.roomInkFaint)
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.roomInkFaint)
+                        .rotationEffect(.degrees(isOpen ? 180 : 0))
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)  // HIG 44pt floor
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
+                .contentShape(RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+
+            if isOpen {
+                // Additive: the parent badge is still above this, unmoved.
+                VStack(alignment: .leading, spacing: 10) { content() }
+                    .padding(.top, 12).padding(.horizontal, 2).padding(.bottom, 2)
+            }
+        }
+    }
+
+    // ─── Footer: the issue's totals, each one a portal ────────────────────────
+    //
+    // These three counts were the best buttons on the sheet and they were dead
+    // text (tenet 1: "never ship a static number"). Same contract as every other
+    // badge; the expansion opens ABOVE the row so the row itself — the parent
+    // context — never moves off screen.
     @ViewBuilder
     private var footer: some View {
         let t = model.totals
         if t.brands + t.people + t.credits > 0 {
             Divider().overlay(Color.roomHairline)
-            Text("Across the issue · \(t.brands) brands · \(t.people) people · \(t.credits) credits".uppercased())
-                .font(.avenir(9, .medium)).kerning(0.8).foregroundStyle(Color.roomInkFaint)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 11)
+            VStack(alignment: .leading, spacing: 0) {
+                if let key = openBadge, key.hasPrefix("issue:") {
+                    issueExpansion(key)
+                        .padding(.horizontal, 20).padding(.top, 12)
+                }
+                HStack(spacing: 8) {
+                    issueBadge("issue:brands",  "Brands",  t.brands)
+                    issueBadge("issue:people",  "People",  t.people)
+                    issueBadge("issue:credits", "Credits", t.credits)
+                }
+                .padding(.horizontal, 20).padding(.vertical, 10)
+            }
         }
+    }
+
+    /// One issue-total badge. Compact (three across) but behaviourally IDENTICAL
+    /// to every other badge — same state, same toggle, same reversibility.
+    private func issueBadge(_ key: String, _ label: String, _ count: Int) -> some View {
+        let isOpen = openBadge == key
+        return Button {
+            Haptics.select()
+            withAnimation(.easeInOut(duration: 0.22)) { openBadge = isOpen ? nil : key }
+        } label: {
+            VStack(spacing: 1) {
+                Text("\(count)").font(.didot(19)).monospacedDigit().foregroundStyle(Color.roomInk)
+                Text(label.uppercased()).font(.avenir(8, .semibold)).kerning(0.9)
+                    .foregroundStyle(Color.roomInkFaint)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)                      // HIG 44pt floor
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The opened issue-total, drawn from the SAME in-memory entity map the
+    /// counts are computed from — real names, never a sample (tenet 8).
+    @ViewBuilder
+    private func issueExpansion(_ key: String) -> some View {
+        let names = issueNames(for: key)
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(key == "issue:brands" ? "Every brand in this issue"
+                       : key == "issue:people" ? "Every name in this issue"
+                                               : "Every credit in this issue")
+            if names.isEmpty {
+                emptyLine("Not tagged in this issue yet.")
+            } else {
+                ScrollView {
+                    flow(names) { n in
+                        Button { Haptics.select()
+                                 openEntity(key == "issue:brands" ? "brand" : "person", n) }
+                            label: { pill(n) }
+                            .buttonStyle(.plain)
+                    }
+                }
+                .frame(maxHeight: 168)
+                .scrollIndicators(.hidden)
+            }
+        }
+    }
+
+    /// Deduped, sorted names behind each total — computed from `model.entities`,
+    /// the same source `MagazineService.totals` counts, so the badge can never
+    /// disagree with the number printed on it.
+    private func issueNames(for key: String) -> [String] {
+        var seen = Set<String>(); var out: [String] = []
+        for (_, e) in model.entities.sorted(by: { $0.key < $1.key }) {
+            let src: [String]
+            switch key {
+            case "issue:brands":  src = e.brands.map(\.name)
+            case "issue:people":  src = e.people.filter(\.isFace).map(\.name)
+            default:              src = e.credits.compactMap { $0.brand }
+            }
+            for n in src where !n.isEmpty && seen.insert(n.lowercased()).inserted { out.append(n) }
+        }
+        return out.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     // ─── Small primitives ─────────────────────────────────────────────────────
