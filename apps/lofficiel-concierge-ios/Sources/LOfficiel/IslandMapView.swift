@@ -28,6 +28,11 @@ struct IslandMapView: View {
     /// colour; "the absence of color IS the design" (01-foundations.md:171).
     @AppStorage("readerRoom") private var roomRaw = ReaderRoom.system.rawValue
     private var room: ReaderRoom { ReaderRoom(rawValue: roomRaw) ?? .system }
+    @State private var fullDossier: ConciergeService.MapPin?  // the deep Form
+    /// The drawer's two heights, as fractions of the screen. `rest` is the third
+    /// that used to be dead ocean; open matches the reader's expanded fraction so
+    /// the same pull reaches the same place on both screens.
+    @State private var dockOpen = false
     @State private var loupeMode = false                     // the jeweler's glass
     @State private var examining: ConciergeService.MapPin?  // loupe release target
     @State private var visibleRegion: MKCoordinateRegion?
@@ -69,13 +74,27 @@ struct IslandMapView: View {
                 span: MKCoordinateSpan(latitudeDelta: 0.009, longitudeDelta: 0.012)))
         }
         #endif
+        // CAMERA SHIFTED SOUTH for the drawer. The map stays full-bleed (glass
+        // wants something to refract), but a camera centred on the island would
+        // now put a third of St Barth behind the dock. Centring 0.19 of a span
+        // south lands the island in the middle of the VISIBLE band above the
+        // drawer — otherwise the composition trades dead ocean for hidden island,
+        // which is the same tenet-2 failure pointing the other way.
+        let span = 0.075
         return .region(MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: 17.905, longitude: -62.83),
-            span: MKCoordinateSpan(latitudeDelta: 0.075, longitudeDelta: 0.11)))
+            center: CLLocationCoordinate2D(latitude: 17.905 - span * 0.19, longitude: -62.83),
+            span: MKCoordinateSpan(latitudeDelta: span, longitudeDelta: 0.11)))
     }()
 
     private var visible: [ConciergeService.MapPin] {
         activeCategories.isEmpty ? pins : pins.filter { activeCategories.contains($0.concierge_category) }
+    }
+
+    /// Rest = the third of the screen that used to be dead ocean. Open = the
+    /// reader's expanded fraction, so one learned pull serves both screens.
+    private var dockHeight: CGFloat {
+        let h = canvasSize.height > 0 ? canvasSize.height : 874
+        return dockOpen ? h * 0.90 : h * 0.38
     }
 
     /// Ground-true stone: a loupe must never outgrow the building it marks.
@@ -376,6 +395,21 @@ struct IslandMapView: View {
                 } label: {
                     Image(systemName: imagery ? "map" : "globe.americas.fill")
                 }
+                .accessibilityLabel(imagery ? "Show the plain map" : "Show satellite imagery")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                // The loupe, relocated out of the bottom-left FAB and given its
+                // OWN glyph. It was a second magnifying-glass competing with the
+                // toolbar's search — same icon, different outcome, which is the
+                // unpredictability the anxiety taxonomy names as the enemy.
+                Button {
+                    loupeMode.toggle()
+                    loupeMode ? Haptics.press() : Haptics.touch()
+                } label: {
+                    Image(systemName: loupeMode ? "circle.dashed.inset.filled" : "circle.dashed")
+                        .foregroundStyle(loupeMode ? Color.lofficielGold : Color.primary)
+                }
+                .accessibilityLabel(loupeMode ? "Turn the loupe off" : "Turn the loupe on")
             }
         }
         .overlay(alignment: .top) {
@@ -442,23 +476,15 @@ struct IslandMapView: View {
                 }
             }
         }
-        .overlay(alignment: .bottomLeading) {
-            Button {
-                loupeMode.toggle()
-                loupeMode ? Haptics.press() : Haptics.touch()
-            } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.title3)
-                    .frame(width: 46, height: 46)
-                    .glassEffect(loupeMode ? .regular.tint(Color.lofficielGold.opacity(0.5)) : .regular, in: .circle)
-            }
-            .padding(.leading)
-            .padding(.bottom, 64)
-        }
-        .sheet(item: $selected) { pin in
-            DossierSheet(pin: pin)
-                .presentationDetents([.large, .medium])
-        }
+        // The floating magnifier that used to live bottom-left is GONE. It sat
+        // in what is now the drawer's territory, and it was the second
+        // magnifying-glass on one screen — the toolbar's opens Search, this one
+        // toggled the loupe. Two identical icons with different outcomes is the
+        // anxiety taxonomy's worst case ("Will this navigate? Will it expand?
+        // The unknown is the enemy" — click-anxiety-and-trust.md §II), and a
+        // redundancy violation besides (tenet 2). The loupe is a real, distinct
+        // capability, so it MOVED to the toolbar with its own glyph rather than
+        // being deleted.
         .sheet(item: $examining) { pin in
             DossierSheet(pin: pin)
                 .presentationDetents([.large, .medium])
@@ -488,43 +514,49 @@ struct IslandMapView: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .safeAreaInset(edge: .bottom) {
-            // The monogram is the action (operator's call): tap = the brief,
-            // hold = the agent on your own subscription (first-haptic key
-            // onboarding). No jargon on the button.
-            Image("LOfficielWordmark")
-                .resizable()
-                .renderingMode(.template)
-                .scaledToFit()
-                .frame(height: 17)
-                .foregroundStyle(Color.lofficielGold)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .glassEffect(.regular.tint(Color.lofficielGold.opacity(0.28)).interactive(), in: .capsule)
-                .contentShape(Capsule())
-                // A Button, not a bare tap gesture: it cancels when the finger
-                // slides off (a tap gesture does not), carries the button trait
-                // for VoiceOver / Switch Control, and is focusable by keyboard.
-                .onTapGesture { Haptics.touch(); navBrief = true }
-                // `maximumDistance` was never set, so the 0.45s timer fired even
-                // when the finger had already left the control — reproduced on
-                // device: a 0.4s hold plus a drag away still opened the agent
-                // sheet. System long-presses cancel on drag-off; this now does.
-                // NOTE: this makes the hidden gesture behave correctly. It does
-                // NOT make it discoverable — there is still no affordance saying
-                // the hold exists. That needs an owner decision (see report).
-                .onLongPressGesture(minimumDuration: 0.45, maximumDistance: 10) {
-                    Haptics.press()
-                    showingAgent = true
+        // ─── THE ISLAND'S DRAWER ─────────────────────────────────────────
+        // An IN-HIERARCHY overlay, deliberately NOT a system sheet. I built it
+        // as a `.sheet` first and it failed on device: with a sheet presented,
+        // MapKit annotations stop receiving taps (SwiftUI overlays like the
+        // chips still work — verified both ways), which kills the one
+        // interaction this composition exists for. `presentationBackground-
+        // Interaction` does not reach the map's own gesture recognisers.
+        // This repo already knew: NavSheets.swift:9-11 uses an in-hierarchy
+        // overlay for the reader's Contents/Grid because "a system sheet would
+        // otherwise float above the overlay". Same lesson, same remedy.
+        //
+        // Two heights, dragged between — the reader's grammar, kept by hand.
+        .overlay(alignment: .bottom) {
+            IslandDock(pins: pins, selected: $selected,
+                       onFullDossier: { fullDossier = $0 },
+                       onBrief: { navBrief = true },
+                       onAgent: { showingAgent = true })
+                .frame(height: dockHeight)
+                .background(.ultraThinMaterial)
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
+                .overlay(alignment: .top) {
+                    Capsule().fill(Color.roomInkFaint.opacity(0.5))
+                        .frame(width: 40, height: 5).padding(.top, 8)
                 }
-                // The mark is not a label. Until the copy is decided, at least
-                // name the control for assistive tech instead of announcing an
-                // unlabelled image.
-                .accessibilityElement()
-                .accessibilityLabel("Start a brief with the house")
-                .accessibilityHint("Double tap and hold to open the concierge")
-                .accessibilityAddTraits(.isButton)
-                .padding(.horizontal)
-                .padding(.bottom, 6)
+                .shadow(color: .black.opacity(0.25), radius: 12, y: -2)
+                .gesture(
+                    DragGesture(minimumDistance: 8)
+                        .onEnded { v in
+                            let up = v.translation.height < -40 || v.predictedEndTranslation.height < -120
+                            let down = v.translation.height > 40 || v.predictedEndTranslation.height > 120
+                            guard up || down else { return }
+                            Haptics.detent()
+                            withAnimation(.easeOut(duration: 0.25)) { dockOpen = up }
+                        }
+                )
+                .animation(.easeOut(duration: 0.25), value: dockOpen)
+                .ignoresSafeArea(edges: .bottom)
+        }
+        // The deep Form stays where it was — the drawer carries the summary and
+        // the badges; this is the full record when the reader asks for it.
+        .sheet(item: $fullDossier) { pin in
+            DossierSheet(pin: pin)
+                .presentationDetents([.large, .medium])
         }
         // The map is the backdrop (operator): the brief and the thread are
         // GLASS over the living island, never a painted page.
@@ -729,5 +761,261 @@ private struct PinSheet: View {
             .navigationTitle(pin.displayName)
             .navigationBarTitleDisplayMode(.inline)
         }
+    }
+}
+
+// ─── The island's drawer ─────────────────────────────────────────────────────
+//
+// The island now has the READER'S SHAPE: subject above, instrument below,
+// everything expanding in place. Two problems this composition answers.
+//
+// 1. The front door's bottom third was ocean that earned nothing — the largest
+//    region on the screen carrying no information (tenet 2: every element earns
+//    its slot or is cut).
+// 2. A pin tap threw a MODAL over the map. That is precisely the move the Badge
+//    Contract exists to avoid: "Navigation replaces context. Expansion augments
+//    context. The user's working memory doesn't have to release the old
+//    information to absorb the new" (click-anxiety-and-trust.md §IV, Visual
+//    Continuity). The island is the context; covering it to describe one pin
+//    threw away the thing the pin was located in.
+//
+// At rest the drawer is the island's INDEX — the same categories the chips
+// filter by, now as entry points that lead somewhere instead of only subtracting
+// pins. Select a pin and the same drawer becomes that place. The map stays live
+// underneath (`presentationBackgroundInteraction`), so nothing is ever covered.
+struct IslandDock: View {
+    let pins: [ConciergeService.MapPin]
+    @Binding var selected: ConciergeService.MapPin?
+    var onFullDossier: (ConciergeService.MapPin) -> Void
+    var onBrief: () -> Void
+    var onAgent: () -> Void
+
+    @State private var openKey: String?
+    @State private var dossier: ConciergeService.Dossier?
+    @State private var loading = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 12)
+            Divider().overlay(Color.roomHairline)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let pin = selected { placeBody(pin) } else { indexBody }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Clearance for the pinned CTA below — without it the last row
+                // ("Open the full dossier") sits under the footer divider.
+                .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 76)
+            }
+            .scrollIndicators(.hidden)
+            ctaFooter
+        }
+        .task(id: selected?.org_id) { await loadDossier() }
+        .onChange(of: selected?.org_id) { _, _ in openKey = nil }
+    }
+
+    /// The house CTA, pinned to the drawer's foot. It used to float in a
+    /// `safeAreaInset` at the bottom of the map — which is now the drawer's
+    /// territory. Pinning it here keeps it reachable in BOTH drawer states and
+    /// puts the primary action on the instrument, the same shape as the analyst
+    /// dock's pinned totals row.
+    /// NOTE: still an unlabelled mark. The copy is an owner decision (flagged
+    /// twice now); this move fixes the collision, not the labelling.
+    private var ctaFooter: some View {
+        VStack(spacing: 0) {
+            Divider().overlay(Color.roomHairline)
+            Image("LOfficielWordmark")
+                .resizable().renderingMode(.template).scaledToFit()
+                .frame(height: 15)
+                .foregroundStyle(Color.lofficielGold)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .glassEffect(.regular.tint(Color.lofficielGold.opacity(0.28)).interactive(), in: .capsule)
+                .contentShape(Capsule())
+                .onTapGesture { Haptics.touch(); onBrief() }
+                .onLongPressGesture(minimumDuration: 0.45, maximumDistance: 10) {
+                    Haptics.press(); onAgent()
+                }
+                .padding(.horizontal, 20).padding(.vertical, 10)
+                .accessibilityElement()
+                .accessibilityLabel("Start a brief with the house")
+                .accessibilityHint("Double tap and hold to open the concierge")
+                .accessibilityAddTraits(.isButton)
+        }
+    }
+
+    // ── Header: the island, or the place ──────────────────────────────────
+    @ViewBuilder
+    private var header: some View {
+        if let pin = selected {
+            HStack(alignment: .center, spacing: 12) {
+                BrandMark(brand: pin.displayName, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(pin.displayName).font(.didot(24)).foregroundStyle(Color.roomInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(IslandMapView.categoryLabel(pin.concierge_category))
+                        .font(.avenir(11)).foregroundStyle(Color.roomInkSoft)
+                }
+                Spacer(minLength: 6)
+                // Back to the index — reversible, the contract's second property.
+                Button { Haptics.select(); selected = nil } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.roomInk)
+                        .frame(width: 44, height: 44)          // HIG floor
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back to the island index")
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                Eyebrow("The island")
+                Text("\(pins.count) places").font(.didot(24)).monospacedDigit()
+                    .foregroundStyle(Color.roomInk)
+            }
+        }
+    }
+
+    // ── At rest: the index. Categories are ENTRY POINTS, not just filters ──
+    @ViewBuilder
+    private var indexBody: some View {
+        if pins.isEmpty {
+            Text("The island hasn’t answered yet.")
+                .font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
+        } else {
+            ForEach(categories, id: \.slug) { cat in
+                DepthBadge(key: "cat:\(cat.slug)", label: cat.label,
+                           depth: "\(cat.count)", openKey: $openKey) {
+                    // Real places, alphabetical — tapping one selects the pin,
+                    // which swaps this same drawer to that place. No navigation.
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(places(in: cat.slug).prefix(60), id: \.org_id) { p in
+                            Button { Haptics.select(); selected = p } label: {
+                                HStack(spacing: 9) {
+                                    Circle().fill(IslandMapView.color(for: p.concierge_category))
+                                        .frame(width: 6, height: 6)
+                                    Text(p.displayName).font(.avenir(12))
+                                        .foregroundStyle(Color.roomInk)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                }
+                                .frame(minHeight: 44)                 // HIG floor
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Divider().overlay(Color.roomHairline)
+                        }
+                        if places(in: cat.slug).count > 60 {
+                            // Honest about the cap rather than silently truncating.
+                            Text("Showing 60 of \(places(in: cat.slug).count) — search for the rest.")
+                                .font(.avenir(10)).foregroundStyle(Color.roomInkFaint)
+                                .padding(.top, 8)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Selected: the place, from its real dossier ─────────────────────────
+    @ViewBuilder
+    private func placeBody(_ pin: ConciergeService.MapPin) -> some View {
+        if let phone = pin.phone, !phone.isEmpty {
+            detail("Phone", phone)
+        }
+        if let mag = dossier?.magazine, mag.total > 0 {
+            DepthBadge(key: "mag", label: "In the magazine",
+                       depth: "\(mag.total) pages · \(mag.issues) \(mag.issues == 1 ? "issue" : "issues")",
+                       openKey: $openKey) {
+                VStack(alignment: .leading, spacing: 7) {
+                    if let ads = mag.ads, ads > 0 { detail("Advertising", "\(ads) pages") }
+                    if let ed = mag.editorial, ed > 0 { detail("Editorial", "\(ed) pages") }
+                }
+            }
+        }
+        if let products = dossier?.products, !products.isEmpty {
+            DepthBadge(key: "products", label: "Products",
+                       depth: "\(products.count)", openKey: $openKey) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(products.prefix(40)) { p in
+                        HStack(spacing: 8) {
+                            Text(p.name).font(.avenir(12)).foregroundStyle(Color.roomInk).lineLimit(1)
+                            Spacer(minLength: 6)
+                            if let price = p.price {
+                                Text("\(p.currency ?? "€")\(Int(price))")
+                                    .font(.avenir(11)).monospacedDigit()
+                                    .foregroundStyle(Color.roomInkFaint)
+                            }
+                        }
+                        .frame(minHeight: 44)
+                        Divider().overlay(Color.roomHairline)
+                    }
+                }
+            }
+        }
+        if let photos = dossier?.photos, !photos.isEmpty {
+            DepthBadge(key: "photos", label: "Photographs",
+                       depth: "\(photos.count)", openKey: $openKey) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(photos.prefix(20), id: \.self) { url in
+                            CachedAsyncImage(url: URL(string: url)) { img in
+                                img.resizable().scaledToFill()
+                            } placeholder: { Color.roomHairline }
+                            .frame(width: 96, height: 72)
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            }
+        }
+        if loading && dossier == nil {
+            Text("Reading the record…").font(.avenir(11)).foregroundStyle(Color.roomInkFaint)
+        } else if dossier != nil, (dossier?.magazine?.total ?? 0) == 0,
+                  (dossier?.products.isEmpty ?? true), (dossier?.photos.isEmpty ?? true) {
+            // Absent layers say so — never a placeholder (tenet 8).
+            Text("Nothing on the record for this door yet.")
+                .font(.avenir(12)).foregroundStyle(Color.roomInkSoft)
+        }
+        Button { Haptics.select(); onFullDossier(pin) } label: {
+            HStack(spacing: 6) {
+                Text("Open the full dossier").font(.avenir(12, .medium))
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(Color.roomRed)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func detail(_ k: String, _ v: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(k.uppercased()).font(.avenir(9, .medium)).kerning(0.8)
+                .foregroundStyle(Color.roomInkFaint)
+            Spacer(minLength: 8)
+            Text(v).font(.avenir(12)).foregroundStyle(Color.roomInk)
+        }
+        .frame(minHeight: 30)
+    }
+
+    // ── Derived, from the same array the map draws ─────────────────────────
+    private var categories: [(slug: String, label: String, count: Int)] {
+        Dictionary(grouping: pins, by: \.concierge_category)
+            .map { (slug: $0.key, label: IslandMapView.categoryLabel($0.key), count: $0.value.count) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.slug < $1.slug }
+    }
+    private func places(in slug: String) -> [ConciergeService.MapPin] {
+        pins.filter { $0.concierge_category == slug }
+            .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+    }
+
+    private func loadDossier() async {
+        dossier = nil
+        guard let pin = selected else { return }
+        loading = true; defer { loading = false }
+        dossier = try? await ConciergeService.dossier(orgId: pin.org_id)
     }
 }

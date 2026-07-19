@@ -140,6 +140,61 @@ struct Eyebrow: View {
     }
 }
 
+// ─── THE BADGE CONTRACT (shared primitive) ──────────────────────────────────
+//
+// "I will show you more. I will not take you away." — click-anxiety-and-trust.md
+// §IV. Lifted out of AnalystDock so the island keeps the SAME promise: the
+// contract's whole value is that "every badge everywhere behaves identically"
+// (ibid., Predictability), and a second surface with its own near-copy would be
+// the thing that breaks it. PREDICTABLE (one implementation), REVERSIBLE (tap
+// again), ADDITIVE (opens beneath; the parent stays), DEPTH INDICATED (the count
+// rides on the badge before the tap).
+//
+// Tenet 1 — a datum you can't drill is a failure; never a static number.
+// Tenet 7 — no accent fill; structure and the 44pt rhythm carry it.
+struct DepthBadge<Content: View>: View {
+    let key: String
+    let label: String
+    var depth: String? = nil
+    @Binding var openKey: String?
+    @ViewBuilder var content: () -> Content
+
+    private var isOpen: Bool { openKey == key }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                Haptics.select()
+                withAnimation(.easeInOut(duration: 0.22)) { openKey = isOpen ? nil : key }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(label).font(.avenir(12, .medium)).foregroundStyle(Color.roomInk)
+                    if let depth, !depth.isEmpty {
+                        Text(depth).font(.avenir(11)).monospacedDigit()
+                            .foregroundStyle(Color.roomInkFaint)
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color.roomInkFaint)
+                        .rotationEffect(.degrees(isOpen ? 180 : 0))
+                }
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)   // HIG floor
+                // `.interactive()`: measured — glass without it registers no press.
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
+                .contentShape(RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+
+            if isOpen {
+                VStack(alignment: .leading, spacing: 10) { content() }
+                    .padding(.top, 12).padding(.horizontal, 2).padding(.bottom, 2)
+            }
+        }
+    }
+}
+
 /// One glass section header used across the dock — a let-spaced ink-soft kicker
 /// on the 8pt grid. The dock's rhythm depends on every section sharing this.
 struct SectionLabel: View {

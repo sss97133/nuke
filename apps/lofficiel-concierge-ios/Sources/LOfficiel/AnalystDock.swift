@@ -1067,40 +1067,14 @@ struct AnalystDock: View {
     // The glass is `.interactive()` because the measured audit showed plain
     //   Buttons under a non-interactive glassEffect register ZERO press feedback
     //   (mean |Δ| 0.30–1.15 vs 12.83 for interactive glass).
+    /// Thin delegate to the shared `DepthBadge` (Theme.swift). The implementation
+    /// moved so the island's drawer keeps the identical contract rather than
+    /// growing a near-copy — predictability is the whole product
+    /// (click-anxiety-and-trust.md §IV).
     @ViewBuilder
     private func depthBadge<C: View>(_ key: String, _ label: String, depth: String?,
                                      @ViewBuilder _ content: @escaping () -> C) -> some View {
-        let isOpen = openBadge == key
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                Haptics.select()
-                withAnimation(.easeInOut(duration: 0.22)) { openBadge = isOpen ? nil : key }
-            } label: {
-                HStack(spacing: 8) {
-                    Text(label).font(.avenir(12, .medium)).foregroundStyle(Color.roomInk)
-                    if let depth, !depth.isEmpty {
-                        Text(depth).font(.avenir(11)).monospacedDigit()
-                            .foregroundStyle(Color.roomInkFaint)
-                    }
-                    Spacer(minLength: 6)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color.roomInkFaint)
-                        .rotationEffect(.degrees(isOpen ? 180 : 0))
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)  // HIG 44pt floor
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
-                .contentShape(RoundedRectangle(cornerRadius: 12))
-            }
-            .buttonStyle(.plain)
-
-            if isOpen {
-                // Additive: the parent badge is still above this, unmoved.
-                VStack(alignment: .leading, spacing: 10) { content() }
-                    .padding(.top, 12).padding(.horizontal, 2).padding(.bottom, 2)
-            }
-        }
+        DepthBadge(key: key, label: label, depth: depth, openKey: $openBadge, content: content)
     }
 
     // ─── Footer: the issue's totals, each one a portal ────────────────────────
