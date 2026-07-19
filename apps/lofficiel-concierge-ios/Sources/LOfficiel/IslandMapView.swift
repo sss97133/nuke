@@ -47,6 +47,9 @@ struct IslandMapView: View {
     @State private var showingSearch = false   // offline directory search
     @State private var showingLibrary = false  // the reading room
     @AppStorage("houseGreeted") private var houseGreeted = false
+    /// One-shot: raised on appear when the house hasn't greeted yet. See the
+    /// sheet's comment for why this is state rather than a derived predicate.
+    @State private var showGreeting = false
     @AppStorage("guestName") private var guestName = ""
     /// The carried directory: downloaded the whole island for offline use.
     enum DirState { case none, downloading, carried }
@@ -83,10 +86,21 @@ struct IslandMapView: View {
         // south lands the island in the middle of the VISIBLE band above the
         // drawer — otherwise the composition trades dead ocean for hidden island,
         // which is the same tenet-2 failure pointing the other way.
-        let span = 0.075
+        // Shift MEASURED, not reasoned. At 0.19 the island still sat in the
+        // lower 64% of the visible band with 156.7pt of empty ocean above it and
+        // its south coast clipped by the drawer. MapKit portrait-fits longitude
+        // and inflates the effective latitude span (~2.3×), so the on-screen
+        // travel per degree is much smaller than the raw span suggests — the
+        // factor had to be found by rendering and measuring, not computed.
+        // Span tightened so St Barth FILLS the band rather than floating in it:
+        // at 0.075/0.11 the island covered 79.9% of the width and only 64.5% of
+        // the band's height. Zooming to ~0.065/0.096 trades the empty northern
+        // ocean for the island itself; the outlying islets fall outside the
+        // frame, which is correct — they hold no pins.
+        let span = 0.065
         return .region(MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: 17.905 - span * 0.19, longitude: -62.83),
-            span: MKCoordinateSpan(latitudeDelta: span, longitudeDelta: 0.11)))
+            center: CLLocationCoordinate2D(latitude: 17.905 - span * 0.35, longitude: -62.83),
+            span: MKCoordinateSpan(latitudeDelta: span, longitudeDelta: 0.096)))
     }()
 
     private var visible: [ConciergeService.MapPin] {
@@ -520,10 +534,24 @@ struct IslandMapView: View {
                 .presentationBackground(.ultraThinMaterial)
                 .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: Binding(get: { !houseGreeted }, set: { if $0 == false { houseGreeted = true } })) {
-            GreetingSheet(guestName: $guestName, onEnter: { houseGreeted = true }, pinCount: pins.count)
+        // AN EVENT, NOT A PREDICATE. This was
+        // `isPresented: Binding(get: { !houseGreeted })` — a derived condition
+        // that wants to be presented CONTINUOUSLY until the flag flips, unlike
+        // the other eight, which are discrete events. That asymmetry is why it
+        // lost silently to an always-true sheet and cost the entire first-run
+        // surface with no error anywhere: it was never "triggered", it was
+        // "true", so whatever else claimed the slot simply won. Fired once on
+        // appear instead, so it competes for the slot exactly like its peers.
+        .sheet(isPresented: $showGreeting) {
+            GreetingSheet(guestName: $guestName,
+                          onEnter: { houseGreeted = true; showGreeting = false },
+                          pinCount: pins.count)
                 .presentationDetents([.medium])
                 .interactiveDismissDisabled(false)
+        }
+        .onChange(of: showGreeting) { _, shown in
+            // Dismissed by swipe rather than the button — still greeted.
+            if !shown { houseGreeted = true }
         }
         .sheet(isPresented: $showingAgent) {
             AgentSheet()
@@ -535,6 +563,9 @@ struct IslandMapView: View {
             NavigationStack { MagazineShelfView() }
         }
         .task {
+            // Raise the greeting ONCE, as an event, before anything else can
+            // claim the sheet slot.
+            if !houseGreeted { showGreeting = true }
             #if DEBUG
             // Screenshot-loop hooks: open any surface on launch (simctl can't
             // tap). LOFFICIEL_DEBUG_ORG=<uuid>|house opens a profile;
