@@ -448,6 +448,24 @@ enum ConciergeService {
         }
     }
 
+    /// The authentication level — the profile's measured position on the
+    /// spectrum absent→embedded, each axis carrying its evidence and, when
+    /// absent, the production service that fills it. The app IS this measure.
+    struct Authentication: Codable {
+        let score: Int
+        let of: Int
+        let band: String            // absent | emerging | established | embedded
+        var axes: [Axis] = []
+        var gaps: [Gap] = []
+        struct Axis: Codable, Hashable {
+            let key: String
+            let present: Bool
+            let evidence: String
+            var dispatch: String? = nil
+        }
+        struct Gap: Codable, Hashable { let need: String; let dispatch: String }
+    }
+
     struct Dossier: Codable {
         let org: DossierOrg?
         let features: [DossierFeature]
@@ -455,6 +473,7 @@ enum ConciergeService {
         var photos: [String] = []
         var story: [StoryEvent] = []
         var identity: OrgIdentity? = nil
+        var authentication: Authentication? = nil
         var magazine: MagazineFootprint? = nil
     }
 

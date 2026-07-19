@@ -167,13 +167,44 @@ struct DossierSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        // The house's own mark — a maison L'Officiel covers.
-                        // Never a competitor directory's badge (the "IN
-                        // L'OFFICIEL" section below carries the real credit).
-                        if idn?.featured == true {
-                            Text("L'OFFICIEL")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Color.lofficielGold)
+                        // The authentication band — where this profile sits on
+                        // the spectrum absent→embedded. The measure IS the app.
+                        if let a = dossier?.authentication {
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text(a.band.uppercased())
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(bandColor(a.band))
+                                Text("\(a.score)/\(a.of) authenticated")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                // ── The record, measured: what's proven, and the gaps as the
+                // production work order (operator: "gaps are the work order").
+                if let a = dossier?.authentication {
+                    Section {
+                        ForEach(a.axes, id: \.key) { axis in
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Image(systemName: axis.present ? "checkmark.seal.fill" : "circle.dotted")
+                                    .font(.caption)
+                                    .foregroundStyle(axis.present ? Color.lofficielGold : Color.secondary)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(axis.key)
+                                        .font(.caption.weight(.medium))
+                                    Text(axis.present ? axis.evidence : (axis.dispatch ?? axis.evidence))
+                                        .font(.caption2)
+                                        .foregroundStyle(axis.present ? .secondary : Color.lofficielGold.opacity(0.85))
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("THE RECORD")
+                    } footer: {
+                        if !a.gaps.isEmpty {
+                            Text("\(a.gaps.count) service\(a.gaps.count == 1 ? "" : "s") would complete this profile — L'Officiel's production framework.")
                         }
                     }
                 }
@@ -475,6 +506,16 @@ struct DossierSheet: View {
         }
         .fullScreenCover(item: $igOpen) { start in
             if let ig { IgFeedPager(feed: ig, start: start) { igOpen = nil } }
+        }
+    }
+
+    /// The spectrum colour: embedded glows gold, absent is quiet.
+    private func bandColor(_ band: String) -> Color {
+        switch band {
+        case "embedded":    return Color.lofficielGold
+        case "established": return Color.lofficielGold.opacity(0.75)
+        case "emerging":    return .secondary
+        default:            return Color.secondary.opacity(0.6)
         }
     }
 
