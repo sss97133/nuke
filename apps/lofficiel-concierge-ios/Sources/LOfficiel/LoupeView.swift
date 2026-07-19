@@ -167,16 +167,13 @@ struct DossierSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if let pages = idn?.guestbook_pages, !pages.isEmpty {
-                            VStack(alignment: .trailing, spacing: 1) {
-                                Text("GUEST BOOK")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(Color.lofficielGold)
-                                Text("p.\(pages.map(String.init).joined(separator: " · p."))")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
+                        // The house's own mark — a maison L'Officiel covers.
+                        // Never a competitor directory's badge (the "IN
+                        // L'OFFICIEL" section below carries the real credit).
+                        if idn?.featured == true {
+                            Text("L'OFFICIEL")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color.lofficielGold)
                         }
                     }
                 }

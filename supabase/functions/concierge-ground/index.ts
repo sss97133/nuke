@@ -183,24 +183,18 @@ async function groundVillas(brief: Brief) {
   });
 }
 
-// The endorsement layer: org_id → its strongest Guestbook feature (menu >
-// editorial > listing > ad). Featured-by-the-house is THE ranking signal —
-// taste is what the house printed, not what a scraper found.
-const FEATURE_RANK: Record<string, number> = { menu: 0, editorial: 1, profile: 2, listing: 3, ad: 4 };
-async function houseEndorsements(): Promise<Map<string, { page: number; printed_page: number | null; feature_kind: string; source_url: string | null }>> {
+// THE HOUSE'S EDIT = L'OFFICIEL'S OWN EDITORIAL (operator 2026-07-19: "too
+// much guest book collusion — guestbook is one of 100 competitors"). Prestige
+// on this app is what L'OFFICIEL printed, never a rival directory. The signal:
+// the org's brand carries an organization_brands link, i.e. it appears in the
+// L'Officiel magazine corpus (the 24+ maisons: LV, Cartier, Chrome Hearts…).
+// The Saint Barth Guest Book is a COMPETITOR — its data may inform internally
+// but is never credited client-facing as an endorsement or a gold badge.
+async function lofficielFeatured(): Promise<Set<string>> {
   const { data, error } = await supabase
-    .from("publication_features")
-    .select("org_id, page, printed_page, feature_kind, source_url")
-    .not("org_id", "is", null);
+    .from("organization_brands").select("organization_id");
   if (error) throw error;
-  const best = new Map<string, { page: number; printed_page: number | null; feature_kind: string; source_url: string | null }>();
-  for (const f of data ?? []) {
-    const cur = best.get(f.org_id);
-    if (!cur || (FEATURE_RANK[f.feature_kind] ?? 9) < (FEATURE_RANK[cur.feature_kind] ?? 9)) {
-      best.set(f.org_id, f);
-    }
-  }
-  return best;
+  return new Set((data ?? []).map((r) => r.organization_id as string));
 }
 
 // PostgREST caps any single response at 1,000 rows. The island outgrew that
@@ -221,7 +215,7 @@ async function pagedAll<T>(build: (from: number, to: number) => PromiseLike<{ da
 async function groundService(need: string) {
   const category = NEED_CATEGORY[need];
   if (!category || category === "villa") return [];
-  const [{ data, error }, endorsements] = await Promise.all([
+  const [{ data, error }, featured] = await Promise.all([
     supabase
       .from("concierge_supply_stbarth")
       .select("org_id, name, city, concierge_category, relevance_tier, price_low, price_high, phone, website, lead_image, source")
@@ -230,28 +224,27 @@ async function groundService(need: string) {
       .order("relevance_tier")
       .order("lead_image", { ascending: false, nullsFirst: false })
       .limit(15),
-    houseEndorsements(),
+    lofficielFeatured(),
   ]);
   if (error) throw error;
 
-  // Endorsed first, then tier, then imaged — the house's edit leads the tray.
+  // L'Officiel's own edit leads the tray, then tier, then imaged.
   const ranked = (data ?? []).sort((a, b) => {
-    const ea = endorsements.has(a.org_id) ? 0 : 1;
-    const eb = endorsements.has(b.org_id) ? 0 : 1;
+    const ea = featured.has(a.org_id) ? 0 : 1;
+    const eb = featured.has(b.org_id) ? 0 : 1;
     if (ea !== eb) return ea - eb;
     if (a.relevance_tier !== b.relevance_tier) return a.relevance_tier - b.relevance_tier;
     return (b.lead_image ? 1 : 0) - (a.lead_image ? 1 : 0);
   }).slice(0, 5);
 
   return ranked.map((s) => {
-    const e = endorsements.get(s.org_id);
-    const house: Claim | null = e
+    const house: Claim | null = featured.has(s.org_id)
       ? {
           label: "the house",
-          value: `Guest Book 2024 · p.${e.printed_page ?? e.page}`,
+          value: "In the pages of L'Officiel",
           status: "GROUNDED",
-          source: e.source_url,
-          method: `publication_${e.feature_kind}`,
+          source: null,
+          method: "lofficiel_editorial",
           observed_at: null,
           bindable: false,
         }
@@ -422,8 +415,8 @@ Deno.serve(async (req: Request) => {
         // logo_url is the mirrored mark (org-assets/marks/) — the stone
         // becomes the store's own face where one exists. All three reads are
         // independent — parallel, or the cold call stacks their latencies.
-        const [endorsements, supply, orgs] = await Promise.all([
-          houseEndorsements(),
+        const [featured, supply, orgs] = await Promise.all([
+          lofficielFeatured(),
           pagedAll<any>((from, to) =>
             supabase
               .from("concierge_supply_stbarth")
@@ -439,7 +432,7 @@ Deno.serve(async (req: Request) => {
               .order("id")
               .range(from, to)),
         ]);
-        const data = supply.filter((r) => r.relevance_tier <= 3 || endorsements.has(r.org_id));
+        const data = supply.filter((r) => r.relevance_tier <= 3 || featured.has(r.org_id));
         const coords: Record<string, { lat: number; lon: number; precision: string; logo: string | null }> = {};
         for (const o of orgs) {
           coords[o.id] = {
@@ -455,19 +448,16 @@ Deno.serve(async (req: Request) => {
         // villa carries no brand mark; the client renders the house glyph.
         const villaIds = new Set(data.filter((r) => r.concierge_category === "villa").map((r) => r.org_id));
         for (const id of villaIds) if (coords[id]) coords[id].logo = null;
-        // Prominence is curated, never inherited: house-featured orgs carry
-        // their Guestbook page and render with a name; the rest are quiet dots.
+        // Prominence is L'Officiel's own edit: gold = a maison the magazine
+        // covers, the rest are quiet dots. No competitor directory confers it.
         const pins = data
           .filter((r) => coords[r.org_id])
-          .map((r) => {
-            const e = endorsements.get(r.org_id);
-            return {
-              ...r,
-              ...coords[r.org_id],
-              featured: !!e,
-              featured_page: e?.printed_page ?? e?.page ?? null,
-            };
-          });
+          .map((r) => ({
+            ...r,
+            ...coords[r.org_id],
+            featured: featured.has(r.org_id),
+            featured_page: null,
+          }));
         // The whisper layer: live pulses ride the map payload — the app's
         // awareness of tonight comes from dated, sourced rows, never copy.
         const { data: pulse } = await supabase
@@ -485,7 +475,7 @@ Deno.serve(async (req: Request) => {
         // device stores it and serves the map & dossiers offline; the network
         // is then only for freshness and binding (a price shows offline from
         // the last snapshot, but NEVER binds without a live re-ground).
-        const endorsements = await houseEndorsements();
+        const featured = await lofficielFeatured();
         const [allSupply, orgRows, { data: pulse }] = await Promise.all([
           pagedAll<any>((from, to) =>
             supabase.from("concierge_supply_stbarth")
@@ -503,7 +493,7 @@ Deno.serve(async (req: Request) => {
             .select("org_id, headline, note, starts_at, ends_at, source")
             .gte("ends_at", new Date().toISOString()).order("starts_at"),
         ]);
-        const supply = allSupply.filter((r) => r.relevance_tier <= 3 || endorsements.has(r.org_id));
+        const supply = allSupply.filter((r) => r.relevance_tier <= 3 || featured.has(r.org_id));
 
         const meta: Record<string, { lat: number; lon: number; precision: string; website: string | null; logo: string | null; m: Record<string, unknown> }> = {};
         for (const o of orgRows) {
@@ -524,7 +514,6 @@ Deno.serve(async (req: Request) => {
             ].filter((u) => typeof u === "string");
             const photos = [...new Set(rawImgs)]
               .filter((u) => !/logo|icon|favicon|placeholder|sprite|map[_.-]|\.svg/i.test(u)).slice(0, 8);
-            const e = endorsements.get(r.org_id);
             const dead = !!md.m.website_dead_at;
             return {
               org_id: r.org_id, name: r.name, concierge_category: r.concierge_category,
@@ -534,7 +523,7 @@ Deno.serve(async (req: Request) => {
               description: (md.m.description as string) ?? null,
               photos,
               lat: md.lat, lon: md.lon, precision: md.precision, logo: md.logo,
-              featured: !!e, featured_page: e?.printed_page ?? e?.page ?? null,
+              featured: featured.has(r.org_id), featured_page: null,
             };
           });
 
@@ -550,9 +539,29 @@ Deno.serve(async (req: Request) => {
           if ((page ?? []).length < 1000) break;
         }
 
+        // group colorway rows per org for the carried directory too
+        const grouped: unknown[] = [];
+        const byOrg = new Map<string, any[]>();
+        for (const p of products as any[]) {
+          const k = String(p.org_id);
+          (byOrg.get(k) ?? byOrg.set(k, []).get(k)!).push(p);
+        }
+        for (const rows of byOrg.values()) {
+          const m = new Map<string, any>();
+          for (const r of rows) {
+            const g = m.get(r.name);
+            if (!g) m.set(r.name, { ...r, price_max: r.price, variants: 1 });
+            else {
+              g.variants += 1;
+              if (r.price != null && (g.price == null || r.price < g.price)) g.price = r.price;
+              if (r.price != null && (g.price_max == null || r.price > g.price_max)) g.price_max = r.price;
+            }
+          }
+          grouped.push(...m.values());
+        }
         return new Response(JSON.stringify({
           version: new Date().toISOString(),
-          orgs, products, pulse: pulse ?? [],
+          orgs, products: grouped, pulse: pulse ?? [],
         }), { headers: { ...CORS, "Cache-Control": "public, max-age=300" } });
       }
       case "dossier": {
@@ -591,6 +600,24 @@ Deno.serve(async (req: Request) => {
         if (orgErr) throw orgErr;
         if (featErr) throw featErr;
         if (prodErr) throw prodErr;
+        // Colorways/sizes arrive as distinct rows sharing a title (Shopify
+        // lists each color as its own product — Lolita Jaca: 172 rows, 81
+        // names; operator: "lot of repeats"). The rows are real and stay in
+        // the substrate; the SERVE groups them: one card per name, price
+        // range + variant count riding along.
+        const groupByName = <T extends { name: string; price: number | null }>(rows: T[]) => {
+          const m = new Map<string, T & { price_max?: number | null; variants?: number }>();
+          for (const r of rows) {
+            const g = m.get(r.name);
+            if (!g) m.set(r.name, { ...r, price_max: r.price, variants: 1 });
+            else {
+              g.variants = (g.variants ?? 1) + 1;
+              if (r.price != null && (g.price == null || r.price < g.price)) g.price = r.price;
+              if (r.price != null && (g.price_max == null || r.price > g.price_max)) g.price_max = r.price;
+            }
+          }
+          return [...m.values()];
+        };
         // The evidence terminal: each feature's actual printed page, served
         // from the house's own mirror (never the ad-wrapped flipbook host).
         let features = feats ?? [];
@@ -691,7 +718,9 @@ Deno.serve(async (req: Request) => {
           if (fp && (fp as any).total > 0) magazine = fp;
         }
 
-        const gb = (features ?? []).map((f) => f.printed_page ?? f.page).filter(Boolean);
+        // Prestige = L'Officiel's own editorial (the magazine footprint),
+        // never the competitor Guest Book (operator 2026-07-19). guestbook_pages
+        // stays empty client-facing — the "IN L'OFFICIEL" block is the credit.
         const identity = {
           org_id: orgId,
           name: org?.name ?? orgRow?.name ?? orgRow?.business_name ?? null,
@@ -704,8 +733,8 @@ Deno.serve(async (req: Request) => {
           lead_image: org?.lead_image ?? null,
           lat: (orgRow as any)?.latitude ?? null,
           lon: (orgRow as any)?.longitude ?? null,
-          featured: gb.length > 0,
-          guestbook_pages: gb,
+          featured: magazine != null,
+          guestbook_pages: [] as number[],
         };
         return new Response(JSON.stringify({
           identity,
@@ -715,7 +744,7 @@ Deno.serve(async (req: Request) => {
             : (orgRow ? { website: siteDead ? null : orgRow.website, description: meta.description ?? null } : null),
           photos,
           features,
-          products: products ?? [],
+          products: groupByName(products ?? []),
           product_count: productCount ?? 0,
           story,
         }), { headers: CORS });
