@@ -341,7 +341,7 @@ struct IslandMapView: View {
                     Haptics.touch()
                     navRequests = true
                 } label: {
-                    Image(systemName: "tray")
+                    Image(systemName: "tray").foregroundStyle(.white)
                 }
             }
             ToolbarItem(placement: .topBarLeading) {
@@ -349,7 +349,7 @@ struct IslandMapView: View {
                     Haptics.touch()
                     showingSearch = true
                 } label: {
-                    Image(systemName: "magnifyingglass")
+                    Image(systemName: "magnifyingglass").foregroundStyle(.white)
                 }
             }
             ToolbarItem(placement: .topBarLeading) {
@@ -357,7 +357,7 @@ struct IslandMapView: View {
                     Haptics.touch()
                     showingLibrary = true
                 } label: {
-                    Image(systemName: "books.vertical")
+                    Image(systemName: "books.vertical").foregroundStyle(.white)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -366,8 +366,8 @@ struct IslandMapView: View {
                 } label: {
                     switch directoryState {
                     case .downloading: ProgressView()
-                    case .carried:     Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.lofficielGold)
-                    case .none:        Image(systemName: "arrow.down.circle")
+                    case .carried:     Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.lofficielRed)
+                    case .none:        Image(systemName: "arrow.down.circle").foregroundStyle(.white)
                     }
                 }
                 .disabled(directoryState == .downloading)
@@ -376,7 +376,7 @@ struct IslandMapView: View {
                 Button {
                     imagery.toggle()
                 } label: {
-                    Image(systemName: imagery ? "map" : "globe.americas.fill")
+                    Image(systemName: imagery ? "map" : "globe.americas.fill").foregroundStyle(.white)
                 }
                 .accessibilityLabel(imagery ? "Show the plain map" : "Show satellite imagery")
             }
@@ -390,7 +390,7 @@ struct IslandMapView: View {
                     loupeMode ? Haptics.press() : Haptics.touch()
                 } label: {
                     Image(systemName: loupeMode ? "circle.dashed.inset.filled" : "circle.dashed")
-                        .foregroundStyle(loupeMode ? Color.lofficielGold : Color.primary)
+                        .foregroundStyle(loupeMode ? Color.lofficielRed : .white)
                 }
                 .accessibilityLabel(loupeMode ? "Turn the loupe off" : "Turn the loupe on")
             }
@@ -691,7 +691,7 @@ struct IslandMapView: View {
 
     static func color(for category: String) -> Color {
         switch category {
-        case "villa":            return .lofficielGold
+        case "villa":            return Color(red: 0.85, green: 0.84, blue: 0.80)  // villa stone (was the retired gold)
         case "dining_nightlife": return .red
         case "retail":           return .purple
         case "experience":       return .blue
@@ -811,9 +811,13 @@ struct IslandDock: View {
             Image("LOfficielWordmark")
                 .resizable().renderingMode(.template).scaledToFit()
                 .frame(height: 15)
-                .foregroundStyle(Color.lofficielGold)
+                // The mark is NOT a datum, so it carries no accent (tenet 7 —
+                // colour is data only; "the absence of color IS the design",
+                // 01-foundations.md:171). Ink on plain glass; the wordmark is
+                // legible because it is the wordmark, not because it is tinted.
+                .foregroundStyle(Color.roomInk)
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .glassEffect(.regular.tint(Color.lofficielGold.opacity(0.28)).interactive(), in: .capsule)
+                .glassEffect(.regular.interactive(), in: .capsule)
                 .contentShape(Capsule())
                 .onTapGesture { Haptics.touch(); onBrief() }
                 .onLongPressGesture(minimumDuration: 0.45, maximumDistance: 10) {

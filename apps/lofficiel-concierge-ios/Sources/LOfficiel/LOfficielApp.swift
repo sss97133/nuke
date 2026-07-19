@@ -9,9 +9,17 @@ import SwiftUI
 import Supabase
 
 extension Color {
-    /// The gold — L'Officiel's ink on Apple's walls (C5). One constant so the
-    /// accent never drifts per-view.
-    static let lofficielGold = Color(red: 0.72, green: 0.60, blue: 0.35)
+    /// GOLD RETIRED (owner, 2026-07-19: "the gold is a mistake. shouldnt be
+    /// gold"). It was a SECOND "one accent" — Theme.swift:25 already declares
+    /// the house red #DE0017 "the one accent, used sparingly", ported from the
+    /// web palette; this constant declared gold the accent alongside it. Two
+    /// accents is no accent. Gold also had no source: L'Officiel's identity is
+    /// red / black / white, and generic gold is exactly the constraint-free
+    /// "luxury" signifier design-is-constraints-not-rules.md:11 names as the
+    /// AI-design failure ("rules without constraints are costume").
+    /// Kept as an alias ONLY so no call site silently keeps a stale colour —
+    /// every one of them now resolves to the house red.
+    static let lofficielGold = Color.lofficielRed
 }
 
 @main
@@ -24,7 +32,7 @@ struct LOfficielApp: App {
         WindowGroup {
             rootView
                 .environmentObject(session)
-                .tint(.lofficielGold)   // the gold, on the walls only
+                .tint(Color.lofficielRed)   // the house's one accent (Theme.swift:25)
         }
     }
 
