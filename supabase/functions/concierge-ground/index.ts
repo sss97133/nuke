@@ -718,6 +718,59 @@ Deno.serve(async (req: Request) => {
           if (fp && (fp as any).total > 0) magazine = fp;
         }
 
+        // THE AUTHENTICATION LEVEL — the profile's position on the spectrum
+        // from absent → deeply embedded (operator 2026-07-19: "our system is a
+        // validator, not a window onto other sources; profiles are a spectrum;
+        // gaps are the work order"). Each axis carries BOTH its evidence (what
+        // proves it, from which witness) and its DISPATCH — the production
+        // service that would fill the gap. The score drills all the way down;
+        // absence is honest, never a clean-looking lie.
+        const gc = (meta.geocode ?? {}) as Record<string, unknown>;
+        const geoVerified = ["field_survey", "applemaps_localsearch", "osm_poi_name_match"].includes(String(gc.source))
+          || gc.apple_confirmed_m != null;
+        const igConn = (conns ?? []).find((c) => c.channel === "instagram" && c.status === "connected");
+        const axes = [
+          {
+            key: "location", present: geoVerified,
+            evidence: geoVerified
+              ? `verified · ${gc.source === "field_survey" ? "walked in person" : gc.source === "applemaps_localsearch" ? "Apple Maps" : gc.source === "osm_poi_name_match" ? "OpenStreetMap" : "Apple-confirmed"}`
+              : (orgRow?.latitude != null ? "a scraped point, uncorroborated" : "unknown"),
+            dispatch: geoVerified ? null : "storefront survey — walk it, GPS-stamp the door",
+          },
+          {
+            key: "mark", present: !!orgRow?.logo_url,
+            evidence: orgRow?.logo_url ? "mirrored mark on file" : "no mark",
+            dispatch: orgRow?.logo_url ? null : "capture the mark from their surface",
+          },
+          {
+            key: "catalogue", present: (productCount ?? 0) > 0,
+            evidence: (productCount ?? 0) > 0 ? `${productCount} pieces` : "no products",
+            dispatch: (productCount ?? 0) > 0 ? null : "ingest their catalogue (Shopify feed / brand input API)",
+          },
+          {
+            key: "feed", present: !!igConn,
+            evidence: igConn ? `@${(igConn.consent as any)?.username ?? "connected"} · live` : "not connected",
+            dispatch: igConn ? null : "Instagram Connect — owner-authorized feed",
+          },
+          {
+            key: "editorial", present: magazine != null,
+            evidence: magazine != null ? `${(magazine as any).total} pages in L'Officiel` : "not in the magazine",
+            dispatch: null, // editorial is earned, not dispatched
+          },
+          {
+            key: "story", present: !!meta.description,
+            evidence: meta.description ? "profile on file" : "no profile text",
+            dispatch: meta.description ? null : "read a profile from their surface",
+          },
+        ];
+        const present = axes.filter((a) => a.present).length;
+        const band = present >= 5 ? "embedded" : present >= 3 ? "established" : present >= 1 ? "emerging" : "absent";
+        const authentication = {
+          score: present, of: axes.length, band,
+          axes,
+          gaps: axes.filter((a) => a.dispatch).map((a) => ({ need: a.key, dispatch: a.dispatch })),
+        };
+
         // Prestige = L'Officiel's own editorial (the magazine footprint),
         // never the competitor Guest Book (operator 2026-07-19). guestbook_pages
         // stays empty client-facing — the "IN L'OFFICIEL" block is the credit.
@@ -738,6 +791,7 @@ Deno.serve(async (req: Request) => {
         };
         return new Response(JSON.stringify({
           identity,
+          authentication,
           magazine,
           org: org
             ? { ...org, website: siteDead ? null : (org.website ?? orgRow?.website ?? null), description: meta.description ?? null }
