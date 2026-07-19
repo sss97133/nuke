@@ -250,6 +250,20 @@ struct DossierSheet: View {
                     }
                 }
 
+                // ── The carried record, declared. The stub holds org, products
+                // and photos and NOTHING else — no measure, no magazine. Left
+                // silent, a maison with 119 pages in L'Officiel renders as a
+                // phone number, and the guest reads absence as fact. A page may
+                // omit a layer it doesn't have; it may not omit a layer it
+                // simply couldn't reach without saying which it was.
+                if dossier?.carried == true {
+                    Section {
+                        Text("Carried record. The measure and the magazine live on the wire — they'll fill in when the signal does.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 // ── The magazine record — "the stuff we've done" (operator).
                 // Every ad + editorial page across the issues, via the
                 // org↔brand seam. Absent link → section absent, never faked.
@@ -469,7 +483,11 @@ struct DossierSheet: View {
                 // The connected feed rides the shop endpoint — parallel, best-
                 // effort (an org with no connection simply has no feed section).
                 async let feed = try? BoutiqueService.shop(orgId: pin.org_id).instagram
-                do { dossier = try await ConciergeService.dossier(orgId: pin.org_id) }
+                do {
+                    dossier = try await ConciergeService.dossier(orgId: pin.org_id) { net in
+                        dossier = net       // the record answered late; complete in place
+                    }
+                }
                 catch { loadError = "retry" }   // rendered as the house line, never the server string
                 ig = await feed ?? nil
             }

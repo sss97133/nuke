@@ -165,6 +165,16 @@ enum ConciergeService {
     private struct OrganError: Codable { let error: String }
 
     private static func call<T: Decodable>(_ payload: [String: Any], timeout: TimeInterval = 60) async throws -> T {
+        #if DEBUG
+        // Screenshot loop / offline contract: LOFFICIEL_DEBUG_OFFLINE=1 makes
+        // every organ call fail like a dead link. The offline-first fallbacks
+        // in this file had no way to be exercised on a simulator with perfect
+        // wifi, which is precisely how a fallback that silently drops the
+        // magazine layer survived. Release ignores it.
+        if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_OFFLINE"] != nil {
+            throw URLError(.notConnectedToInternet)
+        }
+        #endif
         var req = URLRequest(url: Config.groundFunctionURL)
         req.httpMethod = "POST"
         req.timeoutInterval = timeout   // short on offline-first paths → fast local fallback
@@ -312,7 +322,16 @@ enum ConciergeService {
         if IslandStore.shared.isDownloaded {
             let local = IslandStore.shared.pins()
             Task {
-                guard let res: MapResponse = try? await call(["action": "map"], timeout: 8) else { return }
+                let res: MapResponse
+                do { res = try await call(["action": "map"], timeout: 8) }
+                catch {
+                    // A failed refresh is legitimate offline behaviour, but it
+                    // also LOOKS exactly like the frozen-island bug this
+                    // function was written to fix. Name it so the next one is
+                    // findable instead of being read off the pin count.
+                    Diagnostics.degraded("map refresh", subject: "island", error)
+                    return
+                }
                 livePulse = res.pulse
                 guard !res.pins.isEmpty else { return }          // never blank the island
                 let same = res.pins.count == local.count
@@ -453,11 +472,38 @@ enum ConciergeService {
         let lon: Double?
         let featured: Bool?
         var guestbook_pages: [Int] = []
+
+        /// Tolerant by construction — see `MagazineFootprint.init(from:)`.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            org_id     = try c.decode(String.self, forKey: .org_id)   // the one real requirement
+            name       = try c.decodeIfPresent(String.self, forKey: .name)
+            category   = try c.decodeIfPresent(String.self, forKey: .category)
+            city       = try c.decodeIfPresent(String.self, forKey: .city)
+            logo       = try c.decodeIfPresent(String.self, forKey: .logo)
+            instagram  = try c.decodeIfPresent(String.self, forKey: .instagram)
+            website    = try c.decodeIfPresent(String.self, forKey: .website)
+            phone      = try c.decodeIfPresent(String.self, forKey: .phone)
+            lead_image = try c.decodeIfPresent(String.self, forKey: .lead_image)
+            lat        = try c.decodeIfPresent(Double.self, forKey: .lat)
+            lon        = try c.decodeIfPresent(Double.self, forKey: .lon)
+            featured   = try c.decodeIfPresent(Bool.self, forKey: .featured)
+            guestbook_pages = try c.decodeIfPresent([Int].self, forKey: .guestbook_pages) ?? []
+        }
     }
 
     /// The org's record in the magazines, through the org↔brand seam — every
     /// linked advertiser's ads + editorial across all issues, the mag layer's
     /// own dedup'd truth (Chrome Hearts: 70 pages / 9 issues, was showing 1).
+    ///
+    /// DECODES TOLERANTLY, on purpose. Swift's synthesized `init(from:)` does
+    /// NOT honour a stored property's default value — `var by_issue = []` reads
+    /// as "optional" but compiles to a REQUIRED key that throws `keyNotFound`
+    /// when the server omits it. Measured 2026-07-19 against the live payload:
+    /// deleting `by_issue` failed the whole `Dossier`, magazine and all. Paired
+    /// with a `try?` at the call site that turned the throw into a silently
+    /// poorer screen, one absent key is indistinguishable from a dead network.
+    /// The defaults below are real because this initialiser makes them real.
     struct MagazineFootprint: Codable {
         let name: String?
         let total: Int
@@ -471,6 +517,35 @@ enum ConciergeService {
             var date: String? = nil
             var cover: String? = nil
             var count: Int? = nil
+            /// THE PAGES THEMSELVES. The endpoint has always sent this array;
+            /// the struct didn't declare it, so every page number was dropped at
+            /// decode and the footprint could only ever say "20 pages" — a count
+            /// with nothing behind it. Owner, 2026-07-19: "if youre gonna show
+            /// the pages show the pages." Tenet 1 — never ship a static number.
+            var pages: [Int] = []
+
+            /// Tolerant by construction — see `MagazineFootprint.init(from:)`.
+            /// `pages` reads as optional and is not: without this, an issue row
+            /// that omits it would throw and take the entire dossier with it.
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                slug  = try c.decode(String.self, forKey: .slug)
+                title = try c.decodeIfPresent(String.self, forKey: .title)
+                date  = try c.decodeIfPresent(String.self, forKey: .date)
+                cover = try c.decodeIfPresent(String.self, forKey: .cover)
+                count = try c.decodeIfPresent(Int.self, forKey: .count)
+                pages = try c.decodeIfPresent([Int].self, forKey: .pages) ?? []
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name      = try c.decodeIfPresent(String.self, forKey: .name)
+            total     = try c.decodeIfPresent(Int.self, forKey: .total) ?? 0
+            issues    = try c.decodeIfPresent(Int.self, forKey: .issues) ?? 0
+            ads       = try c.decodeIfPresent(Int.self, forKey: .ads)
+            editorial = try c.decodeIfPresent(Int.self, forKey: .editorial)
+            by_issue  = try c.decodeIfPresent([IssueRow].self, forKey: .by_issue) ?? []
         }
     }
 
@@ -490,6 +565,16 @@ enum ConciergeService {
             var dispatch: String? = nil
         }
         struct Gap: Codable, Hashable { let need: String; let dispatch: String }
+
+        /// Tolerant by construction — see `MagazineFootprint.init(from:)`.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            score = try c.decodeIfPresent(Int.self, forKey: .score) ?? 0
+            of    = try c.decodeIfPresent(Int.self, forKey: .of) ?? 6
+            band  = try c.decodeIfPresent(String.self, forKey: .band) ?? "absent"
+            axes  = try c.decodeIfPresent([Axis].self, forKey: .axes) ?? []
+            gaps  = try c.decodeIfPresent([Gap].self, forKey: .gaps) ?? []
+        }
     }
 
     struct Dossier: Codable {
@@ -501,20 +586,77 @@ enum ConciergeService {
         var identity: OrgIdentity? = nil
         var authentication: Authentication? = nil
         var magazine: MagazineFootprint? = nil
+
+        /// TRUE when this is the carried directory stub, not the live record —
+        /// it holds the org, its products and its photos, and NOTHING else: no
+        /// identity, no measure, no magazine. The screen must say so; a record
+        /// that quietly drops the org's best-documented layer is the silent
+        /// failure this whole file was audited for.
+        var carried: Bool = false
+
+        init(org: DossierOrg?, features: [DossierFeature], products: [Product] = [],
+             photos: [String] = [], story: [StoryEvent] = [], carried: Bool = false) {
+            self.org = org; self.features = features; self.products = products
+            self.photos = photos; self.story = story; self.carried = carried
+        }
+
+        /// Tolerant by construction — see `MagazineFootprint.init(from:)`. Only
+        /// the envelope is required; every layer is allowed to be absent,
+        /// because absence of a layer must cost that layer and nothing more.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            org      = try c.decodeIfPresent(DossierOrg.self, forKey: .org)
+            features = try c.decodeIfPresent([DossierFeature].self, forKey: .features) ?? []
+            products = try c.decodeIfPresent([Product].self, forKey: .products) ?? []
+            photos   = try c.decodeIfPresent([String].self, forKey: .photos) ?? []
+            story    = try c.decodeIfPresent([StoryEvent].self, forKey: .story) ?? []
+            identity = try c.decodeIfPresent(OrgIdentity.self, forKey: .identity)
+            authentication = try c.decodeIfPresent(Authentication.self, forKey: .authentication)
+            magazine = try c.decodeIfPresent(MagazineFootprint.self, forKey: .magazine)
+            carried  = false                                  // never on the wire
+        }
     }
 
     /// Everything the substrate holds on one org. Online: the full dossier
     /// (features + story). Offline / bad signal: the carried directory dossier
     /// (org + every product + photos) — served fast after a short network
     /// attempt fails, so a dead connection never hangs the loupe.
-    static func dossier(orgId: String) async throws -> Dossier {
-        if IslandStore.shared.isDownloaded {
-            if let net: Dossier = try? await call(["action": "dossier", "brief": ["org_id": orgId]], timeout: 6) {
-                return net
+    ///
+    /// THE FALLBACK IS NOT FREE, and this function used to pretend it was. The
+    /// carried stub holds org + products + photos and NOTHING else — no
+    /// identity, no measure, no magazine — so for the best-documented maisons
+    /// on the island (LOUIS VUITTON 119 pages/14 issues, DIOR 106/14) taking it
+    /// silently deletes the single strongest thing the substrate knows. Under
+    /// `try?` a decode mismatch, an HTTP 400 and a dead link were one
+    /// indistinguishable outcome, and none of them left a trace anywhere.
+    ///
+    /// So now: the failure is NAMED (`Diagnostics.degraded` — class, subject,
+    /// coding path), the stub is FLAGGED as carried so the screen can say what
+    /// it is holding, and a full-timeout retry runs behind it so the record
+    /// completes itself instead of standing at the stub until the guest thinks
+    /// to leave and come back. Same shape as `mapPins(onRefresh:)` above; the
+    /// offline contract is unchanged — no signal still means an instant stub.
+    static func dossier(orgId: String,
+                        onRefresh: (@MainActor @Sendable (Dossier) -> Void)? = nil) async throws -> Dossier {
+        let payload: [String: Any] = ["action": "dossier", "brief": ["org_id": orgId]]
+        guard IslandStore.shared.isDownloaded else { return try await call(payload) }
+        do {
+            return try await call(payload, timeout: 6)
+        } catch {
+            Diagnostics.degraded("dossier", subject: orgId, error)
+            // No stub either → the caller must see the real error, not a blank.
+            guard var local = IslandStore.shared.dossier(orgId: orgId) else { throw error }
+            local.carried = true
+            Task {
+                do {
+                    let net: Dossier = try await call(payload)
+                    await MainActor.run { onRefresh?(net) }
+                } catch {
+                    Diagnostics.degraded("dossier retry", subject: orgId, error)
+                }
             }
-            if let local = IslandStore.shared.dossier(orgId: orgId) { return local }
+            return local
         }
-        return try await call(["action": "dossier", "brief": ["org_id": orgId]])
     }
 
     // ─── The living request thread ───────────────────────────────────────────
