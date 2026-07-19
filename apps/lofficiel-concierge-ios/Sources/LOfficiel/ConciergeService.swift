@@ -429,6 +429,25 @@ enum ConciergeService {
         var guestbook_pages: [Int] = []
     }
 
+    /// The org's record in the magazines, through the org↔brand seam — every
+    /// linked advertiser's ads + editorial across all issues, the mag layer's
+    /// own dedup'd truth (Chrome Hearts: 70 pages / 9 issues, was showing 1).
+    struct MagazineFootprint: Codable {
+        let name: String?
+        let total: Int
+        let issues: Int
+        var ads: Int? = nil
+        var editorial: Int? = nil
+        var by_issue: [IssueRow] = []
+        struct IssueRow: Codable, Hashable {
+            let slug: String
+            var title: String? = nil
+            var date: String? = nil
+            var cover: String? = nil
+            var count: Int? = nil
+        }
+    }
+
     struct Dossier: Codable {
         let org: DossierOrg?
         let features: [DossierFeature]
@@ -436,6 +455,7 @@ enum ConciergeService {
         var photos: [String] = []
         var story: [StoryEvent] = []
         var identity: OrgIdentity? = nil
+        var magazine: MagazineFootprint? = nil
     }
 
     /// Everything the substrate holds on one org. Online: the full dossier

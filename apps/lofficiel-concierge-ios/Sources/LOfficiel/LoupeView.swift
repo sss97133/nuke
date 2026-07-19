@@ -222,6 +222,43 @@ struct DossierSheet: View {
                     }
                 }
 
+                // ── The magazine record — "the stuff we've done" (operator).
+                // Every ad + editorial page across the issues, via the
+                // org↔brand seam. Absent link → section absent, never faked.
+                if let mag = dossier?.magazine {
+                    Section {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("IN L'OFFICIEL")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.lofficielGold)
+                            Spacer()
+                            Text("\(mag.total) pages · \(mag.issues) issues" +
+                                 ((mag.ads ?? 0) > 0 ? " · \(mag.ads!) ads" : ""))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(mag.by_issue, id: \.slug) { row in
+                                    VStack(spacing: 4) {
+                                        CachedAsyncImage(url: row.cover.flatMap {
+                                            URL(string: "\(Config.supabaseURL)/storage/v1/render/image/public/magazines/\($0)?width=160&resize=contain")
+                                        }) { image in
+                                            image.resizable().scaledToFit()
+                                        } placeholder: { Color(.secondarySystemBackground) }
+                                        .frame(width: 64, height: 86)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                        Text("\(row.count ?? 0)p")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
+                    }
+                }
+
                 if let desc = dossier?.org?.description, !desc.isEmpty {
                     Section {
                         Text(desc)

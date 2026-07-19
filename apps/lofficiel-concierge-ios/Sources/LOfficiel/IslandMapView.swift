@@ -21,6 +21,7 @@ struct IslandMapView: View {
     @State private var examining: ConciergeService.MapPin?  // loupe release target
     @State private var visibleRegion: MKCoordinateRegion?
     @State private var canvasSize: CGSize = .zero
+    @State private var stackChoice: PinStack?   // same-point fan-out
     @State private var navBrief = false        // L'O tap → the brief
     @State private var showingAgent = false    // L'O hold → the agent
     @State private var navRequests = false     // the living thread
@@ -171,6 +172,33 @@ struct IslandMapView: View {
         Array(Set(pins.map(\.concierge_category))).sorted()
     }
 
+    /// Same-point stacks: shared block-centroid geocodes put up to 35 orgs on
+    /// ONE coordinate (Chrome Hearts was buried under 34 neighbors — operator,
+    /// 2026-07-18). Until each has its own storefront point, the honest render
+    /// is one marker that says how many doors it holds and fans out on tap —
+    /// never 34 untappable pins hiding under a 35th.
+    struct PinStack: Identifiable {
+        let pins: [ConciergeService.MapPin]   // tier-sorted, featured first
+        var top: ConciergeService.MapPin { pins[0] }
+        var id: String { top.org_id }
+        var count: Int { pins.count }
+    }
+
+    private var stacks: [PinStack] {
+        var groups: [String: [ConciergeService.MapPin]] = [:]
+        for p in particles {
+            let key = "\(String(format: "%.5f", p.lat)),\(String(format: "%.5f", p.lon))"
+            groups[key, default: []].append(p)
+        }
+        return groups.values.map { g in
+            PinStack(pins: g.sorted {
+                if $0.isFeatured != $1.isFeatured { return $0.isFeatured }
+                if $0.relevance_tier != $1.relevance_tier { return $0.relevance_tier < $1.relevance_tier }
+                return ($0.logo != nil) && ($1.logo == nil)
+            })
+        }
+    }
+
     var body: some View {
         MapReader { proxy in
             mapBody(proxy)
@@ -180,15 +208,20 @@ struct IslandMapView: View {
     @ViewBuilder
     private func mapBody(_ proxy: MapProxy) -> some View {
         Map(initialPosition: Self.island) {
-            ForEach(particles) { pin in
-                if pin.isFeatured {
+            ForEach(stacks) { stack in
+                if stack.count > 1 {
+                    Annotation(stack.top.displayName, coordinate: stack.top.coordinate) {
+                        stackDot(stack)
+                    }
+                    .annotationTitles(.hidden)
+                } else if stack.top.isFeatured {
                     // The house's editorial layer — the only names on the island.
-                    Annotation(pin.displayName, coordinate: pin.coordinate) {
-                        pinDot(pin, diameter: min(stoneDiameter * 1.35 + 2, 26))
+                    Annotation(stack.top.displayName, coordinate: stack.top.coordinate) {
+                        pinDot(stack.top, diameter: min(stoneDiameter * 1.35 + 2, 26))
                     }
                 } else {
-                    Annotation(pin.displayName, coordinate: pin.coordinate) {
-                        pinDot(pin, diameter: stoneDiameter)
+                    Annotation(stack.top.displayName, coordinate: stack.top.coordinate) {
+                        pinDot(stack.top, diameter: stoneDiameter)
                     }
                     .annotationTitles(.hidden)
                 }
@@ -337,6 +370,32 @@ struct IslandMapView: View {
                 .presentationDetents([.large, .medium])
                 .preferredColorScheme(imagery ? .light : .dark)
         }
+        .sheet(item: $stackChoice) { stack in
+            // The fan-out: every door this point holds, tier-ordered, each a
+            // real profile — nothing buried, nothing untappable.
+            NavigationStack {
+                List(stack.pins) { p in
+                    Button {
+                        Haptics.touch()
+                        stackChoice = nil
+                        selected = p
+                    } label: {
+                        HStack {
+                            Circle().fill(p.isFeatured ? Color.lofficielGold : Self.color(for: p.concierge_category))
+                                .frame(width: 8, height: 8)
+                            Text(p.displayName)
+                            Spacer()
+                            Text(p.concierge_category.replacingOccurrences(of: "_", with: " "))
+                                .font(.caption2).foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+                .navigationTitle("\(stack.count) at this address")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+            .presentationDetents([.medium, .large])
+            .preferredColorScheme(imagery ? .light : .dark)
+        }
         .safeAreaInset(edge: .bottom) {
             // The monogram is the action (operator's call): tap = the brief,
             // hold = the agent on your own subscription (first-haptic key
@@ -472,6 +531,35 @@ struct IslandMapView: View {
             } preview: {
                 PinSheet(pin: pin)
             }
+    }
+
+    /// A point that holds several doors: the top org's face + an ink count
+    /// badge. Tap fans out to the full list — the burial cure.
+    @ViewBuilder
+    private func stackDot(_ stack: PinStack) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if let logo = stack.top.logo, chipScale {
+                    logoChip(logo, diameter: max(stoneDiameter, 26),
+                             ring: Self.color(for: stack.top.concierge_category), featured: stack.top.isFeatured)
+                } else {
+                    seerStone(diameter: max(stoneDiameter, 10),
+                              ring: Self.color(for: stack.top.concierge_category), featured: stack.top.isFeatured)
+                }
+            }
+            Text("\(stack.count)")
+                .font(.system(size: 9, weight: .bold)).monospacedDigit()
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4).padding(.vertical, 1.5)
+                .background(Color.black.opacity(0.72), in: Capsule())
+                .offset(x: 8, y: -7)
+        }
+        .frame(width: 40, height: 40)
+        .contentShape(Circle())
+        .onTapGesture {
+            Haptics.touch()
+            stackChoice = stack
+        }
     }
 
     static func color(for category: String) -> Color {

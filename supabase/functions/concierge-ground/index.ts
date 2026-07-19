@@ -560,7 +560,7 @@ Deno.serve(async (req: Request) => {
         }
         const [{ data: org, error: orgErr }, { data: orgRow }, { data: feats, error: featErr }, { data: products, error: prodErr, count: productCount }] = await Promise.all([
           supabase.from("concierge_supply_stbarth").select("*").eq("org_id", orgId).maybeSingle(),
-          supabase.from("organizations").select("website, metadata").eq("id", orgId).maybeSingle(),
+          supabase.from("organizations").select("name, business_name, slug, website, logo_url, latitude, longitude, metadata").eq("id", orgId).maybeSingle(),
           supabase.from("publication_features")
             .select("page, printed_page, feature_kind, details, source_url, publication_id")
             .eq("org_id", orgId)
@@ -663,7 +663,47 @@ Deno.serve(async (req: Request) => {
         }
         story.sort((a, b) => a.at.localeCompare(b.at));
 
+        // The IDENTITY block — the org-profile spine (operator, 2026-07-18:
+        // "the whole set of pages that define org profiles is undeveloped").
+        // EVERY org id resolves: supply row first, bare organizations row as
+        // the fallback — so the house itself, brands, and boutiques all get
+        // the same kind of page. Sections render by what the substrate holds.
+        // The magazine record, through the org↔brand seam (operator 2026-07-18:
+        // Chrome Hearts held 70 pages across 9 issues and its org page showed
+        // one Guest Book ad — the two knowledge systems never joined). Links
+        // come from organization_brands (backfilled by canonicalized name
+        // match, provenance in metadata); the footprint is the mag layer's own
+        // dedup'd truth. Systemic: every linked advertiser gets this for free.
+        const { data: brandLinks } = await supabase
+          .from("organization_brands")
+          .select("brand_name, authorization_level")
+          .eq("organization_id", orgId)
+          .limit(3);
+        let magazine: unknown = null;
+        if (brandLinks?.length) {
+          const { data: fp } = await supabase.rpc("mag_brand_footprint", { q: brandLinks[0].brand_name });
+          if (fp && (fp as any).total > 0) magazine = fp;
+        }
+
+        const gb = (features ?? []).map((f) => f.printed_page ?? f.page).filter(Boolean);
+        const identity = {
+          org_id: orgId,
+          name: org?.name ?? orgRow?.name ?? orgRow?.business_name ?? null,
+          category: org?.concierge_category ?? (meta.kind as string) ?? null,
+          city: org?.city ?? null,
+          logo: (orgRow as any)?.logo_url ?? null,
+          instagram: org?.instagram ?? (meta.instagram as string) ?? null,
+          website: siteDead ? null : (org?.website ?? orgRow?.website ?? null),
+          phone: org?.phone ?? null,
+          lead_image: org?.lead_image ?? null,
+          lat: (orgRow as any)?.latitude ?? null,
+          lon: (orgRow as any)?.longitude ?? null,
+          featured: gb.length > 0,
+          guestbook_pages: gb,
+        };
         return new Response(JSON.stringify({
+          identity,
+          magazine,
           org: org
             ? { ...org, website: siteDead ? null : (org.website ?? orgRow?.website ?? null), description: meta.description ?? null }
             : (orgRow ? { website: siteDead ? null : orgRow.website, description: meta.description ?? null } : null),
