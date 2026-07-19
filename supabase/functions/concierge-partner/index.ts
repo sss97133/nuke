@@ -31,11 +31,31 @@ type ShopifyProduct = {
   title: string;
   body_html?: string;
   product_type?: string;
+  vendor?: string;
+  tags?: string[];
   handle?: string;
   status?: string;
+  published_at?: string;
   images?: { src: string }[];
-  variants?: { id: number; title: string; price: string; available?: boolean }[];
+  variants?: {
+    id: number;
+    title: string;
+    price: string;
+    sku?: string | null;
+    compare_at_price?: string | null;
+    available?: boolean;
+  }[];
 };
+
+// Shopify sends "" for an unset string field, not null. `??` only catches
+// null/undefined, so a bare `p.field ?? null` lets the empty string through
+// and it then hides from every IS NULL filter downstream. Measured live:
+// 104 of Calypso's first 250 products carry product_type "". Every Shopify
+// string field goes through here.
+function blank(s: string | undefined | null): string | null {
+  const t = (s ?? "").trim();
+  return t.length ? t : null;
+}
 
 function productKind(productType: string | undefined): string {
   const t = (productType ?? "").toLowerCase();
@@ -49,6 +69,41 @@ function stripHtml(html: string | undefined): string | null {
   if (!html) return null;
   const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   return text.length ? text.slice(0, 600) : null;
+}
+
+// Availability has two independent signals and BOTH are needed to be honest.
+// `variant.available` is Shopify's purchasability flag — it reads true for a
+// pre-order, because a pre-order IS purchasable. Measured live: all three
+// Calypso Eau de Parfums are available:true while tagged "PRE-ORDER" and
+// "Pre-Order_November 15th 2026". So `available` alone would confirm the very
+// fabrication it was meant to fix; the pre-order fact lives in the tags.
+const PREORDER_TAG = /^(pre.?order|pre.?sale)/i;
+
+function availability(p: ShopifyProduct) {
+  const variants = p.variants ?? [];
+  const inStock = variants.some((v) => v.available === true);
+  const preorderTags = (p.tags ?? []).filter((t) => PREORDER_TAG.test(t.trim()));
+  return {
+    in_stock: variants.length ? inStock : null,
+    variants_available: variants.filter((v) => v.available === true).length,
+    variants_total: variants.length,
+    // Reported verbatim; we record that the merchant says pre-order and let
+    // the surface decide, rather than inventing a status they didn't state.
+    preorder: preorderTags.length > 0,
+    preorder_tags: preorderTags,
+  };
+}
+
+// The shop's own declared currency. Prices in products.json carry no currency,
+// and this was previously hardcoded "EUR" for every partner — wrong for the
+// USD shops (Calypso and Poupette both report USD). Never guess a currency:
+// if the shop won't tell us, we fail the sync rather than mislabel money.
+async function shopCurrency(shop: string): Promise<string> {
+  const res = await fetch(`https://${shop}/meta.json`);
+  if (!res.ok) throw new Error(`cannot read shop currency (meta.json ${res.status}) for ${shop}`);
+  const cur = blank((await res.json()).currency);
+  if (!cur) throw new Error(`shop ${shop} published no currency; refusing to guess`);
+  return cur;
 }
 
 Deno.serve(async (req) => {
@@ -95,7 +150,7 @@ Deno.serve(async (req) => {
       .upsert({
         org_id,
         channel,
-        endpoint: endpoint ?? null,
+        endpoint: blank(endpoint),
         credential_secret_id,
         mandate: mandate ?? "display",
         access_tier_default: access_tier ?? "public",
@@ -182,15 +237,23 @@ Deno.serve(async (req) => {
         }
       }
 
+      const currency = await shopCurrency(shop);
+
       // Existing live rows from this connection, keyed by external id.
       // Paginated: PostgREST silently caps un-ranged reads at 1,000 rows,
       // which under-fills the dedup map and re-lands known items (caught
       // live on the MC2 catalog, 2026-07-02).
-      const existing: { id: string; name: string; price: number | null; provenance: Record<string, unknown> }[] = [];
+      const existing: {
+        id: string;
+        name: string;
+        price: number | null;
+        provenance: Record<string, unknown>;
+        structured_data: Record<string, unknown> | null;
+      }[] = [];
       for (let from = 0; ; from += 1000) {
         const { data: page, error: exErr } = await supabase
           .from("concierge_products")
-          .select("id, name, price, provenance")
+          .select("id, name, price, provenance, structured_data")
           .eq("org_id", conn.org_id)
           .eq("source", "partner_feed")
           .eq("status", "live")
@@ -220,7 +283,40 @@ Deno.serve(async (req) => {
         seenExternal.add(externalId);
 
         const prior = byExternal.get(externalId);
-        if (prior && Number(prior.price) === price && prior.name === p.title) continue;
+        const avail = availability(p);
+        const structured = {
+          product_type: blank(p.product_type),
+          vendor: blank(p.vendor),
+          tags: p.tags ?? [],
+          sku: blank(variant?.sku),
+          compare_at_price: variant?.compare_at_price ? Number(variant.compare_at_price) : null,
+          variants: (p.variants ?? []).length,
+          availability: avail,
+          published_at: blank(p.published_at),
+          field_provenance: {
+            source: "partner_feed",
+            method,
+            observed_at: observedAt,
+            trust: "T1",
+            declared: true,
+            note: "every field above is the merchant's own Shopify value, verbatim; empty strings are stored as null, never as ''",
+          },
+        };
+
+        // Supersede on any change we actually record, not just price and name.
+        // Availability and product_type move independently of price — a product
+        // going pre-order or getting typed would otherwise never open a new row
+        // and the old row would stay live saying the old thing forever.
+        const priorSd = (prior?.structured_data ?? {}) as Record<string, unknown>;
+        const priorAvail = (priorSd.availability ?? {}) as Record<string, unknown>;
+        const unchanged = prior &&
+          Number(prior.price) === price &&
+          prior.name === p.title &&
+          (priorSd.product_type ?? null) === structured.product_type &&
+          (priorSd.vendor ?? null) === structured.vendor &&
+          (priorAvail.in_stock ?? null) === avail.in_stock &&
+          (priorAvail.preorder ?? false) === avail.preorder;
+        if (unchanged) continue;
         if (prior) priorIds.set(externalId, prior.id);
 
         toLand.push({
@@ -229,7 +325,7 @@ Deno.serve(async (req) => {
           description: stripHtml(p.body_html),
           kind: productKind(p.product_type),
           price,
-          currency: "EUR",
+          currency,
           price_unit: "each",
           source: "partner_feed",
           method,
@@ -242,7 +338,7 @@ Deno.serve(async (req) => {
             url: p.handle ? `https://${shop}/products/${p.handle}` : `https://${shop}`,
           },
           media: p.images?.length ? { images: p.images.slice(0, 4).map((i) => i.src) } : {},
-          structured_data: { product_type: p.product_type ?? null, variants: (p.variants ?? []).length },
+          structured_data: structured,
           access_tier: conn.access_tier_default,
           status: "live",
         });
