@@ -529,6 +529,9 @@ struct IslandMapView: View {
                 seerStone(diameter: diameter, ring: Self.color(for: pin.concierge_category), featured: pin.isFeatured)
             }
         }
+            // Deeply embedded maisons glow — the island reads as the spectrum.
+            .shadow(color: pin.isEmbedded ? Color.lofficielGold.opacity(0.9) : .clear,
+                    radius: pin.isEmbedded ? 5 : 0)
             .frame(width: 34, height: 34)          // tap target ≫ stone
             .contentShape(Circle())
             .onTapGesture {

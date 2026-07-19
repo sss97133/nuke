@@ -224,8 +224,14 @@ enum ConciergeService {
         /// Mirrored mark (org-assets/marks/…): the store's own face on the map.
         /// Optional — old carried directories decode nil and keep the stone.
         var logo: String? = nil
+        /// The authentication level (0–6) + band — the map reads as the
+        /// spectrum. Optional so old carried directories still decode.
+        var auth_score: Int? = nil
+        var auth_band: String? = nil
         var id: String { org_id }
         var isFeatured: Bool { featured ?? false }
+        /// Deeply embedded maisons glow; the rest are quieter by band.
+        var isEmbedded: Bool { (auth_score ?? 0) >= 5 }
         var isParticle: Bool { (precision ?? "address") == "address" }
         var coordinate: CLLocationCoordinate2D {
             CLLocationCoordinate2D(latitude: lat, longitude: lon)
@@ -385,12 +391,14 @@ enum ConciergeService {
         let featured: Bool?
         let featured_page: Int?
         var logo: String? = nil
+        var auth_score: Int? = nil
+        var auth_band: String? = nil
 
         var asPin: MapPin {
             MapPin(org_id: org_id, name: name, concierge_category: concierge_category,
                    relevance_tier: relevance_tier, phone: phone, lead_image: lead_image,
                    lat: lat, lon: lon, featured: featured, featured_page: featured_page,
-                   precision: precision, logo: logo)
+                   precision: precision, logo: logo, auth_score: auth_score, auth_band: auth_band)
         }
         var asDossierOrg: DossierOrg {
             DossierOrg(org_id: org_id, instagram: instagram, website: website,

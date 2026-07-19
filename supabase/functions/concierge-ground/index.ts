@@ -415,7 +415,7 @@ Deno.serve(async (req: Request) => {
         // logo_url is the mirrored mark (org-assets/marks/) — the stone
         // becomes the store's own face where one exists. All three reads are
         // independent — parallel, or the cold call stacks their latencies.
-        const [featured, supply, orgs] = await Promise.all([
+        const [featured, supply, orgs, auth] = await Promise.all([
           lofficielFeatured(),
           pagedAll<any>((from, to) =>
             supabase
@@ -431,7 +431,13 @@ Deno.serve(async (req: Request) => {
               .not("latitude", "is", null)
               .order("id")
               .range(from, to)),
+          // the authentication band per org — the map reads as the spectrum
+          pagedAll<any>((from, to) =>
+            supabase.from("v_org_authentication")
+              .select("org_id, score, band").order("org_id").range(from, to)),
         ]);
+        const authBy: Record<string, { score: number; band: string }> = {};
+        for (const a of auth) authBy[a.org_id] = { score: a.score, band: a.band };
         const data = supply.filter((r) => r.relevance_tier <= 3 || featured.has(r.org_id));
         const coords: Record<string, { lat: number; lon: number; precision: string; logo: string | null }> = {};
         for (const o of orgs) {
@@ -448,16 +454,22 @@ Deno.serve(async (req: Request) => {
         // villa carries no brand mark; the client renders the house glyph.
         const villaIds = new Set(data.filter((r) => r.concierge_category === "villa").map((r) => r.org_id));
         for (const id of villaIds) if (coords[id]) coords[id].logo = null;
-        // Prominence is L'Officiel's own edit: gold = a maison the magazine
-        // covers, the rest are quiet dots. No competitor directory confers it.
+        // Prominence IS the authentication level: the island reads as the
+        // spectrum — embedded maisons glow, absent dots are quiet. Gold =
+        // established+ (score ≥ 3). featured kept for back-compat.
         const pins = data
           .filter((r) => coords[r.org_id])
-          .map((r) => ({
-            ...r,
-            ...coords[r.org_id],
-            featured: featured.has(r.org_id),
-            featured_page: null,
-          }));
+          .map((r) => {
+            const a = authBy[r.org_id] ?? { score: 0, band: "absent" };
+            return {
+              ...r,
+              ...coords[r.org_id],
+              auth_score: a.score,
+              auth_band: a.band,
+              featured: a.score >= 3,
+              featured_page: null,
+            };
+          });
         // The whisper layer: live pulses ride the map payload — the app's
         // awareness of tonight comes from dated, sourced rows, never copy.
         const { data: pulse } = await supabase
@@ -476,7 +488,7 @@ Deno.serve(async (req: Request) => {
         // is then only for freshness and binding (a price shows offline from
         // the last snapshot, but NEVER binds without a live re-ground).
         const featured = await lofficielFeatured();
-        const [allSupply, orgRows, { data: pulse }] = await Promise.all([
+        const [allSupply, orgRows, auth, { data: pulse }] = await Promise.all([
           pagedAll<any>((from, to) =>
             supabase.from("concierge_supply_stbarth")
               .select("org_id, name, concierge_category, relevance_tier, phone, lead_image, instagram, website, subcategory")
@@ -489,10 +501,15 @@ Deno.serve(async (req: Request) => {
               .not("latitude", "is", null)
               .order("id")
               .range(from, to)),
+          pagedAll<any>((from, to) =>
+            supabase.from("v_org_authentication")
+              .select("org_id, score, band").order("org_id").range(from, to)),
           supabase.from("concierge_pulse")
             .select("org_id, headline, note, starts_at, ends_at, source")
             .gte("ends_at", new Date().toISOString()).order("starts_at"),
         ]);
+        const authBy: Record<string, { score: number; band: string }> = {};
+        for (const a of auth) authBy[a.org_id] = { score: a.score, band: a.band };
         const supply = allSupply.filter((r) => r.relevance_tier <= 3 || featured.has(r.org_id));
 
         const meta: Record<string, { lat: number; lon: number; precision: string; website: string | null; logo: string | null; m: Record<string, unknown> }> = {};
@@ -523,7 +540,9 @@ Deno.serve(async (req: Request) => {
               description: (md.m.description as string) ?? null,
               photos,
               lat: md.lat, lon: md.lon, precision: md.precision, logo: md.logo,
-              featured: featured.has(r.org_id), featured_page: null,
+              auth_score: authBy[r.org_id]?.score ?? 0,
+              auth_band: authBy[r.org_id]?.band ?? "absent",
+              featured: (authBy[r.org_id]?.score ?? 0) >= 3, featured_page: null,
             };
           });
 
