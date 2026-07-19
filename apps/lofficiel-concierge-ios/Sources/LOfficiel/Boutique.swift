@@ -113,6 +113,7 @@ struct BoutiqueSheet: View {
     @State private var loading = false
     @State private var reachedEnd = false
     @State private var detail: BoutiqueProduct?
+    @State private var loadFailed = false
     @State private var ig: BoutiqueInstagram?
     @State private var igOpen: IgFeedPost?
 
@@ -188,6 +189,17 @@ struct BoutiqueSheet: View {
                 }
             }
             .padding(20)
+            if loadFailed && products.isEmpty && !loading {
+                VStack(spacing: 10) {
+                    Text("The boutique didn't answer.")
+                        .font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
+                    Button { Haptics.touch(); Task { await load(reset: true) } } label: {
+                        Text("Try again").font(.avenir(13, .semibold)).foregroundStyle(Color.roomRed)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity, minHeight: 160)
+            }
             if loading { ProgressView().tint(Color.roomInkSoft).padding(.bottom, 24) }
         }
         .scrollIndicators(.hidden)
@@ -249,7 +261,12 @@ struct BoutiqueSheet: View {
         guard !loading, reset || !reachedEnd else { return }
         loading = true; defer { loading = false }
         let next = reset ? 1 : page + 1
-        guard let result = try? await BoutiqueService.shop(orgId: orgId, page: next, type: selectedType) else { return }
+        guard let result = try? await BoutiqueService.shop(orgId: orgId, page: next, type: selectedType) else {
+            // A blank grid must not be the failure state (audit blocker #10).
+            loadFailed = true
+            return
+        }
+        loadFailed = false
         boutique = result.boutique; total = result.total
         if types.isEmpty { types = result.types }
         if reset { products = result.products; if let feed = result.instagram { ig = feed } } else { products += result.products }

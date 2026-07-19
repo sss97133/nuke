@@ -1038,7 +1038,9 @@ struct AnalystDock: View {
     }
     private func loadRouteData() async {
         guard case .entity(let kind, let name) = route else { return }
-        if entity?.name.lowercased() == name.lowercased() { return }
+        // Guard on kind + name: James Perse is a person AND a brand on one
+        // cover, and a name-only cache served the wrong dossier (audit #9).
+        if let e = entity, e.name.lowercased() == name.lowercased(), e.type == kind { return }
         entityLoading = true; defer { entityLoading = false }
         entity = try? await MagazineService.entitySummary(type: kind, name: name)
     }
@@ -1143,7 +1145,7 @@ private struct PieceDetail: View {
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .background(Color.roomRed, in: RoundedRectangle(cornerRadius: 14))
             }
-            .buttonStyle(.plain).disabled(ordering || result != nil)
+            .buttonStyle(.plain).disabled(ordering || (result != nil && result != "Try again"))
 
             Button { Haptics.select(); onEnquire() } label: {
                 Text("Ask the concierge about this piece").font(.avenir(12, .medium)).foregroundStyle(Color.roomInk)

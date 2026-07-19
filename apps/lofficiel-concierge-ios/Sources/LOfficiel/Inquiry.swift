@@ -15,6 +15,7 @@ struct InquiryForm: View {
     @State private var message = ""
     @State private var sending = false
     @State private var sent = false
+    @State private var sendFailed = false
 
     private var canSend: Bool { !sending && !message.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -31,6 +32,12 @@ struct InquiryForm: View {
                 .frame(maxWidth: .infinity, minHeight: 60)
             } else {
                 field("Your request", text: $message, axis: .vertical)
+                // The app's one revenue action must never fail silently
+                // (audit major #1: the catch was only a haptic).
+                if sendFailed {
+                    Text("The house didn't receive it — try again.")
+                        .font(.avenir(12)).foregroundStyle(Color.roomRed)
+                }
                 // A quiet, right-set send — the house, not a lead-gen slab.
                 HStack {
                     Spacer()
@@ -65,8 +72,8 @@ struct InquiryForm: View {
             do {
                 try await MagazineService.inquire(subjectKind: subjectKind, subject: subject, slug: slug, page: page,
                                                   message: message)
-                sent = true; Haptics.commit()
-            } catch { Haptics.reject() }
+                sent = true; sendFailed = false; Haptics.commit()
+            } catch { sendFailed = true; Haptics.reject() }
             sending = false
         }
     }

@@ -18,7 +18,15 @@ struct RequestsView: View {
 
     var body: some View {
         Group {
-            if statuses.isEmpty && !loading {
+            if statuses.isEmpty && !loading && loadError != nil && !labels.isEmpty {
+                // A held reservation must never masquerade as an empty ledger
+                // (audit major #2): the ids exist locally — say the truth.
+                ContentUnavailableView {
+                    Label("Couldn't reach the house", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text("Your requests are safe — \(labels.count) on file. Pull down to retry.")
+                }
+            } else if statuses.isEmpty && !loading {
                 ContentUnavailableView {
                     Label("Nothing with the house yet", systemImage: "tray")
                 } description: {
