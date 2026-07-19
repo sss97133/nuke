@@ -376,6 +376,10 @@ struct DossierSheet: View {
                 if dossier == nil && loadError == nil { ProgressView() }
             }
             .task {
+                #if DEBUG
+                // Screenshot loop: jump through to the native storefront.
+                if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SHOP"] != nil { boutiqueOpen = true }
+                #endif
                 ClientComprehension.note("viewed", pin.name, detail: pin.concierge_category)
                 // The connected feed rides the shop endpoint — parallel, best-
                 // effort (an org with no connection simply has no feed section).

@@ -385,11 +385,21 @@ struct IslandMapView: View {
         }
         .task {
             #if DEBUG
-            // Screenshot-loop hook: open any org profile on launch (simctl
-            // can't tap). LOFFICIEL_DEBUG_ORG=<uuid>|house — release ignores.
+            // Screenshot-loop hooks: open any surface on launch (simctl can't
+            // tap). LOFFICIEL_DEBUG_ORG=<uuid>|house opens a profile;
+            // LOFFICIEL_DEBUG_SCREEN=brief|requests|search|library|agent
+            // opens that surface. Release ignores both.
             if let dbg = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_ORG"] {
                 selected = .bare(orgId: dbg == "house" ? Config.houseOrgId : dbg,
                                  name: dbg == "house" ? Config.houseOrgName : "…")
+            }
+            switch ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SCREEN"] {
+            case "brief":    navBrief = true
+            case "requests": navRequests = true
+            case "search":   showingSearch = true
+            case "library", "reader": showingLibrary = true
+            case "agent":    showingAgent = true
+            default: break
             }
             #endif
             do {

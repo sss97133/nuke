@@ -124,6 +124,11 @@ struct MagazineShelfView: View {
         .task {
             do { issues = try await MagazineService.issues() }
             catch { loadError = "Could not open the library — \(error.localizedDescription)" }
+            #if DEBUG
+            // Screenshot loop: drop straight into the reader on the first book.
+            if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SCREEN"] == "reader",
+               let first = issues.first { reading = first }
+            #endif
         }
     }
 
