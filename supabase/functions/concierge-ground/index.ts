@@ -449,6 +449,12 @@ Deno.serve(async (req: Request) => {
             logo: o.logo_url ?? null,
           };
         }
+        // A villa's website is its AGENCY's site, so the mark ladder handed
+        // every managed villa the agency's favicon (operator: "S was used on
+        // all the villa rentals — not good; villas are multi-managed"). A
+        // villa carries no brand mark; the client renders the house glyph.
+        const villaIds = new Set(data.filter((r) => r.concierge_category === "villa").map((r) => r.org_id));
+        for (const id of villaIds) if (coords[id]) coords[id].logo = null;
         // Prominence is curated, never inherited: house-featured orgs carry
         // their Guestbook page and render with a name; the rest are quiet dots.
         const pins = data

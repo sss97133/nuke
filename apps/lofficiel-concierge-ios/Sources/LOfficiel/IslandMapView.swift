@@ -129,6 +129,23 @@ struct IslandMapView: View {
         .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
     }
 
+    /// The villa mark: a simplified house on the paper chip — one glyph for
+    /// the whole class, gold-ringed, never an agency's favicon.
+    @ViewBuilder
+    func villaChip(diameter: CGFloat, featured: Bool) -> some View {
+        ZStack {
+            Circle().fill(Color(red: 0.98, green: 0.98, blue: 0.97))
+            Image(systemName: "house.fill")
+                .font(.system(size: diameter * 0.42, weight: .medium))
+                .foregroundStyle(Color.lofficielGold)
+            Circle().strokeBorder(Color.lofficielGold.opacity(featured ? 0.95 : 0.6),
+                                  lineWidth: featured ? 1.2 : 0.8)
+        }
+        .frame(width: diameter, height: diameter)
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
+    }
+
     /// The seer stone, color-swapped (operator: category must READ) — the
     /// COLOR is the glass itself: a tinted transparent orb, white hairline
     /// rim + specular glint for the jewel read. Featured stones are gold glass.
@@ -498,7 +515,12 @@ struct IslandMapView: View {
         // speaks through tint/ring; featured is gold. Visual size is
         // ground-true; the finger's landing zone never shrinks with it.
         Group {
-            if let logo = pin.logo, chipScale {
+            if pin.concierge_category == "villa", chipScale {
+                // Villas are multi-managed properties, not brands (operator:
+                // the agency favicon on every villa was wrong) — the mark is
+                // the house glyph, gold for the whole class.
+                villaChip(diameter: max(diameter, 22), featured: pin.isFeatured)
+            } else if let logo = pin.logo, chipScale {
                 // Identity outranks the footprint conceit at street scale:
                 // floor the chip at 26pt (the viewport cull keeps density sane).
                 logoChip(logo, diameter: max(diameter, 26),
