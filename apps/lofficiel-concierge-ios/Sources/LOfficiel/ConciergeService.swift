@@ -292,15 +292,33 @@ enum ConciergeService {
     static private(set) var livePulse: [Pulse] = []
 
     /// Every luxury-relevant org with real coordinates. Pure catalog read.
-    static func mapPins() async throws -> [MapPin] {
-        // Directory carried → serve the island from disk instantly (works with
-        // no signal), and refresh the pulse in the background, best-effort.
+    /// The island. Carried directory → serve from disk instantly (works with no
+    /// signal), then refresh in the background and hand the caller the live set
+    /// through `onRefresh`.
+    ///
+    /// THE BUG THIS FIXES: the background call already fetched `res.pins` and
+    /// then kept only `res.pulse`, discarding them. A carried island therefore
+    /// froze at whatever was downloaded first, forever — measured on device, the
+    /// map rendered 233 villas against the endpoint's live 356, and the category
+    /// chips (truthfully) counted the stale array. The directory download is
+    /// silent and automatic on first run, so every install past its first launch
+    /// was reading a snapshot that could never update.
+    ///
+    /// Offline contract preserved: `try?` means a failed or timed-out refresh
+    /// simply never calls back, and the carried snapshot stands. The live set
+    /// REPLACES only on success, and only when it actually differs — an
+    /// identical payload must not re-seat ~1,100 annotations and jump the map.
+    static func mapPins(onRefresh: (@MainActor @Sendable ([MapPin]) -> Void)? = nil) async throws -> [MapPin] {
         if IslandStore.shared.isDownloaded {
             let local = IslandStore.shared.pins()
             Task {
-                if let res: MapResponse = try? await call(["action": "map"], timeout: 8) {
-                    livePulse = res.pulse
-                }
+                guard let res: MapResponse = try? await call(["action": "map"], timeout: 8) else { return }
+                livePulse = res.pulse
+                guard !res.pins.isEmpty else { return }          // never blank the island
+                let same = res.pins.count == local.count
+                    && Set(res.pins.map(\.org_id)) == Set(local.map(\.org_id))
+                guard !same else { return }                      // no-op refresh: no re-render
+                await MainActor.run { onRefresh?(res.pins) }
             }
             return local
         }

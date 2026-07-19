@@ -572,7 +572,9 @@ struct IslandMapView: View {
             }
             #endif
             do {
-                pins = try await ConciergeService.mapPins()
+                // The carried island arrives instantly; the live one swaps in
+                // when the background refresh lands (and only if it differs).
+                pins = try await ConciergeService.mapPins { fresh in pins = fresh }
                 loadError = nil
             }
             catch { loadError = "The island didn't answer. Pull down or try again in a moment." }
