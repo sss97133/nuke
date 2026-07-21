@@ -594,7 +594,7 @@ Deno.serve(async (req: Request) => {
         }
         const [{ data: org, error: orgErr }, { data: orgRow }, { data: feats, error: featErr }, { data: products, error: prodErr, count: productCount }] = await Promise.all([
           supabase.from("concierge_supply_stbarth").select("*").eq("org_id", orgId).maybeSingle(),
-          supabase.from("organizations").select("name, business_name, slug, website, logo_url, latitude, longitude, metadata").eq("id", orgId).maybeSingle(),
+          supabase.from("organizations").select("name, business_name, slug, website, logo_url, latitude, longitude, metadata, description").eq("id", orgId).maybeSingle(),
           supabase.from("publication_features")
             .select("page, printed_page, feature_kind, details, source_url, publication_id")
             .eq("org_id", orgId)
@@ -747,6 +747,8 @@ Deno.serve(async (req: Request) => {
         const gc = (meta.geocode ?? {}) as Record<string, unknown>;
         const geoVerified = ["field_survey", "applemaps_localsearch", "osm_poi_name_match"].includes(String(gc.source))
           || gc.apple_confirmed_m != null;
+        const isVilla = (org?.concierge_category ?? (meta.kind as string)) === "villa";
+        const description = (meta.description as string | undefined) ?? (orgRow?.description as string | undefined) ?? null;
         const igConn = (conns ?? []).find((c) => c.channel === "instagram" && c.status === "connected");
         const axes = [
           {
@@ -757,9 +759,15 @@ Deno.serve(async (req: Request) => {
             dispatch: geoVerified ? null : "storefront survey — walk it, GPS-stamp the door",
           },
           {
-            key: "mark", present: !!orgRow?.logo_url,
-            evidence: orgRow?.logo_url ? "mirrored mark on file" : "no mark",
-            dispatch: orgRow?.logo_url ? null : "capture the mark from their surface",
+            // A villa's mark is its AGENCY's favicon mirrored onto it (the
+            // borrowed-"S" class) — never its own authentication. Same rule
+            // v_org_authentication carries (repointed 2026-07-20); the map
+            // floor and this dossier must agree about the same org.
+            key: "mark", present: !!orgRow?.logo_url && !isVilla,
+            evidence: orgRow?.logo_url && !isVilla ? "mirrored mark on file"
+              : isVilla ? "villas carry no brand mark" : "no mark",
+            dispatch: orgRow?.logo_url && !isVilla ? null
+              : isVilla ? null : "capture the mark from their surface",
           },
           {
             key: "catalogue", present: (productCount ?? 0) > 0,
@@ -777,9 +785,12 @@ Deno.serve(async (req: Request) => {
             dispatch: null, // editorial is earned, not dispatched
           },
           {
-            key: "story", present: !!meta.description,
-            evidence: meta.description ? "profile on file" : "no profile text",
-            dispatch: meta.description ? null : "read a profile from their surface",
+            // The real descriptions live in organizations.description (~525
+            // orgs); metadata.description was the minority slot. Same repoint
+            // as the view's ax_story (144 -> 669 measured).
+            key: "story", present: !!description,
+            evidence: description ? "profile on file" : "no profile text",
+            dispatch: description ? null : "read a profile from their surface",
           },
         ];
         const present = axes.filter((a) => a.present).length;
@@ -931,8 +942,8 @@ Deno.serve(async (req: Request) => {
           magazine,
           villa,
           org: org
-            ? { ...org, website: siteDead ? null : (org.website ?? orgRow?.website ?? null), description: meta.description ?? null }
-            : (orgRow ? { website: siteDead ? null : orgRow.website, description: meta.description ?? null } : null),
+            ? { ...org, website: siteDead ? null : (org.website ?? orgRow?.website ?? null), description }
+            : (orgRow ? { website: siteDead ? null : orgRow.website, description } : null),
           photos,
           features,
           products: groupByName(products ?? []),
