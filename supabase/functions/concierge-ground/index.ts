@@ -640,16 +640,23 @@ Deno.serve(async (req: Request) => {
         // The evidence terminal: each feature's actual printed page, served
         // from the house's own mirror (never the ad-wrapped flipbook host).
         let features = feats ?? [];
+        // A brand's features span EVERY issue it appears in (Chrome Hearts: 71
+        // features across 16 publications). The old resolve keyed only on
+        // features[0].publication_id, so all but that one issue's pages came
+        // back null — the "IN L'OFFICIEL"/"The record" rails rendered empty grey
+        // boxes for ~95% of them. Resolve per (publication_id, page) so every
+        // feature carries its OWN issue's mirrored page image.
+        const pubIds = [...new Set(features.map((f) => f.publication_id).filter(Boolean))];
         const pageNums = [...new Set(features.map((f) => f.page))];
-        if (pageNums.length) {
+        if (pubIds.length && pageNums.length) {
           const { data: pages } = await supabase
             .from("publication_pages")
-            .select("page_number, image_url")
-            .eq("publication_id", features[0].publication_id)
+            .select("publication_id, page_number, image_url")
+            .in("publication_id", pubIds)
             .in("page_number", pageNums);
-          const imgByPage: Record<number, string> = {};
-          for (const p of pages ?? []) imgByPage[p.page_number] = p.image_url;
-          features = features.map((f) => ({ ...f, page_image_url: imgByPage[f.page] ?? null }));
+          const imgByKey: Record<string, string> = {};
+          for (const p of pages ?? []) imgByKey[`${p.publication_id}:${p.page_number}`] = p.image_url;
+          features = features.map((f) => ({ ...f, page_image_url: imgByKey[`${f.publication_id}:${f.page}`] ?? null }));
         }
         // Entity profiling on the Nuke backbone (operator, 2026-07-02): not a
         // directory listing — a node with a STORY. Every event below is a real
