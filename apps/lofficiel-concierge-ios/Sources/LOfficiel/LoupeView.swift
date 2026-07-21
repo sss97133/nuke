@@ -135,6 +135,10 @@ struct DossierSheet: View {
     @State private var boutiqueOpen = false
     @State private var ig: BoutiqueInstagram?
     @State private var igOpen: IgFeedPost?
+    /// The in-place magazine drill target — an issue's brand pages open in a
+    /// sheet ON TOP of the dossier (never-navigate-away doctrine), not by
+    /// dumping the guest onto the raw reader.
+    @State private var pagerTarget: IssuePagerTarget?
 
     /// Identity resolved: the dossier's identity block outranks the pin's
     /// fields (a search-path pin fabricates phone:nil; a bare door has nothing).
@@ -236,7 +240,7 @@ struct DossierSheet: View {
                 if let ig {
                     Section {
                         HStack {
-                            Text("@\(ig.handle)")
+                            Text("@\(Self.instagramHandle(ig.handle) ?? ig.handle)")
                                 .font(.subheadline.weight(.semibold))
                             Spacer()
                             Text(ig.syncedAgo ?? ig.status)
@@ -293,18 +297,32 @@ struct DossierSheet: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
                                 ForEach(mag.by_issue, id: \.slug) { row in
-                                    VStack(spacing: 4) {
-                                        CachedAsyncImage(url: row.cover.flatMap {
-                                            URL(string: "\(Config.supabaseURL)/storage/v1/render/image/public/magazines/\($0)?width=160&resize=contain")
-                                        }) { image in
-                                            image.resizable().scaledToFit()
-                                        } placeholder: { Color(.secondarySystemBackground) }
-                                        .frame(width: 64, height: 86)
-                                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                                        Text("\(row.count ?? 0)p")
-                                            .font(.caption2.monospacedDigit())
-                                            .foregroundStyle(.secondary)
+                                    // Tap drills IN PLACE — the brand's tagged
+                                    // pages of THIS issue open in a sheet above
+                                    // the dossier, never a boot-out to the raw
+                                    // reader (owner, 2026-07-21: "sketchy… bad ui").
+                                    Button {
+                                        Haptics.touch()
+                                        pagerTarget = IssuePagerTarget(brand: mag.name ?? pin.displayName, row: row)
+                                    } label: {
+                                        VStack(spacing: 4) {
+                                            // width 240 (was 160): the 64×86 cell
+                                            // is 258px tall at @3 — 160 read soft.
+                                            CachedAsyncImage(url: row.cover.flatMap {
+                                                URL(string: "\(Config.supabaseURL)/storage/v1/render/image/public/magazines/\($0)?width=240&resize=contain")
+                                            }) { image in
+                                                image.resizable().scaledToFit()
+                                            } placeholder: { Color(.secondarySystemBackground) }
+                                            .frame(width: 64, height: 86)
+                                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                                            .overlay(RoundedRectangle(cornerRadius: 4)
+                                                .strokeBorder(Color.lofficielGold.opacity(0.25), lineWidth: 0.5))
+                                            Text("\(row.count ?? 0)p")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                        }
                                     }
+                                    .buttonStyle(.plain)
                                 }
                             }
                         }
@@ -336,10 +354,19 @@ struct DossierSheet: View {
                             if let url = URL(string: site) { UIApplication.shared.open(url) }
                         })
                     }
-                    if ig == nil, let handle = idn?.instagram ?? dossier?.org?.instagram, !handle.isEmpty {
-                        RootedValueView(label: "instagram", value: "@\(handle.replacingOccurrences(of: "@", with: ""))",
-                                        status: .attributed, onDrill: {
-                            if let url = URL(string: "https://instagram.com/\(handle.replacingOccurrences(of: "@", with: ""))") {
+                    // The field holds a full URL for every St-Barth org (404/404
+                    // measured 2026-07-21) — never a bare handle — so a naive
+                    // "@\(field)" printed "@https://instagram.com/…". Derive the
+                    // handle from whatever the field carries. And when no owner
+                    // feed is connected, the row states the Meta gate honestly
+                    // ("feed appears when…") instead of reading as broken.
+                    if ig == nil, let raw = idn?.instagram ?? dossier?.org?.instagram,
+                       let handle = Self.instagramHandle(raw) {
+                        RootedValueView(label: "instagram", value: "@\(handle)",
+                                        status: .attributed,
+                                        decay: "feed appears when the boutique connects",
+                                        onDrill: {
+                            if let url = URL(string: "https://instagram.com/\(handle)") {
                                 UIApplication.shared.open(url)
                             }
                         })
@@ -501,6 +528,14 @@ struct DossierSheet: View {
                 }
                 catch { loadError = "retry" }   // rendered as the house line, never the server string
                 ig = await feed ?? nil
+                #if DEBUG
+                // Screenshot loop: auto-open the in-place magazine pager on the
+                // first issue (simctl can't tap the horizontal rail reliably).
+                if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_PAGER"] != nil,
+                   let mag = dossier?.magazine, let first = mag.by_issue.first {
+                    pagerTarget = IssuePagerTarget(brand: mag.name ?? pin.displayName, row: first)
+                }
+                #endif
             }
             .safeAreaInset(edge: .bottom) {
                 if !chosen.isEmpty {
@@ -536,6 +571,28 @@ struct DossierSheet: View {
         .fullScreenCover(item: $igOpen) { start in
             if let ig { IgFeedPager(feed: ig, start: start) { igOpen = nil } }
         }
+        .sheet(item: $pagerTarget) { t in
+            BrandIssuePager(brand: t.brand, row: t.row) { pagerTarget = nil }
+                .presentationDetents([.large])
+        }
+    }
+
+    /// The bare Instagram handle from whatever the field holds — a full URL
+    /// (`https://instagram.com/<handle>`, the shape ALL 404 St-Barth orgs
+    /// store), an `@handle`, or a bare handle. Returns nil when nothing usable
+    /// remains, so the row stays absent rather than printing a broken line.
+    static func instagramHandle(_ raw: String) -> String? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let r = s.range(of: "instagram.com/", options: .caseInsensitive) {
+            s = String(s[r.upperBound...])
+        }
+        // Strip scheme, leading @, and any trailing path/query the URL carried.
+        for junk in ["https://", "http://", "www.", "@"] {
+            s = s.replacingOccurrences(of: junk, with: "", options: .caseInsensitive)
+        }
+        s = s.split(whereSeparator: { $0 == "/" || $0 == "?" || $0 == "#" }).first.map(String.init) ?? s
+        s = s.trimmingCharacters(in: .whitespaces)
+        return s.isEmpty ? nil : s
     }
 
     /// The spectrum colour: embedded glows gold, absent is quiet.
@@ -743,6 +800,110 @@ struct DossierSheet: View {
             }
         } header: {
             Text("Guest Book 2024 · p.\(f.printed_page ?? f.page) · \(f.feature_kind)")
+        }
+    }
+}
+
+// ─── The in-place magazine drill ─────────────────────────────────────────────
+
+/// A sheet-presentable target: one brand's footprint in one issue.
+struct IssuePagerTarget: Identifiable {
+    let brand: String
+    let row: ConciergeService.MagazineFootprint.IssueRow
+    var id: String { row.slug }
+}
+
+/// The brand-pages drill, IN PLACE. Owner, 2026-07-21: tapping a cover used to
+/// dump the guest onto the raw magazine viewer — "sketchy, bad ui". The
+/// never-navigate-away doctrine says the drill happens on top of the dossier:
+/// a pager over exactly THIS brand's tagged pages of THIS issue, sharp, page-
+/// counted. The full reader stays reachable but as the SECONDARY, explicit
+/// escape hatch ("open the issue ↗") — never the default a tap falls into.
+struct BrandIssuePager: View {
+    let brand: String
+    let row: ConciergeService.MagazineFootprint.IssueRow
+    let onClose: () -> Void
+
+    @State private var index = 0
+    @State private var reader: MagazineService.Issue?
+    @State private var opening = false
+
+    /// The brand's tagged pages of this issue. `pages` is the real array the
+    /// footprint carries; fall back to a 1-based count only if it's empty so a
+    /// tap always shows something rather than a dead sheet.
+    private var pages: [Int] {
+        row.pages.isEmpty ? Array(1...max(1, row.count ?? 1)) : row.pages
+    }
+    private var currentPage: Int {
+        pages.indices.contains(index) ? pages[index] : (pages.first ?? 1)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                TabView(selection: $index) {
+                    ForEach(Array(pages.enumerated()), id: \.offset) { i, p in
+                        ScrollView([.horizontal, .vertical]) {
+                            CachedAsyncImage(url: MagazineService.pageRenderURL(slug: row.slug, page: p, width: 1400)) { image in
+                                image.resizable().scaledToFit()
+                            } placeholder: {
+                                ProgressView().frame(maxWidth: .infinity, minHeight: 320)
+                            }
+                        }
+                        .tag(i)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: pages.count > 1 ? .automatic : .never))
+                .indexViewStyle(.page(backgroundDisplayMode: .interactive))
+
+                // The page ledger — never a silent image: which page of the
+                // issue this is, and that these are the brand's OWN tagged pages.
+                HStack {
+                    Text("\(ConciergeService.MapPin.displayName(brand)) · in these pages")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Text("p.\(currentPage) · \(index + 1)/\(pages.count)")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal).padding(.vertical, 10)
+                .background(.regularMaterial)
+            }
+            .navigationTitle(row.title ?? "In L'Officiel")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { onClose() } label: {
+                        Text("Done").font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.lofficielGold)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    // The secondary escape hatch — explicit, never the default.
+                    Button { openFullIssue() } label: {
+                        if opening { ProgressView() }
+                        else { Label("open the issue", systemImage: "arrow.up.forward.square").font(.subheadline) }
+                    }
+                    .disabled(opening)
+                }
+            }
+            .fullScreenCover(item: $reader) { issue in
+                ReaderView(issue: issue, initialPage: currentPage)
+            }
+        }
+    }
+
+    /// Resolve the full issue by slug (cached shelf list) and open the reader at
+    /// the page in view. Best-effort: if the lookup fails the pager simply stays.
+    private func openFullIssue() {
+        Haptics.touch()
+        opening = true
+        Task {
+            let found = (try? await MagazineService.issues())?.first { $0.slug == row.slug }
+            await MainActor.run {
+                opening = false
+                reader = found
+            }
         }
     }
 }
