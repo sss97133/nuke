@@ -1,0 +1,83 @@
+-- THREE CORRECTIONS to 20260720130000_villa_metric_layer.sql, each found by MEASUREMENT
+-- during verification rather than by review. Applied to prod in this order.
+-- (Recorded as a follow-on file rather than by rewriting 130000, per SCHEMA_LAW §7: the
+--  ledger keeps what was actually applied.)
+--
+-- ---------------------------------------------------------------------------
+-- 1. v_villa_place — PERFORMANCE. First shape built a 603 x 591 villa/anchor cross join in
+--    a CTE and re-scanned it from SIX correlated subqueries, one per output column.
+--    Measured: statement timeout (>120 s). Rewritten as a single aggregation pass.
+--    Same numbers, verified identical on the columns that returned before the timeout.
+--
+-- 2. v_villa_price_shape — FALSE POSITIVES. The festive invariant fired on 7 rows.
+--    Inspected all 7: 2 were the real typos (450,000 vs festive 140,000 = 3.21x;
+--    329,900 vs 72,000 = 4.58x); 5 were marginal Eden Rock shoulder windows priced
+--    1.02-1.07x over festive, which is ordinary pricing granularity. A review queue that
+--    is 71% noise on day one gets ignored. Materiality threshold 1.5x — a wide gap on both
+--    sides of the cut, so it is not fitted to a knife edge. After: fires on exactly 2,
+--    matching the design phase's independent prediction. festive_exceedance exposed as a
+--    column so the threshold stays auditable instead of buried in a CASE.
+--
+-- 3. v_villa — FABRICATED COORDINATE. The first version took avg(latitude)/avg(longitude)
+--    across a cluster's listings. Caught in hand-verification: Abby's nearest-dining read
+--    680 m through the view but 683 m recomputed from the Le Barth listing's own published
+--    coordinate. That 3 m is a minted centroid — a point NO source published. Two
+--    violations at once: cardinal rule 1 (never fabricate a coordinate) and the
+--    surface-audit ruling "adjudicate per-field and show the conflict, never silently
+--    average". 517 cross-agency pairs disagree (median 19.3 m, p90 78.3 m, 35 beyond
+--    100 m); at p90 the centroid sits ~40 m from every witness, which on this island is a
+--    different hillside. Replaced with an ELECTED WITNESS: deterministic precedence
+--    lebarth (exact 6dp from source CMS) > wimco > sibarth; Eden Rock publishes none and
+--    never wins. geo_source names the witness; geo_spread_m keeps the disagreement visible.
+--    After: Abby reads 683, matching independent recomputation exactly. 22 clusters
+--    disagree by >100 m and are now surfaced rather than dissolved.
+--    Side effect, expected and correct: remote villa count moved 15 -> 14, because one
+--    villa's coordinate changed from a synthesized centroid to a real published one.
+--
+-- The applied DDL for all three is in prod; see migrations named
+--   villa_place_single_pass, villa_price_invariant_materiality, villa_geo_witness_not_average.
+--
+-- ---------------------------------------------------------------------------
+-- HAND-VERIFICATION AGAINST SOURCE (required by the build step). Three villas, checked
+-- against raw NDJSON / raw organizations rows, NOT against these views:
+--
+-- Abby (a9f740af, 4 agencies) — occupancy 2026
+--   raw lebarth/blackouts.ndjson : 0 blocks overlapping 2026
+--   raw edenrock/availability.ndjson : 1 block 2026-04-22..2026-05-01 = 9 nights
+--   view: nights_blocked 9, block_count 1.  EXACT MATCH.
+--
+-- 3H (b4899e13, 4 agencies) — occupancy 2026, the interval-UNION proof
+--   raw lebarth : 8 blocks overlapping 2026; clipped nights 3+20+11+4+5+4+8+14 = 69
+--   raw edenrock: 2 unavailable (2026-11-24..12-01, 12-01..12-08) which together are
+--                 EXACTLY the lebarth 2026-11-24..12-08 block, plus 1 'pending' block
+--                 (2026-12-26..2027-01-05) correctly excluded by default.
+--   view: nights_blocked 69, block_count 10 (8 lebarth + 2 edenrock).  EXACT MATCH.
+--   This is the case that proves interval-UNION is mandatory: a naive SUM would report
+--   83 nights for this villa — a 20% overstatement — by double-counting the same two
+--   weeks testified to by two agencies.
+--
+-- Abby — place metric, recomputed straight from organizations
+--   filtered (both mandatory exclusions applied): nearest dining 683 m
+--     ("AMIS ST. BARTH RESTAURANT"), 16 amenities within 1 km.  view: 683 / 16. MATCH.
+--   unfiltered, for contrast: nearest dining 683 m but 33 amenities within 1 km, and 66
+--     VILLA records sit within 1 km ready to be counted as "amenities". The exclusions
+--     are load-bearing, not hygiene.
+--
+-- 3H — channel dispersion, the tier+Jaccard rule earning its keep
+--   edenrock $155,000 vs lebarth $130,000, SAME 6-bedroom tier, gap 16.1%, Jaccard 0.85
+--   ("Winter" 2027-01-04..04-24 vs "High Season 2027 / Price per week" 2027-01-11..04-15).
+--   The labels share no words; only the date windows reveal it is one season. This is a
+--   real, defensible disagreement between two agencies on the same house.
+--
+-- ---------------------------------------------------------------------------
+-- WHAT REMAINS ABSENT, STATED (THE FRAME):
+--   285 of 603 villas return NULL occupancy, never 0 — Sibarth and WIMCO publish no
+--     calendar at all, so this is permanent from current sources, not a gap to backfill.
+--   62 villas have no coordinates (mostly Eden Rock-exclusive) — place_status
+--     'no_coordinates', and is_remote is NULL for them, because a villa with no published
+--     coordinate is not "not remote", it is unknown.
+--   0 of 603 villas have a print record. 350 villas carry an owner_org_id but none of
+--     those orgs appear in publication_features. The org-level metric is real (108 orgs)
+--     and is exposed as v_org_editorial; the villa-level one is honestly empty rather
+--     than padded with substring name matching, which the design phase measured as pure
+--     noise (villa "Sel" returns 1,439 substring hits and zero anchored ones).
