@@ -596,7 +596,7 @@ Deno.serve(async (req: Request) => {
           supabase.from("concierge_supply_stbarth").select("*").eq("org_id", orgId).maybeSingle(),
           supabase.from("organizations").select("name, business_name, slug, website, logo_url, latitude, longitude, metadata, description").eq("id", orgId).maybeSingle(),
           supabase.from("publication_features")
-            .select("page, printed_page, feature_kind, details, source_url, publication_id")
+            .select("page, printed_page, feature_kind, details, source_url, publication_id, edition, publication, publications(publisher_slug, slug, title, issue_number, publication_date, metadata)")
             .eq("org_id", orgId)
             .order("page"),
           // PRODUCTS are the entity now (operator, 2026-07-02): item-level
@@ -639,25 +639,104 @@ Deno.serve(async (req: Request) => {
         };
         // The evidence terminal: each feature's actual printed page, served
         // from the house's own mirror (never the ad-wrapped flipbook host).
-        let features = feats ?? [];
+        // ── The citation record, rebuilt (owner, 2026-07-21) ────────────────
         // A brand's features span EVERY issue it appears in (Chrome Hearts: 71
-        // features across 16 publications). The old resolve keyed only on
-        // features[0].publication_id, so all but that one issue's pages came
-        // back null — the "IN L'OFFICIEL"/"The record" rails rendered empty grey
-        // boxes for ~95% of them. Resolve per (publication_id, page) so every
-        // feature carries its OWN issue's mirrored page image.
-        const pubIds = [...new Set(features.map((f) => f.publication_id).filter(Boolean))];
-        const pageNums = [...new Set(features.map((f) => f.page))];
+        // features across 16 publications). Three bugs were compounded here:
+        // (1) page images resolved only for features[0].publication_id, so ~95%
+        //     rendered empty; (2) the client hard-coded the label "Guest Book
+        //     2024" on every row, so a real L'Officiel Issue 5 p.52 read as a
+        //     competitor's page; (3) a competitor citation with no evidence
+        //     (the CH "Saint Barth Guest Book" ad, spatial tags don't attest it)
+        //     rendered as if corroborated. Fix: resolve each page from its OWN
+        //     publication, label from its OWN publication, dedup re-scans, and
+        //     apply the competitor policy — house L'Officiel citations lead;
+        //     third-party renders only when it can show evidence, in a separate
+        //     block; non-corroborated third-party does not render at all.
+        const rawFeatures = feats ?? [];
+        const pubIds = [...new Set(rawFeatures.map((f) => f.publication_id).filter(Boolean))];
+        const pageNums = [...new Set(rawFeatures.map((f) => f.page))];
+        const imgByKey: Record<string, string> = {};
         if (pubIds.length && pageNums.length) {
           const { data: pages } = await supabase
             .from("publication_pages")
             .select("publication_id, page_number, image_url")
             .in("publication_id", pubIds)
             .in("page_number", pageNums);
-          const imgByKey: Record<string, string> = {};
           for (const p of pages ?? []) imgByKey[`${p.publication_id}:${p.page_number}`] = p.image_url;
-          features = features.map((f) => ({ ...f, page_image_url: imgByKey[`${f.publication_id}:${f.page}`] ?? null }));
         }
+
+        const HOUSE_PUBLISHERS = new Set(["lofficiel_stbarth", "lofficiel_riviera"]);
+        const houseName = (slug: string) =>
+          slug === "lofficiel_stbarth" ? "L'Officiel St Barth"
+          : slug === "lofficiel_riviera" ? "L'Officiel Riviera"
+          : null;
+        // Evidence a third-party citation must SHOW to render (owner: "citing
+        // other mags needs to be handled excellently and factually"): READABLE
+        // content — a menu, a chef, a verbatim line, or a substantive verbatim
+        // snippet. A bare auto-anchored `provenance` stamp is NOT evidence a
+        // reader can see (a sibling integrity pass stamps "org name attested on
+        // the cited page" on rows whose spatial tags do NOT attest the org — the
+        // exact CH Guest Book case the owner said must not render), so it does
+        // not qualify. House citations never reach this gate.
+        const hasReadableEvidence = (d: unknown): boolean => {
+          if (!d || typeof d !== "object") return false;
+          const o = d as Record<string, unknown>;
+          if (Array.isArray(o.menu_items) && o.menu_items.length) return true;
+          if (typeof o.chef === "string" && o.chef.trim()) return true;
+          if (typeof o.description_verbatim === "string" && o.description_verbatim.trim()) return true;
+          if (typeof o.evidence === "string" && o.evidence.trim().length >= 40) return true;
+          return false;
+        };
+        // The canonical issue (verbatim mag_canon_issue): publisher : issue# (or
+        // season, or slug) : year. Re-scans of one issue collapse to one key.
+        const canonOf = (pub: any): string => {
+          const slug = pub?.slug ?? "";
+          const num = (pub?.issue_number && String(pub.issue_number).trim())
+            || (pub?.metadata?.season && String(pub.metadata.season).trim())
+            || slug;
+          const yr = (pub?.metadata?.year && String(pub.metadata.year))
+            || (pub?.publication_date ? String(pub.publication_date).slice(0, 4) : "");
+          return `${pub?.publisher_slug ?? ""}:${num}:${yr}`;
+        };
+
+        const enriched = rawFeatures.map((f: any) => {
+          const pub = Array.isArray(f.publications) ? f.publications[0] : f.publications;
+          const pslug = pub?.publisher_slug ?? "";
+          const house = HOUSE_PUBLISHERS.has(pslug);
+          return {
+            page: f.page,
+            printed_page: f.printed_page,
+            feature_kind: f.feature_kind,
+            details: f.details,
+            source_url: f.source_url,
+            page_image_url: imgByKey[`${f.publication_id}:${f.page}`] ?? null,
+            house,
+            // Label from the row's OWN publication, never a hard-coded name.
+            pub_label: house ? houseName(pslug) : (pub?.title ?? f.publication ?? "Other publication"),
+            issue_label: (f.edition && String(f.edition).trim()) || pub?.title || null,
+            _canon: canonOf(pub),
+            _date: pub?.publication_date ?? null,
+            _corroborated: house || hasReadableEvidence(f.details),
+          };
+        });
+
+        // Dedup re-scans: one row per (canon issue, page); keep the richest
+        // (page image present + corroborated wins).
+        type Enriched = (typeof enriched)[number];
+        const bestByKey = new Map<string, Enriched>();
+        const richness = (x: Enriched) => (x.page_image_url ? 2 : 0) + (x._corroborated ? 1 : 0);
+        for (const f of enriched) {
+          const key = `${f._canon}|${f.page}`;
+          const prev = bestByKey.get(key);
+          if (!prev || richness(f) > richness(prev)) bestByKey.set(key, f);
+        }
+        const deduped = [...bestByKey.values()]
+          .sort((a, b) => String(b._date ?? "").localeCompare(String(a._date ?? "")) || (a.page - b.page));
+        const strip = ({ _canon, _date, _corroborated, ...f }: Enriched) => f;
+        // House citations lead the record; corroborated third-party is a small
+        // separate block; non-corroborated third-party is dropped entirely.
+        const features = deduped.filter((f) => f.house).map(strip);
+        const other_citations = deduped.filter((f) => !f.house && f._corroborated).map(strip);
         // Entity profiling on the Nuke backbone (operator, 2026-07-02): not a
         // directory listing — a node with a STORY. Every event below is a real
         // observation the substrate holds, dated and sourced; nothing decorative.
@@ -694,9 +773,16 @@ Deno.serve(async (req: Request) => {
         if (meta.scraped_at) {
           story.push({ at: String(meta.scraped_at), label: "entered the island register", source: String(meta.source ?? "directory") });
         }
-        const featPages = (features ?? []).map((f) => f.printed_page ?? f.page).filter(Boolean);
+        // The house record is L'OFFICIEL — never "Guest Book" (that's the
+        // competitor; calling L'Officiel pages "Guest Book" was the same
+        // mislabel the citation rail carried). A concise page count, not a
+        // wall of ~50 page numbers.
+        const featPages = [...new Set((features ?? []).map((f) => f.printed_page ?? f.page).filter(Boolean))];
         if (featPages.length) {
-          story.push({ at: "2024-01-01T00:00:00Z", label: `featured in the house's Guest Book · p.${featPages.join(", p.")}`, source: "publication" });
+          const shown = featPages.slice(0, 10);
+          const label = `featured in L'Officiel · ${featPages.length} page${featPages.length === 1 ? "" : "s"}`
+            + ` (p.${shown.join(", p.")}${featPages.length > shown.length ? " …" : ""})`;
+          story.push({ at: "2024-01-01T00:00:00Z", label, source: "L'Officiel" });
         }
         if (meta.description_at) {
           story.push({ at: String(meta.description_at), label: "profile read from their own site", source: "site sweep" });
@@ -953,6 +1039,7 @@ Deno.serve(async (req: Request) => {
             : (orgRow ? { website: siteDead ? null : orgRow.website, description } : null),
           photos,
           features,
+          other_citations,
           products: groupByName(products ?? []),
           product_count: productCount ?? 0,
           story,
