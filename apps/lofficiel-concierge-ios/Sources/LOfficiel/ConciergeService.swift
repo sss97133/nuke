@@ -228,8 +228,10 @@ enum ConciergeService {
         /// House-featured (Guestbook) — prominence is curated, never inherited.
         var featured: Bool? = nil
         var featured_page: Int? = nil
-        /// Geocode grade: 'address' collapses to a particle; 'locality'/'city_fallback'
-        /// may only ever render as heat (coarse data never fakes a point).
+        /// Geocode grade: address-grade points (`address`, `poi`, `rooftop`,
+        /// `field_survey`) collapse to a particle; only the genuinely coarse
+        /// grades (`locality`/`city_fallback`) render as heat — coarse data
+        /// never fakes a point. See `isParticle`.
         var precision: String? = nil
         /// Mirrored mark (org-assets/marks/…): the store's own face on the map.
         /// Optional — old carried directories decode nil and keep the stone.
@@ -242,7 +244,19 @@ enum ConciergeService {
         var isFeatured: Bool { featured ?? false }
         /// Deeply embedded maisons glow; the rest are quieter by band.
         var isEmbedded: Bool { (auth_score ?? 0) >= 5 }
-        var isParticle: Bool { (precision ?? "address") == "address" }
+        /// A point renders unless its geocode is genuinely coarse. The old
+        /// whitelist (`== "address"`) silently dropped every OTHER precise
+        /// grade — `poi` most of all — so Eden Rock (the island's lone
+        /// openstreetmap POI) had no marker at all despite an exact
+        /// Apple-confirmed coordinate. Blacklisting the two coarse grades is
+        /// the same electron rule stated the robust way: new precise grades
+        /// render by default; only locality/city_fallback stay heat.
+        var isParticle: Bool {
+            switch precision ?? "address" {
+            case "locality", "city_fallback": return false
+            default: return true
+            }
+        }
         var coordinate: CLLocationCoordinate2D {
             CLLocationCoordinate2D(latitude: lat, longitude: lon)
         }
