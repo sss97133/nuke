@@ -83,9 +83,21 @@ struct InquiryForm: View {
 
 struct BrandMark: View {
     let brand: String
+    /// The org's OWN mirrored mark, when one has been captured. Always outranks a guess.
+    var logo: String? = nil
+    /// Non-nil marks this as an ORGANIZATION (a real subject on the island) rather than a
+    /// magazine brand. Orgs never fall through to a guessed domain — see below.
+    var category: String? = nil
     var size: CGFloat = 22
 
     /// Guess the brand's domain: lowercased, spaces/punctuation stripped, .com.
+    ///
+    /// ONLY legitimate for magazine brands (Dior -> dior.com), where the maison and the
+    /// domain genuinely correspond. It is NOT legitimate for island organizations: it
+    /// invented `villaahava.com` for Villa Ahava, and because Google's favicon service
+    /// answers 200 with its OWN placeholder for domains that do not resolve, that
+    /// placeholder rendered AS the villa's brand mark on a tier-1 profile. A guessed fact
+    /// dressed as an observed one is exactly what this product exists to prevent.
     private var faviconURL: URL? {
         let host = brand.lowercased()
             .replacingOccurrences(of: "&", with: "and")
@@ -94,13 +106,37 @@ struct BrandMark: View {
         return URL(string: "https://www.google.com/s2/favicons?domain=\(host).com&sz=128")
     }
 
+    /// The brand's initial in Didot — the honest fallback. Says "no mark captured"
+    /// without pretending otherwise.
+    private var initial: some View {
+        Text(String(brand.prefix(1)).uppercased())
+            .font(.didot(size * 0.6)).foregroundStyle(Color.roomInk)
+    }
+
     var body: some View {
-        CachedAsyncImage(url: faviconURL) { img in
-            img.resizable().scaledToFit()
-        } placeholder: {
-            // Text-only fallback: the brand's initial in a hairline ring.
-            Text(String(brand.prefix(1)).uppercased())
-                .font(.didot(size * 0.6)).foregroundStyle(Color.roomInk)
+        Group {
+            if category == "villa" {
+                // Villas are multi-managed properties, not brands. The mark on a villa is
+                // its agency's, which is why 244 of them wore one identical binary. The
+                // house glyph is the whole class's mark — same rule the map already applies
+                // in pinDot(); this is that rule ported, not a new one.
+                Image(systemName: "house.fill")
+                    .font(.system(size: size * 0.52, weight: .medium))
+                    .foregroundStyle(Color.lofficielGold)
+            } else if let logo, let url = URL(string: logo) {
+                CachedAsyncImage(url: url) { img in
+                    img.resizable().scaledToFit()
+                } placeholder: { initial }
+            } else if category != nil {
+                // A known org with no captured mark. Absence is rendered AS absence —
+                // never backfilled with a stranger's favicon.
+                initial
+            } else {
+                // Magazine brand: the domain guess is defensible here.
+                CachedAsyncImage(url: faviconURL) { img in
+                    img.resizable().scaledToFit()
+                } placeholder: { initial }
+            }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 4))

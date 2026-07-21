@@ -8,6 +8,12 @@
 import SwiftUI
 
 struct MagazineShelfView: View {
+    /// Optional deep target: open straight onto this issue + page. Lets a page
+    /// thumbnail anywhere in the app land on the page it depicts rather than on
+    /// the shelf — a control labelled "p. 6" has to arrive at p. 6.
+    var openSlug: String? = nil
+    var openPage: Int = 1
+
     @State private var issues: [MagazineService.Issue] = []
     @State private var loadError: String?
     @State private var reading: MagazineService.Issue?
@@ -117,6 +123,12 @@ struct MagazineShelfView: View {
             }
         }
         .background(Color.roomBackground.ignoresSafeArea())
+        .onChange(of: issues.count) { _, n in
+            guard n > 0, let slug = openSlug, reading == nil,
+                  let target = issues.first(where: { $0.slug == slug }) else { return }
+            readingPage = openPage
+            reading = target
+        }
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(item: $reading) { issue in
             ReaderView(issue: issue, initialPage: readingPage)

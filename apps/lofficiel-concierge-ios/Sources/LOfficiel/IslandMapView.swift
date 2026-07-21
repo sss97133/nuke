@@ -46,6 +46,8 @@ struct IslandMapView: View {
     @State private var navRequests = false     // the living thread
     @State private var showingSearch = false   // offline directory search
     @State private var showingLibrary = false  // the reading room
+    /// Set when a page thumbnail is tapped, so the shelf opens on that page.
+    @State private var openIssue: (slug: String, page: Int)? = nil
     @AppStorage("houseGreeted") private var houseGreeted = false
     /// One-shot: raised on appear when the house hasn't greeted yet. See the
     /// sheet's comment for why this is state rather than a derived predicate.
@@ -494,7 +496,8 @@ struct IslandMapView: View {
             IslandDock(pins: pins, selected: $selected, isolated: $activeCategories,
                        onFullDossier: { fullDossier = $0 },
                        onBrief: { navBrief = true },
-                       onAgent: { showingAgent = true })
+                       onAgent: { showingAgent = true },
+                       onOpenPage: { slug, page in openIssue = (slug, page); showingLibrary = true })
                 .frame(height: dockHeight)
                 .background(.ultraThinMaterial)
                 .clipShape(UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28))
@@ -560,7 +563,9 @@ struct IslandMapView: View {
             SearchView()
         }
         .fullScreenCover(isPresented: $showingLibrary) {
-            NavigationStack { MagazineShelfView() }
+            NavigationStack {
+                MagazineShelfView(openSlug: openIssue?.slug, openPage: openIssue?.page ?? 1)
+            }
         }
         .task {
             // Raise the greeting ONCE, as an event, before anything else can
@@ -574,6 +579,12 @@ struct IslandMapView: View {
             if let dbg = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_ORG"] {
                 selected = .bare(orgId: dbg == "house" ? Config.houseOrgId : dbg,
                                  name: dbg == "house" ? Config.houseOrgName : "…")
+            }
+            // …_ORG_FULL skips the drawer and opens the deep Form directly —
+            // the drawer's "Open the full dossier" needs a tap simctl can't do.
+            if let dbg = ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_ORG_FULL"] {
+                fullDossier = .bare(orgId: dbg == "house" ? Config.houseOrgId : dbg,
+                                    name: dbg == "house" ? Config.houseOrgName : "…")
             }
             switch ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SCREEN"] {
             case "brief":    navBrief = true
@@ -772,6 +783,8 @@ struct IslandDock: View {
     var onFullDossier: (ConciergeService.MapPin) -> Void
     var onBrief: () -> Void
     var onAgent: () -> Void
+    /// Turn the book to a specific page of a specific issue.
+    var onOpenPage: (String, Int) -> Void
 
     @State private var openKey: String?
     @State private var dossier: ConciergeService.Dossier?
@@ -836,7 +849,8 @@ struct IslandDock: View {
     private var header: some View {
         if let pin = selected {
             HStack(alignment: .center, spacing: 12) {
-                BrandMark(brand: pin.displayName, size: 36)
+                BrandMark(brand: pin.displayName, logo: pin.logo,
+                          category: pin.concierge_category, size: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(pin.displayName).font(.didot(24)).foregroundStyle(Color.roomInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -946,9 +960,67 @@ struct IslandDock: View {
             DepthBadge(key: "mag", label: "In the magazine",
                        depth: "\(mag.total) pages · \(mag.issues) \(mag.issues == 1 ? "issue" : "issues")",
                        openKey: $openKey) {
-                VStack(alignment: .leading, spacing: 7) {
-                    if let ads = mag.ads, ads > 0 { detail("Advertising", "\(ads) pages") }
-                    if let ed = mag.editorial, ed > 0 { detail("Editorial", "\(ed) pages") }
+                // SHOW THE PAGES. The badge promises "20 pages"; the expansion
+                // has to deliver twenty pages, not a second number describing
+                // them. Every page is rendered from the issue it appears in —
+                // `by_issue[].slug` + `by_issue[].pages[]` through the same
+                // render endpoint the reader uses — and tapping one turns the
+                // book to it. Tenet 1: a datum you can't drill is a failure.
+                VStack(alignment: .leading, spacing: 14) {
+                    if let ads = mag.ads, ads > 0, let ed = mag.editorial, ed > 0 {
+                        Text("\(ads) advertising · \(ed) editorial")
+                            .font(.avenir(11)).foregroundStyle(Color.roomInkFaint)
+                    }
+                    ForEach(mag.by_issue.prefix(8), id: \.slug) { issue in
+                        VStack(alignment: .leading, spacing: 7) {
+                            HStack(spacing: 6) {
+                                Text(issue.title ?? issue.slug)
+                                    .font(.avenir(11, .semibold)).foregroundStyle(Color.roomInk)
+                                if let d = issue.date, d.count >= 4 {
+                                    Text(String(d.prefix(4)))
+                                        .font(.avenir(10)).monospacedDigit()
+                                        .foregroundStyle(Color.roomInkFaint)
+                                }
+                                Spacer(minLength: 4)
+                                Text("\(issue.pages.count) \(issue.pages.count == 1 ? "page" : "pages")")
+                                    .font(.avenir(10)).monospacedDigit()
+                                    .foregroundStyle(Color.roomInkFaint)
+                            }
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(issue.pages.prefix(24), id: \.self) { p in
+                                        Button {
+                                            Haptics.select()
+                                            onOpenPage(issue.slug, p)
+                                        } label: {
+                                            VStack(spacing: 3) {
+                                                CachedAsyncImage(
+                                                    url: MagazineService.pageRenderURL(
+                                                        slug: issue.slug, page: p, width: 240)
+                                                ) { img in
+                                                    img.resizable().scaledToFit()
+                                                } placeholder: {
+                                                    Color.roomHairline.aspectRatio(0.707, contentMode: .fit)
+                                                }
+                                                .frame(width: 62, height: 88)
+                                                .clipShape(RoundedRectangle(cornerRadius: 3))
+                                                .overlay(RoundedRectangle(cornerRadius: 3)
+                                                    .stroke(Color.roomHairline, lineWidth: 1))
+                                                Text("p. \(p)")
+                                                    .font(.avenir(9)).monospacedDigit()
+                                                    .foregroundStyle(Color.roomInkFaint)
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if mag.by_issue.count > 8 {
+                        Text("Showing 8 of \(mag.by_issue.count) issues.")
+                            .font(.avenir(10)).foregroundStyle(Color.roomInkFaint)
+                    }
                 }
             }
         }
@@ -990,6 +1062,13 @@ struct IslandDock: View {
         }
         if loading && dossier == nil {
             Text("Reading the record…").font(.avenir(11)).foregroundStyle(Color.roomInkFaint)
+        } else if dossier?.carried == true {
+            // NOT the same sentence as an empty record, and it must never be:
+            // the stub cannot see the magazine layer at all, so "nothing on the
+            // record" would be the app stating a falsehood about its own best
+            // data. Say what is actually true — this is the carried copy.
+            Text("Carried record — the magazine and the measure need signal.")
+                .font(.avenir(12)).foregroundStyle(Color.roomInkSoft)
         } else if dossier != nil, (dossier?.magazine?.total ?? 0) == 0,
                   (dossier?.products.isEmpty ?? true), (dossier?.photos.isEmpty ?? true) {
             // Absent layers say so — never a placeholder (tenet 8).
@@ -1033,6 +1112,16 @@ struct IslandDock: View {
         dossier = nil
         guard let pin = selected else { return }
         loading = true; defer { loading = false }
-        dossier = try? await ConciergeService.dossier(orgId: pin.org_id)
+        // The carried stub carries no magazine, so the drawer would show a
+        // maison with 119 pages in L'Officiel as "nothing on the record".
+        // `onRefresh` upgrades it in place the moment the record answers.
+        do {
+            dossier = try await ConciergeService.dossier(orgId: pin.org_id) { net in
+                dossier = net
+            }
+        } catch {
+            Diagnostics.degraded("drawer dossier", subject: pin.org_id, error)
+            dossier = nil
+        }
     }
 }
