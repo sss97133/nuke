@@ -838,6 +838,20 @@ struct AnalystDock: View {
                     .font(.avenir(10)).foregroundStyle(Color.roomInkFaint).padding(.top, 2)
             }
         }
+        // THE LIFETIME — the person's whole arc across the corpus, one row per
+        // issue, rendered in conjunction with the book in hand (owner: "a
+        // rhizomatic layer of the data is to look at the lifetime in
+        // conjunction with the content in hand"). The footprint RPC has always
+        // computed this; it just never reached a screen. Rows of the OPEN
+        // issue carry live page chips — the book turns; other issues are the
+        // arc's context.
+        if !e.byIssue.isEmpty {
+            section("The lifetime") {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(e.byIssue) { i in lifetimeRow(i) }
+                }
+            }
+        }
         // The roles they've been credited in (filtered to real ones).
         let roles = cleanRoles(e.roles)
         if roles.count > 1 {
@@ -854,6 +868,43 @@ struct AnalystDock: View {
         }
         // A person who IS a brand (James Perse) keeps the shop path.
         if includeStockists && !e.stockists.isEmpty { section("Shop it in St Barth") { stockistCards(e.stockists) } }
+    }
+
+    /// One issue of the lifetime: cover, title, year, page count. The open
+    /// issue's row is live — its page chips turn the book; other issues render
+    /// the arc without pretending to navigate (no cross-issue jump in the dock).
+    @ViewBuilder
+    private func lifetimeRow(_ i: MagazineService.EntitySummary.IssueRef) -> some View {
+        let isOpen = i.slug == issue.slug
+        HStack(alignment: .top, spacing: 10) {
+            CachedAsyncImage(url: i.cover.flatMap {
+                URL(string: "\(Config.supabaseURL)/storage/v1/render/image/public/magazines/\($0)?width=120&resize=contain")
+            }) { img in
+                img.resizable().scaledToFit()
+            } placeholder: { Color.roomHairline }
+            .frame(width: 34, height: 46)
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+            .overlay(RoundedRectangle(cornerRadius: 3)
+                .stroke(isOpen ? Color.roomRed : Color.roomHairline, lineWidth: isOpen ? 1.5 : 1))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(i.title?.isEmpty == false ? i.title! : i.slug)
+                    .font(.avenir(11, .semibold)).foregroundStyle(Color.roomInk)
+                    .lineLimit(1)
+                Text([i.year, "\(i.count) page\(i.count == 1 ? "" : "s")", isOpen ? "in hand" : nil]
+                        .compactMap { $0 }.joined(separator: " · "))
+                    .font(.avenir(10)).foregroundStyle(isOpen ? Color.roomRed : Color.roomInkFaint)
+                if isOpen && !i.pages.isEmpty {
+                    flow(i.pages.map { "p. \($0)" }) { label in
+                        Button {
+                            Haptics.select()
+                            if let n = Int(label.dropFirst(3)) { jump(to: n) }
+                        } label: { pill(label) }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
     }
 
     // ─── Shared building blocks ───────────────────────────────────────────────
@@ -1005,7 +1056,10 @@ struct AnalystDock: View {
                             .frame(width: 52, height: 72).clipShape(RoundedRectangle(cornerRadius: 5))
                             .overlay(RoundedRectangle(cornerRadius: 5)
                                 .stroke(onSpread ? Color.roomRed : Color.roomHairline, lineWidth: onSpread ? 2 : 1))
-                            Text(g.label).font(.didot(12)).monospacedDigit()
+                            // Avenir, not Didot: the HTF face ships OLDSTYLE
+                            // figures whose descender digits read as superscript
+                            // soup at 12pt ("PP.36–37" — owner: "hard to read").
+                            Text(g.label).font(.avenir(10, .medium)).monospacedDigit()
                                 .foregroundStyle(onSpread ? Color.roomRed : Color.roomInkFaint)
                         }
                     }
@@ -1135,6 +1189,11 @@ struct AnalystDock: View {
             if names.isEmpty {
                 emptyLine("Not tagged in this issue yet.")
             } else {
+                // 168pt held ~4 rows of a 161-brand list and the inner scroll
+                // fought the sheet drag — the tail was unreachable (owner:
+                // "clicked 161 brands and can't reach them"). Give the list
+                // real height and visible indicators; the badge is a toggle,
+                // closing it recovers the room.
                 ScrollView {
                     flow(names) { n in
                         Button { Haptics.select()
@@ -1142,9 +1201,10 @@ struct AnalystDock: View {
                             label: { pill(n) }
                             .buttonStyle(.plain)
                     }
+                    .padding(.bottom, 8)
                 }
-                .frame(maxHeight: 168)
-                .scrollIndicators(.hidden)
+                .frame(maxHeight: 360)
+                .scrollIndicators(.visible)
             }
         }
     }
@@ -1222,10 +1282,23 @@ struct AnalystDock: View {
     private func tocRow(_ s: MagazineService.Story) -> some View {
         Button { Haptics.select(); jump(to: s.pageStart) } label: {
             HStack(spacing: 12) {
-                CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: s.pageStart, width: 160)) { img in
-                    img.resizable().scaledToFill()
-                } placeholder: { Color.roomHairline }
-                .frame(width: 44, height: 58)
+                // A story that says "pp. 56–57" shows the SPREAD — both pages,
+                // side by side, the way the book actually opens (owner: "why
+                // not show spreads makes no sense"). Single-page rows keep one.
+                HStack(spacing: 1) {
+                    CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: s.pageStart, width: 160)) { img in
+                        img.resizable().scaledToFill()
+                    } placeholder: { Color.roomHairline }
+                    .frame(width: 44, height: 58)
+                    .clipped()
+                    if s.pageEnd > s.pageStart {
+                        CachedAsyncImage(url: MagazineService.pageRenderURL(slug: issue.slug, page: s.pageStart + 1, width: 160)) { img in
+                            img.resizable().scaledToFill()
+                        } placeholder: { Color.roomHairline }
+                        .frame(width: 44, height: 58)
+                        .clipped()
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 4))
                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.roomHairline, lineWidth: 1))
 

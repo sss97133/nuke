@@ -159,6 +159,20 @@ enum MagazineService {
         let faces: [Face]
         let featuredIn: [Feature]
         var published: [PublishedQuote] = []   // L'Officiel's own cited words about the brand
+        var byIssue: [IssueRef] = []           // the lifetime: the entity's whole arc, per issue
+
+        /// One issue of the entity's lifetime — which book, when, how many pages.
+        /// Rendered IN CONJUNCTION with the issue in hand (the rhizomatic layer).
+        struct IssueRef: Identifiable, Hashable {
+            let id: String               // slug
+            let slug: String
+            let title: String?
+            let date: String?            // yyyy-mm-dd
+            let cover: String?           // storage path in the magazines bucket
+            let count: Int
+            let pages: [Int]
+            var year: String? { date.map { String($0.prefix(4)) } }
+        }
 
         /// A sentence the magazine actually PUBLISHED about this entity — grounded
         /// cited text (not synthesis), with the issue+page it came from so the
@@ -428,17 +442,26 @@ enum MagazineService {
                   let st = row["spatial_tags"] as? [String: Any], !st.isEmpty else { continue }
             var rec = byPage[n] ?? PageEntities()
 
+            // QUARANTINE IS LAW HERE TOO. The nightly invariant suite marks junk
+            // tags suspect:true in place (season strings as people, caption
+            // echoes like "Imari Is" / brand "A Dress"). The web routes filter
+            // them; this parser didn't — so 1,705 quarantined entries rendered
+            // as chips (owner caught "Winter 2016 Summer 2017" as a PERSON).
+            // A flag nothing reads is not a quarantine.
             for p in (st["people_in_image"] as? [[String: Any]]) ?? [] {
+                if (p["suspect"] as? Bool) == true { continue }
                 let name = ((p["name"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
                 if name.isEmpty || personNoise.contains(name.lowercased()) { continue }
                 rec.people.append(PersonTag(name: name, role: p["role"] as? String, bbox: normBox(p["bounding_box"]), src: .image))
             }
             for c in (st["creative_credits"] as? [[String: Any]]) ?? [] {
+                if (c["suspect"] as? Bool) == true { continue }
                 let name = ((c["name"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
                 if name.isEmpty || name.lowercased() == "str" { continue }
                 rec.people.append(PersonTag(name: name, role: (c["role"] as? String) ?? "credit", bbox: nil, src: .credit))
             }
             for b in (st["brands"] as? [[String: Any]]) ?? [] {
+                if (b["suspect"] as? Bool) == true { continue }
                 let name = ((b["name"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
                 if name.isEmpty || brandNoise.contains(name.lowercased()) { continue }
                 rec.brands.append(BrandTag(name: name, category: b["category"] as? String, bbox: normBox(b["bounding_box"])))
@@ -504,6 +527,17 @@ enum MagazineService {
             return EntitySummary.PublishedQuote(quote: quote, issue: q["issue"] as? String,
                                                 title: q["title"] as? String, slug: slug, page: page)
         }
+        let byIssue: [EntitySummary.IssueRef] = ((j["byIssue"] as? [[String: Any]]) ?? []).compactMap { i in
+            guard let slug = i["slug"] as? String, !slug.isEmpty else { return nil }
+            let pages = ((i["pages"] as? [Any]) ?? []).compactMap { ($0 as? Int) ?? Int("\($0)") }
+            return EntitySummary.IssueRef(
+                id: slug, slug: slug,
+                title: (i["title"] as? String)?.trimmingCharacters(in: .whitespaces),
+                date: i["date"] as? String,
+                cover: i["cover"] as? String,
+                count: (i["count"] as? Int) ?? pages.count,
+                pages: pages)
+        }
         return EntitySummary(
             name: (j["name"] as? String) ?? name,
             type: type,
@@ -517,7 +551,8 @@ enum MagazineService {
             stockists: stockists,
             faces: faces,
             featuredIn: featured,
-            published: published)
+            published: published,
+            byIssue: byIssue)
     }
 
     // ─── The cover powerhouse + intent capture ───────────────────────────────
