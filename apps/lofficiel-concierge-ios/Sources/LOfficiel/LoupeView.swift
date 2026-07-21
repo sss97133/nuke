@@ -209,7 +209,9 @@ struct DossierSheet: View {
                     }
                 }
 
-                if let url = NukeImage.thumb(idn?.lead_image ?? pin.lead_image, width: 640) {
+                // A villa's face comes from its welded property when the org
+                // itself carries no image (most did — they were empty shells).
+                if let url = NukeImage.thumb(idn?.lead_image ?? pin.lead_image ?? dossier?.villa?.lead_image, width: 640) {
                     Section {
                         CachedAsyncImage(url: url) { image in
                             image.resizable().scaledToFill()
@@ -218,6 +220,15 @@ struct DossierSheet: View {
                         .clipped()
                         .listRowInsets(EdgeInsets())
                     }
+                }
+
+                // ── The villa — the property substrate behind the pin, reached
+                // through the org's canonical_property_id weld (2026-07-20).
+                // Beds, rate, agencies, place. The rate is REPORTED, never
+                // bound: "from" + its observation's source DNA; no defensible
+                // number → "on request", never a guess (the standing rule).
+                if let villa = dossier?.villa {
+                    villaSection(villa)
                 }
 
                 // ── The connected feed — mirrored posts, owner-connected only,
@@ -534,6 +545,75 @@ struct DossierSheet: View {
         case "established": return Color.lofficielGold.opacity(0.75)
         case "emerging":    return .secondary
         default:            return Color.secondary.opacity(0.6)
+        }
+    }
+
+    /// The villa block, rendered. One line for the shape of the house, the
+    /// rate as a RootedValue (drills to the agency listing it was observed
+    /// on), who lists it, and the place. Absent legs render nothing.
+    @ViewBuilder
+    private func villaSection(_ villa: ConciergeService.Villa) -> some View {
+        Section {
+            // The shape: "2 bedrooms · sleeps 4 · Anse des Cayes"
+            let shape: [String?] = [
+                (villa.bedrooms?.max ?? villa.bedrooms?.min).map { max in
+                    let min = villa.bedrooms?.min ?? max
+                    let range = min == max ? "\(Int(max))" : "\(Int(min))–\(Int(max))"
+                    return "\(range) bedroom\(max == 1 && min == max ? "" : "s")"
+                },
+                villa.sleeps.map { "sleeps \(Int($0))" },
+                villa.quartier ?? villa.region,
+            ]
+            let shapeLine = shape.compactMap { $0 }.joined(separator: " · ")
+            if !shapeLine.isEmpty {
+                Text(shapeLine).font(.subheadline)
+            }
+
+            // The rate. A number only when the substrate holds one in a single
+            // unit; else "on request" as a facade — dim, undrillable.
+            if let from = villa.price?.from, let unit = villa.price?.unit {
+                let symbol = ["USD": "$", "EUR": "€"][villa.price?.currency ?? ""] ?? ((villa.price?.currency).map { "\($0) " } ?? "")
+                let per = unit == "per_week" ? "week" : unit == "per_night" ? "night" : unit
+                let seasonal = villa.price?.seasonal == true
+                let obs = villa.seasons.first
+                RootedValueView(
+                    label: "rate",
+                    value: "from \(symbol)\(Int(from).formatted()) / \(per)" + (seasonal ? " · seasonal" : ""),
+                    status: .attributed,
+                    decay: obs.flatMap { o in
+                        [o.source, o.observed_at.map { "observed \($0.prefix(10))" }]
+                            .compactMap { $0 }.joined(separator: " · ")
+                    },
+                    onDrill: villa.source_url.flatMap { s in
+                        { if let url = URL(string: s) { UIApplication.shared.open(url) } }
+                    }
+                )
+            } else {
+                RootedValueView(label: "rate", value: "on request", status: .facade)
+            }
+
+            if !villa.agencies.isEmpty {
+                RootedValueView(label: "listed by",
+                                value: villa.agencies.joined(separator: " · "),
+                                status: .attributed)
+            }
+
+            // The place, measured (metrics cluster): how far to a table, how
+            // much within a walk.
+            let place: [String?] = [
+                villa.nearest_dining_m.map { "dining \(Int($0)) m" },
+                villa.amenities_within_1km.map { "\(Int($0)) places within 1 km" },
+            ]
+            let placeLine = place.compactMap { $0 }.joined(separator: " · ")
+            if !placeLine.isEmpty {
+                Text(placeLine).font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("THE VILLA")
+        } footer: {
+            if villa.price?.from != nil {
+                Text("Rates are observed listings, confirmed exactly for your dates at booking.")
+            }
         }
     }
 

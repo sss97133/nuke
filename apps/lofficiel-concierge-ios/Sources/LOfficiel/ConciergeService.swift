@@ -577,6 +577,67 @@ enum ConciergeService {
         }
     }
 
+    /// The villa weld — the property substrate behind a villa pin, reached
+    /// through the org's `canonical_property_id` link (357 of 362 pins welded
+    /// 2026-07-20; before it every villa dossier was an empty shell). Beds,
+    /// rates, agencies, place — each value tracing to an observation. Rates
+    /// are REPORTED, never bound: the bind gate owns bindability, this block
+    /// only says "from" — and "on request" when the substrate can't defend a
+    /// number (the standing price rule).
+    struct Villa: Codable {
+        let name: String?
+        var quartier: String? = nil
+        var region: String? = nil
+        var bedrooms: Bedrooms? = nil
+        var sleeps: Double? = nil
+        var agencies: [String] = []
+        var channel_count: Int? = nil
+        var calendar_status: String? = nil
+        var nearest_dining_m: Double? = nil
+        var amenities_within_1km: Double? = nil
+        var price: Price? = nil
+        var seasons: [Season] = []
+        var lead_image: String? = nil
+        var source_url: String? = nil
+        struct Bedrooms: Codable, Hashable { var min: Double? = nil; var max: Double? = nil }
+        struct Price: Codable, Hashable {
+            var from: Double? = nil
+            var unit: String? = nil
+            var currency: String? = nil
+            var seasonal: Bool? = nil
+            var on_request: Bool? = nil
+        }
+        struct Season: Codable, Hashable {
+            var season_label: String? = nil
+            var rate: Double? = nil
+            var rate_unit: String? = nil
+            var currency: String? = nil
+            var source: String? = nil
+            var observed_at: String? = nil
+        }
+
+        /// Tolerant by construction — see `MagazineFootprint.init(from:)`.
+        /// Numerics decode as Double (Postgres numeric arrives fractional);
+        /// inner shapes under `try?` so one malformed leg costs itself only.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            name = try c.decodeIfPresent(String.self, forKey: .name)
+            quartier = try? c.decodeIfPresent(String.self, forKey: .quartier)
+            region = try? c.decodeIfPresent(String.self, forKey: .region)
+            bedrooms = try? c.decodeIfPresent(Bedrooms.self, forKey: .bedrooms)
+            sleeps = try? c.decodeIfPresent(Double.self, forKey: .sleeps)
+            agencies = (try? c.decodeIfPresent([String].self, forKey: .agencies)) ?? []
+            channel_count = try? c.decodeIfPresent(Int.self, forKey: .channel_count)
+            calendar_status = try? c.decodeIfPresent(String.self, forKey: .calendar_status)
+            nearest_dining_m = try? c.decodeIfPresent(Double.self, forKey: .nearest_dining_m)
+            amenities_within_1km = try? c.decodeIfPresent(Double.self, forKey: .amenities_within_1km)
+            price = try? c.decodeIfPresent(Price.self, forKey: .price)
+            seasons = (try? c.decodeIfPresent([Season].self, forKey: .seasons)) ?? []
+            lead_image = try? c.decodeIfPresent(String.self, forKey: .lead_image)
+            source_url = try? c.decodeIfPresent(String.self, forKey: .source_url)
+        }
+    }
+
     struct Dossier: Codable {
         let org: DossierOrg?
         let features: [DossierFeature]
@@ -586,6 +647,7 @@ enum ConciergeService {
         var identity: OrgIdentity? = nil
         var authentication: Authentication? = nil
         var magazine: MagazineFootprint? = nil
+        var villa: Villa? = nil
 
         /// TRUE when this is the carried directory stub, not the live record —
         /// it holds the org, its products and its photos, and NOTHING else: no
@@ -613,6 +675,7 @@ enum ConciergeService {
             identity = try c.decodeIfPresent(OrgIdentity.self, forKey: .identity)
             authentication = try c.decodeIfPresent(Authentication.self, forKey: .authentication)
             magazine = try c.decodeIfPresent(MagazineFootprint.self, forKey: .magazine)
+            villa    = try? c.decodeIfPresent(Villa.self, forKey: .villa)
             carried  = false                                  // never on the wire
         }
     }

@@ -808,10 +808,128 @@ Deno.serve(async (req: Request) => {
           featured: magazine != null,
           guestbook_pages: [] as number[],
         };
+        // THE VILLA WELD — read half (2026-07-20). A villa org is an empty
+        // shell until it follows organizations.metadata.canonical_property_id
+        // into the property substrate. The link is written ON THE ORG SIDE by
+        // the villa-weld resolver (never properties.owner_org_id — that slot is
+        // the single Sibarth agency and overloading it reproduces the mess).
+        // canonical_view=true resolves through v_villa_canonical (the rich,
+        // name-deduped surface keyed by property id); the rest fall back to the
+        // raw properties row. Additive, no new join key — the dossier already
+        // holds orgRow.metadata. Seasonal rates ride the same price_observations
+        // overlay groundVillas() uses (entity_id = the property id); reported,
+        // never bound here (the bind gate owns bindability).
+        let villa: Record<string, unknown> | null = null;
+        const canonicalPropertyId = meta.canonical_property_id as string | undefined;
+        if (canonicalPropertyId) {
+          const { data: vc } = await supabase
+            .from("v_villa_canonical")
+            .select("id, name, region, base_price, price_currency, bedrooms_max, bedrooms_min, guests_estimate, price_verdict, lead_image, source_url")
+            .eq("id", canonicalPropertyId)
+            .maybeSingle();
+          if (vc) {
+            villa = { ...vc, canonical_view: true };
+          } else {
+            const { data: pr } = await supabase
+              .from("properties")
+              .select("id, name, region, base_price, price_currency, specs, source_url")
+              .eq("id", canonicalPropertyId)
+              .maybeSingle();
+            if (pr) {
+              const specs = (pr.specs ?? {}) as Record<string, unknown>;
+              const bedsMax = (specs.bedrooms_max as number | undefined) ?? null;
+              villa = {
+                id: pr.id, name: pr.name, region: pr.region,
+                base_price: pr.base_price, price_currency: pr.price_currency,
+                bedrooms_max: bedsMax, bedrooms_min: (specs.bedrooms_min as number | undefined) ?? null,
+                guests_estimate: bedsMax != null ? bedsMax * 2 : null,
+                price_verdict: null, lead_image: null, source_url: pr.source_url,
+                canonical_view: false,
+              };
+            }
+          }
+          if (villa) {
+            // Seasonal rate overlay for the MATCHED listing (entity_id = the
+            // property id). One agency's own price claims — unit+currency are
+            // reliable here (WIMCO per_night, others per_week); the bind gate
+            // owns bindability, this only REPORTS.
+            const { data: seasons } = await supabase
+              .from("price_observations")
+              .select("season_label, rate, rate_unit, currency, source, method, observed_at, season_start, season_end, bindable_until")
+              .eq("entity_id", canonicalPropertyId)
+              .eq("is_superseded", false)
+              .order("observed_at", { ascending: false })
+              .limit(12);
+            villa.match = meta.canonical_property_match ?? null;
+            villa.seasons = seasons ?? [];
+
+            // THE CLUSTER METRICS — a villa is listed by 2-4 agencies; the org's
+            // canonical property is ONE of them. v_villa_metrics aggregates the
+            // whole cluster (agencies, sleeps, calendar, place, seasonal price
+            // shapes) keyed by villa_key. Bridge property_id -> villa_key through
+            // v_villa_listing (the only surface holding both keys). This also
+            // reaches villas v_villa_canonical drops (no image / out of band).
+            const { data: bridge } = await supabase
+              .from("v_villa_listing")
+              .select("villa_key")
+              .eq("property_id", canonicalPropertyId)
+              .limit(1)
+              .maybeSingle();
+            let m: Record<string, any> | null = null;
+            if (bridge?.villa_key) {
+              const { data: metrics } = await supabase
+                .from("v_villa_metrics")
+                .select("villa_key, display_name, agencies, channel_count, bedrooms_min, bedrooms_max, sleeps, sleeps_status, calendar_status, quartier_variants, nearest_dining_m, amenities_within_1km, price_shapes")
+                .eq("villa_key", bridge.villa_key)
+                .maybeSingle();
+              m = metrics ?? null;
+            }
+
+            // PRICE — never assert a period we do not hold. Prefer the matched
+            // listing's own observation (unit+currency present; v_villa_metrics'
+            // price_shapes omits currency). A price with no single period is
+            // "on request". seasonal = an observed seasonal/festive shape across
+            // the cluster, else >1 season row on the matched listing.
+            const seas = (seasons ?? []) as any[];
+            const units = [...new Set(seas.map((s) => s.rate_unit).filter(Boolean))];
+            const currs = [...new Set(seas.map((s) => s.currency).filter(Boolean))];
+            const rates = seas.map((s) => Number(s.rate)).filter((n) => Number.isFinite(n));
+            const shapes: any[] = Array.isArray(m?.price_shapes) ? m!.price_shapes : [];
+            const seasonal = shapes.some((s) => s.shape === "seasonal" || s.shape === "festive") || seas.length > 1;
+            const price = (rates.length && units.length === 1)
+              ? { from: Math.min(...rates), unit: units[0], currency: currs.length === 1 ? currs[0] : null, seasonal }
+              : { from: null, unit: null, currency: currs[0] ?? null, seasonal, on_request: true };
+
+            // THE VILLA BLOCK (spec 2026-07-20) — ADDITIVE; every existing key
+            // above is preserved, the cluster truth is layered on.
+            const bMin = (m?.bedrooms_min as number | null) ?? (villa.bedrooms_min as number | null) ?? null;
+            const bMax = (m?.bedrooms_max as number | null) ?? (villa.bedrooms_max as number | null) ?? null;
+            villa.bedrooms = { min: bMin, max: bMax };
+            villa.sleeps = (m?.sleeps as number | null) ?? (villa.guests_estimate as number | null) ?? null;
+            villa.agencies = (m?.agencies as string[] | null) ?? [];
+            villa.channel_count = (m?.channel_count as number | null) ?? ((m?.agencies as string[] | null)?.length ?? null);
+            villa.calendar_status = (m?.calendar_status as string | null) ?? "unknown";
+            // v_villa_metrics exposes only quartier_variants[] (not the base
+            // view's canonicalized `quartier`); take the first variant.
+            villa.quartier = ((m?.quartier_variants as string[] | null) ?? [])[0] ?? null;
+            villa.nearest_dining_m = (m?.nearest_dining_m as number | null) ?? null;
+            villa.amenities_within_1km = (m?.amenities_within_1km as number | null) ?? null;
+            villa.price = price;
+            villa.price_shapes = m?.price_shapes ?? null;
+            villa.metrics_key = (m?.villa_key as string | null) ?? null;
+
+            // The profile's face. The org's own lead_image is the 2024 site
+            // scrape (wp-content hotlinks, measured 404 on the weld's verify
+            // pass); the property's canonical crawl is the live observation.
+            // Freshest witness wins — same rule as every other field.
+            if (villa.lead_image) identity.lead_image = villa.lead_image;
+          }
+        }
         return new Response(JSON.stringify({
           identity,
           authentication,
           magazine,
+          villa,
           org: org
             ? { ...org, website: siteDead ? null : (org.website ?? orgRow?.website ?? null), description: meta.description ?? null }
             : (orgRow ? { website: siteDead ? null : orgRow.website, description: meta.description ?? null } : null),
