@@ -402,6 +402,22 @@ enum ConciergeService {
         let source_url: String?
         /// The actual printed page, served from the house's own mirror.
         var page_image_url: String? = nil
+        /// TRUE for L'Officiel house publications (they LEAD the record); FALSE
+        /// for third-party citations (rendered separately, gated on evidence).
+        var house: Bool = true
+        /// The citing publication + issue, from the row's OWN publication —
+        /// never a hard-coded label (the "Guest Book 2024" bug).
+        var pub_label: String? = nil
+        var issue_label: String? = nil
+
+        /// TRUE only when the row carries reader-visible editorial content (a
+        /// menu, chef, or verbatim line) — a page-image-only citation belongs in
+        /// the spread rail, not a repeated full-page section.
+        var hasReadableDetail: Bool {
+            (details?.menu_items?.isEmpty == false)
+            || (details?.chef?.isEmpty == false)
+            || (details?.description_verbatim?.isEmpty == false)
+        }
     }
 
     struct Product: Codable, Identifiable {
@@ -655,6 +671,9 @@ enum ConciergeService {
     struct Dossier: Codable {
         let org: DossierOrg?
         let features: [DossierFeature]
+        /// Third-party citations (non-L'Officiel), evidence-gated on the server:
+        /// competitors render in a separate, secondary block or not at all.
+        var other_citations: [DossierFeature] = []
         var products: [Product] = []
         var photos: [String] = []
         var story: [StoryEvent] = []
@@ -683,6 +702,7 @@ enum ConciergeService {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             org      = try c.decodeIfPresent(DossierOrg.self, forKey: .org)
             features = try c.decodeIfPresent([DossierFeature].self, forKey: .features) ?? []
+            other_citations = try c.decodeIfPresent([DossierFeature].self, forKey: .other_citations) ?? []
             products = try c.decodeIfPresent([Product].self, forKey: .products) ?? []
             photos   = try c.decodeIfPresent([String].self, forKey: .photos) ?? []
             story    = try c.decodeIfPresent([StoryEvent].self, forKey: .story) ?? []

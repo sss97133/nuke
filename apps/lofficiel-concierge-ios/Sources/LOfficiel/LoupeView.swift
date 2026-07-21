@@ -279,10 +279,14 @@ struct DossierSheet: View {
                     }
                 }
 
-                // ── The magazine record — "the stuff we've done" (operator).
-                // Every ad + editorial page across the issues, via the
-                // org↔brand seam. Absent link → section absent, never faked.
-                if let mag = dossier?.magazine {
+                // ── The magazine record — the brand's ACTUAL PAGES, as spreads.
+                // Owner, 2026-07-21: "on the citations it's much nicer to show
+                // the pages (spreads) directly rather than the mags that they
+                // are in — so cite the covers separately." The pages lead; the
+                // per-issue name rides as the caption under each spread; the
+                // covers are their own secondary class below. Every spread
+                // drills IN PLACE (never a boot-out to the raw reader).
+                if let mag = dossier?.magazine, !mag.by_issue.isEmpty {
                     Section {
                         HStack(alignment: .firstTextBaseline) {
                             Text("IN L'OFFICIEL")
@@ -295,31 +299,60 @@ struct DossierSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 12) {
+                                ForEach(magazineSpreads(mag)) { sp in
+                                    Button {
+                                        Haptics.touch()
+                                        pagerTarget = IssuePagerTarget(brand: mag.name ?? pin.displayName,
+                                                                       row: sp.row, startPage: sp.page)
+                                    } label: {
+                                        VStack(spacing: 4) {
+                                            CachedAsyncImage(url: MagazineService.pageRenderURL(slug: sp.row.slug, page: sp.page, width: 420)) { image in
+                                                image.resizable().scaledToFit()
+                                            } placeholder: { Color(.secondarySystemBackground) }
+                                            .frame(width: 116, height: 156)
+                                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                                            .overlay(RoundedRectangle(cornerRadius: 5)
+                                                .strokeBorder(Color.lofficielGold.opacity(0.2), lineWidth: 0.5))
+                                            Text(sp.row.title ?? "")
+                                                .font(.system(size: 9))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .frame(width: 116)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
+                    }
+
+                    // The covers, cited SEPARATELY — a distinct, smaller class,
+                    // not blended into the page rail.
+                    Section {
+                        Text("COVERS")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .kerning(1)
+                        ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 10) {
                                 ForEach(mag.by_issue, id: \.slug) { row in
-                                    // Tap drills IN PLACE — the brand's tagged
-                                    // pages of THIS issue open in a sheet above
-                                    // the dossier, never a boot-out to the raw
-                                    // reader (owner, 2026-07-21: "sketchy… bad ui").
                                     Button {
                                         Haptics.touch()
                                         pagerTarget = IssuePagerTarget(brand: mag.name ?? pin.displayName, row: row)
                                     } label: {
                                         VStack(spacing: 4) {
-                                            // width 240 (was 160): the 64×86 cell
-                                            // is 258px tall at @3 — 160 read soft.
                                             CachedAsyncImage(url: row.cover.flatMap {
-                                                URL(string: "\(Config.supabaseURL)/storage/v1/render/image/public/magazines/\($0)?width=240&resize=contain")
+                                                URL(string: "\(Config.supabaseURL)/storage/v1/render/image/public/magazines/\($0)?width=200&resize=contain")
                                             }) { image in
                                                 image.resizable().scaledToFit()
                                             } placeholder: { Color(.secondarySystemBackground) }
-                                            .frame(width: 64, height: 86)
-                                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                                            .overlay(RoundedRectangle(cornerRadius: 4)
-                                                .strokeBorder(Color.lofficielGold.opacity(0.25), lineWidth: 0.5))
+                                            .frame(width: 50, height: 68)
+                                            .clipShape(RoundedRectangle(cornerRadius: 3))
                                             Text("\(row.count ?? 0)p")
-                                                .font(.caption2.monospacedDigit())
-                                                .foregroundStyle(.secondary)
+                                                .font(.system(size: 8).monospacedDigit())
+                                                .foregroundStyle(.tertiary)
                                         }
                                     }
                                     .buttonStyle(.plain)
@@ -443,15 +476,43 @@ struct DossierSheet: View {
 
                 if let products = dossier?.products, !products.isEmpty {
                     productSections(products)
-                } else if let features = dossier?.features, !features.isEmpty {
-                    ForEach(Array(features.enumerated()), id: \.offset) { _, feature in
+                } else if let detailFeatures = dossier?.features.filter(\.hasReadableDetail), !detailFeatures.isEmpty {
+                    // Full-page detail sections are ONLY for rows carrying
+                    // reader-visible content (a menu, chef, verbatim line) — a
+                    // brand's page-image-only citations already live in the
+                    // spread rail above; repeating them here was the wall of
+                    // "Guest Book 2024 · p.X" the owner flagged.
+                    ForEach(Array(detailFeatures.enumerated()), id: \.offset) { _, feature in
                         featureSection(feature)
                     }
-                } else if dossier != nil && !(pin.isFeatured) {
+                } else if dossier != nil && dossier?.magazine == nil && !(pin.isFeatured) {
                     // Honest absence: the substrate holds nothing deeper yet.
                     Section {
                         RootedValueView(label: "depth", value: "sourcing…", status: .pending,
                                         decay: "no house testimony on file yet")
+                    }
+                }
+
+                // Third-party citations — competitors, handled factually and
+                // kept SEPARATE (owner ruling, 2026-07-21). The server already
+                // dropped any that can't show evidence; these survivors render
+                // small, never as the record's hero.
+                if let others = dossier?.other_citations, !others.isEmpty {
+                    Section {
+                        Text("ALSO ON THE ISLAND RECORD")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .kerning(1)
+                        ForEach(Array(others.enumerated()), id: \.offset) { _, cite in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text([cite.pub_label, cite.issue_label].compactMap { $0 }.joined(separator: " · "))
+                                    .font(.footnote)
+                                Spacer()
+                                Text("p.\(cite.printed_page ?? cite.page)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
                     }
                 }
 
@@ -572,7 +633,7 @@ struct DossierSheet: View {
             if let ig { IgFeedPager(feed: ig, start: start) { igOpen = nil } }
         }
         .sheet(item: $pagerTarget) { t in
-            BrandIssuePager(brand: t.brand, row: t.row) { pagerTarget = nil }
+            BrandIssuePager(brand: t.brand, row: t.row, startPage: t.startPage) { pagerTarget = nil }
                 .presentationDetents([.large])
         }
     }
@@ -680,15 +741,31 @@ struct DossierSheet: View {
         (dossier?.products ?? []).contains { $0.kind == "retail_item" || $0.kind == "artwork" }
     }
 
-    /// Every mirrored page image the dossier's testimony cites, in page order.
+    /// Product provenance pages — the mirrored page a product's price/claim was
+    /// read from. Magazine page citations are NOT here anymore: they render as
+    /// the spread rail ("IN L'OFFICIEL") above, so this rail no longer repeats
+    /// them (that duplication was part of the record's clutter).
     private var evidenceImages: [String] {
         var seen = Set<String>()
         var out: [String] = []
-        for u in (dossier?.features ?? []).compactMap(\.page_image_url)
-               + (dossier?.products ?? []).compactMap({ $0.provenance?.page_image_url }) {
+        for u in (dossier?.products ?? []).compactMap({ $0.provenance?.page_image_url }) {
             if seen.insert(u).inserted { out.append(u) }
         }
         return out
+    }
+
+    /// The brand's pages flattened across issues — the primary citation object.
+    /// Each spread carries its issue so a tap drills that exact page in place.
+    struct MagSpread: Identifiable {
+        let row: ConciergeService.MagazineFootprint.IssueRow
+        let page: Int
+        var id: String { "\(row.slug)-\(page)" }
+    }
+    private func magazineSpreads(_ mag: ConciergeService.MagazineFootprint) -> [MagSpread] {
+        mag.by_issue.flatMap { row in
+            (row.pages.isEmpty ? Array(1...max(1, row.count ?? 1)) : row.pages)
+                .map { MagSpread(row: row, page: $0) }
+        }
     }
 
     private static let kindTitles: [(String, String)] = [
@@ -799,18 +876,24 @@ struct DossierSheet: View {
                 }
             }
         } header: {
-            Text("Guest Book 2024 · p.\(f.printed_page ?? f.page) · \(f.feature_kind)")
+            // The label comes from the row's OWN publication, never a hard-coded
+            // magazine name (the "Guest Book 2024" bug that mislabeled every
+            // L'Officiel page as a competitor's).
+            let cite = [f.pub_label, f.issue_label].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            Text("\(cite.isEmpty ? "In L'Officiel" : cite) · p.\(f.printed_page ?? f.page) · \(f.feature_kind)")
         }
     }
 }
 
 // ─── The in-place magazine drill ─────────────────────────────────────────────
 
-/// A sheet-presentable target: one brand's footprint in one issue.
+/// A sheet-presentable target: one brand's footprint in one issue, optionally
+/// opened at a specific tapped page.
 struct IssuePagerTarget: Identifiable {
     let brand: String
     let row: ConciergeService.MagazineFootprint.IssueRow
-    var id: String { row.slug }
+    var startPage: Int? = nil
+    var id: String { "\(row.slug)-\(startPage ?? 0)" }
 }
 
 /// The brand-pages drill, IN PLACE. Owner, 2026-07-21: tapping a cover used to
@@ -822,11 +905,19 @@ struct IssuePagerTarget: Identifiable {
 struct BrandIssuePager: View {
     let brand: String
     let row: ConciergeService.MagazineFootprint.IssueRow
+    var startPage: Int? = nil
     let onClose: () -> Void
 
-    @State private var index = 0
+    @State private var index: Int
     @State private var reader: MagazineService.Issue?
     @State private var opening = false
+
+    init(brand: String, row: ConciergeService.MagazineFootprint.IssueRow,
+         startPage: Int? = nil, onClose: @escaping () -> Void) {
+        self.brand = brand; self.row = row; self.startPage = startPage; self.onClose = onClose
+        let pgs = row.pages.isEmpty ? Array(1...max(1, row.count ?? 1)) : row.pages
+        _index = State(initialValue: max(0, startPage.flatMap { pgs.firstIndex(of: $0) } ?? 0))
+    }
 
     /// The brand's tagged pages of this issue. `pages` is the real array the
     /// footprint carries; fall back to a 1-based count only if it's empty so a
