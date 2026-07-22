@@ -670,22 +670,19 @@ Deno.serve(async (req: Request) => {
           slug === "lofficiel_stbarth" ? "L'Officiel St Barth"
           : slug === "lofficiel_riviera" ? "L'Officiel Riviera"
           : null;
-        // Evidence a third-party citation must SHOW to render (owner: "citing
-        // other mags needs to be handled excellently and factually"): READABLE
-        // content — a menu, a chef, a verbatim line, or a substantive verbatim
-        // snippet. A bare auto-anchored `provenance` stamp is NOT evidence a
-        // reader can see (a sibling integrity pass stamps "org name attested on
-        // the cited page" on rows whose spatial tags do NOT attest the org — the
-        // exact CH Guest Book case the owner said must not render), so it does
-        // not qualify. House citations never reach this gate.
-        const hasReadableEvidence = (d: unknown): boolean => {
+        // The gate the integrity sweep settled on (same filter the web media-kit
+        // route uses): a citation renders unless it is SUSPECT. After the
+        // corpus-wide provenance backfill every one of the ~2,094 live citations
+        // carries provenance, so "has provenance" no longer discriminates; the
+        // trustworthy signal is `details.suspect === 'true'`, set only on rows
+        // the sweep could not corroborate. Suspect never renders. (The CH Guest
+        // Book p.4 ad is NOT suspect — its OCR reads "CHROME HEARTS" full-page —
+        // so it renders in the third-party block, which the spatial-tags array
+        // had under-attested.)
+        const isSuspect = (d: unknown): boolean => {
           if (!d || typeof d !== "object") return false;
-          const o = d as Record<string, unknown>;
-          if (Array.isArray(o.menu_items) && o.menu_items.length) return true;
-          if (typeof o.chef === "string" && o.chef.trim()) return true;
-          if (typeof o.description_verbatim === "string" && o.description_verbatim.trim()) return true;
-          if (typeof o.evidence === "string" && o.evidence.trim().length >= 40) return true;
-          return false;
+          const s = (d as Record<string, unknown>).suspect;
+          return s === true || s === "true";
         };
         // The canonical issue (verbatim mag_canon_issue): publisher : issue# (or
         // season, or slug) : year. Re-scans of one issue collapse to one key.
@@ -716,27 +713,28 @@ Deno.serve(async (req: Request) => {
             issue_label: (f.edition && String(f.edition).trim()) || pub?.title || null,
             _canon: canonOf(pub),
             _date: pub?.publication_date ?? null,
-            _corroborated: house || hasReadableEvidence(f.details),
+            _suspect: isSuspect(f.details),
           };
         });
 
         // Dedup re-scans: one row per (canon issue, page); keep the richest
-        // (page image present + corroborated wins).
+        // (page image present + not-suspect wins).
         type Enriched = (typeof enriched)[number];
         const bestByKey = new Map<string, Enriched>();
-        const richness = (x: Enriched) => (x.page_image_url ? 2 : 0) + (x._corroborated ? 1 : 0);
+        const richness = (x: Enriched) => (x.page_image_url ? 2 : 0) + (x._suspect ? 0 : 1);
         for (const f of enriched) {
           const key = `${f._canon}|${f.page}`;
           const prev = bestByKey.get(key);
           if (!prev || richness(f) > richness(prev)) bestByKey.set(key, f);
         }
+        // Suspect rows never render; of the rest, house leads and third-party
+        // goes to the labeled secondary block.
         const deduped = [...bestByKey.values()]
+          .filter((f) => !f._suspect)
           .sort((a, b) => String(b._date ?? "").localeCompare(String(a._date ?? "")) || (a.page - b.page));
-        const strip = ({ _canon, _date, _corroborated, ...f }: Enriched) => f;
-        // House citations lead the record; corroborated third-party is a small
-        // separate block; non-corroborated third-party is dropped entirely.
+        const strip = ({ _canon, _date, _suspect, ...f }: Enriched) => f;
         const features = deduped.filter((f) => f.house).map(strip);
-        const other_citations = deduped.filter((f) => !f.house && f._corroborated).map(strip);
+        const other_citations = deduped.filter((f) => !f.house).map(strip);
         // Entity profiling on the Nuke backbone (operator, 2026-07-02): not a
         // directory listing — a node with a STORY. Every event below is a real
         // observation the substrate holds, dated and sourced; nothing decorative.
