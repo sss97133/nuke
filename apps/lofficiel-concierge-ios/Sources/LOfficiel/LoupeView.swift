@@ -494,25 +494,46 @@ struct DossierSheet: View {
                 }
 
                 // Third-party citations — competitors, handled factually and
-                // kept SEPARATE (owner ruling, 2026-07-21). The server already
-                // dropped any that can't show evidence; these survivors render
-                // small, never as the record's hero.
+                // kept SEPARATE (owner ruling, 2026-07-21). The server drops
+                // suspect rows; a survivor renders as its ACTUAL PAGE — the page
+                // image IS the evidence (the CH Guest Book row is a full-page
+                // wordmark ad; the reader sees the ad itself). Small, secondary,
+                // never the record's hero. Tap opens the full page.
                 if let others = dossier?.other_citations, !others.isEmpty {
                     Section {
                         Text("ALSO ON THE ISLAND RECORD")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .kerning(1)
-                        ForEach(Array(others.enumerated()), id: \.offset) { _, cite in
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text([cite.pub_label, cite.issue_label].compactMap { $0 }.joined(separator: " · "))
-                                    .font(.footnote)
-                                Spacer()
-                                Text("p.\(cite.printed_page ?? cite.page)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.tertiary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 12) {
+                                ForEach(Array(others.enumerated()), id: \.offset) { _, cite in
+                                    Button {
+                                        Haptics.touch()
+                                        if let u = cite.page_image_url { provenanceURL = u }
+                                    } label: {
+                                        VStack(spacing: 4) {
+                                            CachedAsyncImage(url: NukeImage.thumb(cite.page_image_url, width: 420)) { image in
+                                                image.resizable().scaledToFit()
+                                            } placeholder: { Color(.secondarySystemBackground) }
+                                            .frame(width: 104, height: 140)
+                                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                                            .overlay(RoundedRectangle(cornerRadius: 5)
+                                                .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.5))
+                                            Text([cite.pub_label, "p.\(cite.printed_page ?? cite.page)"]
+                                                .compactMap { $0 }.joined(separator: " · "))
+                                                .font(.system(size: 9))
+                                                .foregroundStyle(.tertiary)
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.center)
+                                                .frame(width: 104)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
                     }
                 }
 
