@@ -28,11 +28,37 @@ export function sitemapIndexXml(sitemaps: SitemapUrl[]): string {
     '\n</sitemapindex>\n';
 }
 
+export function cohortMakePath(make: string): string {
+  return `/cohort/${encodeURIComponent(make.trim().toLowerCase())}`;
+}
+
+export function cohortModelPath(make: string, model: string): string {
+  return `/cohort/${encodeURIComponent(make.trim().toLowerCase())}/${encodeURIComponent(model.trim().toLowerCase())}`;
+}
+
 /** Stable, lowercase canonical path for a year-make-model page (same as cohortReport.cohortPath). */
 export function cohortPath(make: string, model: string, year: number): string {
-  const m = encodeURIComponent(make.trim().toLowerCase());
-  const d = encodeURIComponent(model.trim().toLowerCase());
-  return `/cohort/${m}/${d}/${year}`;
+  return `${cohortModelPath(make, model)}/${year}`;
+}
+
+export type YearProfile = {
+  make: string;
+  model: string;
+  year: number;
+  updated_at: string | null;
+};
+
+export function parseYearProfile(row: unknown): YearProfile | null {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+  const r = row as Record<string, unknown>;
+  const make = typeof r.canonical_make === 'string' && r.canonical_make.trim() ? r.canonical_make.trim() : '';
+  const model = typeof r.canonical_model === 'string' && r.canonical_model.trim() ? r.canonical_model.trim() : '';
+  const year = typeof r.year === 'number' && Number.isFinite(r.year)
+    ? r.year
+    : (typeof r.year === 'string' && /^\d{4}$/.test(r.year) ? Number(r.year) : null);
+  if (!make || !model || year == null || !Number.isInteger(year) || year < 1885 || year > 2100) return null;
+  const updated = typeof r.updated_at === 'string' ? r.updated_at.slice(0, 10) : null;
+  return { make, model, year, updated_at: updated };
 }
 
 export const SITEMAP_CHUNK = 50_000;
@@ -51,6 +77,7 @@ export const STATIC_SITEMAP_URLS: SitemapUrl[] = [
   { loc: `${SITE}/market` },
   { loc: `${SITE}/journal` },
   { loc: `${SITE}/jobs` },
+  { loc: `${SITE}/cohort` },
   { loc: `${SITE}/about` },
   { loc: `${SITE}/developers` },
   { loc: `${SITE}/privacy` },
@@ -189,6 +216,52 @@ export function yearCohortUrls(env: RestEnv, chunk: number): Promise<Read<Sitema
       loc: `${SITE}${cohortPath(make, model, year)}`,
       lastmod: dayOf(typeof row.updated_at === 'string' ? row.updated_at : null),
     };
+  });
+}
+
+export async function allYearProfiles(env: RestEnv): Promise<Read<YearProfile[]>> {
+  const rows: YearProfile[] = [];
+  for (let offset = 0; ; offset += SITEMAP_PAGE) {
+    const got = await restRange<CohortRow>(env, YEAR_COHORTS, offset, offset + SITEMAP_PAGE - 1);
+    if (got.ok === false) return got;
+    for (const row of got.value) {
+      const parsed = parseYearProfile(row);
+      if (parsed) rows.push(parsed);
+    }
+    if (got.value.length < SITEMAP_PAGE) break;
+  }
+  return { ok: true, value: rows };
+}
+
+export function directorySitemapUrls(rows: YearProfile[]): SitemapUrl[] {
+  // Built here so the cohorts function does not import the Edge middleware graph.
+  const locs: SitemapUrl[] = [{ loc: `${SITE}/cohort` }];
+  const seenMake = new Set<string>();
+  const seenModel = new Set<string>();
+  const makeLast = new Map<string, string>();
+  const modelLast = new Map<string, string>();
+  for (const row of rows) {
+    const makePath = `${SITE}${cohortMakePath(row.make)}`;
+    const modelPath = `${SITE}${cohortModelPath(row.make, row.model)}`;
+    if (row.updated_at) {
+      const prevM = makeLast.get(makePath);
+      if (!prevM || row.updated_at > prevM) makeLast.set(makePath, row.updated_at);
+      const prevD = modelLast.get(modelPath);
+      if (!prevD || row.updated_at > prevD) modelLast.set(modelPath, row.updated_at);
+    }
+    if (!seenMake.has(makePath)) {
+      seenMake.add(makePath);
+      locs.push({ loc: makePath, lastmod: makeLast.get(makePath) ?? null });
+    }
+    if (!seenModel.has(modelPath)) {
+      seenModel.add(modelPath);
+      locs.push({ loc: modelPath, lastmod: modelLast.get(modelPath) ?? null });
+    }
+  }
+  return locs.map((u) => {
+    if (u.loc === `${SITE}/cohort`) return u;
+    const last = makeLast.get(u.loc) ?? modelLast.get(u.loc) ?? u.lastmod;
+    return { loc: u.loc, lastmod: last ?? null };
   });
 }
 
