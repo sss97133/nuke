@@ -16,7 +16,7 @@ final class ListingBidPathTests: XCTestCase {
             "event_cutoff": "2026-11-28T12:00:00Z", "recorded_cutoff": "2026-11-28T12:00:00Z",
             "close_at_as_currently_recorded": "2026-12-01T12:00:00Z", "window_from": "2026-11-17T12:00:00Z",
             "window_basis": "recorded_close_minus_14_days_not_observed_opening",
-            "amount_context": ["currency_state": "unknown", "currency_code": NSNull(), "currency_source": NSNull()],
+            "amount_context": ["basis": "current_lot_fields_not_historical_qualification", "currency_state": "unknown", "currency_code": NSNull(), "currency_source": NSNull()],
             "summary": ["bid_count": 2], "coverage": ["eligible_bid_states": 2],
             "states": [
                 ["seq": 1, "bid_comment_id": "00000000-0000-4000-8000-000000000301", "native_comment_id": "123",
@@ -46,10 +46,12 @@ final class ListingBidPathTests: XCTestCase {
     }
 
     func testRecordedCurrencyRequiresCodeAndSource() throws {
-        let verified = try receipt { $0["amount_context"] = ["currency_state": "recorded_claim", "currency_code": "USD", "currency_source": "source"] }
+        let verified = try receipt { $0["amount_context"] = ["basis": "current_lot_fields_not_historical_qualification", "currency_state": "recorded_claim", "currency_code": "USD", "currency_source": "source"] }
         XCTAssertEqual(verified.display(scope: scope, event: eventID)?.currency, "USD")
-        let unsupported = try receipt { $0["amount_context"] = ["currency_state": "recorded_claim", "currency_code": "USD", "currency_source": ""] }
+        let unsupported = try receipt { $0["amount_context"] = ["basis": "current_lot_fields_not_historical_qualification", "currency_state": "recorded_claim", "currency_code": "USD", "currency_source": ""] }
         XCTAssertNil(unsupported.display(scope: scope, event: eventID))
+        let wrongBasis = try receipt { $0["amount_context"] = ["basis": "historical_proof", "currency_state": "recorded_claim", "currency_code": "USD", "currency_source": "source"] }
+        XCTAssertNil(wrongBasis.display(scope: scope, event: eventID))
     }
 
     func testDifferentVehicleEpisodeListingOrIncompleteContractIsRejected() throws {

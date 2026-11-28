@@ -498,12 +498,15 @@ enum FixtureBackend {
                  "event_cutoff":"2026-11-28T12:00:00Z","recorded_cutoff":"2026-11-28T12:00:00Z",
                  "close_at_as_currently_recorded":"2026-12-01T12:00:00Z","window_from":"2026-11-17T12:00:00Z",
                  "window_basis":"recorded_close_minus_14_days_not_observed_opening",
-                 "amount_context":{"currency_state":"unknown","currency_code":null,"currency_source":null},
+                 "amount_context":{"basis":"current_lot_fields_not_historical_qualification","currency_state":"unknown","currency_code":null,"currency_source":null},
                  "summary":{"bid_count":18},"coverage":{"eligible_bid_states":18},"states":[\(rows)]}
                 """)
             }
             let vehicle = ProcessInfo.processInfo.environment["NUKE_FIXTURE_BID_TIMELINE"] == "wrong-vehicle"
                 ? "00000000-0000-4000-8000-000000009999" : navigationVehicleId
+            let currency = ProcessInfo.processInfo.environment["NUKE_FIXTURE_BID_TIMELINE"] == "currency"
+                ? #"{"basis":"current_lot_fields_not_historical_qualification","currency_state":"recorded_claim","currency_code":"USD","currency_source":"fixture"}"#
+                : #"{"basis":"current_lot_fields_not_historical_qualification","currency_state":"unknown","currency_code":null,"currency_source":null}"#
             return ok("""
             {"state":"partial","reason":"retained_keyed_known_inputs_only","contract_version":1,
              "method_id":"captured_bid_path","method_version":1,"vehicle_id":"\(vehicle)",
@@ -514,7 +517,7 @@ enum FixtureBackend {
              "event_cutoff":"2026-11-28T12:00:00Z","recorded_cutoff":"2026-11-28T12:00:00Z",
              "close_at_as_currently_recorded":"2026-12-01T12:00:00Z","window_from":"2026-11-17T12:00:00Z",
              "window_basis":"recorded_close_minus_14_days_not_observed_opening",
-             "amount_context":{"currency_state":"unknown","currency_code":null,"currency_source":null},
+             "amount_context":\(currency),
              "summary":{"bid_count":3},"coverage":{"eligible_bid_states":3},
              "states":[
                {"seq":1,"bid_comment_id":"00000000-0000-4000-8000-00000000b301","native_comment_id":"123",
