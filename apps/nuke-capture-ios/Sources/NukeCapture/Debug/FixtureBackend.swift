@@ -716,7 +716,7 @@ enum FixtureBackend {
             return ok("""
             {"fresh":true,"rows":[{"vehicle_id":"\(navigationVehicleId)","listing_url":"\(listing)",
             "auction_event_id":"00000000-0000-4000-8000-00000000c201","estimate":7200,"low":6000,"high":9000,
-            "grade":"A","coverage":0.8,"sentence":"Fixture measured range","estimated_at":"2026-11-28T10:00:00Z",
+            "grade":"A","coverage":0.8,"sentence":"Fixture measured range","estimated_at":"\(ISO8601DateFormatter().string(from: Date()))",
             "bid_at_estimate":\(sourceBid),"comps_through":"2026-11-20","model":32,
             "analogs":[{"title":"Fixture comparable","url":"https://bringatrailer.com/listing/comparable","final":7000}]}]}
             """)
@@ -729,7 +729,7 @@ enum FixtureBackend {
             return ok("""
             {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
             "listing_url":"https://bringatrailer.com/listing/fixture","auction_event_id":"00000000-0000-4000-8000-00000000c201",
-            "estimate":7200,"low":6000,"high":9000,"estimated_at":"2026-11-28T10:00:00Z","bid_at_estimate":5000,"model":32,"analogs":[]}]}
+            "estimate":7200,"low":6000,"high":9000,"estimated_at":"\(ISO8601DateFormatter().string(from: Date()))","bid_at_estimate":5000,"model":32,"analogs":[]}]}
             """)
         case "live_finish_episode_estimates" where scenario == "browse-episode-bid-change":
             let request = (args["p_lots"] as? [[String: Any]])?.first
@@ -743,7 +743,7 @@ enum FixtureBackend {
             return ok("""
             {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
             "listing_url":"https://bringatrailer.com/listing/fixture","auction_event_id":"00000000-0000-4000-8000-00000000c201",
-            "estimate":\(estimate),"low":6000,"high":9000,"estimated_at":"2026-11-28T10:00:00Z",
+            "estimate":\(estimate),"low":6000,"high":9000,"estimated_at":"\(ISO8601DateFormatter().string(from: Date()))",
             "bid_at_estimate":\(bid),"model":32,"analogs":[]}]}
             """)
         case "live_finish_episode_estimates" where scenario == "browse-episode-retry-switch":
@@ -763,7 +763,7 @@ enum FixtureBackend {
             let response = ok("""
             {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
             "listing_url":"\(listing)","auction_event_id":"00000000-0000-4000-8000-00000000c201",
-            "estimate":\(estimate),"low":6000,"high":9000,"estimated_at":"2026-11-28T10:00:00Z","bid_at_estimate":5000,"model":32,
+            "estimate":\(estimate),"low":6000,"high":9000,"estimated_at":"\(ISO8601DateFormatter().string(from: Date()))","bid_at_estimate":5000,"model":32,
             "analogs":[{"title":"\(title)","final":7000}]}]}
             """)
             // -2 delivers asynchronously, allowing a board refresh while the old retry is in flight.

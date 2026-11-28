@@ -279,10 +279,11 @@ struct ExploreWhySheet: View {
     @State private var loadedKey: String?
     @State private var readGeneration = UUID()
     @State private var readTask: Task<Void, Never>?
+    @State private var estimateClock = ServerClock.now()
     @Environment(\.dismiss) private var dismiss
 
     private var displayedWhy: ExploreWhy {
-        let current = loadedKey == readKey ? episode : nil
+        let current = loadedKey == readKey && episode.map({ FinishBoard.isRecent($0.estimate.estimatedAt, now: estimateClock) }) == true ? episode : nil
         return ExploreWhy(item: why.item, estimate: current?.estimate ?? why.estimate, fresh: current != nil || why.fresh)
     }
     private var readKey: String {
@@ -337,6 +338,16 @@ struct ExploreWhySheet: View {
                 readGeneration = UUID()
                 loadedKey = nil
             }
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(60))
+                    guard !Task.isCancelled else { return }
+                    estimateClock = ServerClock.now()
+                    if let episode, !FinishBoard.isRecent(episode.estimate.estimatedAt, now: estimateClock) {
+                        startRead()
+                    }
+                }
+            }
         }
         .presentationDetents([.medium, .large])
     }
@@ -376,6 +387,7 @@ struct ExploreWhySheet: View {
     /// Start and cancel every read, including retries, under the current listing identity.
     private func startRead() {
         readTask?.cancel()
+        estimateClock = ServerClock.now()
         let generation = UUID()
         readGeneration = generation
         loadedKey = readKey
@@ -399,7 +411,8 @@ struct ExploreWhySheet: View {
                     // The source board can advance between rendering the card and
                     // answering this request. Do not attach that later reading to
                     // the earlier bid still displayed in the open sheet.
-                    guard let bid = why.item.amount, bid.isFinite, bid > 0,
+                    guard FinishBoard.isRecent(exact.estimate.estimatedAt, now: ServerClock.now()),
+                          let bid = why.item.amount, bid.isFinite, bid > 0,
                           exact.estimate.bidAtEstimate == bid else {
                         analogs = .loaded([])
                         return
