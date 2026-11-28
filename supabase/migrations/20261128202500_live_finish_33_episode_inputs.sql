@@ -11,9 +11,18 @@ DO $$ BEGIN
       IS DISTINCT FROM '3df80cd473e07f3ee98cdd427015a961' THEN
    RAISE EXCEPTION 'Existing model-33 input owner changed; review before adding episode input';
  END IF;
+ IF NOT EXISTS (SELECT FROM pg_index WHERE indexrelid=to_regclass('public.auction_events_bat_source_key_idx')
+      AND indisvalid AND indisready AND indislive
+      AND pg_get_indexdef(indexrelid)='CREATE INDEX auction_events_bat_source_key_idx ON public.auction_events USING btree (canonical_listing_url(source_url)) WHERE ((source = ANY (ARRAY[''bat''::text, ''bringatrailer''::text])) AND (duplicate_of IS NULL))') THEN
+   RAISE EXCEPTION 'The reviewed BaT source key index must be valid before installing this reader';
+ END IF;
+ IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=to_regprocedure('public.canonical_listing_url(text)')
+      AND md5(prosrc)='d94bc36a0ded40eb30ae2cd9a42d88e8' AND provolatile='i') THEN
+   RAISE EXCEPTION 'The indexed canonical URL normalizer changed; review before installing this reader';
+ END IF;
  IF to_regprocedure('public.live_finish_33_episode_inputs(jsonb,timestamptz)') IS NOT NULL
     AND md5((SELECT prosrc FROM pg_proc WHERE oid=to_regprocedure('public.live_finish_33_episode_inputs(jsonb,timestamptz)')))
-        IS DISTINCT FROM '4a95d93321c0ac7dd97e425f7ad01d56' THEN
+        IS DISTINCT FROM 'bcb3f09995aecbc7b48ff6a759560087' THEN
    RAISE EXCEPTION 'Episode input reader changed; review before replacing';
  END IF;
 END $$;
@@ -55,6 +64,14 @@ BEGIN
  WITH requested AS MATERIALIZED (
    SELECT (x->>'vehicle_id')::uuid AS vehicle_id,(x->>'auction_event_id')::uuid AS event_id,
           x->>'listing_url' AS listing_url FROM jsonb_array_elements(p_lots) x
+ ), requested_urls AS MATERIALIZED (
+   SELECT array_agg(listing_url) AS urls FROM requested
+ ), aliases AS MATERIALIZED (
+   -- Normalize the retained source itself, using the matching partial index;
+   -- the cached canonical_listing_url column can be missing or stale.
+   SELECT e.id,public.canonical_listing_url(e.source_url) AS listing_url
+   FROM public.auction_events_canonical e CROSS JOIN requested_urls u
+   WHERE e.source IN ('bat','bringatrailer') AND public.canonical_listing_url(e.source_url)=ANY(u.urls)
  ), eligible AS MATERIALIZED (
    SELECT r.vehicle_id,e.id AS event_id,r.listing_url,v.mileage,v.transmission,v.vin,v.image_count,v.title
    FROM requested r JOIN public.vehicles v ON v.id=r.vehicle_id
@@ -65,6 +82,7 @@ BEGIN
      AND e.source IN ('bat','bringatrailer')
      AND e.source_url IN (r.listing_url,r.listing_url||'/',replace(r.listing_url,'https://','https://www.'),
                           replace(r.listing_url,'https://','https://www.')||'/')
+     AND NOT EXISTS (SELECT FROM aliases a WHERE a.id<>e.id AND a.listing_url=r.listing_url)
      AND NOT EXISTS (SELECT FROM public.auction_events_canonical other
        WHERE other.id<>e.id AND other.source IN ('bat','bringatrailer')
          AND lower(substring(other.source_url FROM 'bringatrailer\.com/listing/([^/?#]+)'))=split_part(r.listing_url,'/',5))
@@ -118,7 +136,7 @@ BEGIN
 END
 $reader$;
 COMMENT ON FUNCTION public.live_finish_33_episode_inputs(jsonb,timestamptz) IS
- 'Service-only model-33 inputs for up to 100 distinct vehicle and BaT URL pairs at a current source clock. Each must match a canonical event, with duplicates refused under the indexed BaT slug parser and a case-folded check of the same vehicle; any supplied event must agree. Other unusual cross-vehicle URL forms may remain unrecognized. Conflicting, private, over-limit or future/tied-previous episodes are withheld. Only keyed comments posted and recorded by that clock are returned; usernames and text never leave. Previous predictions count only with matching source receipts. Missing or unkeyed captures remain incomplete.';
+ 'Service-only model-33 inputs for up to 100 distinct vehicle and BaT URL pairs at a current source clock. Each must match a canonical event; batch-wide original source URLs are normalized through the existing canonical URL function and checked for conflicts, alongside indexed BaT slugs and same-vehicle case-folded slugs. Any supplied event must agree. Conflicting, private, over-limit or future/tied-previous episodes are withheld. Only keyed comments posted and recorded by that clock are returned; usernames and text never leave. Previous predictions count only with matching source receipts. Missing or unkeyed captures remain incomplete.';
 REVOKE ALL ON FUNCTION public.live_finish_33_episode_inputs(jsonb,timestamptz) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.live_finish_33_episode_inputs(jsonb,timestamptz) TO service_role;
 COMMIT;

@@ -20,10 +20,30 @@ CREATE VIEW public.vehicles AS SELECT * FROM (VALUES
  ('00000000-0000-4000-8000-000000000106'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'Future estimate car'),
  ('00000000-0000-4000-8000-000000000107'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'Tied estimates car'),
  ('00000000-0000-4000-8000-000000000108'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'WWW alias car'),
- ('00000000-0000-4000-8000-000000000109'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'Mixed-case alias car')
+ ('00000000-0000-4000-8000-000000000109'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'Mixed-case alias car'),
+ ('00000000-0000-4000-8000-000000000110'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'Cross-vehicle alias car'),
+ ('00000000-0000-4000-8000-000000000111'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'Missing-key alias car'),
+ ('00000000-0000-4000-8000-000000000112'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'Stale-key alias car')
 ) v(id,is_public,deleted_at,merged_into_vehicle_id,status,listing_kind,mileage,transmission,vin,image_count,title);
 
-CREATE VIEW public.auction_events_canonical AS SELECT * FROM (VALUES
+-- Same normalizer used by the installed trigger and historical backfill.
+create or replace function public.canonical_listing_url(u text) returns text
+language sql immutable parallel safe set search_path = pg_catalog as $$
+  select case when u is null or btrim(u) = '' then null else
+    regexp_replace(regexp_replace(lower(split_part(split_part(btrim(u), '#', 1), '?', 1)),
+                   '^https?://(www\.)?', 'https://'), '/+$', '') end
+$$;
+-- Empty source-shaped table supplies the index prerequisite; all test events
+-- below are read from the synthetic view and no testimony rows are inserted.
+CREATE TABLE public.auction_events (source text,source_url text,duplicate_of uuid);
+CREATE INDEX auction_events_bat_source_key_idx ON public.auction_events (public.canonical_listing_url(source_url))
+ WHERE source IN ('bat','bringatrailer') AND duplicate_of IS NULL;
+
+CREATE VIEW public.auction_events_canonical AS SELECT e.*,
+ CASE WHEN e.id='00000000-0000-4000-8000-000000000217'::uuid THEN NULL
+      WHEN e.id='00000000-0000-4000-8000-000000000219'::uuid THEN 'https://bringatrailer.com/listing/stale-other'
+      ELSE public.canonical_listing_url(e.source_url) END AS canonical_listing_url
+FROM (VALUES
  ('00000000-0000-4000-8000-000000000201'::uuid,'00000000-0000-4000-8000-000000000101'::uuid,'bat','https://bringatrailer.com/listing/current/'),
  ('00000000-0000-4000-8000-000000000202'::uuid,'00000000-0000-4000-8000-000000000101'::uuid,'bat','https://bringatrailer.com/listing/old/'),
  ('00000000-0000-4000-8000-000000000203'::uuid,'00000000-0000-4000-8000-000000000102'::uuid,'bat','https://bringatrailer.com/listing/conflict/'),
@@ -36,7 +56,13 @@ CREATE VIEW public.auction_events_canonical AS SELECT * FROM (VALUES
  ('00000000-0000-4000-8000-000000000210'::uuid,'00000000-0000-4000-8000-000000000108'::uuid,'bat','https://bringatrailer.com/listing/www-alias/'),
  ('00000000-0000-4000-8000-000000000211'::uuid,'00000000-0000-4000-8000-000000000103'::uuid,'bat','https://www.bringatrailer.com/listing/www-alias'),
  ('00000000-0000-4000-8000-000000000212'::uuid,'00000000-0000-4000-8000-000000000109'::uuid,'bat','https://bringatrailer.com/listing/case-alias/'),
- ('00000000-0000-4000-8000-000000000213'::uuid,'00000000-0000-4000-8000-000000000109'::uuid,'bat','https://BringATrailer.com/listing/CASE-alias?utm=1')
+ ('00000000-0000-4000-8000-000000000213'::uuid,'00000000-0000-4000-8000-000000000109'::uuid,'bat','https://BringATrailer.com/listing/CASE-alias?utm=1'),
+ ('00000000-0000-4000-8000-000000000214'::uuid,'00000000-0000-4000-8000-000000000110'::uuid,'bat','https://bringatrailer.com/listing/cross-case/'),
+ ('00000000-0000-4000-8000-000000000215'::uuid,'00000000-0000-4000-8000-000000000103'::uuid,'bat','HTTP://WWW.BringATrailer.com/listing/CROSS-case?ref=duplicate'),
+ ('00000000-0000-4000-8000-000000000216'::uuid,'00000000-0000-4000-8000-000000000111'::uuid,'bat','https://bringatrailer.com/listing/null-key/'),
+ ('00000000-0000-4000-8000-000000000217'::uuid,'00000000-0000-4000-8000-000000000103'::uuid,'bat','HTTP://WWW.BringATrailer.com/listing/NULL-key?ref=duplicate'),
+ ('00000000-0000-4000-8000-000000000218'::uuid,'00000000-0000-4000-8000-000000000112'::uuid,'bat','https://bringatrailer.com/listing/stale-key/'),
+ ('00000000-0000-4000-8000-000000000219'::uuid,'00000000-0000-4000-8000-000000000103'::uuid,'bat','HTTP://WWW.BringATrailer.com/listing/STALE-key?ref=duplicate')
 ) e(id,vehicle_id,source,source_url);
 
 CREATE VIEW public.auction_comments AS SELECT * FROM (VALUES
@@ -90,8 +116,8 @@ BEGIN
 END
 $$;
 
-\ir ../migrations/20261128185545_live_finish_33_episode_inputs.sql
-\ir ../migrations/20261128185545_live_finish_33_episode_inputs.sql
+\ir ../migrations/20261128202500_live_finish_33_episode_inputs.sql
+\ir ../migrations/20261128202500_live_finish_33_episode_inputs.sql
 
 CREATE FUNCTION pg_temp.ok(label text, condition boolean) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
  IF condition IS NOT TRUE THEN RAISE EXCEPTION 'Contract failed: %',label; END IF;
@@ -139,6 +165,12 @@ BEGIN
  doc:=public.live_finish_33_episode_inputs('[{"vehicle_id":"00000000-0000-4000-8000-000000000101","auction_event_id":"00000000-0000-4000-8000-000000000202","listing_url":"https://bringatrailer.com/listing/current"}]',now());
  PERFORM pg_temp.ok('a supplied old event cannot override the current URL',
    jsonb_array_length(doc->'accepted')=0 AND (doc->>'withheld_count')::int=1);
+ doc:=public.live_finish_33_episode_inputs('[
+  {"vehicle_id":"00000000-0000-4000-8000-000000000110","listing_url":"https://bringatrailer.com/listing/cross-case"},
+  {"vehicle_id":"00000000-0000-4000-8000-000000000111","listing_url":"https://bringatrailer.com/listing/null-key"},
+  {"vehicle_id":"00000000-0000-4000-8000-000000000112","listing_url":"https://bringatrailer.com/listing/stale-key"}]',now());
+ PERFORM pg_temp.ok('cross-vehicle mixed-case aliases refuse with present, missing or stale keys',
+   jsonb_array_length(doc->'accepted')=0 AND (doc->>'withheld_count')::int=3);
 END $$;
 SELECT pg_temp.fails('non-array input refuses', $s$SELECT public.live_finish_33_episode_inputs('{}',now())$s$);
 SELECT pg_temp.fails('empty input refuses', $s$SELECT public.live_finish_33_episode_inputs('[]',now())$s$);
