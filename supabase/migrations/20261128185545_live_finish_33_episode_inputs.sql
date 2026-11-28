@@ -13,7 +13,7 @@ DO $$ BEGIN
  END IF;
  IF to_regprocedure('public.live_finish_33_episode_inputs(jsonb,timestamptz)') IS NOT NULL
     AND md5((SELECT prosrc FROM pg_proc WHERE oid=to_regprocedure('public.live_finish_33_episode_inputs(jsonb,timestamptz)')))
-        IS DISTINCT FROM 'c15f00465bf82037936de82f8de3263f' THEN
+        IS DISTINCT FROM '4a95d93321c0ac7dd97e425f7ad01d56' THEN
    RAISE EXCEPTION 'Episode input reader changed; review before replacing';
  END IF;
 END $$;
@@ -68,6 +68,9 @@ BEGIN
      AND NOT EXISTS (SELECT FROM public.auction_events_canonical other
        WHERE other.id<>e.id AND other.source IN ('bat','bringatrailer')
          AND lower(substring(other.source_url FROM 'bringatrailer\.com/listing/([^/?#]+)'))=split_part(r.listing_url,'/',5))
+     AND NOT EXISTS (SELECT FROM public.auction_events_canonical other
+       WHERE other.id<>e.id AND other.vehicle_id=r.vehicle_id AND other.source IN ('bat','bringatrailer')
+         AND substring(lower(other.source_url) FROM 'bringatrailer\.com/listing/([^/?#]+)')=split_part(r.listing_url,'/',5))
  ), checked AS MATERIALIZED (
    SELECT e.*, audit.n, audit.conflict
    FROM eligible e CROSS JOIN LATERAL (
@@ -115,7 +118,7 @@ BEGIN
 END
 $reader$;
 COMMENT ON FUNCTION public.live_finish_33_episode_inputs(jsonb,timestamptz) IS
- 'Service-only model-33 inputs for up to 100 distinct vehicle and BaT URL pairs at a current source clock. Each must resolve to one canonical event globally; any supplied event must agree. Conflicting, ambiguous, private, over-limit or future/tied-previous episodes are withheld. Only keyed comments posted and recorded by that clock are returned; usernames and text never leave. Previous predictions count only with matching source receipts. Missing or unkeyed captures remain incomplete.';
+ 'Service-only model-33 inputs for up to 100 distinct vehicle and BaT URL pairs at a current source clock. Each must match a canonical event, with duplicates refused under the indexed BaT slug parser and a case-folded check of the same vehicle; any supplied event must agree. Other unusual cross-vehicle URL forms may remain unrecognized. Conflicting, private, over-limit or future/tied-previous episodes are withheld. Only keyed comments posted and recorded by that clock are returned; usernames and text never leave. Previous predictions count only with matching source receipts. Missing or unkeyed captures remain incomplete.';
 REVOKE ALL ON FUNCTION public.live_finish_33_episode_inputs(jsonb,timestamptz) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.live_finish_33_episode_inputs(jsonb,timestamptz) TO service_role;
 COMMIT;
