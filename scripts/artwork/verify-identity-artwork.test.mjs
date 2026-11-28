@@ -107,17 +107,33 @@ test('rejects traversal and symlinks escaping retained public files', async () =
 test('public revision registrations use the copied immutable bytes without asserting a vehicle binding', async () => {
   const migration = await fs.readFile(path.resolve(root, '../../supabase/migrations/20261128175328_vehicle_identity_artwork_bindings.sql'), 'utf8');
   const rows = [...migration.matchAll(/\$artwork\$(.*?)\$artwork\$::jsonb/g)].map(match => JSON.parse(match[1]));
+  const references = [...migration.matchAll(/\$reference\$(.*?)\$reference\$::jsonb/g)].map(match => JSON.parse(match[1]));
   assert.equal(rows.length, 6);
+  assert.equal(references.length, 3);
   const receipt = await verifyIdentityArtwork(rows, root);
   for (const row of rows) {
-    assert.equal(row.identity_mark_id, null);
-    assert.equal(row.applicability_evidence, null);
+    if(row.asset_kind==='source') {
+      assert.equal(row.identity_mark_id, null);
+      assert.equal(row.applicability_evidence, null);
+    } else {
+      const reference=references.find(r=>r.id===row.identity_mark_id);
+      assert.ok(reference);
+      assert.equal(reference.source_asset_id,row.source_asset_id);
+      assert.equal(reference.public_reference,true);
+      assert.equal(reference.reference_state,'reference');
+      assert.ok(row.applicability_evidence.includes(reference.id));
+    }
     assert.equal(row.observed_at, null, 'Retrieval date cannot become source capture time');
     assert.ok(row.asset_path.includes(Buffer.from(row.sha256_base64, 'base64').toString('hex').slice(0,12)));
     const original = catalog.find(entry => entry.file === row.method_parameters.retained_file
       || entry.cutout?.from === row.method_parameters.retained_file);
     assert.ok(original);
     assert.equal(row.sha256_base64, row.asset_kind === 'source' ? original.sourceSha256Base64 : original.localSha256Base64);
+    if(row.asset_kind!=='source') {
+      const reference=references.find(r=>r.id===row.identity_mark_id);
+      assert.equal(reference.mark_kind,{year:'year_wordmark',make:'marque_emblem',model:'model_wordmark'}[original.role]);
+      assert.equal(reference.year_start,original.years[0]);assert.equal(reference.year_end,original.years[1]);
+    }
   }
   assert.equal(receipt.revisions.length, rows.length);
 });

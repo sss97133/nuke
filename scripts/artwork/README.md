@@ -73,14 +73,22 @@ registration permission. Complete SQL admission still belongs to the existing
 service-only writer. Publish immutable, content-addressed copies before admission;
 the retained working filenames are not a revision archive.
 
-`vehicle_identity_artwork_bindings` adds exact-vehicle presentation edges to these
-shared revisions. It does not duplicate a badge catalogue or resolve ambiguous
-canonical model identities. The service-only `record_vehicle_identity_artwork_binding`
-writer appends a scoped year/make/model relationship or its successor. Current
-canonical make, make/model display guards and year range must all match. Multiple
-eligible current bindings for a role return `conflict` and no chosen revision.
-Asset/original withdrawal and supersession remove affected choices. The existing
-reader's `marks` contract remains, with an additive `presentation` contract.
+The existing `vehicle_identity_marks` catalogue has a source-keyed reference
+class: canonical make, original artwork source, era/family/label, explicit
+`public_reference`, reference state and supersession. Its service-only
+`record_vehicle_identity_mark_reference` writer preserves immutable references.
+These records have `vetted=false` and no speculative SVG/style/color defaults;
+the legacy vetted resolver excludes them. A separate SELECT policy exposes only
+the explicitly public complete class, leaving legacy unvetted rows hidden.
+
+`vehicle_identity_artwork_bindings` assigns a shared derivative to an exact
+vehicle. The derivative's `identity_mark_id` supplies its source-linked role and
+scope; the binding cannot supply or override make/model/year/label applicability.
+Its service-only registrar refuses mismatched roles, originals, vehicles and
+retired sources. Multiple eligible current assignments return `conflict` and no
+winner. Catalogue, derivative, original and assignment supersession/withdrawal
+all remove affected choices. The reader preserves legacy marks and adds a
+qualified `presentation` contract. Canonical model ambiguity remains unresolved.
 
 Once a vehicle has binding history, `presentation.managed` stays true even when
 all its selections are missing or withdrawn. Consumers must not reopen local
@@ -94,9 +102,9 @@ Multi-input font provenance, observed vehicle decals, engine/component identity,
 cohort-wide applicability and native consumers remain separate open work. A
 catalogue reference is never a factory identity or installed-part assertion.
 
-Artwork usability and applicability are separate. Linking to an identity mark
-requires recorded applicability evidence. The per-vehicle reader additionally
-requires a vetted catalogue match, known vehicle year/model, usable artwork and
-an active original. Drafts and withdrawn/superseded revisions cannot display.
-The initial references have no asserted fitment bindings. This adds source
-custody and reusable rendering assets; fleet artwork coverage is unmeasured.
+Artwork usability and applicability are separate. The legacy mark path requires
+its existing vetted match. The reference-presentation path requires its own
+source-keyed catalogue role/scope and explicit exact-vehicle assignment. Both
+require usable images and current original sources. A reference label never
+establishes a factory trim, engine or installed badge. Fleet coverage is unmeasured;
+unmigrated profiles still use the compatibility catalogue and remain open work.

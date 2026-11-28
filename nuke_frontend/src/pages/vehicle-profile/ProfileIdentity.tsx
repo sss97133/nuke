@@ -25,11 +25,21 @@ export function presentationIdentityArtwork(value: unknown, vehicleId: string, i
     const slots = presentation.roles.filter((slot: any) => slot?.role === role);
     if (slots.length !== 1) continue;
     const slot = slots[0], selected = object(slot.selected), asset = object(selected?.asset), original = object(selected?.original);
+    const catalogue = object(selected?.catalogue);
+    const kind = role === 'year' ? 'year_wordmark' : role === 'make' ? 'marque_emblem' : 'model_wordmark';
     const expected = role === 'year' ? String(year) : identity[role];
-    if (slot.status !== 'selected' || slot.eligible_bindings !== 1 || !selected || !asset || !original
+    if (slot.status !== 'selected' || slot.eligible_bindings !== 1 || !selected || !asset || !original || !catalogue
       || !uuid(selected.binding_id) || !Array.isArray(slot.binding_ids) || slot.binding_ids.length !== 1 || slot.binding_ids[0] !== selected.binding_id
       || typeof selected.label !== 'string' || normalized(selected.label) !== normalized(expected)
       || selected.basis?.kind !== 'catalogue_reference' || typeof selected.basis.note !== 'string' || !selected.basis.note.trim()
+      || !uuid(catalogue.id) || catalogue.id !== asset.identity_mark_id || catalogue.id !== selected.basis.reference_id
+      || catalogue.source_asset_id !== original.id || selected.basis.source_asset_id !== original.id
+      || catalogue.public_reference !== true || catalogue.vetted !== false || catalogue.reference_state !== 'reference' || catalogue.mark_kind !== kind
+      || !uuid(snapshot?.canonical_make_id) || catalogue.canonical_make_id !== snapshot?.canonical_make_id
+      || typeof catalogue.brand !== 'string' || normalized(catalogue.brand) !== normalized(identity.make)
+      || typeof catalogue.family !== 'string' || normalized(catalogue.family) !== normalized(identity.model)
+      || typeof catalogue.display_label !== 'string' || normalized(catalogue.display_label) !== normalized(expected)
+      || year === null || !Number.isInteger(catalogue.year_start) || !Number.isInteger(catalogue.year_end) || year < catalogue.year_start || year > catalogue.year_end
       || !uuid(asset.id) || !uuid(original.id) || asset.source_asset_id !== original.id || original.asset_kind !== 'source'
       || !['reference','usable'].includes(original.review_state) || asset.review_state !== 'usable'
       || !['raster','vector'].includes(asset.asset_kind)
