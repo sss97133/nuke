@@ -314,6 +314,21 @@ struct FinishBoard: Equatable {
     let writerAt: Date?
     let byId: [String: FinishEstimate]
 
+    /// The writer's heartbeat is global. A particular lot can still have an old
+    /// reading, or a reading made before its latest recorded bid.
+    static func isRecent(_ date: Date, now: Date) -> Bool {
+        let age = now.timeIntervalSince(date)
+        return age >= -60 && age < 2 * 60 * 60
+    }
+
+    func currentEstimate(for id: String, bid: Double?, now: Date = ServerClock.now()) -> FinishEstimate? {
+        guard fresh, let writerAt, Self.isRecent(writerAt, now: now),
+              let estimate = byId[id], Self.isRecent(estimate.estimatedAt, now: now),
+              let bid, bid.isFinite, bid > 0, let estimatedBid = estimate.bidAtEstimate,
+              estimatedBid.isFinite, estimatedBid == bid else { return nil }
+        return estimate
+    }
+
     static func decode(_ data: Data) -> FinishBoard {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return FinishBoard(fresh: false, writerAt: nil, byId: [:])
@@ -1430,15 +1445,20 @@ struct LiveBoardView: View {
                                     .font(.caption2.monospaced())
                                     .textCase(nil)
                                 Spacer(minLength: 4)
-                                if let fb = finishBoard, fb.fresh, !fb.byId.isEmpty {
-                                    Text("\(fb.byId.count.formatted()) finish est.")
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .textCase(nil)
+                                if let fb = finishBoard {
+                                    let count = board.auctions.reduce(into: 0) { count, lot in
+                                        if fb.currentEstimate(for: lot.id, bid: lot.currentBid, now: ServerClock.now(now)) != nil { count += 1 }
+                                    }
+                                    if count > 0 {
+                                        Text("\(count.formatted()) finish est.")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .textCase(nil)
+                                    }
                                 }
                             }
                         } footer: {
-                            Text("Bring a Trailer runs every auction in US dollars; bids are as the board recorded them. Similar cars sold is the 10th–90th percentile of comparable recorded sales, shown with 20 or more; Est. is the Model 33 live finish estimate with its 80% interval (low–high). Tap the tag for the reading and comparable sales.")
+                            Text("Bring a Trailer runs every auction in US dollars; bids are as the board recorded them. Similar cars sold is the 10th–90th percentile of comparable recorded sales, shown with 20 or more; Est. is a live finish estimate with its 80% interval (low–high). Tap the tag for the reading and comparable sales.")
                         }
 
                     case .calendar:
@@ -1453,7 +1473,7 @@ struct LiveBoardView: View {
                     HeatReadingSheet(
                         lot: lot,
                         heat: LiveBoardView.showsHeatVerdict ? lot.heat(curve: board.curve, at: now) : nil,
-                        finishEstimate: finishBoard?.byId[lot.id],
+                        finishEstimate: finishBoard?.currentEstimate(for: lot.id, bid: lot.currentBid, now: ServerClock.now(now)),
                         now: now
                     )
                 }
@@ -1729,7 +1749,7 @@ struct LiveBoardView: View {
     static let heroMaxPixel: CGFloat = 1280
 
     @ViewBuilder private func row(_ lot: LiveAuction) -> some View {
-        let est = finishBoard?.byId[lot.id]
+        let est = finishBoard?.currentEstimate(for: lot.id, bid: lot.currentBid, now: ServerClock.now(now))
         VStack(alignment: .leading, spacing: 0) {
             // Edge-to-edge 4:3 hero with the price and clock over it, readable at a glance.
             Color(.secondarySystemFill)
@@ -1839,7 +1859,7 @@ struct HeatReadingSheet: View {
                         line("Current bid", "\(LiveBoardView.bidNumber(lot.currentBid)) · \(lot.endsAtDate.map { LiveBoardView.remaining($0, now: now) } ?? "close unknown")")
                     }
                     if let est = finishEstimate {
-                        line("Expected finish (Model 33)", "\(LiveBoardView.bidNumber(est.estimate)) (80% interval \(LiveBoardView.bidNumber(est.low))–\(LiveBoardView.bidNumber(est.high))\(est.grade.map { " · grade \($0)" } ?? ""))")
+                        line("Expected finish\(est.model.map { " (Model \($0))" } ?? "")", "\(LiveBoardView.bidNumber(est.estimate)) (80% interval \(LiveBoardView.bidNumber(est.low))–\(LiveBoardView.bidNumber(est.high))\(est.grade.map { " · grade \($0)" } ?? ""))")
                         if let sentence = est.sentence {
                             line("Calibration", sentence)
                         }
