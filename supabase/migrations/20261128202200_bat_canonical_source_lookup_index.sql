@@ -16,7 +16,8 @@ DECLARE
   expected constant text := 'CREATE INDEX auction_events_bat_source_key_idx ON public.auction_events USING btree (canonical_listing_url(source_url)) WHERE ((source = ANY (ARRAY[''bat''::text, ''bringatrailer''::text])) AND (duplicate_of IS NULL))';
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=to_regprocedure('public.canonical_listing_url(text)')
-      AND md5(prosrc)='d94bc36a0ded40eb30ae2cd9a42d88e8' AND provolatile='i') THEN
+      AND md5(prosrc)='d94bc36a0ded40eb30ae2cd9a42d88e8' AND provolatile='i' AND proparallel='s'
+      AND proconfig @> ARRAY['search_path=pg_catalog']::text[]) THEN
     RAISE EXCEPTION 'Canonical URL normalizer changed; review the source key index';
   END IF;
   IF target IS NOT NULL AND (NOT EXISTS (SELECT FROM pg_index WHERE indexrelid=target
@@ -26,7 +27,8 @@ BEGIN
   IF target IS NULL AND (EXISTS (SELECT FROM pg_stat_progress_create_index WHERE relid='public.auction_events'::regclass)
       OR EXISTS (SELECT FROM pg_locks WHERE relation='public.auction_events'::regclass AND NOT granted)
       OR EXISTS (SELECT FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND datname=current_database()
-        AND state IN ('idle in transaction','idle in transaction (aborted)') AND xact_start<statement_timestamp()-interval '5 seconds')) THEN
+        AND xact_start<statement_timestamp()-interval '5 seconds'
+        AND (state IN ('idle in transaction','idle in transaction (aborted)') OR backend_xmin IS NOT NULL OR backend_xid IS NOT NULL))) THEN
     RAISE EXCEPTION 'BaT source key index requires a clear build and transaction window';
   END IF;
 END
