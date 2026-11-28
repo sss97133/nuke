@@ -307,6 +307,15 @@ struct FinishAnalog: Equatable, Identifiable {
     let finalPrice: Double?
     let outcome: String?
     var id: String { "\(title)|\(closed ?? "")|\(url ?? "")" }
+
+    /// The model records the last bid separately from whether the lot sold.
+    var recordedResult: String? {
+        let bid = finalPrice.flatMap { $0.isFinite && $0 > 0 ? "Final bid " + AskPlacement.dollars($0) : nil }
+        let raw = outcome?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = raw.flatMap { $0.isEmpty ? nil : "Outcome: " + String($0.prefix(80)) }
+        let parts = [bid, result ?? (bid == nil ? nil : "Outcome not recorded")].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 }
 
 struct FinishBoard: Equatable {
@@ -1890,8 +1899,8 @@ struct HeatReadingSheet: View {
                                             .font(.caption2.monospaced())
                                             .foregroundStyle(.secondary)
                                     }
-                                    if let fin = a.finalPrice {
-                                        Text("Final: \(LiveBoardView.bidNumber(fin))")
+                                    if let result = a.recordedResult {
+                                        Text(result)
                                             .font(.caption2.monospaced().weight(.semibold))
                                     }
                                     if let closed = a.closed {

@@ -2,6 +2,14 @@ import XCTest
 @testable import NukeCapture
 
 final class EpisodeFinishTests: XCTestCase {
+    func testComparableKeepsFinalBidAndOutcomeDistinct() {
+        let unsold = FinishAnalog(url: nil, title: "Example", closed: nil, bid: 3_200,
+                                  finalPrice: 16_500, outcome: "reserve not met")
+        XCTAssertEqual(unsold.recordedResult, "Final bid $16,500 · Outcome: reserve not met")
+        let unknown = FinishAnalog(url: nil, title: "Example", closed: nil, bid: nil,
+                                   finalPrice: 16_500, outcome: nil)
+        XCTAssertEqual(unknown.recordedResult, "Final bid $16,500 · Outcome not recorded")
+    }
     private let vehicle = "00000000-0000-4000-8000-000000000101"
     private let listing = "https://bringatrailer.com/listing/fixture-relisted-car"
     private var payload: String {

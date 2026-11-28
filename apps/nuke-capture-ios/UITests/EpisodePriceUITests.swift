@@ -21,6 +21,7 @@ final class EpisodePriceUITests: XCTestCase {
         let comparable = app.staticTexts["Fixture comparable"]
         for _ in 0..<4 where !comparable.isHittable { app.swipeUp() }
         XCTAssertTrue(comparable.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Final bid $7,000 · Outcome: reserve not met"].exists, app.debugDescription)
         XCTAssertFalse(app.staticTexts["No fresh projection was returned for this lot"].exists)
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }
