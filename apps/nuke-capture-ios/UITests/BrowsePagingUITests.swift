@@ -1,5 +1,39 @@
 import XCTest
 
+/// The gesture and the accessible alternative change the same representation.
+final class BrowseDensityUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
+
+    func testPinchAndDensityMenuKeepCardEvidenceReachable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor",
+                               "-explore.signals.upload", "NO"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "social-browse"]
+        app.launch()
+        let price = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Current bid")).firstMatch
+        XCTAssertTrue(price.waitForExistence(timeout: 20), app.debugDescription)
+        let density = app.descendants(matching: .any)["explore-card-density"].firstMatch
+        XCTAssertTrue(density.exists, app.debugDescription)
+        density.tap()
+        app.buttons["Balanced cards"].tap()
+        XCTAssertEqual(density.value as? String, "Balanced cards")
+        let pager = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "explore-pager-")).firstMatch
+        XCTAssertTrue(pager.isHittable, app.debugDescription)
+        pager.pinch(withScale: 0.6, velocity: -1)
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "More cards"), object: density)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed, app.debugDescription)
+        XCTAssertTrue(price.isHittable, app.debugDescription)
+        price.tap()
+        XCTAssertTrue(app.navigationBars["Price details"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["No fresh projection for this lot"].exists)
+        app.buttons["Done"].tap()
+        density.tap()
+        app.buttons["Balanced cards"].tap()
+        XCTAssertEqual(density.value as? String, "Balanced cards")
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
+    }
+}
+
 /// Exercises the real Browse screen against deterministic, read-only local fixtures.
 final class BrowsePagingUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }

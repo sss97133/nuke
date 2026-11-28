@@ -116,6 +116,8 @@ struct ExplorePriceRailView: View {
     let rail: ExplorePriceRail
     /// The card's price chip draws the label (with its chevron) itself.
     var showsLabel = true
+    var numberFont: Font = .nukeBigNumber
+    var wrapsLegend = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -125,8 +127,9 @@ struct ExplorePriceRailView: View {
                     .foregroundStyle(.white.opacity(0.85))
             }
             Text(LiveBoardView.bidNumber(item.amount))
-                .font(.nukeBigNumber)
+                .font(numberFont)
                 .foregroundStyle(.white)
+                .lineLimit(1)
             if rail.hasBand {
                 GeometryReader { geo in
                     let w = geo.size.width
@@ -149,7 +152,8 @@ struct ExplorePriceRailView: View {
             // What the bright segment is, and its ends, in one line ("Projected hammer · $14k – $22k").
             if let line = ExplorePriceRailView.legend(rail) {
                 Text(line).font(.caption2.weight(.medium).monospacedDigit()).foregroundStyle(.white.opacity(0.9))
-                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .lineLimit(wrapsLegend ? nil : 1).minimumScaleFactor(wrapsLegend ? 1 : 0.8)
+                    .fixedSize(horizontal: false, vertical: wrapsLegend)
             }
         }
         .frame(maxWidth: 200, alignment: .leading)

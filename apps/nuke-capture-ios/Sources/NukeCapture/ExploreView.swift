@@ -12,6 +12,18 @@
 
 import SwiftUI
 
+private struct ExploreInlineSectionsKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// The map and treemap reserve room only when Explore's section control is inline.
+    var exploreHasInlineSections: Bool {
+        get { self[ExploreInlineSectionsKey.self] }
+        set { self[ExploreInlineSectionsKey.self] = newValue }
+    }
+}
+
 /// A clean year-make-model the search resolved to — the push target for the
 /// COHORT entry. Hashable so it rides a second .navigationDestination on the same
 /// stack that pushes individual vehicles. Built ONLY from an unambiguous parse
@@ -103,7 +115,29 @@ struct ExploreView: View {
         // stay one tap away in the toggle.
         return .feed
     }()
-    enum LandingMode: Hashable { case metros, treemap, map, live, listings, feed }
+    enum LandingMode: String, Hashable {
+        case metros, treemap, map, live, listings, feed
+
+        var title: String {
+            switch self {
+            case .metros: return "Metros"
+            case .treemap: return "Trends"
+            case .map: return "Map"
+            case .live: return "Auctions"
+            case .listings: return "For sale"
+            case .feed: return "Browse"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .metros, .map: return "map"
+            case .treemap: return "chart.xyaxis.line"
+            case .live: return "hammer"
+            case .listings: return "tag"
+            case .feed: return "rectangle.grid.2x2"
+            }
+        }
+    }
 
     // Two big photos across, 12pt gutters — the SEARCH-results grid. Photos lead; names sit beneath.
     private let columns = [GridItem(.flexible(), spacing: NukeSpace.md), GridItem(.flexible(), spacing: NukeSpace.md)]
@@ -275,6 +309,7 @@ struct ExploreView: View {
             // landing hid the ONLY search field (the Map's "search a ZIP" prompt and vehicle
             // search were unreachable until something else set the query).
             .searchable(text: $query, prompt: landingMode == .map ? "ZIP code or car" : "Search cars: year, make or model")
+            .searchToolbarBehavior(.minimize)
             .navigationDestination(for: VehicleHeaderRow.self) { v in
                 // PUSH (back chevron) — kills the Done-only dead-end.
                 VehicleDetailView(vehicleId: v.id.uuidString.lowercased(),
@@ -321,44 +356,40 @@ struct ExploreView: View {
     // The market flows EDGE-TO-EDGE; the Map/Pulse toggle FLOATS over it as glass (no
     // opaque strip). Each lens carries its own floating chrome below the toggle.
     @ViewBuilder private var marketLanding: some View {
-        ZStack(alignment: .top) {
-            Group {
-                switch landingMode {
-                case .metros:  metroList
-                case .map:     MarketMapView(query: $query)
-                case .treemap: MarketTreemapView()
-                // The open board from market_pulse_live, the reader the web Market tab stands on.
-                case .feed:    ExploreFeedView().padding(.top, 52)
-                case .live:    LiveBoardView().padding(.top, 52)
-                // Retained classified listings, the web Market tab's captured-listings read (#994).
-                case .listings: CapturedListingsView().padding(.top, 52)
-                }
+        if #available(iOS 27.1, *) {
+            ExploreAdaptiveLanding(selection: $landingMode) { inline in
+                landingPanels(topInset: inline ? 44 : 0)
+            } selector: {
+                landingSelector
             }
-            // Two lenses on one market: the Map (geography) and the Pulse (a treemap
-            // pivotable by make/model/year/metro/day). "Metros" retired — it was just
-            // one grouping; it now lives inside the Pulse's Metro dimension.
-            Picker("View", selection: $landingMode) {
-                Text("Browse").tag(LandingMode.feed)
-                Text("Map").tag(LandingMode.map)
-                Text("Trends").tag(LandingMode.treemap)
-                Text("Auctions").tag(LandingMode.live)
-                Text("For sale").tag(LandingMode.listings)
+        } else {
+            ZStack(alignment: .top) {
+                landingPanels(topInset: 44)
+                landingSelector
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 10)
-            // Floating glass: one UNIFORM frosted material for the toggle + status bar so
-            // it reads as chrome (not a color wash that samples the cells below), fading
-            // into the live market at its lower edge.
-            .background(
-                Rectangle().fill(.regularMaterial)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0),
-                                                 .init(color: .black, location: 0.7),
-                                                 .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
-            )
         }
+    }
+
+    @ViewBuilder private func landingPanels(topInset: CGFloat) -> some View {
+        switch landingMode {
+        case .metros: metroList
+        case .map: MarketMapView(query: $query)
+        case .treemap: MarketTreemapView()
+        case .feed: ExploreFeedView().padding(.top, topInset)
+        case .live: LiveBoardView().padding(.top, topInset)
+        case .listings: CapturedListingsView().padding(.top, topInset)
+        }
+    }
+
+    private var landingSelector: some View {
+        Picker("View", selection: $landingMode) {
+            ForEach([LandingMode.feed, .map, .treemap, .live, .listings], id: \.self) { mode in
+                Text(mode.title).tag(mode)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 12).padding(.vertical, 4)
+        .background(.bar)
     }
 
     // ─── The metro-list lens (the market pulse by metro) ─────────────────────────
@@ -848,6 +879,40 @@ struct MetroDetailView: View {
         } catch {
             loadError = true
             NSLog("NukeCapture metro detail failed: %@", String(describing: error))
+        }
+    }
+}
+
+/// Let the system's shared vertical bar own section navigation on Duo. The same
+/// selection stays inline on a horizontal bar; content never reserves both.
+@available(iOS 27.1, *)
+private struct ExploreAdaptiveLanding<Content: View, Selector: View>: View {
+    @Binding var selection: ExploreView.LandingMode
+    @ViewBuilder var content: (Bool) -> Content
+    @ViewBuilder var selector: () -> Selector
+    @Environment(\.toolbarVerticalEdge) private var verticalEdge
+
+    private var inline: Bool { verticalEdge == nil }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            content(inline)
+                .environment(\.exploreHasInlineSections, inline)
+            if inline { selector() }
+        }
+        .navigationTitle(inline ? "Explore" : "")
+        .toolbar {
+            if !inline {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    ForEach([ExploreView.LandingMode.feed, .map, .treemap, .live, .listings], id: \.self) { mode in
+                        Button(mode.title, systemImage: mode.symbol) { selection = mode }
+                            .tint(selection == mode ? Color.accentColor : Color.secondary)
+                            .accessibilityIdentifier("explore-section-" + mode.rawValue)
+                            .accessibilityAddTraits(selection == mode ? .isSelected : [])
+                    }
+                }
+                .axisBehavior(.verticalPreferred)
+            }
         }
     }
 }

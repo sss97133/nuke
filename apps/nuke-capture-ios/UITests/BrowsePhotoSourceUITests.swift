@@ -5,14 +5,16 @@ final class BrowsePhotoSourceUITests: XCTestCase {
 
     func testReelDoesNotSurviveAccountSwitch() {
         let app = XCUIApplication()
-        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client",
+                               "-explore.card-density.v1", "1"]
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "social-browse",
                                  "NUKE_FIXTURE_REEL_ACCOUNT": "1", "NUKE_FIXTURE_SWITCH_ACCOUNT": "1"]
         app.launch()
         XCTAssertTrue(app.buttons["Follow"].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
         func swipe() {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.38))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.38))
+            let pager = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "explore-pager-")).firstMatch
+            let start = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
+            let end = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: end)
         }
         swipe()
@@ -31,15 +33,17 @@ final class BrowsePhotoSourceUITests: XCTestCase {
     }
     func testDelayedReelFromPreviousAccountIsDiscarded() {
         let app = XCUIApplication()
-        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client",
+                               "-explore.card-density.v1", "1"]
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "social-browse",
                                  "NUKE_FIXTURE_REEL_ACCOUNT": "1", "NUKE_FIXTURE_REEL_DELAY": "1",
                                  "NUKE_FIXTURE_SWITCH_ACCOUNT": "1"]
         app.launch()
         XCTAssertTrue(app.buttons["Follow"].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
         func swipe() {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.38))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.38))
+            let pager = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "explore-pager-")).firstMatch
+            let start = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.5))
+            let end = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: end)
         }
         swipe()

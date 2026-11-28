@@ -6,7 +6,8 @@ final class BrowseFollowUITests: XCTestCase {
 
     private func open(initial: String = "", read: String = "", write: String = "", switchAccount: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client",
+                               "-explore.card-density.v1", "1"]
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "social-follow",
                                  "NUKE_FIXTURE_FOLLOW_INITIAL": initial, "NUKE_FIXTURE_FOLLOW_READ": read,
                                  "NUKE_FIXTURE_FOLLOW_WRITE": write, "NUKE_FIXTURE_SWITCH_ACCOUNT": switchAccount ? "1" : "0"]

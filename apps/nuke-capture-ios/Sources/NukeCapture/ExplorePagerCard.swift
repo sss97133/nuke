@@ -70,6 +70,7 @@ struct ExplorePagerCard: View {
     let item: ExploreFeedItem
     /// The card's index in the feed, for the signal log.
     let position: Int
+    var cardWidth: CGFloat = 360
     var hasBidReading = false
     /// This lot's projected-hammer reading from the feed's single board read, and whether that board is fresh.
     var finish: FinishEstimate? = nil
@@ -138,22 +139,51 @@ struct ExplorePagerCard: View {
 
     // MARK: Body
 
+    private var compact: Bool { cardWidth < 250 }
+    private var mediaHeight: CGFloat { min(280, max(112, cardWidth * 0.58)) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            VStack(alignment: .leading, spacing: NukeSpace.md) {
-                pager
-                indicator
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: NukeSpace.sm) {
+                HStack(spacing: NukeSpace.xs) {
+                    ExploreSourceDoor(item: item, onDrill: onDrill)
+                    Spacer(minLength: 0)
+                    Menu { menu } label: {
+                        Image(systemName: "ellipsis")
+                            .frame(width: NukeSize.minTap, height: NukeSize.minTap)
+                    }
+                    .accessibilityLabel("Card actions for \(item.title)")
+                }
                 titleBlock
             }
-            .contextMenu { menu } preview: {
-                ExploreCardPreview(item: item) { record(.press) }
+            .padding(.horizontal, NukeSpace.md)
+            pager
+            indicator.padding(.horizontal, NukeSpace.md).padding(.vertical, NukeSpace.sm)
+            if item.amount != nil || item.endsAt != nil {
+                ExploreCardOverlay(item: item, hasBidReading: hasBidReading, onDrill: onDrill,
+                                   rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
+                                   onWhy: whyAction, compact: compact, wrapsLegend: true)
+                    .padding(NukeSpace.sm)
+                    .background(Color.black.opacity(0.9))
+                    .environment(\.colorScheme, .dark)
             }
-            actions
+            actions.padding(.horizontal, NukeSpace.xs)
             if let followMessage {
                 Text(followMessage).font(.caption).foregroundStyle(.secondary)
+                    .padding(NukeSpace.sm)
             }
         }
-        .padding(.horizontal, NukeSpace.lg)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: NukeRadius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: NukeRadius.card, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("explore-card-" + item.id)
+        .contextMenu { menu } preview: {
+            ExploreCardPreview(item: item) { record(.press) }
+        }
         .onScrollVisibilityChange(threshold: 0.5) { visible in
             if visible { began() } else { ended() }
         }
@@ -186,7 +216,7 @@ struct ExplorePagerCard: View {
     private var pager: some View {
         Color(.secondarySystemFill)
             .frame(maxWidth: .infinity)
-            .aspectRatio(NukeSize.heroPhotoAspect, contentMode: .fit)
+            .frame(height: mediaHeight)
             .overlay {
                 TabView(selection: $selected) {
                     ForEach(pageIDs, id: \.self) { id in
@@ -194,24 +224,6 @@ struct ExplorePagerCard: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-            }
-            // The price, clock and doors sit still on the card while only the photos page underneath. They show
-            // on the photo pages; the map and clock pages are their own content.
-            .overlay(alignment: .bottom) {
-                if selected.kind == .photos {
-                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
-            }
-            .overlay(alignment: .bottomLeading) {
-                if selected.kind == .photos {
-                    ExploreCardOverlay(item: item, hasBidReading: hasBidReading, onDrill: onDrill,
-                                       rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
-                                       onWhy: whyAction)
-                        .padding(NukeSpace.lg)
-                        .transition(.opacity)
-                }
             }
             .animation(.easeOut(duration: 0.2), value: selected.kind)
             .overlay(alignment: .topLeading) {
@@ -240,9 +252,9 @@ struct ExplorePagerCard: View {
                         .allowsHitTesting(false)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: NukeRadius.hero, style: .continuous))
-            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+            .clipped()
             .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("explore-pager-" + item.id)
     }
 
     @ViewBuilder private func page(_ id: PageID) -> some View {
@@ -363,17 +375,19 @@ struct ExplorePagerCard: View {
     }
 
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: NukeSpace.xs) {
-            Text(item.title).font(.nukeCardTitle).lineLimit(2)
-            if let subtitle = item.subtitle {
-                Text(subtitle).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(2)
+        Button { openProfile() } label: {
+            VStack(alignment: .leading, spacing: NukeSpace.xs) {
+                Text(item.title).font(compact ? .subheadline.weight(.semibold) : .nukeCardTitle).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let subtitle = item.subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(compact ? 2 : 3)
+                }
             }
-            ExploreSourceDoor(item: item, onDrill: onDrill).padding(.top, 2)
+            .frame(maxWidth: .infinity, minHeight: NukeSize.minTap, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, NukeSpace.xs)
-        .contentShape(Rectangle())
-        .onTapGesture { openProfile() }
+        .buttonStyle(.plain)
+        .padding(.bottom, NukeSpace.sm)
     }
 
     // MARK: Actions under the card
@@ -390,7 +404,7 @@ struct ExplorePagerCard: View {
                     onOpenDiscussion(item)
                 }
             }
-            if canFollow {
+            if canFollow && !compact {
                 actionButton(followNeedsCheck ? "Check follow" : (shownFollowing ? "Following" : "Follow"),
                              shownFollowing ? "checkmark.circle.fill" : "plus.circle") {
                     Task { await follow() }
@@ -398,11 +412,14 @@ struct ExplorePagerCard: View {
                 .disabled(followBusy)
             }
             if let link = item.link {
-                ShareLink(item: link) { ExploreActionLabel(symbol: "square.and.arrow.up", title: "Share") }
-                    .simultaneousGesture(TapGesture().onEnded {
-                        tick += 1
-                        record(.share)
-                    })
+                if !compact {
+                    ShareLink(item: link) { ExploreActionLabel(symbol: "square.and.arrow.up", title: "Share", compact: compact) }
+                        .accessibilityLabel("Share")
+                        .simultaneousGesture(TapGesture().onEnded {
+                            tick += 1
+                            record(.share)
+                        })
+                }
                 actionButton("Listing", "arrow.up.right.square") { openListing() }
             }
         }
@@ -414,14 +431,24 @@ struct ExplorePagerCard: View {
             tick += 1
             action()
         } label: {
-            ExploreActionLabel(symbol: symbol, title: title)
+            ExploreActionLabel(symbol: symbol, title: title, compact: compact)
         }
+        .accessibilityLabel(title)
     }
 
     // MARK: Press menu
 
     @ViewBuilder private var menu: some View {
         let hasTaste = ExplorePreferences.key(item) != nil
+        if compact && canFollow {
+            Button {
+                Task { await follow() }
+            } label: {
+                Label(followNeedsCheck ? "Check follow" : (shownFollowing ? "Following" : "Follow"),
+                      systemImage: shownFollowing ? "checkmark.circle.fill" : "plus.circle")
+            }
+            .disabled(followBusy)
+        }
         if item.amount != nil && !item.liveStatusUnavailable {
             Button { showWhy() } label: {
                 Label(ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh).detailsTitle,
@@ -620,11 +647,12 @@ struct ExplorePagerCard: View {
 private struct ExploreActionLabel: View {
     let symbol: String
     let title: String
+    var compact = false
 
     var body: some View {
-        VStack(spacing: 2) {
-            Image(systemName: symbol).font(.system(size: 18, weight: .regular))
-            Text(title).font(.caption2)
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 16, weight: .regular))
+            if !compact { Text(title).font(.caption).lineLimit(1) }
         }
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, minHeight: NukeSize.minTap)

@@ -837,6 +837,7 @@ struct ZIPMapViewport {
 }
 
 struct CountyZIPDrill: View {
+    @Environment(\.exploreHasInlineSections) private var hasInlineSections
     @State private var county: CountySelection?
     @StateObject private var reader = ZIPViewportReader()
     @State private var viewport: ZIPMapViewport?
@@ -1013,7 +1014,7 @@ struct CountyZIPDrill: View {
                 if let searchIssue { Text(searchIssue).font(.caption).foregroundStyle(.secondary) }
             }
             .padding(NukeSpace.md).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: NukeRadius.card, style: .continuous))
-            .padding(.horizontal, NukeSpace.md).padding(.top, 52)
+            .padding(.horizontal, NukeSpace.md).padding(.top, hasInlineSections ? 52 : 0)
         }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {

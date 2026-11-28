@@ -113,6 +113,7 @@ private struct PulseFilterParams: Encodable {
 }
 
 struct MarketTreemapView: View {
+    @Environment(\.exploreHasInlineSections) private var hasInlineSections
     /// Accumulated pins (empty at the top of the pulse) and the dimension to group by
     /// when we're drilled (nil at top → the segmented picker chooses).
     var filters: [String: String] = [:]
@@ -135,7 +136,7 @@ struct MarketTreemapView: View {
     @State private var gZoomBase: CGFloat? = nil   // zoom at pinch start
     @State private var gPanBase: CGSize = .zero    // pan at pinch start
     @State private var dragBase: CGSize? = nil     // pan at drag start
-    private var chromeInset: CGFloat { filters.isEmpty ? 175 : 220 } // includes the direct inspection action
+    private var chromeInset: CGFloat { (filters.isEmpty ? 175 : 220) - (hasInlineSections ? 0 : 44) }
     @State private var nodes: [TreemapNode] = []
     /// Records the backend could not attribute to this dimension ("Unresolved"). Shown as a
     /// stated count, never as a tile: at model level it was 396k records, bigger than every
@@ -423,7 +424,7 @@ struct MarketTreemapView: View {
         }
         // Clear the floating Map/Pulse toggle that rides above (ExploreView), so the
         // header + pivot row sit just beneath it as one continuous glass stack.
-        .padding(.top, 44).padding(.bottom, 8)
+        .padding(.top, hasInlineSections ? 44 : 0).padding(.bottom, 8)
         // UNIFORM frosted material (not a translucent color wash) so the header reads as
         // one consistent piece of chrome regardless of the cell hue beneath it — no
         // two-tone bleed, no seam showing through. Fades into the live market at its edge.

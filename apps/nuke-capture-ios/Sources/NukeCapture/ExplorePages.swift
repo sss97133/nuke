@@ -10,6 +10,43 @@
 
 import Foundation
 
+/// Pinching changes the representation of the collection, never the type or hit-target scale.
+enum ExploreCardDensity: Int, CaseIterable, Identifiable {
+    case detailed, balanced, compact
+    var id: Int { rawValue }
+    var title: String {
+        switch self {
+        case .detailed: return "Detailed cards"
+        case .balanced: return "Balanced cards"
+        case .compact: return "More cards"
+        }
+    }
+    var minimumWidth: CGFloat {
+        switch self {
+        case .detailed: return 520
+        case .balanced: return 260
+        case .compact: return 136
+        }
+    }
+    func pinched(_ magnification: CGFloat) -> Self {
+        let step = magnification < 0.82 ? 1 : (magnification > 1.22 ? -1 : 0)
+        return Self(rawValue: min(2, max(0, rawValue + step))) ?? self
+    }
+}
+
+struct ExploreCollectionLayout {
+    let columns: Int
+    let cardWidth: CGFloat
+    static let gap: CGFloat = 12
+    static let margin: CGFloat = 12
+
+    init(width: CGFloat, density: ExploreCardDensity, accessibility: Bool = false) {
+        let available = max(0, width - Self.margin * 2)
+        columns = accessibility ? 1 : max(1, min(6, Int((available + Self.gap) / (density.minimumWidth + Self.gap))))
+        cardWidth = max(0, (available - CGFloat(columns - 1) * Self.gap) / CGFloat(columns))
+    }
+}
+
 enum ExplorePageKind: String, Equatable {
     case photos, location, analytics, listing
 }

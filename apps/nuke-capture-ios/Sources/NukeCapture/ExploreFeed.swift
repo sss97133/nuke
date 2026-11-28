@@ -1,4 +1,4 @@
-// ExploreFeed.swift — Explore's passive landing: one scrolling full-bleed feed of real
+// ExploreFeed.swift — Explore's responsive collection of real
 // records, no scores. Two existing reads, fetched together:
 //   • market_pulse_live      → open auction lots (current bid, time left)
 //   • classified_ask_board   → classified listings seen in the last 72 h (asking price)
@@ -177,6 +177,9 @@ enum ExploreFeedPaging {
 }
 
 struct ExploreFeedView: View {
+    @AppStorage("explore.card-density.v1") private var densityRaw = ExploreCardDensity.balanced.rawValue
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var live: [ExploreFeedItem] = []
     @State private var classified: [ExploreFeedItem] = []
     /// The cards as shown: the two reads interleaved, then the person's saved choices applied, then this
@@ -214,9 +217,20 @@ struct ExploreFeedView: View {
     @State private var generation = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            if loaded { tuneBar }
-            content
+        content
+        .toolbar {
+            if #available(iOS 27.1, *) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    densityControl
+                    tuneControl
+                }
+                .axisBehavior(.verticalPreferred)
+            } else {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    densityControl
+                    tuneControl
+                }
+            }
         }
         .sheet(isPresented: $showTune) {
             ExploreTuningSheet(current: tuning, onApply: applyTuning)
@@ -233,25 +247,40 @@ struct ExploreFeedView: View {
         }
     }
 
-    /// A slider icon above the cards; a dot says a filter is on.
-    private var tuneBar: some View {
-        HStack {
-            Spacer()
-            Button { showTune = true } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 18))
-                    if tuning.isActive {
-                        Circle().fill(Color.accentColor).frame(width: 8, height: 8).offset(x: 5, y: -3)
-                    }
+    private var density: ExploreCardDensity { ExploreCardDensity(rawValue: densityRaw) ?? .balanced }
+
+    private var densityControl: some View {
+        Menu {
+            Picker("Card density", selection: $densityRaw) {
+                ForEach(ExploreCardDensity.allCases) { choice in
+                    Text(choice.title).tag(choice.rawValue)
                 }
-                .frame(width: NukeSize.minTap, height: NukeSize.minTap)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Tune Browse"))
-            .accessibilityValue(Text(tuning.isActive ? "Filters on" : "No filters"))
+        } label: {
+            Image(systemName: "rectangle.grid.2x2")
+                .frame(minWidth: NukeSize.minTap, minHeight: NukeSize.minTap)
         }
-        .padding(.horizontal, NukeSpace.lg)
+        .accessibilityLabel("Card density")
+        .accessibilityValue(density.title)
+        .accessibilityHint("Pinch the collection to show more or fewer cards.")
+        .accessibilityIdentifier("explore-card-density")
+    }
+
+    /// Native toolbar controls reclaim the empty filter row above the collection.
+    private var tuneControl: some View {
+        Button { showTune = true } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "slider.horizontal.3").font(.system(size: 18))
+                if tuning.isActive {
+                    Circle().fill(Color.accentColor).frame(width: 8, height: 8).offset(x: 5, y: -3)
+                }
+            }
+            .frame(width: NukeSize.minTap, height: NukeSize.minTap)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text("Tune Browse"))
+        .accessibilityValue(Text(tuning.isActive ? "Filters on" : "No filters"))
     }
 
     @ViewBuilder private var content: some View {
@@ -320,45 +349,56 @@ struct ExploreFeedView: View {
                                    actionTitle: "Refresh") { Task { await load() } }
                 }
             } else {
-                ScrollView {
-                    LazyVStack(spacing: NukeSpace.xl) {
-                        if let missingSource {
-                            HStack(spacing: NukeSpace.sm) {
-                                Image(systemName: "wifi.exclamationmark")
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(missingSource.title).font(.subheadline)
-                                    Text(missingSource.reason).font(.caption).foregroundStyle(.secondary)
-                                        .accessibilityIdentifier("browse-source-failure-detail")
+                GeometryReader { geometry in
+                    let layout = ExploreCollectionLayout(width: geometry.size.width, density: density,
+                                                         accessibility: dynamicTypeSize.isAccessibilitySize)
+                    ScrollView {
+                        LazyVStack(spacing: NukeSpace.md) {
+                            if let missingSource {
+                                HStack(spacing: NukeSpace.sm) {
+                                    Image(systemName: "wifi.exclamationmark")
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(missingSource.title).font(.subheadline)
+                                        Text(missingSource.reason).font(.caption).foregroundStyle(.secondary)
+                                            .accessibilityIdentifier("browse-source-failure-detail")
+                                    }
+                                    Spacer(minLength: 0)
+                                    Button("Retry") { Task { await load() } }
+                                        .accessibilityLabel("Retry Browse")
                                 }
-                                Spacer(minLength: 0)
-                                Button("Retry") { Task { await load() } }
-                                    .accessibilityLabel("Retry Browse")
+                                .padding(NukeSpace.md)
+                                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: NukeRadius.card))
+                                .padding(.horizontal, NukeSpace.lg)
                             }
-                            .padding(NukeSpace.md)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: NukeRadius.card))
-                            .padding(.horizontal, NukeSpace.lg)
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: ExploreCollectionLayout.gap,
+                                                                        alignment: .top), count: layout.columns),
+                                      alignment: .leading, spacing: ExploreCollectionLayout.gap) {
+                                ForEach(Array(feed.enumerated()), id: \.element.id) { idx, item in
+                                    ExplorePagerCard(item: item, position: idx, cardWidth: layout.cardWidth,
+                                                     hasBidReading: !item.liveStatusUnavailable && lots[item.id] != nil,
+                                                     finish: item.lotId.flatMap { finish?.byId[$0] },
+                                                     finishFresh: finish?.fresh == true,
+                                                     onDrill: openDrill, onOpenProfile: openProfile,
+                                                     onOpenDiscussion: { discussion = $0 }, onChoice: choose,
+                                                     onWhy: openWhy)
+                                        .onAppear { prefetch(after: idx) }
+                                }
+                            }
+                            .padding(.horizontal, ExploreCollectionLayout.margin)
+                            pagingFooter
+                            if !footer.isEmpty {
+                                Text(footer)
+                                    .font(.caption).foregroundStyle(.tertiary)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.horizontal, NukeSpace.xl).padding(.bottom, NukeSpace.xl)
+                            }
                         }
-                        ForEach(Array(feed.enumerated()), id: \.element.id) { idx, item in
-                            ExplorePagerCard(item: item, position: idx,
-                                             hasBidReading: !item.liveStatusUnavailable && lots[item.id] != nil,
-                                             finish: item.lotId.flatMap { finish?.byId[$0] },
-                                             finishFresh: finish?.fresh == true,
-                                             onDrill: openDrill, onOpenProfile: openProfile,
-                                             onOpenDiscussion: { discussion = $0 }, onChoice: choose,
-                                             onWhy: openWhy)
-                                .onAppear { prefetch(after: idx) }
-                        }
-                        pagingFooter
-                        if !footer.isEmpty {
-                            Text(footer)
-                                .font(.caption).foregroundStyle(.tertiary)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, NukeSpace.xl).padding(.bottom, NukeSpace.xl)
-                        }
+                        .padding(.top, NukeSpace.sm)
                     }
-                    .padding(.top, NukeSpace.sm)
+                    .accessibilityIdentifier("explore-collection")
+                    .refreshable { await load() }
+                    .gesture(ExploreDensityPinch(onEnd: changeDensity))
                 }
-                .refreshable { await load() }
                 .sheet(item: $drill) { d in ExploreCardDrillSheet(drill: d, lot: lots[d.item.id]) }
                 .navigationDestination(item: $openVehicle) { v in
                     // The same push Explore's other cards make (ExploreView's VehicleHeaderRow destination).
@@ -374,6 +414,13 @@ struct ExploreFeedView: View {
         }
         .task { if !loaded { await load() } }
         .task(id: generation) { await watchClosing() }
+    }
+
+    private func changeDensity(_ scale: CGFloat) {
+        let next = density.pinched(scale)
+        if next != density {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { densityRaw = next.rawValue }
+        }
     }
 
     /// While a card's lot is in its last minutes or just past its recorded end, re-read the board every 20 s so a
@@ -658,6 +705,29 @@ struct ExploreFeedView: View {
     }
 }
 
+/// A native two-finger recognizer coexists with the collection scroll and each photo pager.
+private struct ExploreDensityPinch: UIGestureRecognizerRepresentable {
+    var onEnd: (CGFloat) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPinchGestureRecognizer {
+        let recognizer = UIPinchGestureRecognizer()
+        recognizer.cancelsTouchesInView = false
+        recognizer.delegate = context.coordinator
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPinchGestureRecognizer, context: Context) {
+        if recognizer.state == .ended { onEnd(recognizer.scale) }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+    }
+}
+
 /// What sits on a photo page: the amount and what kind it is (the bid is a door for a live lot with a
 /// bid reading), and the red countdown (a door). Shared by the pager card and the plain hero card.
 struct ExploreCardOverlay: View {
@@ -667,15 +737,20 @@ struct ExploreCardOverlay: View {
     /// The price rail for the amount (nil keeps the bare amount) and what a long press on it does.
     var rail: ExplorePriceRail? = nil
     var onWhy: (() -> Void)? = nil
+    /// Narrow collectible cards preserve the amount, qualification and clock as separate rows.
+    var compact = false
+    var wrapsLegend = false
 
     var body: some View {
         TimelineView(ExploreClockSchedule(ends: item.endsAt)) { ctx in
             let now = ServerClock.now(ctx.date)
-            HStack(alignment: .bottom) {
+            let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                 : AnyLayout(HStackLayout(alignment: .bottom, spacing: NukeSpace.sm))
+            layout {
                 if let amt = item.amount {
                     priceButton(amt, now: now)
                 }
-                Spacer(minLength: NukeSpace.sm)
+                if !compact { Spacer(minLength: NukeSpace.sm) }
                 if let ends = item.endsAt {
                     let text = item.liveStatusUnavailable ? "Status unavailable" : ExploreClock.text(ends: ends, now: now)
                     if let onDrill, !item.liveStatusUnavailable {
@@ -723,7 +798,9 @@ struct ExploreCardOverlay: View {
                 }
             }
             if let rail {
-                ExplorePriceRailView(item: item, rail: rail, showsLabel: false)
+                ExplorePriceRailView(item: item, rail: rail, showsLabel: false,
+                                     numberFont: compact ? .title3.bold().monospacedDigit() : .nukeBigNumber,
+                                     wrapsLegend: wrapsLegend || compact)
             } else {
                 Text(LiveBoardView.bidNumber(amt))
                     .font(.nukeBigNumber)
@@ -829,7 +906,14 @@ struct ExploreSourceDoor: View {
 
     var body: some View {
         ExploreDoor(kind: .source, item: item, open: onDrill) {
-            if let url = item.sourceLogoURL { NukeSourceLogo(url: url, name: item.source) } else { NukePill(text: item.source) }
+            HStack(spacing: 5) {
+                Text(item.source == "Bring a Trailer" ? "BaT" : item.source)
+                    .font(.caption.weight(.semibold)).lineLimit(1)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(.secondary)
+            .frame(minWidth: NukeSize.minTap, minHeight: NukeSize.minTap, alignment: .leading)
+            .contentShape(Rectangle())
         }
     }
 }

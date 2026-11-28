@@ -5,6 +5,23 @@ import XCTest
 @testable import NukeCapture
 
 final class ExplorePagerTests: XCTestCase {
+    func testDensityChangesRepresentationAtPhoneAndDuoWidths() {
+        XCTAssertEqual(ExploreCollectionLayout(width: 320, density: .balanced).columns, 1)
+        let phone = ExploreCollectionLayout(width: 320, density: .compact)
+        XCTAssertEqual(phone.columns, 2)
+        XCTAssertGreaterThanOrEqual(phone.cardWidth, 136)
+        XCTAssertGreaterThan(ExploreCollectionLayout(width: 1000, density: .balanced).columns, 1)
+        XCTAssertEqual(ExploreCollectionLayout(width: 1000, density: .compact, accessibility: true).columns, 1)
+    }
+
+    func testPinchHasStableStepsAndBounds() {
+        XCTAssertEqual(ExploreCardDensity.balanced.pinched(0.7), .compact)
+        XCTAssertEqual(ExploreCardDensity.balanced.pinched(1.3), .detailed)
+        XCTAssertEqual(ExploreCardDensity.balanced.pinched(0.95), .balanced)
+        XCTAssertEqual(ExploreCardDensity.compact.pinched(0.5), .compact)
+        XCTAssertEqual(ExploreCardDensity.detailed.pinched(2), .detailed)
+    }
+
     private func item(_ id: String = "ask:1", kind: ExploreFeedItem.Kind = .classified, amount: Double? = 25_000,
                       make: String? = "Chevrolet", model: String? = "Corvette", link: URL? = URL(string: "https://example.com/l"),
                       listedAt: Date? = nil, endsAt: Date? = nil, lat: Double? = nil, lng: Double? = nil,
