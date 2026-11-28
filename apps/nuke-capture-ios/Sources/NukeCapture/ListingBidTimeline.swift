@@ -6,6 +6,7 @@ import Supabase
 /// retained bid, not an assertion that all bids or a sale were captured.
 struct ListingBidPath: Decodable {
     struct AmountContext: Decodable {
+        let basis: String
         let currency_state: String
         let currency_code: String?
         let currency_source: String?
@@ -78,7 +79,8 @@ struct ListingBidPath: Decodable {
               window_basis == "recorded_close_minus_14_days_not_observed_opening",
               recordedCutoff <= measured, eventCutoff <= recordedCutoff, eventCutoff <= close,
               eventCutoff >= start, abs(close.timeIntervalSince(start) - 14 * 86_400) < 0.001,
-              let context = amount_context, let states, states.count <= 500,
+              let context = amount_context, context.basis == "current_lot_fields_not_historical_qualification",
+              let states, states.count <= 500,
               summary?.bid_count == states.count, coverage?.eligible_bid_states == states.count else { return nil }
 
         let currency: String?
@@ -156,7 +158,8 @@ struct ListingBidTimeline: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(path.points.count) linked of \(path.retainedCount) · partial capture")
                     Spacer(minLength: 4)
-                    if path.currency == nil { Text("Currency unknown") }
+                    if let currency = path.currency { Text("\(currency) · current listing claim") }
+                    else { Text("Currency unknown") }
                 }.font(.caption2).foregroundStyle(.secondary)
                 if path.points.isEmpty {
                     Text("No source-linked bids were returned.").font(.caption).foregroundStyle(.secondary)

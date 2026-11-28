@@ -31,6 +31,12 @@ final class ListingBidTimelineUITests: XCTestCase {
         XCTAssertFalse(app.buttons["listing-bid-00000000-0000-4000-8000-00000000b301"].exists)
     }
 
+    func testRecordedCurrencyIsQualifiedAsTheCurrentLotClaim() {
+        let app = open("currency")
+        XCTAssertTrue(app.staticTexts["USD · current listing claim"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["USD 3,500"].exists, app.debugDescription)
+    }
+
     func testManyBidsStartAtTheSelectedLatestPoint() {
         let app = open("many")
         let latest = app.buttons["listing-bid-00000000-0000-4000-8000-00000000b312"]
