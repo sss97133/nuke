@@ -185,6 +185,7 @@ jobs:
         run: |
           node --test scripts/market/live-finish-write-rule.test.mjs
           python -m unittest scripts/market/test_live_finish_episode_binding.py
+          python -m unittest scripts/market/test_live_finish_33_input_timeouts.py
 
   db-contracts:
     # Every supabase/sql/test_*.sql runs here, each in its own fresh database on this one service, unless a job in a
