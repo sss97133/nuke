@@ -3,7 +3,7 @@ import Supabase
 
 /// Only the reassembly reader's explicitly named image_id is a photo reference. The generic
 /// evidence_ids array also contains other kinds of IDs and must not be treated as photos.
-struct LaborPhotoReference: Equatable {
+struct LaborPhotoReference: Hashable {
     let judgmentId: UUID
     let imageId: UUID
     let part: String
@@ -37,15 +37,23 @@ enum LaborPhotoAccess {
 struct LaborPhotoEvidenceList: View {
     let vehicleId: String
     let segment: String
-    let accountAtOpen: String?
+    // SwiftUI may rebuild a destination after account changes; keep the opening identity.
+    @State private var accountAtOpen: String?
     @EnvironmentObject private var session: SessionStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var state: LoadState = .loading
     @State private var retry = 0
+    @State private var selectedPhoto: LaborPhotoReference?
 
     private enum LoadState {
         case loading, unavailable, failed
         case loaded([LaborPhotoReference], String?)
+    }
+
+    init(vehicleId: String, segment: String, accountAtOpen: String?) {
+        self.vehicleId = vehicleId
+        self.segment = segment
+        _accountAtOpen = State(initialValue: accountAtOpen)
     }
 
     private var accountMatches: Bool {
@@ -86,18 +94,26 @@ struct LaborPhotoEvidenceList: View {
                         }
                         Section("Photo links") {
                             ForEach(Array(links.enumerated()), id: \.offset) { _, link in
-                                NavigationLink {
-                                    LaborPhotoEvidenceDetail(vehicleId: vehicleId, segment: segment, reference: link,
-                                                             accountAtOpen: accountAtOpen)
-                                } label: {
-                                    Label(link.part, systemImage: "photo")
+                                Button { selectedPhoto = link } label: {
+                                    HStack {
+                                        Label(link.part, systemImage: "photo")
+                                        Spacer()
+                                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                                            .foregroundStyle(.tertiary).accessibilityHidden(true)
+                                    }
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
                     }
                     .accessibilityIdentifier("labor-photo-links")
                 }
             }
+        }
+        // The current detail stays mounted while the parent rechecks links on return or account change.
+        .navigationDestination(item: $selectedPhoto) { link in
+            LaborPhotoEvidenceDetail(vehicleId: vehicleId, segment: segment, reference: link,
+                                     accountAtOpen: accountAtOpen)
         }
         .navigationTitle("Photo links")
         .navigationBarTitleDisplayMode(.inline)
@@ -128,13 +144,22 @@ struct LaborPhotoEvidenceDetail: View {
     let vehicleId: String
     let segment: String
     let reference: LaborPhotoReference
-    let accountAtOpen: String?
+    // SwiftUI may rebuild a destination after account changes; keep the opening identity.
+    @State private var accountAtOpen: String?
     @EnvironmentObject private var session: SessionStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var state: LoadState = .loading
     @State private var retry = 0
 
     private enum LoadState { case loading, unavailable, failed, loaded(VehicleGalleryImage) }
+
+    init(vehicleId: String, segment: String, reference: LaborPhotoReference, accountAtOpen: String?) {
+        self.vehicleId = vehicleId
+        self.segment = segment
+        self.reference = reference
+        _accountAtOpen = State(initialValue: accountAtOpen)
+    }
+
     private var accountMatches: Bool {
         session.viewerId == SupabaseService.currentUserId
             && LaborPhotoAccess.allows(openedAs: accountAtOpen, current: session.viewerId, signedIn: session.isSignedIn)
