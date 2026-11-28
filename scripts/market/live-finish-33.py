@@ -31,7 +31,8 @@ One hourly run, after model 32 in ag.nuke.market-live-finish (a failure here nev
   2. lots prod lists as motorcycles (vehicles.canonical_vehicle_type, anon) are skipped;
   3. each eligible lot's listing facts and partial bid/comment capture: live_finish_33_episode_inputs() with the
      service key, 100 lots per call, split on a database statement timeout down to 25 lots (no usernames or text).
-     The reader independently resolves a unique canonical event and withholds conflicts and private records.
+     The reader independently matches a canonical event and withholds recognized conflicts and private records;
+     unusual cross-vehicle URL variants can remain unrecognized and the capture is explicitly partial.
      It returns a previous model-33 row only when its exact episode receipt matches, so a changed listing is due;
   4. the estimate;
   5. the write: hammer_predictions through PostgREST with the service key and X-Nuke-Writer live-finish-33.
@@ -675,7 +676,7 @@ def board_episode_requests(lots, pulse):
     """Candidate board pairs; the service reader independently resolves the canonical event.
 
     Explicit native evidence, when present, must agree. An absent native binding is not a
-    refusal: a unique canonical URL + vehicle match can still identify the episode. Duplicate
+    refusal: a canonical URL + vehicle match can still identify an episode. Duplicate
     vehicle or URL presentations cannot safely use this vehicle-keyed scorer.
     """
     if not isinstance(pulse, dict):
