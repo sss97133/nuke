@@ -203,6 +203,7 @@ enum FixtureBackend {
         default: return ok(GarageCardFixtures.corrections)
         }
     }
+    static let reelProgress = FixtureReelProgress()
     private static let fixtureAccountLock = NSLock()
     private static var fixtureAccountSwitched = false
     static func switchFixtureAccount() {
@@ -276,10 +277,27 @@ enum FixtureBackend {
     static func respond(_ request: URLRequest) -> (Int, Data) {
         guard let url = request.url, url.host == baseURL.host else { return (404, Data()) }
         let path = url.path
+        if scenario == "social-browse", ProcessInfo.processInfo.environment["NUKE_FIXTURE_REEL_ACCOUNT"] == "1",
+           ["/rest/v1/vehicle_images", "/rest/v1/vehicle_images_public"].contains(path) {
+            let switched = userId == "00000000-0000-4000-8000-0000000000d3"
+            let prefix = switched ? "account-b" : "account-a"
+            if !switched && ProcessInfo.processInfo.environment["NUKE_FIXTURE_REEL_DELAY"] == "1" {
+                reelProgress.record("a-started")
+                Thread.sleep(forTimeInterval: 5)
+                reelProgress.record("a-finished")
+            }
+            let source = switched ? "bat_import" : "ebay_motors"
+            let rows = (0..<8).map { index in
+                #"{"image_url":"http://[\#(prefix)-\#(index)","taken_at":null,"is_sensitive":false,"source":"\#(source)"}"#
+            }.joined(separator: ",")
+            return ok("[\(rows)]")
+        }
         if scenario == "social-browse", path == "/rest/v1/auction_comments" {
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let classified = ProcessInfo.processInfo.environment["NUKE_FIXTURE_CLASSIFIED_SOCIAL"] == "1"
+            let expectedSource = classified ? "example.craigslist.org/cto/d/fixture/1234567890.html" : "bringatrailer.com/listing/fixture"
             guard items.contains(where: { $0.name == "vehicle_id" && $0.value == "eq.\(navigationVehicleId)" }),
-                  items.contains(where: { $0.name == "source_url" && ($0.value?.contains("bringatrailer.com/listing/fixture") ?? false) }),
+                  items.contains(where: { $0.name == "source_url" && ($0.value?.contains(expectedSource) ?? false) }),
                   items.contains(where: { $0.name == "vehicles.is_public" && $0.value == "eq.true" }),
                   items.contains(where: { $0.name == "vehicles.deleted_at" && $0.value?.lowercased() == "is.null" }),
                   items.contains(where: { $0.name == "vehicles.merged_into_vehicle_id" && $0.value?.lowercased() == "is.null" }),
@@ -290,6 +308,15 @@ enum FixtureBackend {
             }
             if ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_SOURCE"] == "failure" {
                 return (400, Data(#"{"message":"fixture source read failed"}"#.utf8))
+            }
+            if classified {
+                return ok("""
+                [{"id":"00000000-0000-4000-8000-00000000b111","vehicle_id":"\(navigationVehicleId)",
+                  "source_url":"https://example.craigslist.org/cto/d/fixture/1234567890.html","posted_at":"2026-11-27T10:00:00Z",
+                  "author_username":"fixture_source","comment_text":"Retained classified source entry.","comment_type":"comment",
+                  "bid_amount":null,"auction_event_id":null,"canonical":null,
+                  "vehicles":{"id":"\(navigationVehicleId)","status":"active","deleted_at":null}}]
+                """)
             }
             // The mismatched row must never be shown, even if a reader misbehaves.
             return ok("""
@@ -644,6 +671,14 @@ enum FixtureBackend {
         case let marketName where ["market_pulse_live", "classified_ask_board"].contains(marketName)
             && (scenario.hasPrefix("browse-partial") || scenario == "browse-both-fail"):
             return browseRead(name)
+        case "market_pulse_live" where scenario == "social-browse" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_CLASSIFIED_SOCIAL"] == "1":
+            return ok(#"{"auctions":[]}"#)
+        case "classified_ask_board" where scenario == "social-browse" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_CLASSIFIED_SOCIAL"] == "1":
+            return ok("""
+            {"population":{},"asks":[{"event_id":"fixture-classified-social","vehicle_id":"\(navigationVehicleId)",
+              "source":"craigslist","url":"https://example.craigslist.org/cto/d/fixture/1234567890.html", "title":"Fixture classified",
+              "ask":10000,"image":"http://["}]}
+            """)
         case "market_pulse_live" where scenario == "social-browse":
             // This deliberately malformed image URL renders the static fallback; the fixture
             // must not leave an infinite loading animation or make an external image request.
@@ -861,9 +896,15 @@ final class FixtureWriteLog: ObservableObject, @unchecked Sendable {
     }
 }
 
+final class FixtureReelProgress: ObservableObject, @unchecked Sendable {
+    @MainActor @Published private(set) var text = "none"
+    func record(_ value: String) { Task { @MainActor in text = value } }
+}
+
 /// A one-point element carrying the writer log; invisible, but in the accessibility tree.
 struct FixtureWriteLogOverlay: View {
     @ObservedObject var log = FixtureBackend.log
+    @ObservedObject var reel = FixtureBackend.reelProgress
 
     var body: some View {
         Text(" ")
@@ -872,6 +913,12 @@ struct FixtureWriteLogOverlay: View {
             .accessibilityElement()
             .accessibilityLabel(log.text.isEmpty ? "no writes" : log.text)
             .accessibilityIdentifier("fixture.writes")
+            .overlay {
+                if ProcessInfo.processInfo.environment["NUKE_FIXTURE_REEL_DELAY"] == "1" {
+                    Text(" ").font(.system(size: 1)).frame(width: 1, height: 1)
+                        .accessibilityLabel(reel.text).accessibilityIdentifier("fixture.reel-progress")
+                }
+            }
             .allowsHitTesting(false)
     }
 }
