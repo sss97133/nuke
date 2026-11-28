@@ -231,9 +231,11 @@ This is measured retained input eligibility, not source capture completeness.
 
 `price_evidence` returns up to 20 retained sold listing IDs, vehicle IDs, source
 URLs, close clocks, requested basis, stored currency/amount, eligible USD amount,
-conversion date/rate and exclusion. Ordering is newest close first, with UUID
-tie-breaking and undated rows last. Explicit returned/omitted counts qualify
-this inspection cap; it does not truncate the statistics. Nonfinite or
+conversion date/rate and exclusion. Eligible price contributors come first, then
+excluded inputs; within each group, newest close comes first, with UUID
+tie-breaking and undated rows last. Explicit returned/omitted counts for each
+group qualify this inspection cap; it does not truncate the statistics. Newer
+excluded inputs cannot hide every available price contributor. Nonfinite or
 unrepresentable numeric inputs are null in numeric evidence fields and carry
 their exclusion. Visibility, canonical listing deduplication, exact selected
 episode for comment themes, and subject/VIN exclusion follow the existing owner.

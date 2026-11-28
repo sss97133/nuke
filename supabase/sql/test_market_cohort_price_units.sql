@@ -188,3 +188,58 @@ SELECT pg_temp.ok('finite native amount whose converted USD overflows is explici
 UPDATE public.fixture_fx SET rate='1e1000' WHERE currency='GBP';
 SELECT pg_temp.ok('unrepresentable FX rate is explicitly unavailable',
  (public.data_set_comps_one(pg_temp.uid(901),NULL,'hammer')#>>'{price_measurement,exclusions,fx_unavailable}')::int=1);
+
+-- Adversarial distribution and evidence-selection simulation. All numbers and
+-- vehicles below are synthetic; these are invariants, not market results.
+UPDATE public.auction_events SET hammer_price=100,currency_code='USD' WHERE id=pg_temp.uid(101);
+UPDATE public.fixture_fx SET rate=1.25 WHERE currency='GBP';
+CREATE TEMP TABLE baseline AS SELECT public.data_set_comps_one(pg_temp.uid(901),NULL,'hammer') AS j;
+INSERT INTO public.vehicles SELECT pg_temp.uid(n),'STRESS'||n,true,NULL FROM generate_series(10000,10999)n;
+INSERT INTO public.data_set_members(set_id,vehicle_id,member_type,state,basis_detail)
+ SELECT pg_temp.uid(901),pg_temp.uid(n),'vehicle','active','{}' FROM generate_series(10000,10999)n;
+INSERT INTO public.auction_events(id,vehicle_id,source_url,outcome,auction_end_date,currency_code,hammer_price,raw_data)
+ SELECT pg_temp.uid(n+10000),pg_temp.uid(n),'https://example.test/stress/'||n,'sold','2026-11-28T00:00:00Z',NULL,n,'{}'
+ FROM generate_series(10000,10999)n;
+CREATE TEMP TABLE unknown_injected AS SELECT public.data_set_comps_one(pg_temp.uid(901),NULL,'hammer') AS j;
+SELECT pg_temp.ok('1000 unknown-unit amounts cannot move the original USD median or count',
+ (SELECT u.j#>'{sold,median}'=b.j#>'{sold,median}' AND u.j#>'{sold,n}'=b.j#>'{sold,n}'
+  AND (u.j#>>'{sold,n_currency_unknown}')::int=1000 FROM unknown_injected u CROSS JOIN baseline b));
+SELECT pg_temp.ok('actual price contributor remains inspectable despite 1000 newer ineligible rows',
+ EXISTS(SELECT FROM unknown_injected CROSS JOIN LATERAL jsonb_array_elements(j->'price_evidence')p
+  WHERE (p->>'auction_event_id')::uuid=pg_temp.uid(101) AND (p->>'usd_eligible')::boolean));
+SELECT pg_temp.ok('returned and omitted contributor/exclusion counts each partition their population',
+ (SELECT (j#>>'{price_measurement,evidence_eligible_returned}')::int=1
+   AND (j#>>'{price_measurement,evidence_eligible_omitted}')::int=0
+   AND (j#>>'{price_measurement,evidence_excluded_returned}')::int=19
+   AND (j#>>'{price_measurement,evidence_excluded_omitted}')::int=981 FROM unknown_injected));
+INSERT INTO public.data_set_members(set_id,vehicle_id,member_type,state,basis_detail)
+ SELECT pg_temp.uid(901),pg_temp.uid(n),'vehicle','active','{}'
+ FROM generate_series(10000,10999)n CROSS JOIN generate_series(1,5)copy;
+SELECT pg_temp.ok('5000 additional witnesses do not change listing/price denominators',
+ (SELECT public.data_set_comps_one(pg_temp.uid(901),NULL,'hammer')->'listings'=j->'listings'
+   AND public.data_set_comps_one(pg_temp.uid(901),NULL,'hammer')->'sold'=j->'sold' FROM unknown_injected));
+INSERT INTO public.vehicles SELECT pg_temp.uid(n),'UNIT'||n,true,NULL FROM generate_series(11000,11199)n;
+INSERT INTO public.data_set_members(set_id,vehicle_id,member_type,state,basis_detail)
+ SELECT pg_temp.uid(901),pg_temp.uid(n),'vehicle','active','{}' FROM generate_series(11000,11199)n;
+INSERT INTO public.auction_events(id,vehicle_id,source_url,outcome,auction_end_date,currency_code,hammer_price,raw_data)
+ SELECT pg_temp.uid(n+10000),pg_temp.uid(n),'https://example.test/units/'||n,'sold','2026-11-27T00:00:00Z',
+ CASE WHEN n%2=0 THEN 'GBP' ELSE 'USD' END,CASE WHEN n%2=0 THEN 80 ELSE 100 END,'{}'
+ FROM generate_series(11000,11199)n;
+CREATE TEMP TABLE equal_units AS SELECT public.data_set_comps_one(pg_temp.uid(901),NULL,'hammer') AS j;
+SELECT pg_temp.ok('200 equal-value unit pairs preserve the median and all quantiles',
+ (SELECT (j#>>'{sold,n}')::int=201 AND (j#>>'{sold,median}')::numeric=100
+  AND (j#>>'{sold,p25}')::numeric=100 AND (j#>>'{sold,p75}')::numeric=100 FROM equal_units));
+SELECT pg_temp.ok('full statistics survive the bounded 20-record evidence sample',
+ (SELECT jsonb_array_length(j->'price_evidence')=20
+  AND (j#>>'{price_measurement,retained_sold_listings}')::int=1201
+  AND (j#>>'{price_measurement,evidence_omitted}')::int=1181
+  AND (j#>>'{price_measurement,evidence_eligible_omitted}')::int=181
+  AND NOT EXISTS(SELECT FROM jsonb_array_elements(j->'price_evidence')p WHERE NOT (p->>'usd_eligible')::boolean) FROM equal_units));
+UPDATE public.fixture_fx SET rate=2 WHERE currency='GBP';
+SELECT pg_temp.ok('changed FX recomputes the distribution from current retained claims',
+ (public.data_set_comps_one(pg_temp.uid(901),NULL,'hammer')#>>'{sold,p75}')::numeric=160);
+UPDATE public.vehicles SET is_public=false WHERE id=ANY(SELECT pg_temp.uid(n) FROM generate_series(11000,11049)n);
+SELECT pg_temp.ok('50 private parents leave no source rows and no price denominator contribution',
+ (public.data_set_comps_one(pg_temp.uid(901),NULL,'hammer')#>>'{sold,n}')::int=151
+ AND NOT EXISTS(SELECT FROM jsonb_array_elements(public.data_set_comps_one(pg_temp.uid(901),NULL,'hammer')->'price_evidence')p
+  WHERE (p->>'vehicle_id')::uuid=ANY(SELECT pg_temp.uid(n) FROM generate_series(11000,11049)n)));

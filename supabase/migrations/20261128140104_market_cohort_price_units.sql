@@ -85,7 +85,7 @@ WITH s AS (SELECT * FROM public.data_sets WHERE id = p_set_id),
     FROM converted),
   sold AS (SELECT * FROM evaluated WHERE exclusion IS NULL),
   evidence AS (
-    SELECT * FROM evaluated ORDER BY auction_end_date DESC NULLS LAST, id LIMIT 20)
+    SELECT * FROM evaluated ORDER BY exclusion IS NOT NULL, auction_end_date DESC NULLS LAST, id LIMIT 20)
   SELECT jsonb_build_object(
     'set_id', s.id, 'set_kind', s.set_kind, 'set_key', s.set_key, 'label', s.label,
     'member_vehicles', (SELECT count(*) FROM mv),
@@ -102,7 +102,13 @@ WITH s AS (SELECT * FROM public.data_sets WHERE id = p_set_id),
       'excluded_price_claims', (SELECT count(*) FROM evaluated WHERE exclusion IS NOT NULL),
       'exclusions', (SELECT coalesce(jsonb_object_agg(q.exclusion, q.n ORDER BY q.exclusion), '{}'::jsonb)
         FROM (SELECT exclusion, count(*) AS n FROM evaluated WHERE exclusion IS NOT NULL GROUP BY exclusion) q),
+      'evidence_selection', 'eligible_first_then_newest_close',
       'evidence_limit', 20, 'evidence_returned', (SELECT count(*) FROM evidence),
+      'evidence_eligible_returned', (SELECT count(*) FROM evidence WHERE exclusion IS NULL),
+      'evidence_eligible_omitted', (SELECT count(*) FROM sold) - (SELECT count(*) FROM evidence WHERE exclusion IS NULL),
+      'evidence_excluded_returned', (SELECT count(*) FROM evidence WHERE exclusion IS NOT NULL),
+      'evidence_excluded_omitted', (SELECT count(*) FROM evaluated WHERE exclusion IS NOT NULL)
+        - (SELECT count(*) FROM evidence WHERE exclusion IS NOT NULL),
       'evidence_omitted', greatest((SELECT count(*) FROM evaluated) - 20, 0)),
     'sold', (SELECT jsonb_build_object('n', count(*), 'median', percentile_cont(0.5) WITHIN GROUP (ORDER BY usd),
                                        'p25', percentile_cont(0.25) WITHIN GROUP (ORDER BY usd),
@@ -123,7 +129,7 @@ WITH s AS (SELECT * FROM public.data_sets WHERE id = p_set_id),
         'usd_eligible', exclusion IS NULL, 'exclusion', exclusion,
         'fx_rate', CASE WHEN exclusion IS NULL AND currency_code <> 'USD' THEN fx_rate END,
         'fx_rate_date', CASE WHEN exclusion IS NULL AND currency_code <> 'USD' THEN fx_rate_date END)
-      ORDER BY auction_end_date DESC NULLS LAST, id), '[]'::jsonb) FROM evidence),
+      ORDER BY exclusion IS NOT NULL, auction_end_date DESC NULLS LAST, id), '[]'::jsonb) FROM evidence),
     'sold_by_period', (SELECT coalesce(jsonb_agg(jsonb_build_object('period', p.period, 'n', p.n, 'median', p.med) ORDER BY p.period), '[]'::jsonb)
       FROM (SELECT CASE WHEN yr IS NULL THEN 'unknown' WHEN yr < 2015 THEN 'before_2015'
                         WHEN yr < 2020 THEN '2015_2019' ELSE yr::text END AS period,
