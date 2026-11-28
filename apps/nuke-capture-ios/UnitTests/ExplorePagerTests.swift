@@ -398,6 +398,16 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertEqual(ExplorePhotos.urls(cover: "https://x/c.jpg", reel: sensitive), ["https://x/c.jpg"])
     }
 
+    func testVehiclePhotoSourceDoesNotImplyTheCurrentListing() {
+        let ebay = GarageReelPhoto(image_url: "a", taken_at: nil, is_sensitive: false, source: "ebay_motors")
+        let bat = GarageReelPhoto(image_url: "a", taken_at: nil, is_sensitive: false, source: "bat_import")
+        let unknown = GarageReelPhoto(image_url: "a", taken_at: nil, is_sensitive: false)
+        XCTAssertEqual(ExplorePhotos.sourceLabel(url: "a", reel: [ebay]), "Photo via eBay Motors · listing unconfirmed")
+        XCTAssertEqual(ExplorePhotos.sourceLabel(url: "a", reel: [ebay, bat]), "Vehicle photo · listing unconfirmed")
+        XCTAssertEqual(ExplorePhotos.sourceLabel(url: "a", reel: [ebay, unknown]), "Vehicle photo · listing unconfirmed")
+        XCTAssertEqual(ExplorePhotos.sourceLabel(url: "missing", reel: [ebay]), "Vehicle photo · listing unconfirmed")
+    }
+
     func testCounterShowsOnlyOnceTheCountIsKnown() {
         XCTAssertNil(ExplorePhotos.counter(index: 0, total: 14, reelKnown: false))
         XCTAssertNil(ExplorePhotos.counter(index: 0, total: 1, reelKnown: true))

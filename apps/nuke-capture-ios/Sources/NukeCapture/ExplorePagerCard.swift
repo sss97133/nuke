@@ -25,11 +25,12 @@ enum ExploreCardReads {
     /// The vehicle's gallery-eligible, non-sensitive photos in the web's order (primary, position, upload),
     /// at most ExplorePhotos.cap, from the signed-in or public source the profile reads. nil when the read fails.
     static func photos(_ vehicleId: String) async -> [GarageReelPhoto]? {
-        let viewer = SupabaseService.currentUserId ?? "visitor"
-        return try? await cache.value(vehicleId + "|" + viewer) {
+        let viewer = SupabaseService.currentUserId
+        let fetch: () async throws -> [GarageReelPhoto] = {
+            guard SupabaseService.currentUserId == viewer else { throw CancellationError() }
             let rows: [GarageReelPhoto] = try await VehicleGalleryImage.eligible(SupabaseService.client
-                .from(VehicleImageLoader.source)
-                .select("image_url,taken_at,is_sensitive")
+                .from(VehicleImageLoader.source(signedIn: viewer != nil))
+                .select("image_url,taken_at,is_sensitive,source")
                 .eq("vehicle_id", value: vehicleId))
                 .not("is_sensitive", operator: .is, value: "true")
                 .order("is_primary", ascending: false, nullsFirst: false)
@@ -37,8 +38,16 @@ enum ExploreCardReads {
                 .order("created_at", ascending: true)
                 .limit(ExplorePhotos.cap)
                 .execute().value
+            guard SupabaseService.currentUserId == viewer else { throw CancellationError() }
             return rows
         }
+        do {
+            // Only public-view rows are cached across cards. Signed-in rows must
+            // be re-read because the viewer or their image grants can change.
+            let rows = try await (viewer == nil ? cache.value(vehicleId + "|visitor", fetch: fetch) : fetch())
+            guard SupabaseService.currentUserId == viewer else { return nil }
+            return rows
+        } catch { return nil }
     }
 }
 
@@ -90,6 +99,7 @@ struct ExplorePagerCard: View {
     @State private var reel: [GarageReelPhoto]?
     @State private var reelAsked = false
     @State private var reelFailed = false
+    @State private var reelEpoch = 0
     @State private var mapWarm = false
     @State private var tracker = ExploreCardTracker()
     @State private var following: Bool?
@@ -152,6 +162,8 @@ struct ExplorePagerCard: View {
         .onChange(of: viewer) { _, _ in
             followEpoch += 1; following = nil; followViewer = nil
             followNeedsCheck = false; followMessage = nil
+            reelEpoch += 1; reel = nil; reelAsked = false; reelFailed = false
+            selected = .photo(0)
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase != .active else { return }
@@ -202,6 +214,20 @@ struct ExplorePagerCard: View {
                 }
             }
             .animation(.easeOut(duration: 0.2), value: selected.kind)
+            .overlay(alignment: .topLeading) {
+                if case .photo(let i) = selected, i > 0, let reel, i < photoURLs.count {
+                    Text(ExplorePhotos.sourceLabel(url: photoURLs[i], reel: reel))
+                        .font(.caption2)
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 220, alignment: .leading)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(.black.opacity(0.65), in: Capsule())
+                        .padding(NukeSpace.sm)
+                        .accessibilityIdentifier("explore-photo-source")
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if case .photo(let i) = selected,
                    let text = ExplorePhotos.counter(index: i, total: photoURLs.count, reelKnown: reel != nil) {
@@ -438,6 +464,9 @@ struct ExplorePagerCard: View {
     }
 
     private func openListing() {
+        #if DEBUG
+        if FixtureBackend.isActive && ProcessInfo.processInfo.environment["NUKE_FIXTURE_REEL_ACCOUNT"] == "1" { return }
+        #endif
         guard let link = item.link else { return }
         Haptics.drill(depth: 1)
         record(.openListing)
@@ -527,10 +556,14 @@ struct ExplorePagerCard: View {
     }
 
     private func loadReel() {
-        guard !reelAsked, let vid = item.vehicleId?.uuidString.lowercased() else { return }
+        let reader = viewer
+        guard reader == SupabaseService.currentUserId, !reelAsked,
+              let vid = item.vehicleId?.uuidString.lowercased() else { return }
+        let epoch = reelEpoch
         reelAsked = true
         Task {
             let rows = await ExploreCardReads.photos(vid)
+            guard epoch == reelEpoch, reader == viewer, reader == SupabaseService.currentUserId else { return }
             guard let rows else { reelFailed = true; return }
             reel = rows
             if selected == .waiting { selected = photoURLs.count > 1 ? .photo(1) : .photo(0) }
