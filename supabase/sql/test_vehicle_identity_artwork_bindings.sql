@@ -5,7 +5,7 @@ CREATE TABLE public.canonical_makes(id uuid PRIMARY KEY,canonical_name text NOT 
 INSERT INTO public.canonical_makes VALUES ('70000000-0000-4000-8000-000000000001','EXAMPLE'),('70000000-0000-4000-8000-000000000002','OTHER MAKE'),('28df05cf-f835-48fc-81c9-2780f80ea252','PONTIAC');
 \i supabase/sql/fixtures/identity_artwork_reference_catalogue.sql
 INSERT INTO public.vehicle_identity_marks(id,brand,family,year_start,year_end,mark_kind,display_label,vetted)
- VALUES ('20000000-0000-4000-8000-000000000099','Example','Model',1970,1980,'model_wordmark','Private legacy draft',false);
+ VALUES ('20000000-0000-4000-8000-000000000099','Example','Model',1960,1969,'model_wordmark','Private legacy draft',false);
 UPDATE public.vehicles SET canonical_make_id='70000000-0000-4000-8000-000000000001';
 \i supabase/migrations/20261101021000_artwork_read_profile_identity.sql
 \i supabase/migrations/20261128173654_identity_artwork_derivative_formats.sql
@@ -34,6 +34,24 @@ DO $$ BEGIN
    WHERE oid='public.resolve_vehicle_identity_marks(text,text,integer,text,text,text)'::regprocedure)
  THEN RAISE EXCEPTION 'Legacy resolver changed'; END IF;
 END $$;
+-- Exercise the real generated key and its existing upsert target, rather than
+-- replacing either with a plain-text fixture shortcut.
+BEGIN;
+INSERT INTO public.vehicle_identity_marks(id,brand,family,year_start,year_end,mark_kind,display_label,vetted)
+ VALUES ('20000000-0000-4000-8000-000000000097','Example','Model',1970,1980,'model_wordmark','Legacy upsert',true)
+ ON CONFLICT (unique_identity_mark_idx) DO UPDATE SET display_label=EXCLUDED.display_label;
+DO $$ BEGIN
+ IF (SELECT display_label FROM public.vehicle_identity_marks WHERE id='20000000-0000-4000-8000-000000000001')<>'Legacy upsert'
+   OR EXISTS (SELECT 1 FROM public.vehicle_identity_marks WHERE id='20000000-0000-4000-8000-000000000097')
+   OR (SELECT unique_identity_mark_idx FROM public.vehicle_identity_marks WHERE id='20000000-0000-4000-8000-000000000001')
+      IS DISTINCT FROM 'example|model||||1970|1980|model_wordmark'
+   OR NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='public.vehicle_identity_marks'::regclass
+      AND attname='unique_identity_mark_idx' AND attgenerated='s')
+ THEN RAISE EXCEPTION 'Legacy generated-key upsert semantics changed'; END IF;
+ IF EXISTS (SELECT 1 FROM public.vehicle_identity_marks WHERE source_asset_id IS NOT NULL AND unique_identity_mark_idx IS NOT NULL)
+ THEN RAISE EXCEPTION 'Immutable source references occupy a legacy catalogue slot'; END IF;
+END $$;
+ROLLBACK;
 SELECT public.record_vehicle_identity_mark_asset(pg_temp.asset('60000000-0000-4000-8000-000000000001'));
 SELECT public.record_vehicle_identity_mark_asset(pg_temp.asset('60000000-0000-4000-8000-000000000002'));
 CREATE FUNCTION pg_temp.reference(id text,role text,previous text DEFAULT NULL,state text DEFAULT 'reference') RETURNS jsonb LANGUAGE sql AS $$
@@ -42,7 +60,7 @@ CREATE FUNCTION pg_temp.reference(id text,role text,previous text DEFAULT NULL,s
    'mark_kind',CASE role WHEN 'year' THEN 'year_wordmark' WHEN 'make' THEN 'marque_emblem' ELSE 'model_wordmark' END,
    'display_label',CASE role WHEN 'year' THEN '1977' WHEN 'make' THEN 'EXAMPLE' ELSE 'Model' END,
    'provenance_note','Synthetic source-keyed catalogue reference; not factory identity or installation',
-   'unique_identity_mark_idx','synthetic-reference:'||id,'canonical_make_id','70000000-0000-4000-8000-000000000001',
+   'canonical_make_id','70000000-0000-4000-8000-000000000001',
    'source_asset_id','60000000-0000-4000-8000-000000000001','supersedes_id',previous,'reference_state',state,'public_reference',true);
 $$;
 SELECT public.record_vehicle_identity_mark_reference(pg_temp.reference('65000000-0000-4000-8000-000000000001','year'));
@@ -148,6 +166,9 @@ DO $$ BEGIN
  EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'An explicit id, original source and public-reference decision are required' THEN RAISE; END IF; END;
  BEGIN PERFORM public.record_vehicle_identity_mark_reference(pg_temp.reference('65000000-0000-4000-8000-000000000009','model')||'{"vetted":true}');
   RAISE EXCEPTION 'Expected factory-grade promotion refusal';
+ EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Only source-reference catalogue fields may be registered' THEN RAISE; END IF; END;
+ BEGIN PERFORM public.record_vehicle_identity_mark_reference(pg_temp.reference('65000000-0000-4000-8000-000000000009','model')||'{"unique_identity_mark_idx":"caller-key"}');
+  RAISE EXCEPTION 'Expected generated-key input refusal';
  EXCEPTION WHEN raise_exception THEN IF SQLERRM<>'Only source-reference catalogue fields may be registered' THEN RAISE; END IF; END;
  BEGIN DELETE FROM public.vehicle_identity_marks WHERE id='65000000-0000-4000-8000-000000000003';
   RAISE EXCEPTION 'Expected immutable catalogue delete refusal';

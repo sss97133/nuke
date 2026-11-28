@@ -9,7 +9,11 @@ ALTER TABLE public.vehicle_identity_marks
  ADD COLUMN secondary_color text NOT NULL DEFAULT '#d4af37', ADD COLUMN accent_color text,
  ADD COLUMN svg_markup text NOT NULL DEFAULT '<svg/>',
  ADD COLUMN provenance_note text NOT NULL DEFAULT 'Synthetic legacy catalogue fixture',
- ADD COLUMN unique_identity_mark_idx text UNIQUE, ADD COLUMN created_at timestamptz NOT NULL DEFAULT now(),
+ ADD COLUMN unique_identity_mark_idx text GENERATED ALWAYS AS (
+   lower(brand) || '|' || lower(COALESCE(family, '')) || '|' ||
+   lower(COALESCE(series_code, '')) || '|' || lower(COALESCE(trim_package, '')) || '|' ||
+   lower(COALESCE(body_style, '')) || '|' || year_start::text || '|' || year_end::text || '|' || mark_kind
+ ) STORED UNIQUE, ADD COLUMN created_at timestamptz NOT NULL DEFAULT now(),
  ALTER COLUMN brand SET NOT NULL, ALTER COLUMN year_start SET NOT NULL, ALTER COLUMN year_end SET NOT NULL,
  ALTER COLUMN mark_kind SET NOT NULL, ALTER COLUMN display_label SET NOT NULL, ALTER COLUMN vetted SET NOT NULL,
  ADD CONSTRAINT vehicle_identity_marks_mark_kind_check CHECK
