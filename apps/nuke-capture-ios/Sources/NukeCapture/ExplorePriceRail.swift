@@ -373,7 +373,7 @@ struct ExploreWhySheet: View {
     }
 
     @ViewBuilder private func analogView(_ a: FinishAnalog) -> some View {
-        let line = [a.closed.map { "Closed " + $0 }, ExploreWhyStack.dollars(a.finalPrice).map { "Final " + $0 }]
+        let line = [a.closed.map { "Closed " + $0 }, a.recordedResult]
             .compactMap { $0 }.joined(separator: " · ")
         let content = VStack(alignment: .leading, spacing: 2) {
             Text(a.title).font(.footnote.weight(.semibold)).lineLimit(2)
