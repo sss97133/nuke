@@ -151,16 +151,17 @@ enum FixtureBackend {
             """)
         }
         let closing = iso.string(from: Date().addingTimeInterval(attempt == 1 ? 10 : 120))
-        let clockOnly = ["browse-clock-extended", "browse-clock-missing-then-extended", "browse-episode-gap", "browse-episode-retry-switch"].contains(scenario)
+        let clockOnly = ["browse-clock-extended", "browse-clock-missing-then-extended", "browse-episode-gap", "browse-episode-retry-switch", "browse-episode-bid-change"].contains(scenario)
         let extended = iso.string(from: Date().addingTimeInterval(attempt == 1 ? (clockOnly ? 10 : 20) : 120))
         let open = iso.string(from: Date().addingTimeInterval(3600))
         func row(_ suffix: String, _ title: String, _ end: String) -> String {
             let link: String
-            if scenario == "browse-episode-gap" { link = #""https://bringatrailer.com/listing/fixture""# }
+            if ["browse-episode-gap", "browse-episode-bid-change"].contains(scenario) { link = #""https://bringatrailer.com/listing/fixture""# }
             else if scenario == "browse-episode-retry-switch" {
                 link = attempt == 1 ? #""https://bringatrailer.com/listing/old-episode""# : #""https://bringatrailer.com/listing/new-episode""#
             } else { link = "null" }
-            return #"["00000000-0000-4000-8000-0000000000\#(suffix)",1973,"Fixture","Coupe",5000,"\#(end)",null,null,"http://[",false,\#(link),"\#(title)",null,null,null,null,null]"#
+            let bid = scenario == "browse-episode-bid-change" && attempt > 1 ? 5500 : 5000
+            return #"["00000000-0000-4000-8000-0000000000\#(suffix)",1973,"Fixture","Coupe",\#(bid),"\#(end)",null,null,"http://[",false,\#(link),"\#(title)",null,null,null,null,null]"#
         }
         if ["browse-clock-missing-then-extended", "browse-episode-gap"].contains(scenario), attempt == 2 {
             return ok(#"{"auctions":[]}"#)
@@ -666,7 +667,7 @@ enum FixtureBackend {
             && ["browse-paging", "browse-paging-empty", "browse-paging-deep", "browse-paging-deep-visible", "browse-paging-fail-more", "browse-paging-auction-failure", "browse-paging-live-failed-deep", "browse-paging-live-failed-more", "browse-paging-ceiling", "browse-paging-partial-ceiling", "browse-paging-live-failed-ceiling"].contains(scenario):
             return browsePagingRead(name, args)
         case let marketName where ["market_pulse_live", "classified_ask_board"].contains(marketName)
-            && ["browse-closing-refresh", "browse-clock-extended", "browse-clock-missing-then-extended", "browse-clock-freshness", "browse-clock-boundary", "browse-episode-gap", "browse-episode-retry-switch"].contains(scenario):
+            && ["browse-closing-refresh", "browse-clock-extended", "browse-clock-missing-then-extended", "browse-clock-freshness", "browse-clock-boundary", "browse-episode-gap", "browse-episode-retry-switch", "browse-episode-bid-change"].contains(scenario):
             return closingBrowseRead(name)
         case let marketName where ["market_pulse_live", "classified_ask_board"].contains(marketName)
             && (scenario.hasPrefix("browse-partial") || scenario == "browse-both-fail"):
@@ -709,13 +710,14 @@ enum FixtureBackend {
             if (mode == "failure" || (mode == "empty" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_ANALOGS"] == "failure")) && attempt == 1 {
                 return (-1, Data())
             }
-            guard mode == "present" || mode == "failure" || mode == "mismatch" else { return ok(#"{"fresh":true,"rows":[]}"#) }
+            guard mode == "present" || mode == "failure" || mode == "mismatch" || mode == "bid-mismatch" else { return ok(#"{"fresh":true,"rows":[]}"#) }
+            let sourceBid = mode == "bid-mismatch" ? 5500 : 5000
             let listing = mode == "mismatch" ? "https://bringatrailer.com/listing/another" : "https://bringatrailer.com/listing/fixture"
             return ok("""
             {"fresh":true,"rows":[{"vehicle_id":"\(navigationVehicleId)","listing_url":"\(listing)",
             "auction_event_id":"00000000-0000-4000-8000-00000000c201","estimate":7200,"low":6000,"high":9000,
             "grade":"A","coverage":0.8,"sentence":"Fixture measured range","estimated_at":"2026-11-28T10:00:00Z",
-            "bid_at_estimate":5000,"comps_through":"2026-11-20","model":32,
+            "bid_at_estimate":\(sourceBid),"comps_through":"2026-11-20","model":32,
             "analogs":[{"title":"Fixture comparable","url":"https://bringatrailer.com/listing/comparable","final":7000}]}]}
             """)
         case "live_finish_episode_estimates" where scenario == "browse-episode-gap":
@@ -727,7 +729,22 @@ enum FixtureBackend {
             return ok("""
             {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
             "listing_url":"https://bringatrailer.com/listing/fixture","auction_event_id":"00000000-0000-4000-8000-00000000c201",
-            "estimate":7200,"low":6000,"high":9000,"estimated_at":"2026-11-28T10:00:00Z","model":32,"analogs":[]}]}
+            "estimate":7200,"low":6000,"high":9000,"estimated_at":"2026-11-28T10:00:00Z","bid_at_estimate":5000,"model":32,"analogs":[]}]}
+            """)
+        case "live_finish_episode_estimates" where scenario == "browse-episode-bid-change":
+            let request = (args["p_lots"] as? [[String: Any]])?.first
+            guard (request?["vehicle_id"] as? String)?.lowercased() == "00000000-0000-4000-8000-000000000002",
+                  request?["listing_url"] as? String == "https://bringatrailer.com/listing/fixture" else {
+                return (400, Data(#"{"message":"wrong episode reference"}"#.utf8))
+            }
+            browseReadLock.lock(); browseEpisodeAttempts += 1; let attempt = browseEpisodeAttempts; browseReadLock.unlock()
+            let estimate = attempt == 1 ? 7200 : 8100
+            let bid = attempt == 1 ? 5000 : 5500
+            return ok("""
+            {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
+            "listing_url":"https://bringatrailer.com/listing/fixture","auction_event_id":"00000000-0000-4000-8000-00000000c201",
+            "estimate":\(estimate),"low":6000,"high":9000,"estimated_at":"2026-11-28T10:00:00Z",
+            "bid_at_estimate":\(bid),"model":32,"analogs":[]}]}
             """)
         case "live_finish_episode_estimates" where scenario == "browse-episode-retry-switch":
             let request = (args["p_lots"] as? [[String: Any]])?.first
@@ -746,7 +763,7 @@ enum FixtureBackend {
             let response = ok("""
             {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
             "listing_url":"\(listing)","auction_event_id":"00000000-0000-4000-8000-00000000c201",
-            "estimate":\(estimate),"low":6000,"high":9000,"estimated_at":"2026-11-28T10:00:00Z","model":32,
+            "estimate":\(estimate),"low":6000,"high":9000,"estimated_at":"2026-11-28T10:00:00Z","bid_at_estimate":5000,"model":32,
             "analogs":[{"title":"\(title)","final":7000}]}]}
             """)
             // -2 delivers asynchronously, allowing a board refresh while the old retry is in flight.
