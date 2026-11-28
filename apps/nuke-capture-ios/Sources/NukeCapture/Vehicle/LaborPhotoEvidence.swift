@@ -37,7 +37,8 @@ enum LaborPhotoAccess {
 struct LaborPhotoEvidenceList: View {
     let vehicleId: String
     let segment: String
-    let accountAtOpen: String?
+    // SwiftUI may rebuild a destination after account changes; keep the opening identity.
+    @State private var accountAtOpen: String?
     @EnvironmentObject private var session: SessionStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var state: LoadState = .loading
@@ -47,6 +48,12 @@ struct LaborPhotoEvidenceList: View {
     private enum LoadState {
         case loading, unavailable, failed
         case loaded([LaborPhotoReference], String?)
+    }
+
+    init(vehicleId: String, segment: String, accountAtOpen: String?) {
+        self.vehicleId = vehicleId
+        self.segment = segment
+        _accountAtOpen = State(initialValue: accountAtOpen)
     }
 
     private var accountMatches: Bool {
@@ -137,13 +144,22 @@ struct LaborPhotoEvidenceDetail: View {
     let vehicleId: String
     let segment: String
     let reference: LaborPhotoReference
-    let accountAtOpen: String?
+    // SwiftUI may rebuild a destination after account changes; keep the opening identity.
+    @State private var accountAtOpen: String?
     @EnvironmentObject private var session: SessionStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var state: LoadState = .loading
     @State private var retry = 0
 
     private enum LoadState { case loading, unavailable, failed, loaded(VehicleGalleryImage) }
+
+    init(vehicleId: String, segment: String, reference: LaborPhotoReference, accountAtOpen: String?) {
+        self.vehicleId = vehicleId
+        self.segment = segment
+        self.reference = reference
+        _accountAtOpen = State(initialValue: accountAtOpen)
+    }
+
     private var accountMatches: Bool {
         session.viewerId == SupabaseService.currentUserId
             && LaborPhotoAccess.allows(openedAs: accountAtOpen, current: session.viewerId, signedIn: session.isSignedIn)
