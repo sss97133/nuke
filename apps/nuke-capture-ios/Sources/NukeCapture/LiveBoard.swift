@@ -1860,6 +1860,8 @@ struct HeatReadingSheet: View {
                     }
                     if let est = finishEstimate {
                         line("Expected finish\(est.model.map { " (Model \($0))" } ?? "")", "\(LiveBoardView.bidNumber(est.estimate)) (80% interval \(LiveBoardView.bidNumber(est.low))–\(LiveBoardView.bidNumber(est.high))\(est.grade.map { " · grade \($0)" } ?? ""))")
+                        Text("Vehicle-level estimate; its match to this auction is unconfirmed.")
+                            .font(.footnote).foregroundStyle(.secondary)
                         if let sentence = est.sentence {
                             line("Calibration", sentence)
                         }
