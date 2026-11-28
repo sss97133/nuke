@@ -130,7 +130,16 @@ struct VehicleDiscussionSheet: View {
     @State private var draftViewer: String?
     @State private var posting = false
     @State private var postMessage: String?
-    @State private var showListing = true
+    @State private var showListing: Bool
+
+    init(vehicleId: String, listingURL: URL? = nil, listingSource: String = "Listing",
+         startWithListing: Bool = true, onPosted: @escaping () async -> Void = {}) {
+        self.vehicleId = vehicleId
+        self.listingURL = listingURL
+        self.listingSource = listingSource
+        self.onPosted = onPosted
+        _showListing = State(initialValue: startWithListing)
+    }
 
     private var viewer: String {
         session.viewerId ?? "visitor"

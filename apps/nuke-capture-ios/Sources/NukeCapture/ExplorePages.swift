@@ -132,10 +132,10 @@ enum ExploreAnalytics {
             }
             r.mileage = mileage(miles: item.miles, cohort: cohort)
         case .live:
-            if let listed = item.listedAt {
-                r.listed = "Listed " + listed.formatted(date: .abbreviated, time: .omitted)
-                r.length = ExploreCardDrill.runLength(listed: listed, ends: item.endsAt)
-            }
+            // Nothing for a lot. The board's listed_at is vehicles.created_at, when Nuke first wrote the row, not
+            // when the house opened bidding, so neither a "listed" date nor an auction length is shown. The end is
+            // the clock that matters and it is on the card.
+            break
         }
         return r
     }
@@ -262,6 +262,24 @@ enum ExplorePhotos {
     /// The cover first, then the vehicle's other photos once each, at most `cap`.
     static func urls(cover: String?, reel: [GarageReelPhoto], cap: Int = ExplorePhotos.cap) -> [String] {
         Array(GarageCardReads.pages(cover: cover, reel: reel).map(\.url).prefix(cap))
+    }
+
+    /// Reels contain vehicle photos across sources, not a confirmed listing-specific gallery.
+    /// Attribute only known, unambiguous source metadata for this exact URL.
+    static func sourceLabel(url: String, reel: [GarageReelPhoto]) -> String {
+        let rows = reel.filter { $0.image_url == url && $0.is_sensitive != true }
+        let names = rows.compactMap { row -> String? in
+            switch row.source?.lowercased() {
+            case "ebay_motors": return "eBay Motors"
+            case "bat_import": return "Bring a Trailer"
+            default: return nil
+            }
+        }
+        let unique = Set(names)
+        guard !rows.isEmpty, names.count == rows.count, unique.count == 1, let name = unique.first else {
+            return "Vehicle photo · listing unconfirmed"
+        }
+        return "Photo via \(name) · listing unconfirmed"
     }
 
     /// "3 / 14", only once the whole reel is known and there is more than one photo.
