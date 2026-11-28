@@ -150,7 +150,7 @@ Deno.test('cancelled provider sign-in cannot reach approval or issue a credentia
   } }) }) }) });
   const callback = await handle(new Request('https://nuke.ag/oauth/callback?session=session'));
   const html = await callback.text();
-  const script = html.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1];
+  const script = html.match(/<script>\s*([\s\S]*?)<\/script>/i)?.[1];
   assert(script);
   let listeners = 0, posts = 0, fragmentCleared = false;
   const button = { disabled: false, style: {}, addEventListener: () => { listeners++; } };
