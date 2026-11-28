@@ -94,6 +94,30 @@ describe('public face', () => {
     expect(out!.body).toContain('Nuke Asset Advisor');
   });
 
+  it.each(['/', '/market', '/journal'])('%s exposes account connection and Facebook sign-in without JavaScript or a live board', async (path) => {
+    const out = await call(path, null);
+    expect(out!.body).toContain('href="https://nuke.ag/mcp"');
+    expect(out!.body).toContain('continue with Facebook');
+    expect(out!.body).toContain('approve the requested access');
+    expect(out!.body).toContain('https://nuke.ag/.well-known/oauth-authorization-server');
+    expect(out!.body).toContain('https://nuke.ag/mcp/advisor');
+  });
+
+  it('/llms.txt leads account tasks to the authenticated connector without treating discovery as consent', async () => {
+    const out = await call('/llms.txt', null);
+    expect(out!.body.indexOf('## Connect a user')).toBeLessThan(out!.body.indexOf('## Nuke Asset Advisor'));
+    expect(out!.body).toContain('https://nuke.ag/.well-known/oauth-protected-resource/mcp');
+    expect(out!.body).toContain('S256 PKCE');
+    expect(out!.body).toContain('approve the requested access');
+    expect(out!.body).toContain('client must support remote MCP and OAuth');
+  });
+
+  it('every app shell advertises the same connector card and connection guide', () => {
+    const shell = readFileSync(fileURLToPath(new URL('../index.html', import.meta.url)), 'utf8');
+    expect(shell).toContain('rel="service-desc" type="application/json" href="https://nuke.ag/.well-known/mcp.json"');
+    expect(shell).toContain('rel="service-doc" type="text/plain" href="https://nuke.ag/llms.txt"');
+  });
+
   it('/.well-known/mcp.json is the Asset Advisor server card', async () => {
     const out = await call('/.well-known/mcp.json');
     expect(out!.res.status).toBe(200);
@@ -103,6 +127,16 @@ describe('public face', () => {
     expect(card.tools).toEqual(['find_asset', 'get_asset', 'get_comps', 'value_asset', 'evaluate_listing', 'budget_options']);
     expect(staticAdvisorCard.tools).toEqual(card.tools);
     expect(staticAdvisorCard.version).toEqual(card.version);
+    expect(card).toEqual(staticAdvisorCard);
+    expect(card.account_connector.url).toBe('https://nuke.ag/mcp');
+    expect(card.account_connector.authentication).toMatchObject({
+      required: true,
+      type: 'oauth2',
+      protected_resource_metadata: 'https://nuke.ag/.well-known/oauth-protected-resource/mcp',
+      authorization_server_metadata: 'https://nuke.ag/.well-known/oauth-authorization-server',
+      code_challenge_method: 'S256',
+    });
+    expect(card.account_connector.sign_in_providers).toContain('facebook');
   });
 
   it('/docs and bare /api return real 404 JSON, not the SPA shell', async () => {
