@@ -39,6 +39,27 @@ final class BrowseDiscussionUITests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }
 
+    func testClassifiedOpensNukeDiscussionFirstAndKeepsSourceTab() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "social-browse",
+                                 "NUKE_FIXTURE_CLASSIFIED_SOCIAL": "1"]
+        app.launch()
+        let comments = app.buttons["Comments"].firstMatch
+        XCTAssertTrue(comments.waitForExistence(timeout: 25), app.debugDescription)
+        comments.tap()
+        XCTAssertTrue(app.navigationBars["Discussion"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["A real Nuke fixture comment."].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Retained classified source entry."].exists)
+        app.segmentedControls.buttons["Listing"].tap()
+        XCTAssertTrue(app.staticTexts["Retained classified source entry."].waitForExistence(timeout: 10), app.debugDescription)
+        app.segmentedControls.buttons["Nuke"].tap()
+        XCTAssertTrue(app.staticTexts["A real Nuke fixture comment."].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(comments.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
+    }
+
     func testFailedReadsAreNotPresentedAsEmptyThreads() {
         let app = open(native: "failure", source: "failure")
         XCTAssertTrue(app.staticTexts["Couldn't load the listing discussion."].waitForExistence(timeout: 10))
