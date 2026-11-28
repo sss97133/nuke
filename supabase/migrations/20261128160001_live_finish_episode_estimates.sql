@@ -5,7 +5,7 @@
 -- Model 33 is intentionally withheld here until its inputs are also scoped to one episode.
 BEGIN;
 SET LOCAL lock_timeout = '2s';
-SET LOCAL statement_timeout = '30s';
+SET LOCAL statement_timeout = '10s';
 
 CREATE OR REPLACE FUNCTION public.live_finish_episode_estimates(p_lots jsonb)
 RETURNS jsonb
