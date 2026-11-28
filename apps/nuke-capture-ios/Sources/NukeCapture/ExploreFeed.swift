@@ -227,7 +227,8 @@ struct ExploreFeedView: View {
         .sheet(item: $discussion) { item in
             if let vehicleId = item.vehicleId {
                 VehicleDiscussionSheet(vehicleId: vehicleId.uuidString.lowercased(),
-                                       listingURL: item.link, listingSource: item.source)
+                                       listingURL: item.link, listingSource: item.source,
+                                       startWithListing: item.kind == .live)
             }
         }
     }
