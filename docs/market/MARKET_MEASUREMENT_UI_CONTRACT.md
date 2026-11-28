@@ -203,6 +203,48 @@ The next comparison requires a subject and sale-time feature receipts, not an ad
 
 The visual reference is the analytical operation, not an automotive chart imitation: [Observable's ordinal dot example](https://observablehq.github.io/plot/marks/dot) associates named entities with values on a common scale; [Bloomberg's relative-value teaching example](https://data.bloomberglp.com/professional/sites/10/AdamLei-WP.pdf) distinguishes a chosen peer group and explicit comparison measures. Applying these here means showing which assets produce a distribution and qualifying their matching before treating the result as value.
 
+### Existing set price-claim reader
+
+`data_set_comps(uuid,uuid,price_basis_t)` delegates each selected set to the existing
+`data_set_comps_one` owner. Its price output describes current stored listing
+claims, separately from the source-qualified `/valuation` receipt above. It does
+not qualify set membership as equivalent factory identity, condition or build at
+sale. It cannot enable a qualified valuation or profit comparison.
+
+`price_measurement.method_id = recorded_set_price_claims_usd_v2` binds the USD
+summary and period summaries to the same eligible inputs on the requested stored
+hammer, gross or owner-net basis. A missing currency is never USD. Currency codes
+must be explicit uppercase three-letter claims. Non-USD conversion uses the
+existing `fx_usd_rate` owner and the UTC auction close date; an unavailable,
+undated, future-dated or nonpositive/nonfinite rate cannot supply a USD amount.
+USD preserves its stored amount; converted values round to USD cents. Invalid
+amounts and numeric values outside the percentile representation are excluded
+explicitly. `native_currency_claims` groups positive finite amounts separately by
+their recorded currency and does not combine those medians.
+
+`retained_sold_listings = eligible_usd_price_claims + excluded_price_claims`.
+The exclusion counts partition the excluded population; missing amount precedes
+currency checks, so a listing with both missing is counted once. The legacy
+`sold.n_currency_unknown` now counts excluded positive amount claims with unknown
+currency; those rows never enter `sold.n`, its quantiles or `sold_by_period`.
+This is measured retained input eligibility, not source capture completeness.
+
+`price_evidence` returns up to 20 retained sold listing IDs, vehicle IDs, source
+URLs, close clocks, requested basis, stored currency/amount, eligible USD amount,
+conversion date/rate and exclusion. Ordering is newest close first, with UUID
+tie-breaking and undated rows last. Explicit returned/omitted counts qualify
+this inspection cap; it does not truncate the statistics. Nonfinite or
+unrepresentable numeric inputs are null in numeric evidence fields and carry
+their exclusion. Visibility, canonical listing deduplication, exact selected
+episode for comment themes, and subject/VIN exclusion follow the existing owner.
+
+The receipt explicitly returns `source_qualified`,
+`at_sale_configuration_qualified`, `settlement_qualified` and `profit_supported`
+as false. Currency and stored fee-basis claims, including platform conventions,
+are not source witnesses or a historical input manifest. Source-qualified price,
+sale-time features, matched build/builder cohorts and costs remain open. This
+change neither rewrites those inputs nor runs a producer, fold or inference job.
+
 The October 4 anonymous receipt for 1966 Ford Mustang returned 18 qualified USD source lots from 1,729 current public year/model records, within the requested October 4, 2023–October 4, 2026 window. Its latest qualifying sale was April 3, 2026. These are dated reader observations, not platform sales totals or pinned production metrics. The UI revealed the six-month qualifying-evidence gap rather than claiming a current market trend.
 
 Next reader work stays with existing owners: add source-bound public title and sale-time variant/build context for each contributing sale, metric-specific membership/matching and exclusions, explicit snapshot/source-read clocks, and phase-matched bid exposure with contributing episode IDs. A same-label cohort cannot explain why two different builds have different prices. `live_lot_temperature` must qualify these semantics and expose bounded contributors before the UI promotes its ranks into performance heat. Browser latency and duplicate reader requests need separate measurement; this slice does not establish a two-second market answer.
