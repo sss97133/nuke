@@ -880,6 +880,12 @@ def score(T, facts, coms, a):
 
 
 def run(args):
+    # The vehicle-keyed input reader can mix bids and discussion from a prior
+    # auction into the current listing. Do not score, refresh freshness, or
+    # write model 33 until a reviewed episode-scoped input path is deployed.
+    # Model 32 runs independently before this process in the existing job.
+    raise SystemExit('model 33 paused: vehicle-scoped inputs can mix auction episodes; no estimates written')
+
     t0 = time.time()
     anon = os.environ.get('VITE_SUPABASE_ANON_KEY'); service = os.environ.get('SUPABASE_SERVICE_ROLE_KEY')
     if not os.environ.get('VITE_SUPABASE_URL') or not anon or not service:
@@ -923,8 +929,8 @@ if __name__ == '__main__':
     ap.add_argument('--out', help='also save the rows and skips to this JSON file')
     ap.add_argument('--build-cache', action='store_true', help='rebuild the archive history (after the daily archive append) and exit')
     a = ap.parse_args()
-    os.makedirs(ART, exist_ok=True)
     if a.build_cache:
+        os.makedirs(ART, exist_ok=True)
         build_cache()
     else:
         run(a)
