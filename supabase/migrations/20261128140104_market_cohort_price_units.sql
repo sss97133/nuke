@@ -140,6 +140,9 @@ WITH s AS (SELECT * FROM public.data_sets WHERE id = p_set_id),
 END
 $function$;
 
+-- Restate the helper's existing private ACL so static readers see it too.
+REVOKE ALL ON FUNCTION public.data_set_comps_one(uuid,uuid,public.price_basis_t) FROM PUBLIC, anon, authenticated;
+
 COMMENT ON FUNCTION public.data_set_comps_one(uuid,uuid,public.price_basis_t) IS
 'Current recorded set price claims on one requested stored basis. USD statistics exclude missing/invalid amounts, unknown/invalid currencies and unavailable dated FX; native currency groups remain separate. Bounded keyed lot evidence and partitioned exclusions accompany all-price and UTC-period statistics. This establishes neither source-qualified price, at-sale configuration, settlement nor profit. Existing visibility, listing deduplication, own-VIN exclusion, ownership/ACL and caller budget are preserved.';
 

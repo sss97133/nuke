@@ -23,13 +23,13 @@ $$ BEGIN IF pass IS NOT TRUE THEN RAISE EXCEPTION 'FAIL %',label; END IF; RAISE 
 CREATE TYPE public.price_basis_t AS ENUM('hammer','gross_incl_premium','net_to_owner','unknown');
 CREATE TABLE public.vehicles(id uuid PRIMARY KEY,vin text,is_public boolean,deleted_at timestamptz);
 CREATE TABLE public.data_sets(id uuid PRIMARY KEY,set_kind text,set_key text,label text);
-CREATE TABLE public.data_set_members(id bigserial PRIMARY KEY,set_id uuid,vehicle_id uuid,member_type text,state text,basis_detail jsonb);
-CREATE TABLE public.auction_events(id uuid PRIMARY KEY,vehicle_id uuid,canonical_listing_url text,source_url text,
+CREATE TABLE public.data_set_members(id bigserial PRIMARY KEY,set_id uuid,vehicle_id uuid REFERENCES public.vehicles(id),member_type text,state text,basis_detail jsonb);
+CREATE TABLE public.auction_events(id uuid PRIMARY KEY,vehicle_id uuid REFERENCES public.vehicles(id),canonical_listing_url text,source_url text,
   outcome text,auction_end_date timestamptz,currency_code text,high_bid numeric,hammer_price numeric,
   gross_price numeric,net_to_owner numeric,raw_data jsonb,duplicate_of uuid);
 CREATE VIEW public.auction_events_canonical WITH(security_invoker=true) AS
   SELECT * FROM public.auction_events WHERE duplicate_of IS NULL;
-CREATE TABLE public.vehicle_events(vehicle_id uuid,source_url text,sale_outcome text);
+CREATE TABLE public.vehicle_events(vehicle_id uuid REFERENCES public.vehicles(id),source_url text,sale_outcome text);
 CREATE FUNCTION public.auction_event_typed_not_sold(v uuid,u text) RETURNS boolean LANGUAGE sql STABLE AS
 $$ SELECT EXISTS(SELECT 1 FROM public.vehicle_events e WHERE e.vehicle_id=v AND e.source_url=u
   AND e.sale_outcome NOT IN('sold','unknown')) $$;
