@@ -41,6 +41,14 @@ final class EpisodePriceUITests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }
 
+    func testStaleExactReceiptDoesNotAppearAsCurrent() {
+        let app = open("stale-receipt")
+        XCTAssertTrue(app.staticTexts["No comparable lots were returned for this one."].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["No fresh projection was returned for this lot"].exists)
+        XCTAssertFalse(app.staticTexts["$7,200"].exists)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
+    }
+
     func testEpisodeReadFailureCanRetry() {
         let app = open("failure")
         XCTAssertTrue(app.staticTexts["Couldn't load price context."].waitForExistence(timeout: 15), app.debugDescription)
