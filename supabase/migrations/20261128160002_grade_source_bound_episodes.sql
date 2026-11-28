@@ -3,7 +3,7 @@
 -- condition for new receipts in notes, without changing the treatment of older predictions.
 BEGIN;
 SET LOCAL lock_timeout = '2s';
-SET LOCAL statement_timeout = '30s';
+SET LOCAL statement_timeout = '10s';
 DO $repair$
 DECLARE
   body text := pg_get_functiondef('public.grade_hammer_predictions_by_lot(integer,bigint)'::regprocedure);
