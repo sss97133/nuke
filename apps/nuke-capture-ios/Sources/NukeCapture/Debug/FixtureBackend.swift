@@ -710,13 +710,14 @@ enum FixtureBackend {
             if (mode == "failure" || (mode == "empty" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_ANALOGS"] == "failure")) && attempt == 1 {
                 return (-1, Data())
             }
-            guard mode == "present" || mode == "failure" || mode == "mismatch" || mode == "bid-mismatch" else { return ok(#"{"fresh":true,"rows":[]}"#) }
+            guard mode == "present" || mode == "failure" || mode == "mismatch" || mode == "bid-mismatch" || mode == "stale-receipt" else { return ok(#"{"fresh":true,"rows":[]}"#) }
             let sourceBid = mode == "bid-mismatch" ? 5500 : 5000
+            let sourceTime = Date().addingTimeInterval(mode == "stale-receipt" ? -3 * 3600 : 0)
             let listing = mode == "mismatch" ? "https://bringatrailer.com/listing/another" : "https://bringatrailer.com/listing/fixture"
             return ok("""
             {"fresh":true,"rows":[{"vehicle_id":"\(navigationVehicleId)","listing_url":"\(listing)",
             "auction_event_id":"00000000-0000-4000-8000-00000000c201","estimate":7200,"low":6000,"high":9000,
-            "grade":"A","coverage":0.8,"sentence":"Fixture measured range","estimated_at":"\(ISO8601DateFormatter().string(from: Date()))",
+            "grade":"A","coverage":0.8,"sentence":"Fixture measured range","estimated_at":"\(ISO8601DateFormatter().string(from: sourceTime))",
             "bid_at_estimate":\(sourceBid),"comps_through":"2026-11-20","model":32,
             "analogs":[{"title":"Fixture comparable","url":"https://bringatrailer.com/listing/comparable","final":7000}]}]}
             """)
