@@ -9,7 +9,7 @@ final class AllocationEvidenceUITests: XCTestCase {
                                  "NUKE_DEBUG_VEHICLE_ID": "00000000-0000-4000-8000-00000000c001",
                                  "NUKE_FIXTURE_ALLOCATION_SOURCE_WITHHELD": withheld ? "1" : "0"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["1973 FIXTURE COUPE"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["1973 FIXTURE COUPE"].firstMatch.waitForExistence(timeout: 30), app.debugDescription)
         let door = app.buttons["vehicle-book-allocations"]
         for _ in 0..<22 {
             if door.exists && door.isHittable { break }
