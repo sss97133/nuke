@@ -67,6 +67,7 @@ enum FixtureBackend {
     private static var browseLiveAttempts = 0
     private static var browseAskAttempts = 0
     private static var browsePageFailureAttempts = 0
+    private static var discussionPageAttempts = 0
     private static var browseAnalogAttempts = 0
     private static var browseEpisodeAttempts = 0
 
@@ -309,6 +310,40 @@ enum FixtureBackend {
             }
             if ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_SOURCE"] == "failure" {
                 return (400, Data(#"{"message":"fixture source read failed"}"#.utf8))
+            }
+            let pageMode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_SOURCE"] ?? ""
+            if pageMode.hasPrefix("pages") {
+                guard items.contains(where: { $0.name == "order" && $0.value == "posted_at.desc.nullslast,id.asc.nullslast" }) else {
+                    return (400, Data(#"{"message":"fixture pagination order missing"}"#.utf8))
+                }
+                let cursor = items.first { $0.name == "or" && ($0.value?.contains("posted_at.lt.") ?? false) }?.value
+                let page: ClosedRange<Int>
+                if let cursor {
+                    guard cursor.contains("posted_at.eq.2026-11-27T10:00:00Z"),
+                          cursor.contains("id.gt.00000000-0000-4000-8000-00000000001e"),
+                          cursor.contains("posted_at.is.null") else {
+                        return (400, Data(#"{"message":"invalid fixture continuation"}"#.utf8))
+                    }
+                    browseReadLock.lock(); discussionPageAttempts += 1; let attempt = discussionPageAttempts; browseReadLock.unlock()
+                    if pageMode == "pages-fail-once" && attempt == 1 {
+                        return (400, Data(#"{"message":"fixture older page failed"}"#.utf8))
+                    }
+                    page = 31...33
+                } else {
+                    page = 1...31
+                }
+                let rows = page.map { n -> String in
+                    let id = String(format: "00000000-0000-4000-8000-%012x", n)
+                    let source = n == 33 ? "https://bringatrailer.com/listing/other/" : "https://bringatrailer.com/listing/fixture/"
+                    return """
+                    {"id":"\(id)","vehicle_id":"\(navigationVehicleId)","source_url":"\(source)",
+                    "posted_at":"2026-11-27T10:00:00+00:00","author_username":"fixture_source",
+                    "comment_text":"Retained entry \(n)","comment_type":"comment","bid_amount":null,
+                    "auction_event_id":null,"canonical":null,
+                    "vehicles":{"id":"\(navigationVehicleId)","status":"active","deleted_at":null}}
+                    """
+                }
+                return ok("[\(rows.joined(separator: ","))]")
             }
             if classified {
                 return ok("""
