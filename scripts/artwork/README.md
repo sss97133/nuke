@@ -43,6 +43,18 @@ The migration registers this initial reference set through that writer. Later
 corrections append a new row with `supersedes_id`; existing records are immutable.
 An exact repeated id is idempotent, while different evidence under that id fails.
 
+The derivative-format extension admits `raster` cutouts and `font` revisions
+through the same writer. Both cite an original `source` revision. Images retain
+finite pixel dimensions; fonts have null pixel dimensions and declare the digest
+of a same-stem provenance sidecar, traced/derived/designed glyph counts with at
+least one source-derived glyph, and explicit supported
+text in `method_parameters`. These are derived reference lettering, not certified
+OEM typefaces. SQL checks the declared relationship, not the file bytes; intake
+must verify the files and their digests. Registering the format does not select
+it for any vehicle or role.
+Run `bash scripts/ci/run-db-contracts.sh test_identity_artwork_derivative_formats.sql`
+for the format, replay, unchanged-access, withdrawal and drift-refusal contracts.
+
 Artwork usability and applicability are separate. Linking to an identity mark
 requires recorded applicability evidence. The per-vehicle reader additionally
 requires a vetted catalogue match, known vehicle year/model, usable artwork and
