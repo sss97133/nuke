@@ -167,7 +167,7 @@ final class ExplorePagerTests: XCTestCase {
     func testAuctionBandShowsOnlyFromAFreshBoardWithABidInsideIt() {
         let ok = ExplorePriceRail.projected(bid: 15_000, estimate: estimate(), fresh: true)
         XCTAssertEqual(ok.basis, .projected)
-        XCTAssertEqual(ok.caption, "Projected hammer")
+        XCTAssertEqual(ok.caption, "Vehicle estimate")
         XCTAssertEqual(ok.low, 14_000)
         XCTAssertEqual(ok.high, 22_000)
         XCTAssertTrue(ok.bandStart < ok.marker && ok.marker < ok.bandEnd)
@@ -197,6 +197,9 @@ final class ExplorePagerTests: XCTestCase {
         let available = ExploreWhy(item: lot, estimate: estimate(), fresh: true)
         XCTAssertEqual(available.rail.detailsTitle, "Price details")
         XCTAssertNotNil(available.footer)
+        XCTAssertEqual(available.footer, "Vehicle-level estimate; its match to this auction is unconfirmed.")
+        let exact = ExploreWhy(item: lot, estimate: estimate(), fresh: true, sourceBound: true)
+        XCTAssertEqual(exact.footer, "This projection is tied to this listing. It is not a guarantee.")
         XCTAssertNil(ExploreWhy(item: lot, estimate: estimate(), fresh: false).footer)
         XCTAssertNil(ExploreWhy(item: lot, estimate: nil, fresh: true).footer)
     }

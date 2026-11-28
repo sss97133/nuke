@@ -7,7 +7,7 @@
 //     only with at least five sales and a slice not marked thin; otherwise the amount stands alone with
 //     "No opinion yet".
 //   • an auction lot: the live finish estimate's low..high from FinishBoard (read once per feed load),
-//     labelled "Projected hammer", only while the board is fresh and the current bid sits at or under the
+//     labelled "Vehicle estimate", only while the board is fresh and the current bid sits at or under the
 //     band's top. No action zone: the repo has no validated one.
 // Tapping the price opens its evidence sheet: cohort size and period, basis, venues, mileage, source,
 // and as-of; for lots the model, grade, comps date, factors and the analog lots with their links. The
@@ -21,7 +21,7 @@ struct ExplorePriceRail: Equatable {
     enum Basis: Equatable { case cohort, projected, none }
 
     let basis: Basis
-    /// "Rough · cohort sold range", "Projected hammer", "No opinion yet", or nil (a lot with no projection).
+    /// "Rough · cohort sold range", "Vehicle estimate", "No opinion yet", or nil (a lot with no projection).
     let caption: String?
     let low: Double?
     let high: Double?
@@ -39,7 +39,7 @@ struct ExplorePriceRail: Equatable {
     }
 
     static let cohortCaption = "Rough · cohort sold range"
-    static let projectedCaption = "Projected hammer"
+    static let projectedCaption = "Vehicle estimate"
     static let noOpinion = "No opinion yet"
 
     /// Where `v` sits on a track from `lo` to `hi`, held inside 0...1 (a value outside, or a track with no
@@ -146,7 +146,7 @@ struct ExplorePriceRailView: View {
                 }
                 .frame(height: 14)
             }
-            // What the bright segment is, and its ends, in one line ("Projected hammer · $14k – $22k").
+            // What the bright segment is, and its ends, in one line ("Vehicle estimate · $14k – $22k").
             if let line = ExplorePriceRailView.legend(rail) {
                 Text(line).font(.caption2.weight(.medium).monospacedDigit()).foregroundStyle(.white.opacity(0.9))
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -254,6 +254,7 @@ struct ExploreWhy: Identifiable, Equatable {
     let item: ExploreFeedItem
     let estimate: FinishEstimate?
     let fresh: Bool
+    var sourceBound = false
     var id: String { item.id }
 
     var rail: ExplorePriceRail { .make(item: item, estimate: estimate, fresh: fresh) }
@@ -261,7 +262,9 @@ struct ExploreWhy: Identifiable, Equatable {
         switch item.kind {
         case .live:
             guard fresh, ExploreWhyStack.dollars(estimate?.estimate) != nil else { return nil }
-            return "A projection from comparable finished lots. It is not a guarantee."
+            return sourceBound
+                ? "This projection is tied to this listing. It is not a guarantee."
+                : "Vehicle-level estimate; its match to this auction is unconfirmed."
         case .classified:
             guard rail.hasBand else { return nil }
             return "A cohort's sold spread. It is not a condition-adjusted value."
@@ -284,7 +287,8 @@ struct ExploreWhySheet: View {
 
     private var displayedWhy: ExploreWhy {
         let current = loadedKey == readKey && episode.map({ FinishBoard.isRecent($0.estimate.estimatedAt, now: estimateClock) }) == true ? episode : nil
-        return ExploreWhy(item: why.item, estimate: current?.estimate ?? why.estimate, fresh: current != nil || why.fresh)
+        return ExploreWhy(item: why.item, estimate: current?.estimate ?? why.estimate,
+                          fresh: current != nil || why.fresh, sourceBound: current != nil)
     }
     private var readKey: String {
         "\(why.item.id)|\(why.item.link?.absoluteString ?? "")|\(why.item.liveStatusUnavailable)|\(why.estimate == nil)|\(why.item.amount.map { String($0.bitPattern) } ?? "missing")"
