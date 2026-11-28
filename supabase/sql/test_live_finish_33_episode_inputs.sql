@@ -18,7 +18,8 @@ CREATE VIEW public.vehicles AS SELECT * FROM (VALUES
  ('00000000-0000-4000-8000-000000000104'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'Ambiguous car'),
  ('00000000-0000-4000-8000-000000000105'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'No comments car'),
  ('00000000-0000-4000-8000-000000000106'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'Future estimate car'),
- ('00000000-0000-4000-8000-000000000107'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'Tied estimates car')
+ ('00000000-0000-4000-8000-000000000107'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'Tied estimates car'),
+ ('00000000-0000-4000-8000-000000000108'::uuid,true,NULL::timestamptz,NULL::uuid,'active','car',NULL::integer,NULL::text,NULL::text,0,'WWW alias car')
 ) v(id,is_public,deleted_at,merged_into_vehicle_id,status,listing_kind,mileage,transmission,vin,image_count,title);
 
 CREATE VIEW public.auction_events_canonical AS SELECT * FROM (VALUES
@@ -27,10 +28,12 @@ CREATE VIEW public.auction_events_canonical AS SELECT * FROM (VALUES
  ('00000000-0000-4000-8000-000000000203'::uuid,'00000000-0000-4000-8000-000000000102'::uuid,'bat','https://bringatrailer.com/listing/conflict/'),
  ('00000000-0000-4000-8000-000000000204'::uuid,'00000000-0000-4000-8000-000000000103'::uuid,'bat','https://bringatrailer.com/listing/private/'),
  ('00000000-0000-4000-8000-000000000205'::uuid,'00000000-0000-4000-8000-000000000104'::uuid,'bat','https://bringatrailer.com/listing/ambiguous/'),
- ('00000000-0000-4000-8000-000000000206'::uuid,'00000000-0000-4000-8000-000000000103'::uuid,'bat','https://www.bringatrailer.com/listing/ambiguous'),
+ ('00000000-0000-4000-8000-000000000206'::uuid,'00000000-0000-4000-8000-000000000103'::uuid,'bat','http://bringatrailer.com/listing/ambiguous?source=duplicate'),
  ('00000000-0000-4000-8000-000000000207'::uuid,'00000000-0000-4000-8000-000000000105'::uuid,'bat','https://bringatrailer.com/listing/empty/'),
  ('00000000-0000-4000-8000-000000000208'::uuid,'00000000-0000-4000-8000-000000000106'::uuid,'bat','https://bringatrailer.com/listing/future/'),
- ('00000000-0000-4000-8000-000000000209'::uuid,'00000000-0000-4000-8000-000000000107'::uuid,'bat','https://bringatrailer.com/listing/tied/')
+ ('00000000-0000-4000-8000-000000000209'::uuid,'00000000-0000-4000-8000-000000000107'::uuid,'bat','https://bringatrailer.com/listing/tied/'),
+ ('00000000-0000-4000-8000-000000000210'::uuid,'00000000-0000-4000-8000-000000000108'::uuid,'bat','https://bringatrailer.com/listing/www-alias/'),
+ ('00000000-0000-4000-8000-000000000211'::uuid,'00000000-0000-4000-8000-000000000103'::uuid,'bat','https://www.bringatrailer.com/listing/www-alias')
 ) e(id,vehicle_id,source,source_url);
 
 CREATE VIEW public.auction_comments AS SELECT * FROM (VALUES
@@ -111,11 +114,12 @@ DECLARE doc jsonb; req jsonb := '[
  {"vehicle_id":"00000000-0000-4000-8000-000000000104","auction_event_id":"00000000-0000-4000-8000-000000000205","listing_url":"https://bringatrailer.com/listing/ambiguous"},
  {"vehicle_id":"00000000-0000-4000-8000-000000000105","auction_event_id":"00000000-0000-4000-8000-000000000207","listing_url":"https://bringatrailer.com/listing/empty"},
  {"vehicle_id":"00000000-0000-4000-8000-000000000106","listing_url":"https://bringatrailer.com/listing/future"},
- {"vehicle_id":"00000000-0000-4000-8000-000000000107","listing_url":"https://bringatrailer.com/listing/tied"}]';
+ {"vehicle_id":"00000000-0000-4000-8000-000000000107","listing_url":"https://bringatrailer.com/listing/tied"},
+ {"vehicle_id":"00000000-0000-4000-8000-000000000108","listing_url":"https://bringatrailer.com/listing/www-alias"}]';
 BEGIN
  doc:=public.live_finish_33_episode_inputs(req,now()-interval '10 minutes');
  PERFORM pg_temp.ok('current and empty exact episodes accepted, unsafe episodes withheld',
-   jsonb_array_length(doc->'lots')=2 AND jsonb_array_length(doc->'accepted')=2 AND (doc->>'withheld_count')::int=5);
+   jsonb_array_length(doc->'lots')=2 AND jsonb_array_length(doc->'accepted')=2 AND (doc->>'withheld_count')::int=6);
  PERFORM pg_temp.ok('only current-event rows recorded by the source clock leave',
    jsonb_array_length(doc->'comments')=2 AND (doc->'comments'->0->>6)::numeric=3100
    AND position('26250' IN doc::text)=0 AND position('9000' IN doc::text)=0 AND position('6000' IN doc::text)=0);

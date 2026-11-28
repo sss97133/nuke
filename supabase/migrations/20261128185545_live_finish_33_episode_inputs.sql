@@ -13,7 +13,7 @@ DO $$ BEGIN
  END IF;
  IF to_regprocedure('public.live_finish_33_episode_inputs(jsonb,timestamptz)') IS NOT NULL
     AND md5((SELECT prosrc FROM pg_proc WHERE oid=to_regprocedure('public.live_finish_33_episode_inputs(jsonb,timestamptz)')))
-        IS DISTINCT FROM '1623bc3cdcf91b4412ae028dec3e670b' THEN
+        IS DISTINCT FROM 'c15f00465bf82037936de82f8de3263f' THEN
    RAISE EXCEPTION 'Episode input reader changed; review before replacing';
  END IF;
 END $$;
@@ -67,8 +67,7 @@ BEGIN
                           replace(r.listing_url,'https://','https://www.')||'/')
      AND NOT EXISTS (SELECT FROM public.auction_events_canonical other
        WHERE other.id<>e.id AND other.source IN ('bat','bringatrailer')
-         AND other.source_url IN (r.listing_url,r.listing_url||'/',replace(r.listing_url,'https://','https://www.'),
-                                  replace(r.listing_url,'https://','https://www.')||'/'))
+         AND lower(substring(other.source_url FROM 'bringatrailer\.com/listing/([^/?#]+)'))=split_part(r.listing_url,'/',5))
  ), checked AS MATERIALIZED (
    SELECT e.*, audit.n, audit.conflict
    FROM eligible e CROSS JOIN LATERAL (
