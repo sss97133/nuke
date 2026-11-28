@@ -18,30 +18,12 @@
 import {
   injectPage, jobFace, jobsBoardFace, organizationFace, providerFace, sitemapXml, staticFace, workSitemapUrls,
 } from './src/lib/discoveryFace';
+import MCP_SERVER_CARD from './public/.well-known/mcp.json';
 
 export const config = {
   matcher: ['/', '/market', '/journal', '/llms.txt', '/vehicle/:path*', '/api/v1/vehicle/:path*',
     '/jobs', '/jobs/:path*', '/providers/:path*', '/org/:path*', '/sitemap-work.xml', '/login', '/work', '/work/setup',
     '/docs', '/docs/:path*', '/api', '/.well-known/mcp.json'],
-};
-
-const MCP_SERVER_CARD = {
-  name: 'Nuke Asset Advisor',
-  description:
-    'Read-only, citation-first MCP for physical assets (vehicles first). Every claim carries sources, event dates, and confidence.',
-  url: 'https://nuke.ag/mcp/advisor',
-  version: '1.1.0',
-  protocol: '2025-03-26',
-  transport: 'streamable-http',
-  authentication: {
-    required: false,
-    note: "No credential needed. The six advisor tools answer visitors from public records only (no private vehicles or owner data, nothing written, no photo analysis); evaluate_listing reads Bring a Trailer listings only for now.",
-  },
-  tools: [
-    'find_asset', 'get_asset', 'get_comps', 'value_asset', 'evaluate_listing', 'budget_options',
-  ],
-  documentation: 'https://nuke.ag/llms.txt',
-  full_connector: 'https://nuke.ag/mcp',
 };
 
 // ── Vehicle data config ──────────────────────────────────────────────────────
@@ -276,7 +258,15 @@ function boardHtml(b: Board): string {
 }
 
 function faceBody(page: FacePage, b: Board): string {
-  return `<main><h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.lead)}</p>${page.withBoard ? boardHtml(b) : ''}` +
+  return `<main><h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.lead)}</p>` +
+    '<section aria-labelledby="connect-assistant"><h2 id="connect-assistant">Connect your assistant</h2>' +
+    '<p>To work through your Nuke account, connect your assistant to <a href="https://nuke.ag/mcp">https://nuke.ag/mcp</a>. ' +
+    'Your assistant opens Nuke sign-in: continue with Facebook or your existing account, then approve the requested access. ' +
+    'Sign-in and approval happen on Nuke.</p>' +
+    '<p><a href="https://nuke.ag/.well-known/mcp.json">Connector details</a> · ' +
+    '<a href="https://nuke.ag/.well-known/oauth-authorization-server">Sign-in discovery</a> · ' +
+    '<a href="https://nuke.ag/mcp/advisor">Public vehicle research</a></p></section>' +
+    `${page.withBoard ? boardHtml(b) : ''}` +
     '<h2>Read it</h2><ul>' +
     '<li><a href="https://github.com/sss97133/nuke">The repository and its generated, dated numbers</a></li>' +
     '<li><a href="https://nuke.ag/llms.txt">llms.txt</a></li>' +
@@ -303,6 +293,19 @@ function injectFace(html: string, page: FacePage, b: Board): string {
 function llmsTxt(b: Board): string {
   const lines = [
     '# Nuke', '', `> ${ABOUT}`, '',
+    '## Connect a user\'s Nuke account',
+    '- Account connector: https://nuke.ag/mcp (Streamable HTTP, OAuth authorization code with S256 PKCE).',
+    '- Protected resource metadata: https://nuke.ag/.well-known/oauth-protected-resource/mcp',
+    '- Authorization server metadata: https://nuke.ag/.well-known/oauth-authorization-server',
+    '- Connector details, including the separate public advisor: https://nuke.ag/.well-known/mcp.json',
+    'For a request involving the user\'s account, connect the account connector and start its OAuth sign-in flow. ' +
+      'The user can continue with Facebook, Apple, Google, GitHub, or their existing Nuke sign-in, then approve the requested access. ' +
+      'Use the registered client callback, state, and PKCE flow; do not construct a sign-in link without those values.',
+    'Request only the scopes needed for the user\'s task; sign-in does not grant every tool or access to every vehicle. ' +
+      'Keep credentials in the client\'s connection storage. Never ask for a password, browser session, or Supabase service key in chat.',
+    'A website link describes this connection; the assistant client must support remote MCP and OAuth to add it. ' +
+      'If it cannot add a discovered connector, show its connection settings and use https://nuke.ag/mcp there.',
+    '',
     '## Read these first',
     '- [Repository README, with generated and dated numbers](https://github.com/sss97133/nuke)',
     '- [The data machine: nine layers from log to outcome](https://github.com/sss97133/nuke/blob/main/docs/ledger/theory/data-machine.md)',
