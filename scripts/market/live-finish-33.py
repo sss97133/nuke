@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Where Bring a Trailer's live auctions should finish, written to the prediction ledger as model 33.
 
+Production scoring is paused: vehicle-keyed inputs can mix distinct auctions.
+The separate model-32 job and this script's local --build-cache remain available.
+
 Model 33 is model 32's analog read moved by a residual learner. The analog read: the 50 finished BaT lots nearest in bid
 and in the bid's position against the model page's usual finish (same no-reserve flag; same page, make and model year
 preferred) and their weighted median rise from that hour to the close. The learner (boosted trees on ln(final / analog
