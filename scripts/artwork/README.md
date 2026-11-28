@@ -55,6 +55,24 @@ it for any vehicle or role.
 Run `bash scripts/ci/run-db-contracts.sh test_identity_artwork_derivative_formats.sql`
 for the format, replay, unchanged-access, withdrawal and drift-refusal contracts.
 
+Before registering new raster/font rows, verify the retained files with:
+
+```sh
+node scripts/artwork/verify-identity-artwork.mjs candidate-revisions.json receipt.json
+node --test scripts/artwork/verify-identity-artwork.test.mjs
+```
+
+The input is an array of candidate revision records, including every original
+parent and every image revision cited by a font glyph. Verification checks actual
+SHA-256 bytes, image headers/dimensions, font headers, sidecar bytes and family,
+glyph-origin counts, exact supported-text coverage, and unique keyed glyph-source
+revisions. Unencoded ligatures retain provenance without inventing character
+coverage. Paths cannot escape the retained public directory. The receipt records
+those checks; it is not a database write, fitment decision, file publication or
+registration permission. Complete SQL admission still belongs to the existing
+service-only writer. Publish immutable, content-addressed copies before admission;
+the retained working filenames are not a revision archive.
+
 Artwork usability and applicability are separate. Linking to an identity mark
 requires recorded applicability evidence. The per-vehicle reader additionally
 requires a vetted catalogue match, known vehicle year/model, usable artwork and
