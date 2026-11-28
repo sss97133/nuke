@@ -103,3 +103,21 @@ test('rejects traversal and symlinks escaping retained public files', async () =
     await assert.rejects(verifyIdentityArtwork([candidate], inside), /Unsafe retained path/);
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
 });
+
+test('public revision registrations use the copied immutable bytes without asserting a vehicle binding', async () => {
+  const migration = await fs.readFile(path.resolve(root, '../../supabase/migrations/20261128175328_vehicle_identity_artwork_bindings.sql'), 'utf8');
+  const rows = [...migration.matchAll(/\$artwork\$(.*?)\$artwork\$::jsonb/g)].map(match => JSON.parse(match[1]));
+  assert.equal(rows.length, 6);
+  const receipt = await verifyIdentityArtwork(rows, root);
+  for (const row of rows) {
+    assert.equal(row.identity_mark_id, null);
+    assert.equal(row.applicability_evidence, null);
+    assert.equal(row.observed_at, null, 'Retrieval date cannot become source capture time');
+    assert.ok(row.asset_path.includes(Buffer.from(row.sha256_base64, 'base64').toString('hex').slice(0,12)));
+    const original = catalog.find(entry => entry.file === row.method_parameters.retained_file
+      || entry.cutout?.from === row.method_parameters.retained_file);
+    assert.ok(original);
+    assert.equal(row.sha256_base64, row.asset_kind === 'source' ? original.sourceSha256Base64 : original.localSha256Base64);
+  }
+  assert.equal(receipt.revisions.length, rows.length);
+});

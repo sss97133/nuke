@@ -73,6 +73,27 @@ registration permission. Complete SQL admission still belongs to the existing
 service-only writer. Publish immutable, content-addressed copies before admission;
 the retained working filenames are not a revision archive.
 
+`vehicle_identity_artwork_bindings` adds exact-vehicle presentation edges to these
+shared revisions. It does not duplicate a badge catalogue or resolve ambiguous
+canonical model identities. The service-only `record_vehicle_identity_artwork_binding`
+writer appends a scoped year/make/model relationship or its successor. Current
+canonical make, make/model display guards and year range must all match. Multiple
+eligible current bindings for a role return `conflict` and no chosen revision.
+Asset/original withdrawal and supersession remove affected choices. The existing
+reader's `marks` contract remains, with an additive `presentation` contract.
+
+Once a vehicle has binding history, `presentation.managed` stays true even when
+all its selections are missing or withdrawn. Consumers must not reopen local
+catalogue selection for that subject. The web profile uses these selected
+revisions and retains readable names and exploration actions on failure. Visible
+profiles refresh on foreground and at a bounded one-minute interval; responses
+from an older request cannot restore an older selection.
+
+This first binding contract admits only year/make/model image derivatives.
+Multi-input font provenance, observed vehicle decals, engine/component identity,
+cohort-wide applicability and native consumers remain separate open work. A
+catalogue reference is never a factory identity or installed-part assertion.
+
 Artwork usability and applicability are separate. Linking to an identity mark
 requires recorded applicability evidence. The per-vehicle reader additionally
 requires a vetted catalogue match, known vehicle year/model, usable artwork and
