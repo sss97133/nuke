@@ -17,7 +17,8 @@ DO $$ BEGIN
    RAISE EXCEPTION 'The reviewed BaT source key index must be valid before installing this reader';
  END IF;
  IF NOT EXISTS (SELECT FROM pg_proc WHERE oid=to_regprocedure('public.canonical_listing_url(text)')
-      AND md5(prosrc)='d94bc36a0ded40eb30ae2cd9a42d88e8' AND provolatile='i') THEN
+      AND md5(prosrc)='d94bc36a0ded40eb30ae2cd9a42d88e8' AND provolatile='i' AND proparallel='s'
+      AND proconfig @> ARRAY['search_path=pg_catalog']::text[]) THEN
    RAISE EXCEPTION 'The indexed canonical URL normalizer changed; review before installing this reader';
  END IF;
  IF to_regprocedure('public.live_finish_33_episode_inputs(jsonb,timestamptz)') IS NOT NULL
