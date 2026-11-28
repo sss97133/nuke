@@ -190,6 +190,7 @@ enum FixtureBackend {
         default: return ok(GarageCardFixtures.corrections)
         }
     }
+    static let reelProgress = FixtureReelProgress()
     private static let fixtureAccountLock = NSLock()
     private static var fixtureAccountSwitched = false
     static func switchFixtureAccount() {
@@ -263,6 +264,21 @@ enum FixtureBackend {
     static func respond(_ request: URLRequest) -> (Int, Data) {
         guard let url = request.url, url.host == baseURL.host else { return (404, Data()) }
         let path = url.path
+        if scenario == "social-browse", ProcessInfo.processInfo.environment["NUKE_FIXTURE_REEL_ACCOUNT"] == "1",
+           ["/rest/v1/vehicle_images", "/rest/v1/vehicle_images_public"].contains(path) {
+            let switched = userId == "00000000-0000-4000-8000-0000000000d3"
+            let prefix = switched ? "account-b" : "account-a"
+            if !switched && ProcessInfo.processInfo.environment["NUKE_FIXTURE_REEL_DELAY"] == "1" {
+                reelProgress.record("a-started")
+                Thread.sleep(forTimeInterval: 5)
+                reelProgress.record("a-finished")
+            }
+            let source = switched ? "bat_import" : "ebay_motors"
+            let rows = (0..<8).map { index in
+                #"{"image_url":"http://[\#(prefix)-\#(index)","taken_at":null,"is_sensitive":false,"source":"\#(source)"}"#
+            }.joined(separator: ",")
+            return ok("[\(rows)]")
+        }
         if scenario == "social-browse", path == "/rest/v1/auction_comments" {
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             guard items.contains(where: { $0.name == "vehicle_id" && $0.value == "eq.\(navigationVehicleId)" }),
@@ -782,9 +798,15 @@ final class FixtureWriteLog: ObservableObject, @unchecked Sendable {
     }
 }
 
+final class FixtureReelProgress: ObservableObject, @unchecked Sendable {
+    @MainActor @Published private(set) var text = "none"
+    func record(_ value: String) { Task { @MainActor in text = value } }
+}
+
 /// A one-point element carrying the writer log; invisible, but in the accessibility tree.
 struct FixtureWriteLogOverlay: View {
     @ObservedObject var log = FixtureBackend.log
+    @ObservedObject var reel = FixtureBackend.reelProgress
 
     var body: some View {
         Text(" ")
@@ -793,6 +815,12 @@ struct FixtureWriteLogOverlay: View {
             .accessibilityElement()
             .accessibilityLabel(log.text.isEmpty ? "no writes" : log.text)
             .accessibilityIdentifier("fixture.writes")
+            .overlay {
+                if ProcessInfo.processInfo.environment["NUKE_FIXTURE_REEL_DELAY"] == "1" {
+                    Text(" ").font(.system(size: 1)).frame(width: 1, height: 1)
+                        .accessibilityLabel(reel.text).accessibilityIdentifier("fixture.reel-progress")
+                }
+            }
             .allowsHitTesting(false)
     }
 }
