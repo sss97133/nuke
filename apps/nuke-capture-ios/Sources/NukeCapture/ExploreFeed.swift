@@ -197,6 +197,7 @@ struct ExploreFeedView: View {
     @State private var showTune = false
     /// The projected-hammer board, read once per feed load; each lot's reading is looked up in it.
     @State private var finish: FinishBoard?
+    @State private var estimateClock = ServerClock.now()
     @State private var why: ExploreWhy?
     @State private var openCohort: CohortTarget?
     /// Paging. The live board is one read of every open lot, so its cards are revealed a page at a time; asks are
@@ -341,7 +342,7 @@ struct ExploreFeedView: View {
                         ForEach(Array(feed.enumerated()), id: \.element.id) { idx, item in
                             ExplorePagerCard(item: item, position: idx,
                                              hasBidReading: !item.liveStatusUnavailable && lots[item.id] != nil,
-                                             finish: item.lotId.flatMap { finish?.byId[$0] },
+                                             finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
                                              finishFresh: finish?.fresh == true,
                                              onDrill: openDrill, onOpenProfile: openProfile,
                                              onOpenDiscussion: { discussion = $0 }, onChoice: choose,
@@ -383,7 +384,15 @@ struct ExploreFeedView: View {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 20_000_000_000)
             guard !Task.isCancelled, loaded else { continue }
-            guard ExploreClock.needsRefresh(feed, now: ServerClock.now()) else { continue }
+            let now = ServerClock.now()
+            if abs(now.timeIntervalSince(estimateClock)) >= 60 {
+                estimateClock = now
+                if let open = why, open.item.kind == .live, open.estimate != nil,
+                   open.item.lotId.flatMap({ finish?.currentEstimate(for: $0, bid: open.item.amount, now: now) }) == nil {
+                    why = ExploreWhy(item: open.item, estimate: nil, fresh: false)
+                }
+            }
+            guard ExploreClock.needsRefresh(feed, now: now) else { continue }
             guard let board = try? await LiveBoard.fetch(maxAge: 15), !Task.isCancelled,
                   !reloading, !loadingMore else { continue }
             let byId = Dictionary(board.auctions.map { ("live:" + $0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -396,7 +405,8 @@ struct ExploreFeedView: View {
             }
             if let open = why, open.item.kind == .live,
                let refreshed = ExploreFeedPaging.reconcileLive([open.item], current: current).first {
-                why = ExploreWhy(item: refreshed, estimate: open.estimate, fresh: open.fresh)
+                let estimate = refreshed.lotId.flatMap { finish?.currentEstimate(for: $0, bid: refreshed.amount, now: now) }
+                why = ExploreWhy(item: refreshed, estimate: estimate, fresh: estimate != nil)
             }
             for (key, lot) in byId where lots[key] != nil { lots[key] = lot }
         }
@@ -465,7 +475,8 @@ struct ExploreFeedView: View {
     private func openDrill(_ d: ExploreCardDrill) { drill = d }
 
     private func openWhy(_ item: ExploreFeedItem) {
-        why = ExploreWhy(item: item, estimate: item.lotId.flatMap { finish?.byId[$0] }, fresh: finish?.fresh == true)
+        let estimate = item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount) }
+        why = ExploreWhy(item: item, estimate: estimate, fresh: estimate != nil)
     }
 
     /// The stack's cohort row: close the sheet, then push the cohort page.
@@ -579,6 +590,7 @@ struct ExploreFeedView: View {
         // The projection board only fills in the lots' rails (about 220 KB); the cards don't wait for it.
         let board = await FinishBoard.fetch()
         guard gen == generation else { return }
+        estimateClock = ServerClock.now()
         finish = board
     }
 
