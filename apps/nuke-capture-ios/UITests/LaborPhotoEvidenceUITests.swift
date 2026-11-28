@@ -94,7 +94,12 @@ final class LaborPhotoEvidenceUITests: XCTestCase {
                 XCTAssertTrue(switchAccount.waitForExistence(timeout: 5)); switchAccount.tap()
                 let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "00000000-0000-4000-8000-0000000000d3"), object: switchAccount)
                 XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
-                XCTAssertTrue(app.staticTexts["Your account changed. Return to the vehicle and reopen the photo links."].waitForExistence(timeout: 10), app.debugDescription)
+                let changedNotice = app.staticTexts["Your account changed. Return to the vehicle and reopen the photo links."]
+                XCTAssertTrue(changedNotice.waitForExistence(timeout: 10), app.debugDescription)
+                XCTAssertFalse(app.buttons["Close"].exists)
+                XCUIDevice.shared.press(.home)
+                app.activate()
+                XCTAssertTrue(changedNotice.waitForExistence(timeout: 15), app.debugDescription)
                 XCTAssertFalse(app.buttons["Close"].exists)
             } else {
                 if mode == "superseded_on_return" { app.buttons["fixture.supersede-labor"].tap() }
