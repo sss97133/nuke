@@ -9,7 +9,7 @@ final class AllocationEvidenceUITests: XCTestCase {
                                  "NUKE_DEBUG_VEHICLE_ID": "00000000-0000-4000-8000-00000000c001",
                                  "NUKE_FIXTURE_ALLOCATION_SOURCE_WITHHELD": withheld ? "1" : "0"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["1973 FIXTURE COUPE"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["1973 FIXTURE COUPE"].firstMatch.waitForExistence(timeout: 30), app.debugDescription)
         let door = app.buttons["vehicle-book-allocations"]
         for _ in 0..<22 {
             if door.exists && door.isHittable { break }
@@ -19,7 +19,12 @@ final class AllocationEvidenceUITests: XCTestCase {
         XCTAssertTrue(door.exists && door.isHittable); door.tap()
         let record = app.buttons["allocation-record-00000000-0000-4000-8000-00000000a201-1"]
         XCTAssertTrue(record.waitForExistence(timeout: 10)); record.tap()
-        XCTAssertTrue(app.staticTexts["9007199254740993.000001 USD"].firstMatch.waitForExistence(timeout: 10))
+        let amount = app.staticTexts["9007199254740993.000001 USD"].firstMatch
+        // A slow simulator can miss its idle notification while navigating. Recheck
+        // the exact amount after that stall; never accept a different source or value.
+        if !amount.waitForExistence(timeout: 10) {
+            XCTAssertTrue(amount.waitForExistence(timeout: 30), app.debugDescription)
+        }
         app.buttons["Current bank source"].tap()
         return app
     }
