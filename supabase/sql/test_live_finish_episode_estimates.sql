@@ -56,6 +56,8 @@ INSERT INTO public.hammer_predictions VALUES
   '{"source_event_id":"00000000-0000-4000-8000-000000000202","source_listing_url":"https://bringatrailer.com/listing/fixture-private-car","source_identity_basis":"retained_native_current_episode"}');
 
 \ir ../migrations/20261128160001_live_finish_episode_estimates.sql
+\ir ../migrations/20261128160003_episode_price_row_freshness.sql
+\ir ../migrations/20261128160003_episode_price_row_freshness.sql
 
 SET ROLE anon;
 SELECT pg_temp.ok('direct prediction table is not readable', NOT has_table_privilege('anon','public.hammer_predictions','SELECT'));
@@ -77,6 +79,27 @@ DO $$ BEGIN
     RAISE EXCEPTION 'oversized input accepted';
   EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
 END $$;
+RESET ROLE;
+-- A different lot can keep the global heartbeat fresh while this exact lot's
+-- receipt is old. Its unchanged bid must not make that old row current.
+UPDATE public.hammer_predictions SET predicted_at=now()-interval '3 hours'
+ WHERE notes::jsonb->>'source_event_id'='00000000-0000-4000-8000-000000000201';
+SET ROLE anon;
+SELECT pg_temp.ok('fresh global writer does not revive a stale exact-lot prediction', (
+  SELECT j->>'fresh' = 'true' AND j->'rows' = '[]'::jsonb FROM (SELECT public.live_finish_episode_estimates('[{"vehicle_id":"00000000-0000-4000-8000-000000000101","listing_url":"https://bringatrailer.com/listing/fixture-relisted-car"}]') j) q));
+RESET ROLE;
+UPDATE public.hammer_predictions SET predicted_at=now()-interval '2 hours'
+ WHERE notes::jsonb->>'source_event_id'='00000000-0000-4000-8000-000000000201';
+SET ROLE anon;
+SELECT pg_temp.ok('the two-hour boundary is withheld', (
+  SELECT j->'rows' = '[]'::jsonb FROM (SELECT public.live_finish_episode_estimates('[{"vehicle_id":"00000000-0000-4000-8000-000000000101","listing_url":"https://bringatrailer.com/listing/fixture-relisted-car"}]') j) q));
+RESET ROLE;
+UPDATE public.hammer_predictions SET predicted_at=now()-interval '10 minutes'
+ WHERE notes::jsonb->>'source_event_id'='00000000-0000-4000-8000-000000000201';
+SET ROLE anon;
+SELECT pg_temp.ok('a fresh exact-lot prediction remains available', (
+  SELECT jsonb_array_length(j->'rows') = 1 AND (j->'rows'->0->>'estimate')::numeric = 40000
+  FROM (SELECT public.live_finish_episode_estimates('[{"vehicle_id":"00000000-0000-4000-8000-000000000101","listing_url":"https://bringatrailer.com/listing/fixture-relisted-car"}]') j) q));
 RESET ROLE;
 UPDATE public.test_board SET payload=jsonb_set(payload,'{synced_at}',to_jsonb(now()-interval '3 hours'));
 SET ROLE anon;

@@ -69,6 +69,7 @@ enum FixtureBackend {
     private static var browsePageFailureAttempts = 0
     private static var discussionPageAttempts = 0
     private static var browseAnalogAttempts = 0
+    private static var browseEpisodeAttempts = 0
 
     /// A terminal first-read failure followed by a normal response lets the UI test
     /// distinguish a partial feed from an empty one and exercise its retry action.
@@ -151,13 +152,19 @@ enum FixtureBackend {
             """)
         }
         let closing = iso.string(from: Date().addingTimeInterval(attempt == 1 ? 10 : 120))
-        let clockOnly = ["browse-clock-extended", "browse-clock-missing-then-extended"].contains(scenario)
+        let clockOnly = ["browse-clock-extended", "browse-clock-missing-then-extended", "browse-episode-gap", "browse-episode-retry-switch", "browse-episode-bid-change"].contains(scenario)
         let extended = iso.string(from: Date().addingTimeInterval(attempt == 1 ? (clockOnly ? 10 : 20) : 120))
         let open = iso.string(from: Date().addingTimeInterval(3600))
         func row(_ suffix: String, _ title: String, _ end: String) -> String {
-            #"["00000000-0000-4000-8000-0000000000\#(suffix)",1973,"Fixture","Coupe",5000,"\#(end)",null,null,"http://[",false,null,"\#(title)",null,null,null,null,null]"#
+            let link: String
+            if ["browse-episode-gap", "browse-episode-bid-change"].contains(scenario) { link = #""https://bringatrailer.com/listing/fixture""# }
+            else if scenario == "browse-episode-retry-switch" {
+                link = attempt == 1 ? #""https://bringatrailer.com/listing/old-episode""# : #""https://bringatrailer.com/listing/new-episode""#
+            } else { link = "null" }
+            let bid = scenario == "browse-episode-bid-change" && attempt > 1 ? 5500 : 5000
+            return #"["00000000-0000-4000-8000-0000000000\#(suffix)",1973,"Fixture","Coupe",\#(bid),"\#(end)",null,null,"http://[",false,\#(link),"\#(title)",null,null,null,null,null]"#
         }
-        if scenario == "browse-clock-missing-then-extended", attempt == 2 {
+        if ["browse-clock-missing-then-extended", "browse-episode-gap"].contains(scenario), attempt == 2 {
             return ok(#"{"auctions":[]}"#)
         }
         if clockOnly {
@@ -261,7 +268,7 @@ enum FixtureBackend {
     /// reaches the tab bar; they must never show up as writes.
     static func isMarketRead(_ name: String) -> Bool {
         name.hasPrefix("market_") || name.hasPrefix("treemap_") || name.hasPrefix("map_zip_")
-            || ["classified_ask_board", "live_finish_estimates", "price_histogram", "vehicles_by_filters",
+            || ["classified_ask_board", "live_finish_estimates", "live_finish_episode_estimates", "price_histogram", "vehicles_by_filters",
                 "bat_listing_cohort", "bat_market_baseline", "bat_seller_profile"].contains(name)
     }
 
@@ -759,7 +766,7 @@ enum FixtureBackend {
             && ["browse-paging", "browse-paging-empty", "browse-paging-deep", "browse-paging-deep-visible", "browse-paging-fail-more", "browse-paging-auction-failure", "browse-paging-live-failed-deep", "browse-paging-live-failed-more", "browse-paging-ceiling", "browse-paging-partial-ceiling", "browse-paging-live-failed-ceiling"].contains(scenario):
             return browsePagingRead(name, args)
         case let marketName where ["market_pulse_live", "classified_ask_board"].contains(marketName)
-            && ["browse-closing-refresh", "browse-clock-extended", "browse-clock-missing-then-extended", "browse-clock-freshness", "browse-clock-boundary"].contains(scenario):
+            && ["browse-closing-refresh", "browse-clock-extended", "browse-clock-missing-then-extended", "browse-clock-freshness", "browse-clock-boundary", "browse-episode-gap", "browse-episode-retry-switch", "browse-episode-bid-change"].contains(scenario):
             return closingBrowseRead(name)
         case let marketName where ["market_pulse_live", "classified_ask_board"].contains(marketName)
             && (scenario.hasPrefix("browse-partial") || scenario == "browse-both-fail"):
@@ -781,11 +788,86 @@ enum FixtureBackend {
               "https://bringatrailer.com/listing/fixture/","Fixture Coupe",null,null,null,null,null]]}
             """)
         case "live_finish_estimates" where scenario == "social-browse" && args["p_vehicle_ids"] != nil:
+            if ProcessInfo.processInfo.environment["NUKE_FIXTURE_EPISODE"] == "empty-legacy-leak" {
+                return ok("""
+                {"analogs":{"\(navigationVehicleId)":[{"title":"Wrong auction comparable","final":99000}]}}
+                """)
+            }
             browseReadLock.lock(); browseAnalogAttempts += 1; let attempt = browseAnalogAttempts; browseReadLock.unlock()
             if ProcessInfo.processInfo.environment["NUKE_FIXTURE_ANALOGS"] == "failure" && attempt == 1 {
                 return (-1, Data())
             }
             return ok(#"{"analogs":{}}"#)
+        case "live_finish_episode_estimates" where scenario == "social-browse":
+            let request = (args["p_lots"] as? [[String: Any]])?.first
+            guard (request?["vehicle_id"] as? String)?.lowercased() == navigationVehicleId,
+                  request?["listing_url"] as? String == "https://bringatrailer.com/listing/fixture" else {
+                return (400, Data(#"{"message":"wrong episode reference"}"#.utf8))
+            }
+            let mode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_EPISODE"] ?? "empty"
+            browseReadLock.lock(); browseEpisodeAttempts += 1; let attempt = browseEpisodeAttempts; browseReadLock.unlock()
+            if (mode == "failure" || (mode == "empty" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_ANALOGS"] == "failure")) && attempt == 1 {
+                return (-1, Data())
+            }
+            guard mode == "present" || mode == "failure" || mode == "mismatch" || mode == "bid-mismatch" || mode == "stale-receipt" else { return ok(#"{"fresh":true,"rows":[]}"#) }
+            let sourceBid = mode == "bid-mismatch" ? 5500 : 5000
+            let sourceTime = Date().addingTimeInterval(mode == "stale-receipt" ? -3 * 3600 : 0)
+            let listing = mode == "mismatch" ? "https://bringatrailer.com/listing/another" : "https://bringatrailer.com/listing/fixture"
+            return ok("""
+            {"fresh":true,"rows":[{"vehicle_id":"\(navigationVehicleId)","listing_url":"\(listing)",
+            "auction_event_id":"00000000-0000-4000-8000-00000000c201","estimate":7200,"low":6000,"high":9000,
+            "grade":"A","coverage":0.8,"sentence":"Fixture measured range","estimated_at":"\(ISO8601DateFormatter().string(from: sourceTime))",
+            "bid_at_estimate":\(sourceBid),"comps_through":"2026-11-20","model":32,
+            "analogs":[{"title":"Fixture comparable","url":"https://bringatrailer.com/listing/comparable","final":7000,"outcome":"reserve not met"}]}]}
+            """)
+        case "live_finish_episode_estimates" where scenario == "browse-episode-gap":
+            let request = (args["p_lots"] as? [[String: Any]])?.first
+            guard (request?["vehicle_id"] as? String)?.lowercased() == "00000000-0000-4000-8000-000000000002",
+                  request?["listing_url"] as? String == "https://bringatrailer.com/listing/fixture" else {
+                return (400, Data(#"{"message":"wrong episode reference"}"#.utf8))
+            }
+            return ok("""
+            {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
+            "listing_url":"https://bringatrailer.com/listing/fixture","auction_event_id":"00000000-0000-4000-8000-00000000c201",
+            "estimate":7200,"low":6000,"high":9000,"estimated_at":"\(ISO8601DateFormatter().string(from: Date()))","bid_at_estimate":5000,"model":32,"analogs":[]}]}
+            """)
+        case "live_finish_episode_estimates" where scenario == "browse-episode-bid-change":
+            let request = (args["p_lots"] as? [[String: Any]])?.first
+            guard (request?["vehicle_id"] as? String)?.lowercased() == "00000000-0000-4000-8000-000000000002",
+                  request?["listing_url"] as? String == "https://bringatrailer.com/listing/fixture" else {
+                return (400, Data(#"{"message":"wrong episode reference"}"#.utf8))
+            }
+            browseReadLock.lock(); browseEpisodeAttempts += 1; let attempt = browseEpisodeAttempts; browseReadLock.unlock()
+            let estimate = attempt == 1 ? 7200 : 8100
+            let bid = attempt == 1 ? 5000 : 5500
+            return ok("""
+            {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
+            "listing_url":"https://bringatrailer.com/listing/fixture","auction_event_id":"00000000-0000-4000-8000-00000000c201",
+            "estimate":\(estimate),"low":6000,"high":9000,"estimated_at":"\(ISO8601DateFormatter().string(from: Date()))",
+            "bid_at_estimate":\(bid),"model":32,"analogs":[]}]}
+            """)
+        case "live_finish_episode_estimates" where scenario == "browse-episode-retry-switch":
+            let request = (args["p_lots"] as? [[String: Any]])?.first
+            guard (request?["vehicle_id"] as? String)?.lowercased() == "00000000-0000-4000-8000-000000000002",
+                  let listing = request?["listing_url"] as? String,
+                  ["https://bringatrailer.com/listing/old-episode", "https://bringatrailer.com/listing/new-episode"].contains(listing) else {
+                return (400, Data(#"{"message":"wrong episode reference"}"#.utf8))
+            }
+            let old = listing.hasSuffix("old-episode")
+            if old {
+                browseReadLock.lock(); browseEpisodeAttempts += 1; let attempt = browseEpisodeAttempts; browseReadLock.unlock()
+                if attempt == 1 { return (-1, Data()) }
+            }
+            let estimate = old ? 7200 : 8100
+            let title = old ? "Old listing comparable" : "New listing comparable"
+            let response = ok("""
+            {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
+            "listing_url":"\(listing)","auction_event_id":"00000000-0000-4000-8000-00000000c201",
+            "estimate":\(estimate),"low":6000,"high":9000,"estimated_at":"\(ISO8601DateFormatter().string(from: Date()))","bid_at_estimate":5000,"model":32,
+            "analogs":[{"title":"\(title)","final":7000}]}]}
+            """)
+            // -2 delivers asynchronously, allowing a board refresh while the old retry is in flight.
+            return old ? (-2, response.1) : response
         case "record_interaction" where scenario == "social-browse" && args["p_kind"] as? String == "comment":
             switch ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_POST"] {
             case "refused": return ok(#"{"ok":false,"error":"not_authorized"}"#)
@@ -864,7 +946,7 @@ enum FixtureBackend {
 }
 
 /// Every request on the fixture session lands here; nothing is forwarded.
-final class FixtureURLProtocol: URLProtocol {
+final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
@@ -889,6 +971,14 @@ final class FixtureURLProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
+        if status == -2 {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 27) { [self] in deliver(status: 200, data: data) }
+            return
+        }
+        deliver(status: status, data: data)
+    }
+
+    private func deliver(status: Int, data: Data) {
         let response = HTTPURLResponse(url: request.url ?? FixtureBackend.baseURL, statusCode: status, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

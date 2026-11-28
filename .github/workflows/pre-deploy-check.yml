@@ -169,3 +169,9 @@ jobs:
             exit 1
           fi
           echo "✅ TypeScript config valid"
+
+      - name: Install retained-artwork verifier dependencies from root lockfile
+        run: npm ci --ignore-scripts --omit=dev
+
+      - name: Retained identity artwork byte and glyph-source custody
+        run: node --test scripts/artwork/verify-identity-artwork.test.mjs

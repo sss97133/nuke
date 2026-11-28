@@ -7,7 +7,7 @@
 //     only with at least five sales and a slice not marked thin; otherwise the amount stands alone with
 //     "No opinion yet".
 //   • an auction lot: the live finish estimate's low..high from FinishBoard (read once per feed load),
-//     labelled "Projected hammer", only while the board is fresh and the current bid sits at or under the
+//     labelled "Vehicle estimate", only while the board is fresh and the current bid sits at or under the
 //     band's top. No action zone: the repo has no validated one.
 // Tapping the price opens its evidence sheet: cohort size and period, basis, venues, mileage, source,
 // and as-of; for lots the model, grade, comps date, factors and the analog lots with their links. The
@@ -21,7 +21,7 @@ struct ExplorePriceRail: Equatable {
     enum Basis: Equatable { case cohort, projected, none }
 
     let basis: Basis
-    /// "Rough · cohort sold range", "Projected hammer", "No opinion yet", or nil (a lot with no projection).
+    /// "Rough · cohort sold range", "Vehicle estimate", "No opinion yet", or nil (a lot with no projection).
     let caption: String?
     let low: Double?
     let high: Double?
@@ -39,7 +39,7 @@ struct ExplorePriceRail: Equatable {
     }
 
     static let cohortCaption = "Rough · cohort sold range"
-    static let projectedCaption = "Projected hammer"
+    static let projectedCaption = "Vehicle estimate"
     static let noOpinion = "No opinion yet"
 
     /// Where `v` sits on a track from `lo` to `hi`, held inside 0...1 (a value outside, or a track with no
@@ -146,7 +146,7 @@ struct ExplorePriceRailView: View {
                 }
                 .frame(height: 14)
             }
-            // What the bright segment is, and its ends, in one line ("Projected hammer · $14k – $22k").
+            // What the bright segment is, and its ends, in one line ("Vehicle estimate · $14k – $22k").
             if let line = ExplorePriceRailView.legend(rail) {
                 Text(line).font(.caption2.weight(.medium).monospacedDigit()).foregroundStyle(.white.opacity(0.9))
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -240,7 +240,7 @@ enum ExploreWhyStack {
                 if let b = dollars(e.bidAtEstimate) { out.append(ExploreWhyRow(label: "Bid at estimate", value: b)) }
                 out.append(ExploreWhyRow(label: "Estimated", value: e.estimatedAt.formatted(date: .abbreviated, time: .shortened)))
             } else {
-                out.append(ExploreWhyRow(label: "Projection", value: "No fresh projection for this lot"))
+                out.append(ExploreWhyRow(label: "Projection", value: "No fresh projection was returned for this lot"))
             }
             out.append(ExploreWhyRow(label: "Source", value: item.source, url: item.link))
         }
@@ -254,6 +254,7 @@ struct ExploreWhy: Identifiable, Equatable {
     let item: ExploreFeedItem
     let estimate: FinishEstimate?
     let fresh: Bool
+    var sourceBound = false
     var id: String { item.id }
 
     var rail: ExplorePriceRail { .make(item: item, estimate: estimate, fresh: fresh) }
@@ -261,7 +262,9 @@ struct ExploreWhy: Identifiable, Equatable {
         switch item.kind {
         case .live:
             guard fresh, ExploreWhyStack.dollars(estimate?.estimate) != nil else { return nil }
-            return "A projection from comparable finished lots. It is not a guarantee."
+            return sourceBound
+                ? "This projection is tied to this listing. It is not a guarantee."
+                : "Vehicle-level estimate; its match to this auction is unconfirmed."
         case .classified:
             guard rail.hasBand else { return nil }
             return "A cohort's sold spread. It is not a condition-adjusted value."
@@ -273,9 +276,23 @@ struct ExploreWhySheet: View {
     let why: ExploreWhy
     /// Opens the existing cohort page; the feed closes this sheet first.
     let onCohort: (CohortTarget) -> Void
-    private enum AnalogState { case loading, failed(String), loaded([FinishAnalog]) }
+    private enum AnalogState { case loading, failed(String, episode: Bool), loaded([FinishAnalog]) }
     @State private var analogs: AnalogState = .loading
+    @State private var episode: EpisodeFinish?
+    @State private var loadedKey: String?
+    @State private var readGeneration = UUID()
+    @State private var readTask: Task<Void, Never>?
+    @State private var estimateClock = ServerClock.now()
     @Environment(\.dismiss) private var dismiss
+
+    private var displayedWhy: ExploreWhy {
+        let current = loadedKey == readKey && episode.map({ FinishBoard.isRecent($0.estimate.estimatedAt, now: estimateClock) }) == true ? episode : nil
+        return ExploreWhy(item: why.item, estimate: current?.estimate ?? why.estimate,
+                          fresh: current != nil || why.fresh, sourceBound: current != nil)
+    }
+    private var readKey: String {
+        "\(why.item.id)|\(why.item.link?.absoluteString ?? "")|\(why.item.liveStatusUnavailable)|\(why.estimate == nil)|\(why.item.amount.map { String($0.bitPattern) } ?? "missing")"
+    }
 
     var body: some View {
         NavigationStack {
@@ -289,22 +306,23 @@ struct ExploreWhySheet: View {
                     }
                 } else {
                     Section {
-                        ForEach(ExploreWhyStack.rows(item: why.item, estimate: why.estimate, fresh: why.fresh)) { row in
+                        ForEach(ExploreWhyStack.rows(item: why.item, estimate: displayedWhy.estimate, fresh: displayedWhy.fresh)) { row in
                             rowView(row)
                         }
                     } footer: {
-                        if let footer = why.footer { Text(footer) }
+                        if let footer = displayedWhy.footer { Text(footer) }
                     }
                     if why.item.kind == .live {
                         Section("Comparable lots") {
-                            switch analogs {
+                            switch loadedKey == readKey ? analogs : .loading {
                             case .loading:
                                 ProgressView()
-                            case .failed(let reason):
-                                Text("Couldn't load comparable lots.").font(.footnote).foregroundStyle(.secondary)
+                            case .failed(let reason, let episode):
+                                Text(episode ? "Couldn't load price context." : "Couldn't load comparable lots.")
+                                    .font(.footnote).foregroundStyle(.secondary)
                                 Text(reason).font(.footnote).foregroundStyle(.secondary)
                                     .accessibilityIdentifier("comparable-read-failure")
-                                Button("Retry comparable lots") { Task { await loadAnalogs() } }
+                                Button(episode ? "Retry price context" : "Retry comparable lots") { startRead() }
                             case .loaded(let rows):
                                 if rows.isEmpty {
                                     Text("No comparable lots were returned for this one.").font(.footnote).foregroundStyle(.secondary)
@@ -318,7 +336,22 @@ struct ExploreWhySheet: View {
             .navigationTitle(why.item.liveStatusUnavailable ? "Price details" : why.rail.detailsTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task { await loadAnalogs() }
+            .onChange(of: readKey, initial: true) { _, _ in startRead() }
+            .onDisappear {
+                readTask?.cancel()
+                readGeneration = UUID()
+                loadedKey = nil
+            }
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(60))
+                    guard !Task.isCancelled else { return }
+                    estimateClock = ServerClock.now()
+                    if let episode, !FinishBoard.isRecent(episode.estimate.estimatedAt, now: estimateClock) {
+                        startRead()
+                    }
+                }
+            }
         }
         .presentationDetents([.medium, .large])
     }
@@ -340,7 +373,7 @@ struct ExploreWhySheet: View {
     }
 
     @ViewBuilder private func analogView(_ a: FinishAnalog) -> some View {
-        let line = [a.closed.map { "Closed " + $0 }, ExploreWhyStack.dollars(a.finalPrice).map { "Final " + $0 }]
+        let line = [a.closed.map { "Closed " + $0 }, a.recordedResult]
             .compactMap { $0 }.joined(separator: " · ")
         let content = VStack(alignment: .leading, spacing: 2) {
             Text(a.title).font(.footnote.weight(.semibold)).lineLimit(2)
@@ -355,17 +388,59 @@ struct ExploreWhySheet: View {
         }
     }
 
-    /// The same read the Market board's bid sheet makes; lots only, one vehicle.
-    private func loadAnalogs() async {
-        guard why.item.kind == .live, let id = why.item.lotId else { return }
+    /// Start and cancel every read, including retries, under the current listing identity.
+    private func startRead() {
+        readTask?.cancel()
+        estimateClock = ServerClock.now()
+        let generation = UUID()
+        readGeneration = generation
+        loadedKey = readKey
+        episode = nil
+        guard why.item.kind == .live, !why.item.liveStatusUnavailable, let id = why.item.lotId else { return }
         analogs = .loading
+        let url = why.item.link?.absoluteString
+        let useExact = why.estimate == nil && url.flatMap(EpisodeFinish.canonicalListing) != nil
+        readTask = Task { await loadAnalogs(id: id, url: url, useExact: useExact, generation: generation) }
+    }
+
+    /// The same read the Market board's bid sheet makes; lots only, one vehicle.
+    private func loadAnalogs(id: String, url: String?, useExact: Bool, generation: UUID) async {
+        // The older reader is vehicle-keyed and may withhold a relisted lot. Ask the
+        // source-bound reader only when the card did not already receive an estimate.
+        if useExact, let url {
+            do {
+                let exact = try await EpisodeFinish.read(vehicleId: id, listingURL: url)
+                guard !Task.isCancelled, readGeneration == generation else { return }
+                if let exact {
+                    // The source board can advance between rendering the card and
+                    // answering this request. Do not attach that later reading to
+                    // the earlier bid still displayed in the open sheet.
+                    guard FinishBoard.isRecent(exact.estimate.estimatedAt, now: ServerClock.now()),
+                          let bid = why.item.amount, bid.isFinite, bid > 0,
+                          exact.estimate.bidAtEstimate == bid else {
+                        analogs = .loaded([])
+                        return
+                    }
+                    episode = exact
+                    analogs = .loaded(exact.analogs)
+                    return
+                }
+                // A vehicle-only fallback could name an earlier or simultaneous auction.
+                analogs = .loaded([])
+                return
+            } catch {
+                guard !Task.isCancelled, readGeneration == generation else { return }
+                analogs = .failed(ReadFailure.text(error), episode: true)
+                return
+            }
+        }
         do {
             let rows = try await FinishBoard.readAnalogs(vehicleId: id)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, readGeneration == generation else { return }
             analogs = .loaded(rows)
         } catch {
-            guard !Task.isCancelled else { return }
-            analogs = .failed(ReadFailure.text(error))
+            guard !Task.isCancelled, readGeneration == generation else { return }
+            analogs = .failed(ReadFailure.text(error), episode: false)
         }
     }
 }
