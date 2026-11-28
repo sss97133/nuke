@@ -286,7 +286,7 @@ struct ExploreWhySheet: View {
         return ExploreWhy(item: why.item, estimate: current?.estimate ?? why.estimate, fresh: current != nil || why.fresh)
     }
     private var readKey: String {
-        "\(why.item.id)|\(why.item.link?.absoluteString ?? "")|\(why.item.liveStatusUnavailable)|\(why.estimate == nil)"
+        "\(why.item.id)|\(why.item.link?.absoluteString ?? "")|\(why.item.liveStatusUnavailable)|\(why.estimate == nil)|\(why.item.amount.map { String($0.bitPattern) } ?? "missing")"
     }
 
     var body: some View {
@@ -396,6 +396,14 @@ struct ExploreWhySheet: View {
                 let exact = try await EpisodeFinish.read(vehicleId: id, listingURL: url)
                 guard !Task.isCancelled, readGeneration == generation else { return }
                 if let exact {
+                    // The source board can advance between rendering the card and
+                    // answering this request. Do not attach that later reading to
+                    // the earlier bid still displayed in the open sheet.
+                    guard let bid = why.item.amount, bid.isFinite, bid > 0,
+                          exact.estimate.bidAtEstimate == bid else {
+                        analogs = .loaded([])
+                        return
+                    }
                     episode = exact
                     analogs = .loaded(exact.analogs)
                     return

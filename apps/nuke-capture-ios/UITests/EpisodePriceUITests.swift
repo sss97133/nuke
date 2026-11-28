@@ -33,6 +33,14 @@ final class EpisodePriceUITests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }
 
+    func testProjectionForANewerBidIsNotAttachedToTheDisplayedBid() {
+        let app = open("bid-mismatch")
+        XCTAssertTrue(app.staticTexts["No comparable lots were returned for this one."].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["No fresh projection was returned for this lot"].exists)
+        XCTAssertFalse(app.staticTexts["$7,200"].exists)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
+    }
+
     func testEpisodeReadFailureCanRetry() {
         let app = open("failure")
         XCTAssertTrue(app.staticTexts["Couldn't load price context."].waitForExistence(timeout: 15), app.debugDescription)
@@ -81,6 +89,19 @@ final class EpisodePriceUITests: XCTestCase {
         wait(for: [absent], timeout: 15)
         XCTAssertTrue(app.staticTexts["$8,100"].exists, app.debugDescription)
         XCTAssertFalse(app.staticTexts["Old listing comparable"].exists)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
+    }
+
+    func testNewBidReloadsOpenExactEpisodePriceContext() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor", "-explore.signals.upload", "NO"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "browse-episode-bid-change"]
+        app.launch()
+        let price = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Current bid")).firstMatch
+        XCTAssertTrue(price.waitForExistence(timeout: 20), app.debugDescription); price.tap()
+        XCTAssertTrue(app.staticTexts["$7,200"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["$8,100"].waitForExistence(timeout: 40), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["$7,200"].exists)
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }
 }
