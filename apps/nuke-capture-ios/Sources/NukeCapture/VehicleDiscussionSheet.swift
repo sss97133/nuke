@@ -88,6 +88,48 @@ struct ListingDiscussionScope {
     }
 }
 
+/// Keyset pagination keeps a newly captured comment at the top from shifting
+/// older pages. Only a validated UTC timestamp and UUID enter the filter.
+struct ListingDiscussionCursor: Equatable {
+    let id: UUID
+    let timestamp: String?
+
+    init?(id: UUID, timestamp: String?) {
+        self.id = id
+        guard let timestamp else { self.timestamp = nil; return }
+        let pattern = #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|\+00:00|-00:00)$"#
+        guard timestamp.range(of: pattern, options: .regularExpression) != nil,
+              ProfileClock.date(timestamp) != nil else { return nil }
+        if timestamp.hasSuffix("+00:00") || timestamp.hasSuffix("-00:00") {
+            self.timestamp = String(timestamp.dropLast(6)) + "Z"
+        } else {
+            self.timestamp = timestamp
+        }
+    }
+
+    var filter: String {
+        let id = id.uuidString.lowercased()
+        if let timestamp {
+            return "posted_at.lt.\(timestamp),and(posted_at.eq.\(timestamp),id.gt.\(id)),posted_at.is.null"
+        }
+        return "and(posted_at.is.null,id.gt.\(id))"
+    }
+}
+
+private struct ListingDiscussionPage {
+    let entries: [ListingDiscussionEntry]
+    let next: ListingDiscussionCursor?
+    let continuationUnavailable: Bool
+
+    init(rows: [ListingDiscussionEntry], scope: ListingDiscussionScope) {
+        let consumed = Array(rows.prefix(30))
+        entries = consumed.filter(scope.contains)
+        let hasMore = rows.count > 30
+        next = hasMore ? consumed.last.flatMap { ListingDiscussionCursor(id: $0.id, timestamp: $0.posted_at) } : nil
+        continuationUnavailable = hasMore && next == nil
+    }
+}
+
 struct DiscussionPostReply: Decodable {
     let ok: Bool?
     let kind: String?
@@ -125,6 +167,11 @@ struct VehicleDiscussionSheet: View {
     @EnvironmentObject private var session: SessionStore
     @State private var native: DiscussionLoad<VehicleEngagement> = .loading
     @State private var source: DiscussionLoad<[ListingDiscussionEntry]> = .loading
+    @State private var sourceCursor: ListingDiscussionCursor?
+    @State private var sourceContinuationUnavailable = false
+    @State private var sourceMoreLoading = false
+    @State private var sourceMoreFailed = false
+    @State private var sourceGeneration = UUID()
     @State private var loadedForViewer: String?
     @State private var draft = ""
     @State private var draftViewer: String?
@@ -216,7 +263,7 @@ struct VehicleDiscussionSheet: View {
     @ViewBuilder private func sourceSection(_ scope: ListingDiscussionScope) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("\(listingSource) discussion").font(.headline)
-            Text("Up to 30 recent entries Nuke retained for this listing; newer entries may be missing.")
+            Text("Entries Nuke retained for this listing; some may be missing.")
                 .font(.caption).foregroundStyle(.secondary)
             switch source {
             case .loading:
@@ -241,6 +288,20 @@ struct VehicleDiscussionSheet: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("listing-discussion-\(entry.id.uuidString.lowercased())")
                     }
+                }
+                if sourceMoreLoading {
+                    ProgressView("Loading older entries…")
+                } else if sourceCursor != nil {
+                    if sourceMoreFailed {
+                        Text("Couldn't load older entries. Your place is saved here.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button(sourceMoreFailed ? "Retry older entries" : "Load older entries") {
+                        Task { await loadMoreSource(viewer) }
+                    }
+                } else if sourceContinuationUnavailable {
+                    Text("Older entries couldn't be paged here.").font(.footnote).foregroundStyle(.secondary)
+                    Link("Open the \(listingSource) listing", destination: scope.listingURL)
                 }
             }
         }
@@ -320,22 +381,59 @@ struct VehicleDiscussionSheet: View {
 
     private func loadSource(_ reader: String) async {
         guard current(reader), let scope else { return }
+        let generation = UUID()
+        sourceGeneration = generation
         source = .loading
+        sourceCursor = nil
+        sourceContinuationUnavailable = false
+        sourceMoreLoading = false
+        sourceMoreFailed = false
         do {
-            let rows: [ListingDiscussionEntry] = try await SupabaseService.client.from("auction_comments")
+            let page = try await readSourcePage(scope, after: nil)
+            guard current(reader), sourceGeneration == generation else { return }
+            source = .loaded(page.entries)
+            sourceCursor = page.next
+            sourceContinuationUnavailable = page.continuationUnavailable
+        } catch {
+            guard current(reader), sourceGeneration == generation else { return }
+            source = .failed
+        }
+    }
+
+    private func loadMoreSource(_ reader: String) async {
+        guard current(reader), let scope, let cursor = sourceCursor, !sourceMoreLoading,
+              case .loaded(let prior) = source else { return }
+        let generation = sourceGeneration
+        sourceMoreLoading = true
+        sourceMoreFailed = false
+        defer { if sourceGeneration == generation { sourceMoreLoading = false } }
+        do {
+            let page = try await readSourcePage(scope, after: cursor)
+            guard current(reader), sourceGeneration == generation, sourceCursor == cursor else { return }
+            var seen = Set(prior.map(\.id))
+            let unique = page.entries.filter { seen.insert($0.id).inserted }
+            source = .loaded(prior + unique)
+            sourceCursor = page.next
+            sourceContinuationUnavailable = page.continuationUnavailable
+        } catch {
+            guard current(reader), sourceGeneration == generation, sourceCursor == cursor else { return }
+            sourceMoreFailed = true
+        }
+    }
+
+    private func readSourcePage(_ scope: ListingDiscussionScope, after cursor: ListingDiscussionCursor?) async throws -> ListingDiscussionPage {
+        let query = SupabaseService.client.from("auction_comments")
                 .select("id,vehicle_id,source_url,posted_at,author_username,comment_text,comment_type,bid_amount,auction_event_id,vehicles!inner(id,status,deleted_at,merged_into_vehicle_id),canonical:auction_events_canonical(id)")
                 .or("auction_event_id.is.null,canonical.not.is.null")
                 .eq("vehicle_id", value: vehicleId).in("source_url", values: scope.aliases)
                 .eq("vehicles.is_public", value: true).is("vehicles.deleted_at", value: nil)
                 .is("vehicles.merged_into_vehicle_id", value: nil)
                 .or("and(or(status.is.null,status.not.in.(deleted,merged,rejected,duplicate)),or(listing_kind.is.null,listing_kind.neq.non_vehicle_item))", referencedTable: "vehicles")
-                .order("posted_at", ascending: false).order("id", ascending: true).limit(31).execute().value
-            guard current(reader) else { return }
-            source = .loaded(Array(rows.filter(scope.contains).prefix(30)))
-        } catch {
-            guard current(reader) else { return }
-            source = .failed
-        }
+        if let cursor { _ = query.or(cursor.filter) }
+        let rows: [ListingDiscussionEntry] = try await query
+            .order("posted_at", ascending: false, nullsFirst: false).order("id", ascending: true)
+            .limit(31).execute().value
+        return ListingDiscussionPage(rows: rows, scope: scope)
     }
 
     private func post() async {
