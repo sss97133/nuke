@@ -11,7 +11,7 @@ import {
 
 // GET /sitemap-vehicles/:chunk.xml — up to 50,000 public vehicle URLs.
 
-export const config = { maxDuration: 60 };
+export const config = { maxDuration: 120 };
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');

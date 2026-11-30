@@ -37,7 +37,7 @@ export function cohortPath(make: string, model: string, year: number): string {
 
 export const SITEMAP_CHUNK = 50_000;
 export const SITEMAP_PAGE = 1_000;
-export const SITEMAP_RANGE_CONCURRENCY = 10;
+export const SITEMAP_RANGE_CONCURRENCY = 20;
 export const SITEMAP_CACHE = 'public, s-maxage=86400, stale-while-revalidate=86400';
 export const SITEMAP_UNAVAILABLE = 'no-store';
 export const SITEMAP_FALLBACK_CACHE = 'public, s-maxage=60, stale-while-revalidate=30';
@@ -233,7 +233,7 @@ export function indexXmlOrFallback(
   return { xml: buildFallbackIndex(today), fallback: true };
 }
 
-export const INDEX_COUNT_BUDGET_MS = 20_000;
+export const INDEX_COUNT_BUDGET_MS = 25_000;
 
 /** Resolve `null` if `promise` does not settle in `ms`, so the index can fall back before a platform timeout. */
 export function withBudget<T>(promise: Promise<T>, ms: number = INDEX_COUNT_BUDGET_MS): Promise<T | null> {
