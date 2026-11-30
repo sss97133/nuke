@@ -90,11 +90,11 @@
     },
     {
       "source": "/sitemap-vehicles/:chunk.xml",
-      "destination": "/api/sitemaps/vehicles/:chunk"
+      "destination": "/api/sitemaps/vehicles/[chunk]?chunk=:chunk"
     },
     {
       "source": "/sitemap-cohorts/:chunk.xml",
-      "destination": "/api/sitemaps/cohorts/:chunk"
+      "destination": "/api/sitemaps/cohorts/[chunk]?chunk=:chunk"
     },
     {
       "source": "/api/sitemaps",

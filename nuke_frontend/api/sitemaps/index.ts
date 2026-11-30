@@ -7,6 +7,7 @@ import {
   encodeSitemap,
   indexXmlOrFallback,
   restEnvFromProcess,
+  withBudget,
 } from '../../src/lib/sitemaps.js';
 
 // GET /sitemap.xml — sitemap index of static, work, vehicle, and cohort urlsets.
@@ -34,7 +35,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     const env = restEnvFromProcess();
     if (!env) return sendXml(res, indexXmlOrFallback(null, null, today).xml, req.headers['accept-encoding']);
-    const [vehicles, cohorts] = await Promise.all([countPublicVehicles(env), countYearCohorts(env)]);
+    const counted = await withBudget(Promise.all([countPublicVehicles(env), countYearCohorts(env)]));
+    if (!counted) return sendXml(res, indexXmlOrFallback(null, null, today).xml, req.headers['accept-encoding']);
+    const [vehicles, cohorts] = counted;
     return sendXml(res, indexXmlOrFallback(vehicles, cohorts, today).xml, req.headers['accept-encoding']);
   } catch {
     // A valid static urlset, not a 500: crawlers must not see a failed sitemap.

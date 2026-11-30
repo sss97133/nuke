@@ -138,13 +138,17 @@ async function collectChunk<T, U>(
     const batch = pages.slice(i, i + SITEMAP_RANGE_CONCURRENCY);
     const results = await Promise.all(batch.map((p) => restRange<T>(env, pathAndQuery, p.from, p.to)));
     for (let j = 0; j < results.length; j++) {
+      // Vercel's Node16 compile does not narrow `Read<T[]>` after `!got.ok` when T is generic
+      // (or when the value was indexed), so `got.status` was a TS2339 and the chunk functions
+      // were dropped from the build output ("Requested function was not found").
       const got = results[j];
-      if (!got.ok) return { ok: false, status: got.status };
+      if (!got || got.ok === false) return got && got.ok === false ? got : { ok: false, status: null };
       for (const row of got.value) {
         const mapped = mapRow(row);
         if (mapped) urls.push(mapped);
       }
-      if (got.value.length < batch[j].to - batch[j].from + 1) return { ok: true, value: urls };
+      const page = batch[j];
+      if (page && got.value.length < page.to - page.from + 1) return { ok: true, value: urls };
     }
   }
   return { ok: true, value: urls };
@@ -226,6 +230,25 @@ export function indexXmlOrFallback(
     return { xml: buildSitemapIndex(vehicles.value, cohorts.value, today), fallback: false };
   }
   return { xml: buildFallbackIndex(today), fallback: true };
+}
+
+export const INDEX_COUNT_BUDGET_MS = 8_000;
+
+/** Resolve `null` if `promise` does not settle in `ms`, so the index can fall back before a platform timeout. */
+export function withBudget<T>(promise: Promise<T>, ms: number = INDEX_COUNT_BUDGET_MS): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
 }
 
 export function restEnvFromProcess(env: Record<string, string | undefined> = process.env): RestEnv | null {

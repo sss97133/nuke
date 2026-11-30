@@ -14,6 +14,7 @@ import {
   encodeSitemap,
   indexLocs,
   indexXmlOrFallback,
+  withBudget,
   parseChunkParam,
   parseContentRangeTotal,
 } from './lib/sitemaps';
@@ -140,5 +141,15 @@ describe('index fallback', () => {
       expect(got.xml).not.toContain('sitemap-vehicles/');
       expect(got.xml).not.toContain('sitemap-cohorts/');
     }
+  });
+});
+
+describe('withBudget', () => {
+  it('returns the value when the promise settles in time', async () => {
+    await expect(withBudget(Promise.resolve(7), 200)).resolves.toBe(7);
+  });
+
+  it('returns null when the promise exceeds the budget, so the index can fall back', async () => {
+    await expect(withBudget(new Promise(() => undefined), 20)).resolves.toBeNull();
   });
 });
