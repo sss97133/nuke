@@ -116,24 +116,29 @@ struct ExplorePriceRailView: View {
     let rail: ExplorePriceRail
     /// The card's price chip draws the label (with its chevron) itself.
     var showsLabel = true
+    /// On Liquid Glass the system picks light or dark ink for the backdrop; on the old scrim it is always white.
+    var onGlass = false
+
+    private var ink: Color { onGlass ? .primary : .white }
+    private var softInk: Color { onGlass ? .secondary : .white.opacity(0.85) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if showsLabel {
                 Text(item.amountLabel)
                     .font(.system(.caption, design: .rounded).weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(softInk)
             }
             Text(LiveBoardView.bidNumber(item.amount))
                 .font(.nukeBigNumber)
-                .foregroundStyle(.white)
+                .foregroundStyle(ink)
             if rail.hasBand {
                 GeometryReader { geo in
                     let w = geo.size.width
                     // One track: the dim line is the scale, the bright segment is the range named below, and the
                     // ringed dot is this price. Nothing else is drawn on it.
                     ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.25)).frame(height: 4)
+                        Capsule().fill(onGlass ? Color.secondary.opacity(0.4) : .white.opacity(0.25)).frame(height: 4)
                         Capsule().fill(Color.accentColor.opacity(0.95))
                             .frame(width: max(4, w * (rail.bandEnd - rail.bandStart)), height: 8)
                             .offset(x: w * rail.bandStart)
@@ -148,7 +153,7 @@ struct ExplorePriceRailView: View {
             }
             // What the bright segment is, and its ends, in one line ("Vehicle estimate · $14k – $22k").
             if let line = ExplorePriceRailView.legend(rail) {
-                Text(line).font(.caption2.weight(.medium).monospacedDigit()).foregroundStyle(.white.opacity(0.9))
+                Text(line).font(.caption2.weight(.medium).monospacedDigit()).foregroundStyle(onGlass ? Color.secondary : .white.opacity(0.9))
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
         }

@@ -757,7 +757,10 @@ struct ExploreCardOverlay: View {
 
     /// In a lot's last hour the label says how old the bid on record is, since the board is rebuilt every
     /// 2 minutes and the house's bid can move faster than that.
-    private func priceLabel(now: Date) -> String {
+    private func priceLabel(now: Date) -> String { Self.priceLabel(item: item, now: now) }
+
+    /// Shared with the Liquid Glass card (ExploreGlassCard.swift) so both cards say the same thing.
+    static func priceLabel(item: ExploreFeedItem, now: Date) -> String {
         guard item.kind == .live else { return item.amountLabel }
         if item.liveStatusUnavailable {
             return item.recordUpdatedAt.map { "Bid on record · " + ExploreAnalytics.ago($0, now: now) } ?? "Bid on record"
