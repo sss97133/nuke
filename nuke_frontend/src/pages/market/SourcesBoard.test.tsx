@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MemoryRouter } from 'react-router-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -214,7 +215,7 @@ it('draws 24 months ending at the board\'s month, empty months as zero', () => {
 
 it('keeps collection telemetry on demand while preserving source inventory, sales and live lots', async () => {
   fixture.rpc.mockResolvedValue({ data: value, error: null });
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   expect(container.querySelector('.market-sources__landing')).toBeNull();
   expect(container.querySelector('.market-sources__live-summary')).toBeNull();
   expect(container.querySelector('.market-sources__held')?.textContent).toBe('252,399');
@@ -235,7 +236,7 @@ it('keeps collection telemetry on demand while preserving source inventory, sale
 it('ranks auction houses, marketplaces, and dealers apart, same row for each, as the reader orders them', async () => {
   fixture.rpc.mockImplementation((fn: string) => Promise.resolve(fn === 'market_sources_read'
     ? { data: value, error: null } : { data: null, error: { message: 'none' } }));
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   await act(async () => (container.querySelector('.market-sources__collection-toggle') as HTMLButtonElement).click());
   expect(fixture.rpc).toHaveBeenCalledWith('market_sources_read');
   const groups = [...container.querySelectorAll('.market-sources__group')];
@@ -277,7 +278,7 @@ it('switches the landing column to 24h hourly bars and 1h live bars when clicked
     if (fn === 'market_source_landing_read') return Promise.resolve({ data: batLandingDetail, error: null });
     return Promise.resolve({ data: null, error: { message: 'none' } });
   });
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   await act(async () => (container.querySelector('.market-sources__collection-toggle') as HTMLButtonElement).click());
 
   // Click the "landing, last 14 days" column header toggle -> switches to 24h (hourly)
@@ -322,7 +323,7 @@ it('sorts the stream by any column header, and again to reverse', async () => {
     if (fn === 'market_source_landing_read') return Promise.resolve({ data: batLandingDetail, error: null });
     return Promise.resolve({ data: null, error: { message: 'none' } });
   });
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   await act(async () => (container.querySelector('.market-sources__collection-toggle') as HTMLButtonElement).click());
   await act(async () => { (container.querySelector('button.market-sources__landing') as HTMLButtonElement).click(); });
   const drill = container.querySelector('.market-sources__drill')!;
@@ -364,19 +365,19 @@ it('reads the heartbeat reader as one series per kind and refuses a malformed on
 
 it('shows nothing when the reader fails or holds no rows', async () => {
   fixture.rpc.mockResolvedValue({ data: null, error: { message: 'down' } });
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   expect(container.querySelector('.market-sources')).toBeNull();
 });
 
 it('stays off the page when the client itself throws', async () => {
   fixture.rpc.mockImplementation(() => { throw new Error('no client'); });
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   expect(container.querySelector('.market-sources')).toBeNull();
 });
 
 it('says Sources · all makes when the market page is scoped to a make', async () => {
   fixture.rpc.mockResolvedValue({ data: value, error: null });
-  await act(async () => root.render(<SourcesBoard scope="Ford" />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard scope="Ford" /></MemoryRouter>));
   expect(container.querySelector('.market-sources__title')?.textContent).toBe('Sources · all makes');
 });
 
@@ -407,7 +408,7 @@ it('keeps dealer category context in the inspector and filters without repeating
     return Promise.resolve({ data: null, error: { message: 'none' } });
   });
 
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   await act(async () => (container.querySelector('.market-sources__collection-toggle') as HTMLButtonElement).click());
 
   const filterButtons = [...container.querySelectorAll('.market-sources__cat-pill')] as HTMLButtonElement[];
@@ -476,7 +477,7 @@ it('renders Organization Profile link and headquarters city/state badge in deale
     return Promise.resolve({ data: null, error: { message: 'none' } });
   });
 
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
 
   const dealerRow = container.querySelector('li.market-sources__row')!;
   expect(dealerRow.querySelector('a')).toBeNull();
@@ -631,7 +632,7 @@ it('renders high-confidence Regime 1/2 census rows for all 7 audited sources and
     return Promise.resolve({ data: null, error: { message: 'none' } });
   });
 
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   const rows = [...container.querySelectorAll('li.market-sources__row')];
   expect(rows).toHaveLength(7);
   // None of the 7 audited sources fall back to estimated low-confidence bars
@@ -677,7 +678,7 @@ it('counts the window, not the rows shown: held plus what landed since, archived
     if (fn === 'market_source_landing_read') return Promise.resolve({ data: archivedDetail, error: null });
     return Promise.resolve({ data: null, error: { message: 'none' } });
   });
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   await act(async () => { (container.querySelector('li.market-sources__row') as HTMLLIElement).click(); });
   const drill = container.querySelector('.market-sources__drill')!;
 
@@ -715,7 +716,7 @@ it('prints a labelled reference as an estimate, apart from a census, and grades 
   };
   fixture.rpc.mockImplementation((fn: string) => Promise.resolve(fn === 'market_sources_read'
     ? { data: withGrade, error: null } : { data: null, error: { message: 'none' } }));
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   const rows = [...container.querySelectorAll('li.market-sources__row')];
   const ksl = rows.find((r) => r.querySelector('.market-sources__name-text')?.textContent === 'KSL Cars')!;
   expect(ksl.querySelector('.market-sources__sharetext')?.textContent).toBe('4% of ≈ 80,000owner reference · Oct 17');
@@ -760,7 +761,7 @@ it('scopes the board to a drilled family: ranked by its sales, the rest behind a
   ];
   fixture.rpc.mockImplementation((fn: string) => Promise.resolve(fn === 'market_sources_read' ? { data: value, error: null }
     : fn === 'treemap_family_sales' ? { data: lc, error: null } : { data: null, error: { message: 'none' } }));
-  await act(async () => root.render(<SourcesBoard scope={{ make: 'Lexus', family: 'fam-lc', familyName: 'LC' }} />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard scope={{ make: 'Lexus', family: 'fam-lc', familyName: 'LC' }} /></MemoryRouter>));
   await act(async () => (container.querySelector('.market-sources__collection-toggle') as HTMLButtonElement).click());
   expect(fixture.rpc).toHaveBeenCalledWith('treemap_family_sales', { p_brand: 'Lexus', p_family_key: 'fam-lc', p_limit: 15000 });
   expect(container.querySelector('.market-sources__title')?.textContent).toBe('Sources · Lexus LC');
@@ -778,7 +779,7 @@ it('scopes the board to a drilled family: ranked by its sales, the rest behind a
 it('keeps the all-makes board, labeled so, for a make alone', async () => {
   fixture.rpc.mockImplementation((fn: string) => Promise.resolve(fn === 'market_sources_read'
     ? { data: value, error: null } : { data: null, error: { message: 'none' } }));
-  await act(async () => root.render(<SourcesBoard scope={{ make: 'Lexus' }} />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard scope={{ make: 'Lexus' }} /></MemoryRouter>));
   expect(container.querySelector('.market-sources__title')?.textContent).toBe('Sources · all makes');
   expect(fixture.rpc).not.toHaveBeenCalledWith('treemap_family_sales', expect.anything());
 });
@@ -856,7 +857,7 @@ it('groups the board by species with the doc\'s names, aggregators apart, and sh
     if (fn === 'market_source_landing_read') return Promise.resolve({ data: { ...batLandingDetail, source: 'craigslist', recent: [] }, error: null });
     return Promise.resolve({ data: null, error: { message: 'none' } });
   });
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   await act(async () => (container.querySelector('.market-sources__collection-toggle') as HTMLButtonElement).click());
   const groups = [...container.querySelectorAll('.market-sources__group')];
   expect(groups.map((g) => g.querySelector('.market-sources__group-title')?.textContent)).toEqual(
@@ -893,7 +894,7 @@ it('groups the board by species with the doc\'s names, aggregators apart, and sh
 it('opens source details from its name and dismisses with Escape without navigating', async () => {
   fixture.rpc.mockImplementation((fn: string) => Promise.resolve(fn === 'market_sources_read'
     ? { data: value, error: null } : { data: batLandingDetail, error: null }));
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   const name = container.querySelector('button.market-sources__name') as HTMLButtonElement;
   const location = window.location.href;
   expect(name.getAttribute('aria-haspopup')).toBe('dialog');
@@ -919,7 +920,7 @@ it('shows a dated source-reported active count without dividing historical holdi
     .toBeUndefined();
   fixture.rpc.mockImplementation((fn: string) => Promise.resolve(fn === 'market_sources_read'
     ? { data: withCurrent, error: null } : { data: batLandingDetail, error: null }));
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   const row = container.querySelector('.market-sources__row')!;
   expect(row.querySelector('.market-sources__share')?.textContent).toBe('67,878 current listingsOct 18 · search results');
   expect(row.querySelector('.market-sources__track')).toBeNull();
@@ -931,13 +932,13 @@ it('shows a dated source-reported active count without dividing historical holdi
 it('opens sales by house from the all-makes header, once on the page, and not on a drilled board', async () => {
   fixture.rpc.mockResolvedValue({ data: value, error: null });
   const houseMix = { rows: [{ house: 'Bring a Trailer', sales: 182868, amount: 8.4e9 }, { house: 'Mecum', sales: 68121, amount: 4.0e9 }], clock: '' };
-  await act(async () => root.render(<SourcesBoard houseMix={houseMix} />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard houseMix={houseMix} /></MemoryRouter>));
   const mix = container.querySelectorAll('.market-sources__head .venue-mix');
   expect(mix.length).toBe(1);
   expect(mix[0].textContent).toContain('Sales by house');
   expect(mix[0].textContent).toContain('Bring a Trailer 73%');
   expect(container.querySelectorAll('.venue-mix').length).toBe(1);
-  await act(async () => root.render(<SourcesBoard scope="Ford" houseMix={houseMix} />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard scope="Ford" houseMix={houseMix} /></MemoryRouter>));
   expect(container.querySelector('.market-sources__title')?.textContent).toBe('Sources · all makes');
   expect(container.querySelectorAll('.venue-mix').length).toBe(1);
 });
@@ -949,7 +950,7 @@ it('shows a long group\'s top ten with its own show-all, leaving the other group
   const long = { ...speciesValue, rows: [...speciesValue.rows, ...Array.from({ length: 12 }, (_, i) => dealerRow(i + 1))] };
   fixture.rpc.mockImplementation((fn: string) => Promise.resolve(fn === 'market_sources_read'
     ? { data: long, error: null } : { data: null, error: { message: 'none' } }));
-  await act(async () => root.render(<SourcesBoard />));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
   const dealers = [...container.querySelectorAll('.market-sources__group')]
     .find((g) => g.querySelector('.market-sources__group-title')?.textContent === 'Dealer sites')!;
   expect(dealers.querySelectorAll('li.market-sources__row').length).toBe(10);
