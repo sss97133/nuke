@@ -1646,11 +1646,18 @@ struct OrgAffiliationsSection: View {
 
     /// Live and stalling relations only, warmest first (the server orders by weight).
     static func load(userId: String) async throws -> [Row] {
+        let relations = try await loadAll(userId: userId)
+        let warm = relations.filter { $0.relation.state == "live" || $0.relation.state == "stalling" }
+        if !warm.isEmpty { return warm }
+        return relations.filter { $0.relation.last_contribution_at != nil }
+    }
+
+    /// Every relation `user_org_relations` returns, in the server's order (warmest first). The side bar's
+    /// Contributing rows keep only the live and stalling ones (NukeNavigationModel.loadOrganizations).
+    static func loadAll(userId: String) async throws -> [Row] {
         let payload: Payload = try await SupabaseService.client
             .rpc("user_org_relations", params: ["p_user_id": userId])
             .execute().value
-        let warm = payload.relations.filter { $0.relation.state == "live" || $0.relation.state == "stalling" }
-        if !warm.isEmpty { return warm }
-        return payload.relations.filter { $0.relation.last_contribution_at != nil }
+        return payload.relations
     }
 }

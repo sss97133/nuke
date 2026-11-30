@@ -421,9 +421,9 @@ struct MarketTreemapView: View {
                 .foregroundStyle(.tint)
             }
         }
-        // Clear the floating Map/Pulse toggle that rides above (ExploreView), so the
-        // header + pivot row sit just beneath it as one continuous glass stack.
-        .padding(.top, 44).padding(.bottom, 8)
+        // The top-level Trends tab has no Nuke chrome above it any more (the lens toggle became the side
+        // bar), so the header sits at the safe area; a drilled page keeps its old spacing under the bar.
+        .padding(.top, isTop ? NukeSpace.sm : 44).padding(.bottom, 8)
         // UNIFORM frosted material (not a translucent color wash) so the header reads as
         // one consistent piece of chrome regardless of the cell hue beneath it — no
         // two-tone bleed, no seam showing through. Fades into the live market at its edge.

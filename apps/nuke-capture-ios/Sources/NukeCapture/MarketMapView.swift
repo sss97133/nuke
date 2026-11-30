@@ -1013,7 +1013,8 @@ struct CountyZIPDrill: View {
                 if let searchIssue { Text(searchIssue).font(.caption).foregroundStyle(.secondary) }
             }
             .padding(NukeSpace.md).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: NukeRadius.card, style: .continuous))
-            .padding(.horizontal, NukeSpace.md).padding(.top, 52)
+            // At the safe area: the lens toggle this used to clear is now the side bar / tab bar.
+            .padding(.horizontal, NukeSpace.md).padding(.top, NukeSpace.sm)
         }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {

@@ -38,9 +38,11 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     private var catalogStale = false
 
     private let imageManager = PHCachingImageManager()
-    private let scale = UIScreen.main.scale
+    /// The scene's display scale, read when a request is made (never `UIScreen.main`: iPhone Duo moves the
+    /// app between displays).
+    private var scale: CGFloat { SceneMetrics.displayScale }
     /// 3-up grid → ~130pt cells; 2x for retina crispness.
-    private lazy var thumbSize = CGSize(width: 130 * scale, height: 130 * scale)
+    private var thumbSize: CGSize { CGSize(width: 130 * scale, height: 130 * scale) }
 
     private override init() {
         let opts = PHFetchOptions()
@@ -324,7 +326,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         o.deliveryMode = .highQualityFormat
         o.resizeMode = .fast
         o.isNetworkAccessAllowed = allowNetwork
-        let side = max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * scale
+        let side = SceneMetrics.longestWindowSide * scale
         let target = CGSize(width: side, height: side)
         return await withCheckedContinuation { cont in
             imageManager.requestImage(

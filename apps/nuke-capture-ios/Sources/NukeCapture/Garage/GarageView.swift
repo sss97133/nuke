@@ -34,6 +34,9 @@ struct GarageView: View {
     @State private var agentVehicle: GarageVehicle?
     @State private var requests = ReadRequestGuard()
     @State private var openRoute: GarageRoute?
+    /// Library on a screen without a sidebar row for it (owner decision, 2026-11-30: small screens reach the
+    /// photo library through Garage). Full Photos access only, as the Library destination itself.
+    @State private var showLibrary = false
     @StateObject private var activity = GarageActivityStore()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -104,6 +107,9 @@ struct GarageView: View {
             }
         }
         .sheet(item: $logBookVehicle) { vehicle in GarageLogBookView(vehicle: vehicle) }
+        .sheet(isPresented: $showLibrary) {
+            LibraryView().presentationDragIndicator(.visible)
+        }
         .sheet(item: $agentVehicle) { vehicle in
             AgentChatView(vehicleId: vehicle.vehicle_id, backend: .vehicleAgent,
                           prompt: "Ask about \(vehicle.title.isEmpty ? "this vehicle" : vehicle.title)")
@@ -135,6 +141,13 @@ struct GarageView: View {
     private var utilitySection: some View {
         Section {
             UnorganizedPhotosRow(load: photos)
+            if MainTabView.currentPhotoStatus() == .authorized {
+                Button { showLibrary = true } label: {
+                    Label("Photo library", systemImage: "photo.on.rectangle.angled")
+                        .foregroundStyle(.primary)
+                }
+                .accessibilityIdentifier("garage.library")
+            }
             NavigationLink { SessionConfirmView() } label: {
                 Label("Organize photos", systemImage: "checklist")
             }
