@@ -44,7 +44,7 @@ describe('apiDocsHtml', () => {
     expect(developers).toContain('/llms.txt');
 
     const handler = readFileSync(resolve(ROOT, 'nuke_frontend/api/docs/index.ts'), 'utf8');
-    expect(handler).toContain("from '../../src/lib/apiDocsPage'");
+    expect(handler).toContain("from '../../src/lib/apiDocsPage.js'");
     expect(handler).toContain('apiDocsHtml()');
   });
 });
