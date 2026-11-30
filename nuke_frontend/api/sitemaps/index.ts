@@ -7,6 +7,8 @@ import {
   encodeSitemap,
   indexXmlOrFallback,
   restEnvFromProcess,
+  SITEMAP_CACHE,
+  SITEMAP_FALLBACK_CACHE,
   withBudget,
 } from '../../src/lib/sitemaps.js';
 
@@ -18,8 +20,8 @@ import {
 
 export const config = { maxDuration: 30 };
 
-function sendXml(res: VercelResponse, xml: string, acceptEncoding: unknown) {
-  const encoded = encodeSitemap(xml, acceptEncodingHeader(acceptEncoding));
+function sendXml(res: VercelResponse, xml: string, acceptEncoding: unknown, fallback = false) {
+  const encoded = encodeSitemap(xml, acceptEncodingHeader(acceptEncoding), fallback ? SITEMAP_FALLBACK_CACHE : SITEMAP_CACHE);
   res.status(200);
   for (const [k, v] of Object.entries(encoded.headers)) res.setHeader(k, v);
   return res.send(encoded.body);
@@ -34,13 +36,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const today = new Date().toISOString().slice(0, 10);
   try {
     const env = restEnvFromProcess();
-    if (!env) return sendXml(res, indexXmlOrFallback(null, null, today).xml, req.headers['accept-encoding']);
+    if (!env) return sendXml(res, indexXmlOrFallback(null, null, today).xml, req.headers['accept-encoding'], true);
     const counted = await withBudget(Promise.all([countPublicVehicles(env), countYearCohorts(env)]));
-    if (!counted) return sendXml(res, indexXmlOrFallback(null, null, today).xml, req.headers['accept-encoding']);
+    if (!counted) return sendXml(res, indexXmlOrFallback(null, null, today).xml, req.headers['accept-encoding'], true);
     const [vehicles, cohorts] = counted;
-    return sendXml(res, indexXmlOrFallback(vehicles, cohorts, today).xml, req.headers['accept-encoding']);
+    const { xml, fallback } = indexXmlOrFallback(vehicles, cohorts, today);
+    return sendXml(res, xml, req.headers['accept-encoding'], fallback);
   } catch {
     // A valid static urlset, not a 500: crawlers must not see a failed sitemap.
-    return sendXml(res, buildStaticSitemap(), req.headers['accept-encoding']);
+    return sendXml(res, buildStaticSitemap(), req.headers['accept-encoding'], true);
   }
 }

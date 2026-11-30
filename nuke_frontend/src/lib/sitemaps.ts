@@ -40,6 +40,7 @@ export const SITEMAP_PAGE = 1_000;
 export const SITEMAP_RANGE_CONCURRENCY = 10;
 export const SITEMAP_CACHE = 'public, s-maxage=86400, stale-while-revalidate=86400';
 export const SITEMAP_UNAVAILABLE = 'no-store';
+export const SITEMAP_FALLBACK_CACHE = 'public, s-maxage=60, stale-while-revalidate=30';
 
 export type RestEnv = { url: string; key: string };
 
@@ -232,7 +233,7 @@ export function indexXmlOrFallback(
   return { xml: buildFallbackIndex(today), fallback: true };
 }
 
-export const INDEX_COUNT_BUDGET_MS = 8_000;
+export const INDEX_COUNT_BUDGET_MS = 20_000;
 
 /** Resolve `null` if `promise` does not settle in `ms`, so the index can fall back before a platform timeout. */
 export function withBudget<T>(promise: Promise<T>, ms: number = INDEX_COUNT_BUDGET_MS): Promise<T | null> {
@@ -259,13 +260,17 @@ export function restEnvFromProcess(env: Record<string, string | undefined> = pro
   return { url, key };
 }
 
-export function encodeSitemap(xml: string, acceptEncoding: string | undefined): {
+export function encodeSitemap(
+  xml: string,
+  acceptEncoding: string | undefined,
+  cacheControl: string = SITEMAP_CACHE,
+): {
   body: Buffer | string;
   headers: Record<string, string>;
 } {
   const headers: Record<string, string> = {
     'Content-Type': 'application/xml; charset=utf-8',
-    'Cache-Control': SITEMAP_CACHE,
+    'Cache-Control': cacheControl,
     'Access-Control-Allow-Origin': '*',
     Vary: 'Accept-Encoding',
   };

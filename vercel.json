@@ -8,6 +8,11 @@
   "outputDirectory": "nuke_frontend/dist",
   "installCommand": "cd nuke_frontend && npm install",
   "framework": "vite",
+  "functions": {
+    "nuke_frontend/api/sitemaps/index.ts": { "maxDuration": 30 },
+    "nuke_frontend/api/sitemaps/vehicles/[chunk].ts": { "maxDuration": 60 },
+    "nuke_frontend/api/sitemaps/cohorts/[chunk].ts": { "maxDuration": 30 }
+  },
   "rewrites": [
     {
       "source": "/mcp/:path*",

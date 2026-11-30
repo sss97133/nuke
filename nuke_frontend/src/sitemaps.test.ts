@@ -12,6 +12,8 @@ import {
   buildUrlset,
   chunkCount,
   encodeSitemap,
+  SITEMAP_CACHE,
+  SITEMAP_FALLBACK_CACHE,
   indexLocs,
   indexXmlOrFallback,
   withBudget,
@@ -87,6 +89,14 @@ describe('sitemap helpers', () => {
     expect(gz.headers['Content-Encoding']).toBe('gzip');
     expect(gunzipSync(gz.body as Buffer).toString('utf8')).toBe(xml);
     expect(sitemapXml([])).toContain('<urlset');
+  });
+
+  it('uses a short cache on fallback so a stale 2-entry index is not kept for a day', () => {
+    const live = encodeSitemap(buildStaticSitemap(), undefined, SITEMAP_CACHE);
+    const fb = encodeSitemap(buildStaticSitemap(), undefined, SITEMAP_FALLBACK_CACHE);
+    expect(live.headers['Cache-Control']).toContain('s-maxage=86400');
+    expect(fb.headers['Cache-Control']).toContain('s-maxage=60');
+    expect(fb.headers['Cache-Control']).not.toContain('s-maxage=86400');
   });
 });
 

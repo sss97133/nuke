@@ -3,6 +3,11 @@
   "outputDirectory": "dist",
   "installCommand": "npm ci",
   "framework": "vite",
+  "functions": {
+    "api/sitemaps/index.ts": { "maxDuration": 30 },
+    "api/sitemaps/vehicles/[chunk].ts": { "maxDuration": 60 },
+    "api/sitemaps/cohorts/[chunk].ts": { "maxDuration": 30 }
+  },
   "rewrites": [
     {
       "source": "/mcp/:path*",
