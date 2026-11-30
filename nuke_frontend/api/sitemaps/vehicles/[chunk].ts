@@ -7,7 +7,7 @@ import {
   publicVehicleUrls,
   restEnvFromProcess,
   SITEMAP_UNAVAILABLE,
-} from '../../../src/lib/sitemaps';
+} from '../../../src/lib/sitemaps.js';
 
 // GET /sitemap-vehicles/:chunk.xml — up to 50,000 public vehicle URLs.
 

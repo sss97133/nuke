@@ -7,7 +7,7 @@ import {
   restEnvFromProcess,
   SITEMAP_UNAVAILABLE,
   yearCohortUrls,
-} from '../../../src/lib/sitemaps';
+} from '../../../src/lib/sitemaps.js';
 
 // GET /sitemap-cohorts/:chunk.xml — year-make-model cohort URLs, 50,000 per chunk.
 

@@ -1,14 +1,39 @@
 // Public sitemap index and 50k-URL vehicle / cohort chunks, served by nuke_frontend/api/sitemaps/.
 // PostgREST max_rows is 1,000, so each chunk is read as successive Range pages. Queries always
 // filter is_public and deleted_at, including when the service role key is used.
+//
+// This module is loaded by Vercel Node functions, which compile with Node16 module resolution
+// and cannot import local files without an explicit .js extension, and cannot depend on the
+// Edge middleware graph in discoveryFace.ts. XML helpers and paths live here so a function
+// boot cannot fail on a missing specifier.
 import { gzipSync } from 'node:zlib';
-import {
-  SITE,
-  cohortPath,
-  sitemapIndexXml,
-  sitemapXml,
-  type SitemapUrl,
-} from './discoveryFace';
+
+export const SITE = 'https://nuke.ag';
+
+export type SitemapUrl = { loc: string; lastmod?: string | null };
+
+function escapeXml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+export function sitemapXml(urls: SitemapUrl[]): string {
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    urls.map((u) => `  <url><loc>${escapeXml(u.loc)}</loc>${u.lastmod ? `<lastmod>${escapeXml(u.lastmod)}</lastmod>` : ''}</url>`).join('\n') +
+    '\n</urlset>\n';
+}
+
+export function sitemapIndexXml(sitemaps: SitemapUrl[]): string {
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    sitemaps.map((u) => `  <sitemap><loc>${escapeXml(u.loc)}</loc>${u.lastmod ? `<lastmod>${escapeXml(u.lastmod)}</lastmod>` : ''}</sitemap>`).join('\n') +
+    '\n</sitemapindex>\n';
+}
+
+/** Stable, lowercase canonical path for a year-make-model page (same as cohortReport.cohortPath). */
+export function cohortPath(make: string, model: string, year: number): string {
+  const m = encodeURIComponent(make.trim().toLowerCase());
+  const d = encodeURIComponent(model.trim().toLowerCase());
+  return `/cohort/${m}/${d}/${year}`;
+}
 
 export const SITEMAP_CHUNK = 50_000;
 export const SITEMAP_PAGE = 1_000;
@@ -92,8 +117,9 @@ async function restRange<T>(env: RestEnv, pathAndQuery: string, from: number, to
 }
 
 
-export function acceptEncodingHeader(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value.join(',') : value;
+export function acceptEncodingHeader(value: unknown): string | undefined {
+  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string').join(',');
+  return typeof value === 'string' ? value : undefined;
 }
 
 async function collectChunk<T, U>(
@@ -113,7 +139,7 @@ async function collectChunk<T, U>(
     const results = await Promise.all(batch.map((p) => restRange<T>(env, pathAndQuery, p.from, p.to)));
     for (let j = 0; j < results.length; j++) {
       const got = results[j];
-      if (!got.ok) return got;
+      if (!got.ok) return { ok: false, status: got.status };
       for (const row of got.value) {
         const mapped = mapRow(row);
         if (mapped) urls.push(mapped);
@@ -183,6 +209,23 @@ export function buildUrlset(urls: SitemapUrl[]): string {
 
 export function buildStaticSitemap(): string {
   return sitemapXml(STATIC_SITEMAP_URLS);
+}
+
+/** A valid sitemap document when live vehicle/cohort counts cannot be read: the static and work urlsets only. */
+export function buildFallbackIndex(today: string): string {
+  return buildSitemapIndex(0, 0, today);
+}
+
+/** Prefer the live index; if counts or env are missing, a valid index of static + work urlsets. Never empty, never an error payload. */
+export function indexXmlOrFallback(
+  vehicles: Read<number> | null,
+  cohorts: Read<number> | null,
+  today: string,
+): { xml: string; fallback: boolean } {
+  if (vehicles?.ok && cohorts?.ok) {
+    return { xml: buildSitemapIndex(vehicles.value, cohorts.value, today), fallback: false };
+  }
+  return { xml: buildFallbackIndex(today), fallback: true };
 }
 
 export function restEnvFromProcess(env: Record<string, string | undefined> = process.env): RestEnv | null {
