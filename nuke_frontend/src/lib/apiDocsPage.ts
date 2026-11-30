@@ -2,7 +2,7 @@
 // The page stays a Redoc viewer of /v1/openapi.json and adds a crawler-readable
 // summary of surfaces already documented as public, plus a pointer to the contract.
 
-import { SITE } from './discoveryFace';
+const SITE = 'https://nuke.ag';
 
 export const API_DOCS_PATH = '/api/docs';
 export const OPENAPI_PATH = '/v1/openapi.json';

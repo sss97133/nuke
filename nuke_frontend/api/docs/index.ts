@@ -11,7 +11,8 @@
 // /api/docs fell through to the mailbox 404 — same bug class as #273).
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { apiDocsHtml } from '../../src/lib/apiDocsPage';
+import { apiDocsHtml } from '../../src/lib/apiDocsPage.js';
+// Vercel Node16 compilation requires the explicit .js specifier.
 
 export default function handler(_req: VercelRequest, res: VercelResponse) {
   res.setHeader('content-type', 'text/html; charset=utf-8');
