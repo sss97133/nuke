@@ -3,6 +3,11 @@
   "outputDirectory": "dist",
   "installCommand": "npm ci",
   "framework": "vite",
+  "functions": {
+    "api/sitemaps/index.ts": { "maxDuration": 30 },
+    "api/sitemaps/vehicles/[chunk].ts": { "maxDuration": 120 },
+    "api/sitemaps/cohorts/[chunk].ts": { "maxDuration": 30 }
+  },
   "rewrites": [
     {
       "source": "/mcp/:path*",
@@ -90,11 +95,11 @@
     },
     {
       "source": "/sitemap-vehicles/:chunk.xml",
-      "destination": "/api/sitemaps/vehicles/:chunk"
+      "destination": "/api/sitemaps/vehicles/[chunk]?chunk=:chunk"
     },
     {
       "source": "/sitemap-cohorts/:chunk.xml",
-      "destination": "/api/sitemaps/cohorts/:chunk"
+      "destination": "/api/sitemaps/cohorts/[chunk]?chunk=:chunk"
     },
     {
       "source": "/api/sitemaps",

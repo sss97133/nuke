@@ -1,20 +1,46 @@
 // Public sitemap index and 50k-URL vehicle / cohort chunks, served by nuke_frontend/api/sitemaps/.
 // PostgREST max_rows is 1,000, so each chunk is read as successive Range pages. Queries always
 // filter is_public and deleted_at, including when the service role key is used.
+//
+// This module is loaded by Vercel Node functions, which compile with Node16 module resolution
+// and cannot import local files without an explicit .js extension, and cannot depend on the
+// Edge middleware graph in discoveryFace.ts. XML helpers and paths live here so a function
+// boot cannot fail on a missing specifier.
 import { gzipSync } from 'node:zlib';
-import {
-  SITE,
-  cohortPath,
-  sitemapIndexXml,
-  sitemapXml,
-  type SitemapUrl,
-} from './discoveryFace';
+
+export const SITE = 'https://nuke.ag';
+
+export type SitemapUrl = { loc: string; lastmod?: string | null };
+
+function escapeXml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+export function sitemapXml(urls: SitemapUrl[]): string {
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    urls.map((u) => `  <url><loc>${escapeXml(u.loc)}</loc>${u.lastmod ? `<lastmod>${escapeXml(u.lastmod)}</lastmod>` : ''}</url>`).join('\n') +
+    '\n</urlset>\n';
+}
+
+export function sitemapIndexXml(sitemaps: SitemapUrl[]): string {
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    sitemaps.map((u) => `  <sitemap><loc>${escapeXml(u.loc)}</loc>${u.lastmod ? `<lastmod>${escapeXml(u.lastmod)}</lastmod>` : ''}</sitemap>`).join('\n') +
+    '\n</sitemapindex>\n';
+}
+
+/** Stable, lowercase canonical path for a year-make-model page (same as cohortReport.cohortPath). */
+export function cohortPath(make: string, model: string, year: number): string {
+  const m = encodeURIComponent(make.trim().toLowerCase());
+  const d = encodeURIComponent(model.trim().toLowerCase());
+  return `/cohort/${m}/${d}/${year}`;
+}
 
 export const SITEMAP_CHUNK = 50_000;
 export const SITEMAP_PAGE = 1_000;
-export const SITEMAP_RANGE_CONCURRENCY = 10;
+export const SITEMAP_RANGE_CONCURRENCY = 20;
 export const SITEMAP_CACHE = 'public, s-maxage=86400, stale-while-revalidate=86400';
 export const SITEMAP_UNAVAILABLE = 'no-store';
+export const SITEMAP_FALLBACK_CACHE = 'public, s-maxage=60, stale-while-revalidate=30';
 
 export type RestEnv = { url: string; key: string };
 
@@ -92,8 +118,9 @@ async function restRange<T>(env: RestEnv, pathAndQuery: string, from: number, to
 }
 
 
-export function acceptEncodingHeader(value: string | string[] | undefined): string | undefined {
-  return Array.isArray(value) ? value.join(',') : value;
+export function acceptEncodingHeader(value: unknown): string | undefined {
+  if (Array.isArray(value)) return value.filter((v): v is string => typeof v === 'string').join(',');
+  return typeof value === 'string' ? value : undefined;
 }
 
 async function collectChunk<T, U>(
@@ -112,13 +139,17 @@ async function collectChunk<T, U>(
     const batch = pages.slice(i, i + SITEMAP_RANGE_CONCURRENCY);
     const results = await Promise.all(batch.map((p) => restRange<T>(env, pathAndQuery, p.from, p.to)));
     for (let j = 0; j < results.length; j++) {
+      // Vercel's Node16 compile does not narrow `Read<T[]>` after `!got.ok` when T is generic
+      // (or when the value was indexed), so `got.status` was a TS2339 and the chunk functions
+      // were dropped from the build output ("Requested function was not found").
       const got = results[j];
-      if (!got.ok) return got;
+      if (!got || got.ok === false) return got && got.ok === false ? got : { ok: false, status: null };
       for (const row of got.value) {
         const mapped = mapRow(row);
         if (mapped) urls.push(mapped);
       }
-      if (got.value.length < batch[j].to - batch[j].from + 1) return { ok: true, value: urls };
+      const page = batch[j];
+      if (page && got.value.length < page.to - page.from + 1) return { ok: true, value: urls };
     }
   }
   return { ok: true, value: urls };
@@ -185,6 +216,42 @@ export function buildStaticSitemap(): string {
   return sitemapXml(STATIC_SITEMAP_URLS);
 }
 
+/** A valid sitemap document when live vehicle/cohort counts cannot be read: the static and work urlsets only. */
+export function buildFallbackIndex(today: string): string {
+  return buildSitemapIndex(0, 0, today);
+}
+
+/** Prefer the live index; if counts or env are missing, a valid index of static + work urlsets. Never empty, never an error payload. */
+export function indexXmlOrFallback(
+  vehicles: Read<number> | null,
+  cohorts: Read<number> | null,
+  today: string,
+): { xml: string; fallback: boolean } {
+  if (vehicles?.ok && cohorts?.ok) {
+    return { xml: buildSitemapIndex(vehicles.value, cohorts.value, today), fallback: false };
+  }
+  return { xml: buildFallbackIndex(today), fallback: true };
+}
+
+export const INDEX_COUNT_BUDGET_MS = 25_000;
+
+/** Resolve `null` if `promise` does not settle in `ms`, so the index can fall back before a platform timeout. */
+export function withBudget<T>(promise: Promise<T>, ms: number = INDEX_COUNT_BUDGET_MS): Promise<T | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
+
 export function restEnvFromProcess(env: Record<string, string | undefined> = process.env): RestEnv | null {
   const url = (env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim();
   // Service role lists reliably; the query still requires is_public and a null deleted_at.
@@ -193,13 +260,17 @@ export function restEnvFromProcess(env: Record<string, string | undefined> = pro
   return { url, key };
 }
 
-export function encodeSitemap(xml: string, acceptEncoding: string | undefined): {
+export function encodeSitemap(
+  xml: string,
+  acceptEncoding: string | undefined,
+  cacheControl: string = SITEMAP_CACHE,
+): {
   body: Buffer | string;
   headers: Record<string, string>;
 } {
   const headers: Record<string, string> = {
     'Content-Type': 'application/xml; charset=utf-8',
-    'Cache-Control': SITEMAP_CACHE,
+    'Cache-Control': cacheControl,
     'Access-Control-Allow-Origin': '*',
     Vary: 'Accept-Encoding',
   };

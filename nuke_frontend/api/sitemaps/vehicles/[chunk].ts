@@ -7,11 +7,11 @@ import {
   publicVehicleUrls,
   restEnvFromProcess,
   SITEMAP_UNAVAILABLE,
-} from '../../../src/lib/sitemaps';
+} from '../../../src/lib/sitemaps.js';
 
 // GET /sitemap-vehicles/:chunk.xml — up to 50,000 public vehicle URLs.
 
-export const config = { maxDuration: 60 };
+export const config = { maxDuration: 120 };
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -26,7 +26,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!env) return res.status(500).json({ error: 'Server misconfigured' });
 
   const got = await publicVehicleUrls(env, chunk);
-  if (!got.ok) {
+  if (got.ok === false) {
     res.setHeader('Cache-Control', SITEMAP_UNAVAILABLE);
     return res.status(503).json({ error: 'upstream unavailable', upstream_status: got.status });
   }

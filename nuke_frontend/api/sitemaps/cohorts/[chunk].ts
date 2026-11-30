@@ -7,7 +7,7 @@ import {
   restEnvFromProcess,
   SITEMAP_UNAVAILABLE,
   yearCohortUrls,
-} from '../../../src/lib/sitemaps';
+} from '../../../src/lib/sitemaps.js';
 
 // GET /sitemap-cohorts/:chunk.xml — year-make-model cohort URLs, 50,000 per chunk.
 
@@ -26,7 +26,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!env) return res.status(500).json({ error: 'Server misconfigured' });
 
   const got = await yearCohortUrls(env, chunk);
-  if (!got.ok) {
+  if (got.ok === false) {
     res.setHeader('Cache-Control', SITEMAP_UNAVAILABLE);
     return res.status(503).json({ error: 'upstream unavailable', upstream_status: got.status });
   }

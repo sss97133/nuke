@@ -12,7 +12,11 @@ import {
   buildUrlset,
   chunkCount,
   encodeSitemap,
+  SITEMAP_CACHE,
+  SITEMAP_FALLBACK_CACHE,
   indexLocs,
+  indexXmlOrFallback,
+  withBudget,
   parseChunkParam,
   parseContentRangeTotal,
 } from './lib/sitemaps';
@@ -86,6 +90,14 @@ describe('sitemap helpers', () => {
     expect(gunzipSync(gz.body as Buffer).toString('utf8')).toBe(xml);
     expect(sitemapXml([])).toContain('<urlset');
   });
+
+  it('uses a short cache on fallback so a stale 2-entry index is not kept for a day', () => {
+    const live = encodeSitemap(buildStaticSitemap(), undefined, SITEMAP_CACHE);
+    const fb = encodeSitemap(buildStaticSitemap(), undefined, SITEMAP_FALLBACK_CACHE);
+    expect(live.headers['Cache-Control']).toContain('s-maxage=86400');
+    expect(fb.headers['Cache-Control']).toContain('s-maxage=60');
+    expect(fb.headers['Cache-Control']).not.toContain('s-maxage=86400');
+  });
 });
 
 describe('robots.txt', () => {
@@ -111,5 +123,43 @@ describe('robots.txt', () => {
     expect(gpt).toMatch(/Allow:\s+\//);
     expect(gpt).toMatch(/Disallow:\s+\/api\//);
     expect(gpt).toMatch(/Allow:\s+\/api\/docs/);
+  });
+});
+
+describe('index fallback', () => {
+  it('returns the live index when both counts succeed', () => {
+    const { xml, fallback } = indexXmlOrFallback(
+      { ok: true, value: 50_001 },
+      { ok: true, value: 110 },
+      '2026-11-30',
+    );
+    expect(fallback).toBe(false);
+    expect(xml).toContain('sitemap-vehicles/1.xml');
+    expect(xml).toContain('sitemap-cohorts/0.xml');
+    expect(xml).toContain('</sitemapindex>');
+  });
+
+  it('falls back to a valid index of static and work urlsets when a count is missing', () => {
+    const missing = indexXmlOrFallback(null, null, '2026-11-30');
+    const unread = indexXmlOrFallback({ ok: false, status: 503 }, { ok: true, value: 10 }, '2026-11-30');
+    for (const got of [missing, unread]) {
+      expect(got.fallback).toBe(true);
+      expect(got.xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+      expect(got.xml).toContain('<sitemapindex ');
+      expect(got.xml).toContain('https://nuke.ag/sitemap-static.xml');
+      expect(got.xml).toContain('https://nuke.ag/sitemap-work.xml');
+      expect(got.xml).not.toContain('sitemap-vehicles/');
+      expect(got.xml).not.toContain('sitemap-cohorts/');
+    }
+  });
+});
+
+describe('withBudget', () => {
+  it('returns the value when the promise settles in time', async () => {
+    await expect(withBudget(Promise.resolve(7), 200)).resolves.toBe(7);
+  });
+
+  it('returns null when the promise exceeds the budget, so the index can fall back', async () => {
+    await expect(withBudget(new Promise(() => undefined), 20)).resolves.toBeNull();
   });
 });
