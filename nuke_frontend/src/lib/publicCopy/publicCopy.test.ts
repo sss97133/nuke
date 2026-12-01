@@ -39,7 +39,7 @@ describe('public copy layer', () => {
     for (const t of ['Inventory reader reports an error', 'Discovery failed to parse listings', '0 bids · 0 snapshots',
       'Reader: vehicle_labor_appraisal · vehicle_labor_appraisal/20261125073000.1', 'Queued for extraction', 'No receipts in window',
       'Source: vehicle_listing_state']) expect(isInternalCopy(t)).toBe(true);
-    for (const t of ['1970 Porsche 911T Targa', 'Current bid $45,000', 'Sold on Bring a Trailer', 'No reserve'])
+    for (const t of ['1970 Porsche 911T Targa', '2020 Land Rover Discovery Sport', 'Current bid $45,000', 'Sold on Bring a Trailer', 'No reserve'])
       expect(publicText(t)).toBe(t);
   });
 

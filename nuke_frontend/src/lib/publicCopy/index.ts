@@ -149,7 +149,7 @@ export function publicTimeLeft(endIso: string | null | undefined, now: number = 
 
 /* ─── 3. No machine wording ─── */
 
-const INTERNAL_WORDS = /\b(readers?|extractors?|extraction|extracted|queues?|queued|queueing|jobs?|snapshots?|receipts?|ingest\w*|pipelines?|cron|backfill\w*|discovery|scrap(?:e|er|ers|ed|ing)|crawl\w*|polled|polling|provenance pending|landing unverified|coverage unverified|inventory check)\b/i;
+const INTERNAL_WORDS = /\b(readers?|extractors?|extraction|extracted|queues?|queued|queueing|jobs?|snapshots?|receipts?|ingest\w*|pipelines?|cron|backfill\w*|discovery (?:enabled|failed|feeds?|attempts?|is blocked|disabled)|scrap(?:e|er|ers|ed|ing)|crawl\w*|polled|polling|provenance pending|landing unverified|coverage unverified|inventory check)\b/i;
 /** snake_case identifiers (table, function or job names) and job ids such as `name/20261125073000.1`. */
 const INTERNAL_IDENTIFIER = /\b[a-z][a-z0-9]*_[a-z0-9_]+\b|\b\w+\/\d{10,}(?:\.\d+)?\b/;
 
