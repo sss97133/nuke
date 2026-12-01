@@ -692,8 +692,16 @@ struct ProfileView: View {
     @ViewBuilder private var liveNowSection: some View {
         Section {
             ForEach(liveListings) { listing in
-                LiveListingCard(listing: listing, title: liveTitle(listing),
-                                onOpen: { openLiveVehicleId = listing.garageVehicleId })
+                Button { openLiveVehicleId = listing.garageVehicleId } label: {
+                    NukeLiveStrip(listing: listing, title: liveTitle(listing))
+                        .padding(.horizontal, NukeSpace.md + 2).padding(.vertical, NukeSpace.md)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .nukeSurface()
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(Text("Opens the vehicle profile"))
+                .accessibilityIdentifier("liveListing.\(listing.garageVehicleId)")
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -741,39 +749,24 @@ struct ProfileView: View {
 
     @ViewBuilder private func garageRow(_ v: GarageVehicle) -> some View {
         Button { openVehicle = v } label: {
-            HStack(spacing: NukeSpace.md) {
-                // The car leads: a big photo, not a postage stamp.
-                NukePhoto(url: NukeImage.thumb(v.image_url, width: 300), maxPixel: 480)
-                    .frame(width: 104, height: 78)
-                    .clipShape(RoundedRectangle(cornerRadius: NukeRadius.small, style: .continuous))
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(v.title)
-                        .font(.nukeCardTitle)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(2)
-                    Text(v.image_count > 0 ? NukeDisplay.count(v.image_count, "photo") : "No photos yet")
-                        .font(.footnote).monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    if v.relationship != "owner" {
-                        Text(v.relationshipLabel)
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let detail = v.relationshipDetail {
-                        Text(detail).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let period = v.relationshipPeriod {
-                        Text(period).font(.caption).foregroundStyle(.secondary)
-                    }
+            // No estimate on a garage row: get_user_garage's current_value is the class-stratified
+            // model estimate that the vehicle page hides unless the market defends it (#1065, the
+            // web's marketDefends), and the garage reader carries no such verdict. It returns when
+            // the reader does (review round two, 2026-10-13).
+            NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(v.image_url, width: 300), maxPixel: 480,
+                            name: v.title,
+                            detail: v.image_count > 0 ? NukeDisplay.count(v.image_count, "photo") : "No photos yet",
+                            showsChevron: true) {
+                if v.relationship != "owner" {
+                    Text(v.relationshipLabel).font(.footnote).foregroundStyle(.secondary)
                 }
-                Spacer()
-                // No estimate on a garage row: get_user_garage's current_value is the class-stratified
-                // model estimate that the vehicle page hides unless the market defends it (#1065, the
-                // web's marketDefends), and the garage reader carries no such verdict. It returns when
-                // the reader does (review round two, 2026-10-13).
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                if let detail = v.relationshipDetail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                if let period = v.relationshipPeriod {
+                    Text(period).font(.caption).foregroundStyle(.secondary)
+                }
             }
-            .frame(minHeight: NukeSize.minTap)
-            .contentShape(Rectangle())
         }
     }
 

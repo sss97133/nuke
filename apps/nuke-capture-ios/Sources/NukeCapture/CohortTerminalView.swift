@@ -247,7 +247,7 @@ struct CohortTerminalView: View {
                                                 trim: nil, primary_image_url: nil, city: nil, state: nil)
             }
         }) { sale in
-            SaleCard(sale: sale, onOpenProfile: { vid in pendingPush = vid; cardSale = nil })
+            SaleSnapshotSheet(sale: sale, onOpenProfile: { vid in pendingPush = vid; cardSale = nil })
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -923,7 +923,8 @@ private struct VehicleSnapshot: Decodable {
     let primary_image_url: String?
 }
 
-private struct SaleCard: View {
+/// A sale dot's snapshot: the board-size vehicle card with the sold price beside its word and a sold-fact row.
+private struct SaleSnapshotSheet: View {
     let sale: SalePoint
     let onOpenProfile: (String) -> Void
     @State private var v: VehicleSnapshot?
@@ -939,70 +940,45 @@ private struct SaleCard: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ZStack {
-                    Color(.secondarySystemFill)
-                    if let url = v?.primary_image_url {
-                        CachedAsyncImage(url: NukeImage.thumb(url, width: 900)) { i in
-                            i.resizable().scaledToFill()
-                        } placeholder: { ProgressView() }
-                    } else if loaded {
-                        Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.secondary)
-                    } else { ProgressView() }
+            NukeVehicleCard(size: .board, photoURL: NukeImage.thumb(v?.primary_image_url, width: 900), maxPixel: 1000,
+                            name: loaded || v != nil ? title : "Loading…",
+                            price: NukeCardPrice(label: "Sold", amount: money(sale.price))) {
+                // The sold-fact row: miles, where and when, each beside its own word.
+                Text([sale.miles.map { "\($0.formatted(.number)) mi" } ?? "Miles unrecorded",
+                      prettySource(sale.source), dateLabel].joined(separator: " · "))
+                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+
+                if loadFailed {
+                    HStack(spacing: 8) {
+                        Text("We couldn't load this car's details.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Try again") { Task { await loadSnapshot() } }
+                            .font(.footnote.weight(.semibold))
+                            .frame(minHeight: NukeSize.minTap)
+                    }
                 }
-                .frame(maxWidth: .infinity).frame(height: 200).clipped()
 
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(title).font(.title3.weight(.semibold))
+                Button { onOpenProfile(sale.vehicleId ?? "") } label: {
+                    Label("Open full profile", systemImage: "arrow.right").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+                .disabled(sale.vehicleId == nil)
+                .padding(.top, NukeSpace.sm)
 
-                    if loadFailed {
-                        HStack(spacing: 8) {
-                            Text("We couldn't load this car's details.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Try again") { Task { await loadSnapshot() } }
-                                .font(.footnote.weight(.semibold))
-                                .frame(minHeight: NukeSize.minTap)
-                        }
-                    }
-
-                    // The snapshot — the factors that matter, read at a glance.
-                    HStack(alignment: .top, spacing: 0) {
-                        factor("SOLD", money(sale.price))
-                        factor("MILES", sale.miles.map { "\($0.formatted(.number))" } ?? "—")
-                    }
-                    HStack(alignment: .top, spacing: 0) {
-                        factor("SOURCE", prettySource(sale.source))
-                        factor("DATE", dateLabel)
-                    }
-
-                    Button { onOpenProfile(sale.vehicleId ?? "") } label: {
-                        HStack { Text("Open full profile"); Spacer(); Image(systemName: "arrow.right") }
-                            .font(.callout.weight(.medium))
-                            .padding()
+                // The price's OWN evidence: the listing where this sale happened.
+                // A price with no reachable source is an assertion; this makes the
+                // dot drill to the auction page that proves it. Absent url → no
+                // fake affordance (honest: the sale carries no captured source).
+                if let u = sale.url, !u.isEmpty, let url = URL(string: u) {
+                    Link(destination: url) {
+                        Label("View listing · \(prettySource(sale.source))", systemImage: "arrow.up.right")
                             .frame(maxWidth: .infinity)
-                            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     }
-                    .buttonStyle(.plain)
-                    .disabled(sale.vehicleId == nil)
-
-                    // The price's OWN evidence: the listing where this sale happened.
-                    // A price with no reachable source is an assertion; this makes the
-                    // dot drill to the auction page that proves it. Absent url → no
-                    // fake affordance (honest: the sale carries no captured source).
-                    if let u = sale.url, !u.isEmpty, let url = URL(string: u) {
-                        Link(destination: url) {
-                            HStack { Text("View listing"); Spacer()
-                                Text(prettySource(sale.source)).foregroundStyle(.secondary)
-                                Image(systemName: "arrow.up.right") }
-                                .font(.callout.weight(.medium))
-                                .padding()
-                                .frame(maxWidth: .infinity)
-                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
-                        }
-                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
                 }
-                .padding(16)
             }
         }
         .task { await loadSnapshot() }
@@ -1021,14 +997,6 @@ private struct SaleCard: View {
             loadFailed = true
             NSLog("NukeCapture sale snapshot load failed: %@", String(describing: error))
         }
-    }
-
-    @ViewBuilder private func factor(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
-            Text(value).font(.system(.title3, design: .monospaced).weight(.medium))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -203,25 +203,16 @@ struct OrganizationView: View {
     }
 
     @ViewBuilder private func vehicleRow(_ v: OrgPage.Vehicle) -> some View {
-        HStack(spacing: 12) {
-            CachedAsyncImage(url: NukeImage.thumb(v.image_url, width: 170), maxPixel: 170) { img in
-                img.resizable().scaledToFill()
-            } placeholder: {
-                Color.secondary.opacity(0.12)
+        NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(v.image_url, width: 300), maxPixel: 300,
+                        name: v.title.isEmpty ? "Vehicle" : v.title) {
+            HStack(spacing: 4) {
+                Circle().fill(RelationWeight.color(v.relation)).frame(width: 6, height: 6)
+                Text([RelationWeight.word(v.relation),
+                      RelationWeight.ago(v.relation.last_contribution_at)].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            .frame(width: 56, height: 56)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(v.title.isEmpty ? "Vehicle" : v.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                HStack(spacing: 4) {
-                    Circle().fill(RelationWeight.color(v.relation)).frame(width: 6, height: 6)
-                    Text([RelationWeight.word(v.relation),
-                          RelationWeight.ago(v.relation.last_contribution_at)].compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if let r = v.relationship_type, !r.isEmpty {
-                    Text(words(r)).font(.caption2).foregroundStyle(.tertiary)
-                }
+            if let r = v.relationship_type, !r.isEmpty {
+                Text(words(r)).font(.caption2).foregroundStyle(.tertiary)
             }
         }
     }

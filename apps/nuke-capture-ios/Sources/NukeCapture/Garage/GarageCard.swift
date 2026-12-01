@@ -38,7 +38,7 @@ struct GarageCard: View {
             photo
             VStack(alignment: .leading, spacing: 4) {
                 if let live {
-                    LiveListingCard.Strip(listing: live)
+                    NukeLiveStrip(listing: live)
                         .padding(.bottom, 6)
                 }
                 head
@@ -111,15 +111,9 @@ struct GarageCard: View {
             .accessibilityIdentifier("garage.card.photo.\(vehicle.vehicle_id)")
     }
 
-    // A fixed-size box is the sizer and the image an overlay that fills and clips (BuildStoryHero.pager).
+    // The shared photo primitive (NukePhoto): a fixed box that sizes the page, the image filling and clipping inside it.
     private func pagePhoto(_ url: String) -> some View {
-        Color(.secondarySystemFill)
-            .overlay {
-                CachedAsyncImage(url: NukeImage.thumb(url, width: 800)) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: { Color(.tertiarySystemFill) }
-            }
-            .clipped()
+        NukePhoto(url: NukeImage.thumb(url, width: 800), maxPixel: 1000)
             .contentShape(Rectangle())
     }
 

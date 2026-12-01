@@ -140,13 +140,19 @@ struct ExplorePagerCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            VStack(alignment: .leading, spacing: NukeSpace.md) {
-                pager
-                indicator
-                titleBlock
+            NukeVehicleCard(size: .feed, name: item.title, year: item.year, make: item.make,
+                            detail: item.location,
+                            media: AnyView(VStack(spacing: NukeSpace.md) { pager; indicator }),
+                            onOpen: openProfile) {
+                feedFacts
             }
             .contextMenu { menu } preview: {
-                ExploreCardPreview(item: item) { record(.press) }
+                // What the long press lifts: the same card at tile size.
+                NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(item.image, width: 800), maxPixel: 1000,
+                                name: item.title, detail: item.subtitle)
+                    .padding(NukeSpace.md)
+                    .frame(width: 320)
+                    .onAppear { record(.press) }
             }
             actions
             if let followMessage {
@@ -241,7 +247,6 @@ struct ExplorePagerCard: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: NukeRadius.hero, style: .continuous))
-            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
             .accessibilityElement(children: .contain)
     }
 
@@ -362,57 +367,27 @@ struct ExplorePagerCard: View {
         .accessibilityLabel(Text("Page: \(selected.kind.rawValue)"))
     }
 
-    private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: NukeSpace.xs) {
-            identityRow
-            if let location = item.location, !location.isEmpty {
-                Text(location).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(1)
-            }
-            if let facts = NukeDisplay.joined([item.facts, item.seen]) {
-                Text(facts).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(2)
-            }
-            let traits = ExploreVehicleTraits.of(item)
-            if !traits.chips.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(traits.chips, id: \.self) { chip in
-                        Text(chip)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .glassEffect(.regular, in: .capsule)
-                    }
-                }
-                .padding(.top, 2)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(traits.chips.joined(separator: ", ")))
-            }
-            ExploreSourceDoor(item: item, onDrill: onDrill).padding(.top, 2)
+    /// The feed card's footer: what the listing says (facts, when it was seen), the configuration chips and the
+    /// source door. The name, year and make wordmark, and location are the card's own (NukeVehicleCard, feed).
+    @ViewBuilder private var feedFacts: some View {
+        if let facts = NukeDisplay.joined([item.facts, item.seen]) {
+            Text(facts).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(2)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, NukeSpace.xs)
-        .contentShape(Rectangle())
-        .onTapGesture { openProfile() }
-    }
-
-    /// Year plus the bundled make wordmark (falling back to the make's name when there is no asset), then the
-    /// recorded title. The title stays a `Text` so VoiceOver and UI tests that look up `staticTexts[title]`
-    /// still find it; a container accessibilityLabel is not a static text. Never invents a logo.
-    @ViewBuilder private var identityRow: some View {
-        if item.year != nil || !(item.make ?? "").isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .center, spacing: 8) {
-                    if let year = item.year {
-                        Text(String(year)).font(.nukeCardTitle)
-                    }
-                    if let make = item.make, !make.isEmpty {
-                        MakeIdentityView(make: make, height: 20)
-                    }
+        let traits = ExploreVehicleTraits.of(item)
+        if !traits.chips.isEmpty {
+            HStack(spacing: 6) {
+                ForEach(traits.chips, id: \.self) { chip in
+                    Text(chip)
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .glassEffect(.regular, in: .capsule)
                 }
-                .accessibilityHidden(true)
-                Text(item.title).font(.nukeCardTitle).lineLimit(2)
             }
-        } else {
-            Text(item.title).font(.nukeCardTitle).lineLimit(2)
+            .padding(.top, 2)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(traits.chips.joined(separator: ", ")))
         }
+        ExploreSourceDoor(item: item, onDrill: onDrill).padding(.top, 2)
     }
 
     // MARK: Actions under the card
@@ -668,27 +643,5 @@ private struct ExploreActionLabel: View {
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, minHeight: NukeSize.minTap)
         .contentShape(Rectangle())
-    }
-}
-
-/// What the long press lifts: the cover, the name and the line under it.
-private struct ExploreCardPreview: View {
-    let item: ExploreFeedItem
-    let onShow: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            NukePhoto(url: NukeImage.thumb(item.image, width: 800), maxPixel: 1000)
-                .aspectRatio(NukeSize.heroPhotoAspect, contentMode: .fit)
-                .clipped()
-            Text(item.title).font(.nukeCardTitle).lineLimit(2).padding(.horizontal, NukeSpace.md)
-            if let subtitle = item.subtitle {
-                Text(subtitle).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(2)
-                    .padding(.horizontal, NukeSpace.md)
-            }
-        }
-        .padding(.bottom, NukeSpace.md)
-        .frame(width: 320)
-        .onAppear(perform: onShow)
     }
 }
