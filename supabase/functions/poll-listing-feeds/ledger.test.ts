@@ -536,6 +536,25 @@ Deno.test('feed allocations share remaining slots and redistribute empty or refu
   equal(createIntakeBudget(intakeThrottle({ max_ingests: 0 }), 0, () => 0).feedAllowance(1, 20), 0);
 });
 
+Deno.test('due Craigslist tiers share slots so a stale higher tier is not starved', () => {
+  const now = NOW.getTime();
+  const hoursAgo = (h: number) => new Date(now - h * 3600000).toISOString();
+  const feeds = [
+    ...Array.from({ length: 20 }, (_, i) => ({
+      source_slug: 'craigslist', id: `t1-${i}`,
+      search_criteria: { tier: 1 }, last_polled_at: hoursAgo(7), poll_interval_minutes: 360,
+    })),
+    ...Array.from({ length: 20 }, (_, i) => ({
+      source_slug: 'craigslist', id: `t5-${i}`,
+      search_criteria: { tier: 5 }, last_polled_at: hoursAgo(24 * 8), poll_interval_minutes: 35,
+    })),
+  ];
+  const selected = selectIntakeFeeds(feeds, 10, intakeThrottle(), now);
+  equal(selected.map(f => f.search_criteria.tier), [1, 5, 1, 5, 1, 5, 1, 5, 1, 5]);
+  equal(selectIntakeFeeds(feeds.filter(f => f.search_criteria.tier === 5), 4, intakeThrottle(), now)
+    .map(f => f.search_criteria.tier), [5, 5, 5, 5]);
+});
+
 Deno.test('latest source visit outranks its old metro feeds; billing errors persist a six-hour backoff', () => {
   const now = NOW.getTime();
   const feeds = [{ source_slug: 'craigslist', last_polled_at: new Date(now - 86400000).toISOString() },
