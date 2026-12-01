@@ -8,6 +8,11 @@
 // SEARCH (≥2 chars): the existing vehicles query → a photo grid of individuals,
 //   plus a COHORT row that pushes CohortTerminalView (the reverse-DSO instrument).
 // Cells/rows PUSH via .navigationDestination — back chevron, never a dead-end.
+//
+// SIDEBAR-FIRST (iPhone Duo phase 1, 2026-11-30): each lens is its own system Tab (MainTabView), so
+// the side bar / tab bar / sidebar switches lenses and Nuke draws no segmented control. One ExploreView
+// per lens: Browse, Auctions, Map and Trends land on their market read; Search is the universal-search
+// door (the Search tab). The fields live in NukeNavigationModel so a fold or rotation keeps them.
 // Reuses VehicleHeaderRow + CohortTerminalView. anon client only (explore-without-auth).
 
 import SwiftUI
@@ -63,14 +68,32 @@ struct MarketMake: Decodable, Identifiable {
 }
 
 struct ExploreView: View {
-    @State private var query: String = {
-        #if DEBUG
-        // Screenshot loop: NUKE_DEBUG_EXPLORE_QUERY="k5 blazer" lands on the search
-        // results deterministically (same NUKE_DEBUG_* convention; DEBUG only).
-        if let q = ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_QUERY"], !q.isEmpty { return q }
-        #endif
-        return ""
-    }()
+    /// Which market read this tab shows (one Tab per lens in MainTabView).
+    let lens: MarketLens
+    @Environment(NukeNavigationModel.self) private var nav
+
+    /// The lens's own field, kept in the navigation model: Search's query, the Map's ZIP-or-car.
+    /// Browse, Auctions and Trends have no field (search is its own tab).
+    private var query: String {
+        get {
+            switch lens {
+            case .search: return nav.searchQuery
+            case .map: return nav.mapQuery
+            default: return ""
+            }
+        }
+        nonmutating set {
+            switch lens {
+            case .search: nav.searchQuery = newValue
+            case .map: nav.mapQuery = newValue
+            default: break
+            }
+        }
+    }
+    private var queryBinding: Binding<String> {
+        Binding(get: { query }, set: { query = $0 })
+    }
+
     @State private var metros: [MarketMetro] = []
     @State private var results: [VehicleHeaderRow] = []
     @State private var loadingFeed = false
@@ -84,26 +107,6 @@ struct ExploreView: View {
     // The Worklight: report the stage, never a blank spinner; a stall reads as an
     // honest failure with retry, never "nothing here".
     @State private var feedStage = "Reading the market…"
-    // Landing has two lenses on the SAME market: the metro list (where) and the
-    // treemap (what, by volume). Both drill into the cohort terminal.
-    @State private var landingMode: LandingMode = {
-        #if DEBUG
-        // Screenshot loop: NUKE_DEBUG_EXPLORE_MODE=pulse roots straight on the treemap
-        // (matches the NUKE_DEBUG_* deep-link pattern; DEBUG only, never ships).
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "pulse" { return .treemap }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "live" { return .live }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "feed" { return .feed }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "listings" { return .listings }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "map" { return .map }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "map" { return .map }
-        #endif
-        // Land where the web Market tab lands: the open board, the one population with a
-        // recorded clock (market_pulse_live). Map, Pulse and Listings stay one tap away.
-        // Land on the passive picture feed (live lots + new classifieds); the lenses
-        // stay one tap away in the toggle.
-        return .feed
-    }()
-    enum LandingMode: Hashable { case metros, treemap, map, live, listings, feed }
 
     // Two big photos across, 12pt gutters — the SEARCH-results grid. Photos lead; names sit beneath.
     private let columns = [GridItem(.flexible(), spacing: NukeSpace.md), GridItem(.flexible(), spacing: NukeSpace.md)]
@@ -114,8 +117,9 @@ struct ExploreView: View {
         let term = query.trimmingCharacters(in: .whitespaces)
         // Keep ZIP entry on the map, including intermediate digits while typing.
         // Vehicle searches still use the established result/cohort destinations.
-        if landingMode == .map && !term.isEmpty && term.count <= 10 &&
+        if lens == .map && !term.isEmpty && term.count <= 10 &&
             term.allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "-" }) { return false }
+        guard lens == .search || lens == .map else { return false }
         return term.count >= 2
     }
 
@@ -255,16 +259,27 @@ struct ExploreView: View {
         return false
     }
 
+    /// Whether this lens is the destination on screen (the Browse tab also carries the narrow bar's lens).
+    private var isOnScreen: Bool {
+        switch lens {
+        case .search: return nav.destination == .search
+        case .map: return nav.destination == .map || (nav.narrowTabBar && nav.destination == .browse)
+        default: return true
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Group {
                 if isSearching {
                     searchResults
+                } else if lens == .search {
+                    searchStart
                 } else {
                     marketLanding
                 }
             }
-            .navigationTitle("Explore")
+            .navigationTitle(lens.title)
             .navigationBarTitleDisplayMode(.inline)
             // The search field lives in the navigation bar, so the bar stays visible:
             // hiding it on the landing hid search entirely.
@@ -274,7 +289,10 @@ struct ExploreView: View {
             // The navigation bar stays visible: .searchable lives in it, so hiding it on the
             // landing hid the ONLY search field (the Map's "search a ZIP" prompt and vehicle
             // search were unreachable until something else set the query).
-            .searchable(text: $query, prompt: landingMode == .map ? "ZIP code or car" : "Search cars: year, make or model")
+            // Only the tab on screen carries its field: a .searchable kept alive in a background tab
+            // fights the visible tab's field (Garage's) for first responder and the keyboard loops.
+            .modifier(LensSearchField(lens: lens, text: queryBinding, active: isOnScreen))
+            .modifier(MarketTitleMenu(lens: lens))
             .navigationDestination(for: VehicleHeaderRow.self) { v in
                 // PUSH (back chevron) — kills the Done-only dead-end.
                 VehicleDetailView(vehicleId: v.id.uuidString.lowercased(),
@@ -305,7 +323,6 @@ struct ExploreView: View {
                                   injectedNodes: page.nodes,
                                   injectedTitle: page.title)
             }
-            .task(id: landingMode) { if landingMode == .metros { await loadMetros() } }
             .task(id: query) {
                 let term = query.trimmingCharacters(in: .whitespaces)
                 let request = beginSearch()
@@ -317,48 +334,25 @@ struct ExploreView: View {
         }
     }
 
-    // ─── LANDING — two lenses on one market (metros / treemap), segmented toggle ─
-    // The market flows EDGE-TO-EDGE; the Map/Pulse toggle FLOATS over it as glass (no
-    // opaque strip). Each lens carries its own floating chrome below the toggle.
+    // ─── LANDING — one market read per tab, edge to edge ─────────────────────────
+    // The lenses used to share this screen behind a floating segmented toggle; each is now its own Tab,
+    // so the read runs to the safe area with no chrome of Nuke's own above it.
     @ViewBuilder private var marketLanding: some View {
-        ZStack(alignment: .top) {
-            Group {
-                switch landingMode {
-                case .metros:  metroList
-                case .map:     MarketMapView(query: $query)
-                case .treemap: MarketTreemapView()
-                // The open board from market_pulse_live, the reader the web Market tab stands on.
-                case .feed:    ExploreFeedView().padding(.top, 52)
-                case .live:    LiveBoardView().padding(.top, 52)
-                // Retained classified listings, the web Market tab's captured-listings read (#994).
-                case .listings: CapturedListingsView().padding(.top, 52)
-                }
-            }
-            // Two lenses on one market: the Map (geography) and the Pulse (a treemap
-            // pivotable by make/model/year/metro/day). "Metros" retired — it was just
-            // one grouping; it now lives inside the Pulse's Metro dimension.
-            Picker("View", selection: $landingMode) {
-                Text("Browse").tag(LandingMode.feed)
-                Text("Map").tag(LandingMode.map)
-                Text("Trends").tag(LandingMode.treemap)
-                Text("Auctions").tag(LandingMode.live)
-                Text("For sale").tag(LandingMode.listings)
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 10)
-            // Floating glass: one UNIFORM frosted material for the toggle + status bar so
-            // it reads as chrome (not a color wash that samples the cells below), fading
-            // into the live market at its lower edge.
-            .background(
-                Rectangle().fill(.regularMaterial)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0),
-                                                 .init(color: .black, location: 0.7),
-                                                 .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
-                    .ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
-            )
+        switch lens {
+        // The open board from market_pulse_live + new classifieds; "For sale" is its filter.
+        case .browse:   ExploreFeedView()
+        // The live board by clock, the reader the web Market tab stands on.
+        case .auctions: LiveBoardView()
+        case .map:      MarketMapView(query: queryBinding)
+        case .trends:   MarketTreemapView()
+        case .search:   searchStart
         }
+    }
+
+    /// The Search tab before a query: what the door finds.
+    private var searchStart: some View {
+        NukeEmptyState(icon: "magnifyingglass", title: "Search Nuke",
+                       message: "Cars by year, make or model, plus the organizations and people behind them.")
     }
 
     // ─── The metro-list lens (the market pulse by metro) ─────────────────────────
@@ -866,5 +860,78 @@ fileprivate func withMarketTimeout<T: Sendable>(
         }
         defer { group.cancelAll() }
         return try await group.next()!
+    }
+}
+
+
+/// The market reads, one per Tab (MainTabView). Search is the universal-search door.
+enum MarketLens: Hashable {
+    case browse, auctions, map, trends, search
+
+    var title: String {
+        switch self {
+        case .browse: return "Browse"
+        case .auctions: return "Auctions"
+        case .map: return "Map"
+        case .trends: return "Trends"
+        case .search: return "Search"
+        }
+    }
+}
+
+extension MarketLens {
+    /// The four market reads, in side-bar order.
+    static let market: [MarketLens] = [.browse, .auctions, .map, .trends]
+
+    var systemImage: String {
+        switch self {
+        case .browse: return "square.stack"
+        case .auctions: return "timer"
+        case .map: return "map"
+        case .trends: return "square.grid.2x2"
+        case .search: return "magnifyingglass"
+        }
+    }
+}
+
+/// On a five-slot tab bar (iPhone) the Market is one tab and its system title menu switches the read,
+/// so Garage, Work, Profile and Search keep their slots. Where the side bar has room each read is its
+/// own row and no menu is drawn.
+private struct MarketTitleMenu: ViewModifier {
+    let lens: MarketLens
+    @Environment(NukeNavigationModel.self) private var nav
+
+    func body(content: Content) -> some View {
+        if nav.narrowTabBar, lens != .search {
+            @Bindable var nav = nav
+            content.toolbarTitleMenu {
+                Picker("Market", selection: $nav.phoneLens) {
+                    ForEach(MarketLens.market, id: \.self) { l in
+                        Label(l.title, systemImage: l.systemImage).tag(l)
+                    }
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// Search fields stay with the content they search (Apple's iPhone Duo guidance): the Search tab's door
+/// and the Map's ZIP-or-car. The other lenses have none.
+private struct LensSearchField: ViewModifier {
+    let lens: MarketLens
+    @Binding var text: String
+    var active = true
+
+    func body(content: Content) -> some View {
+        switch active ? lens : .browse {
+        case .search:
+            content.searchable(text: $text, prompt: "Cars, organizations or people")
+        case .map:
+            content.searchable(text: $text, prompt: "ZIP code or car")
+        default:
+            content
+        }
     }
 }

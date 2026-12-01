@@ -82,7 +82,8 @@ struct NukeCaptureApp: App {
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "explore" {
                     // Explore is anon/self-contained (its own NavigationStack) — root
                     // straight on it for the market-pulse screenshot. DEBUG only.
-                    ExploreView()
+                    ExploreView(lens: NukeNavigationModel.launch().destination == .search ? .search : .browse)
+                        .environment(NukeNavigationModel.launch())
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "photo-load" {
                     DebugPhotoLoadHost()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "app" {

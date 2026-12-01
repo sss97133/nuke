@@ -197,8 +197,9 @@ struct ExploreFeedView: View {
     /// The open lots behind live cards, by card id: the bid door hands the lot to the bid reading.
     @State private var lots: [String: LiveAuction] = [:]
     @State private var drill: ExploreCardDrill?
-    /// A tap on a photo or title opens the vehicle profile.
-    @State private var openVehicle: VehicleHeaderRow?
+    /// Where Browse is (filter, scroll place, the vehicle it has open) lives in the navigation model, so a
+    /// fold, rotation or resize that rebuilds this view keeps it. A tap on a photo or title opens the profile.
+    @Environment(NukeNavigationModel.self) private var nav
     @State private var discussion: ExploreFeedItem?
     /// Browse's explicit filters (kept on the phone) and the sheet that sets them.
     @State private var tuning = ExploreTuning.load()
@@ -224,9 +225,9 @@ struct ExploreFeedView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if loaded { tuneBar }
             content
         }
+        .toolbar { browseToolbar }
         .sheet(isPresented: $showTune) {
             ExploreTuningSheet(current: tuning, onApply: applyTuning)
         }
@@ -242,25 +243,41 @@ struct ExploreFeedView: View {
         }
     }
 
-    /// A slider icon above the cards; a dot says a filter is on.
-    private var tuneBar: some View {
-        HStack {
-            Spacer()
-            Button { showTune = true } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 18))
-                    if tuning.isActive {
-                        Circle().fill(Color.accentColor).frame(width: 8, height: 8).offset(x: 5, y: -3)
+    /// Browse's controls ride the system bar (iPhone Duo puts them in the side bar under the tabs), each with
+    /// a title and a symbol so the system can show it on either axis or in its overflow menu.
+    @ToolbarContentBuilder private var browseToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            // "For sale" is a filter on the one feed (lots + asks), not a second list of the same cards.
+            Menu {
+                Picker("Show", selection: Binding(get: { nav.browseKind }, set: { nav.browseKind = $0 })) {
+                    ForEach(BrowseKind.allCases) { kind in
+                        Label(kind.title, systemImage: kind.systemImage).tag(kind)
                     }
                 }
-                .frame(width: NukeSize.minTap, height: NukeSize.minTap)
-                .contentShape(Rectangle())
+                // The retained classified listings (the web Market tab's captured-listings read, #994).
+                NavigationLink { CapturedListingsView().navigationTitle("For sale") } label: {
+                    Label("All listings for sale", systemImage: "list.bullet.rectangle")
+                }
+            } label: {
+                Label("Show: \(nav.browseKind.title)", systemImage: nav.browseKind == .all
+                      ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Tune Browse"))
-            .accessibilityValue(Text(tuning.isActive ? "Filters on" : "No filters"))
+            .accessibilityIdentifier("browse.kind")
+            if loaded {
+                Button { showTune = true } label: {
+                    // On: the accent ink (the old dot), and the title says so in overflow and VoiceOver.
+                    Label(tuning.isActive ? "Filters on" : "Filters", systemImage: "slider.horizontal.3")
+                        .foregroundStyle(tuning.isActive ? Color.accentColor : Color.primary)
+                }
+                .accessibilityLabel(Text("Tune Browse"))
+                .accessibilityValue(Text(tuning.isActive ? "Filters on" : "No filters"))
+            }
         }
-        .padding(.horizontal, NukeSpace.lg)
+    }
+
+    /// The cards the filter admits, each with its place in the whole feed (paging and signals count the feed).
+    private var shown: [(offset: Int, element: ExploreFeedItem)] {
+        Array(feed.enumerated()).filter { nav.browseKind.admits($0.element) }
     }
 
     @ViewBuilder private var content: some View {
@@ -347,7 +364,19 @@ struct ExploreFeedView: View {
                             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: NukeRadius.card))
                             .padding(.horizontal, NukeSpace.lg)
                         }
-                        ForEach(Array(feed.enumerated()), id: \.element.id) { idx, item in
+                        if shown.isEmpty {
+                            // The filter hides every card read so far; say so and keep reading.
+                            VStack(spacing: NukeSpace.sm) {
+                                Text("No \(nav.browseKind.title.lowercased()) cards in the \(feed.count) read so far.")
+                                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                if hasMore {
+                                    Button("Search more") { Task { await loadMore() } }
+                                        .buttonStyle(.bordered)
+                                }
+                            }
+                            .padding(.horizontal, NukeSpace.xl).padding(.vertical, NukeSpace.lg)
+                        }
+                        ForEach(shown, id: \.element.id) { idx, item in
                             ExplorePagerCard(item: item, position: idx,
                                              hasBidReading: !item.liveStatusUnavailable && lots[item.id] != nil,
                                              finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
@@ -366,10 +395,12 @@ struct ExploreFeedView: View {
                         }
                     }
                     .padding(.top, NukeSpace.sm)
+                    .scrollTargetLayout()
                 }
+                .scrollPosition(id: Binding(get: { nav.browseAnchor }, set: { nav.browseAnchor = $0 }), anchor: .top)
                 .refreshable { await load() }
                 .sheet(item: $drill) { d in ExploreCardDrillSheet(drill: d, lot: lots[d.item.id]) }
-                .navigationDestination(item: $openVehicle) { v in
+                .navigationDestination(item: Binding(get: { nav.browseVehicle }, set: { nav.browseVehicle = $0 })) { v in
                     // The same push Explore's other cards make (ExploreView's VehicleHeaderRow destination).
                     VehicleDetailView(vehicleId: v.id.uuidString.lowercased(),
                                       embedInNavigationStack: false).environment(\.vehicleListingContext, true)
@@ -510,8 +541,8 @@ struct ExploreFeedView: View {
     /// Opens the car's profile when the card has a vehicle; otherwise the card's own listing link (as before).
     private func openProfile(_ item: ExploreFeedItem) {
         if let uuid = item.vehicleId {
-            openVehicle = VehicleHeaderRow(id: uuid, year: item.year, make: item.make, model: item.model, trim: nil,
-                                           primary_image_url: item.image, city: item.location, state: nil)
+            nav.browseVehicle = VehicleHeaderRow(id: uuid, year: item.year, make: item.make, model: item.model, trim: nil,
+                                                 primary_image_url: item.image, city: item.location, state: nil)
         } else if let link = item.link {
             UIApplication.shared.open(link)
         }
