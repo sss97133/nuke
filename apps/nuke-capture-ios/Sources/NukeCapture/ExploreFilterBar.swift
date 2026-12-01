@@ -119,7 +119,7 @@ struct ExploreTuningSheet: View {
                         .foregroundStyle(.tertiary)
                 }
 
-                Section("Listing") {
+                Section {
                     chipRow {
                         ForEach(ExploreTuning.Phase.allCases, id: \.self) { phase in
                             toggleChip(title: phase.label, selected: draft.phases.contains(phase)) {
@@ -127,6 +127,8 @@ struct ExploreTuningSheet: View {
                             }
                         }
                     }
+                } header: {
+                    Text("Listing")
                 } footer: {
                     Text("Live auctions and classifieds for sale. This feed has no sold listings.")
                 }
