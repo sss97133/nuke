@@ -156,14 +156,18 @@ final class LiveListingTests: XCTestCase {
                        [LiveListingResolve.commentsLine(19), LiveListingResolve.viewsLine(3_313),
                         LiveListingResolve.watchersLine(974)].compactMap { $0 }.joined(separator: " · "))
         XCTAssertEqual(listing.countsAsOf, ProfileClock.date("2026-12-01T17:42:46Z"))
-        XCTAssertEqual(listing.asOf, listing.countsAsOf)
+        // asOf is the later of bidAsOf (pulse 17:45:12) and countsAsOf (scrape 17:42:46)
+        XCTAssertEqual(listing.asOf, ProfileClock.date("2026-12-01T17:45:12Z"))
     }
 
     func testZeroViewsAndWatchersStayUnknown() {
         var sources = todaySources()
-        sources.events[0].pageViews = 0
-        sources.events[0].watchers = 0
-        sources.events[0].commentsCount = 0
+        let event = sources.events[0]
+        sources.events[0] = .init(id: event.id, vehicleId: event.vehicleId, sourceURL: event.sourceURL,
+                                  canonicalURL: event.canonicalURL, sourceListingId: event.sourceListingId,
+                                  outcome: event.outcome, highBid: event.highBid, commentsCount: 0,
+                                  endsAt: event.endsAt, updatedAt: event.updatedAt,
+                                  pageViews: 0, watchers: 0, scrapedAt: event.scrapedAt)
         let listing = LiveListingResolve.listings(from: sources).first
         XCTAssertNil(listing?.viewCount)
         XCTAssertNil(listing?.watcherCount)
