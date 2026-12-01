@@ -15,9 +15,11 @@ enum ExploreFlags {
     /// sell-through, sliced by region and mileage band). Today stack_cohort_prices carries a median and a lot count
     /// only, and AskPosition carries p25/p50/p75 for one slice. Proposed: a cohort_price_distribution view.
     static let cohortDistribution = false
-    /// TODO(db): needs configuration fields (drivetrain, body/bed: factory bed vs flatbed), a photo condition
-    /// score, and parts comps (titled frame, cab, drivetrain sales) before a "Worth more as parts" read can run.
-    /// The ~$500 titled frame plus solid cab figure for 1967–72 GM one-ton trucks is Skylar's expert note, not data.
+    /// TODO(db): market parts comps (titled frame, cab, drivetrain sales) and a photo condition score, so a
+    /// parts-value *market* read can run. Off: do not invent comps. A named expert note may already show
+    /// "Worth more as parts" on the card when 2WD + flatbed are known from existing fields; the ~$500 titled
+    /// frame plus solid cab figure for 1967–72 GM one-ton 2WD flatbeds is Skylar's expert note, not Nuke data.
+    /// Proposed: a parts_comps view / expert_notes table (see the DB batch list).
     static let partsValue = false
 }
 
