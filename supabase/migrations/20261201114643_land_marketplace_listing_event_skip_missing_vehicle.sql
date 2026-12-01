@@ -1,6 +1,7 @@
 -- land_marketplace_listing_event skips rows whose vehicle_id is not in vehicles.
 -- Does not create vehicles. Logs action skipped_missing_vehicle.
 
+-- guardrail-allow(testimony-write): land_marketplace_listing_event: same lander as 20261201113419; this file only replaces the function to skip when vehicle_id is not in vehicles.
 CREATE OR REPLACE FUNCTION public.land_marketplace_listing_event(
   p_listing_id uuid,
   p_run_id text DEFAULT NULL,

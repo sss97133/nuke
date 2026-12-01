@@ -5,6 +5,7 @@
 -- (stale backfill must not flip vehicles).
 -- Revert data: SELECT public.revert_land_marketplace_listing_events(p_run_id);
 
+-- guardrail-allow(testimony-write): land_marketplace_listing_events_queue: set-based path of the same lander for missing linked marketplace_listings rows; same projection, no vehicle create, no is_for_sale flip.
 CREATE TABLE IF NOT EXISTS public.marketplace_listing_event_queue (
   run_id text NOT NULL,
   listing_id uuid NOT NULL,

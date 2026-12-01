@@ -1,5 +1,6 @@
 -- Fix: PERFORM instead of SELECT in land_marketplace_listing_events_queue
 
+-- guardrail-allow(testimony-write): land_marketplace_listing_events_queue: same set-based lander as 20261201114907; this file only replaces the function to assign the cleared-queue count.
 CREATE OR REPLACE FUNCTION public.land_marketplace_listing_events_queue(
   p_run_id text,
   p_limit integer DEFAULT 500

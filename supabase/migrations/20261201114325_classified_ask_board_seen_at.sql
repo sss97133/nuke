@@ -10,6 +10,7 @@
 -- Revert board: restore from classified_ask_board__backup_20261201_created.
 -- Revert backfill: SELECT public.revert_land_marketplace_listing_events('<run_id>');
 
+-- guardrail-allow(testimony-write): land_marketplace_listing_event: same lander as 20261201113419; this file only replaces the function to gate is_for_sale on a 14-day last_seen clock.
 CREATE OR REPLACE FUNCTION public.land_marketplace_listing_event(
   p_listing_id uuid,
   p_run_id text DEFAULT NULL,

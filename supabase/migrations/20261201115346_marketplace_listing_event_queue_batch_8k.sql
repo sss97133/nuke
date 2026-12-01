@@ -1,5 +1,6 @@
 -- Raise set-based lander batch cap from 2000 to 8000 for gentle large backfills.
 
+-- guardrail-allow(testimony-write): land_marketplace_listing_events_queue: same set-based lander as 20261201114907; this file only raises the batch cap to 8000.
 CREATE OR REPLACE FUNCTION public.land_marketplace_listing_events_queue(
   p_run_id text,
   p_limit integer DEFAULT 500

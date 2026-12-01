@@ -14,6 +14,9 @@
 --         then drop trigger/functions/table, and restore classified_ask_board
 --         from classified_ask_board__backup_20261201.
 
+-- guardrail-allow(testimony-write): land_marketplace_listing_event: lands a facebook_marketplace listing episode from an already-stored marketplace_listings row (vehicle_id + facebook_id); writes extracted_at from listing clocks and does not invent endings.
+-- guardrail-allow(testimony-write): revert_land_marketplace_listing_events: deletes only vehicle_events with this extraction_method and the given extraction_run_id, then restores is_for_sale from the run log.
+-- guardrail-allow(center-key-fk): marketplace_listing_event_log.vehicle_id: the log must record skipped_missing_vehicle rows whose vehicle_id is absent from vehicles, so a foreign key would drop those skips.
 CREATE TABLE IF NOT EXISTS public.marketplace_listing_event_log (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   run_id text NOT NULL,
