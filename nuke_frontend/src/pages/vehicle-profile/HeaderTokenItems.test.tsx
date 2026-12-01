@@ -28,8 +28,9 @@ const transmission: FacetItem[] = [
   { key: 'transmission.current.gear_ratios', facet: 'decode', value: null, unit: null, status: 'missing', rule: null, equation: null, sources: [],
     needed: 'transmission model identified by its ID stamp, and a cited ratio table for that model' },
   { key: 'transmission.current.model', facet: 'current', value: null, unit: null, status: 'conflict', rule: null, equation: null, needed: null, sources: [],
-    sides: [{ value: 'Model A', sources: [{ kind: 'listing', label: 'Seller listing', observed_at: '2025-05-06T00:00:00Z' }] },
-      { value: 'Model B', sources: [{ kind: 'image', label: 'photo reading', observed_at: '2026-02-03T00:00:00Z' }] }] },
+    agreement: { readings: 3, photos: 2, families: 1 },
+    sides: [{ value: 'Model A', witnesses: 2, sources: [{ kind: 'listing', label: 'Seller listing', observed_at: '2025-05-06T00:00:00Z' }] },
+      { value: 'Model B', witnesses: 1, sources: [{ kind: 'image', label: 'photo reading', observed_at: '2026-02-03T00:00:00Z' }] }] },
   { key: 'transmission.derived.rpm_at_60', facet: 'derived', value: 2450, unit: 'rpm', status: 'established', rule: null, needed: null, sources: [],
     equation: { expression: 'mph * top_gear_ratio * axle_ratio * 63360 / (60 * pi() * tire_diameter_in), mph = 60' } },
 ];
@@ -79,6 +80,9 @@ it('renders every item of a carried token as a row with status, sources, rule, e
   expect(host.textContent).toContain('Needed: transmission model identified by its ID stamp');
   expect(host.textContent).toContain('Model A');
   expect(host.textContent).toContain('Model B');
+  expect(host.textContent).toContain('Model A · 2 witnesses');
+  expect(host.textContent).toContain('Model B · 1 witness');
+  expect(host.textContent).toContain('3 readings · 2 photos · 1 reader family');
   expect(host.textContent).toContain('2,450 rpm');
   expect(host.textContent).toContain('Computed: mph * top gear ratio * axle ratio * 63360 / (60 * π * tire diameter in), mph = 60');
   expect(host.textContent).not.toMatch(/[{}]|\[object/);
@@ -282,4 +286,29 @@ it('prints years, casting numbers and codes as-is, quantities with separators, a
   expect(host.textContent).toContain('lines: 1,204');
   expect(host.textContent).toContain('first day: Sep 26, 2024 · last day: Jan 13, 2025');
   expect(host.textContent).not.toContain('1,970');
+});
+
+it('a claim says how many independent sources agree, and a lone claim says nothing extra', async () => {
+  const item = (key: string, sources: number): FacetItem => ({ key, facet: 'current', value: '1973', status: 'claim',
+    unit: null, rule: null, equation: null, needed: null,
+    agreement: { sources, source_families: sources },
+    sources: [{ kind: 'listing', label: 'Listing', value_label: '1973', observed_at: '2026-01-02T00:00:00Z' }] });
+  await render(<HeaderTokenItems vehicleId="v-1" dimension="year" items={{ year: [item('year.recorded', 2)] }} />);
+  expect(host.textContent).toContain('2 sources agree · 2 source families');
+  await render(<HeaderTokenItems vehicleId="v-1" dimension="year" items={{ year: [item('year.recorded', 1)] }} />);
+  expect(host.textContent).not.toContain('sources agree');
+});
+
+it('an established item says what establishes it, from the reader basis', async () => {
+  const item = (status: FacetItem['status'], basis: FacetItem['basis']): FacetItem => ({ key: 'year.decode', facet: 'decode', value: '1973', status,
+    unit: null, rule: null, equation: null, needed: null, basis,
+    sources: [{ kind: 'observation', label: 'VIN decode', value_label: '1973', observed_at: '2026-01-02T00:00:00Z' }] });
+  await render(<HeaderTokenItems vehicleId="v-1" dimension="year" items={{ year: [item('established',
+    { code: 'vin_decode.listing_text', label: 'VIN decode; VIN from listing text, unwitnessed', vin: 'listing_text' })] }} />);
+  expect(host.textContent).toContain('Established by: VIN decode; VIN from listing text, unwitnessed');
+  await render(<HeaderTokenItems vehicleId="v-1" dimension="year" items={{ year: [item('established',
+    { code: 'independent.claims', label: 'independent listing texts agree; no photo read or paper', sources: 2 })] }} />);
+  expect(host.textContent).toContain('Established by: independent listing texts agree; no photo read or paper · 2 sources');
+  await render(<HeaderTokenItems vehicleId="v-1" dimension="year" items={{ year: [item('claim', null)] }} />);
+  expect(host.textContent).not.toContain('Established by');
 });

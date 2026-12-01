@@ -754,11 +754,11 @@ struct ExploreCardOverlay: View {
     }
 
     private func priceChip(_ amt: Double, tappable: Bool, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Text(priceLabel(now: now))
                     .font(.system(.caption, design: .rounded).weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.white.opacity(0.9))
                 if tappable {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .bold))
@@ -768,20 +768,16 @@ struct ExploreCardOverlay: View {
             if let rail {
                 ExplorePriceRailView(item: item, rail: rail, showsLabel: false)
             } else {
+                // No range to place it in: the amount stays small, under its label, never a headline.
                 Text(LiveBoardView.bidNumber(amt))
-                    .font(.nukeBigNumber)
+                    .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.white)
             }
         }
-        .padding(.horizontal, tappable ? 10 : 0)
-        .padding(.vertical, tappable ? 8 : 0)
-        .background {
-            if tappable {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(.black.opacity(0.35))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 0.5))
-            }
-        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        // Liquid Glass on the control layer only: the price chip is a control (it opens the evidence).
+        .glassEffect(tappable ? .regular.interactive() : .regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .frame(minHeight: NukeSize.minTap)
         .contentShape(Rectangle())
     }
@@ -799,8 +795,14 @@ struct ExploreCardOverlay: View {
     }
 
     private func clock(_ text: String) -> some View {
-        NukePill(text: text, icon: "clock", onPhoto: true, textColor: Color.red)
-            .monospacedDigit()
+        HStack(spacing: 4) {
+            Image(systemName: "clock").font(.caption2.weight(.bold))
+            Text(text).lineLimit(1)
+        }
+        .font(.nukePill.monospacedDigit())
+        .foregroundStyle(Color.red)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .glassEffect(.regular, in: .capsule)
     }
 }
 
