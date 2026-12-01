@@ -1,5 +1,5 @@
 import React from 'react';
-import { Section, Rows, Row, Text, codeText } from '../../kit';
+import { ItemInternals, Section, Rows, Row, Text, codeText } from '../../kit';
 import { useLaborAppraisal, type LaborAppraisal as Appraisal, type LaborNames, type LaborPart, type LaborRange, type LaborSegment, type LaborStageStep } from './hooks/useLaborAppraisal';
 
 /**
@@ -145,14 +145,18 @@ export function SegmentRows({ segment, names }: { segment: LaborSegment; names?:
 }
 
 export function LaborAppraisalView({ appraisal }: { appraisal: Appraisal }) {
+  // The reader's name and job version are for admins; a visitor sees the appraisal, not the job that wrote it.
+  const internals = React.useContext(ItemInternals);
   // A segment the reader gives no hours is not printed (no empty rows); the coverage line still counts every segment it returned.
   const priced = appraisal.segments.filter(s => s.hours_typical != null);
   const coverage = { n: priced.length, of: appraisal.segments.length, grain: 'segments with hours', as_of: appraisal.as_of };
   // The reader says "nothing priced" with priced_segments = 0: that is an answer, printed as one.
   if (appraisal.applicable && appraisal.totals?.priced_segments === 0 && appraisal.segments.length) {
+    // Nothing priced is an answer for an admin; a visitor gets no empty section.
+    if (!internals) return null;
     return <Section title="Labor appraisal by segment" coverage={coverage}>
       <Text role="caption" as="p">Not appraised: the reader has no segment with hours for this car yet.</Text>
-      {appraisal.logic_version && <Text role="caption" as="p" className="vp-reader-version">Reader: vehicle_labor_appraisal · {appraisal.logic_version}</Text>}
+      {internals && appraisal.logic_version && <Text role="caption" as="p" className="vp-reader-version">Reader: vehicle_labor_appraisal · {appraisal.logic_version}</Text>}
     </Section>;
   }
   if (!appraisal.applicable || !priced.length) return null;
@@ -169,7 +173,7 @@ export function LaborAppraisalView({ appraisal }: { appraisal: Appraisal }) {
       {byGrade.map(([grade, range]) => <Row key={grade} label={codeText(grade)} role="measure">{rangeText(range) ?? 'No hours'}</Row>)}
     </Rows>}
     <div className="k-items">{priced.map(s => <SegmentRows key={s.segment} segment={s} names={appraisal.names} />)}</div>
-    {appraisal.logic_version && <Text role="caption" as="p" className="vp-reader-version">Reader: vehicle_labor_appraisal · {appraisal.logic_version}</Text>}
+    {internals && appraisal.logic_version && <Text role="caption" as="p" className="vp-reader-version">Reader: vehicle_labor_appraisal · {appraisal.logic_version}</Text>}
   </Section>;
 }
 

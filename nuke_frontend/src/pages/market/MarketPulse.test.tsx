@@ -55,7 +55,7 @@ vi.mock('./RecordedSalesComparison', () => ({
 }));
 vi.mock('../../components/PrefetchLink', () => ({ PrefetchLink: ({ to, ...props }: any) => <a href={to} {...props} /> }));
 
-import MarketPulse, { closeGroup, matchesFamilyScope } from './MarketPulse';
+import MarketPulse, { closeGroup, lotHasThumbnail, lotStillLive, matchesFamilyScope } from './MarketPulse';
 import { currentBidDistribution, type LiveAuction } from './useMarketPulse';
 
 
@@ -63,7 +63,7 @@ let root: Root, container: HTMLDivElement;
 const HOUR = 3_600_000;
 function lot(id: string, make: string, bid: number | null, hours: number): LiveAuction {
   return { id, make, currentBid: bid, endsAt: Date.now() + hours * HOUR, year: 2000, model: 'Local fixture',
-    updatedAt: Date.now(), listedAt: Date.now() - 2 * HOUR, imageUrl: null, noReserve: false,
+    updatedAt: Date.now(), listedAt: Date.now() - 2 * HOUR, imageUrl: `https://example.com/lot/${id}.jpg`, noReserve: false,
     listingUrl: `https://bringatrailer.com/listing/local-fixture-${id}/`, title: id, band: null, house: 'bringatrailer', currency: 'USD' };
 }
 async function render(query = '') {
@@ -696,7 +696,9 @@ describe('inline market row inspection', () => {
     fixture.pulse.data = { ...fixture.pulse.data, auctions: [fixture.pulse.data.auctions[1]] };
     await render(window.location.search.slice(1));
     const row = container.querySelector(`[data-vehicle-id="${id}"]`)!;
-    expect(row.textContent).toContain('Awaiting result');
+    expect(row.textContent).toContain('Ended');
+    expect(row.textContent).not.toContain('left');
+    expect(row.textContent).not.toContain('Awaiting result');
     expect(row.nextElementSibling?.id).toBe(`lot-inspection-${id}`);
     await click('Close listing evidence');
     expect(container.querySelector(`[data-vehicle-id="${id}"]`)).toBeNull();
@@ -918,8 +920,12 @@ describe('every live house on one board', () => {
     const gbp = container.querySelector('[data-vehicle-id="cc-gbp"]')!;
     expect(gbp.textContent).toContain('£44,694');
     expect(gbp.textContent).not.toContain('$44,694');
-    expect(gbp.querySelector('.market-lot-house')?.textContent).toBe('Collecting Cars');
-    expect(container.querySelector('[data-vehicle-id="bat-1"] .market-lot-house')?.textContent).toBe('BaT');
+    const gbpMark = gbp.querySelector('.market-lot-house img');
+    expect(gbpMark?.getAttribute('alt')).toBe('Collecting Cars');
+    expect(gbpMark?.getAttribute('src')).toBe('/source-logos/collecting-cars.png');
+    const batMark = container.querySelector('[data-vehicle-id="bat-1"] .market-lot-house img');
+    expect(batMark?.getAttribute('alt')).toBe('BaT');
+    expect(batMark?.getAttribute('src')).toBe('/source-logos/bat.png');
   });
   it('filters by house, counts each house, and states the scope', async () => {
     await render();
@@ -1077,4 +1083,42 @@ it('treats a label-only family URL as an unkeyed scope rather than a make popula
  await render('view=sales&make=PORSCHE&family_name=911');
  const lens=JSON.parse(container.querySelector('[data-sales-lens]')!.getAttribute('data-sales-lens')!);
  expect(lens.recordedFamily.familyKey).toBeNull();expect(lens.recordedFamily.familyName).toBe('911');
+});
+
+describe('home live rows (WEB-05)', () => {
+  it('treats a missing or blank image URL as no thumbnail, and two seconds as no longer live', () => {
+    expect(lotHasThumbnail('https://example.com/car.jpg')).toBe(true);
+    expect(lotHasThumbnail('  ')).toBe(false);
+    expect(lotHasThumbnail(null)).toBe(false);
+    expect(lotHasThumbnail(undefined)).toBe(false);
+    const now = Date.parse('2026-10-03T12:00:00Z');
+    expect(lotStillLive(now + 2_000, now)).toBe(true);
+    expect(lotStillLive(now + 1_999, now)).toBe(false);
+    expect(lotStillLive(now, now)).toBe(false);
+  });
+  it('hides a lot with no thumbnail and keeps every visible row pictured', async () => {
+    fixture.pulse.data.auctions = [
+      { ...lot('with-photo', 'PORSCHE', 1000, 2) },
+      { ...lot('blank', 'PORSCHE', 2000, 1), imageUrl: null },
+      { ...lot('empty', 'PORSCHE', 3000, 3), imageUrl: '   ' },
+    ];
+    await render('make=PORSCHE');
+    expect(boardTitles()).toEqual(['with-photo']);
+    expect(container.querySelector('[data-vehicle-id="with-photo"] .market-thumb')?.getAttribute('src')).toBe('https://example.com/lot/with-photo.jpg');
+    expect(container.querySelector('[data-vehicle-id="blank"]')).toBeNull();
+    expect(container.querySelector('[data-vehicle-id="empty"]')).toBeNull();
+  });
+  it('hides a leftover one-second clock instead of showing 0m 01s left', async () => {
+    fixture.pulse.data.auctions = [
+      { ...lot('almost-over', 'PORSCHE', 66500, 1 / 3600) }, // 1 second
+      { ...lot('still-open', 'PORSCHE', 1000, 0.5) },
+    ];
+    await render('make=PORSCHE');
+    expect(container.querySelector('[data-vehicle-id="almost-over"]')).toBeNull();
+    const open = container.querySelector('[data-vehicle-id="still-open"]')!;
+    expect(open.textContent).toContain('left');
+    expect(open.textContent).not.toContain('0m 01s');
+    expect(open.textContent).not.toContain('Awaiting result');
+    expect(open.querySelector('.market-thumb')?.getAttribute('src')).toBe('https://example.com/lot/still-open.jpg');
+  });
 });

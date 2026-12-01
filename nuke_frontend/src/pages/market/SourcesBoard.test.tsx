@@ -14,9 +14,11 @@ import SourcesBoard, {
   formatDealerHqBadge,
   type LandingRecentEvent,
   parsePulse,
+  publicSourcesBoard,
   sortDrillColumn,
   gradeText,
   heldShare,
+  isPublicMarketSource,
   landingState,
   monthBars,
   money,
@@ -27,7 +29,17 @@ import SourcesBoard, {
   scopeSourceSales,
   shortName,
 } from './SourcesBoard';
+import { AuthContext } from '../../contexts/AuthContext';
 import { clearFamilySalesReads } from './FamilySalesChart';
+
+function signedIn(ui: React.ReactElement) {
+  const user = { id: 'user-1', email: 'owner@example.test' };
+  return (
+    <AuthContext.Provider value={{ session: { user }, user, loading: false }}>
+      {ui}
+    </AuthContext.Provider>
+  );
+}
 
 // Times print on the viewer's clock with the zone named; pin the zone so they read the same wherever the suite runs.
 process.env.TZ = 'America/Los_Angeles';
@@ -268,7 +280,7 @@ it('ranks auction houses, marketplaces, and dealers apart, same row for each, as
   expect(rows[2].querySelector('.market-sources__landtext')?.textContent).toBe('last new record Oct 3');
   expect(rows[2].querySelector('.market-sources__landing i.off')).not.toBeNull();
   expect(container.querySelector('.market-sources__foot .market-sources__note')?.textContent)
-    .toBe('not ranked: 2 capture channels, 2 aggregators, 1 shop');
+    .toBe('not ranked: 2 aggregators, 1 shop');
   expect(container.querySelector('.market-sources__note')?.textContent).toContain('held counts as of Oct 16, 03:27 PDT');
 });
 
@@ -857,7 +869,7 @@ it('groups the board by species with the doc\'s names, aggregators apart, and sh
     if (fn === 'market_source_landing_read') return Promise.resolve({ data: { ...batLandingDetail, source: 'craigslist', recent: [] }, error: null });
     return Promise.resolve({ data: null, error: { message: 'none' } });
   });
-  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
+  await act(async () => root.render(<MemoryRouter>{signedIn(<SourcesBoard />)}</MemoryRouter>));
   await act(async () => (container.querySelector('.market-sources__collection-toggle') as HTMLButtonElement).click());
   const groups = [...container.querySelectorAll('.market-sources__group')];
   expect(groups.map((g) => g.querySelector('.market-sources__group-title')?.textContent)).toEqual(
@@ -950,7 +962,7 @@ it('shows a long group\'s top ten with its own show-all, leaving the other group
   const long = { ...speciesValue, rows: [...speciesValue.rows, ...Array.from({ length: 12 }, (_, i) => dealerRow(i + 1))] };
   fixture.rpc.mockImplementation((fn: string) => Promise.resolve(fn === 'market_sources_read'
     ? { data: long, error: null } : { data: null, error: { message: 'none' } }));
-  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
+  await act(async () => root.render(<MemoryRouter>{signedIn(<SourcesBoard />)}</MemoryRouter>));
   const dealers = [...container.querySelectorAll('.market-sources__group')]
     .find((g) => g.querySelector('.market-sources__group-title')?.textContent === 'Dealer sites')!;
   expect(dealers.querySelectorAll('li.market-sources__row').length).toBe(10);
@@ -962,4 +974,35 @@ it('shows a long group\'s top ten with its own show-all, leaving the other group
   expect((dealers.querySelector('.market-sources__more--group') as HTMLButtonElement).textContent).toBe('Show the top 10');
   expect(container.querySelector('.market-sources__foot .market-sources__more')).toBeNull();
   expect([...container.querySelectorAll('.market-sources__group')].filter((g) => g.querySelector('.market-sources__more--group')).length).toBe(1);
+});
+
+it('hides owner-private capture channels and their footnote from a signed-out visitor', async () => {
+  const d = parseSources(speciesValue)!;
+  expect(d.rows.some((r) => r.source === 'owner-input')).toBe(true);
+  expect(isPublicMarketSource(d.rows.find((r) => r.source === 'owner-input')!)).toBe(false);
+  expect(isPublicMarketSource(d.rows.find((r) => r.source === 'bat')!)).toBe(true);
+  expect(isPublicMarketSource(d.rows.find((r) => r.source === 'bat-sellers-50-plus')!)).toBe(true);
+  expect(isPublicMarketSource({ category: 'auction', businessType: 'auction_house', species: null })).toBe(true);
+  expect(isPublicMarketSource({ category: 'owner', businessType: null, species: null })).toBe(false);
+  const pub = publicSourcesBoard(d);
+  expect(pub.rows.map((r) => r.source)).not.toContain('owner-input');
+  expect(pub.speciesGroups?.map((g) => g.species)).toEqual([
+    'timed_auction', 'block_house', 'dealer', 'classifieds', 'auth_walled_marketplace',
+    'aggregator', 'private_seller',
+  ]);
+  expect(pub.notRanked).toEqual({ 'no species evidence': 1 });
+
+  fixture.rpc.mockImplementation((fn: string) => Promise.resolve(fn === 'market_sources_read'
+    ? { data: speciesValue, error: null } : { data: null, error: { message: 'none' } }));
+  await act(async () => root.render(<MemoryRouter><SourcesBoard /></MemoryRouter>));
+  const body = container.textContent ?? '';
+  expect(body).not.toMatch(/Owner input|Owner's private data|iMessage|Apple Photos|Claude Extension|K5 Owner Email Provenance/i);
+  expect([...container.querySelectorAll('.market-sources__group-title')].map((t) => t.textContent))
+    .toEqual(['Timed with soft close', 'Block houses', 'Dealer sites', 'Classifieds', 'Aggregators', 'Private sellers']);
+  expect([...container.querySelectorAll('.market-sources__cat-pill')].map((b) => b.textContent))
+    .toEqual(['ALL', 'TIMED AUCTION', 'BLOCK HOUSE', 'DEALER SITE', 'CLASSIFIEDS', 'AGGREGATOR', 'PRIVATE SELLERS']);
+  expect(container.querySelector('.market-sources__foot .market-sources__note')?.textContent)
+    .toBe('not ranked: 1 source without species evidence');
+  expect(container.querySelector('.market-sources__foot .market-sources__more')).toBeNull();
+  expect((container.textContent ?? '')).toContain('Bring a Trailer');
 });
