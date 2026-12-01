@@ -545,7 +545,7 @@ CREATE TABLE IF NOT EXISTS public.vehicle_claim_verdict_runs (
 CREATE TABLE IF NOT EXISTS public.vehicle_claim_verdicts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   run_id text NOT NULL REFERENCES public.vehicle_claim_verdict_runs (run_id),
-  vehicle_id uuid NOT NULL,
+  vehicle_id uuid NOT NULL REFERENCES public.vehicles (id),
   claim_key text NOT NULL,
   component text NOT NULL,
   scope text NOT NULL,

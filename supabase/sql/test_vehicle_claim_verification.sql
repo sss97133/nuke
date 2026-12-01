@@ -14,16 +14,17 @@ DO $$ BEGIN
 END $$;
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, year int, make text, model text, vin text, description text, listing_title text,
   title text, highlights text, bat_listing_title text, equipment text, modifications text, numbers_quote text);
-CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid, content_text text, confidence_score numeric,
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), content_text text, confidence_score numeric,
   structured_data jsonb, is_superseded boolean DEFAULT false);
 CREATE TABLE public.auction_comments (id uuid PRIMARY KEY, comment_text text);
 CREATE TABLE public.field_evidence (id uuid PRIMARY KEY, proposed_value text);
-CREATE TABLE public.vehicle_code_readings (id uuid PRIMARY KEY, vehicle_id uuid, kind text, code text, state text, origin_table text,
+CREATE TABLE public.vehicle_code_readings (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), kind text, code text, state text, origin_table text,
   origin_id uuid, origin_column text, match_offset int, match_text text, pattern_key text, confidence numeric);
-CREATE TABLE public.vehicle_identifiers (id uuid PRIMARY KEY, vehicle_id uuid, kind text, value text, confidence numeric,
-  source_image_id uuid, source_kind text, superseded_at timestamptz);
-CREATE TABLE public.receipts (id uuid PRIMARY KEY, vehicle_id uuid);
-CREATE TABLE public.receipt_items (id uuid PRIMARY KEY, receipt_id uuid, description text);
+CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY);
+CREATE TABLE public.vehicle_identifiers (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), kind text, value text, confidence numeric,
+  source_image_id uuid REFERENCES public.vehicle_images (id), source_kind text, superseded_at timestamptz);
+CREATE TABLE public.receipts (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id));
+CREATE TABLE public.receipt_items (id uuid PRIMARY KEY, receipt_id uuid REFERENCES public.receipts (id), description text);
 CREATE TABLE public.vehicle_decode_rules (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), rule_key text, make text, model text, code text,
   year_min int, year_max int, qualifiers jsonb DEFAULT '{}', value jsonb, citation_url text, citation_title text, citation_locator text,
   cited_on date, superseded_at timestamptz);
@@ -64,6 +65,7 @@ INSERT INTO public.vehicles (id, year, make, model, vin) VALUES
  ('a0000000-0000-0000-0000-000000000001', 1973, 'Pontiac', 'Firebird', '2S87D3N100001'),
  ('b0000000-0000-0000-0000-000000000001', 1973, 'Pontiac', 'Firebird', '2V87X3N100002'),
  ('c0000000-0000-0000-0000-000000000001', 1973, 'Pontiac', 'Firebird', NULL);
+INSERT INTO public.vehicle_images VALUES ('e0000000-0000-0000-0000-000000000009');
 INSERT INTO public.vehicle_identifiers VALUES
  ('d0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'vin', '2S87D3N100001', 1.0, 'e0000000-0000-0000-0000-000000000009', 'photo', NULL);
 INSERT INTO public.vehicle_observations (id, vehicle_id, content_text, confidence_score, structured_data) VALUES
