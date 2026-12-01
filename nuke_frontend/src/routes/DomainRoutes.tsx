@@ -8,6 +8,8 @@ import { warmJobRoute } from '../pages/jobs/jobWarm';
 const About = React.lazy(() => import('../pages/About'));
 const Methodology = React.lazy(() => import('../pages/Methodology'));
 const Grades = React.lazy(() => import('../pages/Grades'));
+// Public paste-a-listing check (T8): one BaT link in, one card out, from the public advisor scope
+const CheckPage = React.lazy(() => import('../pages/check/CheckPage'));
 const NotFound = React.lazy(() => import('../pages/NotFound'));
 const PrivacyPolicy = React.lazy(() => import('../pages/PrivacyPolicy'));
 const TermsOfService = React.lazy(() => import('../pages/TermsOfService'));
@@ -168,6 +170,7 @@ export const DomainRoutes = () => {
         <Route path="/compare" element={<Compare />} />
         <Route path="/compare/:slug" element={<Compare />} />
         <Route path="/alternatives" element={<Compare />} />
+        <Route path="/check" element={<CheckPage />} />
         <Route path="/privacy" element={<PrivacyPolicy />} />
         <Route path="/terms" element={<TermsOfService />} />
         <Route path="/eula" element={<EULA />} />

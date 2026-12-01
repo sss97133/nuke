@@ -19,6 +19,7 @@ import { useOrderBook } from './stacks/orderBookReader';
 const ValidationPopupV2 = React.lazy(() => import('../components/vehicle/ValidationPopupV2'));
 import VehicleMemeOverlay from '../components/vehicle/VehicleMemeOverlay';
 const VehicleOwnershipPanel = React.lazy(() => import('../components/ownership/VehicleOwnershipPanel'));
+import { ItemInternals } from '../kit';
 import { VehicleProfileProvider, useVehicleProfile } from './vehicle-profile/VehicleProfileContext';
 import { isVehicleVinAddress, resolveVehicleVinAddress, type VinAddressResolution } from './vehicle-profile/loadVehicleData';
 const WorkspaceContent = React.lazy(() => import('./vehicle-profile/WorkspaceContent'));
@@ -403,12 +404,18 @@ const VehicleVinAddress: React.FC<{ vin: string }> = ({ vin }) => {
   </main>;
 };
 
+/** Anonymous visitors see values, statuses and sources; the reader's working (needed evidence, rules, job ids) is for admins. */
+const ProfileInternals: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isAdminUser } = useVehicleProfile();
+  return <ItemInternals.Provider value={isAdminUser}>{children}</ItemInternals.Provider>;
+};
+
 /** Resolve VIN addresses before mounting any UUID-dependent profile readers. */
 const VehicleProfile: React.FC = () => {
   const { vehicleId } = useParams<{ vehicleId: string }>();
   if (vehicleId === 'source') return <VehicleSourceProfile />;
   if (isVehicleVinAddress(vehicleId)) return <VehicleVinAddress key={vehicleId} vin={vehicleId} />;
-  return <VehicleProfileProvider><VehicleProfileInner /></VehicleProfileProvider>;
+  return <VehicleProfileProvider><ProfileInternals><VehicleProfileInner /></ProfileInternals></VehicleProfileProvider>;
 };
 
 export default VehicleProfile;
