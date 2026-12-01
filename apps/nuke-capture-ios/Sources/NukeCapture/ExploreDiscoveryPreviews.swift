@@ -11,7 +11,8 @@
 //     sold phase yet; this fixture shows the cohort placement only.
 //   1977 Chevrolet Blazer K5 — owner-held, reported $189,000, LS3 swap: stock prices don't apply (no range).
 //   1972 Chevrolet 3500 — Craigslist ask $3,000. Its only cohort is other asks, which the gate refuses.
-//     2WD flatbed in rough shape: the cohort is not matched on drivetrain, bed or condition.
+//     Listing text calls it a 2WD flatbed. The card weighs that configuration, not just the ask, and shows
+//     Skylar's expert note ("Worth more as parts"; titled frame + solid cab ≈ $500) labelled as a user note.
 
 #if DEBUG
 import SwiftUI
@@ -62,9 +63,14 @@ enum ExploreDiscoveryFixtures {
                          location: "Boulder City, NV")
     static let k5Rail = ExplorePriceRail.plain(caption: "Stock prices don't apply")
 
-    static let c3500 = item("ask:f8d29aeb", kind: .classified, title: "1972 Chevrolet 3500", amount: 3_000,
-                            label: "Asking", source: "Craigslist", year: 1972, make: "Chevrolet", model: "3500",
-                            location: "Cotati, CA")
+    static let c3500: ExploreFeedItem = {
+        var row = item("ask:f8d29aeb", kind: .classified, title: "1972 Chevrolet 3500", amount: 3_000,
+                       label: "Asking", source: "Craigslist", year: 1972, make: "Chevrolet", model: "3500",
+                       location: "Cotati, CA")
+        // Listing title tokens the structured headline drops; not invented configuration.
+        row.listingTitle = "1972 Chevy 3500 2wd flatbed"
+        return row
+    }()
     static let c3500Rail = ExplorePriceRail.plain(caption: ExplorePriceRail.noOpinion)
 
     static let all: [(ExploreFeedItem, ExplorePriceRail)] = [
@@ -93,6 +99,9 @@ private struct FixtureChip: View {
                 let pair = ExploreDiscoveryFixtures.all[i]
                 VStack(alignment: .leading, spacing: 4) {
                     Text(pair.0.title).font(.nukeCardTitle)
+                    if let phrase = ExploreCardCopy.phrase(item: pair.0, rail: pair.1) {
+                        Text(phrase).font(.caption).foregroundStyle(.secondary)
+                    }
                     FixtureChip(item: pair.0, rail: pair.1)
                 }
             }
@@ -111,5 +120,14 @@ private struct FixtureChip: View {
 
 #Preview("Price sheet chart: XL75 (thin)") {
     List { Section { ExploreRelationChart(item: ExploreDiscoveryFixtures.xl75, rail: ExploreDiscoveryFixtures.xl75Rail) } }
+}
+
+#Preview("Price sheet: 3500 parts note") {
+    List {
+        ExploreConfigSection(item: ExploreDiscoveryFixtures.c3500)
+        if let note = ExploreUserNote.matching(ExploreDiscoveryFixtures.c3500) {
+            ExploreUserNoteSection(note: note)
+        }
+    }
 }
 #endif
