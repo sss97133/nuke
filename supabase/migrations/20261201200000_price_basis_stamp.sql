@@ -17,6 +17,8 @@
 --    run id price_basis_stamp_v1. Safe to re-run: already-stamped rows are skipped.
 --
 -- The legacy winning_bid column is never written. Existing non-null price_basis rows are left alone.
+-- Also records the missing supabase_migrations.schema_migrations row for
+-- 20261201120000_vehicle_claim_verification (applied in PR #4162; the history row was absent).
 -- REVERT: supabase/sql/revert_20261201200000_price_basis_stamp.sql
 --   (call price_basis_stamp_revert_v1 for each applied run first).
 -- Contract: supabase/sql/test_price_basis_stamp.sql.
@@ -24,6 +26,25 @@
 begin;
 set local lock_timeout = '5s';
 set local statement_timeout = '60s';
+
+-- #4162 applied vehicle_claim_verification in production, but no schema_migrations row was written.
+-- Record it here when the history table exists (prod); no-op on empty contract databases.
+DO $hist$
+BEGIN
+  IF to_regclass('supabase_migrations.schema_migrations') IS NULL THEN
+    RETURN;
+  END IF;
+  INSERT INTO supabase_migrations.schema_migrations (version, name, statements, created_by)
+  SELECT '20261201120000',
+         'vehicle_claim_verification',
+         ARRAY['-- recorded by 20261201200000: 20261201120000_vehicle_claim_verification was already applied (PR #4162); this history row was missing']::text[],
+         'shkylar@gmail.com'
+  WHERE NOT EXISTS (
+    SELECT 1 FROM supabase_migrations.schema_migrations
+     WHERE version = '20261201120000' OR name = 'vehicle_claim_verification'
+  );
+END
+$hist$;
 
 CREATE TABLE IF NOT EXISTS public.price_basis_stamp_runs (
   run_id text PRIMARY KEY,
