@@ -32,6 +32,12 @@ test('a bare label takes the next non-empty line, but not another label', () => 
   assert.equal(field('Learned for the brief:\nServes the brief: x\n', 'Learned for the brief'), '');
 });
 
+test('nested or unclosed comments leave no comment marker behind', () => {
+  assert.equal(field('Learned for the brief: keep <!<!-- x -->-- y --> this', 'Learned for the brief'), 'keep this');
+  assert.equal(field('Learned for the brief: kept <!-- never closed', 'Learned for the brief'), 'kept');
+  assert.doesNotMatch(field('Learned for the brief: a <!<!--- -->-- b', 'Learned for the brief'), /<!--/);
+});
+
 test('placeholders count as missing', () => {
   for (const v of ['none', 'N/A', 'n/a.', '-', 'TODO', '<sentence>', '...']) assert.equal(field(`Learned for the brief: ${v}`, 'Learned for the brief'), '', v);
 });

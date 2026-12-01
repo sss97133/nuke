@@ -15,7 +15,9 @@ function clean(v) {
 
 // Returns the text after `label:` on its line (or on the next non-empty line when the label line is bare), or ''.
 export function field(body, label) {
-  const text = String(body ?? '').replace(/<!--[\s\S]*?-->/g, '').replace(/\r\n?/g, '\n');
+  let text = String(body ?? '').replace(/\r\n?/g, '\n');
+  for (let prev = null; prev !== text;) { prev = text; text = text.replace(/<!--[\s\S]*?-->/g, ''); }
+  text = text.replace(/<!--[\s\S]*$/, '').replace(/<!--|-->/g, '');
   const lines = text.split('\n');
   const esc = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(`^\\s*(?:[-*>]\\s*)*(?:\\*\\*|__)?${esc}\\s*:?\\s*(?:\\*\\*|__)?\\s*:?\\s*(.*)$`, 'i');
