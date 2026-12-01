@@ -81,16 +81,24 @@ BEGIN
     RAISE EXCEPTION 'code_reading_non_asserted_retire_v1: p_limit must be 1..500';
   END IF;
   v_run := coalesce(nullif(p_run_id, ''), 'code_reading_non_asserted_retire_v1');
+  -- Do not count the whole active table: polarity_v1 is per-row and there are millions of
+  -- active readings. Scan at most p_limit+1 matches and report whether the cap was hit.
   SELECT count(*) INTO v_eligible
-    FROM public.vehicle_code_readings r
-   WHERE r.state = 'active'
-     AND public.code_reading_polarity_v1(r.id) IS DISTINCT FROM 'asserted';
+    FROM (
+      SELECT r.id
+        FROM public.vehicle_code_readings r
+       WHERE r.state = 'active'
+         AND public.code_reading_polarity_v1(r.id) IS DISTINCT FROM 'asserted'
+       ORDER BY r.id
+       LIMIT p_limit + 1
+    ) x;
   IF p_dry_run THEN
     INSERT INTO public.code_reading_retire_runs (run_id, dry_run, finished_at, receipt)
     VALUES (v_run || ':dry:' || to_char(clock_timestamp(), 'YYYYMMDDHH24MISSUS'), true, now(),
-            jsonb_build_object('eligible', v_eligible, 'limit', p_limit))
+            jsonb_build_object('eligible', least(v_eligible, p_limit), 'capped', v_eligible > p_limit, 'limit', p_limit))
     ON CONFLICT (run_id) DO UPDATE SET receipt = excluded.receipt, finished_at = now();
-    RETURN jsonb_build_object('ok', true, 'dry_run', true, 'eligible', v_eligible, 'limit', p_limit);
+    RETURN jsonb_build_object('ok', true, 'dry_run', true, 'eligible', least(v_eligible, p_limit),
+                              'capped', v_eligible > p_limit, 'limit', p_limit);
   END IF;
   INSERT INTO public.code_reading_retire_runs (run_id, dry_run)
   VALUES (v_run, false)
@@ -118,9 +126,9 @@ BEGIN
 
   UPDATE public.code_reading_retire_runs
      SET finished_at = now(),
-         receipt = jsonb_build_object('retired', v_n, 'eligible_before', v_eligible, 'limit', p_limit)
+         receipt = jsonb_build_object('retired', v_n, 'eligible_scanned', least(v_eligible, p_limit), 'capped', v_eligible > p_limit, 'limit', p_limit)
    WHERE run_id = v_run;
-  RETURN jsonb_build_object('ok', true, 'dry_run', false, 'run_id', v_run, 'retired', v_n, 'eligible_before', v_eligible);
+  RETURN jsonb_build_object('ok', true, 'dry_run', false, 'run_id', v_run, 'retired', v_n, 'eligible_scanned', least(v_eligible, p_limit), 'capped', v_eligible > p_limit);
 END;
 $fn$;
 REVOKE ALL ON FUNCTION public.code_reading_non_asserted_retire_v1(boolean, integer, text) FROM PUBLIC, anon, authenticated;
