@@ -107,6 +107,10 @@ final class NukeNavigationModel {
     var browseAnchor: String?
     /// The vehicle Browse has open, kept here so a rebuilt column reopens it instead of dropping it.
     var browseVehicle: VehicleHeaderRow?
+    /// The open vehicle's field pages, root first (the card's tapped field, then what was opened from it).
+    /// Kept here so a fold or unfold keeps them: unfolded they fill the data pane beside the card, folded
+    /// they are pushed pages with the edge swipe back. Routes carry their vehicle id; another car ignores them.
+    var vehicleFieldTrail: [VehicleFieldRoute] = []
     var organizations: [ActiveOrganization] = []
     /// True where the system draws a five-slot horizontal tab bar (an iPhone-shaped window). There the
     /// Market keeps one tab and Browse's title menu switches Browse, Auctions, Map and Trends, so Garage,

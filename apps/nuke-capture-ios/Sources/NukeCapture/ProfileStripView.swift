@@ -288,11 +288,14 @@ struct ProfileHeaderBlock: View {
     let vehicleId: String
     let read: ProfileRead
 
-    @State private var drill: ClaimDrill?
-    @State private var tokenDrill: TokenDrill?
+    /// Every field opens through the vehicle's router (VehicleDetailView): the data pane beside the
+    /// card on a wide screen, a pushed page on a narrow one. Never a pull-up sheet.
+    @Environment(\.openVehicleField) private var openField
     @State private var descriptionExpanded = false
     @State private var identityMarks: [VehicleIdentityMark] = []
-    @State private var selectedIdentityMark: VehicleIdentityMark?
+    #if DEBUG
+    @State private var debugTokenOpened = false
+    #endif
 
     /// Builds the ordered HUD chips (`identityMarks` up to 4 + orthogonal `SERIES`, `TRIM`, `BODY` facets)
     /// rendered in the vehicle profile header strip, matching web `VehicleBadgeBar`.
@@ -386,7 +389,7 @@ struct ProfileHeaderBlock: View {
     }
 
     private func openToken(_ dimension: String, title: String, claim: Claim? = nil, spec: SpecDrill? = nil) {
-        tokenDrill = TokenDrill(dimension: Self.tokenDimension(for: dimension), title: title, claim: claim, spec: spec)
+        openField?(.token(TokenDrill(dimension: Self.tokenDimension(for: dimension), title: title, claim: claim, spec: spec)))
     }
 
     /// True when a strip dimension opens its line items (the read carries them, or location reads them on open).
@@ -411,18 +414,13 @@ struct ProfileHeaderBlock: View {
         .task(id: vehicleId) {
             #if DEBUG
             // Screenshot loop: NUKE_DEBUG_TOKEN=<token> opens that token's line items (DEBUG only).
-            if let token = ProcessInfo.processInfo.environment["NUKE_DEBUG_TOKEN"], !token.isEmpty, tokenDrill == nil {
+            if let token = ProcessInfo.processInfo.environment["NUKE_DEBUG_TOKEN"], !token.isEmpty, !debugTokenOpened {
+                debugTokenOpened = true
                 let label = read.strip?.facets.first { Self.tokenDimension(for: $0.dimension) == token }?.label ?? Self.name(for: token)
                 openToken(token, title: label)
             }
             #endif
             await loadIdentityMarks()
-        }
-        // The sheet rides this subview, not the page: the page already hosts provenance + comments.
-        .sheet(item: $drill) { d in ClaimSourceSheet(vehicleId: vehicleId, drill: d) }
-        .sheet(item: $selectedIdentityMark) { mark in IdentityMarkSheet(mark: mark) }
-        .sheet(item: $tokenDrill) { d in
-            TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: read.masthead?.tokenItems[d.dimension] ?? [])
         }
     }
 
@@ -463,7 +461,7 @@ struct ProfileHeaderBlock: View {
                     ForEach(chips) { chip in
                         if let mark = chip.mark {
                             Button {
-                                selectedIdentityMark = mark
+                                openField?(.identity(mark))
                             } label: {
                                 HStack(spacing: 5) {
                                     Text(chip.label)
@@ -618,7 +616,7 @@ struct ProfileHeaderBlock: View {
             value: value,
             status: claim.rootStatus,
             decay: claim.decayLine,
-            onDrill: { drill = ClaimDrill(title: label, claim: claim, spec: spec) }
+            onDrill: { openField?(.claim(ClaimDrill(title: label, claim: claim, spec: spec))) }
         )
     }
 
@@ -722,11 +720,26 @@ struct ProfileTimelineCard: View {
 struct ClaimSourceSheet: View {
     let vehicleId: String
     let drill: ClaimDrill
+    /// true = a page in a navigation stack (the vehicle's data pane or a compact push): no sheet
+    /// chrome, and "Where this came from" pushes. false = the older sheet (Garage cards).
+    var asPage = false
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openVehicleField) private var openField
     @State private var fullProvenance: SpecDrill?
 
     var body: some View {
-        NavigationStack {
+        if asPage {
+            page
+        } else {
+            NavigationStack {
+                page.toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            }
+            .presentationDetents([.medium, .large])
+            .sheet(item: $fullProvenance) { spec in FieldProvenanceSheet(vehicleId: vehicleId, drill: spec) }
+        }
+    }
+
+    private var page: some View {
             List {
                 Section {
                     LabeledContent("Value") {
@@ -794,30 +807,45 @@ struct ClaimSourceSheet: View {
                 }
                 if let spec = drill.spec, drill.claim.source.kind != .legacy {
                     Section {
-                        Button {
-                            fullProvenance = spec
-                        } label: {
-                            Label("Where this came from", systemImage: "doc.text.magnifyingglass")
+                        if asPage, let openField {
+                            Button {
+                                openField(.provenance(spec))
+                            } label: {
+                                Label("Where this came from", systemImage: "doc.text.magnifyingglass")
+                            }
+                        } else {
+                            Button {
+                                fullProvenance = spec
+                            } label: {
+                                Label("Where this came from", systemImage: "doc.text.magnifyingglass")
+                            }
                         }
                     }
                 }
             }
-            .navigationTitle(drill.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
-        }
-        .presentationDetents([.medium, .large])
-        .sheet(item: $fullProvenance) { spec in FieldProvenanceSheet(vehicleId: vehicleId, drill: spec) }
+            .vehiclePageTitle(drill.title)
     }
 }
 
 /// Detail sheet for a vetted period-correct factory emblem or fender badge (`VehicleIdentityMark`).
 struct IdentityMarkSheet: View {
     let mark: VehicleIdentityMark
+    /// true = a page in the vehicle's navigation (data pane or compact push), no sheet chrome.
+    var asPage = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        if asPage {
+            page
+        } else {
+            NavigationStack {
+                page.toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private var page: some View {
             List {
                 Section {
                     LabeledContent("Mark") {
@@ -861,10 +889,6 @@ struct IdentityMarkSheet: View {
                     }
                 }
             }
-            .navigationTitle(mark.displayLabel)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
-        }
-        .presentationDetents([.medium, .large])
+            .vehiclePageTitle(mark.displayLabel)
     }
 }
