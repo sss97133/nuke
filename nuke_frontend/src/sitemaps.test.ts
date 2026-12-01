@@ -128,6 +128,19 @@ describe('robots.txt', () => {
     expect(robots).toMatch(/Allow:\s+\/api\/v1\/vehicle\//);
     expect(robots).toMatch(/Allow:\s+\/llms\.txt/);
     expect(robots).toMatch(/Disallow:\s+\/api\//);
+    expect(robots).toMatch(/Disallow:\s+\/admin\//);
+  });
+
+  it('keeps admin pages out of the static sitemap', () => {
+    const locs = STATIC_SITEMAP_URLS.map((u) => u.loc);
+    expect(locs.some((loc) => loc.includes('/admin'))).toBe(false);
+  });
+
+  it('does not prerender /admin routes in edge middleware', () => {
+    const middleware = readFileSync(new URL('../middleware.ts', import.meta.url), 'utf8');
+    const matcher = middleware.match(/export const config = \{[\s\S]*?matcher:\s*\[([\s\S]*?)\]/);
+    expect(matcher).toBeTruthy();
+    expect(matcher![1]).not.toMatch(/\/admin/);
   });
 
   it('explicitly allows major AI crawlers', () => {

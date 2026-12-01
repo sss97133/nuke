@@ -67,9 +67,12 @@ public BaT member page. See [Contact enrichment](#contact-enrichment).
 
 1. **Query.** As `service_role` (or postgres), run
    `SELECT * FROM public.aeo_new_dealers_weekly(NULL);` on Monday after the
-   UTC week rolls, or pass last Monday's date to close a completed week.
-2. **Queue.** Keep the result in a sheet or CSV. Do not insert it back into
-   Postgres unless a later, separate decision adds a queue table.
+   UTC week rolls, or pass last Monday's date to close a completed week. The
+   admin page at `/admin/dealer-queue` does this for you through the
+   `aeo-dealer-queue` edge function.
+2. **Queue.** Review the week on `/admin/dealer-queue`, or keep the result in
+   a sheet or CSV. Do not insert it back into Postgres unless a later,
+   separate decision adds a queue table.
 3. **Enrich (BaT member pages).** Run `scripts/aeo/enrich_dealer_queue.py` on
    that CSV (see below). This only reads public BaT member pages and the exact
    org/monitor values already on the row. It never writes to the database and
@@ -79,11 +82,13 @@ public BaT member page. See [Contact enrichment](#contact-enrichment).
    location and run `scripts/aeo/match_business_listings.py` (see
    [Business-listing enrichment](#business-listing-enrichment)). Same rules:
    no database writes, no mail, no invented contacts.
-5. **Draft.** For each row, fill the note below. Send only when
-   `reachable` is true (a published website, email, or phone). A
-   `location_only` row is cited, not a send address. Candidates are not
-   reachable until a reviewer accepts them.
-6. **Send.** Skylar sends. No agent, cron job, or function sends mail.
+5. **Draft.** On `/admin/dealer-queue`, use **Copy draft note** for a row
+   (the template below, filled with that dealer's handle and vehicle URL).
+   Copy only. Send only when the row is `matched` with a published website,
+   email, or phone. A location-only row is cited, not a send address.
+   Candidates are not a send address until a reviewer accepts them.
+6. **Send.** Skylar sends. No agent, cron job, function, or the admin page
+   sends mail.
 
 
 ## Contact enrichment
@@ -173,10 +178,21 @@ site. Review candidates by hand. Personal-looking handles (digits, nickname
 forms) had no yield this week and can be deprioritized. Still no outreach
 and no production writes from the script.
 
-`docs/aeo/aeo_dealer_contact_enrichment.proposed.sql` is a proposal for an
-optional enrichment table with the same provenance columns. It is **not**
-under `supabase/migrations/` and must not be applied until reviewed. Merging
-a file in `supabase/migrations/` would auto-apply it via Supabase Deploy.
+The enrichment table is `public.aeo_dealer_contact_enrichment`, added by
+`supabase/migrations/20261201183000_aeo_dealer_contact_enrichment.sql`.
+It is additive (`CREATE TABLE` plus RLS and grants), seeded empty, and
+readable only by `service_role`. The admin page left-joins it when rows
+exist and otherwise shows the org/monitor contacts already returned by
+`aeo_new_dealers_weekly`. Merging to `main` auto-applies the migration
+via Supabase Deploy. Revert: `DROP TABLE public.aeo_dealer_contact_enrichment`.
+
+The admin page is `/admin/dealer-queue`. It is behind `RequireAdmin` and
+`AdminShell` (active `admin_users` row). The `aeo-dealer-queue` edge
+function checks the same admin gate, then reads the weekly function and
+rates view with `service_role`. The service key never ships to the
+client. The page is `noindex`, is not in the sitemap, is disallowed in
+`robots.txt` (`/admin/`), and is not on the prerender middleware matcher.
+Copy draft note uses the template below. Nothing on the page sends mail.
 
 ## Draft outreach note
 
