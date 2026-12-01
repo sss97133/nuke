@@ -28,6 +28,7 @@ import {
 import { productFace } from './src/lib/productFaces';
 import { buildUseCaseFace } from './src/lib/useCases';
 import { trustFace } from './src/lib/trustFaces';
+import { isPublicMarketSource } from './src/lib/publicMarketSources';
 import { parseEvidence } from './src/pages/aboutEvidence';
 import { buildCompareFace } from './src/lib/compareFaces';
 import { buildVehicleReport } from './src/lib/vehicleReport';
@@ -181,6 +182,14 @@ async function fetchBoard(): Promise<Board> {
       const g = (c: string) => (at(c) >= 0 ? r[at(c)] : null);
       const name = strOrNull(g('name'));
       if (!name) continue;
+      // The crawler/AI HTML face is always signed-out. Hide owner-private capture channels even if
+      // the RPC still returns them (the reader filter is a separate, unapplied migration).
+      if (!isPublicMarketSource({
+        species: strOrNull(g('species')),
+        category: strOrNull(g('category')),
+        source: strOrNull(g('source')),
+        name,
+      })) continue;
       lines.push({
         name, category: strOrNull(g('category')), held: numOrNull(g('held_lots')), heldAt: strOrNull(g('held_at')),
         population: numOrNull(g('population')), method: strOrNull(g('population_method')),
