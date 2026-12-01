@@ -1,7 +1,7 @@
 -- Disposable contract for replica / Trans Am-style comps helpers in
 -- 20261201225100_replica_style_comps.sql. Synthetic arguments only; does not
 -- install get_comps_scored or touch vehicles.
-\\set ON_ERROR_STOP on
+\set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_replica_style_comps%' THEN
     RAISE EXCEPTION 'Requires empty disposable dm_refinement_replica_style_comps* database';
