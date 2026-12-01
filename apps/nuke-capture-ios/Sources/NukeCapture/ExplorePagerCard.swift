@@ -3,12 +3,12 @@
 //   photos   → every photo of the vehicle (cover first, read on the first swipe, at most 60), the price and
 //              the doors (clock, bid) stay on each photo; "n / N" shows once N is known
 //   location → a still map centred on the listing's rounded coordinates (classified rows that have them)
-//   analytics→ the listing's own clock (a classified's age; a lot's listed date and length). The cohort and
+//   analytics→ the listing's own clock (a classified's age). The cohort and
 //              projection evidence is on the price rail and its long-press stack, not repeated here
 //   listing  → the source's mark and "Opening <Source>…"; settling here opens the original listing and
 //              the pager returns to the page before it
 //
-// Under the card: Comments (the profile), Follow (signed in), Share and the listing. A long press gives the
+// Under the card: Comments, Follow (signed in), Share and the listing. A long press gives the
 // feed's own choices (more / less / hide) and the listing's link. Every action is also a local signal
 // (ExploreSignals.swift). The pager is the GarageCard recipe: a fixed-size box sizes the card and a
 // page-style TabView fills it, so vertical scrolling of the feed is untouched.
@@ -25,11 +25,12 @@ enum ExploreCardReads {
     /// The vehicle's gallery-eligible, non-sensitive photos in the web's order (primary, position, upload),
     /// at most ExplorePhotos.cap, from the signed-in or public source the profile reads. nil when the read fails.
     static func photos(_ vehicleId: String) async -> [GarageReelPhoto]? {
-        let viewer = SupabaseService.currentUserId ?? "visitor"
-        return try? await cache.value(vehicleId + "|" + viewer) {
+        let viewer = SupabaseService.currentUserId
+        let fetch: () async throws -> [GarageReelPhoto] = {
+            guard SupabaseService.currentUserId == viewer else { throw CancellationError() }
             let rows: [GarageReelPhoto] = try await VehicleGalleryImage.eligible(SupabaseService.client
-                .from(VehicleImageLoader.source)
-                .select("image_url,taken_at,is_sensitive")
+                .from(VehicleImageLoader.source(signedIn: viewer != nil))
+                .select("image_url,taken_at,is_sensitive,source")
                 .eq("vehicle_id", value: vehicleId))
                 .not("is_sensitive", operator: .is, value: "true")
                 .order("is_primary", ascending: false, nullsFirst: false)
@@ -37,8 +38,16 @@ enum ExploreCardReads {
                 .order("created_at", ascending: true)
                 .limit(ExplorePhotos.cap)
                 .execute().value
+            guard SupabaseService.currentUserId == viewer else { throw CancellationError() }
             return rows
         }
+        do {
+            // Only public-view rows are cached across cards. Signed-in rows must
+            // be re-read because the viewer or their image grants can change.
+            let rows = try await (viewer == nil ? cache.value(vehicleId + "|visitor", fetch: fetch) : fetch())
+            guard SupabaseService.currentUserId == viewer else { return nil }
+            return rows
+        } catch { return nil }
     }
 }
 
@@ -53,6 +62,7 @@ final class ExploreCardTracker {
 /// record_interaction('follow') answers {"ok": true, "following": bool}, or {"ok": false, "error": …} signed out.
 private struct ExploreFollowReply: Decodable {
     let ok: Bool?
+    let kind: String?
     let following: Bool?
 }
 
@@ -66,8 +76,9 @@ struct ExplorePagerCard: View {
     var finishFresh = false
     let onDrill: (ExploreCardDrill) -> Void
     let onOpenProfile: (ExploreFeedItem) -> Void
+    let onOpenDiscussion: (ExploreFeedItem) -> Void
     let onChoice: (ExploreSignalEvent.Choice, ExploreFeedItem) -> Void
-    /// Opens the "why this range" stack for this card.
+    /// Opens the price evidence for this card.
     let onWhy: (ExploreFeedItem) -> Void
 
     private enum PageID: Hashable {
@@ -88,13 +99,20 @@ struct ExplorePagerCard: View {
     @State private var reel: [GarageReelPhoto]?
     @State private var reelAsked = false
     @State private var reelFailed = false
+    @State private var reelEpoch = 0
     @State private var mapWarm = false
     @State private var tracker = ExploreCardTracker()
     @State private var following: Bool?
+    @State private var followViewer: String?
     @State private var followBusy = false
+    @State private var followNeedsCheck = false
+    @State private var followMessage: String?
+    @State private var followEpoch = 0
     @State private var tick = 0
     @State private var followTick = 0
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var session: SessionStore
 
     // MARK: Pages
 
@@ -131,6 +149,9 @@ struct ExplorePagerCard: View {
                 ExploreCardPreview(item: item) { record(.press) }
             }
             actions
+            if let followMessage {
+                Text(followMessage).font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, NukeSpace.lg)
         .onScrollVisibilityChange(threshold: 0.5) { visible in
@@ -138,6 +159,22 @@ struct ExplorePagerCard: View {
         }
         .onDisappear { ended() }
         .onChange(of: selected) { _, now in selectionChanged(now) }
+        .onChange(of: viewer) { _, _ in
+            followEpoch += 1; following = nil; followViewer = nil
+            followNeedsCheck = false; followMessage = nil
+            reelEpoch += 1; reel = nil; reelAsked = false; reelFailed = false
+            selected = .photo(0)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase != .active else { return }
+            followEpoch += 1; following = nil; followViewer = nil
+            if followBusy {
+                followNeedsCheck = true
+                followMessage = "Couldn't confirm the follow change. Tap Check follow to see its current status."
+            } else {
+                followNeedsCheck = false; followMessage = nil
+            }
+        }
         .onChange(of: pageIDs) { _, ids in
             // The waiting page goes away once the reel is read; never leave the pager on a page that is gone.
             if !ids.contains(selected) { selected = .photo(0) }
@@ -157,6 +194,39 @@ struct ExplorePagerCard: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
+            }
+            // The price, clock and doors sit still on the card while only the photos page underneath. They show
+            // on the photo pages; the map and clock pages are their own content.
+            .overlay(alignment: .bottom) {
+                if selected.kind == .photos {
+                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if selected.kind == .photos {
+                    ExploreCardOverlay(item: item, hasBidReading: hasBidReading, onDrill: onDrill,
+                                       rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
+                                       onWhy: whyAction)
+                        .padding(NukeSpace.lg)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: selected.kind)
+            .overlay(alignment: .topLeading) {
+                if case .photo(let i) = selected, i > 0, let reel, i < photoURLs.count {
+                    Text(ExplorePhotos.sourceLabel(url: photoURLs[i], reel: reel))
+                        .font(.caption2)
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 220, alignment: .leading)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(.black.opacity(0.65), in: Capsule())
+                        .padding(NukeSpace.sm)
+                        .accessibilityIdentifier("explore-photo-source")
+                }
             }
             .overlay(alignment: .topTrailing) {
                 if case .photo(let i) = selected,
@@ -194,16 +264,6 @@ struct ExplorePagerCard: View {
         let urls = photoURLs
         let url = i < urls.count ? urls[i] : item.image
         return NukePhoto(url: NukeImage.thumb(url, width: 1080), maxPixel: 1280)
-            .overlay(alignment: .bottom) {
-                LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
-                    .allowsHitTesting(false)
-            }
-            .overlay(alignment: .bottomLeading) {
-                ExploreCardOverlay(item: item, hasBidReading: hasBidReading, onDrill: onDrill,
-                                   rail: ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
-                                   onWhy: whyAction)
-                    .padding(NukeSpace.lg)
-            }
             .contentShape(Rectangle())
             .onTapGesture { openProfile() }
             .accessibilityLabel(Text(reel == nil ? "Photo" : "Photo \(i + 1) of \(urls.count)"))
@@ -254,8 +314,6 @@ struct ExplorePagerCard: View {
         let reading = ExploreAnalytics.reading(for: item, now: Date())
         var rows: [(symbol: String, text: String)] = []
         if let t = reading.age { rows.append(("clock", t)) }
-        if let t = reading.listed { rows.append(("calendar", t)) }
-        if let t = reading.length { rows.append(("hourglass", "Auction length \(t)")) }
         return VStack(alignment: .leading, spacing: NukeSpace.md) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 Label(row.text, systemImage: row.symbol).font(.nukeHeadline).lineLimit(2)
@@ -320,19 +378,21 @@ struct ExplorePagerCard: View {
 
     // MARK: Actions under the card
 
-    private var canFollow: Bool { item.vehicleId != nil && SupabaseService.currentUserId != nil }
+    private var viewer: String? { session.viewerId }
+    private var canFollow: Bool { item.vehicleId != nil && viewer != nil && viewer == SupabaseService.currentUserId }
+    private var shownFollowing: Bool { followViewer == viewer && following == true }
 
     private var actions: some View {
         HStack(spacing: 0) {
             if item.vehicleId != nil {
                 actionButton("Comments", "bubble.left") {
                     record(.commentOpen)
-                    onOpenProfile(item)
+                    onOpenDiscussion(item)
                 }
             }
             if canFollow {
-                actionButton(following == true ? "Following" : "Follow",
-                             following == true ? "checkmark.circle.fill" : "plus.circle") {
+                actionButton(followNeedsCheck ? "Check follow" : (shownFollowing ? "Following" : "Follow"),
+                             shownFollowing ? "checkmark.circle.fill" : "plus.circle") {
                     Task { await follow() }
                 }
                 .disabled(followBusy)
@@ -362,8 +422,11 @@ struct ExplorePagerCard: View {
 
     @ViewBuilder private var menu: some View {
         let hasTaste = ExplorePreferences.key(item) != nil
-        if item.amount != nil {
-            Button { showWhy() } label: { Label("Why this range", systemImage: "chart.bar.doc.horizontal") }
+        if item.amount != nil && !item.liveStatusUnavailable {
+            Button { showWhy() } label: {
+                Label(ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh).detailsTitle,
+                      systemImage: "chart.bar.doc.horizontal")
+            }
         }
         Button { choose(.more) } label: { Label("Show more like this", systemImage: "hand.thumbsup") }
             .disabled(!hasTaste)
@@ -386,7 +449,7 @@ struct ExplorePagerCard: View {
 
     /// A long press on the price opens the stack, when the card has a price.
     private var whyAction: (() -> Void)? {
-        guard item.amount != nil else { return nil }
+        guard item.amount != nil, !item.liveStatusUnavailable else { return nil }
         return { showWhy() }
     }
 
@@ -401,37 +464,67 @@ struct ExplorePagerCard: View {
     }
 
     private func openListing() {
+        #if DEBUG
+        if FixtureBackend.isActive && ProcessInfo.processInfo.environment["NUKE_FIXTURE_REEL_ACCOUNT"] == "1" { return }
+        #endif
         guard let link = item.link else { return }
         Haptics.drill(depth: 1)
         record(.openListing)
         openURL(link)
     }
 
-    /// Follow toggles on the server (record_interaction), so a first tap reads whether the person already
-    /// follows: if so it only shows that, and the next tap unfollows. Signed in only; one tap, one write.
+    /// The server writer toggles. Read before every change and only toggle if
+    /// the fresh state differs from the action the person actually selected.
+    /// An uncertain write requires a read-only check before another toggle.
     private func follow() async {
-        guard let vid = item.vehicleId?.uuidString.lowercased(), SupabaseService.currentUserId != nil, !followBusy else { return }
+        guard let vid = item.vehicleId?.uuidString.lowercased(), let user = viewer,
+              scenePhase == .active, !followBusy else { return }
         followBusy = true
         defer { followBusy = false }
-        if following == nil {
-            let engagement: VehicleEngagement? = try? await SupabaseService.client
-                .rpc("get_vehicle_engagement", params: ["p_vehicle_id": vid])
-                .execute().value
-            if engagement?.is_following == true {
-                following = true
-                return
-            }
+        let epoch = followEpoch
+        let checkOnly = followNeedsCheck
+        let desired = !shownFollowing
+        var writing = false
+        func current() -> Bool {
+            !Task.isCancelled && viewer == user && SupabaseService.currentUserId == user
+                && scenePhase == .active && followEpoch == epoch
         }
         do {
+            let engagement: VehicleEngagement = try await SupabaseService.client
+                .rpc("get_vehicle_engagement", params: ["p_vehicle_id": vid])
+                .execute().value
+            guard current() else { return }
+            following = engagement.is_following; followViewer = user
+            followNeedsCheck = false; followMessage = nil
+            if checkOnly || engagement.is_following == desired { return }
+            writing = true
             let reply: ExploreFollowReply = try await SupabaseService.client
                 .rpc("record_interaction", params: ["p_kind": "follow", "p_target_type": "vehicle", "p_target_id": vid])
                 .execute().value
-            guard reply.ok != false else { return }
-            following = reply.following ?? !(following ?? false)
+            guard current() else { return }
+            if reply.ok == false {
+                followMessage = "Nuke didn't change follow. Try again."
+                return
+            }
+            guard reply.ok == true, reply.kind == "follow", let actual = reply.following else {
+                following = nil; followNeedsCheck = true
+                followMessage = "Couldn't confirm the follow change. Tap Check follow to see its current status."
+                return
+            }
+            following = actual
+            if actual != desired {
+                followNeedsCheck = true
+                followMessage = "Follow status changed. Tap Check follow to see its current status."
+                return
+            }
             followTick += 1
             record(.follow)
         } catch {
-            NSLog("NukeCapture explore follow failed: %@", String(describing: error))
+            guard current() else { return }
+            following = nil; followNeedsCheck = true
+            followMessage = writing
+                ? "Couldn't confirm the follow change. Tap Check follow to see its current status."
+                : "Couldn't check follow status. Tap Check follow to try again."
         }
     }
 
@@ -463,10 +556,14 @@ struct ExplorePagerCard: View {
     }
 
     private func loadReel() {
-        guard !reelAsked, let vid = item.vehicleId?.uuidString.lowercased() else { return }
+        let reader = viewer
+        guard reader == SupabaseService.currentUserId, !reelAsked,
+              let vid = item.vehicleId?.uuidString.lowercased() else { return }
+        let epoch = reelEpoch
         reelAsked = true
         Task {
             let rows = await ExploreCardReads.photos(vid)
+            guard epoch == reelEpoch, reader == viewer, reader == SupabaseService.currentUserId else { return }
             guard let rows else { reelFailed = true; return }
             reel = rows
             if selected == .waiting { selected = photoURLs.count > 1 ? .photo(1) : .photo(0) }

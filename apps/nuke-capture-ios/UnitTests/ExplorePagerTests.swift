@@ -57,12 +57,13 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertTrue(ExplorePagePlan.hasCoordinates(item(lat: 35.23, lng: -80.84)))
     }
 
-    func testLiveLotHasAnAnalyticsPageOnlyWhenItHasSomethingNew() {
+    func testLiveLotHasNoListedOrLengthPage() {
+        // The board's listed_at is when Nuke first wrote the row, not when bidding opened: no page is built on it.
         let soon = Date().addingTimeInterval(3600)
         XCTAssertEqual(ExplorePagePlan.kinds(for: item(kind: .live, link: nil, endsAt: soon)), [.photos])
         let listed = Date().addingTimeInterval(-6 * 86_400)
         XCTAssertEqual(ExplorePagePlan.kinds(for: item(kind: .live, listedAt: listed, endsAt: soon)),
-                       [.photos, .analytics, .listing])
+                       [.photos, .listing])
     }
 
     // MARK: Buyer's reading
@@ -108,12 +109,12 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertEqual(ExploreAnalytics.ago(now.addingTimeInterval(-3 * 86_400), now: now), "3d ago")
     }
 
-    func testLiveLotReadingIsListedDateAndLengthOnly() {
+    func testLiveLotReadingShowsNoListedDateOrAuctionLength() {
         let now = Date()
         let listed = now.addingTimeInterval(-86_400)
         let r = ExploreAnalytics.reading(for: item(kind: .live, listedAt: listed, endsAt: listed.addingTimeInterval(7 * 86_400)), now: now)
-        XCTAssertNotNil(r.listed)
-        XCTAssertEqual(r.length, "7 days")
+        XCTAssertNil(r.listed)
+        XCTAssertNil(r.length)
         XCTAssertNil(r.placement)
         XCTAssertNil(r.placementNote)
     }
@@ -163,10 +164,42 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertNil(ExplorePriceRail.cohort(ask: nil, position: position()).caption)
     }
 
+    func testRelationPhraseIsNeutralAndAlwaysALooseMatch() {
+        let under = ExplorePriceRail.cohort(ask: 1_000, position: position())
+        XCTAssertEqual(under.relation, .under)
+        XCTAssertEqual(under.phrase, "Under similar sales")
+        XCTAssertTrue(under.looseMatch, "cohorts match family and year only, not drivetrain, bed or condition")
+        XCTAssertFalse((under.phrase ?? "").lowercased().contains("cheap"), "a position is not a buy verdict")
+        XCTAssertEqual(ExplorePriceRail.cohort(ask: 30_000, position: position()).phrase, "In line with similar sales")
+        XCTAssertEqual(ExplorePriceRail.cohort(ask: 900_000, position: position()).phrase, "Over similar sales")
+        let thin = ExplorePriceRail.cohort(ask: 30_000, position: position(thin: true))
+        XCTAssertNotNil(thin.rough)
+        XCTAssertFalse(thin.hasBand)
+        XCTAssertEqual(thin.phrase, "Few sales, rough guess")
+        XCTAssertNil(ExplorePriceRail.cohort(ask: 30_000, position: nil).rough)
+        let lot = ExplorePriceRail.projected(bid: 15_000, estimate: estimate(), fresh: true)
+        XCTAssertEqual(lot.phrase, "Likely $14k – $22k")
+        XCTAssertFalse(lot.looseMatch)
+        for r in [under, thin, lot] {
+            XCTAssertLessThanOrEqual((r.phrase ?? "").split(separator: " ").count, 5)
+        }
+    }
+
+    func testInlinePriceIsAlwaysPairedWithItsContext() {
+        let lot = item("live:abc", kind: .live, amount: 15_000)
+        let r = ExplorePriceRail.projected(bid: 15_000, estimate: estimate(), fresh: true)
+        XCTAssertEqual(ExplorePriceRailView.inline(item: lot, rail: r),
+                       LiveBoardView.bidNumber(15_000) + " · Likely $14k – $22k")
+        let ask = item(amount: 1_000, position: position())
+        let a = ExplorePriceRail.make(item: ask, estimate: nil, fresh: false)
+        XCTAssertEqual(ExplorePriceRailView.inline(item: ask, rail: a),
+                       LiveBoardView.bidNumber(1_000) + " · Under similar sales · loose match")
+    }
+
     func testAuctionBandShowsOnlyFromAFreshBoardWithABidInsideIt() {
         let ok = ExplorePriceRail.projected(bid: 15_000, estimate: estimate(), fresh: true)
         XCTAssertEqual(ok.basis, .projected)
-        XCTAssertEqual(ok.caption, "Projected hammer")
+        XCTAssertEqual(ok.caption, "Vehicle estimate")
         XCTAssertEqual(ok.low, 14_000)
         XCTAssertEqual(ok.high, 22_000)
         XCTAssertTrue(ok.bandStart < ok.marker && ok.marker < ok.bandEnd)
@@ -176,6 +209,31 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertFalse(ExplorePriceRail.projected(bid: 0, estimate: estimate(), fresh: true).hasBand)
         XCTAssertFalse(ExplorePriceRail.projected(bid: 15_000, estimate: estimate(low: 0), fresh: true).hasBand)
         XCTAssertNil(ExplorePriceRail.projected(bid: 15_000, estimate: nil, fresh: true).caption)
+    }
+
+    func testPriceDetailsOnlyCallsItARangeWhenOneIsShown() {
+        XCTAssertEqual(ExplorePriceRail.projected(bid: 15_000, estimate: estimate(), fresh: true).detailsTitle,
+                       "Why this range")
+        XCTAssertEqual(ExplorePriceRail.projected(bid: 15_000, estimate: estimate(), fresh: false).detailsTitle,
+                       "Price details")
+        XCTAssertEqual(ExplorePriceRail.projected(bid: 30_000, estimate: estimate(), fresh: true).detailsTitle,
+                       "Price details")
+        XCTAssertEqual(ExplorePriceRail.cohort(ask: 30_000, position: position(thin: true)).detailsTitle,
+                       "Price details")
+        XCTAssertEqual(ExplorePriceRail.cohort(ask: 30_000, position: position()).detailsTitle,
+                       "Why this range")
+    }
+
+    func testPriceDetailsExplainsAnAvailableProjectionEvenWhenBidIsAboveItsBand() {
+        let lot = item("live:abc", kind: .live, amount: 30_000)
+        let available = ExploreWhy(item: lot, estimate: estimate(), fresh: true)
+        XCTAssertEqual(available.rail.detailsTitle, "Price details")
+        XCTAssertNotNil(available.footer)
+        XCTAssertEqual(available.footer, "Vehicle-level estimate; its match to this auction is unconfirmed.")
+        let exact = ExploreWhy(item: lot, estimate: estimate(), fresh: true, sourceBound: true)
+        XCTAssertEqual(exact.footer, "This projection is tied to this listing. It is not a guarantee.")
+        XCTAssertNil(ExploreWhy(item: lot, estimate: estimate(), fresh: false).footer)
+        XCTAssertNil(ExploreWhy(item: lot, estimate: nil, fresh: true).footer)
     }
 
     func testRailChoosesBySourceKind() {
@@ -217,7 +275,7 @@ final class ExplorePagerTests: XCTestCase {
         let fresh = ExploreWhyStack.rows(item: lot, estimate: estimate(), fresh: true).map(\.label)
         XCTAssertTrue(fresh.contains("Model") && fresh.contains("Grade") && fresh.contains("Comps through") && fresh.contains("Factor"))
         let stale = ExploreWhyStack.rows(item: lot, estimate: estimate(), fresh: false)
-        XCTAssertEqual(stale.first?.value, "No fresh projection for this lot")
+        XCTAssertEqual(stale.first?.value, "No fresh projection was returned for this lot")
     }
 
     func testFactorLinesReadDictionariesAndLists() {
@@ -373,6 +431,16 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertEqual(Set(urls).count, urls.count)
         let sensitive = [GarageReelPhoto(image_url: "https://x/s.jpg", taken_at: nil, is_sensitive: true)]
         XCTAssertEqual(ExplorePhotos.urls(cover: "https://x/c.jpg", reel: sensitive), ["https://x/c.jpg"])
+    }
+
+    func testVehiclePhotoSourceDoesNotImplyTheCurrentListing() {
+        let ebay = GarageReelPhoto(image_url: "a", taken_at: nil, is_sensitive: false, source: "ebay_motors")
+        let bat = GarageReelPhoto(image_url: "a", taken_at: nil, is_sensitive: false, source: "bat_import")
+        let unknown = GarageReelPhoto(image_url: "a", taken_at: nil, is_sensitive: false)
+        XCTAssertEqual(ExplorePhotos.sourceLabel(url: "a", reel: [ebay]), "Photo via eBay Motors · listing unconfirmed")
+        XCTAssertEqual(ExplorePhotos.sourceLabel(url: "a", reel: [ebay, bat]), "Vehicle photo · listing unconfirmed")
+        XCTAssertEqual(ExplorePhotos.sourceLabel(url: "a", reel: [ebay, unknown]), "Vehicle photo · listing unconfirmed")
+        XCTAssertEqual(ExplorePhotos.sourceLabel(url: "missing", reel: [ebay]), "Vehicle photo · listing unconfirmed")
     }
 
     func testCounterShowsOnlyOnceTheCountIsKnown() {
