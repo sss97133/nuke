@@ -277,6 +277,31 @@ describe('selectBestHeroImage', () => {
   it('does not promote an unchecked vehicle URL when rows are absent', async () => {
     expect(await selectBestHeroImage('no-image-rows', imageClient([]), 'https://images.example/unchecked.jpg')).toBeNull();
   });
+
+  it('does not let a promo graphic primary win the hero when a vehicle photograph exists', async () => {
+    const promo = photo('car-week-card', {
+      is_primary: true,
+      position: 0,
+      image_url: 'https://bringatrailer.com/wp-content/uploads/2025/07/1995_porsche_911-carrera-rs_Mohr-Imports-Welcome-to-Car-Week-Cards-01-32931.png',
+    });
+    const beauty = photo('beauty', {
+      position: 1,
+      image_url: 'https://bringatrailer.com/wp-content/uploads/2025/07/1995_porsche_911-carrera-rs_porsche-993-rs-black-45-72450.jpg',
+    });
+    const later = photo('later', {
+      position: 10,
+      image_url: 'https://bringatrailer.com/wp-content/uploads/2025/07/Porsche-993-RS-Black-51-17884.jpg',
+    });
+    expect((await selected([promo, beauty, later], String(promo.image_url)))?.url).toBe(beauty.image_url);
+  });
+
+  it('still uses a promo graphic when it is the only eligible image', async () => {
+    const promo = photo('car-week-card', {
+      is_primary: true,
+      image_url: 'https://bringatrailer.com/wp-content/uploads/2025/07/1995_porsche_911-carrera-rs_Mohr-Imports-Welcome-to-Car-Week-Cards-01-32931.png',
+    });
+    expect((await selected([promo]))?.url).toBe(promo.image_url);
+  });
 });
 
 describe('mergedTargetOf', () => {
