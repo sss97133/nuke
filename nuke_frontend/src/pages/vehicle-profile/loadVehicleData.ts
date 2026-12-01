@@ -7,7 +7,7 @@
  */
 import type React from 'react';
 import { auctionSourceUrlVariants, buildAuctionPulseForVehicle, buildAuctionPulseFromReadResult } from './buildAuctionPulse';
-import { isMismatchedVehicleImage, scoreMoneyShot } from './imageFilterUtils';
+import { isMismatchedVehicleImage, isPromoGraphic, scoreMoneyShot } from './imageFilterUtils';
 import { vehicleImageColumnsForViewer } from '../../lib/vehicleImageColumns';
 import { createViewerScopedInflight, ViewerReadInvalidatedError } from '../../lib/viewerScopedInflight';
 
@@ -227,7 +227,12 @@ export async function selectBestHeroImage(
     // Unknown classification stays unknown, and remains eligible as a fallback.
     const eligible = usable.filter(isHeroEligible);
     if (eligible.length === 0) return null;
-    const ownerOwned = eligible.filter((img: any) => isOwnerTrustSource(img?.source));
+    // Promo / editorial cards stay in the gallery, but a photograph of the
+    // vehicle always wins the hero when one exists (WEB-02: Car Week postcards
+    // were ingested as is_primary / position 0).
+    const photographs = eligible.filter((img: any) => !isPromoGraphic(getHeroCandidateUrl(img), img));
+    const pool = photographs.length > 0 ? photographs : eligible;
+    const ownerOwned = pool.filter((img: any) => isOwnerTrustSource(img?.source));
     ownerOwned.sort((a, b) =>
       (Date.parse(b.taken_at || b.created_at) || 0) - (Date.parse(a.taken_at || a.created_at) || 0));
     if (ownerOwned.length > 0) {
@@ -242,14 +247,14 @@ export async function selectBestHeroImage(
     }
 
     // Priority 1: explicit is_primary (fallback for vehicles with no owner-trust uploads, e.g. BaT-only imports).
-    const primary = eligible.find((img: any) => img?.is_primary === true);
+    const primary = pool.find((img: any) => img?.is_primary === true);
     if (primary) return buildHeroResult(primary);
 
     const trustedSources = new Set(['bat_import_mirrored', 'bat_import', 'user_upload', 'manual']);
     const frontZones = new Set(['ext_front', 'ext_front_driver', 'ext_front_passenger']);
 
     // Priority 1: front-facing exterior, AI completed
-    const fronts = eligible.filter(
+    const fronts = pool.filter(
       (img: any) => img?.ai_processing_status === 'completed' && frontZones.has(img?.vehicle_zone)
     );
     if (fronts.length > 0) {
@@ -263,7 +268,7 @@ export async function selectBestHeroImage(
     }
 
     // Priority 2: any zone with a quality score
-    const scored2 = eligible
+    const scored2 = pool
       .filter((img: any) => img?.photo_quality_score != null)
       .map((img: any) => {
         const base = scoreHeroCandidate(img);
@@ -276,7 +281,17 @@ export async function selectBestHeroImage(
     }
 
     // Priority 3: an eligible image whose classification may still be unknown.
-    return buildHeroResult(eligible[0]);
+    // Prefer earlier listing photographs (position) and money-shot signals
+    // over an arbitrary first row, so a beauty shot beats a later junkyard
+    // frame when neither has been zoned yet.
+    const lastResort = pool.slice().sort((a: any, b: any) => {
+      const scoreDelta = scoreHeroCandidate(b) - scoreHeroCandidate(a);
+      if (scoreDelta !== 0) return scoreDelta;
+      const posA = Number.isFinite(Number(a?.position)) ? Number(a.position) : Number.POSITIVE_INFINITY;
+      const posB = Number.isFinite(Number(b?.position)) ? Number(b.position) : Number.POSITIVE_INFINITY;
+      return posA - posB;
+    });
+    return buildHeroResult(lastResort[0]);
   } catch (err) {
     console.warn('[selectBestHeroImage] error:', err);
     return null;
@@ -652,7 +667,8 @@ export async function loadVehicleImpl({
     const primaryImgLooksWrong =
       primaryImgLower.includes('import_queue') ||
       primaryImgLower.includes('organization-logos/') ||
-      primaryImgLower.includes('organization_logos/');
+      primaryImgLower.includes('organization_logos/') ||
+      isPromoGraphic(primaryImg);
     const primaryImgMismatch = isMismatchedVehicleImage(primaryImg, vehicleData.id);
     if (primaryImg && !leadImageUrl && !primaryImgLooksWrong && !primaryImgMismatch) {
       setLeadImageUrl(primaryImg);
