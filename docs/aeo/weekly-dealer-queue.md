@@ -70,14 +70,20 @@ public BaT member page. See [Contact enrichment](#contact-enrichment).
    UTC week rolls, or pass last Monday's date to close a completed week.
 2. **Queue.** Keep the result in a sheet or CSV. Do not insert it back into
    Postgres unless a later, separate decision adds a queue table.
-3. **Enrich.** Run `scripts/aeo/enrich_dealer_queue.py` on that CSV (see
-   below). This only reads public BaT member pages and the exact org/monitor
-   values already on the row. It never writes to the database and never sends
-   mail.
-4. **Draft.** For each row, fill the note below. Send only when
+3. **Enrich (BaT member pages).** Run `scripts/aeo/enrich_dealer_queue.py` on
+   that CSV (see below). This only reads public BaT member pages and the exact
+   org/monitor values already on the row. It never writes to the database and
+   never sends mail.
+4. **Enrich (public business listings).** For rows that are still not
+   reachable, search public listings by handle/name plus the published BaT
+   location and run `scripts/aeo/match_business_listings.py` (see
+   [Business-listing enrichment](#business-listing-enrichment)). Same rules:
+   no database writes, no mail, no invented contacts.
+5. **Draft.** For each row, fill the note below. Send only when
    `reachable` is true (a published website, email, or phone). A
-   `location_only` row is cited, not a send address.
-5. **Send.** Skylar sends. No agent, cron job, or function sends mail.
+   `location_only` row is cited, not a send address. Candidates are not
+   reachable until a reviewer accepts them.
+6. **Send.** Skylar sends. No agent, cron job, or function sends mail.
 
 
 ## Contact enrichment
@@ -122,6 +128,50 @@ python3 scripts/aeo/enrich_dealer_queue.py \
 ```
 
 The script is offline-testable (`python3 -m unittest discover -s scripts/aeo -p 'test_*.py'`).
+
+## Business-listing enrichment
+
+When public BaT member pages do not publish a website, email, or phone, a
+second read-only pass looks for an exact public business listing. The search
+itself (Places, web search, the dealer's own contact page) is done outside
+the script. `scripts/aeo/match_business_listings.py` only applies the
+acceptance rules to a JSON file of those hits and writes a v2 CSV with
+evidence columns.
+
+Accept a **match** only when all of these hold:
+
+- The business name clearly corresponds to the BaT handle, or the official
+  site's domain (minus `www` and the TLD) equals the compact handle.
+- The city/state (or province/country) matches the published BaT location.
+- The hit is not ambiguous (several similar businesses, or a state-only
+  location with no official site).
+
+Ambiguous or incomplete hits are **candidates**, not matches. Candidate
+contacts stay in `listing_candidate_*` columns and do not make the row
+`reachable`. A shared vehicle-brand token (for example McLaren Philadelphia
+vs `MclarensForSale`) is not a correspondence. Emails and phones are taken
+only as published on the dealer's own site or listing; nothing is guessed.
+
+```bash
+python3 scripts/aeo/match_business_listings.py \
+  --input dealer-queue-2026-11-30-enriched.csv \
+  --listings business-listings-2026-11-30.json \
+  --output dealer-queue-2026-11-30-enriched-v2.csv
+```
+
+On the week of 30 Nov 2026 UTC, after this pass: website 2/18, phone 2/18,
+email 0/18, reachable 2/18 (Bentley Washington D.C. in Ashburn, VA; Autobahn
+South in Brentwood, TN). Five rows were candidates (Westminster Motors,
+Del Toro Auto Sales, Rovera Andrea, Automotive Depot, Arizona Car and Truck
+Store). Eleven personal or non-corresponding handles were no-match.
+Location from the member page remained 18/18.
+
+This method is worth running weekly as a **high-precision assist**, not as
+unsupervised contact writes. Auto-promote only exact name-or-domain matches
+with a matching location, an official site, and a published contact on that
+site. Review candidates by hand. Personal-looking handles (digits, nickname
+forms) had no yield this week and can be deprioritized. Still no outreach
+and no production writes from the script.
 
 `docs/aeo/aeo_dealer_contact_enrichment.proposed.sql` is a proposal for an
 optional enrichment table with the same provenance columns. It is **not**
