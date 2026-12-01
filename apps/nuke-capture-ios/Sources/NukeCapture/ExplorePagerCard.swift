@@ -393,10 +393,11 @@ struct ExplorePagerCard: View {
         .onTapGesture { openProfile() }
     }
 
-    /// Year plus the bundled make wordmark (falling back to the make's name when there is no asset), then the model.
-    /// Uses only recorded year/make/model; the full title is the fallback when those are missing. Never invents a logo.
+    /// Year plus the bundled make wordmark (falling back to the make's name when there is no asset), then the
+    /// recorded title. The title stays a `Text` so VoiceOver and UI tests that look up `staticTexts[title]`
+    /// still find it; a container accessibilityLabel is not a static text. Never invents a logo.
     @ViewBuilder private var identityRow: some View {
-        if item.year != nil || !(item.make ?? "").isEmpty || !(item.model ?? "").isEmpty {
+        if item.year != nil || !(item.make ?? "").isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .center, spacing: 8) {
                     if let year = item.year {
@@ -406,12 +407,9 @@ struct ExplorePagerCard: View {
                         MakeIdentityView(make: make, height: 20)
                     }
                 }
-                if let model = item.model, !model.isEmpty {
-                    Text(model).font(.nukeCardTitle).lineLimit(2)
-                }
+                .accessibilityHidden(true)
+                Text(item.title).font(.nukeCardTitle).lineLimit(2)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(item.title))
         } else {
             Text(item.title).font(.nukeCardTitle).lineLimit(2)
         }
