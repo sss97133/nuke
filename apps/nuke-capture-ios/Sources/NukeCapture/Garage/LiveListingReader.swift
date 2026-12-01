@@ -87,13 +87,15 @@ enum LiveListingReader {
         async let pulses = loadPulses(ids: ids)
         async let vehicleEvents = loadVehicleEvents(urls: urlList, ids: ids)
         async let comments = loadComments(eventIds: eventRows.map(\.id), urls: urlList)
+        async let inMarket = loadInMarket(vehicleIds: exports.map(\.vehicleId))
         return LiveListingSources(
             exports: exports,
             events: eventRows,
             vehicles: vehicleRows,
             pulses: (try? await pulses) ?? [],
             vehicleEvents: (try? await vehicleEvents) ?? [],
-            comments: (try? await comments) ?? []
+            comments: (try? await comments) ?? [],
+            inMarketBuyers: (try? await inMarket) ?? [:]
         )
     }
 
@@ -266,6 +268,26 @@ enum LiveListingReader {
         let comment_type: String?
         let bid_amount: Double?
         let posted_at: String?
+    }
+
+    /// Owner-only similar-lot matcher. A failure leaves the list empty so the live card still loads.
+    private static func loadInMarket(vehicleIds: [String]) async -> [String: [InMarketBuyers.Row]] {
+        struct Params: Encodable {
+            let p_vehicle_id: String
+            let p_limit: Int
+        }
+        var out: [String: [InMarketBuyers.Row]] = [:]
+        for id in Array(Set(vehicleIds)) {
+            do {
+                let rows: [InMarketBuyers.Row] = try await SupabaseService.client
+                    .rpc("in_market_buyers_v1", params: Params(p_vehicle_id: id, p_limit: 25))
+                    .execute().value
+                if !rows.isEmpty { out[id.lowercased()] = rows }
+            } catch {
+                NSLog("NukeCapture in_market_buyers_v1 failed: %@", String(describing: error))
+            }
+        }
+        return out
     }
 
     private static func loadComments(eventIds: [String], urls: [String]) async throws -> [PossibleBuyers.Comment] {

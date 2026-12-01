@@ -39,6 +39,8 @@ struct LiveListing: Equatable, Identifiable {
     let countsAsOf: Date?
     /// Owner-only possible buyers from possible_buyers_v1. Empty for visitors.
     let possibleBuyers: [PossibleBuyers.Row]
+    /// Owner-only in-market matches from in_market_buyers_v1. Empty for visitors or on RPC failure.
+    let inMarketBuyers: [InMarketBuyers.Row]
     let evidence: [LiveEvidence]
 
     var id: String { exportId }
@@ -146,6 +148,8 @@ struct LiveListingSources: Equatable {
     var pulses: [Pulse]
     var vehicleEvents: [VehicleEvent]
     var comments: [PossibleBuyers.Comment] = []
+    /// Garage vehicle id -> in_market_buyers_v1 rows. Empty when the RPC is unavailable.
+    var inMarketBuyers: [String: [InMarketBuyers.Row]] = [:]
 }
 
 enum LiveListingResolve {
@@ -218,6 +222,7 @@ enum LiveListingResolve {
                 comments: sources.comments,
                 auctionEventId: event?.id,
                 sourceURLs: Set(LiveListingURL.variants(export.url) + LiveListingURL.variants(event?.sourceURL))),
+            inMarketBuyers: sources.inMarketBuyers[export.vehicleId] ?? [],
             evidence: unique(evidence)
         )
     }
