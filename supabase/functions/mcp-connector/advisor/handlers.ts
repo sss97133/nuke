@@ -1,6 +1,11 @@
 // Read-only handlers for the Nuke Asset Advisor surface.
 import { assetIdProblem, effectiveListingStatus } from "./asset_status.ts";
 import { rankFindResults } from "./find_rank.ts";
+import {
+  pendingSurvivorIds,
+  settleFindAssetRows,
+  stripFindAssetIdentity,
+} from "./find_resolve.ts";
 import { adjustedEstimate, type AdjResult, type IndexSeries } from "./adjust.ts";
 import type { InvokeFunction } from "./instant_ingest.ts";
 import {
@@ -968,7 +973,7 @@ async function handleFindAsset(
 
   const sb = deps.sb();
   const selectCols =
-    "id, year, make, model, trim, vin, sale_price, mileage, primary_image_url, listing_url, bat_auction_url, nuke_estimate, location, auction_source, canonical_platform, sale_date, bat_sale_date, auction_end_date, updated_at, created_at";
+    "id, year, make, model, trim, vin, sale_price, mileage, primary_image_url, listing_url, bat_auction_url, nuke_estimate, location, auction_source, canonical_platform, sale_date, bat_sale_date, auction_end_date, updated_at, created_at, status, deleted_at, merged_into_vehicle_id";
 
   // Prefer indexed equality paths. Full-text on VIN/URL tokens times out on the live fleet.
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1060,7 +1065,19 @@ async function handleFindAsset(
 
   if (error) return err(error.message, "find_asset");
 
+  // Skip merged/deleted rows and follow merged_into_vehicle_id so a URL that still
+  // sits on an ingest duplicate resolves to the surviving garage vehicle.
+  const found = data || [];
+  const need = pendingSurvivorIds(found, found.map((row) => String(row.id)));
+  if (need.length) {
+    const more = await sb.from("vehicles").select(selectCols).in("id", need);
+    if (more.error) return err(more.error.message, "find_asset");
+    for (const row of more.data || []) found.push(row);
+  }
+  data = settleFindAssetRows(found).slice(0, limit);
+
   let results = (data || []).map((v: Record<string, unknown>) => {
+    v = stripFindAssetIdentity(v);
     const cit = listingCitation(v);
     const claims: Claim[] = [
       recordedClaim("year", v.year, { citations: [cit], confidence: 0.8, confidence_basis: "source_trust" }),
