@@ -2,6 +2,7 @@
 /**
  * extract-bat-core
  *
+ * Version: 4.5.13 — a unique clash on a fill-if-empty field skips only the field its constraint names (listing_url was retried forever as discovery_url) (2026-12-01)
  * Version: 4.5.9 — read every publisher category; a Parts + Race Cars bundle remains a vehicle.
  *   Re-extraction corrects the same canonical lot and records the category decision in its fetch receipt.
  * Version: 4.5.8 — vehicles.description stores the full post body (was a 480-char summary + "…"); a stored legacy
@@ -40,6 +41,7 @@
  * Comments/bids are handled separately by extract-auction-comments and stored in auction_comments.
  */
 
+import { uniqueConflictFields } from "./uniqueConflict.ts";
 import { fullDescriptionText, shouldReplaceDescription } from "./descriptionText.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { batListingClassification, listingKindUpdate } from "./listingKind.ts";
@@ -69,7 +71,7 @@ import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 // Extractor versioning - update on each significant change
-const EXTRACTOR_VERSION = 'extract-bat-core:4.5.12';
+const EXTRACTOR_VERSION = 'extract-bat-core:4.5.13';
 
 // Shared column list for the four vehicle-existence lookups below
 // (discovery_url / bat_auction_url / listing_url / update-existing-vehicle
@@ -2110,49 +2112,30 @@ Deno.serve(async (req) => {
           e?.hint ? String(e.hint) :
           JSON.stringify(e);
 
-        // Common in a long-lived vehicle-first model: we may discover a VIN that already exists on
-        // another vehicle row (duplicate profile). VIN is unique, so skip setting it and still
-        // allow the rest of the repair (title/essentials/description/images/auction_events) to proceed.
-        const code = e?.code ? String(e.code) : "";
-        const isVinUniqueConflict =
-          Boolean(updatePayload?.vin) &&
-          (code === "23505" || msg.includes("vehicles_vin_unique_index"));
-
-        // Another common case: discovery_url is unique; duplicates can exist due to long-lived ingest.
-        // Do NOT fail the whole extraction; just avoid setting discovery_url on this row.
-        const isDiscoveryUrlUniqueConflict =
-          Boolean(updatePayload?.discovery_url) &&
-          (code === "23505" || msg.includes("vehicles_discovery_url_unique"));
-
-        if (isVinUniqueConflict || isDiscoveryUrlUniqueConflict) {
-          const dropped: string[] = [];
-          try {
-            if (isVinUniqueConflict) {
-              delete updatePayload.vin;
-              dropped.push("vin");
-            }
-            if (isDiscoveryUrlUniqueConflict) {
-              delete updatePayload.discovery_url;
-              dropped.push("discovery_url");
-            }
-          } catch {
-            // ignore
-          }
-
-          console.warn(`Unique conflict for vehicle ${vehicleId}. Retrying update without: ${dropped.join(", ") || "unknown"}`);
-
+        // Common in a long-lived vehicle-first model: another live row (a duplicate profile) already owns the
+        // listing_url / discovery_url / vin this re-read would fill. Skip only the clashing fill, named by the
+        // violated constraint, and let the rest of the repair (title/essentials/description/images/auction_events)
+        // proceed. Up to three passes, since dropping one field can expose the next clash.
+        let current: any = error;
+        const dropped: string[] = [];
+        for (let pass = 0; current && pass < 3; pass++) {
+          const fields = uniqueConflictFields(current, updatePayload).filter(f => !dropped.includes(f));
+          if (!fields.length) break;
+          for (const f of fields) { delete updatePayload[f]; dropped.push(f); }
+          console.warn(`Unique conflict for vehicle ${vehicleId}. Retrying update without: ${dropped.join(", ")}`);
           const { error: retryErr } = await supabase.from("vehicles").update(updatePayload).eq("id", vehicleId);
-          if (retryErr) {
-            const re: any = retryErr;
-            const rmsg =
-              re?.message ? String(re.message) :
-              re?.details ? String(re.details) :
-              re?.hint ? String(re.hint) :
-              JSON.stringify(re);
-            throw new Error(`vehicles update failed (after removing ${dropped.join(", ") || "conflicting fields"}): ${rmsg}`);
-          }
-        } else {
-          throw new Error(`vehicles update failed: ${msg}`);
+          current = retryErr;
+        }
+        if (current) {
+          const re: any = current;
+          const rmsg =
+            re?.message ? String(re.message) :
+            re?.details ? String(re.details) :
+            re?.hint ? String(re.hint) :
+            JSON.stringify(re);
+          throw new Error(dropped.length
+            ? `vehicles update failed (after removing ${dropped.join(", ")}): ${rmsg}`
+            : `vehicles update failed: ${current === error ? msg : rmsg}`);
         }
       }
       updatedIds.push(vehicleId);
