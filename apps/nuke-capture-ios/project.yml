@@ -228,13 +228,14 @@ schemes:
       config: Debug
     test:
       config: Debug
-      # Serial UI + unit tests now overrun the 75-minute ios-build.yml cap on slower
-      # runners (46645270736 and 46586607309 cancelled mid JobFlowUITests). Parallel
-      # classes on simulator clones keep every test enabled without a workflow change.
+      # Parallel classes on one macos-26 runner still hit the 75-minute cap
+      # (46662597058 cancelled with xcodebuild unfinished). The same morning, a
+      # serial main run finished in 67 minutes (#4169). Fall back to serial and
+      # turn off automatic UI screen recording (XcodeGen's default) so the full
+      # suite keeps running with more headroom inside the existing job.
+      captureScreenshotsAutomatically: false
       targets:
-        - name: NukeCaptureTests
-          parallelizable: true
-        - name: NukeCaptureUITests
-          parallelizable: true
+        - NukeCaptureTests
+        - NukeCaptureUITests
     archive:
       config: Release
