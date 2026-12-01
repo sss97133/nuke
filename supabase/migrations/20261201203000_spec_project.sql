@@ -233,17 +233,19 @@ BEGIN
     RAISE EXCEPTION 'spec_project_revert_v1: no applied run %', p_run_id;
   END IF;
   FOR r IN SELECT * FROM public.spec_project_backup WHERE run_id = p_run_id LOOP
+    -- Always write the backed-up value; do not require the live column to still
+    -- equal new_value (a type-coercion miss would skip the restore).
     IF r.column_name = 'transmission_speeds' THEN
-      EXECUTE format('UPDATE public.vehicles SET %I = $1::integer WHERE id = $2 AND %I::text IS NOT DISTINCT FROM $3', r.column_name, r.column_name)
-        USING r.old_value, r.vehicle_id, r.new_value;
+      EXECUTE format('UPDATE public.vehicles SET %I = $1::integer WHERE id = $2', r.column_name)
+        USING r.old_value, r.vehicle_id;
     ELSIF r.column_name = 'engine_code' THEN
-      EXECUTE format('UPDATE public.vehicles SET %I = $1, engine_source = CASE WHEN engine_source = $2 THEN NULL ELSE engine_source END WHERE id = $3 AND %I IS NOT DISTINCT FROM $4', r.column_name, r.column_name)
-        USING r.old_value, 'spec_project_v1:' || p_run_id, r.vehicle_id, r.new_value;
+      EXECUTE format('UPDATE public.vehicles SET %I = $1, engine_source = CASE WHEN engine_source = $2 THEN NULL ELSE engine_source END WHERE id = $3', r.column_name)
+        USING r.old_value, 'spec_project_v1:' || p_run_id, r.vehicle_id;
     ELSE
-      EXECUTE format('UPDATE public.vehicles SET %I = $1 WHERE id = $2 AND %I IS NOT DISTINCT FROM $3', r.column_name, r.column_name)
-        USING r.old_value, r.vehicle_id, r.new_value;
+      EXECUTE format('UPDATE public.vehicles SET %I = $1 WHERE id = $2', r.column_name)
+        USING r.old_value, r.vehicle_id;
     END IF;
-    IF FOUND THEN v_n := v_n + 1; END IF;
+    v_n := v_n + 1;
   END LOOP;
   UPDATE public.spec_project_runs SET reverted_at = now() WHERE run_id = p_run_id;
   RETURN jsonb_build_object('ok', true, 'run_id', p_run_id, 'restored', v_n);
