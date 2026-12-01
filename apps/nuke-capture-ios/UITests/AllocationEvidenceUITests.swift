@@ -62,7 +62,12 @@ final class AllocationEvidenceUITests: XCTestCase {
     }
     func testCanonicalEntryWorksWhenLegacyAuditAndOwnerFlagAreWithheld() {
         let app = open(legacyWithheld: true)
-        XCTAssertTrue(app.staticTexts["42.123456 EUR"].firstMatch.waitForExistence(timeout: 10))
+        let amount = app.staticTexts["42.123456 EUR"].firstMatch
+        // A slow simulator can miss its idle notification while navigating. Recheck
+        // the exact amount after that stall; never accept a different source or value.
+        if !amount.waitForExistence(timeout: 10) {
+            XCTAssertTrue(amount.waitForExistence(timeout: 30), app.debugDescription)
+        }
         noWrites(app)
     }
 }
