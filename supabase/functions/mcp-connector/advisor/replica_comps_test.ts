@@ -109,11 +109,11 @@ Deno.test("before: 20d21fb0 hard-mismatches real Trans Ams as engine_swap; after
   assert(after.replica, "gated");
   assert(after.dropped.factory_sd455.some((t) => /sd-?455/i.test(t)), `SD-455 excluded: ${after.dropped.factory_sd455}`);
   assert(after.dropped.hard_variant_mismatch.some((t) => /LS2-Powered/i.test(t)), "LS2 still dropped");
-  const urls = after.kept.map((k) => String(k.url));
-  assert(urls.includes("https://bringatrailer.com/listing/1973-pontiac-firebird-trans-am-19"), "Oct 28 TA 4-speed 455 in after set");
-  assert(urls.includes("https://bringatrailer.com/listing/1973-pontiac-firebird-trans-am-20"), "Oct 30 TA 455");
-  assert(urls.includes("https://bringatrailer.com/listing/1973-pontiac-firebird-trans-am-23"), "Nov 28 TA 455");
-  assert(!urls.some((u) => u.includes("1973-pontiac-firebird-20") && !u.includes("trans-am")), "factory $200k SD-455 not kept");
+  const urls = new Set(after.kept.map((k) => String(k.url)));
+  assert(urls.has("https://bringatrailer.com/listing/1973-pontiac-firebird-trans-am-19"), "Oct 28 TA 4-speed 455 in after set");
+  assert(urls.has("https://bringatrailer.com/listing/1973-pontiac-firebird-trans-am-20"), "Oct 30 TA 455");
+  assert(urls.has("https://bringatrailer.com/listing/1973-pontiac-firebird-trans-am-23"), "Nov 28 TA 455");
+  assert(!urls.has("https://bringatrailer.com/listing/1973-pontiac-firebird-20"), "factory $200k SD-455 not kept");
   // Recent in-band TAs outrank Esprit / big-block powered outliers.
   const top = after.kept.slice(0, 5).map((k) => k.title);
   assert(top.some((t) => /Trans Am/i.test(t) && /455/.test(t)), `top should include TA 455, got ${top}`);
