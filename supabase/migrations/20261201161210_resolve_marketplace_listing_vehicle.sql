@@ -35,8 +35,7 @@ CREATE TABLE IF NOT EXISTS public.marketplace_listing_vehicle_log (
   action text NOT NULL,
   detail text,
   created_vehicle boolean NOT NULL DEFAULT false,
-  image_ids uuid[] ,
-  prior_vehicle_id uuid,
+  image_ids uuid[],
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -536,7 +535,7 @@ BEGIN
   PERFORM cron.schedule(
     'resolve-marketplace-listing-vehicle',
     '* * * * *',
-    $cmd$SET statement_timeout = '30s'; SET lock_timeout = '5s'; SELECT public.resolve_marketplace_listing_vehicles_queue(NULL, 80);$cmd$
+    $cmd$SET client_min_messages = error; SET statement_timeout = '30s'; SET lock_timeout = '5s'; SELECT public.resolve_marketplace_listing_vehicles_queue(NULL, 80);$cmd$
   );
 END;
 $do$;
