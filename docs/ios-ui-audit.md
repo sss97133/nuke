@@ -4,19 +4,20 @@ Standing, source-measured list of layout and design problems in `apps/nuke-captu
 
 **Recurring trigger:** weekly full pass (Sunday, America/Guadeloupe) plus a pass over touched screens after every iOS merge to `main`.
 
-**Item #1** is the Explore top area. Grok Bot is measuring that stack and will send before/after layout to seed the first implementation. **Implement #1 after the NukeVehicleCard consolidation ships. It merges on green**, like the other items.
+**Item #1** is the Explore top area. Grok Bot measured the Browse stack on a 393×852pt iPhone (2026-12-01, 1:51 PM AST) and the figures below use that reading. **Implement #1 after the NukeVehicleCard consolidation ships. It merges on green**, like the other items.
 
 ## How to read a measurement
 
-- Numbers with a `file:line` citation are taken from SwiftUI source on this audit's `main` (`b9ecd99f`, 2026-12-01).
-- System chrome on a **393×852pt iPhone** is stated as assumptions, not as values found in the repo:
-  - status bar: **54pt**
+- Numbers with a `file:line` citation are taken from SwiftUI source, re-verified against `origin/main` (`823e6779`, 2026-12-01). The three Explore files cited in item 1 are unchanged from the first-pass snapshot (`b9ecd99f`).
+- Item 1's top/bottom chrome and content share are **device measurements** from Grok Bot on a **393×852pt iPhone**. They supersede the first-pass assumptions for that screen.
+- For other items, system chrome on a 393×852pt iPhone is still stated as assumptions where no device reading exists:
+  - status bar / top safe area: **54pt** assumed; Grok Bot measured **59pt** on Browse
   - large-title navigation bar: **96pt** (none of the five tab roots use large titles; they all set `.navigationBarTitleDisplayMode(.inline)`)
-  - inline navigation bar content height: **44pt** (standard compact `UINavigationBar`)
-  - tab bar, including the home indicator: **83pt**
-- `.searchable` field height is **unmeasured** (system-controlled; not set in source). Garage is the only tab that forces the drawer open.
-- Where a height cannot be derived from source, the item says **unmeasured**.
-- Impacts that add assumed chrome to a source height say so. They are invalid if those assumptions do not match the device Grok Bot is measuring.
+  - inline navigation bar content height: **44pt** (matches the device reading)
+  - tab bar, including the home indicator: **83pt** assumed; Grok Bot measured **91pt** bottom chrome on Browse
+- `.searchable` field height is **unmeasured** in source. Grok Bot's 207pt Browse breakdown has no separate search-field row, so search was collapsed into the 44pt inline bar on that measurement. Garage is the only tab that forces the drawer open.
+- Where a height cannot be derived from source or from a device reading, the item says **unmeasured**.
+- Impacts that still add assumed chrome (54 / 83) say so. Prefer the measured 59 / 91 when applying item 1.
 
 `docs/PRODUCT_BRIEF.md` was **not on `main`** at audit time. The "serves the brief" line on each item is grounded in [`docs/VISION.md`](VISION.md) (time-to-act, liquidity), [`docs/POSITIONING.md`](POSITIONING.md) (the instrument, not the chrome), [`docs/design/CONSTRAINTS.md`](design/CONSTRAINTS.md) C3 (comprehension in seconds; depth on demand), and the DesignSystem "wife test" (photos leading, as little text as the facts allow) in `apps/nuke-capture-ios/Sources/NukeCapture/DesignSystem.swift`.
 
@@ -28,28 +29,45 @@ Spacing tokens used below: `NukeSpace.sm` = 8pt, `NukeSpace.md` = 12pt, `NukeSpa
 
 ### 1. Explore top area — heading + sub-tabs + tab bar stacked before content
 
-**Status:** open. Measurements pending from Grok Bot; implement after NukeVehicleCard; merges on green.
+**Status:** open. Device-measured by Grok Bot (2026-12-01, 1:51 PM AST). Implement after NukeVehicleCard; merges on green.
 
-**Screen:** Explore tab (`ExploreView`), every landing lens (Browse, Map, Trends, Auctions, For sale).
+**Screen:** Explore tab (`ExploreView`). The 207pt reading is Browse (`ExploreFeedView`). The same parent chrome (title, lens picker, tab bar) also sits on Map, Trends, Auctions, and For sale.
 
-**Measurement:**
+**Measurement (Browse @ 393×852pt, Grok Bot):**
 
-- Tab bar: 83pt (assumption), from `MainTabView.swift:50-87`. The Explore tab item is already labeled "Explore" (`MainTabView.swift:72`).
-- Inline title `"Explore"` + visible navigation bar: `ExploreView.swift:267-277`. The bar stays up because `.searchable` lives in it (comments at `ExploreView.swift:269-276`). Search field height: **unmeasured**.
-- Floating five-way segmented picker (Browse / Map / Trends / Auctions / For sale) with `.padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 10)`: `ExploreView.swift:340-348`. System segmented-control height: **unmeasured**. The 4+10pt padding is 14pt.
-- Browse, Auctions, and For sale reserve **52pt** above their content for that picker: `ExploreView.swift:331-334` (`.padding(.top, 52)`). Map uses the same 52pt clearance in its own chrome (`MarketMapView.swift:1016`). Trends uses **44pt** top + **8pt** bottom clearance (`MarketTreemapView.swift:424-426`).
+Top chrome is **207pt**:
 
-Under the stated assumptions, with search collapsed, chrome before the child lens's own content on Browse / Auctions / For sale is:
+- **59pt** top safe area (device; first pass had assumed 54pt)
+- **44pt** inline `"Explore"` title (`ExploreView.swift:267-268`)
+- **52pt** lens-picker reservation (`.padding(.top, 52)` on Browse / Auctions / For sale, plus the floating segmented overlay): `ExploreView.swift:331-360`
+- **44pt** tune row (`tuneBar`, `NukeSize.minTap`): `ExploreFeed.swift:227`, `ExploreFeed.swift:246-264`
+- **8pt** scroll top padding (`.padding(.top, NukeSpace.sm)`): `ExploreFeed.swift:368`
 
-54 (status) + 44 (inline nav) + 52 (picker reserve) = **150pt**, which is **17.6%** of 852pt screen height, **plus unmeasured search**. Adding the 83pt tab bar reserves **233pt (27.3%)** of the screen for chrome the user has not yet used to see a car.
+Bottom chrome is **91pt** (device; first pass had assumed 83pt). Content is **554pt (65%)** of 852pt, which fits exactly one card (~529pt) and nothing of the next. 207 + 91 + 554 = 852.
 
-**Impact:** The front door spends more than a quarter of the screen on a title that repeats the tab, a search field, a second row of lenses, and the tab bar, before any listing, map, or treemap content owned by the child view. Source already notes the duplication: "Reclaim the title bar on the landing — the tab already says Explore" (`ExploreView.swift:271-273`).
+Cited lines were re-verified against `origin/main` (`823e6779`) on 2026-12-01. No line drift: `ExploreView.swift`, `ExploreFeed.swift`, and `LedgerMap.swift` match the first-pass blobs. The 52pt inset and picker still live at `ExploreView.swift:331-360`; `tuneBar` still at `ExploreFeed.swift:227, 246-264`; scroll padding still at `ExploreFeed.swift:368`; the 430pt ledger canvas still at `LedgerMap.swift:2354`; the "do not hide the nav or search disappears" trap still at `ExploreView.swift:269-276`.
 
-**Proposed fix:** Keep search reachable in the native navigation bar. Drop the redundant "Explore" heading; the tab bar already names the place. Put the five lenses in a compact native or Liquid Glass control in the toolbar (or a single toolbar menu), not a hand-rolled frosted rectangle that forces 52pt/44pt insets in three child files. Minimal text. No custom status-bar wash if the system bar plus a toolbar placement will do.
+**Drift from the first pass:** that pass reported 150pt top chrome (54 + 44 + 52) and put the 44+8 tune/scroll rows in item 3, and used an 83pt tab bar, for 233pt (27.3%) reserved. The device reading includes those Browse rows and measures 59 / 91, so top chrome is 207pt and reserved chrome is 298pt (35.0%). Search was listed as unmeasured; the 207pt stack has no separate search row.
 
-**Serves the brief:** Explore is the signed-out front door and the first tab after sign-in (`MainTabView.swift:155-159`); every point of chrome before the first car delays the instinct-to-act game and the wife-test of photos leading.
+**Impact:** The front door spends 35% of the screen on chrome. The vehicle card is the product, and 65% content is only enough for one card. Source already notes the title duplication: "Reclaim the title bar on the landing — the tab already says Explore" (`ExploreView.swift:271-273`).
 
-**Learned:** The source already records that hiding the nav broke search, and that the title duplicates the tab. The brief should say the front door's place-name lives in the tab bar, and search may not be paid for with a second heading.
+**Proposed fix:**
+
+1. Drop the separate "Explore" title. Use one 44pt bar: a compact Browse menu for the five lenses, a trailing search button that presents the existing `.searchable`, and the tune button. Remove `.padding(.top, 52)` and the floating segmented overlay (`ExploreView.swift:331-360`). Delete the `tuneBar` row (`ExploreFeed.swift:227, 246-264`). Set scroll top padding to 0 (`ExploreFeed.swift:368`).
+2. Set `tabBarMinimizeBehavior = .onScrollDown` on the root `TabView` (`MainTabView.swift:50`).
+3. Auctions lens: the `LedgerMapView` **430pt** canvas (`LedgerMap.swift:2354`) plus its headers push the first lot more than one screen down. Put the map behind a collapsed disclosure or the Map sub-lens (see item 2).
+4. For sale lens: move window / sort / chips into the bar or behind a filter button (see item 6).
+
+**Acceptance @ 393×852pt:**
+
+- Browse content area **≥ 650pt** with the tab bar visible
+- The first card fully visible, plus **≥ ~100pt** of the second photo
+- Search is one tap away
+- Hiding the nav bar must not hide search (the trap documented at `ExploreView.swift:269-276`)
+
+**Serves the brief:** The vehicle card is the product; chrome that steals the screen works against it. Explore is the signed-out front door and the first tab after sign-in (`MainTabView.swift:155-159`).
+
+**Learned:** Device chrome was 59pt top / 91pt bottom, not the 54 / 83 assumptions, and the Browse tune row belongs in the same stack as the parent picker. Hiding the nav to reclaim the title is the search-loss trap already written in source — the bar has to keep search without keeping a second heading and a 52pt inset.
 
 ---
 
@@ -66,7 +84,7 @@ Under the stated assumptions, with search collapsed, chrome before the child len
 - That canvas sits under LedgerMap's own header (includes a **44pt** min-height "Explore sales" control at `LedgerMap.swift:2497-2506`), breadcrumbs, a Map/List/Chart segmented picker, prompt text, and disclosure groups (`LedgerMap.swift:2322-2367`). Those header heights are **unmeasured** as a stack.
 - Below the map, Auctions adds: an "ALL MAKES · MARKET" header, a subheadline, a three-segment Live / Calendar / Sources picker (`LiveBoard.swift:1351-1365`); window, sort, and bid `Picker`s plus a status row (`LiveBoard.swift:1369-1402`); a "Browse live auctions by make" disclosure and coverage line (`LiveBoard.swift:1404-1429`); then the first lot row (`LiveBoard.swift:1430`). Those section heights are **unmeasured**.
 
-Under item 1's assumed 150pt top + 83pt tab bar, a 430pt canvas that starts after the 52pt inset already occupies most of the remaining 619pt content area (430 / 619 = **69.5%**). Several sourced sections still follow it before the first lot, so the first open lot is below the fold on a 393×852pt phone.
+Auctions does not include Browse's 44+8 tune/scroll rows, so its top chrome is not the 207pt Browse reading. Using Grok Bot's measured 59pt safe area + 44pt inline title + 52pt picker inset = **145pt** top, plus **91pt** bottom, the remaining content area is 852 − 145 − 91 = **616pt**. The 430pt canvas already occupies **69.8%** of that, and several sourced sections still follow it, so the first open lot is below the fold on a 393×852pt phone. (The first pass used assumed 54 / 83 and a 150pt top that also excluded the tune row; the canvas share is the same conclusion.)
 
 **Impact:** Someone who opened Auctions to see live lots must scroll past a second market map (Explore already has Map and Trends) and a stack of pickers. The lot list — the reason for this lens — is not on the first screen.
 
@@ -82,17 +100,17 @@ Under item 1's assumed 150pt top + 83pt tab bar, a 430pt canvas that starts afte
 
 **Status:** open.
 
-**Screen:** Explore → Browse (`ExploreFeedView`).
+**Screen:** Explore → Browse (`ExploreFeedView`). The 44pt tune row and 8pt scroll padding are already in item 1's measured **207pt** Browse stack. This item keeps the structural point so it is not lost when #1 ships.
 
 **Measurement:**
 
 - Parent already reserves **52pt** (`ExploreView.swift:331`).
-- After load, a full-width `tuneBar` row holds a **44×44pt** slider button (`NukeSize.minTap`) (`ExploreFeed.swift:226-228, 245-264`).
+- After load, a full-width `tuneBar` row holds a **44×44pt** slider button (`NukeSize.minTap`) (`ExploreFeed.swift:227, 246-264`).
 - The card `ScrollView` then adds `.padding(.top, NukeSpace.sm)` = **8pt** (`ExploreFeed.swift:368`).
 
-Additional in-content chrome before the first card: 44 + 8 = **52pt**. Combined with item 1's 52pt picker reserve: **104pt** (12.2% of 852pt) inside the content view alone. With assumed status + inline nav (98pt) that is **202pt (23.7%)** from the top of the screen to the first card, **plus unmeasured search**, and **285pt (33.5%)** of the screen reserved once the 83pt tab bar is included.
+Those 44 + 8 = **52pt** sit under the picker inset and are included in the 207pt device reading (item 1). Do not add them again to that number.
 
-**Impact:** Browse is the default landing lens, and a third of the screen can be gone before the first vehicle photo.
+**Impact:** Browse is the default landing lens, and the tune control currently spends a full-width 44pt row instead of living in the 44pt bar item 1 proposes.
 
 **Proposed fix:** Put Tune in the navigation toolbar (trailing) or as a Liquid Glass control over the first card. Keep the active-filter dot. Do not spend a dedicated 44pt row under a picker that already reserved 52pt.
 
@@ -256,7 +274,7 @@ These tab roots were read in source. They are not on the list because the first 
 
 ## Process for later passes
 
-1. Work the open list from the top. Item 1 waits on NukeVehicleCard, then ships on green.
+1. Work the open list from the top. Item 1 is device-measured; implement it after NukeVehicleCard, then ship on green.
 2. Each implementation PR updates this file in the same change, or in a follow-up docs commit: status **shipped**, PR link, and any new measurement from device or from the after-layout Grok Bot sent.
 3. After an iOS merge, re-read the touched SwiftUI files and adjust items (or add one) rather than leaving stale point counts.
 4. Weekly: walk the five tab roots plus Job and Vehicle profile, the same way this pass did.
