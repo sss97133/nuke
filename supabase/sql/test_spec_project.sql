@@ -76,6 +76,8 @@ INSERT INTO public.data_set_members (set_id, member_type, member_id, vehicle_id,
 
 \ir ../migrations/20261201203000_spec_project.sql
 \ir ../migrations/20261201203000_spec_project.sql
+\ir ../migrations/20261201211000_spec_project_slice.sql
+\ir ../migrations/20261201211000_spec_project_slice.sql
 
 DO $$
 DECLARE rec jsonb;
@@ -89,6 +91,11 @@ BEGIN
     'six fills on vehicle 1 plus paint on vehicle 2; engine_code on 2 is already set; trans_model on 3 conflicts';
   ASSERT (SELECT engine_code IS NULL AND paint_code IS NULL FROM public.vehicles WHERE id = '10000000-0000-4000-8000-000000000001'),
     'dry run writes no vehicles columns';
+
+  rec := public.spec_project_v1(true, 500, 'test-dry-slice', NULL, 16);
+  ASSERT (rec->>'eligible_fills')::int = 7, 'slice 16 holds the three test vehicles (ids start with 10)';
+  rec := public.spec_project_v1(true, 500, 'test-dry-slice0', NULL, 0);
+  ASSERT (rec->>'eligible_fills')::int = 0, 'slice 0 is empty';
 
   rec := public.spec_project_v1(false, 500, 'test-apply', NULL);
   ASSERT (rec->>'filled')::int = 7, 'seven columns filled';
@@ -116,7 +123,7 @@ BEGIN
   ASSERT (SELECT engine_code = 'EXISTING' AND paint_code IS NULL
             FROM public.vehicles WHERE id = '10000000-0000-4000-8000-000000000002'),
     'vehicle 2 paint reverted; pre-existing engine_code remains';
-  ASSERT NOT has_function_privilege('anon', 'public.spec_project_v1(boolean,integer,text,uuid)', 'EXECUTE'),
+  ASSERT NOT has_function_privilege('anon', 'public.spec_project_v1(boolean,integer,text,uuid,integer)', 'EXECUTE'),
     'anon cannot execute the producer';
 END $$;
 \echo spec_project: ok
