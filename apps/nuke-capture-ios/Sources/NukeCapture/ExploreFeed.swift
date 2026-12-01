@@ -55,6 +55,11 @@ struct ExploreFeedItem: Identifiable, Equatable {
     var ingestedAt: Date? = nil
     /// A successful refresh omitted this lot. Its last bid is retained, but its current status is unknown.
     var liveStatusUnavailable = false
+    /// The listing's own title, when it differs from the structured headline (classified `title`, live `title`).
+    /// Used to read configuration tokens the headline may have dropped.
+    var listingTitle: String? = nil
+    /// The classified board's condition field, when it is present. Never inferred.
+    var condition: String? = nil
 
     /// The vehicle id a live lot's finish estimate is keyed by (the card id without its "live:" prefix).
     var lotId: String? {
@@ -106,7 +111,8 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         // when bidding opened, so no "listed" date or auction length is derived from it.
                         link: lot.listingUrl.flatMap { URL(string: $0) },
                         recordUpdatedAt: ProfileClock.date(lot.updatedAt),
-                        ingestedAt: lot.listedAtDate)
+                        ingestedAt: lot.listedAtDate,
+                        listingTitle: lot.title)
     }
 
     static func from(_ row: AskRow) -> ExploreFeedItem {
@@ -123,7 +129,9 @@ struct ExploreFeedItem: Identifiable, Equatable {
                             : (ProfileClock.date(row.listed_at) != nil ? "listed" : nil),
                         miles: row.odometer == "broken" ? nil : row.miles,
                         lat: row.lat, lng: row.lng, position: row.position,
-                        ingestedAt: ProfileClock.date(row.seen_at))
+                        ingestedAt: ProfileClock.date(row.seen_at),
+                        listingTitle: row.title,
+                        condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
     }
 }
 

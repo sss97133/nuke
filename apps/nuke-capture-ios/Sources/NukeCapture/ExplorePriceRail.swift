@@ -201,11 +201,7 @@ struct ExplorePriceRailView: View {
 
     /// "$5,800 · Likely $7.5k – $11.8k": the amount, small, always with what it means against the range.
     static func inline(item: ExploreFeedItem, rail: ExplorePriceRail) -> String {
-        let amount = LiveBoardView.bidNumber(item.amount)
-        var parts = [amount]
-        if let phrase = rail.phrase { parts.append(phrase) }
-        if rail.looseMatch { parts.append("loose match") }
-        return parts.joined(separator: " · ")
+        ExploreCardCopy.inline(item: item, rail: rail)
     }
 
     static func legend(_ rail: ExplorePriceRail) -> String? {
@@ -418,6 +414,10 @@ struct ExploreWhySheet: View {
                     if why.rail.hasBand || why.rail.rough != nil {
                         Section { ExploreRelationChart(item: why.item, rail: displayedWhy.rail) }
                     }
+                    ExploreConfigSection(item: why.item)
+                    if let note = ExploreUserNote.matching(why.item) {
+                        ExploreUserNoteSection(note: note)
+                    }
                     Section {
                         ForEach(ExploreWhyStack.rows(item: why.item, estimate: displayedWhy.estimate, fresh: displayedWhy.fresh)) { row in
                             rowView(row)
@@ -554,6 +554,51 @@ struct ExploreWhySheet: View {
         } catch {
             guard !Task.isCancelled, readGeneration == generation else { return }
             analogs = .failed(ReadFailure.text(error), episode: false)
+        }
+    }
+}
+
+/// Configuration this truck carries, each row named with its origin. Nothing is inferred from photos.
+struct ExploreConfigSection: View {
+    let item: ExploreFeedItem
+    private var traits: ExploreVehicleTraits { .of(item) }
+
+    var body: some View {
+        if !traits.isEmpty {
+            Section("This truck") {
+                if let d = traits.drive {
+                    LabeledContent(d.value.rawValue) { Text(d.origin).foregroundStyle(.secondary) }
+                }
+                if let b = traits.bed {
+                    LabeledContent(b.value.rawValue) { Text(b.origin).foregroundStyle(.secondary) }
+                }
+                if let c = traits.condition {
+                    LabeledContent(c.value) { Text(c.origin).foregroundStyle(.secondary) }
+                }
+            }
+        }
+    }
+}
+
+/// A named expert note, labelled as such. Dollar figures here are the author's, not Nuke's.
+struct ExploreUserNoteSection: View {
+    let note: ExploreUserNote
+
+    var body: some View {
+        Section {
+            Text(note.text)
+            if let floor = note.partsFloor {
+                LabeledContent("Frame and cab") {
+                    Text(ExplorePriceRail.compact(floor) + " · " + note.credit)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(note.credit).font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text(note.credit)
+        } footer: {
+            Text("This is a user note, not a market figure from Nuke.")
         }
     }
 }
