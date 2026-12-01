@@ -228,8 +228,13 @@ schemes:
       config: Debug
     test:
       config: Debug
+      # Serial UI + unit tests now overrun the 75-minute ios-build.yml cap on slower
+      # runners (46645270736 and 46586607309 cancelled mid JobFlowUITests). Parallel
+      # classes on simulator clones keep every test enabled without a workflow change.
       targets:
-        - NukeCaptureTests
-        - NukeCaptureUITests
+        - name: NukeCaptureTests
+          parallelizable: true
+        - name: NukeCaptureUITests
+          parallelizable: true
     archive:
       config: Release
