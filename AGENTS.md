@@ -336,7 +336,8 @@ permanent record. Write both as `type(scope): summary`, at most 72 characters. T
 
 ## Merge policy
 
-Owner rule, 2026-12-01 (1:30 PM AST; replaces the earlier same-day text). This applies to every agent.
+Owner rule, 2026-12-01 (1:44 PM AST; extends the 1:30 PM AST no-draft and auto-merge rule from the
+same day). This applies to every agent.
 
 Do not open a draft PR. Every PR is opened ready to merge (`gh pr create`, never `--draft`) and is
 queued to merge automatically when its checks are green:
@@ -346,8 +347,24 @@ gh pr merge --auto --squash
 ```
 
 The repo allows auto-merge and squash only (`allow_merge_commit` and `allow_rebase_merge` are off).
-There is no human approval step and no waiting for Skylar. His only checkpoint is the live product.
-Opening a draft, or holding a green PR for a second yes, is a failure mode.
+Opening a draft, or holding a green PR for a second yes except where this section requires Skylar,
+is a failure mode.
+
+Standing approval, 2026-12-01 (1:44 PM AST): all work discussed with Skylar on November 30 and
+December 1 2026 ships without his individual approval. That covers all UI fixes, iOS vehicle card
+consolidation (NukeVehicleCard), the iOS Explore top-area compaction, ingest pipeline changes, feed
+and filter work, and any PR tied to those conversations. Agents merge these on green under the
+auto-merge policy and do not ask Skylar. This supersedes any earlier per-job "wait for Skylar's yes"
+hold on those items, including the Explore compaction hold.
+
+Only three things still need Skylar:
+- Database schema migrations: the automatic backup still runs, and the agent must also post a
+  heads-up in Skylar's chat before merging (what the migration changes and which tables it touches).
+- Anything that deletes user data.
+- Production deploys that touch payments.
+
+For everything else, there is no human approval step and no waiting for Skylar. His checkpoint is
+the live product, plus the three exceptions above.
 
 Merging to `main` auto-deploys, and that is intended. `deploy-vercel.yml` deploys production on every
 push to `main`. `supabase-deploy.yml` applies new migrations and deploys changed edge functions when
@@ -361,7 +378,8 @@ The only hard rails:
 - Before any database-touching migration is applied, `supabase-deploy.yml` takes an automatic backup
   first (schema plus touched-table dump, encrypted and stored as a workflow artifact). Supabase's own
   daily backups and point-in-time recovery, when enabled on the project, remain the whole-database
-  restore path; they do not replace this step.
+  restore path; they do not replace this step. For a schema migration, also post the heads-up in
+  Skylar's chat before merging, as above.
 - Never force-push to `main`.
 
 `/workspace/bin/safe-merge.sh <pr> [repo-dir]` may squash-merge immediately once the PR is 0 commits
@@ -401,7 +419,9 @@ function deploy, and never change compute, plan or disk.
   others before you push. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
   `claude-log-done` (both local). Codex lanes keep their working receipts under `~/nuke-logs/<lane>/`.
 - Merge policy is above: open the PR ready to merge, queue `gh pr merge --auto --squash`, and do not
-  open a draft or wait for a yes. If it cannot land, write the blocker on the PR in one line, then
+  open a draft or wait for a yes, except for the three Skylar checkpoints in Merge policy (schema
+  migrations, user-data deletion, and payment-touching production deploys). If it cannot land, write
+  the blocker on the PR in one line, then
   fix it or close it with the reason (the branch stays). Before a session ends, every PR it opened is
   merged, queued for auto-merge, closed with a reason, or listed with its blocker in
   `.claude/LANES.md` or the lane's handoff. An open PR that is neither green nor blocked hides whether

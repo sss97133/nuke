@@ -33,9 +33,22 @@ Deno.test("plain sale: price and buyer from the sale record, high bid from live 
   assertEquals(r.saleAmount, 17000);
   assertEquals(r.buyer, "Matsu71");
   assertEquals(r.highBid, 17000);
+  assertEquals(r.highBidder, "Matsu71");
   assertEquals(r.bidCount, 2);
   assertEquals(r.uniqueBidders, 2);
   assertEquals(r.recordAt, "2023-01-28T20:40:02.000Z");
+});
+
+Deno.test("live bids: highBidder is the author of the highest live bid", () => {
+  const r = summarizeAuction(page([
+    bid("nbbeep", 4000, 1764545552),
+    bid("David2201", 20000, 1764552747),
+    bid("reupdegrove", 28000, 1764610827),
+  ]));
+  assertEquals(r.sold, false);
+  assertEquals(r.highBid, 28000);
+  assertEquals(r.highBidder, "reupdegrove");
+  assertEquals(r.bidCount, 3);
 });
 
 Deno.test("reserve not met: no price, no buyer, high bid kept", () => {
@@ -49,6 +62,7 @@ Deno.test("reserve not met: no price, no buyer, high bid kept", () => {
   assertEquals(r.reserveNotMet, true);
   assertEquals(r.reserveNotMetAmount, 51500);
   assertEquals(r.highBid, 51500);
+  assertEquals(r.highBidder, "jose-resendiz");
 });
 
 Deno.test("sold after reserve not met: the record's price beats the high bid (catalog carries the bid)", () => {
@@ -62,6 +76,7 @@ Deno.test("sold after reserve not met: the record's price beats the high bid (ca
   assertEquals(r.saleAmount, 24000);
   assertEquals(r.buyer, "nocera76");
   assertEquals(r.highBid, 23000);
+  assertEquals(r.highBidder, "nocera76");
   assertEquals(r.reserveNotMet, true);
 });
 
@@ -75,6 +90,7 @@ Deno.test("canceled bids never count as bids or as the high bid", () => {
   assertEquals(r.hadCanceledBids, true);
   assertEquals(r.bidCount, 2);
   assertEquals(r.highBid, 50550);
+  assertEquals(r.highBidder, "ColtonM");
   assertEquals(r.sold, false);
 });
 

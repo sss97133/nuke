@@ -1877,6 +1877,8 @@ Deno.serve(async (req) => {
       const extractedSalePrice = essentials.sale_price;
       const extractedHighBid = essentials.high_bid;
       const extractedEndDate = essentials.auction_end_date || null;
+      const endMsForVehicle = essentials.auction_end_at ? Date.parse(essentials.auction_end_at) : NaN;
+      const lotStillRunning = !saleNow && Number.isFinite(endMsForVehicle) && endMsForVehicle > Date.now();
 
       const hasExtractedSale = typeof extractedSalePrice === "number" && Number.isFinite(extractedSalePrice) && extractedSalePrice > 0;
       const hasExtractedBid = typeof extractedHighBid === "number" && Number.isFinite(extractedHighBid) && extractedHighBid > 0;
@@ -1982,16 +1984,34 @@ Deno.serve(async (req) => {
         }
       } else {
         if (listingIsLatestOrEqual) {
-          // Fallback: fill missing numeric fields only (latest listing only).
+          // Live / no terminal result: fill missing sale_price, advance high_bid (never backwards),
+          // and mark an existing linked row auction_live so the garage lot is not left 'upcoming'.
           if (!existingSalePrice && hasExtractedSale) updatePayload.sale_price = extractedSalePrice;
-          if (!existingHighBid && hasExtractedBid) updatePayload.high_bid = extractedHighBid;
+          if (hasExtractedBid && (!existingHighBid || extractedHighBid > existingHighBid)) {
+            updatePayload.high_bid = extractedHighBid;
+          }
+          if (lotStillRunning && existingSaleStatus !== "sold" && existingOutcome !== "sold") {
+            updatePayload.sale_status = "auction_live";
+            updatePayload.auction_status = "active";
+          }
         }
       }
 
-      if (!existing?.bat_views && essentials.view_count) updatePayload.bat_views = essentials.view_count;
-      if (!existing?.bat_watchers && essentials.watcher_count) updatePayload.bat_watchers = essentials.watcher_count;
-      if (!existing?.bat_bids && essentials.bid_count) updatePayload.bat_bids = essentials.bid_count;
-      if (!existing?.bat_comments && essentials.comment_count) updatePayload.bat_comments = essentials.comment_count;
+      const fillCount = (existingVal: unknown, extracted: unknown) => {
+        const n = typeof extracted === "number" && Number.isFinite(extracted) && extracted > 0 ? extracted : 0;
+        const cur = typeof existingVal === "number" && Number.isFinite(existingVal) ? existingVal : 0;
+        if (n <= 0) return null;
+        if (!cur || (lotStillRunning && listingIsLatestOrEqual && n >= cur) || (!cur && n)) return n;
+        return null;
+      };
+      const views = fillCount(existing?.bat_views, essentials.view_count);
+      if (views != null) updatePayload.bat_views = views;
+      const watchers = fillCount(existing?.bat_watchers, essentials.watcher_count);
+      if (watchers != null) updatePayload.bat_watchers = watchers;
+      const bids = fillCount(existing?.bat_bids, essentials.bid_count);
+      if (bids != null) updatePayload.bat_bids = bids;
+      const comments = fillCount(existing?.bat_comments, essentials.comment_count);
+      if (comments != null) updatePayload.bat_comments = comments;
 
       // Normalize fields (transmission, trim, model, body_style, colors)
       if (streamOwnsAuction && !auction.sold && !auction.reserveNotMet) {
@@ -2827,6 +2847,9 @@ Deno.serve(async (req) => {
           high_bid: hasSale ? essentials.sale_price : (essentials.high_bid || null),
           winning_bid: hasSale ? essentials.sale_price : null,
           winning_bidder: hasSale ? (essentials.buyer_username || null) : null,
+          // Only stamp when the comments JSON named a live high bidder; omit otherwise so a
+          // later read without comments cannot null a name an earlier read stored.
+          ...(auction.highBidder ? { high_bidder: auction.highBidder } : {}),
           seller_name: essentials.seller_username || null,
           // BaT's own line for this lot. Left out of the payload when the page has no recognized value, so a
           // later read of a page without it cannot null a type an earlier read stored.
