@@ -78,6 +78,8 @@ INSERT INTO public.data_set_members (set_id, member_type, member_id, vehicle_id,
 \ir ../migrations/20261201203000_spec_project.sql
 \ir ../migrations/20261201211000_spec_project_slice.sql
 \ir ../migrations/20261201211000_spec_project_slice.sql
+\ir ../migrations/20261201230000_producer_drain_crons.sql
+\ir ../migrations/20261201230000_producer_drain_crons.sql
 
 DO $$
 DECLARE rec jsonb;
@@ -99,6 +101,13 @@ BEGIN
 
   rec := public.spec_project_v1(false, 500, 'test-apply', NULL);
   ASSERT (rec->>'filled')::int = 7, 'seven columns filled';
+  BEGIN
+    PERFORM public.spec_project_v1(false, 500, 'test-apply', NULL);
+    RAISE EXCEPTION 'expected reused spec run_id to fail';
+  EXCEPTION
+    WHEN others THEN
+      IF SQLERRM NOT LIKE '%already has a stored receipt%' THEN RAISE; END IF;
+  END;
   ASSERT (SELECT engine_code = 'LS6' AND engine_displacement = '455' AND transmission_model = 'M22'
                AND transmission_speeds = 4 AND paint_code = 'WA' AND transmission_type = 'MANUAL'
                AND engine_source = 'spec_project_v1:test-apply'
