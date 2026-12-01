@@ -132,6 +132,13 @@ describe('Text and formatting', () => {
     expect(formatMeasure(1338, 'count')).toBe('1,338');
     expect(formatMeasure(NaN, 'USD')).toBe('unknown');
     expect(day('nope')).toBe('unknown date');
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = 'America/Los_Angeles';
+      // A reader stamped 02:48 UTC on Nov 25 is Nov 24 for a viewer in Las Vegas; a calendar day stays that day.
+      expect(day('2026-11-25T02:48:23.903062+00:00')).toBe('Nov 24, 2026');
+      expect(day('2026-11-25')).toBe('Nov 25, 2026');
+    } finally { process.env.TZ = zone; }
     expect(day(null)).toBe('unknown date');
   });
 });
@@ -174,5 +181,26 @@ describe('plural and ShareBar', () => {
     expect(host.querySelector('.k-share-bar__fill')?.getAttribute('width')).toBe('0');
     render(<ShareBar share={null} />);
     expect(host.querySelector('svg')).toBeNull();
+  });
+});
+
+describe('ItemInternals', () => {
+  it('a visitor sees the value, status and outside sources; the needed evidence, rule and self-record source are for admins', async () => {
+    const { ItemRow, ItemInternals } = await import('./index');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const item = { key: 'year.current.recorded', facet: 'current', status: 'claim', value: 1970, needed: 'a dated source for the year',
+      rule: { label: 'Year rule' },
+      sources: [{ label: 'BaT', url: 'https://bringatrailer.com/listing/x/', class: 'listing', value: 1970 }, { label: 'vehicle record', class: 'record', value: 1970 }] } as never;
+    const as = (admin: boolean) => renderToStaticMarkup(<ItemInternals.Provider value={admin}><ItemRow item={item} /></ItemInternals.Provider>);
+    expect(as(true)).toContain('Needed: a dated source for the year');
+    expect(as(true)).toContain('vehicle record');
+    expect(as(true)).toContain('Rule:');
+    const visitor = as(false);
+    expect(visitor).toContain('1970');
+    expect(visitor).toContain('claim');
+    expect(visitor).toContain('bringatrailer.com/listing/x/');
+    expect(visitor).not.toContain('Needed:');
+    expect(visitor).not.toContain('vehicle record');
+    expect(visitor).not.toContain('Rule:');
   });
 });

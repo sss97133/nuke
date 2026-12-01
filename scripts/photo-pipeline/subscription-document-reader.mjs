@@ -18,7 +18,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { mkdtempSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inputFingerprint, receiptForResult, recordStageReceipt } from './stage-queue.mjs';
 import { DEFAULT_MODEL, claudePrint, deepChildEnv, leanClaudeArgs } from './deep-stage.mjs';
@@ -35,6 +35,23 @@ const conc = args.concurrency && args.concurrency !== true ? Number(args.concurr
 // The full model name, not the 'sonnet' alias: an older CLI on the PATH resolved the alias to an older model (2026-11-20).
 const model = args.model && args.model !== true ? String(args.model) : DEFAULT_MODEL;
 const dry = args['dry-run'] === true;
+// Held receipts whose own paper is re-read after the frames (receipt_reread_worklist, 20261124207000).
+const rereadLimit = args.rereads && args.rereads !== true ? Number(args.rereads) : 10;
+// A local paper is read only with --local-rereads. Under launchd a read of a protected folder (~/Downloads, ~/Documents)
+// blocks in open() on a privacy prompt until someone answers it, which stopped the whole batch on 2026-11-25. Run it from a
+// terminal that has the access; the scheduled batch reads stored papers only.
+const localRereads = args['local-rereads'] === true;
+// Deadlines (2026-11-25 stall: one blocked read held the whole batch for over an hour). A local paper is read by a child
+// process that is killed after LOCAL_READ_MS, so a privacy prompt or a hung disk costs one item, never the event loop.
+// Each re-read item has a wall-clock limit (--item-seconds, default 360); --deadline-at <unix seconds>, passed by
+// subscription-reader-batch.sh, ends the whole run with its summary (stopped: "deadline") and exit 4.
+const LOCAL_READ_MS = 30_000;
+const itemMs = (args['item-seconds'] && args['item-seconds'] !== true ? Number(args['item-seconds']) : 360) * 1000;
+const deadlineAt = args['deadline-at'] && args['deadline-at'] !== true ? Number(args['deadline-at']) : null;
+// Folders macOS gates behind a privacy prompt. A process without a terminal (launchd) never opens them: it would wait on a
+// dialog nobody may be there to answer.
+const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const GATED = new RegExp(`^${escapeRe(homedir())}/(Downloads|Documents|Desktop|Library/Mobile Documents)(/|$)`);
 const H = { apikey: KEY, Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' };
 
 const TYPES = ['receipt', 'invoice', 'work_order', 'packing_slip', 'order_confirmation', 'estimate', 'statement', 'alignment_report', 'title', 'registration', 'sale_sheet', 'manual', 'shipping_bill', 'other'];
@@ -97,9 +114,14 @@ async function readFrame(f, dir) {
   const res = await fetch(f.image_url);
   if (!res.ok) throw new Error(`download ${res.status}`);
   writeFileSync(raw, Buffer.from(await res.arrayBuffer()));
+  return readFile(f.id, raw, ext, dir);
+}
+
+// Read one stored page (image or PDF) already in its own directory.
+async function readFile(id, raw, ext, dir, signal) {
   let img = raw;
   if (ext === 'heic' || ext === 'heif') {
-    img = join(dir, `${f.id}.jpg`);
+    img = join(dir, `${id}.jpg`);
     await run('sips', ['-s', 'format', 'jpeg', '-Z', '2200', raw, '--out', img]);
   }
   // Lean start (leanClaudeArgs, as the frame reader's): no CLAUDE.md, memory, plugins, MCP servers or hooks, the one Read
@@ -107,7 +129,7 @@ async function readFrame(f, dir) {
   // transcript under ~/.claude/projects. The child runs in that directory with the subscription login and no service key
   // or other credential in its environment (deepChildEnv): the page is not trusted (a photographed page can carry
   // instructions). The prompt goes on stdin (execFile's `input` is ignored for async calls).
-  const stdout = await claudePrint(leanClaudeArgs({ model, readDir: dir }), prompt(img), { env: deepChildEnv(), cwd: dir });
+  const stdout = await claudePrint(leanClaudeArgs({ model, readDir: dir }), prompt(img), { env: deepChildEnv(), cwd: dir, signal });
   let outer; try { outer = JSON.parse(stdout); } catch { throw Object.assign(new Error('no JSON in the reader output'), { invalidOutput: true }); }
   if (outer.is_error) throw Object.assign(new Error(`reader error: ${String(outer.result ?? '').slice(0, 200)}`), { apiStatus: outer.api_error_status ?? null });
   const extraction = parseResult(outer.result);
@@ -122,12 +144,52 @@ async function land(f, extraction) {
   return { http: r.status, ...j };
 }
 
+// The held receipts' own papers. A storage file is fetched with the service key (the bucket may be private); a local file
+// is read from this Mac's disk. A read the OS refuses is reported as local_file_denied, never retried silently.
+async function rereadList() {
+  if (!(rereadLimit > 0)) return [];
+  try { return await rest(`receipt_reread_worklist?select=receipt_id,source_kind,source,file_name,reason&user_id=eq.${OWNER}${localRereads ? '' : '&source_kind=eq.storage'}&order=receipt_id&limit=${rereadLimit}`); }
+  catch (e) { console.error(`reread work list unavailable: ${String(e.message || e).slice(0, 120)}`); return []; }
+}
+async function rereadBytes(w, signal) {
+  if (w.source_kind === 'storage') {
+    const r = await fetch(w.source, { headers: { apikey: KEY, Authorization: `Bearer ${KEY}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]) });
+    if (!r.ok) throw Object.assign(new Error(`download ${r.status}`), { cls: 'storage_download_failed' });
+    return Buffer.from(await r.arrayBuffer());
+  }
+  const path = String(w.source || '');
+  if (GATED.test(path) && !process.stdin.isTTY) throw Object.assign(new Error('privacy_gated_folder'), { cls: 'privacy_gated_folder' });
+  try {
+    const { stdout } = await run('/bin/cat', [path], { encoding: 'buffer', timeout: LOCAL_READ_MS, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, signal });
+    return stdout;
+  } catch (e) {
+    const msg = String(e.stderr || e.message || '');
+    const cls = e.killed || e.signal ? 'local_file_timeout' : /Operation not permitted|Permission denied/.test(msg) ? 'local_file_denied'
+      : /No such file/.test(msg) ? 'local_file_missing' : 'local_file_error';
+    throw Object.assign(new Error(cls), { cls });
+  }
+}
+// The item's work under a wall-clock limit: on expiry the signal aborts its download or read and the item fails as item_deadline.
+async function withDeadline(work, ms) {
+  const ctl = new AbortController(); let timer;
+  const expired = new Promise((_, reject) => { timer = setTimeout(() => { ctl.abort(); reject(Object.assign(new Error('item_deadline'), { cls: 'item_deadline' })); }, ms); });
+  try { return await Promise.race([work(ctl.signal), expired]); } finally { clearTimeout(timer); }
+}
+
 const frames = await worklist();
 console.error(`${frames.length} document frames to read for ${OWNER} (model ${model}, concurrency ${conc})${dry ? ' [dry run]' : ''}`);
 // error_classes: why frames failed, in the frame reader's fixed vocabulary (never reader text), so the heartbeat row
 // says what is wrong without anyone opening the log on the Mac.
 const out = []; const summary = { frames: frames.length, read: 0, page: 0, landed: 0, waiting_no_vehicle: 0, vehicle_document: 0, errors: 0, error_classes: {}, receipts: 0, receipt_errors: 0, stopped: null, by_type: {}, read_seconds: 0 };
 let stop = false;
+if (Number.isFinite(deadlineAt) && deadlineAt > 0) {
+  setTimeout(() => {
+    summary.stopped = 'deadline';
+    try { if (args.out && args.out !== true) writeFileSync(args.out, JSON.stringify({ run: 'subscription-document-reader', at: new Date().toISOString(), owner: OWNER, model, summary, results: out }, null, 1)); } catch {}
+    console.log(JSON.stringify(summary));
+    process.exit(4);
+  }, Math.max(0, deadlineAt * 1000 - Date.now())).unref();
+}
 const resultOf = (e) => {
   const msg = String(e?.message || e);
   const dl = msg.match(/^download (\d+)/);
@@ -181,6 +243,31 @@ if (!dry) {
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, conc) }, worker));
+  // Held receipts: read the receipt's own paper and store the reading beside the old one (receipt_record_reread). The
+  // itemise fold (cron :17) then decides again from it; nothing here writes a line.
+  const listed = stop ? [] : await rereadList();
+  const held = localRereads ? listed : listed.filter((w) => w.source_kind === 'storage');
+  Object.assign(summary, { rereads: held.length, reread_stored: 0, reread_refused: 0, reread_errors: 0, reread_skipped_local: listed.length - held.length });
+  for (const w of held) {
+    if (stop) break;
+    const own = realpathSync(mkdtempSync(join(dir, 'paper_')));
+    try {
+      const ext = String(w.source || w.file_name || '').toLowerCase().match(/\.(heic|heif|png|webp|jpe?g|pdf)(?:$|\?)/)?.[1] || 'jpg';
+      const raw = join(own, `${w.receipt_id}.${ext}`);
+      const { extraction } = await withDeadline(async (signal) => { writeFileSync(raw, await rereadBytes(w, signal)); return readFile(w.receipt_id, raw, ext, own, signal); }, itemMs);
+      const res = await rpc('receipt_record_reread', { p_receipt: w.receipt_id, p_extraction: extraction, p_reader: `claude-cli ${model} subscription`, p_source: w.source_kind });
+      if (res?.stored) summary.reread_stored++; else summary.reread_refused++;
+      out.push({ receipt_id: w.receipt_id, reread: true, source_kind: w.source_kind, stored: !!res?.stored, reason: res?.reason, lines: res?.lines });
+      console.error(`${w.receipt_id} reread(${w.source_kind}) ${res?.stored ? 'stored ' + res.lines + ' lines' : res?.reason}`);
+    } catch (e) {
+      summary.reread_errors++;
+      const cls = e.cls || (e.apiStatus || e.invalidOutput ? 'reader_error' : 'reread_error');
+      summary.error_classes[cls] = (summary.error_classes[cls] || 0) + 1;
+      if (e.apiStatus === 429 || /limit/i.test(String(e.message))) { stop = true; summary.stopped = 'subscription_limit'; }
+      out.push({ receipt_id: w.receipt_id, reread: true, source_kind: w.source_kind, error: String(e.message || e).slice(0, 200) });
+      console.error(`${w.receipt_id} reread ERROR ${String(e.message || e).slice(0, 160)}`);
+    } finally { rmSync(own, { recursive: true, force: true }); }
+  }
   rmSync(dir, { recursive: true, force: true });
 
   // Pages recorded earlier whose frame now holds a vehicle: the route lands them from the stored page (no read).
