@@ -1,0 +1,221 @@
+// ExploreFeedFreshness.swift — Browse's "new" rule, kept pure so the tests can lock it.
+//
+// "New" means a vehicle newly ingested into the ledger that this person has never been
+// shown, judged by ingest timestamps and listing ids. It is not auction recency (ends_at)
+// and not a reshuffle of cards already seen.
+//
+// Ingest stamps already on the existing reads (no new RPC on this PR):
+//   • live:        market_pulse_live.listed_at     = vehicles.created_at
+//   • classified:  classified_ask_board.first_seen_at = vehicle_events.created_at
+// Classified listed_at is least(posted_at, first seen) and is not used here.
+//
+// Shown ids are kept on the phone, one file per signed-in user (or "signed-out").
+// A server feed_impressions table is proposed in the PR, not applied.
+
+import Foundation
+
+/// One card the person has already been shown, with the ingest stamp it carried at the time.
+struct ExploreFeedImpressionRecord: Codable, Equatable {
+    var id: String
+    var ingestedAt: Date?
+    var shownAt: Date
+}
+
+/// The on-device set of shown Browse cards for one account, plus the ingest cursor
+/// (the newest ingest stamp among cards this person has been shown).
+struct ExploreFeedImpressions: Equatable {
+    var userKey: String
+    private(set) var records: [ExploreFeedImpressionRecord]
+
+    static let cap = 20_000
+    static let signedOutKey = "signed-out"
+    static let filePrefix = "explore-feed-impressions-"
+
+    var shownIds: Set<String> { Set(records.map(\.id)) }
+
+    /// The newest ledger ingest time of a card this person has already been shown; nil before any.
+    var ingestCursor: Date? { records.compactMap(\.ingestedAt).max() }
+
+    static func userKey(_ userId: String?) -> String {
+        let trimmed = (userId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? signedOutKey : trimmed
+    }
+
+    static func fileName(userKey: String) -> String {
+        let safe = userKey.replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+        return filePrefix + safe + ".json"
+    }
+
+    static func fileURL(userKey: String, directory: URL) -> URL {
+        directory.appendingPathComponent(fileName(userKey: userKey))
+    }
+
+    static func defaultDirectory() -> URL? {
+        try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                     appropriateFor: nil, create: true)
+    }
+
+    static func encoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }
+
+    static func decoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
+    static let resetDefaultsKey = "explore.feedImpressions.v1"
+
+    static func load(userId: String?, directory: URL? = nil,
+                     fileManager: FileManager = .default,
+                     defaults: UserDefaults = .standard) -> ExploreFeedImpressions {
+        let key = userKey(userId)
+        let empty = ExploreFeedImpressions(userKey: key, records: [])
+        #if DEBUG
+        // Fixture UI tests relaunch the same simulator; a persisted shown set would hide
+        // cards the tests still need to see. "-explore.feedImpressions.v1 reset" also clears.
+        if FixtureBackend.isActive || defaults.string(forKey: resetDefaultsKey) == "reset" {
+            if let dir = directory ?? defaultDirectory() {
+                try? fileManager.removeItem(at: fileURL(userKey: key, directory: dir))
+            }
+            defaults.removeObject(forKey: resetDefaultsKey)
+            return empty
+        }
+        #endif
+        guard let dir = directory ?? defaultDirectory() else { return empty }
+        let url = fileURL(userKey: key, directory: dir)
+        guard fileManager.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let stored = try? decoder().decode(Stored.self, from: data) else { return empty }
+        // Never apply another account's file, even if the name was spoofed.
+        guard stored.userKey == key else { return empty }
+        return ExploreFeedImpressions(userKey: key, records: Self.capped(stored.records))
+    }
+
+    func save(directory: URL? = nil, fileManager: FileManager = .default) {
+        #if DEBUG
+        if FixtureBackend.isActive { return }
+        #endif
+        guard let dir = directory ?? Self.defaultDirectory() else { return }
+        let url = Self.fileURL(userKey: userKey, directory: dir)
+        let stored = Stored(userKey: userKey, records: records)
+        guard let data = try? Self.encoder().encode(stored) else { return }
+        try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tmp = url.appendingPathExtension("tmp")
+        do {
+            try data.write(to: tmp, options: .atomic)
+            _ = try? fileManager.removeItem(at: url)
+            try fileManager.moveItem(at: tmp, to: url)
+        } catch {
+            try? fileManager.removeItem(at: tmp)
+        }
+    }
+
+    /// Records cards the person actually saw. Already-recorded ids stay as they were (first shown wins).
+    mutating func record(_ items: [ExploreFeedItem], at now: Date = Date(), cap: Int = cap) {
+        var have = shownIds
+        for item in items where have.insert(item.id).inserted {
+            records.append(ExploreFeedImpressionRecord(id: item.id, ingestedAt: item.ingestedAt, shownAt: now))
+        }
+        records = Self.capped(records, cap: cap)
+    }
+
+    private static func capped(_ records: [ExploreFeedImpressionRecord], cap: Int = cap) -> [ExploreFeedImpressionRecord] {
+        records.count > cap ? Array(records.suffix(cap)) : records
+    }
+
+    private struct Stored: Codable {
+        var userKey: String
+        var records: [ExploreFeedImpressionRecord]
+    }
+}
+
+/// Pure rules for assembling a Browse page: exclude shown ids, put newly ingested cards first,
+/// then the unseen backlog, each source still interleaved so neither buries the other.
+enum ExploreFeedFreshness {
+    /// First page on a pull-to-refresh (and a fresh load): bigger than the scroll page of 40.
+    static let refreshLivePage = 80
+    static let refreshAskPage = 80
+    /// How many classified_ask_board pages to walk to fill an unseen refresh batch.
+    static let refreshAskFillPages = 5
+
+    /// Newest ingest first; cards with no ingest stamp go last; id breaks ties so the order is stable.
+    static func sortByIngest(_ items: [ExploreFeedItem]) -> [ExploreFeedItem] {
+        items.sorted { a, b in
+            switch (a.ingestedAt, b.ingestedAt) {
+            case let (left?, right?) where left != right:
+                return left > right
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            default:
+                return a.id < b.id
+            }
+        }
+    }
+
+    static func unseen(_ items: [ExploreFeedItem], shown: Set<String>) -> [ExploreFeedItem] {
+        items.filter { !shown.contains($0.id) }
+    }
+
+    /// Split unseen cards into those ingested after the cursor and the leftover backlog.
+    /// A missing cursor, or a missing ingest stamp, never counts as "newly ingested".
+    static func split(unseen items: [ExploreFeedItem], cursor: Date?) -> (fresh: [ExploreFeedItem], backlog: [ExploreFeedItem]) {
+        var fresh: [ExploreFeedItem] = []
+        var backlog: [ExploreFeedItem] = []
+        fresh.reserveCapacity(items.count)
+        backlog.reserveCapacity(items.count)
+        for item in items {
+            if let ingested = item.ingestedAt, let cursor, ingested > cursor {
+                fresh.append(item)
+            } else {
+                backlog.append(item)
+            }
+        }
+        return (sortByIngest(fresh), sortByIngest(backlog))
+    }
+
+    /// Unseen cards in freshness order for one source: newly ingested, then backlog.
+    static func ordered(_ items: [ExploreFeedItem], shown: Set<String>, cursor: Date?) -> [ExploreFeedItem] {
+        let split = split(unseen: unseen(items, shown: shown), cursor: cursor)
+        return split.fresh + split.backlog
+    }
+
+    /// Merge a newly fetched source page into a list already being paged through, without
+    /// reordering cards the person has already been shown in this load.
+    static func appendPage(existing: [ExploreFeedItem], shownCount: Int,
+                           incoming: [ExploreFeedItem], shown: Set<String>,
+                           cursor: Date?) -> [ExploreFeedItem] {
+        let head = Array(existing.prefix(max(shownCount, 0)))
+        let headIds = Set(head.map(\.id))
+        let rest = Array(existing.dropFirst(head.count)) + incoming
+        return head + ordered(rest, shown: shown, cursor: cursor).filter { !headIds.contains($0.id) }
+    }
+
+    /// Fresh live and fresh classified are interleaved first, then the two backlogs, so a new
+    /// ingest is never buried under an older unseen card, and neither source buries the other.
+    static func assemble(live: [ExploreFeedItem], classified: [ExploreFeedItem],
+                         shown: Set<String>, cursor: Date?) -> [ExploreFeedItem] {
+        let liveSplit = split(unseen: unseen(live, shown: shown), cursor: cursor)
+        let askSplit = split(unseen: unseen(classified, shown: shown), cursor: cursor)
+        return ExploreFeedItem.interleave(live: liveSplit.fresh, classified: askSplit.fresh)
+            + ExploreFeedItem.interleave(live: liveSplit.backlog, classified: askSplit.backlog)
+    }
+
+    static func firstPage(live: [ExploreFeedItem], classified: [ExploreFeedItem],
+                          shown: Set<String>, cursor: Date?,
+                          liveLimit: Int, askLimit: Int) -> (cards: [ExploreFeedItem], liveTaken: Int, askTaken: Int) {
+        let liveOrdered = ordered(live, shown: shown, cursor: cursor)
+        let askOrdered = ordered(classified, shown: shown, cursor: cursor)
+        let livePage = Array(liveOrdered.prefix(max(liveLimit, 0)))
+        let askPage = Array(askOrdered.prefix(max(askLimit, 0)))
+        return (assemble(live: livePage, classified: askPage, shown: [], cursor: cursor),
+                livePage.count, askPage.count)
+    }
+}
