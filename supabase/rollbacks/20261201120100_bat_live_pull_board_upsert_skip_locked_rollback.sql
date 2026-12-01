@@ -1,8 +1,8 @@
--- ROLLBACK for 20261201120000_bat_live_pull_board_upsert_skip_locked.sql
+-- ROLLBACK for 20261201120100_bat_live_pull_board_upsert_skip_locked.sql
 -- Recreates public.bat_live_pull_run(integer, boolean) exactly as it was live on 2026-12-01 11:40Z (pg_get_functiondef,
 -- sha256 base64 nZhYqg0lIKt550aicoTm2J50jij+IMs4fnFZTaPoJZs=). CREATE OR REPLACE keeps the owner (postgres) and the
 -- EXECUTE grants (postgres, service_role). No cron job, schedule or table is touched.
--- Run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/rollbacks/20261201120000_bat_live_pull_board_upsert_skip_locked_rollback.sql
+-- Run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/rollbacks/20261201120100_bat_live_pull_board_upsert_skip_locked_rollback.sql
 -- Verify: SELECT encode(sha256(convert_to(pg_get_functiondef('public.bat_live_pull_run(integer,boolean)'::regprocedure),'UTF8')),'base64');
 --         must return nZhYqg0lIKt550aicoTm2J50jij+IMs4fnFZTaPoJZs=
 BEGIN;

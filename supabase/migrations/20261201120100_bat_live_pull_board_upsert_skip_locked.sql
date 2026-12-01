@@ -21,7 +21,7 @@
 --   bat_live_pull_run now takes no waiting row lock on monitored_auctions, so it cannot be in a deadlock cycle there.
 --   Nothing else changes: same candidates, same columns and values, same schedule (cron 510 '* * * * *', untouched),
 --   same live-auction and new-listing cadence.
--- ROLLBACK: supabase/rollbacks/20261201120000_bat_live_pull_board_upsert_skip_locked_rollback.sql (verbatim prior body).
+-- ROLLBACK: supabase/rollbacks/20261201120100_bat_live_pull_board_upsert_skip_locked_rollback.sql (verbatim prior body).
 BEGIN;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '5s';
