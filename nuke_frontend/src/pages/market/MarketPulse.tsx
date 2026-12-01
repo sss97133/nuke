@@ -103,14 +103,29 @@ function closesAt(endsAt: number, group: CloseGroup): string {
   return time;
 }
 
+// A lot with under two seconds left is no longer shown as live: the leftover "0m 01s" clock
+// and a board that only drops ended lots once a minute would otherwise keep ticking them.
+const LIVE_REMAINING_MS = 2_000;
+export function lotHasThumbnail(url: string | null | undefined): boolean {
+  return typeof url === 'string' && url.trim().length > 0;
+}
+export function lotStillLive(endsAt: number, now: number): boolean {
+  return endsAt - now >= LIVE_REMAINING_MS;
+}
+
 // Every countdown ticks by the second on the page's one shared clock (useSecondClock).
+// "left" is only paired with a remaining-time figure, never with "Ended".
 function Countdown({ endsAt, strong }: { endsAt: number; strong?: boolean }) {
   const now = useSecondClock();
   const remaining = endsAt - now;
+  const live = lotStillLive(endsAt, now);
   return (
-    <Text role="measure" dense className={strong || remaining < HOUR ? 'market-countdown market-countdown--soon' : 'market-countdown'}>
-      {remaining <= 0 ? 'Awaiting result' : left(remaining)}
-    </Text>
+    <span className="market-lot-ends">
+      <Text role="measure" dense className={strong || remaining < HOUR ? 'market-countdown market-countdown--soon' : 'market-countdown'}>
+        {live ? left(remaining) : 'Ended'}
+      </Text>
+      {live && <Text role="label">left</Text>}
+    </span>
   );
 }
 
@@ -302,9 +317,8 @@ export function heatOf(a: LiveAuction, curve: BidCurve | null, now: number): Hea
   return { ratio, state: ratio >= HOT ? 'hot' : ratio <= COLD ? 'cold' : 'in line', typicalNow, share, hoursLeft };
 }
 
-function Thumb({ src }: { src: string | null }) {
-  if (!src) return <div className="market-thumb" />;
-  return <img className="market-thumb" src={src} alt="" width={168} height={112} loading="lazy" decoding="async" />;
+function Thumb({ src, onError }: { src: string; onError: () => void }) {
+  return <img className="market-thumb" src={src} alt="" width={168} height={112} loading="lazy" decoding="async" onError={onError} />;
 }
 
 // This is a row-write-age warning only. vehicles.updated_at can change for any
@@ -403,15 +417,23 @@ function BoardRow({ a, risen, stale, detail, expanded, finish, showHouse, group,
   // opens the lot. The title is set as text scale: a make or model with vector period lettering for its year shows that
   // lettering at the title's cap height, inline; photographed badges (headline art) and unknown matches stay text.
   const drillable = a.make !== NO_MAKE && !!a.model?.trim();
+  const now = useSecondClock(ticking);
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const live = lotStillLive(a.endsAt, now);
   const openFromRow = (e: React.MouseEvent) => {
     if ((e.target as Element).closest('button, a') || window.getSelection()?.toString()) return;
     onInspect(a, 'auction');
   };
+  // A visible row always has a thumbnail. Ended leftover clocks and failed photos drop off
+  // the board unless this is the lot the visitor already has open.
+  if ((!lotHasThumbnail(a.imageUrl) || thumbFailed || (ticking && !live)) && !expanded) return null;
   return (
     <div ref={rowRef} className="market-lot-row" data-vehicle-id={a.id} data-expanded={expanded} onClick={openFromRow}>
       <button type="button" className="market-lot-image" onClick={() => onInspect(a, 'auction')}
         aria-label={`Inspect ${title(a)}`} aria-expanded={expanded} aria-controls={expanded ? `lot-inspection-${a.id}` : undefined}>
-        <Thumb src={a.imageUrl} />
+        {lotHasThumbnail(a.imageUrl) && !thumbFailed
+          ? <Thumb src={a.imageUrl!} onError={() => setThumbFailed(true)} />
+          : <div className="market-thumb" />}
       </button>
       <div className="market-lot-identity">
         <div className="market-lot-name"><Text role="entity">{drillable
@@ -422,9 +444,9 @@ function BoardRow({ a, risen, stale, detail, expanded, finish, showHouse, group,
           {facts.map(f => <Text role="body" key={f.field} title={`${f.label}: ${f.value}${f.conflict ? ' · reports differ' : ''}`}>{f.value}</Text>)}
         </div>
         <div className="market-lot-close">
-          {showHouse && <Text role="label" className="market-lot-house">{houseName(a.house, true)}</Text>}
+          {showHouse && <span className="market-lot-house"><HouseMark house={a.house} /></span>}
           {ticking
-            ? <span className="market-lot-ends"><Countdown endsAt={a.endsAt} /> <Text role="label">left</Text></span>
+            ? <Countdown endsAt={a.endsAt} />
             : <span className="market-lot-ends" title={`Closes ${new Date(a.endsAt).toLocaleString()}`}><Text role="label">ends</Text> <Text role="measure" dense className="market-countdown">{closesAt(a.endsAt, group)}</Text></span>}
           {a.noReserve && <Text role="label" className="market-no-reserve">No reserve</Text>}
         </div>
@@ -715,7 +737,7 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
     return () => window.clearInterval(id);
   }, []);
 
-  const live = useMemo(() => (data?.auctions ?? []).filter((a) => a.endsAt > now), [data, now]);
+  const live = useMemo(() => (data?.auctions ?? []).filter((a) => a.endsAt > now && lotHasThumbnail(a.imageUrl)), [data, now]);
   const cohortAnyHouse = useMemo(() => live.filter(a => (make == null || a.make === make)
     && (model != null || matchesFamilyScope(a, familyName))
     && matchesEraRange(a.year, era)), [live, make, model, familyName, era]);
