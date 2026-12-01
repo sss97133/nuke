@@ -92,6 +92,8 @@ END $$;
 \ir ../migrations/20261201204000_code_reading_state_superseded.sql
 \ir ../migrations/20261201210000_code_reading_retire_state_fix.sql
 \ir ../migrations/20261201210000_code_reading_retire_state_fix.sql
+\ir ../migrations/20261201230000_producer_drain_crons.sql
+\ir ../migrations/20261201230000_producer_drain_crons.sql
 
 DO $$
 DECLARE got text;
@@ -115,6 +117,13 @@ BEGIN
 
   rec := public.code_reading_non_asserted_retire_v1(false, 500, 'test-apply');
   ASSERT (rec->>'retired')::int = 6, 'six readings retired';
+  BEGIN
+    PERFORM public.code_reading_non_asserted_retire_v1(false, 500, 'test-apply');
+    RAISE EXCEPTION 'expected reused retire run_id to fail';
+  EXCEPTION
+    WHEN others THEN
+      IF SQLERRM NOT LIKE '%already has a stored receipt%' THEN RAISE; END IF;
+  END;
   ASSERT (SELECT state FROM public.vehicle_code_readings WHERE id = 'c0000000-0000-0000-0000-000000000001') = 'active',
     'asserted 4-speed stays active';
   ASSERT (SELECT count(*) FROM public.vehicle_code_readings WHERE state = 'reverted') = 6, 'no hard delete';
