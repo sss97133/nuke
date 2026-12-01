@@ -159,7 +159,7 @@ Install for Claude Code, Cursor and Claude Desktop: [`supabase/functions/mcp-con
 | What are the stacks, and what does each one need? | [`data-machine-cases.md` §13](docs/ledger/theory/data-machine-cases.md#13-aspiration-twenty-stacks-the-model-must-be-able-to-carry-owner-2026-10-06) |
 | How does a second asset class fit the same shape? | [`data-machine-cases.md` §21](docs/ledger/theory/data-machine-cases.md#21-art-is-the-second-asset-class-the-artwork-is-the-endpoint-owner-2026-11-08) and [`asset-entity-model.md`](docs/ledger/theory/asset-entity-model.md) |
 | What has been measured, and how is it said in one breath? | [`docs/POSITIONING.md`](docs/POSITIONING.md) |
-| How do I work in this repo? | [`AGENTS.md`](AGENTS.md) |
+| How do I work in this repo? | [`AGENTS.md`](AGENTS.md), [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 | Which function does X? | [`TOOLS.md`](TOOLS.md) |
 | Where is everything else? | [`docs/README.md`](docs/README.md) |
 | How do agents install the MCP server? | [`supabase/functions/mcp-connector/ADVISOR.md`](supabase/functions/mcp-connector/ADVISOR.md) |
