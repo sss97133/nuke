@@ -18,7 +18,7 @@ CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, description text, 
 CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, content_text text);
 CREATE TABLE public.auction_comments (id uuid PRIMARY KEY, comment_text text);
 CREATE TABLE public.field_evidence (id uuid PRIMARY KEY, proposed_value text);
-CREATE TABLE public.vehicle_code_readings (id uuid PRIMARY KEY, vehicle_id uuid, kind text, code text, state text,
+CREATE TABLE public.vehicle_code_readings (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), kind text, code text, state text,
   origin_table text, origin_id uuid, origin_column text, match_offset int, match_text text);
 CREATE TABLE public.data_set_kind_properties (set_kind text PRIMARY KEY, exclusive boolean);
 INSERT INTO public.data_set_kind_properties VALUES ('trans_type', true), ('trans_speeds', true), ('rpo_code', false),
