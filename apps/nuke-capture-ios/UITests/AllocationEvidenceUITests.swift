@@ -3,14 +3,6 @@ import XCTest
 final class AllocationEvidenceUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    /// The app may still be launching, or a slow simulator can miss an idle
-    /// notification while navigating. Wait for the process to reach the
-    /// foreground, then for the expected element — never a different value.
-    private func waitForForegroundAndElement(_ app: XCUIApplication, _ element: XCUIElement, timeout: TimeInterval = 60) {
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: timeout), app.debugDescription)
-        XCTAssertTrue(element.waitForExistence(timeout: timeout), app.debugDescription)
-    }
-
     private func open(withheld: Bool = false, legacyWithheld: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
