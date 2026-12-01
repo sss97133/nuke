@@ -1,18 +1,25 @@
-// ExploreTuning.swift — what the person asked Browse to show, and the sheet that sets it.
+// ExploreTuning.swift — what the person asked Browse to show.
 //
 // These are explicit filters, kept on the phone (UserDefaults). They narrow the two reads and nothing else
 // changes them: the signal log and the more / less choices only order cards, never move a filter.
 //   • place: a typed city or ZIP, found with CLGeocoder, plus a radius. It goes to classified_ask_board
 //     (p_lat / p_lng / p_radius_mi, rounded to 0.01°). An auction lot has no location on record, so place
 //     does not narrow lots, and the sheet says so.
-//   • era, make or model words, and a price band are applied here to the rows already read, for both kinds.
-//     A row missing the field being filtered cannot be confirmed and is left out.
-// Body style is not offered: neither read carries it.
+//   • phase, source, era, selected makes, make or model words, and a price band are applied here to the
+//     rows already read. A row missing the field being filtered cannot be confirmed and is left out.
+//   • Groups combine with AND. Choices inside a group (phases, makes, sources) combine with OR.
+// Body style is not offered: neither read carries it. Sold is not offered: this feed is open lots and
+// classified asks from the last 72 hours, and has no sold read.
 
 import SwiftUI
 import CoreLocation
 
-struct ExploreTuning: Codable, Equatable {
+struct ExploreTuning: Equatable {
+    enum Phase: String, Codable, CaseIterable, Equatable {
+        case live, classified
+        var label: String { self == .live ? "Live" : "For sale" }
+    }
+
     var homeLabel: String? = nil
     var homeLat: Double? = nil
     var homeLng: Double? = nil
@@ -23,23 +30,49 @@ struct ExploreTuning: Codable, Equatable {
     var make: String? = nil
     var priceMin: Double? = nil
     var priceMax: Double? = nil
+    /// Selected listing kinds. Empty means both. OR within the group.
+    var phases: [Phase] = []
+    /// Selected make names. Empty means any make. OR within the group.
+    var makes: [String] = []
+    /// Selected source names. Empty means any source. OR within the group.
+    var sources: [String] = []
 
     static let defaultsKey = "explore.tuning.v1"
     static let radiusRange = 25...500
+    static let eraRange = 1900...2026
+
+    /// Sources this feed already names, in the same labels CapturedListings and the live board use.
+    static let sourceChoices = [
+        "Bring a Trailer", "Cars & Bids", "Craigslist", "Facebook Marketplace",
+        "KSL", "Mecum", "Barrett-Jackson",
+    ]
+
+    static let priceBands: [(label: String, min: Double?, max: Double?)] = [
+        ("Under $10k", nil, 10_000),
+        ("$10–25k", 10_000, 25_000),
+        ("$25–50k", 25_000, 50_000),
+        ("$50–100k", 50_000, 100_000),
+        ("$100k+", 100_000, nil),
+    ]
 
     var hasHome: Bool {
         guard let lat = homeLat, let lng = homeLng, lat.isFinite, lng.isFinite else { return false }
         return (-90.0...90.0).contains(lat) && (-180.0...180.0).contains(lng)
     }
 
-    private var makeWords: [String] {
+    var makeWords: [String] {
         (make ?? "").lowercased().split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
     }
 
     var hasEra: Bool { eraFrom != nil || eraTo != nil }
     var hasPrice: Bool { priceMin != nil || priceMax != nil }
+    var hasPhases: Bool { !phases.isEmpty }
+    var hasMakes: Bool { !makes.isEmpty }
+    var hasSources: Bool { !sources.isEmpty }
     /// Filters applied here, to rows already read.
-    var hasLocalFilters: Bool { hasEra || hasPrice || !makeWords.isEmpty }
+    var hasLocalFilters: Bool {
+        hasEra || hasPrice || !makeWords.isEmpty || hasPhases || hasMakes || hasSources
+    }
     var isActive: Bool { hasHome || hasLocalFilters }
 
     /// What the classified read gets: nil, nil, nil without a place.
@@ -50,6 +83,17 @@ struct ExploreTuning: Codable, Equatable {
     }
 
     func matches(_ item: ExploreFeedItem) -> Bool {
+        if hasPhases {
+            let phase: Phase = item.kind == .live ? .live : .classified
+            if !phases.contains(phase) { return false }
+        }
+        if hasSources {
+            if !sources.contains(where: { Self.sameSource($0, item.source) }) { return false }
+        }
+        if hasMakes {
+            guard let name = item.make, makes.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame })
+            else { return false }
+        }
         if hasEra {
             guard let y = item.year else { return false }
             if let f = eraFrom, y < f { return false }
@@ -72,16 +116,169 @@ struct ExploreTuning: Codable, Equatable {
         hasLocalFilters ? items.filter(matches) : items
     }
 
-    /// Names of the filters that differ, for the signal log ("place", "radius", "era", "make", "price"). Values
-    /// are never logged.
+    /// How many of the already-loaded cards match this tuning. Place is applied on the classified
+    /// read, so it is already reflected in the sample after Apply, not while drafting a new place.
+    func countLine(sample: [ExploreFeedItem]) -> String {
+        guard !sample.isEmpty else { return "Count updates when listings load." }
+        let n = apply(sample).count
+        if !hasLocalFilters { return "\(sample.count) loaded" }
+        return "\(n) of \(sample.count) loaded match"
+    }
+
+    /// Names of the filters that differ, for the signal log. Values are never logged.
     func changedFields(from old: ExploreTuning) -> [String] {
         var out: [String] = []
         if homeLat != old.homeLat || homeLng != old.homeLng { out.append("place") }
         if radiusMiles != old.radiusMiles { out.append("radius") }
         if eraFrom != old.eraFrom || eraTo != old.eraTo { out.append("era") }
-        if (make ?? "") != (old.make ?? "") { out.append("make") }
+        if (make ?? "") != (old.make ?? "") || Set(makes.map { $0.lowercased() }) != Set(old.makes.map { $0.lowercased() }) {
+            out.append("make")
+        }
         if priceMin != old.priceMin || priceMax != old.priceMax { out.append("price") }
+        if Set(phases) != Set(old.phases) { out.append("phase") }
+        if Set(sources.map(Self.sourceKey)) != Set(old.sources.map(Self.sourceKey)) { out.append("source") }
         return out
+    }
+
+    mutating func togglePhase(_ phase: Phase) {
+        if let i = phases.firstIndex(of: phase) { phases.remove(at: i) } else { phases.append(phase) }
+    }
+
+    mutating func toggleMake(_ name: String) {
+        if let i = makes.firstIndex(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) {
+            makes.remove(at: i)
+        } else {
+            makes.append(name)
+        }
+    }
+
+    mutating func toggleSource(_ name: String) {
+        if let i = sources.firstIndex(where: { Self.sameSource($0, name) }) {
+            sources.remove(at: i)
+        } else {
+            sources.append(name)
+        }
+    }
+
+    func hasMake(_ name: String) -> Bool {
+        makes.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    func hasSource(_ name: String) -> Bool {
+        sources.contains { Self.sameSource($0, name) }
+    }
+
+    var matchingPriceBandLabel: String? {
+        Self.priceBands.first(where: { $0.min == priceMin && $0.max == priceMax })?.label
+    }
+
+    mutating func applyPriceBand(min: Double?, max: Double?) {
+        if priceMin == min && priceMax == max {
+            priceMin = nil
+            priceMax = nil
+        } else {
+            priceMin = min
+            priceMax = max
+        }
+    }
+
+    mutating func applyDecade(_ start: Int) {
+        let end = start + 9
+        if eraFrom == start && eraTo == end {
+            eraFrom = nil
+            eraTo = nil
+        } else {
+            eraFrom = start
+            eraTo = end
+        }
+    }
+
+    var chips: [ExploreFilterChip] {
+        var out: [ExploreFilterChip] = []
+        for phase in Phase.allCases where phases.contains(phase) {
+            out.append(ExploreFilterChip(id: "phase:\(phase.rawValue)", group: .phase, title: phase.label))
+        }
+        for name in makes {
+            out.append(ExploreFilterChip(id: "make:\(name.lowercased())", group: .make, title: name, makeName: name))
+        }
+        let words = (make ?? "").trimmingCharacters(in: .whitespaces)
+        if !words.isEmpty {
+            out.append(ExploreFilterChip(id: "words", group: .words, title: words))
+        }
+        if hasEra, let label = eraLabel {
+            out.append(ExploreFilterChip(id: "era", group: .era, title: label))
+        }
+        if hasPrice, let label = priceLabel {
+            out.append(ExploreFilterChip(id: "price", group: .price, title: label))
+        }
+        if hasHome {
+            let title = [homeLabel, "\(radiusMiles) mi"].compactMap { $0 }.joined(separator: " · ")
+            out.append(ExploreFilterChip(id: "place", group: .place, title: title.isEmpty ? "Nearby" : title))
+        }
+        for name in sources {
+            out.append(ExploreFilterChip(id: "source:\(Self.sourceKey(name))", group: .source, title: name, sourceName: name))
+        }
+        return out
+    }
+
+    mutating func removing(_ chip: ExploreFilterChip) {
+        switch chip.group {
+        case .phase:
+            let raw = chip.id.split(separator: ":").last.map(String.init)
+            phases.removeAll { $0.rawValue == raw }
+        case .make:
+            makes.removeAll { $0.caseInsensitiveCompare(chip.makeName ?? chip.title) == .orderedSame }
+        case .words:
+            make = nil
+        case .era:
+            eraFrom = nil
+            eraTo = nil
+        case .price:
+            priceMin = nil
+            priceMax = nil
+        case .place:
+            homeLabel = nil
+            homeLat = nil
+            homeLng = nil
+        case .source:
+            sources.removeAll { Self.sameSource($0, chip.sourceName ?? chip.title) }
+        }
+    }
+
+    var eraLabel: String? {
+        switch (eraFrom, eraTo) {
+        case let (f?, t?): return "\(f)–\(t)"
+        case let (f?, nil): return "From \(f)"
+        case let (nil, t?): return "Through \(t)"
+        default: return nil
+        }
+    }
+
+    var priceLabel: String? {
+        if let band = matchingPriceBandLabel { return band }
+        switch (priceMin, priceMax) {
+        case let (lo?, hi?): return "\(Self.money(lo))–\(Self.money(hi))"
+        case let (lo?, nil): return "From \(Self.money(lo))"
+        case let (nil, hi?): return "Up to \(Self.money(hi))"
+        default: return nil
+        }
+    }
+
+    static func money(_ value: Double) -> String {
+        if value >= 1_000 {
+            let k = value / 1_000
+            if k == k.rounded() { return "$\(Int(k))k" }
+            return String(format: "$%.1fk", k)
+        }
+        return "$\(Int(value.rounded()))"
+    }
+
+    static func sourceKey(_ name: String) -> String {
+        name.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    static func sameSource(_ a: String, _ b: String) -> Bool {
+        sourceKey(a) == sourceKey(b)
     }
 
     static func load(defaults: UserDefaults = .standard) -> ExploreTuning {
@@ -95,140 +292,51 @@ struct ExploreTuning: Codable, Equatable {
     }
 }
 
-struct ExploreTuningSheet: View {
-    @State private var draft: ExploreTuning
-    let onApply: (ExploreTuning) -> Void
-    @State private var placeText = ""
-    @State private var finding = false
-    @State private var placeError: String?
-    @Environment(\.dismiss) private var dismiss
-    /// Absent key = on, the same rule ExploreSignalLog.uploadEnabled reads.
-    // Held with the rest of the sheet: written on Apply, dropped on Cancel.
-    @State private var shareSignals = ExploreSignalLog.uploadEnabled(.standard)
+/// One removable chip in the filter bar. Logos are looked up from the existing make and source tables.
+struct ExploreFilterChip: Identifiable, Equatable {
+    enum Group: Equatable { case phase, make, words, era, price, place, source }
+    let id: String
+    let group: Group
+    let title: String
+    var makeName: String? = nil
+    var sourceName: String? = nil
+}
 
-    init(current: ExploreTuning, onApply: @escaping (ExploreTuning) -> Void) {
-        _draft = State(initialValue: current)
-        self.onApply = onApply
+extension ExploreTuning: Codable {
+    enum CodingKeys: String, CodingKey {
+        case homeLabel, homeLat, homeLng, radiusMiles, eraFrom, eraTo, make, priceMin, priceMax
+        case phases, makes, sources
     }
 
-    private var eraOn: Binding<Bool> {
-        Binding(get: { draft.hasEra },
-                set: { on in
-                    if on { draft.eraFrom = draft.eraFrom ?? 1960; draft.eraTo = draft.eraTo ?? 1979 }
-                    else { draft.eraFrom = nil; draft.eraTo = nil }
-                })
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        homeLabel = try c.decodeIfPresent(String.self, forKey: .homeLabel)
+        homeLat = try c.decodeIfPresent(Double.self, forKey: .homeLat)
+        homeLng = try c.decodeIfPresent(Double.self, forKey: .homeLng)
+        radiusMiles = try c.decodeIfPresent(Int.self, forKey: .radiusMiles) ?? 100
+        eraFrom = try c.decodeIfPresent(Int.self, forKey: .eraFrom)
+        eraTo = try c.decodeIfPresent(Int.self, forKey: .eraTo)
+        make = try c.decodeIfPresent(String.self, forKey: .make)
+        priceMin = try c.decodeIfPresent(Double.self, forKey: .priceMin)
+        priceMax = try c.decodeIfPresent(Double.self, forKey: .priceMax)
+        phases = try c.decodeIfPresent([Phase].self, forKey: .phases) ?? []
+        makes = try c.decodeIfPresent([String].self, forKey: .makes) ?? []
+        sources = try c.decodeIfPresent([String].self, forKey: .sources) ?? []
     }
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    if draft.hasHome, let label = draft.homeLabel {
-                        HStack {
-                            Label(label, systemImage: "mappin.and.ellipse")
-                            Spacer()
-                            Button("Clear") { draft.homeLabel = nil; draft.homeLat = nil; draft.homeLng = nil }
-                                .buttonStyle(.borderless)
-                        }
-                    }
-                    HStack {
-                        TextField("City or ZIP", text: $placeText)
-                            .textInputAutocapitalization(.words)
-                            .submitLabel(.search)
-                            .onSubmit { Task { await findPlace() } }
-                        if finding { ProgressView() } else {
-                            Button("Find") { Task { await findPlace() } }
-                                .buttonStyle(.borderless)
-                                .disabled(placeText.trimmingCharacters(in: .whitespaces).isEmpty)
-                        }
-                    }
-                    if let placeError { Text(placeError).font(.footnote).foregroundStyle(.secondary) }
-                    if draft.hasHome {
-                        VStack(alignment: .leading) {
-                            Text("Within \(draft.radiusMiles) miles").font(.subheadline)
-                            Slider(value: Binding(get: { Double(draft.radiusMiles) },
-                                                  set: { draft.radiusMiles = Int($0) }),
-                                   in: Double(ExploreTuning.radiusRange.lowerBound)...Double(ExploreTuning.radiusRange.upperBound),
-                                   step: 25)
-                        }
-                    }
-                } header: {
-                    Text("Home")
-                } footer: {
-                    Text("Narrows classified listings. Auction lots have no location on record, so they are not narrowed by place.")
-                }
-
-                Section("Era") {
-                    Toggle("Limit model years", isOn: eraOn)
-                    if draft.hasEra {
-                        Stepper("From \(String(draft.eraFrom ?? 1960))",
-                                value: Binding(get: { draft.eraFrom ?? 1960 }, set: { draft.eraFrom = $0 }), in: 1900...2026)
-                        Stepper("To \(String(draft.eraTo ?? 1979))",
-                                value: Binding(get: { draft.eraTo ?? 1979 }, set: { draft.eraTo = $0 }), in: 1900...2026)
-                    }
-                }
-
-                Section("Make or model") {
-                    TextField("e.g. Chevrolet Corvette",
-                              text: Binding(get: { draft.make ?? "" },
-                                            set: { draft.make = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }))
-                        .textInputAutocapitalization(.words)
-                }
-
-                Section("Price") {
-                    TextField("Lowest", value: $draft.priceMin, format: .number).keyboardType(.numberPad)
-                    TextField("Highest", value: $draft.priceMax, format: .number).keyboardType(.numberPad)
-                }
-
-                Section {
-                    Toggle("Use my Explore activity", isOn: $shareSignals)
-                } header: {
-                    Text("Recommendations")
-                } footer: {
-                    Text("Which cards you viewed, for how long, how far you swiped, what you opened and your more or less choices, saved to your account to rank Browse. No one else can read them. Off keeps them on this phone only.")
-                }
-
-                if draft.isActive {
-                    Section {
-                        Button("Reset everything", role: .destructive) { draft = ExploreTuning() }
-                    }
-                }
-            }
-            .navigationTitle("Tune Browse")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Apply") {
-                        UserDefaults.standard.set(shareSignals, forKey: ExploreSignalLog.uploadFlagKey)
-                        onApply(draft); dismiss()
-                    }
-                }
-            }
-        }
-        .presentationDetents([.large])
-    }
-
-    /// A typed name to a point, here on the phone; the label is the city and state the geocoder returns.
-    private func findPlace() async {
-        let query = placeText.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty, !finding else { return }
-        finding = true
-        defer { finding = false }
-        do {
-            let marks = try await CLGeocoder().geocodeAddressString(query)
-            if let m = marks.first, let loc = m.location {
-                draft.homeLat = loc.coordinate.latitude
-                draft.homeLng = loc.coordinate.longitude
-                let label = [m.locality, m.administrativeArea].compactMap { $0 }.joined(separator: ", ")
-                draft.homeLabel = label.isEmpty ? (m.name ?? query) : label
-                placeText = ""
-                placeError = nil
-            } else {
-                placeError = "No place found for that."
-            }
-        } catch {
-            placeError = "Couldn't look that up. Check your connection and try again."
-        }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(homeLabel, forKey: .homeLabel)
+        try c.encodeIfPresent(homeLat, forKey: .homeLat)
+        try c.encodeIfPresent(homeLng, forKey: .homeLng)
+        try c.encode(radiusMiles, forKey: .radiusMiles)
+        try c.encodeIfPresent(eraFrom, forKey: .eraFrom)
+        try c.encodeIfPresent(eraTo, forKey: .eraTo)
+        try c.encodeIfPresent(make, forKey: .make)
+        try c.encodeIfPresent(priceMin, forKey: .priceMin)
+        try c.encodeIfPresent(priceMax, forKey: .priceMax)
+        try c.encode(phases, forKey: .phases)
+        try c.encode(makes, forKey: .makes)
+        try c.encode(sources, forKey: .sources)
     }
 }

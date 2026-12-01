@@ -195,6 +195,8 @@ struct ExploreFeedView: View {
     /// Browse's explicit filters (kept on the phone) and the sheet that sets them.
     @State private var tuning = ExploreTuning.load()
     @State private var showTune = false
+    /// Listings from the current load, before local filters, for the filter sheet's live count.
+    @State private var rawLoaded: [ExploreFeedItem] = []
     /// The projected-hammer board, read once per feed load; each lot's reading is looked up in it.
     @State private var finish: FinishBoard?
     @State private var estimateClock = ServerClock.now()
@@ -220,7 +222,7 @@ struct ExploreFeedView: View {
             content
         }
         .sheet(isPresented: $showTune) {
-            ExploreTuningSheet(current: tuning, onApply: applyTuning)
+            ExploreTuningSheet(current: tuning, sample: rawLoaded, onApply: applyTuning)
         }
         .sheet(item: $why) { w in
             ExploreWhySheet(why: w, onCohort: showCohort)
@@ -234,25 +236,13 @@ struct ExploreFeedView: View {
         }
     }
 
-    /// A slider icon above the cards; a dot says a filter is on.
+    /// Removable filter chips and a button that opens the filter sheet.
     private var tuneBar: some View {
-        HStack {
-            Spacer()
-            Button { showTune = true } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 18))
-                    if tuning.isActive {
-                        Circle().fill(Color.accentColor).frame(width: 8, height: 8).offset(x: 5, y: -3)
-                    }
-                }
-                .frame(width: NukeSize.minTap, height: NukeSize.minTap)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Tune Browse"))
-            .accessibilityValue(Text(tuning.isActive ? "Filters on" : "No filters"))
-        }
-        .padding(.horizontal, NukeSpace.lg)
+        ExploreFilterBar(tuning: tuning, onOpen: { showTune = true }, onRemove: { chip in
+            var next = tuning
+            next.removing(chip)
+            applyTuning(next)
+        })
     }
 
     @ViewBuilder private var content: some View {
@@ -564,10 +554,13 @@ struct ExploreFeedView: View {
         case .failure(let error): askPage = nil; askFailure = ReadFailure.text(error)
         }
         lots = Dictionary(liveRows.map { ($0.item.id, $0.lot) }, uniquingKeysWith: { first, _ in first })
-        liveAll = tune.apply(liveRows.map { $0.item })
+        let rawLive = liveRows.map { $0.item }
+        let rawAsk = askPage?.items ?? []
+        rawLoaded = ExploreFeedItem.interleave(live: rawLive, classified: rawAsk)
+        liveAll = tune.apply(rawLive)
         live = Array(liveAll.prefix(ExploreFeedPaging.livePage))
         liveShown = live.count
-        classified = tune.apply(askPage?.items ?? [])
+        classified = tune.apply(rawAsk)
         let progress = askPage.map { ExploreFeedPaging.askProgress(offset: 0, read: $0.read, asked: $0.asked) }
         askOffset = progress?.nextOffset ?? 0
         askExhausted = progress?.exhausted ?? true
@@ -615,6 +608,7 @@ struct ExploreFeedView: View {
                     guard !Task.isCancelled, gen == generation else { return }
                     moreFailure = ReadFailure.text(error)
                 case .success(let page):
+                    appendRaw(page.items)
                     nextAsks = tune.apply(page.items)
                     read = page.read
                     asked = page.asked
@@ -637,6 +631,16 @@ struct ExploreFeedView: View {
         }
         if !Task.isCancelled, gen == generation, hasMore,
            !moreFailed || liveShown < liveAll.count { morePaused = true }
+    }
+
+    /// Keep the unfiltered sample in the same interleave order the feed uses, without repeating a card.
+    private func appendRaw(_ items: [ExploreFeedItem]) {
+        var have = Set(rawLoaded.map(\.id))
+        let fresh = items.filter { have.insert($0.id).inserted }
+        guard !fresh.isEmpty else { return }
+        let liveItems = rawLoaded.filter { $0.kind == .live } + fresh.filter { $0.kind == .live }
+        let askItems = rawLoaded.filter { $0.kind == .classified } + fresh.filter { $0.kind == .classified }
+        rawLoaded = ExploreFeedItem.interleave(live: liveItems, classified: askItems)
     }
 
     /// Every open lot, soonest to end first. The feed reveals them a page at a time (ExploreFeedPaging.livePage).
