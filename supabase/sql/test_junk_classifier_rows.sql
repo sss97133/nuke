@@ -24,27 +24,27 @@ CREATE TABLE public.vehicles(id uuid PRIMARY KEY);
 CREATE TABLE public.vehicle_images(id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid REFERENCES public.vehicles(id),
   image_url text, is_sensitive boolean DEFAULT false, vision_gate_status public.vision_gate_status,
   ai_processing_status text, ai_scan_metadata jsonb);
-CREATE TABLE public.capture_privacy_promote_exclude(image_id uuid PRIMARY KEY, reason text);
+CREATE TABLE public.capture_privacy_promote_exclude(image_id uuid PRIMARY KEY REFERENCES public.vehicle_images(id), reason text);
 CREATE TABLE public.angle_taxonomy(angle_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), canonical_key text UNIQUE NOT NULL,
   domain text, display_label text, side_applicability text, deprecated_at timestamptz, created_at timestamptz DEFAULT now(),
   replaced_by_angle_id uuid);
 INSERT INTO public.angle_taxonomy(canonical_key, domain) VALUES ('engine.bay', 'engine'), ('exterior.front.center', 'exterior');
 CREATE TABLE public.image_descriptions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid REFERENCES public.vehicle_images(id),
-  vehicle_id uuid, description text, description_type text, source text, source_version text, confidence numeric, evidence jsonb);
-CREATE TABLE public.photo_extracted_fields(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid, user_id uuid, vehicle_id uuid,
+  vehicle_id uuid REFERENCES public.vehicles(id), description text, description_type text, source text, source_version text, confidence numeric, evidence jsonb);
+CREATE TABLE public.photo_extracted_fields(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid REFERENCES public.vehicle_images(id), user_id uuid, vehicle_id uuid REFERENCES public.vehicles(id),
   field_name text, value text, quote text, confidence numeric, source text, prompt_version text, meta jsonb,
   UNIQUE (image_id, field_name, source));
-CREATE TABLE public.photo_text_lines(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid, user_id uuid, vehicle_id uuid,
+CREATE TABLE public.photo_text_lines(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid REFERENCES public.vehicle_images(id), user_id uuid, vehicle_id uuid REFERENCES public.vehicles(id),
   line_idx int, text text, region jsonb, confidence numeric, source text, prompt_version text, UNIQUE (image_id, line_idx, source));
-CREATE TABLE public.field_evidence(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, field_name text, proposed_value text,
+CREATE TABLE public.field_evidence(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id), field_name text, proposed_value text,
   source_type text, source_confidence int, extraction_context text, raw_extraction_data jsonb,
   UNIQUE (vehicle_id, field_name, source_type, proposed_value));
-CREATE TABLE public.image_angle_observations(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid, vehicle_id uuid NOT NULL,
+CREATE TABLE public.image_angle_observations(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid REFERENCES public.vehicle_images(id), vehicle_id uuid NOT NULL REFERENCES public.vehicles(id),
   angle_id uuid, confidence numeric, source text, source_version text, evidence jsonb, observed_at timestamptz DEFAULT now());
-CREATE TABLE public.image_camera_position(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid, vehicle_id uuid,
+CREATE TABLE public.image_camera_position(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid REFERENCES public.vehicle_images(id), vehicle_id uuid REFERENCES public.vehicles(id),
   subject_key text, azimuth_deg numeric, elevation_deg numeric, distance_mm numeric, confidence numeric, source text,
   source_version text, evidence jsonb, UNIQUE (image_id, subject_key, source, source_version));
-CREATE TABLE public.photo_land_progress(image_id uuid PRIMARY KEY, landed_at timestamptz DEFAULT now(), result jsonb);
+CREATE TABLE public.photo_land_progress(image_id uuid PRIMARY KEY REFERENCES public.vehicle_images(id), landed_at timestamptz DEFAULT now(), result jsonb);
 CREATE TABLE public.superseded_rows (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   source_table text NOT NULL,
