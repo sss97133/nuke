@@ -262,6 +262,8 @@ enum FixtureBackend {
         "vehicle_statements",
         // The labor appraisal by segment (VehicleLaborAppraisalSection): a STABLE reader.
         "vehicle_labor_appraisal",
+        // Duo phase 3 (pending migrations, STABLE readers): the car's art and its graph's edges and folds.
+        "resolve_vehicle_assets", "resolve_vehicle_asset", "vehicle_graph_edges", "cohort_sellers",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that

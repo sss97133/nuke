@@ -852,6 +852,14 @@ struct VehicleDetailView: View {
                 if ProcessInfo.processInfo.environment["NUKE_DEBUG_PUSH_COHORT"] == "1" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { cohortDrillAction()?() }
                 }
+                // Screenshot loop: NUKE_DEBUG_FOLD=overview,cohort,cohort:1965 opens that trail of graph folds.
+                if let chain = ProcessInfo.processInfo.environment["NUKE_DEBUG_FOLD"], !chain.isEmpty {
+                    // The split's pane is the overview already; only a pushed (compact) trail carries it.
+                    let routes = GraphFold.debugTrail(chain).filter { k in
+                        if case .overview = k { return !isSplit } else { return true }
+                    }.map { VehicleFieldRoute(vehicleId: vehicleId, kind: $0) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { fieldTrail.set(routes) }
+                }
                 // Auto-open the calendar day-drill on the richest day — verify it renders + fetches.
                 if ProcessInfo.processInfo.environment["NUKE_DEBUG_DAYDRILL"] == "1" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) {
