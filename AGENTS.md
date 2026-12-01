@@ -3,6 +3,17 @@
 Rules for every coding agent here. Claude Code loads this file through `CLAUDE.md`; Cursor, Codex and
 other tools read it directly. It holds what is true everywhere and points to the rest.
 
+## Session start
+Owner rule, 2026-12-01 (call): every agent works from the same product context.
+1. Read [`docs/PRODUCT_BRIEF.md`](docs/PRODUCT_BRIEF.md) first. It says what Nuke is, what the vehicle card should
+   feel like, what the ledger model means for the app, and what "done" looks like on each surface.
+2. Before starting any job, write one sentence on how it serves the brief: in your plan, and as the
+   `Serves the brief:` line of the PR body.
+3. After finishing, write one sentence on what you learned that belongs back in the brief, as the
+   `Learned for the brief:` line of the PR body (or "none"). On merge, `.github/workflows/brief-learnings.yml`
+   copies it to `docs/brief/learnings.md` on one rolling PR. The coordinating agent promotes those lines into
+   the brief in a curation pass and merges that PR.
+
 ## What this is
 Nuke (nuke.ag) is a data machine for physical assets: every observation about an asset is kept with its
 source, its clocks and its trust, and state, baselines and predictions are computed from that log, point-in-time,

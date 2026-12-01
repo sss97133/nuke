@@ -30,7 +30,10 @@ import {
   cleanListingUrl,
   detectVariant,
   hardVariantMismatch,
+  isFactorySd455,
+  isReplicaStyleSubject,
   isLikelyPartsSale,
+  replicaStyleCompBoost,
   junkCompReason,
   lowOutlierCut,
   isGenerationMismatch,
@@ -526,7 +529,7 @@ async function resolveSoldComps(
     const { data: vrow } = await sb
       .from("vehicles")
       .select(
-        "id, year, make, model, trim, transmission, body_style, mileage, engine_type, listing_url, bat_auction_url, listing_title",
+        "id, year, make, model, trim, transmission, body_style, mileage, engine_type, listing_url, bat_auction_url, listing_title, bat_listing_title, is_replica, high_bid, sale_price",
       )
       .eq("id", String(args.asset_id))
       .maybeSingle();
@@ -561,6 +564,10 @@ async function resolveSoldComps(
     );
   const subjectVariant = subjectIdentity.variant;
   const subjectText = subjectIdentity.text;
+  const replicaStyleSubject = isReplicaStyleSubject({
+    isReplica: subject?.is_replica as boolean | null | undefined,
+    text: `${subject?.listing_title || ""} ${subject?.bat_listing_title || ""} ${subject?.model || ""} ${subjectText}`,
+  });
   const excludeCanon = new Set(
     [...(override.excludeUrls ?? []), subject?.listing_url, subject?.bat_auction_url]
       .filter(Boolean)
@@ -640,17 +647,19 @@ async function resolveSoldComps(
   const facts = await loadPriceFactsMap(sb, ids);
   // Listing titles carry the variant and junk words ("Camaro-bodied track car") the model field drops.
   const titles = new Map<string, string>();
+  const replicaFlags = new Map<string, boolean>();
   // Public scope: the vehicles read below sees public rows only, so a comp whose vehicle it does not return is a
   // vehicle a visitor may not read, and is dropped.
   const visibleIds = new Set<string>();
   let titlesRead = true;
   for (let i = 0; i < ids.length; i += 100) {
     try {
-      const { data: tv, error: tvErr } = await sb.from("vehicles").select("id, listing_title").in("id", ids.slice(i, i + 100));
+      const { data: tv, error: tvErr } = await sb.from("vehicles").select("id, listing_title, is_replica").in("id", ids.slice(i, i + 100));
       if (tvErr) titlesRead = false;
       for (const r of tv || []) {
         if (r?.id) visibleIds.add(String(r.id));
         if (r?.listing_title) titles.set(String(r.id), String(r.listing_title));
+        if (r?.id) replicaFlags.set(String(r.id), r.is_replica === true);
       }
     } catch { titlesRead = false; /* titles are additive */ }
   }
@@ -792,8 +801,21 @@ async function resolveSoldComps(
       continue;
     }
     // T3: RS / GT2 / Turbo S / Weissach / Clubsport / Speedster / Cup must match exactly.
-    if (hardVariantMismatch(subjectText, candBlob).length) {
+    // Replica / Trans Am-style subjects do not treat "455-Powered" as a hard engine_swap tag.
+    if (hardVariantMismatch(subjectText, candBlob, { replicaStyleSubject }).length) {
       excluded.hard_variant_mismatch++;
+      continue;
+    }
+    if (
+      replicaStyleSubject &&
+      isFactorySd455({
+        title: candTitle,
+        model: c.model != null ? String(c.model) : null,
+        trim: c.trim != null ? String(c.trim) : null,
+        isReplica: id ? replicaFlags.get(id) : false,
+      })
+    ) {
+      excluded.factory_sd455++;
       continue;
     }
     const junk = junkCompReason({
@@ -901,6 +923,26 @@ async function resolveSoldComps(
   sold.length = 0;
   sold.push(...cut.kept);
   sold.sort((a, b) => Number(b.similarity_score || 0) - Number(a.similarity_score || 0));
+  if (replicaStyleSubject) {
+    const anchor = Number(subject?.high_bid ?? subject?.sale_price ?? 28000);
+    const bandLo = Math.max(20000, Math.round((anchor * 0.5) / 1000) * 1000);
+    const bandHi = Math.max(bandLo + 10000, Math.min(Math.round((anchor * 2.5) / 1000) * 1000, 150000));
+    for (const row of sold) {
+      row.similarity_score = replicaStyleCompBoost({
+        base: Number(row.similarity_score || 0),
+        platform: row.platform,
+        title: row.asset_id ? titles.get(String(row.asset_id)) ?? null : null,
+        model: row.model != null ? String(row.model) : null,
+        trim: row.trim != null ? String(row.trim) : null,
+        transmission: row.transmission != null ? String(row.transmission) : null,
+        soldDate: row.sold_date,
+        salePrice: row.sale_price,
+        bandLo,
+        bandHi,
+      });
+    }
+    sold.sort((a, b) => Number(b.similarity_score || 0) - Number(a.similarity_score || 0));
+  }
   const soldIds = new Set(sold.map((s) => String(s.asset_id ?? "")));
   excluded.sale_truth_candidates = truthHitIds.size;
   excluded.sale_truth_dropped_by_truth_rule = truthDroppedIds.size;
@@ -916,6 +958,7 @@ async function resolveSoldComps(
       limit,
       year_range: yearRange,
       subject_variant: subjectVariant,
+      replica_style_subject: replicaStyleSubject,
       ...(override.subjectText ? { subject_identity_source: "listing_page" } : {}),
       ...(override.ignoreDbSubjectAttrs ? { sql_scoring_without_stored_subject_attrs: true } : {}),
       model_matching: "exact, substring, or model_spelling_key (punctuation/spacing/transmission words ignored); trim variants hard-blocked",

@@ -1,6 +1,8 @@
 # Contributing
 
 Work in this repository follows [`AGENTS.md`](AGENTS.md). Claude Code loads it through `CLAUDE.md`.
+Start every session with [`docs/PRODUCT_BRIEF.md`](docs/PRODUCT_BRIEF.md), and fill in the PR template's
+`Serves the brief:` and `Learned for the brief:` lines (see AGENTS.md, "Session start").
 
 ## Merge policy
 
