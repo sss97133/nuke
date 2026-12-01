@@ -359,6 +359,8 @@ struct ProfileView: View {
     @State private var photoHistory: PhotoHistory?
     // Owner only: the newest frames on the record (get_user_profile_photos).
     @State private var recentPhotos: [ProfilePhoto] = []
+    @State private var liveListings: [LiveListing] = []
+    @State private var openLiveVehicleId: String?
 
     var body: some View {
         List {
@@ -383,6 +385,11 @@ struct ProfileView: View {
             }
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+
+            // LIVE NOW — the owner's own live auction, joined from listing_exports to the
+            // public live row. A visitor does not get this: listing_exports is own-account only,
+            // and the garage vehicle may not carry the live event until the rows are merged.
+            if isOwn, !liveListings.isEmpty { liveNowSection }
 
             // The user readers refused this viewer: one card with the door, in place of the
             // garage, calendar and latest-work sections it would have filled.
@@ -509,7 +516,8 @@ struct ProfileView: View {
         async let affiliationsRead: Void = loadAffiliations()
         async let photoRead: Void = runPhotoPipeline()
         async let recentRead: Void = loadRecentPhotos()
-        _ = await (profileRead, syncRead, garageRead, latestRead, producerRead, affiliationsRead, photoRead, recentRead)
+        async let liveRead: Void = loadLiveListings()
+        _ = await (profileRead, syncRead, garageRead, latestRead, producerRead, affiliationsRead, photoRead, recentRead, liveRead)
     }
 
     /// Own profile: the vehicle row opens the Garage tab (or pushes the Garage screen off-tab). Nil for a visitor.
@@ -678,6 +686,39 @@ struct ProfileView: View {
             profileName: profile?.full_name,
             email: isOwn ? SupabaseService.currentUserEmail : nil,
             savedName: isOwn ? ProfileDisplayName().saved(for: userId) : nil)
+    }
+
+    // ─── Live now (owner) ───────────────────────────────────────────────────
+    @ViewBuilder private var liveNowSection: some View {
+        Section {
+            ForEach(liveListings) { listing in
+                LiveListingCard(listing: listing, title: liveTitle(listing),
+                                onOpen: { openLiveVehicleId = listing.garageVehicleId })
+                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { openLiveVehicleId != nil },
+            set: { if !$0 { openLiveVehicleId = nil } }
+        )) {
+            if let id = openLiveVehicleId {
+                VehicleDetailView(vehicleId: id, embedInNavigationStack: true)
+            }
+        }
+    }
+
+    private func liveTitle(_ listing: LiveListing) -> String? {
+        let title = garage.first { $0.vehicle_id.lowercased() == listing.garageVehicleId.lowercased() }?.title
+        return title?.isEmpty == false ? title : nil
+    }
+
+    private func loadLiveListings() async {
+        guard isOwn else { return }
+        if case .loaded(let rows) = await LiveListingReader.load(account: userId) {
+            liveListings = rows
+        }
     }
 
     // ─── Garage (a visitor's view) ───────────────────────────────────────────
