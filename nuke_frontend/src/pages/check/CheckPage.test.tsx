@@ -41,7 +41,12 @@ describe('CheckPage', () => {
     expect(calls[0].url).toBe('/mcp/advisor');
     const headers = calls[0].init.headers as Record<string, string>;
     expect(Object.keys(headers).map(h => h.toLowerCase())).not.toContain('authorization');
-    expect(host.textContent).toContain('Sold within what similar cars sold for');
+    expect(host.textContent).toContain('Sold in line with similar sales');
+    // One count on the card: the range, the rail and the list all name the same 10 sales.
+    expect(host.textContent).toContain('middle half of 10 similar sales');
+    expect(host.textContent).toContain('Sold above 7 of 10 similar sales');
+    expect(host.textContent).toContain('The 10 similar sales');
+    expect(host.textContent).not.toMatch(/\b15\b similar/);
     expect(host.textContent).toContain('$73,411');
     const compLinks = [...host.querySelectorAll('.check-comps a')].map(a => a.getAttribute('href'));
     expect(compLinks.length).toBe(3);

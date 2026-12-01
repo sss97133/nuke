@@ -176,7 +176,7 @@ function Card({ card, photo }: { card: CheckCard; photo: string | null }) {
           <div>
             <Text role="label" as="p">Fair price</Text>
             <Text role="figure" as="p">{moneyShort(card.band.low)}–{moneyShort(card.band.high)}</Text>
-            <Text role="caption" as="p">{card.band.n ? `from ${card.band.n} similar sales` : 'from similar sales'}</Text>
+            <Text role="caption" as="p">middle half of {card.band.n} similar sales</Text>
           </div>
         )}
       </div>
@@ -188,7 +188,7 @@ function Card({ card, photo }: { card: CheckCard; photo: string | null }) {
             <details className="check-more">
               <summary><Text role="body">See the rough range anyway</Text></summary>
               <Text role="measure" as="p">{money(card.band.low)}–{money(card.band.high)}</Text>
-              <Text role="caption" as="p">Confidence {Math.round((card.band.confidence ?? 0) * 100)}%. Treat as a guess.</Text>
+              <Text role="caption" as="p">Middle half of {card.band.n} similar sales. Treat as a guess.</Text>
             </details>
           )}
         </div>
@@ -212,7 +212,7 @@ function Card({ card, photo }: { card: CheckCard; photo: string | null }) {
           <figcaption>
             <Text role="caption">{moneyShort(span.min)}</Text>
             <Text role="caption">
-              {card.position && card.price != null && card.currency === 'USD' ? positionText(card) : `${card.comps.length} comparable sales`}
+              {card.position ? positionText(card) : `${card.comps.length} similar sales`}
             </Text>
             <Text role="caption">{moneyShort(span.max)}</Text>
           </figcaption>
@@ -225,7 +225,7 @@ function Card({ card, photo }: { card: CheckCard; photo: string | null }) {
             <dt><Text role="label">Trend</Text></dt>
             <dd>
               <Text role="measure">{card.trend.direction === 'flat' ? 'Flat' : `${card.trend.direction === 'up' ? 'Up' : 'Down'} ${Math.abs(card.trend.changePct).toFixed(1)}%`}</Text>
-              <Text role="caption"> median {moneyShort(card.trend.recentMedian)} this year vs {moneyShort(card.trend.priorMedian)} the year before ({card.trend.recentN} and {card.trend.priorN} sales)</Text>
+              <Text role="caption"> median {moneyShort(card.trend.recentMedian)} this year vs {moneyShort(card.trend.priorMedian)} the year before ({card.trend.recentN} and {card.trend.priorN} of these {card.comps.length} sales)</Text>
             </dd>
           </div>
         )}
@@ -251,7 +251,7 @@ function Card({ card, photo }: { card: CheckCard; photo: string | null }) {
 
       {card.comps.length > 0 && (
         <section className="check-comps" aria-label="Comparable sales">
-          <Text role="label" as="h3">Comparable sales</Text>
+          <Text role="label" as="h3">The {card.comps.length} similar sales</Text>
           <ul>
             {comps.map(c => (
               <li key={c.url}>
@@ -308,10 +308,9 @@ function Card({ card, photo }: { card: CheckCard; photo: string | null }) {
 function positionText(c: CheckCard): string {
   const p = c.position!;
   const verb = c.priceKind === 'sold' ? 'Sold' : c.priceKind === 'rnm' ? 'High bid' : 'Bid';
-  const above = Math.round((p.percentile / 100) * p.n);
-  if (above >= p.n) return `${verb} above all ${p.n} comps`;
-  if (above <= 0) return `${verb} below all ${p.n} comps`;
-  return `${verb} above ${above} of ${p.n} comps`;
+  if (p.above >= p.n) return `${verb} above all ${p.n} similar sales`;
+  if (p.above <= 0) return `${verb} below all ${p.n} similar sales`;
+  return `${verb} above ${p.above} of ${p.n} similar sales`;
 }
 
 export default CheckPage;

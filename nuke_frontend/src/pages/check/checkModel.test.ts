@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fixtures from './fixtures/evaluate_listing.json';
 import { parseRpcBody } from './advisorClient';
-import { type CheckCard, endsIn, moneyShort, normalizePaste, pasteRefusal, railPct, railSpan, thinReason, toCheckOutcome, verdictLine } from './checkModel';
+import { type CheckCard, endsIn, moneyShort, normalizePaste, pasteRefusal, quantile, railPct, railSpan, thinReason, toCheckOutcome, trendOf, verdictLine } from './checkModel';
 
 // Fixtures are real anonymous evaluate_listing answers from nuke.ag/mcp/advisor (Nov 22 2026), trimmed.
 const card = (k: keyof typeof fixtures) => {
@@ -29,16 +29,36 @@ describe('pasteRefusal', () => {
 });
 
 describe('toCheckOutcome', () => {
-  it('sold: price, range, relation, position, trend, all-in and comps with source links', () => {
+  it('one comp set: the range, position, rail and every count come from the listed sales', () => {
+    for (const k of Object.keys(fixtures) as Array<keyof typeof fixtures>) {
+      const c = card(k);
+      const prices = c.comps.map(x => x.price).sort((a, b) => a - b);
+      if (c.band) {
+        expect(c.band.n).toBe(c.comps.length);
+        expect(c.band.low).toBe(quantile(prices, 0.25));
+        expect(c.band.high).toBe(quantile(prices, 0.75));
+      }
+      if (c.position) {
+        expect(c.position.n).toBe(c.comps.length);
+        expect(c.position.above).toBe(prices.filter(p => p < (c.price as number)).length);
+      }
+      // "Sold below" never sits beside "above most": below the middle half means above at most a quarter of the sales.
+      if (c.relation === 'below' && c.position) expect(c.position.above).toBeLessThanOrEqual(Math.ceil(c.position.n / 4));
+      if (c.relation === 'above' && c.position) expect(c.position.above).toBeGreaterThanOrEqual(Math.floor((3 * c.position.n) / 4));
+      if (c.trend) expect(c.trend.recentN + c.trend.priorN).toBeLessThanOrEqual(c.comps.length);
+    }
+  });
+  it('sold: price, range, relation, position, all-in and comps with source links', () => {
     const c = card('sold');
     expect(c.priceKind).toBe('sold');
     expect(c.price).toBe(73411);
-    expect(c.band).toMatchObject({ low: 60649, high: 86557 });
+    expect(c.band).toEqual({ low: 47097, high: 74708, n: 10 });
     expect(c.lowConfidence).toBe(false);
     expect(c.relation).toBe('inside');
-    expect(verdictLine(c)).toBe('Sold within what similar cars sold for');
-    expect(c.position?.n).toBe(10);
-    expect(c.trend).not.toBeNull();
+    expect(verdictLine(c)).toBe('Sold in line with similar sales');
+    expect(c.position).toEqual({ above: 7, n: 10 });
+    // Only 2 of the 10 listed sales are from the last 12 months: no trend rather than one from another set.
+    expect(c.trend).toBeNull();
     expect(c.allIn?.total).toBeGreaterThan(73411);
     expect(c.allIn?.lines.map(l => l.label)).toEqual(['Winning bid', 'Buyer fee', 'Transport (estimate)', 'Title and registration (estimate)']);
     expect(c.comps.length).toBe(10);
@@ -58,15 +78,31 @@ describe('toCheckOutcome', () => {
     expect(c.price).toBe(13777);
     expect(c.endsAt).toBeTruthy();
     expect(c.relation).toBe('below');
-    expect(verdictLine(c)).toBe('Current bid is below what similar cars sold for');
-    expect(c.trend).toBeNull();
+    expect(c.position).toEqual({ above: 2, n: 10 });
+    expect(verdictLine(c)).toBe('Current bid is below most similar sales');
   });
-  it('a $0 live bid is no bid, and a 0.29-confidence range makes no call', () => {
+  it('a $0 live bid is no bid and makes no comparison', () => {
     const c = card('live_nobid');
     expect(c.price).toBeNull();
+    expect(c.relation).toBeNull();
+    expect(c.position).toBeNull();
+    expect(verdictLine(c)).toBe('No bids yet');
+  });
+  it('a middle half wider than 2.5x is too scattered to call', () => {
+    const o = toCheckOutcome({ structuredContent: { listing: { price_kind: 'sold', price: 50000, currency: 'USD' },
+      comps: [10000, 12000, 15000, 40000, 60000, 80000].map((p, i) => ({ sale_price: p, listing_url: `https://bringatrailer.com/listing/x-${i}/` })) } });
+    const c = o as CheckCard;
     expect(c.lowConfidence).toBe(true);
     expect(c.relation).toBeNull();
-    expect(verdictLine(c)).toBe('Not enough close sales to call this one');
+    expect(thinReason(c)).toBe('These 6 sales are too far apart to name a fair price for this one.');
+  });
+  it('trend reads the same listed sales, and needs 3 in each 12-month window', () => {
+    const comp = (price: number, date: string) => ({ title: 'x', price, date, url: 'u', platform: 'bat' });
+    const asOf = '2026-11-22T00:00:00Z';
+    const recent = [comp(110, '2026-10-01'), comp(120, '2026-06-01'), comp(130, '2026-01-01')];
+    const prior = [comp(90, '2025-10-01'), comp(100, '2025-06-01'), comp(95, '2025-01-01')];
+    expect(trendOf([...recent, ...prior], asOf)).toMatchObject({ direction: 'up', recentN: 3, priorN: 3, recentMedian: 120, priorMedian: 95 });
+    expect(trendOf([...recent, ...prior.slice(1)], asOf)).toBeNull();
   });
   it('a GBP bid (UK lot) is shown in pounds and not compared with the USD range', () => {
     const c = card('live_gbp');
@@ -77,7 +113,6 @@ describe('toCheckOutcome', () => {
   it('few comps (n=4) is low confidence, and the reasons differ for few vs scattered sales', () => {
     expect(card('low').lowConfidence).toBe(true);
     expect(thinReason(card('low'))).toMatch(/only 4 close sales/);
-    expect(thinReason(card('live_nobid'))).toMatch(/too far apart/);
   });
   it('no value at all says there is nothing to price it with', () => {
     const c = card('unpriced');
