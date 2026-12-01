@@ -41,7 +41,7 @@ CREATE TABLE public.data_set_members (
   set_id uuid NOT NULL REFERENCES public.data_sets(id),
   member_type text NOT NULL,
   member_id uuid NOT NULL,
-  vehicle_id uuid,
+  vehicle_id uuid REFERENCES public.vehicles(id),
   confidence numeric(4,3) NOT NULL,
   state text NOT NULL DEFAULT 'active'
 );

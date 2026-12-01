@@ -57,7 +57,7 @@ GRANT SELECT, INSERT, UPDATE ON public.spec_project_runs TO service_role;
 
 CREATE TABLE IF NOT EXISTS public.spec_project_backup (
   run_id text NOT NULL REFERENCES public.spec_project_runs (run_id),
-  vehicle_id uuid NOT NULL,
+  vehicle_id uuid NOT NULL REFERENCES public.vehicles(id),
   column_name text NOT NULL,
   old_value text,
   new_value text NOT NULL,
