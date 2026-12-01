@@ -2,7 +2,7 @@
 
 Read this first, every session. It says why the work exists. Rules for how to work are in `AGENTS.md`.
 Version 1, seeded 2026-12-01 from Skylar's call that day and the work of the week before. Last curated:
-2026-12-01. New learnings land in [`docs/brief/learnings.md`](brief/learnings.md) (see "How this brief stays
+2026-12-01, after the iOS card consolidation (#4196) and the iOS UI audit (#4195). New learnings land in [`docs/brief/learnings.md`](brief/learnings.md) (see "How this brief stays
 current" at the end).
 
 This brief is the short version and does not replace the longer documents. Read them for depth:
@@ -46,21 +46,26 @@ What Skylar has said, with dates:
   enough Liquid Glass, and the origin logo missing. Pass 3 cut the face to year, make wordmark, model, phase
   glyph (live or for sale), price, one phrase of five words or fewer, and a range bar. Everything else moved
   to sheets.
-- 2026-12-01 call: there are about 10 card variants in the iOS app, about 5 are in use, and none is good. The
-  target is one canonical card. Dead variants get deleted, not left behind. This is the iOS agent's next job
-  after PRs #4165, #4179 and #4181.
+- 2026-12-01 call: there were about 10 card variants, about 5 in use, and none was good. The target is one
+  canonical card. Dead variants get deleted, not left behind.
+- 2026-12-01, the iOS agent in PR #4196: every vehicle surface now uses one `NukeVehicleCard` with four sizes
+  (feed, board, tile, row). That cut 20 variants down to 4. A price is always small and sits next to its
+  label (`Label  $amount` at subheadline size), never as a large number on the photo. `GarageCard`,
+  `BuildStoryHero` and `ShareCard` were kept as specialized surfaces.
+- 2026-12-01, iOS UI audit PR #4195 item #1: on a 393×852 screen, the Explore top chrome measures 207 pt. The
+  target is one 44 pt bar, with content taking 77% of the screen or more.
 
 Rules that already bind the card: every pixel must answer "what data called you into existence?". An empty
-field shows the honest absence. A price is a claim that opens its source. Motion uses one curve everywhere:
-180 ms `cubic-bezier(0.16, 1, 0.3, 1)`, with no springs or bounce (Codex, 2026-06-10). The Codex says zero
-radius, shadow or gradient on anything Nuke draws. Apple's glass is Apple's material, so it does not break
-that rule. Today's garage card (`GarageCard.swift`) is a 4:3 photo pager with title, price claim,
-relationship lane, a 53-week activity grid and the VIN.
+field shows the honest absence. A price is a claim that opens its source, always small and next to its label.
+Motion uses one curve everywhere: 180 ms `cubic-bezier(0.16, 1, 0.3, 1)`, with no springs or bounce (Codex,
+2026-06-10). The Codex says zero radius, shadow or gradient on anything Nuke draws. Apple's glass is Apple's
+material, so it does not break that rule. Today's garage card (`GarageCard.swift`) is a 4:3 photo pager with
+title, price claim, relationship lane, a 53-week activity grid and the VIN.
 
 Not yet decided:
-- **Size proportions.** Open question: is the card a portrait trading card (the 2026-11-30 design-book
-  prototype used 63:88, the size of a Pokémon card) or the current 4:3 photo card? Is it one size in the feed,
-  the garage and /check?
+- **Size proportions.** The live card now has four sizes (feed, board, tile, row) rather than one size
+  everywhere. Open question: is the feed face a portrait trading card (the 2026-11-30 design-book prototype
+  used 63:88, the size of a Pokémon card) or the current 4:3 photo card?
 - **Hollows and detail depth.** Open question: what is a "hollow"? Is it a recessed panel that holds a detail
   field, and how many layers of depth does the face have?
 - **Accelerometer-driven motion.** Open question: does tilting the phone move only a light glare or foil, or
@@ -90,8 +95,8 @@ Not yet decided:
 
 | Surface | Done means | Where it stands (2026-12-01) |
 |---|---|---|
-| iOS feed | Every ingested listing that is live or asking appears, newest first, rendered whole in under a second. | It reads `market_pulse_live()` and `classified_ask_board(72,'newest')`. Index #4182 cut the board from 5–17 s to 0.15–0.55 s. Older cards that are in the database still do not all show; this is being investigated today. |
-| Vehicle card | One canonical card on every surface, dead variants deleted, every field cited, every millimetre used. | About 10 variants, about 5 in use, none good. The glass concept is PR #4151 (flag off). |
+| iOS feed | Every ingested listing that is live or asking appears, newest first, rendered whole in under a second. Chrome leaves 77% or more of the screen for content. | It reads `market_pulse_live()` and `classified_ask_board(72,'newest')`. Index #4182 cut the board from 5–17 s to 0.15–0.55 s. Older cards that are in the database still do not all show; this is being investigated today. Explore top chrome measures 207 pt on a 393×852 screen; the target is one 44 pt bar (#4195 item #1). |
+| Vehicle card | One canonical card on every surface, dead variants deleted, every field cited, every millimetre used. A price is always small and sits next to its label. | PR #4196 cuts 20 variants to one `NukeVehicleCard` in four sizes (feed, board, tile, row). The glass concept is still PR #4151 (flag off). |
 | Vehicle page | The car's full record: provenance, ownership lineage, condition, comparable sales and market context, each with its source. A VIN shows as resolved with a count of the sources behind it. | Live on the web. Photo and promo choice fixed in #4172. |
 | /check | Signed out, paste one listing and get a time-boxed position backed by cited comparable sales. | Public page for one BaT listing merged in #3716. |
 | /auctions | Signed out, every live lot from every venue, with a toggle per source. | Visitors see live lots (#4170). Coverage is still mostly BaT. |
@@ -109,9 +114,13 @@ Not yet decided:
   that is Skylar's decision.
 - A missing card is usually a reader or board problem, not missing data. Check the board's filter and index
   before re-ingesting anything.
+- Main has no required status checks, so `gh pr merge --auto --squash` can land a PR before CI has run (Db
+  Jobs, 2026-12-01). A merge is not "green" until every job has passed; `/workspace/bin/safe-merge.sh` still
+  checks that.
 - Merged 2026-12-01 included #4165, #4167, #4168, #4169, #4170, #4171, #4172, #4173, #4174, #4175, #4176, #4178,
-  #4180, #4182, #4184, #4185, #4187, #4189, #4190 and #4191. Since #4189, an agent merges its own green PR and a
-  merge to main deploys.
+  #4180, #4182, #4184, #4185, #4187, #4189, #4190, #4191 and #4194. Since #4189, an agent opens a PR ready
+  (never a draft) and queues `gh pr merge --auto --squash`. A merge to main deploys. #4194 recorded Skylar's
+  1:44 PM AST standing approval for the November 30 and December 1 work.
 
 ## How this brief stays current
 
