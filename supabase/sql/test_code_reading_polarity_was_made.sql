@@ -88,6 +88,8 @@ END $$;
 
 \ir ../migrations/20261201202000_code_reading_polarity_was_made.sql
 \ir ../migrations/20261201202000_code_reading_polarity_was_made.sql
+\ir ../migrations/20261201204000_code_reading_state_superseded.sql
+\ir ../migrations/20261201204000_code_reading_state_superseded.sql
 \ir ../migrations/20261201210000_code_reading_retire_state_fix.sql
 \ir ../migrations/20261201210000_code_reading_retire_state_fix.sql
 
