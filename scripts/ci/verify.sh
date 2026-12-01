@@ -160,6 +160,13 @@ else red "  ✗ two migration files share a version"; cat "$CI_TMP_DIR/ci_migrat
 if bash "$ROOT/scripts/ci/migration-versions-vs-main.sh" origin/main >"$CI_TMP_DIR/ci_migration_vs_main.out" 2>&1; then grn "  ✓ migration versions unique against latest origin/main"
 else red "  ✗ a migration version collides with origin/main as merged"; cat "$CI_TMP_DIR/ci_migration_vs_main.out"; fail=1; fi
 ylw "  • schema-baked-labels $(count_labels) (advisory, non-blocking)"
+# iOS UI control registry (scripts/ui-registry): the scanner contract fails like any other contract; the violations it prints
+# for the Swift files this change touches are advisory and never fail the gate.
+if [ -f "$ROOT/scripts/ui-registry/scan.mjs" ]; then
+  if node --test "$ROOT/scripts/ui-registry/scan.test.mjs" >"$CI_TMP_DIR/ci_ui_registry_tests.out" 2>&1; then grn "  ✓ ui-registry scanner and rules contract"
+  else red "  ✗ ui-registry scanner and rules contract FAILED"; cat "$CI_TMP_DIR/ci_ui_registry_tests.out"; fail=1; fi
+  ylw "  • ui-registry (advisory, non-blocking):"; bash "$ROOT/scripts/ci/ui-registry-check.sh" 2>&1 | sed 's/^/    /'
+fi
 
 echo "──"
 if [ "$fail" = 1 ]; then
