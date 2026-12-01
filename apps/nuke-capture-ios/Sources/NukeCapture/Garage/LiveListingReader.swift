@@ -86,12 +86,14 @@ enum LiveListingReader {
         ))
         async let pulses = loadPulses(ids: ids)
         async let vehicleEvents = loadVehicleEvents(urls: urlList, ids: ids)
+        async let comments = loadComments(eventIds: eventRows.map(\.id), urls: urlList)
         return LiveListingSources(
             exports: exports,
             events: eventRows,
             vehicles: vehicleRows,
             pulses: (try? await pulses) ?? [],
-            vehicleEvents: (try? await vehicleEvents) ?? []
+            vehicleEvents: (try? await vehicleEvents) ?? [],
+            comments: (try? await comments) ?? []
         )
     }
 
@@ -104,28 +106,30 @@ enum LiveListingReader {
         let outcome: String?
         let high_bid: Double?
         let comments_count: Int?
+        let page_views: Int?
+        let watchers: Int?
         let auction_end_date: String?
+        let scraped_at: String?
         let updated_at: String?
     }
 
     private static func loadEvents(urls: [String], externalIds: [String]) async throws -> [LiveListingSources.Event] {
-        // Views / watchers are intentionally not selected.
         var byId: [String: LiveListingSources.Event] = [:]
         if !urls.isEmpty {
             let rows: [EventRow] = try await SupabaseService.client.from("auction_events")
-                .select("id,vehicle_id,source_url,canonical_listing_url,source_listing_id,outcome,high_bid,comments_count,auction_end_date,updated_at")
+                .select("id,vehicle_id,source_url,canonical_listing_url,source_listing_id,outcome,high_bid,comments_count,page_views,watchers,auction_end_date,scraped_at,updated_at")
                 .in("canonical_listing_url", values: urls)
                 .limit(50).execute().value
             merge(rows, into: &byId)
             let more: [EventRow] = try await SupabaseService.client.from("auction_events")
-                .select("id,vehicle_id,source_url,canonical_listing_url,source_listing_id,outcome,high_bid,comments_count,auction_end_date,updated_at")
+                .select("id,vehicle_id,source_url,canonical_listing_url,source_listing_id,outcome,high_bid,comments_count,page_views,watchers,auction_end_date,scraped_at,updated_at")
                 .in("source_url", values: urls)
                 .limit(50).execute().value
             merge(more, into: &byId)
         }
         if !externalIds.isEmpty {
             let rows: [EventRow] = try await SupabaseService.client.from("auction_events")
-                .select("id,vehicle_id,source_url,canonical_listing_url,source_listing_id,outcome,high_bid,comments_count,auction_end_date,updated_at")
+                .select("id,vehicle_id,source_url,canonical_listing_url,source_listing_id,outcome,high_bid,comments_count,page_views,watchers,auction_end_date,scraped_at,updated_at")
                 .in("source_listing_id", values: externalIds)
                 .limit(50).execute().value
             merge(rows, into: &byId)
@@ -141,7 +145,8 @@ enum LiveListingReader {
                 sourceURL: row.source_url, canonicalURL: row.canonical_listing_url,
                 sourceListingId: row.source_listing_id, outcome: row.outcome,
                 highBid: row.high_bid, commentsCount: row.comments_count,
-                endsAt: row.auction_end_date, updatedAt: row.updated_at)
+                endsAt: row.auction_end_date, updatedAt: row.updated_at,
+                pageViews: row.page_views, watchers: row.watchers, scrapedAt: row.scraped_at)
         }
     }
 
@@ -154,21 +159,22 @@ enum LiveListingReader {
         let high_bid: Double?
         let comment_count: Int?
         let bat_comments: Int?
+        let bat_views: Int?
+        let bat_watchers: Int?
         let auction_end_date: String?
         let updated_at: String?
     }
 
     private static func loadVehicles(urls: [String]) async throws -> [LiveListingSources.Vehicle] {
         guard !urls.isEmpty else { return [] }
-        // bat_views / bat_watchers / view_count are not selected.
         var byId: [String: LiveListingSources.Vehicle] = [:]
         let listed: [VehicleRow] = try await SupabaseService.client.from("vehicles")
-            .select("id,listing_url,bat_auction_url,auction_status,sale_status,high_bid,comment_count,bat_comments,auction_end_date,updated_at")
+            .select("id,listing_url,bat_auction_url,auction_status,sale_status,high_bid,comment_count,bat_comments,bat_views,bat_watchers,auction_end_date,updated_at")
             .in("listing_url", values: urls)
             .is("deleted_at", value: nil)
             .limit(50).execute().value
         let bat: [VehicleRow] = try await SupabaseService.client.from("vehicles")
-            .select("id,listing_url,bat_auction_url,auction_status,sale_status,high_bid,comment_count,bat_comments,auction_end_date,updated_at")
+            .select("id,listing_url,bat_auction_url,auction_status,sale_status,high_bid,comment_count,bat_comments,bat_views,bat_watchers,auction_end_date,updated_at")
             .in("bat_auction_url", values: urls)
             .is("deleted_at", value: nil)
             .limit(50).execute().value
@@ -178,7 +184,8 @@ enum LiveListingReader {
                 id: id, listingURL: row.listing_url, batAuctionURL: row.bat_auction_url,
                 auctionStatus: row.auction_status, saleStatus: row.sale_status,
                 highBid: row.high_bid, commentCount: row.comment_count, batComments: row.bat_comments,
-                endsAt: row.auction_end_date, updatedAt: row.updated_at)
+                endsAt: row.auction_end_date, updatedAt: row.updated_at,
+                batViews: row.bat_views, batWatchers: row.bat_watchers)
         }
         return Array(byId.values)
     }
@@ -248,6 +255,50 @@ enum LiveListingReader {
                 currentPrice: row.current_price, highBid: row.high_bid, commentCount: row.comment_count,
                 endsAt: row.ended_at, updatedAt: row.updated_at)
         }
+    }
+
+    private struct CommentRow: Decodable {
+        let id: UUID
+        let auction_event_id: UUID?
+        let source_url: String?
+        let author_username: String?
+        let comment_text: String?
+        let comment_type: String?
+        let bid_amount: Double?
+        let posted_at: String?
+    }
+
+    private static func loadComments(eventIds: [String], urls: [String]) async throws -> [PossibleBuyers.Comment] {
+        var byId: [String: PossibleBuyers.Comment] = [:]
+        func absorb(_ rows: [CommentRow]) {
+            for row in rows {
+                let id = row.id.uuidString.lowercased()
+                byId[id] = PossibleBuyers.Comment(
+                    id: id,
+                    auctionEventId: row.auction_event_id?.uuidString.lowercased(),
+                    sourceURL: row.source_url,
+                    author: row.author_username,
+                    text: row.comment_text,
+                    type: row.comment_type,
+                    bidAmount: row.bid_amount,
+                    postedAt: row.posted_at)
+            }
+        }
+        if !eventIds.isEmpty {
+            let rows: [CommentRow] = try await SupabaseService.client.from("auction_comments")
+                .select("id,auction_event_id,source_url,author_username,comment_text,comment_type,bid_amount,posted_at")
+                .in("auction_event_id", values: eventIds)
+                .limit(500).execute().value
+            absorb(rows)
+        }
+        if !urls.isEmpty {
+            let rows: [CommentRow] = try await SupabaseService.client.from("auction_comments")
+                .select("id,auction_event_id,source_url,author_username,comment_text,comment_type,bid_amount,posted_at")
+                .in("source_url", values: urls)
+                .limit(500).execute().value
+            absorb(rows)
+        }
+        return Array(byId.values)
     }
 }
 

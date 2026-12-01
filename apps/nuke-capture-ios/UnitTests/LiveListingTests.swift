@@ -133,4 +133,41 @@ final class LiveListingTests: XCTestCase {
         XCTAssertEqual(listing.auctionEventId, eventId)
         XCTAssertEqual(listing.bid, 20_000)
     }
+
+    func testAuctionEventEndBeatsATruncatedPulseEnd() throws {
+        var sources = todaySources()
+        sources.pulses = [.init(vehicleId: liveId, isLive: true, liveBid: 28_000,
+                                headlineAmount: 28_000, endsAt: "2026-12-07T00:00:00Z",
+                                updatedAt: "2026-12-01T17:45:12Z")]
+        sources.events[0] = .init(id: eventId, vehicleId: garageId, sourceURL: storedURL,
+                                  canonicalURL: storedURL, sourceListingId: "126086136",
+                                  outcome: "live", highBid: 28_000, commentsCount: 19,
+                                  endsAt: "2026-12-07T19:44:00+00:00",
+                                  updatedAt: "2026-12-01T17:42:48Z",
+                                  pageViews: 3_313, watchers: 974,
+                                  scrapedAt: "2026-12-01T17:42:46Z")
+        let listing = try XCTUnwrap(LiveListingResolve.listings(from: sources).first)
+        XCTAssertEqual(listing.endsAt, ProfileClock.date("2026-12-07T19:44:00+00:00"))
+        XCTAssertNotEqual(listing.endsAt, ProfileClock.date("2026-12-07T00:00:00Z"))
+        XCTAssertEqual(listing.commentCount, 19)
+        XCTAssertEqual(listing.viewCount, 3_313)
+        XCTAssertEqual(listing.watcherCount, 974)
+        XCTAssertEqual(LiveListingResolve.activityLine(listing),
+                       [LiveListingResolve.commentsLine(19), LiveListingResolve.viewsLine(3_313),
+                        LiveListingResolve.watchersLine(974)].compactMap { $0 }.joined(separator: " · "))
+        XCTAssertEqual(listing.countsAsOf, ProfileClock.date("2026-12-01T17:42:46Z"))
+        XCTAssertEqual(listing.asOf, listing.countsAsOf)
+    }
+
+    func testZeroViewsAndWatchersStayUnknown() {
+        var sources = todaySources()
+        sources.events[0].pageViews = 0
+        sources.events[0].watchers = 0
+        sources.events[0].commentsCount = 0
+        let listing = LiveListingResolve.listings(from: sources).first
+        XCTAssertNil(listing?.viewCount)
+        XCTAssertNil(listing?.watcherCount)
+        XCTAssertNil(listing?.commentCount)
+        XCTAssertNil(listing.flatMap { LiveListingResolve.activityLine($0) })
+    }
 }

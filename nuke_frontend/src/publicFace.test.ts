@@ -79,6 +79,27 @@ describe('public face', () => {
     expect(out!.body).not.toMatch(/\d{3},\d{3}/);
   });
 
+  it.each(['/', '/market'])('%s leaves private capture channels out of the source list', async (path) => {
+    const board = {
+      as_of: '2026-10-16T04:47:00Z', day: '2026-10-16',
+      columns: ['source', 'name', 'category', 'held_lots', 'held_at', 'species'],
+      rows: [
+        ['bat', 'Bring a Trailer', 'auction', 254485, '2026-10-16T00:30:07Z', 'timed_auction'],
+        ['imessage', 'iMessage', 'owner', 2, '2026-10-16T00:30:07Z', 'owner_private'],
+        ['iphoto', 'Apple Photos / Photo', 'owner', 15, '2026-10-16T00:30:07Z', 'owner_private'],
+        ['claude-extension', 'Claude Extension', 'owner', 14, '2026-10-16T00:30:07Z', 'owner_private'],
+        ['k5-owner-email', 'K5 Owner Email Provenance', 'owner', 1, '2026-10-16T00:30:07Z', 'owner_private'],
+        ['owner-input', 'Owner Input', 'owner', 696, '2026-10-16T00:30:07Z', 'owner_private'],
+      ],
+    };
+    const out = await call(path, board);
+    expect(out!.body).toContain('Bring a Trailer');
+    expect(out!.body).toContain('1 sources are on the board');
+    for (const name of ['iMessage', 'Apple Photos', 'Claude Extension', 'K5 Owner Email Provenance', 'Owner Input', "Owner's Private Data"]) {
+      expect(out!.body).not.toContain(name);
+    }
+  });
+
   it('/journal lists no figures from the record', async () => {
     const out = await call('/journal');
     expect(words(out!.body)).toBeGreaterThan(30);
