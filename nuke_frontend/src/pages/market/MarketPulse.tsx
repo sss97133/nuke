@@ -444,7 +444,7 @@ function BoardRow({ a, risen, stale, detail, expanded, finish, showHouse, group,
           {facts.map(f => <Text role="body" key={f.field} title={`${f.label}: ${f.value}${f.conflict ? ' · reports differ' : ''}`}>{f.value}</Text>)}
         </div>
         <div className="market-lot-close">
-          {showHouse && <span className="market-lot-house"><HouseMark house={a.house} /></span>}
+          {showHouse && <span className="market-lot-house"><HouseMark house={a.house} height={28} /></span>}
           {ticking
             ? <Countdown endsAt={a.endsAt} />
             : <span className="market-lot-ends" title={`Closes ${new Date(a.endsAt).toLocaleString()}`}><Text role="label">ends</Text> <Text role="measure" dense className="market-countdown">{closesAt(a.endsAt, group)}</Text></span>}
