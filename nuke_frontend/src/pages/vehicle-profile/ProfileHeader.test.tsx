@@ -16,8 +16,8 @@ vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({ vehicle:
 vi.mock('./profileDocument', async (original) => {
   const real = await original<typeof import('./profileDocument')>();
   // The real document mapping over the fixture read, without a QueryClient: the fetch is the only thing mocked.
-  return { ...real, useProfileDocument: (vehicleId: string | undefined, priceOwnedByLiveStack: boolean) =>
-    vehicleId && fixture.read ? real.profileDocumentFrom(fixture.read, priceOwnedByLiveStack) : null };
+  return { ...real, useProfileDocument: (vehicleId: string | undefined, priceOwnedByLiveStack: boolean, listing?: Parameters<typeof real.profileDocumentFrom>[2]) =>
+    vehicleId && fixture.read ? real.profileDocumentFrom(fixture.read, priceOwnedByLiveStack, listing) : null };
 });
 // A header token opens its line items; the item renderer has its own suite (HeaderTokenItems.test.tsx).
 vi.mock('./HeaderTokenItems', () => ({ default: ({ dimension, items }: any) => <div data-testid="token-items" data-dimension={dimension} data-items={items ? 'carried' : 'none'}>{dimension} line items</div> }));

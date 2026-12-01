@@ -16,6 +16,7 @@ import { supabase } from '../../lib/supabase';
 import { useVehicleProfile } from './VehicleProfileContext';
 import { isAuctionPresentation } from './buildAuctionPulse';
 import { useProfileDocument } from './profileDocument';
+import { displayPriceLabel, type ListingDisplayContext } from './canonicalDisplayName';
 import ProfileFinancials from './ProfileFinancials';
 import ProfileActivity from './ProfileActivity';
 import { useContributionDays } from './useContributionDays';
@@ -185,7 +186,16 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const { vehicle, auctionPulse, auctionCurrency, galleryFilter, setGalleryFilter, timelineEvents, timelineReadState } = useVehicleProfile();
   const contributionDays = useContributionDays(vehicle?.id);
   const priceOwnedByLiveStack = isAuctionPresentation(auctionPulse) && !!auctionPulse?.listing_url && ['active', 'live'].includes(auctionPulse.listing_status);
-  const doc = useProfileDocument(vehicle?.id, priceOwnedByLiveStack);
+  const listing = useMemo<ListingDisplayContext | undefined>(() => vehicle ? {
+    listingTitle: vehicle.listing_title,
+    batListingTitle: vehicle.bat_listing_title,
+    description: vehicle.description,
+    bodyStyle: vehicle.body_style,
+    auctionOutcome: vehicle.auction_outcome,
+    reserveStatus: vehicle.reserve_status,
+    saleStatus: vehicle.sale_status,
+  } : undefined, [vehicle]);
+  const doc = useProfileDocument(vehicle?.id, priceOwnedByLiveStack, listing);
   const hasLocationToken = doc?.sections.some(section => section.kind === 'strip'
     && (section.facets.some(facet => facet.dimension === 'location') || section.gaps?.some(gap => gap.dimension === 'location')));
   const locationRead = useQuery({
@@ -428,7 +438,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         sourceObservedAt={auctionPulse.source_observed_at}
         hideAmount={reduced}
         onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setZipOpen(false); setLiveOpen(current => !current); }} /></React.Suspense> : !reduced && enrichedPriceClaim && <ClaimView
-        label={masthead.priceLabel ?? 'Recorded price'}
+        label={displayPriceLabel(masthead.priceLabel, listing) ?? 'Recorded price'}
         role="measure"
         claim={enrichedPriceClaim}
         format={value => classified ? Number(value).toLocaleString('en-US') : formatMeasure(Number(value), 'USD')}
@@ -453,7 +463,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
       </div>}>
         <Text role="entity" as="h1" aria-label={title}>
           {asArtwork
-            ? <ProfileIdentity vehicleId={vehicle.id} compact year={vehicle.year} make={vehicle.make ?? ''} model={masthead.model!} variants={masthead.identity.differentiators} onExplore={explore} />
+            ? <ProfileIdentity vehicleId={vehicle.id} compact year={masthead.year ?? vehicle.year} make={masthead.make ?? vehicle.make ?? ''} model={masthead.model!} variants={masthead.identity.differentiators} onExplore={explore} />
             : title}
         </Text>
         {masthead.listing && (() => {
