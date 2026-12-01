@@ -13,15 +13,9 @@ final class BrowseDiscussionUITests: XCTestCase {
                                  "NUKE_FIXTURE_DISCUSSION_POST": post, "NUKE_FIXTURE_SWITCH_ACCOUNT": switchAccount ? "1" : "0"]
         app.launch()
         let comments = app.buttons["Comments"].firstMatch
-        XCTAssertTrue(comments.waitForExistence(timeout: 20), app.debugDescription)
-        // The first Explore card can still be settling after launch; wait until Comments is tappable,
-        // don't just swipe a fixed number of times and assume it is.
-        let deadline = Date().addingTimeInterval(12)
-        while Date() < deadline, !comments.isHittable {
-            app.swipeUp()
-        }
-        XCTAssertTrue(comments.isHittable, app.debugDescription)
-        comments.tap()
+        XCTAssertTrue(comments.waitForExistence(timeout: 20))
+        for _ in 0..<4 where !comments.isHittable { app.swipeUp() }
+        XCTAssertTrue(comments.isHittable); comments.tap()
         XCTAssertTrue(app.navigationBars["Discussion"].waitForExistence(timeout: 10))
         return app
     }
