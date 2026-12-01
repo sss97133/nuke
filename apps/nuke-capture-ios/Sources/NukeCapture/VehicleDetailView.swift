@@ -378,6 +378,7 @@ struct VehicleDetailView: View {
     @State private var sales: [Sale] = []          // real sale history (deduped), each → its listing
     @State private var salesError = false
     @State private var pulse: VehiclePulse?        // live arbitrated signal (vehicle_pulse, Realtime)
+    @State private var liveListing: LiveListing?   // owner live card + possible buyers
     @State private var pulseChannel: RealtimeChannelV2?
     @State private var bookendBefore: VehicleGalleryImage?   // earliest dated frame
     @State private var bookendAfter: VehicleGalleryImage?    // latest dated frame
@@ -486,6 +487,7 @@ struct VehicleDetailView: View {
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadBookends() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadEngagement() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadCommentIntel() } }
+        .task(id: belowFoldKey) { if mapContext == nil, loaded, isOwner { await loadLiveListing() } }
         .sheet(item: $provenanceDrill) { drill in
             FieldProvenanceSheet(vehicleId: vehicleId, drill: drill)
         }
@@ -1355,7 +1357,11 @@ struct VehicleDetailView: View {
     // pulsing LIVE dot, the current bid, and a countdown derived client-side from ends_at
     // (TimelineView ticks it each second, always red, d/h/m/s). A real new bid chimes (applyPulse).
     @ViewBuilder private var liveAuctionBanner: some View {
-        if let p = pulse, p.is_live {
+        if let listing = liveListing, listing.isLive {
+            // Owner live card: countdown from auction_events, fresh counts, possible buyers.
+            // Replaces the pulse-only banner so each fact appears once on this page.
+            LiveListingCard.Page(listing: listing)
+        } else if let p = pulse, p.is_live {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 HStack(spacing: 8) {
                     Circle().fill(.red).frame(width: 8, height: 8)
@@ -2128,7 +2134,18 @@ struct VehicleDetailView: View {
     // Hydrate from the canonical row, then subscribe to its Realtime changes. The header
     // re-headlines off the SAME server-arbitrated row the web reads (WEB_PARITY) — the
     // client never reconciles sources. Reconnect re-hydrates (postgres_changes has no replay).
+    private func loadLiveListing() async {
+        guard isOwner else {
+            liveListing = nil
+            return
+        }
+        if case .loaded(let rows) = await LiveListingReader.load() {
+            liveListing = rows.first { $0.garageVehicleId.lowercased() == vehicleId.lowercased() }
+        }
+    }
+
     private func loadPulse() async {
+
         let rows: [VehiclePulse]? = try? await SupabaseService.client
             .from("vehicle_pulse").select()
             .eq("vehicle_id", value: vehicleId).limit(1)
