@@ -50,17 +50,22 @@ END $$;
 
 -- Narrowing the check while a superseded row is live must fail, which is why
 -- applied producer runs have to be reverted first.
+-- A PL/pgSQL exception rolls back the whole DO block, including the DROP, so
+-- the ADD has to run in an inner subtransaction; otherwise the handler tries
+-- to re-add a constraint that is still there.
 DO $$ BEGIN
   ALTER TABLE public.vehicle_code_readings DROP CONSTRAINT IF EXISTS vehicle_code_readings_state_check;
-  ALTER TABLE public.vehicle_code_readings
-    ADD CONSTRAINT vehicle_code_readings_state_check
-    CHECK (state = ANY (ARRAY['active'::text, 'reverted'::text]));
-  RAISE EXCEPTION 'narrow check should fail while a superseded row remains';
-EXCEPTION WHEN check_violation THEN
-  -- The failed ADD leaves the constraint dropped; put the wide check back.
-  ALTER TABLE public.vehicle_code_readings
-    ADD CONSTRAINT vehicle_code_readings_state_check
-    CHECK (state = ANY (ARRAY['active'::text, 'reverted'::text, 'superseded'::text]));
+  BEGIN
+    ALTER TABLE public.vehicle_code_readings
+      ADD CONSTRAINT vehicle_code_readings_state_check
+      CHECK (state = ANY (ARRAY['active'::text, 'reverted'::text]));
+    RAISE EXCEPTION 'narrow check should fail while a superseded row remains';
+  EXCEPTION WHEN check_violation THEN
+    -- Only the inner ADD rolled back; the DROP remains. Put the wide check back.
+    ALTER TABLE public.vehicle_code_readings
+      ADD CONSTRAINT vehicle_code_readings_state_check
+      CHECK (state = ANY (ARRAY['active'::text, 'reverted'::text, 'superseded'::text]));
+  END;
 END $$;
 
 UPDATE public.vehicle_code_readings SET state = 'active'
