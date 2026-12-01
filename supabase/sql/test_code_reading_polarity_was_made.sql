@@ -18,8 +18,8 @@ CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, description text, 
 CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, content_text text);
 CREATE TABLE public.auction_comments (id uuid PRIMARY KEY, comment_text text);
 CREATE TABLE public.field_evidence (id uuid PRIMARY KEY, proposed_value text);
-CREATE TABLE public.vehicle_code_readings (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), kind text, code text, state text,
-  origin_table text, origin_id uuid, origin_column text, match_offset int, match_text text);
+CREATE TABLE public.vehicle_code_readings (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), kind text, code text, state text CONSTRAINT vehicle_code_readings_state_check CHECK (state IN ('active','reverted')),
+  origin_table text, origin_id uuid, origin_column text, match_offset int, match_text text, reverted_at timestamptz);
 CREATE TABLE public.data_set_kind_properties (set_kind text PRIMARY KEY, exclusive boolean);
 INSERT INTO public.data_set_kind_properties VALUES ('trans_type', true), ('trans_speeds', true), ('rpo_code', false),
   ('trans_model', true), ('engine_code', true), ('engine_cid', true), ('engine_block_casting', true);
@@ -88,6 +88,8 @@ END $$;
 
 \ir ../migrations/20261201202000_code_reading_polarity_was_made.sql
 \ir ../migrations/20261201202000_code_reading_polarity_was_made.sql
+\ir ../migrations/20261201210000_code_reading_retire_state_fix.sql
+\ir ../migrations/20261201210000_code_reading_retire_state_fix.sql
 
 DO $$
 DECLARE got text;
@@ -113,7 +115,7 @@ BEGIN
   ASSERT (rec->>'retired')::int = 6, 'six readings retired';
   ASSERT (SELECT state FROM public.vehicle_code_readings WHERE id = 'c0000000-0000-0000-0000-000000000001') = 'active',
     'asserted 4-speed stays active';
-  ASSERT (SELECT count(*) FROM public.vehicle_code_readings WHERE state = 'superseded') = 6, 'no hard delete';
+  ASSERT (SELECT count(*) FROM public.vehicle_code_readings WHERE state = 'reverted') = 6, 'no hard delete';
 
   rec := public.code_reading_non_asserted_retire_revert_v1('test-apply');
   ASSERT (rec->>'restored')::int = 6 AND (rec->>'skipped_conflict')::int = 0, 'revert restores all six';
