@@ -14,8 +14,8 @@ CREATE SCHEMA auth;
 CREATE TABLE auth.users(id uuid PRIMARY KEY);
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
 GRANT USAGE ON SCHEMA auth TO authenticated, anon, service_role;
-CREATE TABLE public.work_orders(id uuid PRIMARY KEY,vehicle_id uuid,title text,customer_name text,customer_email text,estimated_total numeric,currency text,created_at timestamptz,status text);
 CREATE TABLE public.vehicles(id uuid PRIMARY KEY,year integer,make text,model text);
+CREATE TABLE public.work_orders(id uuid PRIMARY KEY,vehicle_id uuid REFERENCES public.vehicles(id),title text,customer_name text,customer_email text,estimated_total numeric,currency text,created_at timestamptz,status text);
 CREATE TABLE public.work_order_payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), work_order_id uuid, amount numeric);
 CREATE FUNCTION public.work_order_viewer_slots(uuid,uuid,uuid) RETURNS TABLE(work_order_id uuid,vehicle_id uuid,slots text[]) LANGUAGE sql AS $$
  SELECT id,vehicle_id,ARRAY['org_owner'] FROM public.work_orders WHERE $1='00000000-0000-0000-0000-000000000001'::uuid AND ($2 IS NULL OR id=$2)

@@ -31,18 +31,18 @@ final class MoneyConfirmationsTests: XCTestCase {
 
     func testRowCopySaysEachThingOnce() throws {
         let page = try JobReaders.decode(MoneyPendingPage.self, from: Data(body.utf8))
-        XCTAssertTrue(MoneyCopy.amount(page.rows[0]).contains("125"))
-        XCTAssertEqual(MoneyCopy.amount(page.rows[1]), "Amount not stated")
-        XCTAssertEqual(MoneyCopy.proposal(page.rows[0]), "For Synthetic job A")
-        XCTAssertEqual(MoneyCopy.proposal(page.rows[1]), "No open job matches yet")
-        XCTAssertTrue(MoneyCopy.subline(page.rows[0]).hasPrefix("Example Customer · "))
-        XCTAssertEqual(MoneyCopy.subline(MoneyItem(id: "x", kind: "deposit")), "Deposit")
-        XCTAssertEqual(MoneyCopy.reasons(["counterparty_text", "unknown_code"]), "Names the customer")
+        XCTAssertTrue(WorkMoneyCopy.amount(page.rows[0]).contains("125"))
+        XCTAssertEqual(WorkMoneyCopy.amount(page.rows[1]), "Amount not stated")
+        XCTAssertEqual(WorkMoneyCopy.proposal(page.rows[0]), "For Synthetic job A")
+        XCTAssertEqual(WorkMoneyCopy.proposal(page.rows[1]), "No open job matches yet")
+        XCTAssertTrue(WorkMoneyCopy.subline(page.rows[0]).hasPrefix("Example Customer · "))
+        XCTAssertEqual(WorkMoneyCopy.subline(MoneyItem(id: "x", kind: "deposit")), "Deposit")
+        XCTAssertEqual(WorkMoneyCopy.reasons(["counterparty_text", "unknown_code"]), "Names the customer")
     }
 
     func testSeveralProposalsAreCountedNotPicked() {
         let item = MoneyItem(id: "x", kind: "payment_received",
                              proposals: [MoneyProposal(workOrderId: "a", title: "A"), MoneyProposal(workOrderId: "b", title: "B")])
-        XCTAssertEqual(MoneyCopy.proposal(item), "2 possible jobs")
+        XCTAssertEqual(WorkMoneyCopy.proposal(item), "2 possible jobs")
     }
 }

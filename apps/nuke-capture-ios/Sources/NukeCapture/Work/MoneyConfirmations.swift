@@ -121,7 +121,7 @@ struct MoneyPendingPage: Decodable, Equatable {
     }
 }
 
-enum MoneyCopy {
+enum WorkMoneyCopy {
     static func amount(_ item: MoneyItem) -> String {
         guard let cents = item.amountCents else { return "Amount not stated" }
         let code = (item.currency?.isEmpty == false ? item.currency! : "USD")
@@ -313,14 +313,14 @@ struct MoneyItemRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
-                Text(MoneyCopy.amount(item))
+                Text(WorkMoneyCopy.amount(item))
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(item.amountCents == nil ? .secondary : .primary)
                 Spacer(minLength: 8)
-                Text(MoneyCopy.kind(item.kind)).font(.caption).foregroundStyle(.secondary)
+                Text(WorkMoneyCopy.kind(item.kind)).font(.caption).foregroundStyle(.secondary)
             }
-            Text(MoneyCopy.subline(item)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Text(MoneyCopy.proposal(item)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(WorkMoneyCopy.subline(item)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(WorkMoneyCopy.proposal(item)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .padding(.vertical, NukeSpace.xs)
         .frame(minHeight: NukeSize.minTap)
@@ -342,7 +342,7 @@ struct MoneyConfirmView: View {
     var body: some View {
         List {
             Section {
-                RootedValueView(label: "Amount", value: MoneyCopy.amount(item), status: .pending, decay: "as the email states it")
+                RootedValueView(label: "Amount", value: WorkMoneyCopy.amount(item), status: .pending, decay: "as the email states it")
                 if let who = item.counterparty, !who.isEmpty {
                     RootedValueView(label: "From", value: who, status: .pending)
                 }
@@ -365,7 +365,7 @@ struct MoneyConfirmView: View {
                                 .foregroundStyle(selected == p.workOrderId ? Color.accentColor : .secondary)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(p.headline).font(.subheadline).foregroundStyle(.primary)
-                                let why = MoneyCopy.reasons(p.reasons)
+                                let why = WorkMoneyCopy.reasons(p.reasons)
                                 if !why.isEmpty {
                                     Text(why).font(.caption).foregroundStyle(.secondary)
                                 }
@@ -394,7 +394,7 @@ struct MoneyConfirmView: View {
             }
 
             Section {
-                DisclosureGroup("Source · \(MoneyCopy.source(item.source))") {
+                DisclosureGroup("Source · \(WorkMoneyCopy.source(item.source))") {
                     if let sender = item.evidence.sender, !sender.isEmpty {
                         LabeledContent("From", value: sender).font(.footnote)
                     }
@@ -440,7 +440,7 @@ struct MoneyConfirmView: View {
                 }
             }
         }
-        .navigationTitle(MoneyCopy.kind(item.kind))
+        .navigationTitle(WorkMoneyCopy.kind(item.kind))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if selected == nil, item.proposals.count == 1 { selected = item.proposals[0].workOrderId } }
     }
