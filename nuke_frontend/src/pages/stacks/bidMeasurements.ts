@@ -37,6 +37,8 @@ export interface StudyDataset {
 export interface BidExpression {
   measure: BidMeasure; grouping: BidGrouping; from: number; to: number;
   make: string | null; model: string | null; vehicleYear?: number | null; weighting: 'auction' | 'bid';
+  /** Inclusive model-year band (the profile's default reference: MODEL_YEAR_BAND either side of the vehicle's year). */
+  modelYears?: { from: number; to: number } | null;
 }
 export interface MeasurementMember {
   id: string; lotId: string; vehicleId: string; title: string; value: number;
@@ -163,7 +165,8 @@ function scopeSums(lot: LotReading, from: number, to: number) {
 }
 function matchesScope(lot: LotReading, expression: BidExpression) {
   return (!expression.make || lot.make.toLowerCase() === expression.make.toLowerCase())
-    && (!expression.model || lot.model === expression.model) && (!expression.vehicleYear || lot.vehicleYear === expression.vehicleYear);
+    && (!expression.model || lot.model === expression.model) && (!expression.vehicleYear || lot.vehicleYear === expression.vehicleYear)
+    && (!expression.modelYears || (lot.vehicleYear != null && lot.vehicleYear >= expression.modelYears.from && lot.vehicleYear <= expression.modelYears.to));
 }
 function completeParticipantWindow(lot: LotReading, from: number, to: number) {
   return !Object.keys(lot.years).some(y => Number(y) < from || Number(y) > to);
