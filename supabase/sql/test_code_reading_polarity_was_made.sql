@@ -25,9 +25,12 @@ INSERT INTO public.data_set_kind_properties VALUES ('trans_type', true), ('trans
   ('trans_model', true), ('engine_code', true), ('engine_cid', true), ('engine_block_casting', true);
 CREATE FUNCTION public.data_set_code_candidates_v1(p_vehicles uuid[], p_kinds text[] DEFAULT NULL)
 RETURNS TABLE(set_kind text, code text, basis_id uuid) LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $function$
-  SELECT r.kind, r.code, r.id
-    FROM public.vehicle_code_readings r
-   WHERE r.state = 'active' AND (p_kinds IS NULL OR r.kind = ANY (p_kinds))
+  WITH crd AS (
+    SELECT r.id, r.kind, r.code
+      FROM public.vehicle_code_readings r
+     WHERE r.state = 'active' AND (p_kinds IS NULL OR r.kind = ANY (p_kinds))),
+  keyed AS (SELECT * FROM crd WHERE true)
+  SELECT k.kind, k.code, k.id FROM keyed k
 $function$;
 
 INSERT INTO public.vehicles (id, make, description) VALUES
