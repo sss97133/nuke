@@ -364,9 +364,26 @@ struct ExplorePagerCard: View {
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: NukeSpace.xs) {
-            Text(item.title).font(.nukeCardTitle).lineLimit(2)
-            if let subtitle = item.subtitle {
-                Text(subtitle).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(2)
+            identityRow
+            if let location = item.location, !location.isEmpty {
+                Text(location).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if let facts = NukeDisplay.joined([item.facts, item.seen]) {
+                Text(facts).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(2)
+            }
+            let traits = ExploreVehicleTraits.of(item)
+            if !traits.chips.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(traits.chips, id: \.self) { chip in
+                        Text(chip)
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .glassEffect(.regular, in: .capsule)
+                    }
+                }
+                .padding(.top, 2)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(traits.chips.joined(separator: ", ")))
             }
             ExploreSourceDoor(item: item, onDrill: onDrill).padding(.top, 2)
         }
@@ -374,6 +391,30 @@ struct ExplorePagerCard: View {
         .padding(.horizontal, NukeSpace.xs)
         .contentShape(Rectangle())
         .onTapGesture { openProfile() }
+    }
+
+    /// Year plus the bundled make wordmark (falling back to the make's name when there is no asset), then the model.
+    /// Uses only recorded year/make/model; the full title is the fallback when those are missing. Never invents a logo.
+    @ViewBuilder private var identityRow: some View {
+        if item.year != nil || !(item.make ?? "").isEmpty || !(item.model ?? "").isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .center, spacing: 8) {
+                    if let year = item.year {
+                        Text(String(year)).font(.nukeCardTitle)
+                    }
+                    if let make = item.make, !make.isEmpty {
+                        MakeIdentityView(make: make, height: 20)
+                    }
+                }
+                if let model = item.model, !model.isEmpty {
+                    Text(model).font(.nukeCardTitle).lineLimit(2)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(item.title))
+        } else {
+            Text(item.title).font(.nukeCardTitle).lineLimit(2)
+        }
     }
 
     // MARK: Actions under the card
