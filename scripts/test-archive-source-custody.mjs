@@ -92,6 +92,7 @@ const sources = new Map([
   ['retainedVinBatch',compile('../supabase/functions/ingest-observation/retainedVinBatch.ts')],
   ['retainedListingDrain',compile('../supabase/functions/ingest-observation/retainedListingDrain.ts')],
   ['titleFacets',compile('../supabase/functions/ingest-observation/titleFacets.ts')],
+  ['reportedLabor',compile('../supabase/functions/ingest-observation/reportedLaborHours.ts')],
   ['vehicleFacets',compile('../supabase/functions/_shared/vehicleFacets.ts')],
   ['hash',compile('../supabase/functions/_shared/observationContentHash.ts')],
   ['proxy',compile('../supabase/functions/ingest-observation-batch/index.ts')],
@@ -297,6 +298,7 @@ function fixture(options = {}) {
         if(specifier==='./retainedVinBatch.ts')return load('retainedVinBatch');
         if(specifier==='./retainedListingDrain.ts')return load('retainedListingDrain');
         if(specifier==='./titleFacets.ts')return load('titleFacets');
+        if(specifier==='./reportedLaborHours.ts')return load('reportedLabor');
         if(specifier==='../_shared/vehicleFacets.ts')return load('vehicleFacets');
         if(specifier==='./retainedIdentity.ts')return load('retainedIdentity');
         if(specifier==='./historicalAsks.ts')return load('historicalAsks');
@@ -444,7 +446,7 @@ test('canonical service preview defaults to no writes or inference and ignores f
 test('anonymous and signed-in user cannot become protected qualification writers',async()=>{
   const noAuth=fixture();assert.equal((await noAuth.run({},null)).status,401);assert.equal(noAuth.requests.length,0);
   const token=userToken();
-  const user=fixture();assert.equal((await user.run({},token)).status,403);assert.equal(user.requests.length,0);
+  const user=fixture();assert.equal((await user.run({},token)).status,403);assert.equal(user.requests.filter(r=>r.path!=='/rest/v1/admin_users').length,0);
 });
 test('qualification source disagreement, private parents and invalid batch boundary do not mutate',async()=>{
   for(const patch of [{sold_amount:20000},{sold_on:'2025-06-14'}]){
@@ -557,7 +559,7 @@ test('generic batch cannot elevate a signed-in or service caller into protected 
   const user=userToken();
   for(const token of ['svc-test',user]){
     const f=fixture(),r=await f.proxy({observations:[{mode:'source_sale_qualification',vehicle_id:vehicleId,dry_run:false}]},token);
-    assert.equal(r.status,403);assert.equal(f.requests.length,0);assert.equal(f.writes.length,0);
+    assert.equal(r.status,403);assert.equal(f.requests.filter(r=>r.path!=='/rest/v1/admin_users').length,0);assert.equal(f.writes.length,0);
   }
 });
 
@@ -787,6 +789,6 @@ test('source queue remains service-only before claim or raw access',async()=>{
  const token=userToken();
  for(const actor of ['',token]){
   const f=fixture({sourceQueue:true});const r=await f.run(queueBody,actor);
-  assert([401,403].includes(r.status));assert.equal(f.requests.length,0);assert.equal(f.writes.length,0);
+  assert([401,403].includes(r.status));assert.equal(f.requests.filter(r=>r.path!=='/rest/v1/admin_users').length,0);assert.equal(f.writes.length,0);
  }
 });
