@@ -262,6 +262,8 @@ enum FixtureBackend {
         "vehicle_statements",
         // The labor appraisal by segment (VehicleLaborAppraisalSection): a STABLE reader.
         "vehicle_labor_appraisal", "vehicle_card_foil",
+        // The card face (20261202214000_card_frames.sql): a STABLE reader.
+        "vehicle_card_face",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that
@@ -269,7 +271,7 @@ enum FixtureBackend {
     static func isMarketRead(_ name: String) -> Bool {
         name.hasPrefix("market_") || name.hasPrefix("treemap_") || name.hasPrefix("map_zip_")
             || ["classified_ask_board", "live_finish_estimates", "live_finish_episode_estimates", "price_histogram", "vehicles_by_filters",
-                "bat_listing_cohort", "bat_market_baseline", "bat_seller_profile", "vehicle_card_foil", "vehicle_card_face"].contains(name)
+                "bat_listing_cohort", "bat_market_baseline", "bat_seller_profile", "vehicle_card_foil"].contains(name)
     }
 
     static func isReader(_ name: String) -> Bool {
@@ -605,6 +607,7 @@ enum FixtureBackend {
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)
         case "vehicle_statements": return ok("null")
         case "vehicle_card_foil": return ok("[]")
+        case "vehicle_card_face": return ok("[]")
         case "vehicle_labor_appraisal" where scenario == "navigation-garage" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "pending":
             return ok(#"{"status":"not_yet_computed","segments":[],"state":{"fresh":false,"computed":false,"error":null}}"#)
         case "vehicle_labor_appraisal" where scenario == "navigation-garage" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "stale":

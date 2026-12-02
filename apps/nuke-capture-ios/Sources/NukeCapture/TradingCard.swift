@@ -334,11 +334,15 @@ struct CardKit {
     }
 
     /// The name: opens the profile.
+    /// VoiceOver and UI tests read the full title here (the printed name may be only the model line); a tap or the
+    /// "Open vehicle" action opens the profile.
     func name<L: View>(_ label: L) -> some View {
-        Button(action: onOpen) { label.contentShape(Rectangle()) }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(print.item.title))
-            .accessibilityHint(Text("Opens the vehicle."))
+        label.contentShape(Rectangle())
+            .onTapGesture(perform: onOpen)
+            .accessibilityRepresentation {
+                Text(print.item.title)
+                    .accessibilityAction(named: Text("Open vehicle")) { onOpen() }
+            }
     }
 
     /// The price: opens its evidence when there is one.
@@ -358,12 +362,18 @@ struct CardKit {
     /// The clock: opens the clock sheet on a live lot.
     @ViewBuilder func clock<L: View>(_ label: L) -> some View {
         if let onDrill, print.item.endsAt != nil, !print.item.liveStatusUnavailable {
-            Button {
-                Haptics.drill(depth: 1)
-                onDrill(ExploreCardDrill(kind: .clock, item: print.item))
-            } label: { label.contentShape(Rectangle()) }
-            .buttonStyle(.plain)
-            .accessibilityHint(Text(ExploreCardDrill.accessibilityHint(.clock)))
+            let item = print.item
+            TimelineView(ExploreClockSchedule(ends: item.endsAt)) { ctx in
+                let now = ServerClock.now(ctx.date)
+                Button {
+                    Haptics.drill(depth: 1)
+                    onDrill(ExploreCardDrill(kind: .clock, item: item))
+                } label: { label.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(ExploreCardDrill.accessibilityLabel(.clock, item: item, now: now)))
+                .accessibilityValue(Text(item.endsAt.map { ExploreClock.text(ends: $0, now: now) } ?? ""))
+                .accessibilityHint(Text(ExploreCardDrill.accessibilityHint(.clock)))
+            }
         } else {
             label
         }
@@ -1209,6 +1219,11 @@ private struct HouseFrame: View {
             }
 
             Rectangle().fill(.black.opacity(0.12)).box(k, 3.4, 69.4, 56.2, 0.15)
+            if counts(p).isEmpty {
+                Text(p.note ?? p.item.location ?? p.phase)
+                    .font(k.font(1.8)).foregroundStyle(.black.opacity(0.65)).lineLimit(2)
+                    .box(k, 3.4, 70.4, 56.2, 8.6, .leading)
+            }
             HStack(spacing: 0) {
                 ForEach(Array(counts(p).enumerated()), id: \.offset) { i, s in
                     if i > 0 { Rectangle().fill(.black.opacity(0.12)).frame(width: 0.6) }
@@ -1241,7 +1256,6 @@ private struct HouseFrame: View {
     private func counts(_ p: TradingCardPrint) -> [CardFace.Stat] {
         var out = Array(p.stats.prefix(3))
         if out.isEmpty, let h = p.headline, h.label != "YR" { out.append(.init(label: h.label, value: h.value)) }
-        if out.isEmpty { out.append(.init(label: "Source", value: p.item.source)) }
         return out
     }
 }

@@ -248,6 +248,7 @@ struct ExplorePagerCard: View {
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .background(Color(.secondarySystemFill))
+        .accessibilityIdentifier("explore-card-pager")
         .overlay(alignment: .topLeading) {
             if case .photo(let i) = selected, i > 0, let reel, i < photoURLs.count {
                 Text(ExplorePhotos.sourceLabel(url: photoURLs[i], reel: reel))
@@ -358,6 +359,7 @@ struct ExplorePagerCard: View {
             .clipShape(RoundedRectangle(cornerRadius: NukeRadius.hero, style: .continuous))
             .shadow(color: .black.opacity(glassOn ? 0 : 0.12), radius: 10, y: 4)
             .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("explore-card-pager")
     }
 
     /// The glass layer: fixed over the pager, so only the photos page underneath (the #3740 rule). It stays
