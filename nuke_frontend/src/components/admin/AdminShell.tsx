@@ -39,6 +39,7 @@ const operations: AdminNavItem[] = [
   { label: 'Extraction Monitor', to: '/admin/extraction-monitor' },
   { label: 'Data Quality', to: '/admin/data-quality', description: 'Field completion rates + enrichment workforce' },
   { label: 'User Metrics', to: '/admin/user-metrics', description: 'Inspect source identity records and activity' },
+  { label: 'Dealer Queue', to: '/admin/dealer-queue', description: 'Weekly new-dealer outreach queue' },
   { label: 'Extraction Review', to: '/admin/extraction-review' },
 ];
 

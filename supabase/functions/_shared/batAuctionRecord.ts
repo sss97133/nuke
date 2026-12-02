@@ -36,6 +36,8 @@ export interface BatAuctionRecord {
   reserveNotMetAmount: number | null;
   /** highest live bid (type bat-bid); canceled bids excluded */
   highBid: number | null;
+  /** BaT username of the current high bid; null when there is no live bid or the author is Anonymous */
+  highBidder: string | null;
   /** number of live bids */
   bidCount: number;
   /** distinct live bidders */
@@ -50,7 +52,7 @@ export interface BatAuctionRecord {
 
 const EMPTY: BatAuctionRecord = {
   sold: false, soldAfterReserveNotMet: false, saleAmount: null, buyer: null, recordAt: null,
-  reserveNotMet: false, reserveNotMetAmount: null, highBid: null, bidCount: 0, uniqueBidders: 0,
+  reserveNotMet: false, reserveNotMetAmount: null, highBid: null, highBidder: null, bidCount: 0, uniqueBidders: 0,
   commentCount: 0, hadCanceledBids: false, parsed: false,
 };
 
@@ -114,8 +116,12 @@ export function summarizeAuction(input: string | any[] | null): BatAuctionRecord
       const amt = Number(c?.bidAmount) || moneyIn(text) || 0;
       if (amt > 0) {
         out.bidCount++;
-        bidders.add(String(c?.authorName ?? "").trim().toLowerCase());
-        if (out.highBid === null || amt > out.highBid) out.highBid = amt;
+        const author = String(c?.authorName ?? "").trim();
+        if (author) bidders.add(author.toLowerCase());
+        if (out.highBid === null || amt > out.highBid) {
+          out.highBid = amt;
+          out.highBidder = author && author.toLowerCase() !== "anonymous" ? author : null;
+        }
       }
       continue;
     }

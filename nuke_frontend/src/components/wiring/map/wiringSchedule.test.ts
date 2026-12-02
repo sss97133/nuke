@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../../lib/supabase', () => ({ supabase: {} }));
-import { buildWiringSchedule, scheduleLength, wiringWorkbookBytes } from './wiringSchedule';
+import { buildWiringSchedule, scheduleCellValue, scheduleLength, wiringWorkbookBytes } from './wiringSchedule';
 import type { MapNode, MapWire, WiringMapData } from './useWiringMap';
 import type { SiteFiles, SiteSeg } from './useWorkspaceSelection';
 
@@ -22,6 +22,25 @@ const segment = (id: string, len: number | null): SiteSeg => ({ id, b: null, od:
 const site: SiteFiles = { loaded: true, sourceVehicleId: vehicleId, ends: {}, segs: [segment('s1', 1)], models: null, routesOn: '2026-09-29' };
 
 describe('current wiring schedule', () => {
+  it('keeps numeric aught keys and exports trade notation as literal XLSX text', async () => {
+    const gauges = [0, -1, -2, -3, 1, 2, 3, null];
+    const schedule = buildWiringSchedule({ ...map, wires: gauges.map((gauge, i) => wire({ id: `wire-${i}`, code: String(i), gauge })) }, site, vehicleId, false);
+    const table = schedule.tables[0], column = table.columns.find(c => c.key === 'gauge')!;
+    const expected = ['1/0', '2/0', '3/0', '4/0', 1, 2, 3, null];
+    expect(table.rows.map(r => r.cells.gauge)).toEqual(gauges);
+    expect(table.rows.map(r => scheduleCellValue(column, r.cells.gauge))).toEqual(expected);
+    expect(scheduleCellValue({ key: 'planned' }, 0)).toBe(0);
+    const ExcelJS = (await import('exceljs')).default;
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await wiringWorkbookBytes(schedule) as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+    const sheet = workbook.getWorksheet(table.title)!, columnIndex = table.columns.indexOf(column) + 1;
+    expect(table.rows.map((_, i) => sheet.getRow(i + 6).getCell(columnIndex).value)).toEqual(expected);
+    for (let i = 0; i < 4; i++) {
+      const cell = sheet.getRow(i + 6).getCell(columnIndex);
+      expect(cell.numFmt).toBe('@');
+      expect(cell.formula).toBeUndefined();
+    }
+  });
   it('keeps typed endpoints, pin uncertainty, design state and measured blanks', () => {
     const rows = buildWiringSchedule(map, site, vehicleId, false).tables[0].rows;
     expect(rows[0].cells).toMatchObject({ id: 'wire-112', from: 'M130', to: 'SENSOR',
@@ -48,18 +67,27 @@ describe('current wiring schedule', () => {
     expect(ends.find(r => r.id === 'end-2')!.cells).toMatchObject({ wire: null, node: null, circuitId: 'missing-wire', endpointId: 'missing-endpoint' });
   });
 
-  it('uses stored planned length ahead of a different model estimate', () => {
-    expect(scheduleLength(wire(), site, vehicleId).planned).toBe(4.6);
-    expect(scheduleLength(wire({ plannedLengthFt: 0 }), site, vehicleId).planned).toBe(0);
+  it('preserves the database planned value, including an explicit zero', () => {
+    expect(scheduleLength(wire()).planned).toBe(4.6);
+    expect(scheduleLength(wire({ plannedLengthFt: 0 })).planned).toBe(0);
   });
 
-  it('never sums unknown segment lengths as zero or uses undated/wrong-vehicle routes', () => {
-    const w = wire({ plannedLengthFt: null });
-    expect(scheduleLength(w, { ...site, segs: [segment('s1', 1), segment('s2', null)] }, vehicleId).planned).toBeNull();
-    expect(scheduleLength(w, { ...site, routesOn: null }, vehicleId).planned).toBeNull();
-    expect(scheduleLength(w, { ...site, sourceVehicleId: 'vehicle-b' }, vehicleId).planned).toBeNull();
-    expect(scheduleLength(w, { ...site, sourceVehicleId: null }, vehicleId).planned).toBeNull();
-    expect(scheduleLength(w, site, vehicleId)).toMatchObject({ planned: 3.281, kind: 'Model route estimate · 2026-09-29' });
+  it.each([null, NaN, Infinity, -Infinity])('keeps a missing or invalid database length unknown (%s)', plannedLengthFt => {
+    expect(scheduleLength(wire({ plannedLengthFt }))).toEqual({ planned: null, kind: null, basis: null });
+  });
+
+  it('keeps a database-unknown length blank in the schedule and Excel despite a complete dated route model', async () => {
+    const missing = wire({ code: 'ODY_NEG', plannedLengthFt: null, plannedLengthKind: null, plannedLengthBasis: null });
+    const routedSite = { ...site, segs: [{ ...segment('route-only', 1), w: ['ODY_NEG'] }] };
+    const schedule = buildWiringSchedule({ ...map, wires: [missing] }, routedSite, vehicleId, false);
+    expect(schedule.tables[0].rows[0].cells).toMatchObject({ planned: null, lengthKind: null, measured: null });
+    const ExcelJS = (await import('exceljs')).default;
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await wiringWorkbookBytes(schedule) as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+    for (const key of ['planned', 'lengthKind', 'measured']) {
+      const column = schedule.tables[0].columns.findIndex(c => c.key === key) + 1;
+      expect(workbook.worksheets[0].getRow(6).getCell(column).value).toBeNull();
+    }
   });
 
   it('round-trips a genuine XLSX with the identical records, values, filters and frozen headers', async () => {
