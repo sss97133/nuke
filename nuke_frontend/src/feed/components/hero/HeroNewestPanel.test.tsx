@@ -2,7 +2,8 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import type { HeroFilter } from '../HeroPanel';
 import { HeroNewestPanel } from './HeroNewestPanel';
 
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }));
@@ -17,7 +18,7 @@ const response = {
   price_brackets: [{ bracket: 'UNDER $5K', cnt: 11 }],
 };
 let host: HTMLDivElement, root: Root, client: QueryClient;
-let onFilter: ReturnType<typeof vi.fn>;
+let onFilter: Mock<(filter: HeroFilter) => void>;
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('ResizeObserver', class {

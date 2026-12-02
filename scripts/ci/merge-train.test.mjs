@@ -35,6 +35,14 @@ test('DO blocks are found whole, with any dollar tag', async () => {
   assert.deepEqual(doBlocks(sql).map((b) => b.slice(0, 9)), ['DO $guard', 'DO $g2$ B']);
 });
 
+test('DO blocks stop after the block that writes; its checks come after the change', async () => {
+  const { doBlocks } = await import('./merge-train.mjs');
+  const sql = `DO $edit$ DECLARE def text; BEGIN IF x THEN RAISE EXCEPTION 'changed'; END IF; EXECUTE def; END $edit$;\nDO $check$ BEGIN IF NOT y THEN RAISE EXCEPTION 'not as intended'; END IF; END $check$;`;
+  assert.deepEqual(doBlocks(sql).map((b) => b.slice(0, 9)), ['DO $edit$']);
+  const view = `DO $g$ BEGIN RAISE NOTICE 'create table words in a string'; END $g$;\nDO $v$ BEGIN PERFORM 1; CREATE OR REPLACE VIEW v AS SELECT 1; END $v$;\nDO $chk$ BEGIN PERFORM 1; END $chk$;`;
+  assert.deepEqual(doBlocks(view).map((b) => b.slice(0, 6)), ['DO $g$', 'DO $v$']);
+});
+
 test('bringing main in never restarts the idle clock; real commits do', () => {
   assert.ok(isMergeFromMain("Merge branch 'main' into fix/x"));
   assert.ok(isMergeFromMain("Merge remote-tracking branch 'origin/main' into feat/y"));
