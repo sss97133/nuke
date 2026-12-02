@@ -391,7 +391,7 @@ struct ReprojectThrottle {
     mutating func fired(at now: Date = Date()) { lastFire = now }
 }
 
-private enum ZIPLocationReader {
+enum ZIPLocationReader {
     static func fetchCounts(fips: String) async throws -> [ZIPCountRow] {
         try await SupabaseService.client.rpc("map_zip_counts", params: ["p_fips": [fips]]).execute().value
     }
@@ -444,6 +444,35 @@ private enum ZIPLocationReader {
         // made the measured complete public read take 13.267s rather than 3.947s.
         if let after { request = request.gt("id", value: after) }
         return try await request.order("id", ascending: true).limit(size).execute().value
+    }
+
+    /// Date search needs only the named vehicles' listing witnesses. The public ZIP
+    /// reader rechecks the exact observation IDs after the canonical clock resolves.
+    static func datedListingWitnesses(vehicles: [UUID], counties: [String], window: MapObservationWindow) async throws -> [UUID] {
+        let ids = vehicles.map { $0.uuidString.lowercased() }
+        var rows: [CountyLocationRow] = []
+        let pageSize = 250
+        repeat {
+            try Task.checkCancellation()
+            var select = SupabaseService.client.from("vehicle_location_observations")
+                .select("id,source_type,source_url,vehicles!inner(id,status,deleted_at)")
+                .in("vehicle_id", values: ids).in("county_fips", values: counties)
+                .eq("source_type", value: "listing").gte("confidence", value: 0.5)
+            if let last = rows.last { select = select.gt("id", value: last.id.uuidString.lowercased()) }
+            let page: [CountyLocationRow] = try await select.order("id").limit(pageSize).execute().value
+            rows.append(contentsOf: page)
+            if page.count < pageSize { break }
+        } while true
+        let parents = try await readClocks(rows: rows)
+        return try rows.compactMap { original in
+            guard original.isEligible, AuctionLocationClock.sourceKey(original.source_url) != nil else { return nil }
+            guard let parent = parents[original.vehicles.id],
+                  max(parent.auction_events.count, parent.vehicle_events.count, parent.bat_listings.count) < 1_000
+            else { throw URLError(.cannotParseResponse) }
+            var row = original
+            row.auctionClock = AuctionLocationClock.resolve(row, parent: parent)
+            return window.includes(row) ? row.id : nil
+        }
     }
 
     static func readClocks(rows: [CountyLocationRow]) async throws -> [UUID: AuctionClockParent] {
@@ -862,8 +891,6 @@ struct CountyZIPDrill: View {
     @State private var live: LiveActivity?
     @State private var pulses: [ZIPPulseAnnotation] = []
     @State private var scale = GeographicScale.state
-    @State private var projectedWindow: MapObservationWindow?
-    @State private var projectedMake: String?
     @State private var summary = CountyEvidenceSummary(rows: [], fips: "", make: nil, crosswalk: [:])
     @State private var counts: [String: Int] = [:]
     @State private var latest: Date?
@@ -887,6 +914,7 @@ struct CountyZIPDrill: View {
     /// unless a date window is applied or the counts RPC is not deployed.
     private var windowFast: Bool { period != .all && period.isServerEligible && reader.activityAvailable != false }
     private var rowCounties: Set<String> {
+        if searchingArea, selectedZIP != nil, RecordedZIPSearch.isVehicleTerm(query) { return [] }
         if (period == .all && reader.countsAvailable == false) || (period != .all && !windowFast) { return Set(readCounties) }
         guard let zip = selectedZIP else { return [] }
         return Set(readCounties.filter { fips in
@@ -1073,9 +1101,7 @@ struct CountyZIPDrill: View {
         .overlay {
             if searchingArea, let zip = selectedZIP, RecordedZIPSearch.isVehicleTerm(query) {
                 RecordedZIPSearch(zip: zip, counties: selectedCounties(for: zip).sorted(), term: query, make: make,
-                                  window: period, observations: observations,
-                                  datesComplete: projectedWindow == period && projectedMake == make && selectedZIPComplete(zip) && !projectionBusy,
-                                  datesFailed: failed || geometryFailed,
+                                  window: period,
                                   showAllDates: { period = .all }, clear: { query = "" }, searchAll: searchAll)
             }
         }
@@ -1262,7 +1288,6 @@ struct CountyZIPDrill: View {
         }
         let result = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
         guard !Task.isCancelled else { return }
-        projectedWindow = window; projectedMake = selectedMake
         summary = result.summary; availableMakes = result.makes; observations = result.rows
         areas = result.areas; areaLabels = result.labels; visibleZIPs = result.visible
         live = result.live; pulses = result.pulses
