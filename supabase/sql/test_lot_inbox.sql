@@ -55,6 +55,7 @@ LANGUAGE sql STABLE AS $$ SELECT NULL::uuid, f.vehicle_id, f.listing_url, f.auct
 
 \ir ../migrations/20261202050000_lot_comment_answers.sql
 \ir ../migrations/20261202201500_lot_inbox.sql
+\ir ../migrations/20261202204000_lot_inbox_media_reply_topics.sql
 
 -- 1. Classifier: the kinds the bare "?" test misses ----------------------------------------------------------------------
 DO $$
@@ -243,5 +244,30 @@ DO $$ BEGIN
   IF (SELECT count(*) FROM cron.job WHERE jobname IN ('lot-inbox-sync','lot-inbox-alert')) <> 2 THEN RAISE EXCEPTION 'jobs'; END IF;
   RAISE NOTICE 'lot_inbox contract OK';
 END $$;
+-- 8b. A bare "@handle" reply carrying a video closes the author's media request, not her objection (BaT 23467246);
+--     a no-media promise first closes nothing, and the media request still counts as one of her open items.
+INSERT INTO public.auction_comments (id, auction_event_id, vehicle_id, bat_comment_id, author_username, comment_text, posted_at, source_url, comment_type, is_seller) VALUES
+  ('50000000-0000-0000-0000-000000000021', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 21, 'ivy',
+   'aftermarket front fenders and spoilers im assuming why there is such poor panel alignment, nice car other than all the issues.', now() - interval '2 hours', 'https://example.test/lot', 'observation', false),
+  ('50000000-0000-0000-0000-000000000022', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 22, 'ivy',
+   'how about some videos? walk around, going thru the gears', now() - interval '2 hours', 'https://example.test/lot', 'question', false),
+  ('50000000-0000-0000-0000-000000000023', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 23, 'seller1',
+   '@ivy will post a video tonight', now() - interval '90 minutes', 'https://example.test/lot', 'seller_response', true),
+  ('50000000-0000-0000-0000-000000000024', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 24, 'seller1',
+   '@ivy', now() - interval '10 minutes', 'https://example.test/lot', 'seller_response', true);
+UPDATE public.auction_comments SET has_media = true, media_urls = ARRAY['https://www.youtube.com/embed/x'] WHERE bat_comment_id = 24;
+DO $$ DECLARE r jsonb; BEGIN
+  r := public.lot_inbox_sync_v1();
+  IF (r->>'new_items')::int <> 2 OR (r->>'closed_items')::int <> 1 THEN RAISE EXCEPTION 'want 2 new, 1 closed: %', r; END IF;
+  IF (SELECT kind FROM public.lot_inbox WHERE bat_comment_id = 22) <> 'request' THEN RAISE EXCEPTION 'ivy video request kind'; END IF;
+  IF (SELECT close_reason FROM public.lot_inbox WHERE bat_comment_id = 22) IS DISTINCT FROM 'seller_reply_topic'
+     OR (SELECT answered_by_comment_id FROM public.lot_inbox WHERE bat_comment_id = 22) <> '50000000-0000-0000-0000-000000000024'
+    THEN RAISE EXCEPTION 'media reply did not close the video request by topic'; END IF;
+  IF (SELECT status FROM public.lot_inbox WHERE bat_comment_id = 21) <> 'open' THEN RAISE EXCEPTION 'a promise or a video closed the objection'; END IF;
+  IF (SELECT status FROM public.lot_inbox WHERE bat_comment_id = 1) <> 'open' THEN RAISE EXCEPTION 'a spent reply closed alice''s remaining item on a later run'; END IF;
+  IF (public.lot_inbox_sync_v1()->>'closed_items')::int <> 0 THEN RAISE EXCEPTION 'third run closed more'; END IF;
+END $$;
+
 \ir ../migrations/20261202201500_lot_inbox.sql
+\ir ../migrations/20261202204000_lot_inbox_media_reply_topics.sql
 DO $$ BEGIN IF (SELECT count(*) FROM cron.job) <> 3 THEN RAISE EXCEPTION 're-apply changed jobs'; END IF; RAISE NOTICE 'lot_inbox re-apply OK'; END $$;
