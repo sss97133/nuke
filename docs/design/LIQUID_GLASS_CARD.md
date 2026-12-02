@@ -1,0 +1,99 @@
+# Liquid Glass Explore card (concept, flag off)
+
+Status: concept-first draft. Behind `explore.glassCard` (default **off**) and `#available(iOS 26, *)`;
+with the flag off, or below iOS 26, the current card renders unchanged. Turn it on in
+Browse → Tune → Card style, or launch with `-explore.glassCard YES`.
+
+Code: `apps/nuke-capture-ios/Sources/NukeCapture/ExploreGlassCard.swift` (glass layer, page-kind lens,
+toolbar) and three small switches in `ExplorePagerCard.swift`. Nothing about data, reads, signals or
+drill-downs changes.
+
+## Why
+
+Skylar, 2026-11-30: "the vehicle cards need to be a lot more ios liquid glass native." His references
+(shared in chat, not committed): Apple's Liquid Glass with real refraction and light on the edges; a Control
+Center-style pill and round glass buttons over a colourful photo; a clear glass "Button" pill floating on a
+product photo; a dark tab bar whose selected item sits under a raised glass lens; glass slider thumbs, a glass
+capsule toolbar, a round glass + button and a glass toggle; and the article
+https://www.hudsandguis.com/home/2025/apple-liquid-glass.
+
+What we took from them: thick native glass, capsule shapes, an interactive lens that morphs to the selection,
+glass sitting directly on the photo, minimal chrome. What we did not take: anything faked. The current card
+painted its own depth (a black gradient scrim, a 35%-black chip with a hairline stroke, a drop shadow under
+the card, black 55–65% capsules). That is the "too AI" look. Apple's material does the refraction, the
+legibility and the light/dark ink; we draw none of it.
+
+## Layer map
+
+| Layer | What is in it | Material |
+|---|---|---|
+| **Photo** | The vehicle's photos (and the map, clock and listing pages) in the pager, edge to edge, rounded by the card's existing hero radius. | None. No scrim, no gradient, no shadow. |
+| **Glass, over the photo** | Price button (bottom left) · countdown (bottom right) · photo source (top left, photos after the cover) · `n / N` counter (top right). | One `GlassEffectContainer`. Price and countdown are `.buttonStyle(.glass)` (interactive) when they open something; readings are `Glass.clear`. Each has a `glassEffectID`, so leaving the photo pages morphs them away. |
+| **Glass, under the photo** | Page-kind lens (Photos · Map · Clock · Listing) · action toolbar (Comments · Follow · Share · Listing). | Lens: one `Glass.regular.interactive()` capsule with `glassEffectID("lens")` that morphs between kinds, on a plain `tertiarySystemFill` tray. Toolbar: one `Glass.regular.interactive()` capsule holding plain buttons. |
+| **Plain text** | Title, the line under it, the source's mark (the logo door), the follow message. | None. Existing `nukeCardTitle` / `nukeDetail`, untouched. |
+
+Rule kept everywhere: glass never sits on glass. The lens tray is a system fill, not glass; toolbar buttons are
+plain inside one capsule; the readings and buttons over the photo are siblings in one container, not nested.
+
+## Each element, and why it earns its place
+
+- **Price button** — the one prominent control on the photo, because the price is the number you came for
+  (Codex: one screen, one number). Glass button = visibly a button; tap opens "Why this range" (or the bid
+  reading for a live lot). Rounded-rect border shape only when the rail's band is shown (four lines don't fit a
+  capsule); capsule otherwise. Without evidence to open, it is a reading on clear glass, never dressed as a
+  button. Ink is `.primary` / `.secondary`, so the system picks light or dark for the photo underneath.
+- **Countdown** — only the real end: time left to it (`ExploreClock.text`, server-clock corrected, ticking every
+  second in the last hour). No auction length anywhere. Red only in the last hour, when it is the thing to know;
+  system ink otherwise. A glass button that opens the clock sheet; "Status unavailable" is a reading.
+- **Photo source / counter** — facts that already existed (`ExplorePhotos.sourceLabel`, `ExplorePhotos.counter`),
+  now on clear glass instead of black capsules. Counter appears only once the reel is read and has >1 photo.
+- **Page-kind lens** — replaces the thin progress segments. Same kinds (`ExplorePagePlan.kinds`), now tappable:
+  a tap jumps to that kind (Listing opens the source, exactly as swiping onto it does). The lens morph is the
+  tab-bar cue from the references; selection haptic on change.
+- **Action toolbar** — same four actions, same order, same signals and haptics, grouped in one glass capsule
+  (the capsule-toolbar cue).
+- **Not added:** sliders or toggles on the card. The price rail is a reading, not an input; drawing it as a
+  native `Slider` would claim you can move the price. Native glass slider/toggle styles apply where there are
+  real inputs (Tune Browse already uses the native `Slider` and `Toggle`, which get glass thumbs on iOS 26).
+
+## Type, logo, colour, motion
+
+- Typography is the app's existing set (`nukeCardTitle`, `nukeDetail`, `nukePill`, `nukeBigNumber`), SF Pro /
+  SF Rounded through Dynamic Type; digits stay monospaced. Logo treatment (`NukeSourceLogo` under the title) is
+  unchanged.
+- Colours: system ink plus the two semantic ones already there (accent for the rail's band, red for the last
+  hour). No new hues, no gradients, no shadows.
+- Motion: glass morphs ride the Codex curve (180 ms, `cubic-bezier(0.16, 1, 0.3, 1)`), no bounce.
+- Codex reconciliation: the Codex squares every *Nuke-drawn* surface and keeps *Apple's* material stock
+  ("borrowed material must look borrowed"). Liquid Glass is Apple's material, so it keeps Apple's capsule
+  geometry. Nuke still draws nothing rounded, shaded or gradiented of its own in this layer.
+
+## Before and after
+
+| | Before (flag off, unchanged) | After (flag on) |
+|---|---|---|
+| Legibility over photo | Black gradient scrim on the lower half | None; the glass adapts its own ink |
+| Price | White text in a 35% black rounded chip, hairline stroke, custom press scale | `.glass` button, system press and light response |
+| Countdown | Red text pill, always red | Glass button, red only in the last hour |
+| Counter / source | 55–65% black capsules | Clear glass capsules |
+| Page indicator | Thin grey segments, display only | Glass lens over a tray, tappable, morphs |
+| Actions | Bare icon row | One glass capsule toolbar |
+| Card depth | Drop shadow under the photo | None |
+| Swipe | Overlays fixed, photos page underneath (#3740) | Same; the glass layer is one fixed overlay over the pager |
+
+## Previews
+
+`ExploreGlassCard.swift` has one SwiftUI preview, "Glass layer over a photo": the page-kind lens on a teal
+field, for checking the lens and tray contrast. The full card needs a feed item and a session, so check it on
+device or in the simulator with the flag on (fixture backend: `NUKE_FIXTURE_SCENARIO`).
+
+## Garage
+
+`GarageCard` does not share these components (it uses `NukePill` only), so it is not changed here. If the
+Explore card lands, the Garage card should get the same treatment in its own PR.
+
+## Open questions for Skylar
+
+1. Page-kind lens tappable, or keep it display-only like the old segments?
+2. Rail band shown inside the price button (current), or only in the evidence sheet so the button stays a capsule?
+3. Ship as the default once it has been on device for a few days?
