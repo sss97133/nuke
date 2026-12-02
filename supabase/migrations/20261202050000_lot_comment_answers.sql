@@ -257,7 +257,7 @@ GRANT EXECUTE ON FUNCTION public.lot_comment_answer_drafts_v1(uuid,int) TO authe
 CREATE TABLE IF NOT EXISTS public.owned_lot_comment_capture_runs (
   id bigserial PRIMARY KEY,
   auction_event_id uuid NOT NULL,
-  vehicle_id uuid NOT NULL,
+  vehicle_id uuid NOT NULL REFERENCES public.vehicles(id),
   request_id bigint,
   stored_before int,
   requested_at timestamptz NOT NULL DEFAULT now()

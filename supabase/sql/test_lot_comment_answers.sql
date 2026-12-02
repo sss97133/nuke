@@ -10,6 +10,12 @@ CREATE SCHEMA IF NOT EXISTS auth;
 GRANT USAGE ON SCHEMA auth TO authenticated;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub', true),'')::uuid $$;
 CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.role', true),'') $$;
+-- guardrail-allow(center-key-fk): auction_events.vehicle_id: scratch fixture stub in a throwaway test schema, not a deployed table
+-- guardrail-allow(center-key-fk): receipts.vehicle_id: scratch fixture stub in a throwaway test schema, not a deployed table
+-- guardrail-allow(center-key-fk): receipt_items.receipt_id: scratch fixture stub in a throwaway test schema, not a deployed table
+-- guardrail-allow(center-key-fk): work_orders.vehicle_id: scratch fixture stub in a throwaway test schema, not a deployed table
+-- guardrail-allow(center-key-fk): vehicle_claim_verdicts.vehicle_id: scratch fixture stub in a throwaway test schema, not a deployed table
+-- guardrail-allow(center-key-fk): vehicle_code_readings.vehicle_id: scratch fixture stub in a throwaway test schema, not a deployed table
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, owner_id uuid, user_id uuid);
 CREATE TABLE public.auction_events (id uuid PRIMARY KEY, vehicle_id uuid, source text, outcome text, auction_end_date timestamptz, source_url text);
 CREATE TABLE public.auction_comments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), auction_event_id uuid, bat_comment_id int, author_username text,
