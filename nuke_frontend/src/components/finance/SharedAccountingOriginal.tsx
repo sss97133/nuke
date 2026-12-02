@@ -36,7 +36,7 @@ function PdfOriginal({ blob }: { blob: Blob }) {
       ]);
       if (cancelled) return;
       library.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
-      task = library.getDocument({ data, isEvalSupported: false });
+      task = library.getDocument({ data });
       const document = await task.promise;
       if (!cancelled) setPdf(document);
     })().catch(() => { if (!cancelled) setError('This PDF could not be displayed.'); });

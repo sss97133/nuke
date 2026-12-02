@@ -47,10 +47,11 @@ const HALT = join(LOG_DIR, 'HALT');
 const LOCK = join(LOG_DIR, 'LOCK');
 mkdirSync(LOG_DIR, { recursive: true });
 
-const sh = (cmd, a, o = {}) => execFileSync(cmd, a, { encoding: 'utf8', maxBuffer: 64 << 20, cwd: REPO_DIR, ...o }).trim();
+// No call may hang a tick: 2026-12-02 16:43Z a gh call stalled on a dropped connection for 48 min, holding LOCK.
+const sh = (cmd, a, o = {}) => execFileSync(cmd, a, { encoding: 'utf8', maxBuffer: 64 << 20, cwd: REPO_DIR, timeout: 120e3, killSignal: 'SIGKILL', ...o }).trim();
 // The Mac's network drops now and then (2026-12-02 14:59Z: a TLS/connect error ended a tick mid-wait). Retry a
 // transport or 5xx failure twice, 10 s then 30 s apart; any other gh error is real and is thrown at once.
-const TRANSIENT = /error connecting to api\.github\.com|TLS handshake timeout|unexpected EOF|connection reset|i\/o timeout|HTTP 5\d\d|Get "https:\/\/api\.github\.com/i;
+const TRANSIENT = /ETIMEDOUT|error connecting to api\.github\.com|TLS handshake timeout|unexpected EOF|connection reset|i\/o timeout|HTTP 5\d\d|Get "https:\/\/api\.github\.com/i;
 const gh = (...a) => {
   for (let attempt = 1; ; attempt++) {
     try { return sh('gh', a); } catch (e) {
@@ -125,6 +126,9 @@ export function doBlocks(sql) {
     last = m.index + m[0].length;
     if (DDL.test(rest)) break;
     out.push(m[0]);
+    // A block that writes (dynamic EXECUTE or DDL inside) is the change itself: blocks after it check its result
+    // and must refuse before it lands (2026-12-02: #3996 `$check$`, #4016 `$chk$` refused as if their guards had).
+    if (/\bexecute\b/i.test(m[0]) || DDL.test(m[0].replace(/'(?:[^']|'')*'/g, "''"))) break;
   }
   return out;
 }

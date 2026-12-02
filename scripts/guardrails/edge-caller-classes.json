@@ -592,6 +592,10 @@
       "class": "self",
       "reason": "every write is keyed to the caller's JWT user id; for another user's id it returns only the playback URL and refuses the owner actions 403"
     },
+    "lot-inbox-alert": {
+      "class": "service",
+      "reason": "no end-user caller: cron lot-inbox-alert posts with the service key; it reads lot_inbox_alert_due_v1, emails the lot's rep through the outbound gate and records the outcome"
+    },
     "mcp-connector": {
       "class": "by_mode",
       "service_modes": [
