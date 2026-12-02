@@ -82,6 +82,7 @@ struct VehicleSavePresenter: ViewModifier {
 private struct VehicleSaveSheet: View {
     let request: SaveVehicleRequest
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var session: SessionStore
     @State private var showCollection = false
     @State private var signingIn = false
@@ -138,7 +139,8 @@ private struct VehicleSaveSheet: View {
             autoSaveAttempted = true
             await save(account)
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(showCollection || typeSize.isAccessibilitySize
+            ? [.large] : [.height(failure == nil ? 185 : 235), .large])
     }
 
     @MainActor
