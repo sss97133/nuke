@@ -82,7 +82,8 @@ final class ExploreFeedTests: XCTestCase {
     }
 
     func testEndLineSaysWhatTheFeedCovered() {
-        XCTAssertTrue(ExploreFeedPaging.endLine(tuned: false).contains("last 72 hours"))
+        XCTAssertTrue(ExploreFeedPaging.endLine(tuned: false).contains("unseen"))
+        XCTAssertTrue(ExploreFeedPaging.endLine(tuned: false).contains("added to Nuke"))
         XCTAssertTrue(ExploreFeedPaging.endLine(tuned: true).contains("tuning"))
     }
 

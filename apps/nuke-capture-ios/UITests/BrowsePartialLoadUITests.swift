@@ -19,7 +19,7 @@ final class BrowsePartialLoadUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Classified listings couldn't load."].waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertEqual(app.staticTexts["browse-source-failure-detail"].label, "No network connection.")
         XCTAssertTrue(app.staticTexts["Fixture auction"].exists)
-        let endLine = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "End of these results")).firstMatch
+        let endLine = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "End of unseen listings")).firstMatch
         XCTAssertFalse(endLine.exists)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "browse-partial-source"; shot.lifetime = .keepAlways; add(shot)
         app.buttons["Retry Browse"].tap()

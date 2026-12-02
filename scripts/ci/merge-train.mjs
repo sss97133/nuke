@@ -42,7 +42,7 @@ const ONLY = opt('--only', '') ? new Set(opt('--only', '').split(',').map(Number
 const IDLE_HOURS = Number(process.env.TRAIN_IDLE_HOURS ?? 2);
 const STALE_HOURS = Number(process.env.TRAIN_STALE_HOURS ?? 24);
 const REPO_DIR = process.env.TRAIN_REPO_DIR ?? join(homedir(), '.worktrees', 'merge-train-runner');
-const LOG_DIR = join(homedir(), 'nuke-logs', 'merge-train');
+const LOG_DIR = process.env.TRAIN_LOG_DIR ?? join(homedir(), 'nuke-logs', 'merge-train');
 const HALT = join(LOG_DIR, 'HALT');
 const LOCK = join(LOG_DIR, 'LOCK');
 mkdirSync(LOG_DIR, { recursive: true });
@@ -62,7 +62,11 @@ const OWNER = process.env.TRAIN_OWNER ?? 'sss97133';
 const OK = new Set(['SUCCESS', 'SKIPPED', 'NEUTRAL']);
 const BAD = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE']);
 const HOLD_TITLE = /do not merge|not applied|^concept\(/i;
-const MERGE_FROM_MAIN = /^Merge (remote-tracking )?branch '(origin\/)?main'/;
+// A commit that only brings main in (git's default message, or an agent's hand-written one after resolving a conflict:
+// "merge origin/main; keep both ...") is upkeep, not new work: it never restarts the idle clock. 2026-12-02: a fixer
+// agent's merge-from-main pushes at 06:00Z restarted the 6 h clock on 21 of 55 open PRs, so none could land until noon.
+const MERGE_FROM_MAIN = /^merge\b.*\b(origin\/)?main\b/i;
+export const isMergeFromMain = (headline) => MERGE_FROM_MAIN.test(headline ?? '');
 
 // SQL objects a migration defines: a later file that defines the same one replaces it.
 export function definedObjects(sql) {
@@ -240,7 +244,7 @@ async function main() {
       const held = labels.find((l) => l === 'hold' || l.startsWith('train:'));
       if (held) { skip('label ' + held); continue; }
       if (p.mergeable !== 'MERGEABLE') { skip('conflicts with main: ' + p.mergeable); continue; }
-      const own = p.commits.filter((c) => !MERGE_FROM_MAIN.test(c.messageHeadline));
+      const own = p.commits.filter((c) => !isMergeFromMain(c.messageHeadline));
       const lastOwn = own.at(-1)?.committedDate ?? p.createdAt;
       if (hoursAgo(lastOwn) < IDLE_HOURS) { skip(`active: last commit ${hoursAgo(lastOwn).toFixed(1)} h ago`); continue; }
       // One entry per workflow/job, the newest run: a run cancelled because a newer one replaced it is not red
