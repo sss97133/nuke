@@ -76,6 +76,24 @@ Not yet decided:
 
 ## 3. What the Postgres ledger model means for the app
 
+Every path through the data runs through nine typed layers. Each table declares its grain, its key and its
+clock.
+
+| Layer | Holds |
+|---|---|
+| Log | append-only source events, each with an event time and an ingest time |
+| Key | every text reference, resolved to a foreign key |
+| Dimension | taxonomies built from evidence: generation, body, engine, color, options, place, part |
+| Fold | state per entity, replayable from the log |
+| Baseline | the expected value of a measure for a cohort as of a time |
+| Residual | the observed value minus the baseline |
+| Feature | a residual or fold indexed by entity and as-of time |
+| Prediction | a feature set, a model version and a horizon |
+| Outcome | what happened, joined back by key and clock |
+
+The present is a fold over the log. The past is a replay.
+
+
 - The center is four tables: `vehicles`, `vehicle_images`, `vehicle_observations` and `vehicle_events`. Every
   observation lands as a row with its source, its clocks and its trust. State, baselines and predictions are
   computed from that log at a point in time, so any number can be replayed and graded.
