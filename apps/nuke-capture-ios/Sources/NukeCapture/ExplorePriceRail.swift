@@ -251,7 +251,7 @@ struct ExploreRelationTrack: View {
                     }
                     Circle().fill(.white)
                         .overlay(Circle().stroke(.black.opacity(0.55), lineWidth: 1.5))
-                        .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                        .shadow(color: .black.opacity(0.3), radius: 2, y: 1) // native-first-allow: relationship-track marker dot needs lift over any photo
                         .frame(width: 14, height: 14)
                         .offset(x: min(max(0, w * band.2 - 7), max(0, w - 14)))
                 }
