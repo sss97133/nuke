@@ -182,7 +182,7 @@ BEGIN
     PERFORM cron.schedule(
       'code-reading-retire-drain',
       '1-59/3 * * * *',
-      $cmd$SET statement_timeout = '60s'; SET lock_timeout = '5s'; SELECT public.code_reading_retire_drain_v1() WHERE NOT public.auction_close_yield('code-reading-retire-drain');$cmd$
+      $cmd$SET client_min_messages = error; SET statement_timeout = '60s'; SET lock_timeout = '5s'; SELECT public.code_reading_retire_drain_v1() WHERE NOT public.auction_close_yield('code-reading-retire-drain');$cmd$
     );
   END IF;
 END
