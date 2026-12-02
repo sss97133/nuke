@@ -13,7 +13,9 @@ struct CountySelection: Identifiable {
 
 struct MarketMapView: View {
     @Binding var query: String
-    var body: some View { CountyZIPDrill(query: $query) }
+    @Binding var selectedZIP: String?
+    let searchAll: () -> Void
+    var body: some View { CountyZIPDrill(query: $query, selectedZIP: $selectedZIP, searchAll: searchAll) }
 }
 
 // County-tagged public observations are a different grain from the map snapshot.
@@ -846,14 +848,15 @@ struct CountyZIPDrill: View {
     @State private var searchIssue: String?
     @State private var areas: [MKOverlay] = []
     @State private var areaLabels: [ZIPAreaLabel] = []
-    @State private var selectedZIP: String?
+    @Binding var selectedZIP: String?
+    let searchAll: () -> Void
     @State private var showInfo = false
     @State private var showGaps = false
     @State private var showDates = false
     @State private var showReport = false
     @State private var showMakePicker = false
     @State private var make: String?
-    @State private var period = MapObservationWindow.lastDays(7)
+    @State private var period = MapObservationWindow.all
     @State private var live: LiveActivity?
     @State private var pulses: [ZIPPulseAnnotation] = []
     @State private var scale = GeographicScale.state
@@ -902,11 +905,15 @@ struct CountyZIPDrill: View {
     private var geometryFailed: Bool { readCounties.contains { reader.partitions[$0]?.geometryFailed == true } }
     private var complete: Bool { !readCounties.isEmpty && !loading && !failed }
 
-    private func selectedZIPComplete(_ zip: String) -> Bool {
-        guard !geometryLoading, !geometryFailed else { return false }
-        let members = readCounties.filter { fips in
+    private func selectedCounties(for zip: String) -> [String] {
+        readCounties.filter { fips in
             reader.partitions[fips]?.areas.contains { ($0 as? MKShape)?.title == zip } == true || CountyEvidenceSummary.zipCounties[zip] == fips
         }
+    }
+
+    private func selectedZIPComplete(_ zip: String) -> Bool {
+        guard !geometryLoading, !geometryFailed else { return false }
+        let members = selectedCounties(for: zip)
         return !members.isEmpty && members.allSatisfy { reader.partitions[$0]?.complete == true }
     }
 
@@ -923,7 +930,9 @@ struct CountyZIPDrill: View {
         return MKMapRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
     }
 
-    init(query: Binding<String>) {
+    init(query: Binding<String>, selectedZIP: Binding<String?>, searchAll: @escaping () -> Void) {
+        _selectedZIP = selectedZIP
+        self.searchAll = searchAll
         _query = query
         #if DEBUG
         if let fips = ProcessInfo.processInfo.environment["NUKE_DEBUG_COUNTY"] {
@@ -996,7 +1005,7 @@ struct CountyZIPDrill: View {
                 if period != .all { Text("\(period.displayLabel) · auction close dates, UTC").font(.caption2).foregroundStyle(.secondary) }
                 if !scale.needsPreciseEvidence && !counts.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Vehicles per ZIP").font(.caption2).foregroundStyle(.secondary)
+                        Text("Vehicles by reported ZIP").font(.caption2).foregroundStyle(.secondary)
                         HStack(spacing: 12) {
                             ForEach(Array(ZIPMapPalette.labels.enumerated()), id: \.offset) { bin, title in
                                 HStack(spacing: 4) {
@@ -1024,7 +1033,7 @@ struct CountyZIPDrill: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("ZIP \(zip)").font(.headline)
-                            Text(selectedGroup.map { "\($0.vehicles.count.formatted()) vehicles · explore sources and vehicle mix" }
+                            Text(selectedGroup.map { "\($0.vehicles.count.formatted()) vehicles with a reported ZIP" }
                                  ?? (selectedZIPComplete(zip) ? "No matching location evidence" : "Reading this area's evidence"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -1054,6 +1063,16 @@ struct CountyZIPDrill: View {
             }
             .padding(.horizontal, 14).padding(.vertical, readCounties.isEmpty ? 0 : 10)
             .background(.ultraThinMaterial)
+        }
+        .overlay {
+            if let zip = selectedZIP, RecordedZIPSearch.isVehicleTerm(query) {
+                RecordedZIPSearch(zip: zip, counties: selectedCounties(for: zip).sorted(), term: query, make: make,
+                                  window: period, datedGroup: selectedGroup,
+                                  datesComplete: selectedZIPComplete(zip) && !projectionBusy,
+                                  datesFailed: failed || geometryFailed,
+                                  clear: { query = "" }, searchAll: searchAll)
+                    .padding(.top, 52)
+            }
         }
         .onSubmit(of: .search) { searchZIP() }
         .onChange(of: query) { _, value in

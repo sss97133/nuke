@@ -9,6 +9,7 @@ import {
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { cellsAsOf, cellsCanAnswer, cellsClusterSql, cellsHistogramSql, readWithin } from "./cells.ts";
+import { zipPageSize, zipSearchArgs, zipSearchSql } from "./zipSearch.ts";
 import { areaSql, areasSql, bySourceSql, parseArea, parseAreas, shapeAreas, type AreaRow } from "./facts.ts";
 
 const STATE_BY_FIPS: Record<string, string> = {
@@ -100,6 +101,21 @@ Deno.serve(async (req) => {
     }
 
     const mode = params.mode ?? (params.bbox ? "points" : "state");
+
+    if (mode === "zip_vehicles") {
+      let args: unknown[];
+      try { args = zipSearchArgs(params); }
+      catch (e) { return json({ error: (e as Error).message }, rlHdrs, 400); }
+      const pool = new Pool((Deno.env.get("NUKE_DB_POOL_URL") || Deno.env.get("SUPABASE_DB_URL"))!, 1, true);
+      try {
+        const conn = await pool.connect();
+        try {
+          const { rows } = await readWithin<{ id: string }>(conn, zipSearchSql, args, "5s");
+          const page = rows.slice(0, zipPageSize);
+          return json({ vehicles: page, after: rows.length > page.length ? page[page.length - 1].id : null }, rlHdrs);
+        } finally { conn.release(); }
+      } finally { await pool.end(); }
+    }
 
     // ── THE ONE MAP (map_facts) ─────────────────────────────────────────────
     // mode=layers | areas | area read the precomputed map_facts rows (plan step 6); nothing here counts a source
