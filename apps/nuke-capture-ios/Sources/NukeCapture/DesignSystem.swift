@@ -739,6 +739,9 @@ struct NukeLiveStrip: View {
                     if !listing.inMarketBuyers.isEmpty {
                         InMarketBuyersList(rows: listing.inMarketBuyers)
                     }
+                    if !listing.commentAnswers.isEmpty {
+                        CommentsToAnswerList(items: listing.commentAnswers, vehicleId: listing.liveVehicleId ?? listing.garageVehicleId)
+                    }
                 }
             }
         }
