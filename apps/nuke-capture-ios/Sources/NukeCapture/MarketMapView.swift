@@ -2030,22 +2030,6 @@ struct MapVehicleContext {
     }
 }
 
-private struct CountyVehicleThumbnail: View {
-    let vehicle: VehicleHeaderRow
-    let size: CGFloat
-    var body: some View {
-        Color(uiColor: .secondarySystemFill)
-            .frame(width: size, height: size)
-            .overlay {
-                CachedAsyncImage(url: NukeImage.thumb(vehicle.primary_image_url, width: Int(size * 3))) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: {
-                    Image(systemName: "car.side").foregroundStyle(.secondary)
-                }
-            }.clipped()
-    }
-}
-
 struct CountyZIPVehicles: View {
     let group: CountyZIPGroup
     var body: some View {
@@ -2064,19 +2048,12 @@ struct CountyZIPVehicles: View {
                         VehicleDetailView(vehicleId: evidence.id.uuidString.lowercased(), embedInNavigationStack: false,
                                           mapContext: MapVehicleContext(group: group, evidence: evidence))
                     } label: {
-                        HStack(spacing: 12) {
-                            CountyVehicleThumbnail(vehicle: evidence.vehicle, size: 72)
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(evidence.vehicle.title.isEmpty ? "Vehicle record" : evidence.vehicle.title)
-                                    .font(.subheadline.weight(.semibold))
-                                if let date = evidence.observations.first?.auctionClock.date {
-                                    Text("Auction close: \(AuctionLocationClock.label(date)) · UTC")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                } else {
-                                    Text("Auction close date unknown").font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
+                        NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(evidence.vehicle.primary_image_url, width: 300),
+                                        maxPixel: 300,
+                                        name: evidence.vehicle.title.isEmpty ? "Vehicle record" : evidence.vehicle.title,
+                                        detail: evidence.observations.first?.auctionClock.date
+                                            .map { "Auction close: \(AuctionLocationClock.label($0)) · UTC" }
+                                            ?? "Auction close date unknown")
                     }
                     DisclosureGroup("Location evidence · \(evidence.observations.count)") {
                         ForEach(evidence.observations) { row in

@@ -100,19 +100,13 @@ struct BuildStoryHero: View {
         .tabViewStyle(.page(indexDisplayMode: pages.count > 1 ? .always : .never))
     }
 
-    // A fixed-size box is the AUTHORITATIVE sizer (full-width × 300); the image is a
-    // non-layout-affecting overlay that fills + clips, so a small source can never push the page
-    // sideways.
+    // The shared photo primitive (NukePhoto) in a fixed box that is the AUTHORITATIVE sizer
+    // (full-width × 300); the image is a non-layout-affecting overlay that fills + clips, so a small
+    // source can never push the page sideways.
     private func photo(_ urlStr: String) -> some View {
-        Color(.secondarySystemFill)
+        NukePhoto(url: NukeImage.thumb(urlStr, width: 1000), maxPixel: 1200)
             .frame(maxWidth: .infinity)
             .frame(height: Self.height)
-            .overlay {
-                CachedAsyncImage(url: NukeImage.thumb(urlStr, width: 1000)) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: { Color(.tertiarySystemFill).nukeShimmer() }
-            }
-            .clipped()
             .contentShape(Rectangle())
     }
 
