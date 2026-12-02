@@ -3,10 +3,11 @@ import XCTest
 final class BrowseSavedVehiclesUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    private func openCard(_ persona: String) -> XCUIApplication {
+    private func openCard(_ persona: String, paging: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", persona]
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "saved-vehicles"]
+        if paging { app.launchEnvironment["NUKE_FIXTURE_SAVED_PAGING"] = "1" }
         app.launch()
         let save = app.buttons["Save to collection"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 20))
@@ -60,6 +61,21 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription)
         app.navigationBars.buttons["Cohort"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Cohort"].waitForExistence(timeout: 15))
+    }
+
+    func testLoadMoreContinuesPastThirtyTwoSavedVehiclesWithTheSameTimestamp() {
+        let app = openCard("client", paging: true)
+        let retry = app.buttons["Retry save"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 15)); retry.tap()
+        let viewSaved = app.buttons["View saved vehicles"]
+        XCTAssertTrue(viewSaved.waitForExistence(timeout: 15)); viewSaved.tap()
+        let more = app.buttons["Load more vehicles"]
+        for _ in 0..<16 where !more.isHittable { app.swipeUp() }
+        XCTAssertTrue(more.isHittable, app.debugDescription); more.tap()
+        let last = app.buttons["saved.vehicle.00000000-0000-4000-8000-00000000c120"]
+        for _ in 0..<3 where !last.isHittable { app.swipeUp() }
+        XCTAssertTrue(last.isHittable, app.debugDescription)
+        XCTAssertFalse(more.exists)
     }
 
     func testPushedVehicleInCalendarSheetPresentsSave() {

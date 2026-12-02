@@ -222,8 +222,20 @@ enum FixtureBackend {
               matches("vehicles.merged_into_vehicle_id", "is.NULL"),
               query.contains(where: { $0.name == "select" && $0.value?.contains("vehicles!inner(") == true })
         else { return (400, Data()) }
-        let rows = (favoritesByAccount[account] ?? []).sorted().map { id in
-            #"{"updated_at":"2026-12-02T00:00:00Z","vehicles":\#(savedVehicleHeader(id))}"#
+        var ids = (favoritesByAccount[account] ?? []).sorted()
+        if ProcessInfo.processInfo.environment["NUKE_FIXTURE_SAVED_PAGING"] == "1" {
+            // The just-saved car sorts first, followed by 32 retained ties. Page two must continue past c11f.
+            ids += (1...32).map { String(format: "00000000-0000-4000-8000-%012x", 0xc100 + $0) }
+            if query.contains(where: { $0.name == "or" }) {
+                let time = "2026-12-02T00:00:00.123456Z"
+                let last = "00000000-0000-4000-8000-00000000c11f"
+                guard matches("or", "(updated_at.lt.\(time),and(updated_at.eq.\(time),vehicle_id.gt.\(last)),updated_at.is.null)")
+                else { return (400, Data()) }
+                ids = ids.filter { $0 > last }
+            }
+        }
+        let rows = ids.prefix(33).map { id in
+            #"{"updated_at":"2026-12-02T00:00:00.123456+00:00","vehicles":\#(savedVehicleHeader(id))}"#
         }
         return ok("[" + rows.joined(separator: ",") + "]")
     }

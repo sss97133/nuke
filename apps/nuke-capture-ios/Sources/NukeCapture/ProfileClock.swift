@@ -28,6 +28,17 @@ enum ProfileClock {
         return fractional.date(from: trimmed) ?? plain.date(from: trimmed)
     }
 
+    /// Keep PostgreSQL microseconds intact and use the UTC Z spelling in PostgREST filters.
+    static func utcFilterTimestamp(_ timestamp: String) -> String? {
+        let pattern = #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|\+00:00|-00:00)$"#
+        guard timestamp.range(of: pattern, options: .regularExpression) != nil,
+              date(timestamp) != nil else { return nil }
+        if timestamp.hasSuffix("+00:00") || timestamp.hasSuffix("-00:00") {
+            return String(timestamp.dropLast(6)) + "Z"
+        }
+        return timestamp
+    }
+
     static func day(_ iso: String?) -> String? {
         date(iso).map { out.string(from: $0) }
     }

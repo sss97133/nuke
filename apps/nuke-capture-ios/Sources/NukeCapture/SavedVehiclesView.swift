@@ -115,7 +115,11 @@ struct SavedVehiclesView: View {
         // updated_at is the last preference edit. UUID orders ties, including legacy null clocks.
         if let cursor {
             let id = cursor.id.uuidString.lowercased()
-            if let time = cursor.updated_at {
+            if let timestamp = cursor.updated_at {
+                guard let time = ProfileClock.utcFilterTimestamp(timestamp) else {
+                    failure = "The next page has an unreadable update time. Refresh saved vehicles to try again."
+                    return
+                }
                 _ = query.or("updated_at.lt.\(time),and(updated_at.eq.\(time),vehicle_id.gt.\(id)),updated_at.is.null")
             } else {
                 _ = query.is("updated_at", value: nil).gt("vehicle_id", value: id)
