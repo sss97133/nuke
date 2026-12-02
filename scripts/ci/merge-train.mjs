@@ -33,7 +33,12 @@ const flag = (n) => args.includes(n);
 const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
 const DRY = flag('--dry-run');
 const MAX = Number(opt('--max', 8));
+// Deploy PRs merged before one wait: each run applies every file merged since the last applied run
+// (deploy-base.mjs), so waiting once per batch costs one deploy instead of four (2026-12-02: 34 deploy PRs at
+// 10-15 min each was a 7 h serial queue). A failure halts the train naming the whole batch.
+const BATCH = Number(process.env.TRAIN_BATCH ?? 4);
 const ONLY = opt('--only', '') ? new Set(opt('--only', '').split(',').map(Number)) : null;
+// CI finishes in ~10 min (iOS ~45); 6 h left green PRs from dead sessions sitting a working day (2026-12-02).
 const IDLE_HOURS = Number(process.env.TRAIN_IDLE_HOURS ?? 2);
 const STALE_HOURS = Number(process.env.TRAIN_STALE_HOURS ?? 24);
 const REPO_DIR = process.env.TRAIN_REPO_DIR ?? join(homedir(), '.worktrees', 'merge-train-runner');
@@ -112,9 +117,12 @@ export function doBlocks(sql) {
   }
   return out;
 }
+// Only the PR's first migration runs against live as it stands: a later file's guard expects the earlier files
+// applied (2026-12-02: #4012's 110500 refused because its own 105000 was not live yet).
 function guardRefusals(migs) {
   const out = [];
-  for (const m of migs) for (const block of doBlocks(m.sql)) {
+  const first = [...migs].sort((a, b) => a.path.localeCompare(b.path)).slice(0, 1);
+  for (const m of first) for (const block of doBlocks(m.sql)) {
     let res = '';
     try {
       res = sh('bash', [join(REPO_DIR, 'scripts/data/q.sh'),
@@ -147,11 +155,11 @@ async function waitForDeploy(sha) {
   let deadline = null;
   while (Date.now() < hardStop && (deadline === null || Date.now() < deadline)) {
     const runs = JSON.parse(gh('run', 'list', '--workflow', 'supabase-deploy.yml', '--branch', 'main', '--event', 'push',
-      '--limit', '10', '--json', 'databaseId,headSha,status,conclusion'));
+      '--limit', '20', '--json', 'databaseId,headSha,status,conclusion,updatedAt'));
     const r = runs.find((x) => x.headSha === sha);
     if (r && deadline === null && r.status === 'in_progress') deadline = Date.now() + 45 * 60e3;
-    if (r && r.status === 'completed') return r.conclusion === 'success' ? { ok: true, run: r.databaseId }
-      : r.conclusion === 'cancelled' ? { ok: true, run: r.databaseId, note: 'replaced; its files ride the next run (deploy-base.mjs)' }
+    if (r && r.status === 'completed') return r.conclusion === 'success' ? { ok: true, run: r.databaseId, at: r.updatedAt }
+      : r.conclusion === 'cancelled' ? { ok: true, run: r.databaseId, at: r.updatedAt, note: 'replaced; its files ride the next run (deploy-base.mjs)' }
       : { ok: false, run: r.databaseId, conclusion: r.conclusion };
     await sleep(30e3);
   }
@@ -160,12 +168,12 @@ async function waitForDeploy(sha) {
 
 // A grant or policy change can deploy green and still break the public site (2026-10-19, #2293): wait for the
 // Logged-out live check that the deploy's completion starts, and treat its failure like a red deploy.
-async function waitForLoggedOut(afterIso) {
+async function waitForLoggedOut(afterIso, event = 'workflow_run') {
   const deadline = Date.now() + 25 * 60e3;
   while (Date.now() < deadline) {
     const runs = JSON.parse(gh('run', 'list', '--workflow', 'logged-out-live.yml', '--limit', '10',
       '--json', 'databaseId,event,status,conclusion,createdAt'));
-    const r = runs.filter((x) => x.event === 'workflow_run' && x.createdAt >= afterIso && x.conclusion !== 'cancelled')
+    const r = runs.filter((x) => x.event === event && x.createdAt >= afterIso && x.conclusion !== 'cancelled')
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
     if (r && r.status === 'completed') return { ok: r.conclusion === 'success', run: r.databaseId, conclusion: r.conclusion };
     await sleep(30e3);
@@ -194,6 +202,34 @@ async function main() {
       .filter((p) => !p.isDraft && (!ONLY || ONLY.has(p.number)))
       .sort((a, b) => a.number - b.number);
     let merged = 0;
+    const batch = [];
+    // Wait for every deploy run of the batch (a replaced run is fine: its files ride the last one), then the
+    // Logged-out live check the last run starts. Returns false after writing HALT.
+    const flush = async () => {
+      if (!batch.length) return true;
+      const prsIn = batch.map((b) => '#' + b.n).join(' ');
+      let d = { ok: true }; let last = null;
+      for (const b of batch) {
+        const r = await waitForDeploy(b.sha);
+        log({ pr: b.n, deploy: r });
+        if (!r.ok) { d = { ...r, pr: b.n, sha: b.sha }; break; }
+        if (!r.note) last = r;
+      }
+      if (d.ok && last) {
+        // The check starts when the deploy run completes; allow for clock skew between the two runs' stamps.
+        const after = new Date(Date.parse(last.at) - 90e3).toISOString();
+        let l = await waitForLoggedOut(after);
+        // One slow request answers 504 now and then (2026-12-02 09:28Z; the next run passed): run it once more first.
+        if (!l.ok) { const again = new Date().toISOString(); gh('workflow', 'run', 'logged-out-live.yml'); await sleep(10e3); l = await waitForLoggedOut(again, 'workflow_dispatch'); }
+        log({ batch: prsIn, logged_out: l });
+        if (!l.ok) d = { ...l, pr: batch.at(-1).n, sha: batch.at(-1).sha, conclusion: 'logged-out live check ' + l.conclusion + ' twice' };
+      }
+      batch.length = 0;
+      if (d.ok) return true;
+      writeFileSync(HALT, `#${d.pr} ${d.sha} Supabase Deploy ${d.conclusion} (run ${d.run ?? '?'}) in batch ${prsIn} at ${new Date().toISOString()}\n`);
+      log({ halt: `deploy red after #${d.pr} (batch ${prsIn})` });
+      return false;
+    };
     for (const { number: n } of prs) {
       if (merged >= MAX) break;
       const view = () => JSON.parse(gh('pr', 'view', String(n), '--json',
@@ -211,7 +247,15 @@ async function main() {
       const own = p.commits.filter((c) => !isMergeFromMain(c.messageHeadline));
       const lastOwn = own.at(-1)?.committedDate ?? p.createdAt;
       if (hoursAgo(lastOwn) < IDLE_HOURS) { skip(`active: last commit ${hoursAgo(lastOwn).toFixed(1)} h ago`); continue; }
-      const checks = p.statusCheckRollup.map((c) => ({ name: c.name || c.context, state: (c.conclusion || c.state || 'PENDING').toUpperCase(), done: c.completedAt }));
+      // One entry per workflow/job, the newest run: a run cancelled because a newer one replaced it is not red
+      // (2026-12-02: #4151 and #4062 carried a CANCELLED and a SUCCESS `comment`).
+      const latest = new Map();
+      for (const c of p.statusCheckRollup) {
+        const key = `${c.workflowName || ''}/${c.name || c.context}`;
+        const at = c.startedAt || c.completedAt || '';
+        if (!latest.has(key) || at > latest.get(key).at) latest.set(key, { c, at });
+      }
+      const checks = [...latest.values()].map(({ c }) => ({ name: c.name || c.context, state: (c.conclusion || c.state || 'PENDING').toUpperCase(), done: c.completedAt }));
       if (!checks.length) { skip('no checks ran'); continue; }
       const bad = checks.filter((c) => BAD.has(c.state));
       if (bad.length) { skip('red', { checks: bad.map((c) => c.name) }); continue; }
@@ -235,7 +279,9 @@ async function main() {
         // No label: a refusal is often a prerequisite PR not yet merged (#3985 needs #3982), which clears by itself.
         if (refused.length) { skip('guard refuses on live', { refused }); continue; }
       } else if (migs.length) { skip('migration from a non-owner author'); continue; }
-      if (migs.length) {
+      // `stale-checked`: an agent rebuilt the PR's bodies on main's current definitions and compared them
+      // (#3994, 2026-12-02). Merging main into the branch alone never updates the PR's own migration files.
+      if (migs.length && !labels.includes('stale-checked')) {
         const mine = new Set(migs.map((m) => m.path));
         const since = own[0]?.committedDate ?? p.createdAt;
         const theirs = new Map();
@@ -261,21 +307,17 @@ async function main() {
       gh('pr', 'merge', String(n), '--squash', '--match-head-commit', p.headRefOid);
       const sha = JSON.parse(gh('pr', 'view', String(n), '--json', 'mergeCommit')).mergeCommit?.oid;
       merged++;
+      // Later PRs in this tick check stale objects against main as it now stands, this merge included.
+      git('fetch', '-q', 'origin', 'main');
       // The paths that start supabase-deploy.yml; any other supabase/ file (sql tests, docs) starts no run to wait for.
       const touchesSupabase = prFiles(n).some((f) => /^supabase\/(migrations|functions)\//.test(f));
       log({ pr: n, merged: sha, title: p.title, migrations: migs.map((m) => m.path), touchesSupabase });
       if (touchesSupabase && sha) {
-        const mergedAt = new Date().toISOString();
-        let d = await waitForDeploy(sha);
-        if (d.ok) { const l = await waitForLoggedOut(mergedAt); log({ pr: n, logged_out: l }); if (!l.ok) d = { ...l, conclusion: 'logged-out live check ' + l.conclusion }; }
-        log({ pr: n, deploy: d });
-        if (!d.ok) {
-          writeFileSync(HALT, `#${n} ${sha} Supabase Deploy ${d.conclusion} (run ${d.run ?? '?'}) at ${new Date().toISOString()}\n`);
-          log({ halt: `deploy red after #${n}` });
-          return;
-        }
+        batch.push({ n, sha });
+        if (batch.length >= BATCH && !(await flush())) return;
       }
     }
+    if (!(await flush())) return;
     log({ tick: 'done', merged });
   } finally {
     if (existsSync(LOCK)) unlinkSync(LOCK);
