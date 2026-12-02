@@ -356,7 +356,7 @@ idle 6 h whose checks are all green; re-runs CI on a PR whose checks are over 24
 `supabase/` merge waits for that deploy and the logged-out live check, and halts on a red one (`~/nuke-logs/merge-train/HALT`). It labels and skips
 a PR it must not merge: `train:stale-object` (main redefined a function, policy, view or trigger the PR also defines;
 merging would put the older body back live: rebuild it on the current definition) and `train:index` (a plain
-`CREATE INDEX` on a table over 500k rows: pre-build it `CONCURRENTLY`). Before merging an owner PR with a migration it runs
+`CREATE INDEX` on a table over 2M rows: pre-build it `CONCURRENTLY`). Before merging an owner PR with a migration it runs
 the migration's `DO` guard blocks against live in a READ ONLY transaction; a guard that refuses gets `train:guard`
 (rebuild on the current definition, or merge the prerequisite first). Remove the label after the fix. A `hold`
 label keeps it out. Its decisions are in `~/nuke-logs/merge-train/train.log`.

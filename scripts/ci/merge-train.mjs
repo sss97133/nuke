@@ -76,7 +76,7 @@ export function plainIndexes(sql) {
     .map((m) => `${m[1]} on ${m[2]}`);
 }
 
-const INDEX_ROWS = Number(process.env.TRAIN_INDEX_ROWS ?? 500000);
+const INDEX_ROWS = Number(process.env.TRAIN_INDEX_ROWS ?? 2000000);
 // Planner row estimate from the live database (read-only, scripts/data/q.sh); NaN when unknown, which holds the PR.
 function tableRows(t) {
   const [schema, table] = t.includes('.') ? t.split('.') : ['public', t];
