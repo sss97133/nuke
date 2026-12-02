@@ -1,6 +1,15 @@
 import { evaluateBidExpression, makeStudy, type BidExpression, type BidMeasure, type StudyDataset } from './bidMeasurements';
 import type { OrderBookRead } from './orderBookReader';
 
+/**
+ * Model years either side of the vehicle's year in the profile's default reference. Two is the advisor's comp rule
+ * (mcp-connector get_comps / value_asset: yearRange = 2), so the profile and the advisor compare a car with the same
+ * cohort. It spans a model's neighbouring production years (a 1970 911 against 1968–1972) and keeps out later
+ * generations whose buyers and bidding differ (G-body 1974+, 964, 993, water-cooled 911s); "all model years" stays
+ * one choice away.
+ */
+export const MODEL_YEAR_BAND = 2;
+
 /** Admit the selected episode through the existing complete-sold-sequence gate.
  * Never merge it into the retained study or label live partial bids as a completed reading. */
 export function cohortReadings(dataset: StudyDataset, read: OrderBookRead, scope: string, measure: BidMeasure, period?: Pick<BidExpression, 'from' | 'to'>, referenceVehicleIds?: ReadonlySet<string>) {
@@ -17,9 +26,11 @@ export function cohortReadings(dataset: StudyDataset, read: OrderBookRead, scope
   const subject = held ?? admitted?.lots[0] ?? null;
   const make = subject?.make ?? read.vehicle.make, model = subject?.model ?? read.vehicle.normalized_model ?? null;
   const vehicleYear = subject?.vehicleYear ?? read.vehicle.year;
-  const effectiveScope = scope === 'make' || !model ? 'make' : scope === 'vehicleYear' && vehicleYear !== null ? 'vehicleYear' : 'model';
+  const effectiveScope = scope === 'make' || !model ? 'make' : scope === 'vehicleYear' && vehicleYear !== null ? 'vehicleYear'
+    : scope === 'modelYears' && vehicleYear !== null ? 'modelYears' : 'model';
+  const modelYears = effectiveScope === 'modelYears' ? { from: vehicleYear! - MODEL_YEAR_BAND, to: vehicleYear! + MODEL_YEAR_BAND } : null;
   const expression: BidExpression = { measure, grouping:'auction', from:period?.from ?? 2016, to:period?.to ?? new Date(dataset.readAt).getUTCFullYear(),
-    make, model:effectiveScope === 'make' ? null : model, vehicleYear:effectiveScope === 'vehicleYear' ? vehicleYear : null, weighting:'auction' };
+    make, model:effectiveScope === 'make' ? null : model, vehicleYear:effectiveScope === 'vehicleYear' ? vehicleYear : null, modelYears, weighting:'auction' };
   // All other episodes of this vehicle are withheld from its reference too.
   const peers = {...dataset,lots:dataset.lots.filter(l => l.vehicleId !== read.vehicle.id && (!referenceVehicleIds || referenceVehicleIds.has(l.vehicleId)))};
   const result = evaluateBidExpression(peers,expression);

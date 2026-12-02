@@ -28,9 +28,15 @@ const Login = () => {
 
   // Support both returnUrl and redirect (used across the app)
   // Default: new users land on homepage (Garage tab), not /vehicles which is an extra redirect
-  const getReturnUrl = () => searchParams.get('returnUrl') || searchParams.get('redirect') || '/';
+  const getReturnUrl = () => {
+    const path = searchParams.get('returnUrl') || searchParams.get('redirect') || '/';
+    return path.startsWith('/') && !path.startsWith('//') && !/[\\\p{Cc}]/u.test(path) ? path : '/';
+  };
 
   useEffect(() => {
+    if (searchParams.get('error') === 'oauth_failed') {
+      setError('Sign-in was not completed. Please try again.');
+    }
     const modeParam = searchParams.get('mode');
     if (modeParam === 'signup' || location.pathname === '/signup') {
       setMode('signup');
@@ -167,12 +173,37 @@ const Login = () => {
     }
   };
   
+  const handleFacebookLogin = async () => {
+    try {
+      setError(null);
+      setLoading(true);
+      try {
+        sessionStorage.setItem('login_return_url', getReturnUrl());
+        sessionStorage.setItem('login_retry_url', location.pathname + location.search);
+      } catch {
+        // Sign-in still works when browser storage is unavailable.
+      }
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'facebook',
+        options: {
+          redirectTo: window.location.origin + '/auth/callback',
+          scopes: 'email',
+        },
+      });
+      if (error) throw error;
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to login with Facebook');
+      setLoading(false);
+    }
+  };
+
   const handleAppleLogin = async () => {
     try {
       setError(null);
       setLoading(true);
       try {
         sessionStorage.setItem('login_return_url', getReturnUrl());
+        sessionStorage.setItem('login_retry_url', location.pathname + location.search);
       } catch {
         // ignore
       }
@@ -197,6 +228,7 @@ const Login = () => {
       setLoading(true);
       try {
         sessionStorage.setItem('login_return_url', getReturnUrl());
+        sessionStorage.setItem('login_retry_url', location.pathname + location.search);
       } catch {
         // ignore
       }
@@ -217,6 +249,7 @@ const Login = () => {
       setLoading(true);
       try {
         sessionStorage.setItem('login_return_url', getReturnUrl());
+        sessionStorage.setItem('login_retry_url', location.pathname + location.search);
       } catch {
         // ignore
       }
@@ -326,6 +359,14 @@ const Login = () => {
             )}
 
             {/* OAuth buttons */}
+            <button
+              onClick={handleFacebookLogin}
+              className="button button-primary w-full mb-2"
+              disabled={loading}
+            >
+              {loading ? 'Connecting...' : 'Continue with Facebook'}
+            </button>
+
             <button
               onClick={handleAppleLogin}
               className="button button-secondary w-full"
