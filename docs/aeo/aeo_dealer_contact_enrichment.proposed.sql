@@ -1,0 +1,5 @@
+-- This proposal was promoted to a real migration:
+--   supabase/migrations/20261201183000_aeo_dealer_contact_enrichment.sql
+-- That file is additive (CREATE TABLE, RLS, service_role grants, no seed).
+-- Do not copy this document into supabase/migrations/. The migration is
+-- the source of truth. Revert: DROP TABLE public.aeo_dealer_contact_enrichment;

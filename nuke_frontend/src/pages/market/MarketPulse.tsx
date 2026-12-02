@@ -103,14 +103,29 @@ function closesAt(endsAt: number, group: CloseGroup): string {
   return time;
 }
 
+// A lot with under two seconds left is no longer shown as live: the leftover "0m 01s" clock
+// and a board that only drops ended lots once a minute would otherwise keep ticking them.
+const LIVE_REMAINING_MS = 2_000;
+export function lotHasThumbnail(url: string | null | undefined): boolean {
+  return typeof url === 'string' && url.trim().length > 0;
+}
+export function lotStillLive(endsAt: number, now: number): boolean {
+  return endsAt - now >= LIVE_REMAINING_MS;
+}
+
 // Every countdown ticks by the second on the page's one shared clock (useSecondClock).
+// "left" is only paired with a remaining-time figure, never with "Ended".
 function Countdown({ endsAt, strong }: { endsAt: number; strong?: boolean }) {
   const now = useSecondClock();
   const remaining = endsAt - now;
+  const live = lotStillLive(endsAt, now);
   return (
-    <Text role="measure" dense className={strong || remaining < HOUR ? 'market-countdown market-countdown--soon' : 'market-countdown'}>
-      {remaining <= 0 ? 'Awaiting result' : left(remaining)}
-    </Text>
+    <span className="market-lot-ends">
+      <Text role="measure" dense className={strong || remaining < HOUR ? 'market-countdown market-countdown--soon' : 'market-countdown'}>
+        {live ? left(remaining) : 'Ended'}
+      </Text>
+      {live && <Text role="label">left</Text>}
+    </span>
   );
 }
 
@@ -302,9 +317,8 @@ export function heatOf(a: LiveAuction, curve: BidCurve | null, now: number): Hea
   return { ratio, state: ratio >= HOT ? 'hot' : ratio <= COLD ? 'cold' : 'in line', typicalNow, share, hoursLeft };
 }
 
-function Thumb({ src }: { src: string | null }) {
-  if (!src) return <div className="market-thumb" />;
-  return <img className="market-thumb" src={src} alt="" width={168} height={112} loading="lazy" decoding="async" />;
+function Thumb({ src, onError }: { src: string; onError: () => void }) {
+  return <img className="market-thumb" src={src} alt="" width={168} height={112} loading="lazy" decoding="async" onError={onError} />;
 }
 
 // This is a row-write-age warning only. vehicles.updated_at can change for any
@@ -403,15 +417,23 @@ function BoardRow({ a, risen, stale, detail, expanded, finish, showHouse, group,
   // opens the lot. The title is set as text scale: a make or model with vector period lettering for its year shows that
   // lettering at the title's cap height, inline; photographed badges (headline art) and unknown matches stay text.
   const drillable = a.make !== NO_MAKE && !!a.model?.trim();
+  const now = useSecondClock(ticking);
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const live = lotStillLive(a.endsAt, now);
   const openFromRow = (e: React.MouseEvent) => {
     if ((e.target as Element).closest('button, a') || window.getSelection()?.toString()) return;
     onInspect(a, 'auction');
   };
+  // A visible row always has a thumbnail. Ended leftover clocks and failed photos drop off
+  // the board unless this is the lot the visitor already has open.
+  if ((!lotHasThumbnail(a.imageUrl) || thumbFailed || (ticking && !live)) && !expanded) return null;
   return (
     <div ref={rowRef} className="market-lot-row" data-vehicle-id={a.id} data-expanded={expanded} onClick={openFromRow}>
       <button type="button" className="market-lot-image" onClick={() => onInspect(a, 'auction')}
         aria-label={`Inspect ${title(a)}`} aria-expanded={expanded} aria-controls={expanded ? `lot-inspection-${a.id}` : undefined}>
-        <Thumb src={a.imageUrl} />
+        {lotHasThumbnail(a.imageUrl) && !thumbFailed
+          ? <Thumb src={a.imageUrl!} onError={() => setThumbFailed(true)} />
+          : <div className="market-thumb" />}
       </button>
       <div className="market-lot-identity">
         <div className="market-lot-name"><Text role="entity">{drillable
@@ -422,9 +444,9 @@ function BoardRow({ a, risen, stale, detail, expanded, finish, showHouse, group,
           {facts.map(f => <Text role="body" key={f.field} title={`${f.label}: ${f.value}${f.conflict ? ' · reports differ' : ''}`}>{f.value}</Text>)}
         </div>
         <div className="market-lot-close">
-          {showHouse && <Text role="label" className="market-lot-house">{houseName(a.house, true)}</Text>}
+          {showHouse && <span className="market-lot-house"><HouseMark house={a.house} height={28} /></span>}
           {ticking
-            ? <span className="market-lot-ends"><Countdown endsAt={a.endsAt} /> <Text role="label">left</Text></span>
+            ? <Countdown endsAt={a.endsAt} />
             : <span className="market-lot-ends" title={`Closes ${new Date(a.endsAt).toLocaleString()}`}><Text role="label">ends</Text> <Text role="measure" dense className="market-countdown">{closesAt(a.endsAt, group)}</Text></span>}
           {a.noReserve && <Text role="label" className="market-no-reserve">No reserve</Text>}
         </div>
@@ -576,11 +598,26 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
       ?? document.querySelector<HTMLButtonElement>('.market-lot-image'))?.focus({ preventScroll: true }));
   };
   const salesDay = params.get('day');
+  const salesMetric = params.get('salesMetric') === 'recorded_sale_events' ? 'recorded_sale_events' : 'captured_sell_through';
+  const salesOffset = Number(params.get('salesOffset') ?? 0);
+  const salesSnapshot = params.get('salesSnapshot');
+  const salesOutcome = params.get('salesOutcome');
   const salesLens: MarketSalesLens = {
     scopeKey: params.get('salesScope'), days: params.get('days') === '2' ? 2 : 7,
+    ...([...params.keys()].some(key=>['family','family_name','model','year','era','facet'].includes(key)||key.startsWith('truck_')) ? {recordedFamily:{
+      familyKey:params.get('family'),familyName:params.get('family_name'),model:params.get('model'),
+      year:params.get('year'),era:params.get('era'),
+      unsupportedFilters:[...params.keys()].filter(key=>(key==='facet'||key.startsWith('truck_'))&&Boolean(params.get(key))),
+      conflictingScope:params.has('salesScope'),
+    }} : {}),
+    metric: salesMetric, weeksBack: ['1','2','3'].includes(params.get('weeksBack') ?? '') ? Number(params.get('weeksBack')) : 0,
     drill: salesDay && /^\d{4}-\d{2}-\d{2}$/.test(salesDay) && Number.isFinite(Date.parse(salesDay))
-      ? { bucket: `${salesDay}T00:00:00Z`, series: params.get('series') === 'benchmark' ? 'benchmark' : 'selected' } : null,
-    benchmark: params.get('benchmark') === '1' || params.get('series') === 'benchmark',
+      ? { bucket: `${salesDay}T00:00:00Z`, series: params.get('series') === 'benchmark' ? 'benchmark' : 'selected',
+        ...(Number.isInteger(salesOffset) && salesOffset > 0 && salesOffset <= 2000 ? { offset: salesOffset } : {}),
+        ...(salesSnapshot && /^[0-9a-f]{32}$/.test(salesSnapshot) ? { snapshotHash: salesSnapshot } : {}),
+        ...(['known_bidding_outcome','sold','no_sale','withdrawn','unresolved'].includes(salesOutcome ?? '')
+          ? { outcome: salesOutcome as NonNullable<MarketSalesLens['drill']>['outcome'] } : {}) } : null,
+    benchmark: (salesMetric === 'captured_sell_through' ? params.get('benchmark') !== '0' : params.get('benchmark') === '1') || params.get('series') === 'benchmark',
   };
   const houseParam = params.get('house');
   const win = (WINDOWS.some((w) => w.id === params.get('live')) ? params.get('live') : 'all') as Window;
@@ -595,23 +632,26 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
     if (key === 'live' || key === 'house' || (key === 'make' && value != null) || key === 'bidRange') next.set('board', '1');
     else if (key !== 'board') next.delete('board');
     if (key === 'live' || key === 'make' || key === 'house') next.delete('bidRange');
-    if (key === 'make' || key === 'view') {
+    if (key === 'make') {
       next.delete('model');
-      ['family', 'family_name', 'year', 'era', 'mapFocus', 'mapChild'].forEach(k => next.delete(k));
+      ['family', 'family_name', 'year', 'era', 'mapFocus', 'mapChild','axis','facet',
+        ...[...next.keys()].filter(k=>k.startsWith('truck_'))].forEach(k => next.delete(k));
     }
     if (key === 'make') next.delete('mapBy');
     if (key === 'model') ['mapFocus', 'mapChild'].forEach(k => next.delete(k));
     if (key === 'view') next.delete('bidRange');
+    if (key === 'view') ['mapFocus','mapChild'].forEach(k=>next.delete(k));
     if (key === 'view' && value === 'sales' && (!next.get('make') || next.get('make') === 'all') && largestMake) next.set('make', largestMake);
-    if (key === 'make' || key === 'view') ['day', 'series', 'salesScope'].forEach(k => next.delete(k));
+    if (['make','view','model','family','year','era'].includes(key)) ['day', 'series', 'salesScope', 'salesOffset', 'salesSnapshot', 'salesOutcome'].forEach(k => next.delete(k));
     next.delete('lot');
     setParams(next, { replace: key === 'live' || key === 'house' || key === 'bidRange' || key === 'sort', preventScrollReset: true });
   };
   const setCohort = (nextMake: string | null, scopeKey?: string | null) => {
     const next = new URLSearchParams(params);
     next.set('make', nextMake ?? 'all');
-    ['model', 'family', 'family_name', 'year', 'era', 'bidRange', 'day', 'series', 'salesScope', 'mapFocus', 'mapChild', 'board'].forEach(k => next.delete(k));
-    if (scopeKey?.startsWith('subject:')) next.set('salesScope', scopeKey);
+    ['model', 'family', 'family_name', 'year', 'era', 'bidRange', 'day', 'series', 'salesScope', 'salesOffset', 'salesSnapshot', 'salesOutcome', 'mapFocus', 'mapChild', 'board','axis','facet',
+      ...[...next.keys()].filter(k=>k.startsWith('truck_'))].forEach(k => next.delete(k));
+    if (scopeKey?.startsWith('subject:')||scopeKey?.startsWith('descriptive:')) next.set('salesScope', scopeKey);
     next.delete('lot');
     setParams(next);
   };
@@ -662,11 +702,30 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
   };
   const setSalesLens = (change: Partial<MarketSalesLens>) => {
     const next = new URLSearchParams(params);
+    if(change.recordedFamily){
+      const selected=change.recordedFamily;
+      ['family','family_name','model','year','era','salesScope','day','series','salesOffset','salesSnapshot','salesOutcome'].forEach(k=>next.delete(k));
+      // Choosing the family over a conflicting sales group does not authorize
+      // dropping its configuration filters. Clear those only on that action.
+      if(selected.unsupportedFilters?.length===0){
+        ['axis','facet',...[...next.keys()].filter(k=>k.startsWith('truck_'))].forEach(k=>next.delete(k));
+      }
+      for(const [key,value] of Object.entries({family:selected.familyKey,family_name:selected.familyName,model:selected.model,year:selected.year,era:selected.era})){
+        if(value!==null)next.set(key,value);
+      }
+    }
     if (change.days != null) next.set('days', String(change.days));
-    if (change.benchmark != null) { if (change.benchmark) next.set('benchmark', '1'); else next.delete('benchmark'); }
+    if (change.metric != null) next.set('salesMetric', change.metric);
+    if (change.weeksBack != null) { if (change.weeksBack) next.set('weeksBack', String(change.weeksBack)); else next.delete('weeksBack'); }
+    if (change.benchmark != null) next.set('benchmark', change.benchmark ? '1' : '0');
     if ('drill' in change) {
-      next.delete('day'); next.delete('series');
-      if (change.drill) { next.set('day', change.drill.bucket.slice(0, 10)); next.set('series', change.drill.series); }
+      ['day','series','salesOffset','salesSnapshot','salesOutcome'].forEach(k=>next.delete(k));
+      if (change.drill) {
+        next.set('day', change.drill.bucket.slice(0, 10)); next.set('series', change.drill.series);
+        if (change.drill.offset) next.set('salesOffset', String(change.drill.offset));
+        if (change.drill.snapshotHash) next.set('salesSnapshot', change.drill.snapshotHash);
+        if (change.drill.outcome) next.set('salesOutcome', change.drill.outcome);
+      }
     }
     setParams(next);
   };
@@ -678,7 +737,7 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
     return () => window.clearInterval(id);
   }, []);
 
-  const live = useMemo(() => (data?.auctions ?? []).filter((a) => a.endsAt > now), [data, now]);
+  const live = useMemo(() => (data?.auctions ?? []).filter((a) => a.endsAt > now && lotHasThumbnail(a.imageUrl)), [data, now]);
   const cohortAnyHouse = useMemo(() => live.filter(a => (make == null || a.make === make)
     && (model != null || matchesFamilyScope(a, familyName))
     && matchesEraRange(a.year, era)), [live, make, model, familyName, era]);
@@ -884,7 +943,7 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
   const scope = (
     <nav className="market-navigation" aria-label="Market views">
       <div className="k-section k-strip market-scope market-scope--tabs" role="group" aria-label="Market scope">
-        <MarketScopeControls make={make} scopeKey={salesLens.scopeKey} view={view} makeSelect={view === 'sales'} onMakeChange={setCohort} onViewChange={v => setParam('view', v)}>{collection}</MarketScopeControls>
+        <MarketScopeControls make={make} scopeKey={salesLens.scopeKey} recordedFamily={salesLens.recordedFamily} view={view} makeSelect={view === 'sales'} onMakeChange={setCohort} onViewChange={v => setParam('view', v)}>{collection}</MarketScopeControls>
       </div>
     </nav>
   );
