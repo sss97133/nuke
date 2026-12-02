@@ -180,8 +180,14 @@ enum FixtureBackend {
     private static var fixtureFollowingByUser: [String: Bool] = [:]
 
     private static let favoritesLock = NSLock()
-    private static var favoriteAccounts: Set<String> = []
+    private static let comparableVehicleId = "00000000-0000-4000-8000-00000000c002"
+    private static var favoritesByAccount: [String: Set<String>] = [:]
     private static var loseFirstReceipt = true
+
+    private static func savedVehicleHeader(_ id: String) -> String {
+        let trim = id == comparableVehicleId ? #""Touring""# : "null"
+        return #"{"id":"\#(id)","year":1973,"make":"Fixture","model":"Coupe","trim":\#(trim),"city":"Las Vegas","state":"NV","is_public":true}"#
+    }
 
     private static func savedVehicles(_ request: URLRequest, url: URL) -> (Int, Data) {
         guard let account = userId else { return (403, Data()) }
@@ -196,11 +202,13 @@ enum FixtureBackend {
                   let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   Set(row.keys) == Set(["user_id", "vehicle_id", "is_favorite"]),
                   row["user_id"] as? String == account,
-                  (row["vehicle_id"] as? String)?.lowercased() == navigationVehicleId,
+                  let id = (row["vehicle_id"] as? String)?.lowercased(),
+                  [navigationVehicleId, comparableVehicleId].contains(id),
                   let value = row["is_favorite"] as? Bool,
                   matches("on_conflict", "user_id,vehicle_id") else { return (400, Data()) }
             log.record(rpc: "favorite", args: row)
-            if value { favoriteAccounts.insert(account) } else { favoriteAccounts.remove(account) }
+            if value { favoritesByAccount[account, default: []].insert(id) }
+            else { favoritesByAccount[account]?.remove(id) }
             // The insert took effect but could not be confirmed. Replaying it must preserve one save.
             if value, loseFirstReceipt {
                 loseFirstReceipt = false
@@ -214,10 +222,10 @@ enum FixtureBackend {
               matches("vehicles.merged_into_vehicle_id", "is.NULL"),
               query.contains(where: { $0.name == "select" && $0.value?.contains("vehicles!inner(") == true })
         else { return (400, Data()) }
-        return ok(favoriteAccounts.contains(account) ? """
-            [{"updated_at":"2026-12-02T00:00:00Z","vehicles":{"id":"\(navigationVehicleId)",
-              "year":1973,"make":"Fixture","model":"Coupe","city":"Las Vegas","state":"NV"}}]
-            """ : "[]")
+        let rows = (favoritesByAccount[account] ?? []).sorted().map { id in
+            #"{"updated_at":"2026-12-02T00:00:00Z","vehicles":\#(savedVehicleHeader(id))}"#
+        }
+        return ok("[" + rows.joined(separator: ",") + "]")
     }
 
     private static func fixtureFollow(toggle: Bool) -> Bool {
@@ -337,6 +345,11 @@ enum FixtureBackend {
         }
         if scenario == "saved-vehicles", path == "/rest/v1/user_vehicle_preferences" {
             return savedVehicles(request, url: url)
+        }
+        if scenario == "saved-vehicles", path == "/rest/v1/vehicles" {
+            let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value?.lowercased()
+            guard let id = [navigationVehicleId, comparableVehicleId].first(where: { filter == "eq.\($0)" }) else { return ok("[]") }
+            return ok("[\(savedVehicleHeader(id))]")
         }
         if scenario == "social-browse", path == "/rest/v1/auction_comments" {
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -518,6 +531,8 @@ enum FixtureBackend {
     private static func reader(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         let signedIn = persona != .visitor
         switch name {
+        case "get_make_model_terminal" where scenario == "saved-vehicles":
+            return ok(#"{"resolved":true,"comps":{"populated":true,"n":1,"rows":[{"vehicle_id":"\#(comparableVehicleId)","year":1973,"make":"Fixture","model":"Coupe","trim":"Touring","sale_price":15000}]}}"#)
         case "auction_calendar_read" where scenario == "saved-vehicles":
             return ok("""
             {"as_of":"2026-12-02T12:00:00Z","horizon_days":200,
@@ -988,8 +1003,6 @@ enum FixtureBackend {
             return ok(InvestmentEvidenceFixtures.saleEvents)
         case "receipt_vehicle_links" where scenario.hasPrefix("receipt-") || scenario == "financial-qualification":
             return ok(ReceiptDepthFixtures.links)
-        case "vehicles" where scenario == "saved-vehicles":
-            return ok(#"[{"id":"\#(navigationVehicleId)","year":1973,"make":"Fixture","model":"Coupe","is_public":true}]"#)
         case "vehicles" where scenario == "garage-cards": return ok(GarageCardFixtures.metadata)
         case "vehicle_images" where scenario == "garage-cards": return ok("[]")
         case "vehicles" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario):

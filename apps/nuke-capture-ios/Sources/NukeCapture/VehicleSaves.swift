@@ -124,6 +124,8 @@ private struct VehicleSaveSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        // Vehicles reached inside this sheet can save independently while its collection stays open.
+        .modifier(VehicleSavePresenter())
         .sheet(isPresented: $signingIn) { SignInView(onBrowse: { signingIn = false }) }
         .task(id: session.viewerId) {
             showCollection = false

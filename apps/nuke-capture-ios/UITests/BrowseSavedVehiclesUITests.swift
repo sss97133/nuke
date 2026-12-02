@@ -37,6 +37,31 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
         XCTAssertFalse(app.buttons["View saved vehicles"].exists)
     }
 
+    func testSavingACohortVehicleKeepsTheOriginalCollection() {
+        let app = openCard("client")
+        let retry = app.buttons["Retry save"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 15)); retry.tap()
+        let viewSaved = app.buttons["View saved vehicles"]
+        XCTAssertTrue(viewSaved.waitForExistence(timeout: 15)); viewSaved.tap()
+        let original = app.buttons["saved.vehicle.00000000-0000-4000-8000-00000000c001"]
+        XCTAssertTrue(original.waitForExistence(timeout: 15)); original.tap()
+        let identity = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@", "Fixture", "Coupe")).firstMatch
+        XCTAssertTrue(identity.waitForExistence(timeout: 15), app.debugDescription); identity.tap()
+        let comp = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Coupe Touring")).firstMatch
+        for _ in 0..<5 where !comp.isHittable { app.swipeUp() }
+        XCTAssertTrue(comp.isHittable, app.debugDescription); comp.tap()
+        let save = app.navigationBars.buttons["Save to collection"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription); save.tap()
+        XCTAssertTrue(viewSaved.waitForExistence(timeout: 15), app.debugDescription); viewSaved.tap()
+        XCTAssertTrue(original.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["saved.vehicle.00000000-0000-4000-8000-00000000c002"].exists)
+        app.navigationBars["Saved vehicles"].buttons.element(boundBy: 0).tap()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription)
+        app.navigationBars.buttons["Cohort"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Cohort"].waitForExistence(timeout: 15))
+    }
+
     func testPushedVehicleInCalendarSheetPresentsSave() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
