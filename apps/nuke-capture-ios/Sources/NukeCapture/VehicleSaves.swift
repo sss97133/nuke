@@ -41,19 +41,17 @@ final class VehicleSaveSelection: ObservableObject {
 }
 
 extension EnvironmentValues {
-    @Entry var vehicleSaveHost: UUID?
     @Entry var savedVehicleBeingViewed: UUID?
 }
 
-/// A vehicle profile can itself be a sheet. Present from that sheet when it owns
-/// the visible stack. The app root retains a guest's selection through sign-in.
+/// Each profile presents from its own place in the navigation hierarchy, including
+/// when pushed inside a sheet. The root retains a guest’s selection through sign-in.
 struct VehicleSaveHost: ViewModifier {
     let id: UUID?
     @EnvironmentObject private var selection: VehicleSaveSelection
 
     func body(content: Content) -> some View {
         content
-            .environment(\.vehicleSaveHost, id)
             .sheet(item: Binding(
                 get: { selection.request?.host == id ? selection.request : nil },
                 set: { value in

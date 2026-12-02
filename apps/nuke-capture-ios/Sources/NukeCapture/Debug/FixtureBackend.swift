@@ -510,6 +510,15 @@ enum FixtureBackend {
     private static func reader(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         let signedIn = persona != .visitor
         switch name {
+        case "auction_calendar_read" where scenario == "saved-vehicles":
+            return ok("""
+            {"as_of":"2026-12-02T12:00:00Z","horizon_days":200,
+             "population":{"lots":1,"sales":1,"houses":1,"seen_before":0,"no_reserve":1,"first_seen_7d":0,"lots_built_at":"2026-12-02T12:00:00Z"},
+             "sales":[{"house":"gooding","sale_key":"fixture","sale_name":"Fixture sale","starts_on":"2027-01-02","ends_on":"2027-01-02",
+                       "lots":1,"seen_before":0,"no_reserve":1,"first_seen_7d":0,"run_days":[]}],
+             "roster":{"house":"gooding","sale_key":"fixture","lots":1,"offset":0,"rows":[{"event_id":"lot-1","vehicle_id":"\(navigationVehicleId)",
+                       "run_on":"2027-01-02","year":1973,"make":"Fixture","model":"Coupe"}]}}
+            """)
         case "get_vehicle_engagement" where scenario == "social-browse":
             guard (args["p_vehicle_id"] as? String)?.lowercased() == navigationVehicleId else {
                 return (400, Data(#"{"message":"wrong fixture vehicle"}"#.utf8))
@@ -909,6 +918,8 @@ enum FixtureBackend {
             return ok(InvestmentEvidenceFixtures.saleEvents)
         case "receipt_vehicle_links" where scenario.hasPrefix("receipt-") || scenario == "financial-qualification":
             return ok(ReceiptDepthFixtures.links)
+        case "vehicles" where scenario == "saved-vehicles":
+            return ok(#"[{"id":"\#(navigationVehicleId)","year":1973,"make":"Fixture","model":"Coupe","is_public":true}]"#)
         case "vehicles" where scenario == "garage-cards": return ok(GarageCardFixtures.metadata)
         case "vehicle_images" where scenario == "garage-cards": return ok("[]")
         case "vehicles" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "financial-qualification", "financial-evidence-withheld"].contains(scenario):

@@ -37,6 +37,27 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
         XCTAssertFalse(app.buttons["View saved vehicles"].exists)
     }
 
+    func testPushedVehicleInCalendarSheetPresentsSave() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "saved-vehicles"]
+        app.launch()
+        func tap(_ button: XCUIElement) {
+            for _ in 0..<5 {
+                if button.waitForExistence(timeout: 2), button.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(button.isHittable, app.debugDescription)
+            button.tap()
+        }
+        tap(app.buttons["Auctions"].firstMatch)
+        tap(app.buttons["Calendar"].firstMatch)
+        tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Fixture sale")).firstMatch)
+        tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "1973 Fixture Coupe")).firstMatch)
+        tap(app.navigationBars.buttons["Save to collection"].firstMatch)
+        XCTAssertTrue(app.buttons["Sign in to save"].waitForExistence(timeout: 10))
+    }
+
     func testSignedOutSaveOffersSignInForThisVehicle() {
         let app = openCard("visitor")
         XCTAssertTrue(app.buttons["Sign in to save"].waitForExistence(timeout: 10))

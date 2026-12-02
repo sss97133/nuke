@@ -366,7 +366,6 @@ struct VehicleDetailView: View {
     @EnvironmentObject private var saveSelection: VehicleSaveSelection
     @EnvironmentObject private var saveSession: SessionStore
     @Environment(\.savedVehicleBeingViewed) private var savedVehicleBeingViewed
-    @Environment(\.vehicleSaveHost) private var parentSaveHost
     @State private var profileSaveHost = UUID()
 
     @State private var vehicle: VehicleHeaderRow?
@@ -477,7 +476,6 @@ struct VehicleDetailView: View {
                                               embedInNavigationStack: false)
                         }
                 }
-                .modifier(VehicleSaveHost(id: profileSaveHost))
             } else {
                 layout
                     .navigationBarTitleDisplayMode(.inline)
@@ -487,6 +485,7 @@ struct VehicleDetailView: View {
                     }
             }
         }
+        .modifier(VehicleSaveHost(id: profileSaveHost))
         .task(id: vehicleId) { await load() }
         .task(id: vehicleId) { if mapContext == nil { await loadHero() } }
         .task(id: vehicle?.primary_image_url) { if mapContext == nil { await loadCover() } }
@@ -1367,7 +1366,7 @@ struct VehicleDetailView: View {
            vehicle.id == UUID(uuidString: vehicleId), vehicle.deleted_at == nil, vehicle.merged_into_vehicle_id == nil {
             Button("Save to collection", systemImage: "bookmark") {
                 saveSelection.select(vehicle.id, title: vehicle.title, viewer: saveSession.viewerId,
-                                     host: embedInNavigationStack ? profileSaveHost : parentSaveHost)
+                                     host: profileSaveHost)
             }
         }
     }
