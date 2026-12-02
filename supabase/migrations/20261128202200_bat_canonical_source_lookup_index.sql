@@ -5,11 +5,11 @@
 -- retry starts clean; an index of this name that is valid but defined differently still stops the file.
 -- Timeouts: the heap scan that feeds the build reads 272,736 rows in about 4 s (read-only EXPLAIN ANALYZE 2026-12-02),
 -- and the build scans twice and waits for older snapshots between its phases, so it gets the deploy's 120 s ceiling
--- (Hard Rule 12), never 0; a caller's shorter timeouts are kept. A build that does not fit fails, leaves an invalid
+-- (Hard Rule 12), never 0. A build that does not fit fails, leaves an invalid
 -- index, and the next attempt drops it and starts over.
-SELECT set_config('statement_timeout', CASE WHEN current_setting('statement_timeout')::interval = interval '0'
-  OR current_setting('statement_timeout')::interval > interval '120 seconds' THEN '120s'
-  ELSE current_setting('statement_timeout') END, false);
+-- Set, not inherited: the deploy reaches Postgres through the Supavisor pooler, which drops the workflow's PGOPTIONS,
+-- so the postgres role's 10 s default arrived here and cancelled the build at 10 s (run 46894404416, 2026-12-02).
+SELECT set_config('statement_timeout', '120s', false);
 SELECT set_config('lock_timeout', CASE WHEN current_setting('lock_timeout')::interval = interval '0'
   OR current_setting('lock_timeout')::interval > interval '2 seconds' THEN '2s'
   ELSE current_setting('lock_timeout') END, false);
