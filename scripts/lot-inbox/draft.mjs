@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+// lot-inbox drafter: writes an evidence-bound draft reply for each open lot_inbox item that has none, or whose evidence
+// changed (an owner answer landed, a receipt or reading was added). Reads lot_inbox_drafts_due_v1, asks the model on the
+// owner's Claude subscription (`claude -p`, scripts/doubts/readers.mjs), and stores the result only through
+// lot_inbox_draft_record_v1, which refuses any citation not in the evidence bundle, a stale bundle, or a dollar figure.
+// Nothing is posted anywhere: the seller reads the draft and posts it himself.
+//
+//   dotenvx run -q -- node scripts/lot-inbox/draft.mjs            # draft up to 6 due items
+//   dotenvx run -q -- node scripts/lot-inbox/draft.mjs --limit 12 --dry-run
+//
+// Each run reports to job_assay_readings ('lot-inbox-drafter') through lot_inbox_drafter_gauge_v1. Scheduled on the Mac by
+// launchd (ag.nuke.lot-inbox-drafter, every 10 min). Migration 20261202201500_lot_inbox.sql.
+import { spawn } from 'node:child_process';
+import { createClient } from '@supabase/supabase-js';
+import { scrubbedEnv, readCliResult } from '../doubts/readers.mjs';
+
+const MODEL = 'claude-sonnet-5-5';
+const TIMEOUT_MS = 180_000;
+const TOPICS = ['body_paint', 'drivetrain', 'documents_title', 'interior', 'provenance', 'video_photos', 'general'];
+
+export function buildPrompt(item) {
+  return [
+    'You draft one reply that a car seller will post himself in a Bring a Trailer auction comment thread.',
+    `Vehicle: ${item.vehicle.year ?? ''} ${item.vehicle.make ?? ''} ${item.vehicle.model ?? ''}. The commenter is @${item.author}.`,
+    `Kind of comment: ${item.kinds.join(', ')}. Topics: ${(item.topics.length ? item.topics : ['general']).join(', ')}.`,
+    '',
+    'Rules:',
+    `- Start with "@${item.author} ". Plain, friendly, short (at most 90 words). No marketing language.`,
+    '- State only what the EVIDENCE items below say. Each item has a "ref". List every ref you relied on in "cited".',
+    '- A receipt line shows a part was bought, not that it was installed or what was done to the car. Say "bought" or "on the receipts", never "replaced" or "installed", unless an owner_testimony item says so.',
+    '- A code_reading is a number read off a photo; quote it as read. A gallery_photo is the photo the commenter cites; you may refer to it by its gallery number.',
+    '- owner_testimony is the owner\'s own statement: you may use it, as his word.',
+    '- Never write a price, a dollar amount, a bid, the reserve, or anything about money.',
+    '- Where the answer needs a fact that is not in the evidence, do not guess. Put a placeholder like ⟨owner: rear quarters⟩ in the draft and add an entry to "unknowns": a short question only the owner can answer, with one topic from: ' + TOPICS.join(', ') + '.',
+    '- Do not repeat what the seller already said in SELLER_REPLIES; build on it.',
+    '',
+    'Reply with ONLY a JSON object: {"draft": string, "cited": [ref, ...], "unknowns": [{"topic": string, "question": string}, ...]}',
+    '',
+    `COMMENT (${item.posted_at}): ${JSON.stringify(item.comment)}`,
+    `SELLER_REPLIES: ${JSON.stringify(item.seller_replies.map((s) => s.text))}`,
+    `ANSWERED_OWNER_QUESTIONS: ${JSON.stringify(item.answered_owner_questions)}`,
+    `EVIDENCE: ${JSON.stringify(item.evidence.items)}`,
+  ].join('\n');
+}
+
+export function parseDraft(text) {
+  const t = String(text ?? '').trim();
+  const m = t.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('no JSON in the model reply');
+  const o = JSON.parse(m[0]);
+  if (typeof o.draft !== 'string' || !o.draft.trim()) throw new Error('draft missing');
+  const cited = Array.isArray(o.cited) ? o.cited.filter((x) => typeof x === 'string') : [];
+  const unknowns = (Array.isArray(o.unknowns) ? o.unknowns : [])
+    .filter((u) => u && typeof u.question === 'string' && u.question.trim())
+    .map((u) => ({ topic: TOPICS.includes(u.topic) ? u.topic : 'general', question: u.question.trim().slice(0, 480) }));
+  return { draft: o.draft.trim(), cited, unknowns };
+}
+
+function runModel(prompt) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('claude', ['-p', '--output-format', 'json', '--model', MODEL],
+      { env: scrubbedEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = ''; let err = '';
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('model timed out')); }, TIMEOUT_MS);
+    child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { err += d; });
+    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      try { resolve(readCliResult(out)); } catch (e) { reject(new Error(`claude: ${(err || out).slice(0, 200)}`)); }
+    });
+    child.stdin.end(prompt);
+  });
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const limit = args.includes('--limit') ? Number(args[args.indexOf('--limit') + 1]) : 6;
+  const dry = args.includes('--dry-run');
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error('run under dotenvx: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are needed');
+  const db = createClient(url, key, { auth: { persistSession: false } });
+  const started = Date.now();
+  const tally = { due: 0, drafted: 0, refused: 0, failed: 0, stopped: null, errors: [] };
+
+  const { data: due, error } = await db.rpc('lot_inbox_drafts_due_v1', { p_limit: limit });
+  if (error) throw new Error(`lot_inbox_drafts_due_v1: ${error.message}`);
+  tally.due = due.items.length;
+  for (const item of due.items) {
+    try {
+      const res = await runModel(buildPrompt(item));
+      if (res.stop) { tally.stopped = res.error; break; }
+      if (res.error) throw new Error(res.error);
+      const d = parseDraft(res.text);
+      if (dry) { console.log(JSON.stringify({ inbox_id: item.inbox_id, ...d }, null, 1)); continue; }
+      const { error: wErr } = await db.rpc('lot_inbox_draft_record_v1', {
+        p_inbox_id: item.inbox_id, p_evidence_hash: item.evidence.hash, p_draft_text: d.draft, p_cited_refs: d.cited,
+        p_unknowns: d.unknowns, p_model: res.model ?? MODEL, p_drafted_by: 'scripts/lot-inbox/draft.mjs' });
+      if (wErr) { tally.refused += 1; tally.errors.push(`${item.inbox_id}: ${wErr.message.slice(0, 160)}`); continue; }
+      tally.drafted += 1;
+    } catch (e) {
+      tally.failed += 1; tally.errors.push(`${item.inbox_id}: ${String(e.message ?? e).slice(0, 160)}`);
+    }
+  }
+  const reading = { status: tally.failed || tally.stopped ? 'failed' : 'passed', ...tally, dry_run: dry,
+    elapsed_ms: Date.now() - started, run_at: new Date().toISOString(), error: tally.stopped ?? (tally.errors[0] ?? null) };
+  if (!dry) {
+    const { error: gErr } = await db.rpc('lot_inbox_drafter_gauge_v1', { p_reading: reading });
+    if (gErr) console.error(`gauge: ${gErr.message}`);
+  }
+  console.log(JSON.stringify(reading));
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((e) => { console.error(String(e.message ?? e)); process.exit(1); });
+}
