@@ -183,4 +183,10 @@ final class LaborAppraisalTests: XCTestCase {
         XCTAssertFalse(LaborPhotoAccess.allows(openedAs: "a", current: "a", signedIn: false))
         XCTAssertFalse(LaborPhotoAccess.allows(openedAs: nil, current: "a", signedIn: true))
     }
+
+    func testBasisInTheReadersWordsElseTheKey() {
+        let names = LaborNames(bases: ["uncited_seed": .init(label: "book estimate, no cited source")])
+        XCTAssertEqual(LaborWords.basisWords("uncited_seed", names), "book estimate, no cited source")
+        XCTAssertEqual(LaborWords.basisWords("shop_paper", names), "shop paper")
+    }
 }
