@@ -8,8 +8,6 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-import pandas as pd
-
 path = Path(__file__).with_name('live-finish-33.py')
 spec = importlib.util.spec_from_file_location('live_finish_33', path)
 finish = importlib.util.module_from_spec(spec)
@@ -76,31 +74,16 @@ class InputTimeoutTests(unittest.TestCase):
                 self.assertIsInstance(raised.exception, RuntimeError)
                 self.assertEqual((raised.exception.status, raised.exception.pg_code), (status, code))
 
-    def test_failed_later_chunk_never_scores_or_writes_partial_inputs(self):
-        ids = [f'lot-{i:03}' for i in range(100)]
-        board = pd.DataFrame({'vehicle_id': ids, 'ends_at': ['2026-11-29T00:00:00Z'] * len(ids)})
-        calls = []
-
-        def read(path, key, method, body, **kwargs):
-            calls.append((path, len(body['p_vehicle_ids'])))
-            if len(body['p_vehicle_ids']) == 50 and body['p_vehicle_ids'][0] == ids[0]:
-                return response(body['p_vehicle_ids'])
-            raise timeout()
-
-        env = {'VITE_SUPABASE_URL': 'https://example.test', 'VITE_SUPABASE_ANON_KEY': 'anon',
-               'SUPABASE_SERVICE_ROLE_KEY': 'service'}
-        with patch.dict(os.environ, env), patch.object(finish, 'load_artifacts', return_value={}), \
-             patch.object(finish, 'board', return_value=(board, '2026-11-28T00:00:00Z')), \
-             patch.object(finish, 'read_kinds', return_value={}), \
-             patch.object(finish, 'prepare', side_effect=lambda lots, *_: (lots, [])), \
-             patch.object(finish, 'latest_rows', return_value={}), patch.object(finish, 'due', return_value=ids), \
-             patch.object(finish, 'rest', side_effect=read), patch.object(finish, 'score') as score, \
-             patch.object(finish, 'log'):
-            with self.assertRaises(finish.RestError):
-                finish.run(SimpleNamespace(out=None, dry_run=False))
-        self.assertEqual(calls, [('rpc/live_finish_33_inputs', 100), ('rpc/live_finish_33_inputs', 50),
-                                 ('rpc/live_finish_33_inputs', 50), ('rpc/live_finish_33_inputs', 25)])
-        score.assert_not_called()
+    def test_unscoped_writer_stops_before_any_read_score_or_write(self):
+        for dry_run in (False, True):
+            with self.subTest(dry_run=dry_run), patch.object(finish, 'load_artifacts') as artifacts, \
+                 patch.object(finish, 'board') as board, patch.object(finish, 'read_inputs') as inputs, \
+                 patch.object(finish, 'score') as score, patch.object(finish, 'rest') as rest, \
+                 patch('builtins.open') as output:
+                with self.assertRaisesRegex(SystemExit, 'model 33 paused.*no estimates written'):
+                    finish.run(SimpleNamespace(out='unused.json', dry_run=dry_run))
+                for operation in (artifacts, board, inputs, score, rest, output):
+                    operation.assert_not_called()
 
 
 if __name__ == '__main__':

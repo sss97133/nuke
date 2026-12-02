@@ -5,11 +5,16 @@ import {
   detectGeneration,
   detectTurboDisplacement,
   detectVariant,
+  hardVariantMismatch,
+  hardVariantTags,
   identityFromListingUrl,
+  isFactorySd455,
   isGenerationMismatch,
   isLikelyPartsSale,
+  isReplicaStyleSubject,
   isVariantMismatch,
   recentSaleSanityGuard,
+  replicaStyleCompBoost,
   scoreSimilarity,
 } from "./variants.ts";
 

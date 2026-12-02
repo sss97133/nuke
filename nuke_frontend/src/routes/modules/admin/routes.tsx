@@ -46,6 +46,7 @@ const SourcesDashboard = React.lazy(() => import('../../../pages/admin/SourcesDa
 const AdminPulse = React.lazy(() => import('../../../pages/admin/AdminPulse'));
 const DataPulse = React.lazy(() => import('../../../pages/admin/DataPulse'));
 const QuestionIntelligence = React.lazy(() => import('../../../pages/admin/QuestionIntelligence'));
+const DealerQueue = React.lazy(() => import('../../../pages/admin/DealerQueue'));
 
 const LazyFallback = () => (
   <div style={{ height: '100vh', background: 'var(--bg)' }} />
@@ -110,6 +111,7 @@ const AdminModuleRoutes = () => {
           <Route path="data-quality" element={<DataQualityDashboard />} />
           <Route path="transfers" element={<TransfersDashboard />} />
           <Route path="user-metrics" element={<UserMetrics />} />
+          <Route path="dealer-queue" element={<DealerQueue />} />
           <Route path="question-intelligence" element={<QuestionIntelligence />} />
           <Route path="qi" element={<QuestionIntelligence />} />
         </Route>

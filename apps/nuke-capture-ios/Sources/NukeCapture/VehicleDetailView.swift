@@ -378,6 +378,7 @@ struct VehicleDetailView: View {
     @State private var sales: [Sale] = []          // real sale history (deduped), each → its listing
     @State private var salesError = false
     @State private var pulse: VehiclePulse?        // live arbitrated signal (vehicle_pulse, Realtime)
+    @State private var liveListing: LiveListing?   // owner live card + possible buyers
     @State private var pulseChannel: RealtimeChannelV2?
     @State private var bookendBefore: VehicleGalleryImage?   // earliest dated frame
     @State private var bookendAfter: VehicleGalleryImage?    // latest dated frame
@@ -486,6 +487,7 @@ struct VehicleDetailView: View {
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadBookends() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadEngagement() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadCommentIntel() } }
+        .task(id: belowFoldKey) { if mapContext == nil, loaded, isOwner { await loadLiveListing() } }
         .sheet(item: $provenanceDrill) { drill in
             FieldProvenanceSheet(vehicleId: vehicleId, drill: drill)
         }
@@ -1355,7 +1357,11 @@ struct VehicleDetailView: View {
     // pulsing LIVE dot, the current bid, and a countdown derived client-side from ends_at
     // (TimelineView ticks it each second, always red, d/h/m/s). A real new bid chimes (applyPulse).
     @ViewBuilder private var liveAuctionBanner: some View {
-        if let p = pulse, p.is_live {
+        if let listing = liveListing, listing.isLive {
+            // Owner live card: countdown from auction_events, fresh counts, possible buyers.
+            // Replaces the pulse-only banner so each fact appears once on this page.
+            LiveListingCard.Page(listing: listing)
+        } else if let p = pulse, p.is_live {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 HStack(spacing: 8) {
                     Circle().fill(.red).frame(width: 8, height: 8)
@@ -2128,7 +2134,18 @@ struct VehicleDetailView: View {
     // Hydrate from the canonical row, then subscribe to its Realtime changes. The header
     // re-headlines off the SAME server-arbitrated row the web reads (WEB_PARITY) — the
     // client never reconciles sources. Reconnect re-hydrates (postgres_changes has no replay).
+    private func loadLiveListing() async {
+        guard isOwner else {
+            liveListing = nil
+            return
+        }
+        if case .loaded(let rows) = await LiveListingReader.load() {
+            liveListing = rows.first { $0.garageVehicleId.lowercased() == vehicleId.lowercased() }
+        }
+    }
+
     private func loadPulse() async {
+
         let rows: [VehiclePulse]? = try? await SupabaseService.client
             .from("vehicle_pulse").select()
             .eq("vehicle_id", value: vehicleId).limit(1)
@@ -2934,8 +2951,21 @@ struct FieldProvenance: Decodable {
     // Optional for older reader payloads. These are claim-specific citations,
     // already filtered by the RPC's vehicle and image visibility gates.
     let image_observations: [ImageObservation]?
+    /// The withheld shape (20261125175500): the caller may not read this field; value and evidence are empty.
+    var withheld: Bool? = nil
+    /// "column_not_public" | "field_not_recognized"
+    var withheld_reason: String? = nil
 
     var imageObservations: [ImageObservation] { image_observations ?? [] }
+
+    /// The withheld shape in words, the same on web and iOS (useFieldProvenance.ts withheldFieldWords).
+    static func withheldWords(_ reason: String?) -> String {
+        switch reason {
+        case "column_not_public": return "Private: only the owner and the people tied to this car can see this field."
+        case "field_not_recognized": return "This record has no field by that name."
+        default: return "Withheld for this viewer."
+        }
+    }
 
     var hasSharedImageSource: Bool {
         let citations = imageObservations
@@ -3093,7 +3123,14 @@ struct FieldProvenanceSheet: View {
                     Divider()
                     // Context section: what this value means + how it compares
                     if let ctx = context { contextSection(ctx) }
-                    if let p = prov {
+                    if let p = prov, p.withheld == true {
+                        // A field the caller may not read: private, never "no source" and never an empty card.
+                        Label(FieldProvenance.withheldWords(p.withheld_reason), systemImage: "lock")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                            .accessibilityIdentifier("field-provenance-withheld")
+                    } else if let p = prov {
                         sourceLine(p)
                         if let img = p.source_image_url, !img.isEmpty { sourceImage(img) }
                         if !p.imageObservations.isEmpty { imageObservationsSection(p) }

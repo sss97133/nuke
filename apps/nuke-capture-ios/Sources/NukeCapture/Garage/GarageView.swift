@@ -35,6 +35,7 @@ struct GarageView: View {
     @State private var requests = ReadRequestGuard()
     @State private var openRoute: GarageRoute?
     @StateObject private var activity = GarageActivityStore()
+    @State private var liveByVehicle: [String: LiveListing] = [:]
     @Environment(\.scenePhase) private var scenePhase
 
     private var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -112,6 +113,7 @@ struct GarageView: View {
 
     private func card(_ v: GarageVehicle, timeline: GarageTimeline?) -> some View {
         GarageCard(vehicle: v, timeline: timeline, timelineFailed: timelineFailed, axis: axis,
+                   live: liveByVehicle[v.vehicle_id.lowercased()],
                    onOpen: { openRoute = GarageRoute(id: v.vehicle_id, fromCard: true) })
             .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
             .listRowBackground(Color.clear)
@@ -171,8 +173,10 @@ struct GarageView: View {
         await loadGarage()
         if let vehicles = garage?.vehicles {
             async let read = GarageTimelineReader.read(ids: vehicles.map(\.vehicle_id))
+            async let live = LiveListingReader.load(account: userId)
             await activity.refresh(vehicles: vehicles)
             apply(await read)
+            if case .loaded(let rows) = await live { liveByVehicle = rows.byGarageVehicle() }
         }
         photos = await counted
     }
