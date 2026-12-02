@@ -3,10 +3,10 @@
 // (or vehicle_pulse when that row exists).
 //
 // The garage vehicle and the ingested lot can be different rows (the 1973 Firebird
-// split). The card always opens the garage vehicle. Views and watchers are omitted:
-// those columns on a first-scrape lot can be stale (64 views / 5 watchers) and this
-// client cannot prove they were refreshed. A comment count of 0 is treated as
-// unknown — that value is indistinguishable from "comments were not ingested."
+// split). The card always opens the garage vehicle. A comment, view, or watcher
+// count of 0 is treated as unknown. When a positive count is known it is shown
+// with an as-of clock. The countdown prefers auction_events.auction_end_date over
+// a possibly date-truncated vehicle_pulse.ends_at.
 
 import Foundation
 
@@ -33,6 +33,14 @@ struct LiveListing: Equatable, Identifiable {
     let bidAsOf: Date?
     let endsAt: Date?
     let commentCount: Int?
+    let viewCount: Int?
+    let watcherCount: Int?
+    /// Clock for the comments / views / watchers figures, when any of them is known.
+    let countsAsOf: Date?
+    /// Owner-only possible buyers from possible_buyers_v1. Empty for visitors.
+    let possibleBuyers: [PossibleBuyers.Row]
+    /// Owner-only in-market matches from in_market_buyers_v1. Empty for visitors or on RPC failure.
+    let inMarketBuyers: [InMarketBuyers.Row]
     let evidence: [LiveEvidence]
 
     var id: String { exportId }
@@ -47,6 +55,11 @@ struct LiveListing: Equatable, Identifiable {
     }
 
     var sourceMarkLabel: String { platform }
+
+    /// Single as-of for facts shown on the card (bid and/or counts).
+    var asOf: Date? {
+        [bidAsOf, countsAsOf].compactMap { $0 }.max()
+    }
 }
 
 enum LiveListingURL {
@@ -90,6 +103,9 @@ struct LiveListingSources: Equatable {
         let commentsCount: Int?
         let endsAt: String?
         let updatedAt: String?
+        var pageViews: Int? = nil
+        var watchers: Int? = nil
+        var scrapedAt: String? = nil
     }
     struct Vehicle: Equatable {
         let id: String
@@ -102,6 +118,8 @@ struct LiveListingSources: Equatable {
         let batComments: Int?
         let endsAt: String?
         let updatedAt: String?
+        var batViews: Int? = nil
+        var batWatchers: Int? = nil
     }
     struct Pulse: Equatable {
         let vehicleId: String
@@ -129,6 +147,9 @@ struct LiveListingSources: Equatable {
     var vehicles: [Vehicle]
     var pulses: [Pulse]
     var vehicleEvents: [VehicleEvent]
+    var comments: [PossibleBuyers.Comment] = []
+    /// Garage vehicle id -> in_market_buyers_v1 rows. Empty when the RPC is unavailable.
+    var inMarketBuyers: [String: [InMarketBuyers.Row]] = [:]
 }
 
 enum LiveListingResolve {
@@ -173,7 +194,8 @@ enum LiveListingResolve {
         guard isLive else { return nil }
 
         let bidPick = bid(pulse: pulse, vehicle: vehicle, vehicleEvent: vehicleEvent, event: event)
-        let endsAt = date(pulse?.endsAt) ?? date(event?.endsAt) ?? date(vehicle?.endsAt) ?? date(vehicleEvent?.endsAt)
+        // auction_events.auction_end_date first — pulse.endsAt has been truncated to a date.
+        let endsAt = date(event?.endsAt) ?? date(vehicle?.endsAt) ?? date(vehicleEvent?.endsAt) ?? date(pulse?.endsAt)
 
         var evidence: [LiveEvidence] = [LiveEvidence(table: "listing_exports", id: export.id)]
         if let event { evidence.append(LiveEvidence(table: "auction_events", id: event.id)) }
@@ -193,6 +215,14 @@ enum LiveListingResolve {
             bidAsOf: bidPick?.asOf,
             endsAt: endsAt,
             commentCount: comments(event: event, vehicle: vehicle, vehicleEvent: vehicleEvent),
+            viewCount: views(event: event, vehicle: vehicle),
+            watcherCount: watchers(event: event, vehicle: vehicle),
+            countsAsOf: countsAsOf(event: event, vehicle: vehicle),
+            possibleBuyers: PossibleBuyers.rows(
+                comments: sources.comments,
+                auctionEventId: event?.id,
+                sourceURLs: Set(LiveListingURL.variants(export.url) + LiveListingURL.variants(event?.sourceURL))),
+            inMarketBuyers: sources.inMarketBuyers[export.vehicleId] ?? [],
             evidence: unique(evidence)
         )
     }
@@ -233,6 +263,43 @@ enum LiveListingResolve {
     static func commentsLine(_ count: Int?) -> String? {
         guard let count, count > 0 else { return nil }
         return NukeDisplay.count(count, "comment")
+    }
+
+    /// Comments, views and watchers on one line so each fact appears once.
+    static func activityLine(_ listing: LiveListing) -> String? {
+        let parts = [commentsLine(listing.commentCount), viewsLine(listing.viewCount),
+                     watchersLine(listing.watcherCount)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func viewsLine(_ count: Int?) -> String? {
+        guard let count, count > 0 else { return nil }
+        return NukeDisplay.count(count, "view")
+    }
+
+    static func watchersLine(_ count: Int?) -> String? {
+        guard let count, count > 0 else { return nil }
+        return NukeDisplay.count(count, "watcher")
+    }
+
+    static func views(event: LiveListingSources.Event?, vehicle: LiveListingSources.Vehicle?) -> Int? {
+        if let n = event?.pageViews, n > 0 { return n }
+        if let n = vehicle?.batViews, n > 0 { return n }
+        return nil
+    }
+
+    static func watchers(event: LiveListingSources.Event?, vehicle: LiveListingSources.Vehicle?) -> Int? {
+        if let n = event?.watchers, n > 0 { return n }
+        if let n = vehicle?.batWatchers, n > 0 { return n }
+        return nil
+    }
+
+    static func countsAsOf(event: LiveListingSources.Event?, vehicle: LiveListingSources.Vehicle?) -> Date? {
+        let hasCount = comments(event: event, vehicle: vehicle, vehicleEvent: nil) != nil
+            || views(event: event, vehicle: vehicle) != nil
+            || watchers(event: event, vehicle: vehicle) != nil
+        guard hasCount else { return nil }
+        return date(event?.scrapedAt) ?? date(event?.updatedAt) ?? date(vehicle?.updatedAt)
     }
 
     static func evidenceLine(_ evidence: [LiveEvidence]) -> String? {
