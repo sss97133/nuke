@@ -5,7 +5,7 @@
     "no-color-hex": 13,
     "no-rgb-literal": 16,
     "no-fixed-font-size": 62,
-    "no-custom-shadow": 6,
+    "no-custom-shadow": 5,
     "no-custom-blur": 1,
     "no-hand-rolled-tab-bar": 0
   }
