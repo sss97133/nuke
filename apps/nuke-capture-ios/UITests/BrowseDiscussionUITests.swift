@@ -13,10 +13,10 @@ final class BrowseDiscussionUITests: XCTestCase {
                                  "NUKE_FIXTURE_DISCUSSION_POST": post, "NUKE_FIXTURE_SWITCH_ACCOUNT": switchAccount ? "1" : "0"]
         app.launch()
         let comments = app.buttons["Comments"].firstMatch
-        XCTAssertTrue(comments.waitForExistence(timeout: 20))
+        waitForForegroundAndElement(app, comments)
         for _ in 0..<4 where !comments.isHittable { app.swipeUp() }
         XCTAssertTrue(comments.isHittable); comments.tap()
-        XCTAssertTrue(app.navigationBars["Discussion"].waitForExistence(timeout: 10))
+        waitForForegroundAndElement(app, app.navigationBars["Discussion"], retap: comments)
         return app
     }
 
@@ -63,9 +63,9 @@ final class BrowseDiscussionUITests: XCTestCase {
                                  "NUKE_FIXTURE_CLASSIFIED_SOCIAL": "1"]
         app.launch()
         let comments = app.buttons["Comments"].firstMatch
-        XCTAssertTrue(comments.waitForExistence(timeout: 25), app.debugDescription)
+        waitForForegroundAndElement(app, comments)
         comments.tap()
-        XCTAssertTrue(app.navigationBars["Discussion"].waitForExistence(timeout: 10))
+        waitForForegroundAndElement(app, app.navigationBars["Discussion"], retap: comments)
         XCTAssertTrue(app.staticTexts["A real Nuke fixture comment."].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(app.staticTexts["Retained classified source entry."].exists)
         app.segmentedControls.buttons["Listing"].tap()
