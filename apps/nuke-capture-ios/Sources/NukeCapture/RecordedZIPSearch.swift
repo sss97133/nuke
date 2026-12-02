@@ -9,9 +9,6 @@ struct RecordedZIPSearch: View {
     let term: String
     let make: String?
     let window: MapObservationWindow
-    let observations: [CountyLocationRow]
-    let datesComplete: Bool
-    let datesFailed: Bool
     let showAllDates: () -> Void
     let clear: () -> Void
     let searchAll: () -> Void
@@ -47,10 +44,7 @@ struct RecordedZIPSearch: View {
         let counties: [String]
         let words: [String]
         let make: String?
-        // nil searches all dates. A dated search uses only the listing observations
-        // whose source-linked close fell inside this window.
-        let datedObservations: [UUID]?
-        let waitingForDates: Bool
+        let window: MapObservationWindow
     }
     private struct PageKey: Hashable {
         let request: Request
@@ -77,15 +71,7 @@ struct RecordedZIPSearch: View {
     }
 
     private var request: Request {
-        let words = Self.words(term)
-        let waiting = window != .all && !datesComplete
-        let ids: [UUID]? = window == .all ? nil : waiting ? [] : observations.compactMap { row in
-            guard row.source_type == "listing", row.isEligible, window.includes(row),
-                  let county = row.county_fips, counties.contains(county) else { return nil }
-            let title = row.vehicles.title.lowercased()
-            return words.allSatisfy { title.contains($0) } ? row.id : nil
-        }.sorted { $0.uuidString < $1.uuidString }
-        return Request(zip: zip, counties: counties, words: words, make: make, datedObservations: ids, waitingForDates: waiting)
+        Request(zip: zip, counties: counties, words: Self.words(term), make: make, window: window)
     }
 
     var body: some View {
@@ -93,8 +79,7 @@ struct RecordedZIPSearch: View {
         let key = PageKey(request: current, after: pageRequest == current ? pageAfter : nil, retry: retry)
         let pageReady = loaded == current
         let results = pageReady ? hits : []
-        let finished = pageReady && !current.waitingForDates
-        let failed = (pageReady && failure) || (window != .all && datesFailed)
+        let failed = pageReady && failure
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button(action: clear) { Label("ZIP \(zip)", systemImage: "chevron.backward") }
@@ -108,11 +93,11 @@ struct RecordedZIPSearch: View {
                 Button("All recorded dates in ZIP \(zip)", action: showAllDates)
                     .buttonStyle(.bordered).padding(.horizontal)
             }
-            if !finished && !failed { ProgressView("Reading ZIP \(zip)").padding() }
+            if !pageReady { ProgressView("Reading ZIP \(zip)").padding() }
             if failed {
                 Text("Couldn’t finish reading this area.").foregroundStyle(.secondary).padding(.horizontal)
-                if failure { Button("Retry") { retry += 1 }.padding(.horizontal) }
-            } else if finished && results.isEmpty && nextPage == nil {
+                Button("Retry") { retry += 1 }.padding(.horizontal)
+            } else if pageReady && results.isEmpty && nextPage == nil {
                 Text("No matching vehicles recorded in this ZIP for these filters.")
                     .foregroundStyle(.secondary).padding()
             }
@@ -143,27 +128,9 @@ struct RecordedZIPSearch: View {
         }
         .task(id: key) {
             do {
-                guard !current.waitingForDates else { return }
                 try await Task.sleep(for: .milliseconds(250))
-                let query = current.words.joined(separator: " ")
-                let page: Page
-                if let observations = current.datedObservations {
-                    // Check each dated witness in the same public ZIP membership query,
-                    // before its result cap. A batch cannot match more vehicles than witnesses.
-                    var byVehicle: [UUID: Hit] = [:]
-                    for start in stride(from: 0, to: observations.count, by: 36) {
-                        try Task.checkCancellation()
-                        let ids = Array(observations[start..<min(start + 36, observations.count)])
-                        let batch = try await Self.page(zip: current.zip, counties: current.counties,
-                                                        term: query, make: current.make, after: nil, observations: ids)
-                        guard batch.after == nil else { throw URLError(.cannotParseResponse) }
-                        for hit in batch.vehicles { byVehicle[hit.id] = hit }
-                    }
-                    page = Page(vehicles: byVehicle.values.sorted { $0.id.uuidString < $1.id.uuidString }, after: nil)
-                } else {
-                    page = try await Self.page(zip: current.zip, counties: current.counties,
-                                               term: query, make: current.make, after: key.after, observations: nil)
-                }
+                let seen = key.after != nil && loaded == current ? Set(hits.map(\.id)) : []
+                let page = try await Self.search(current, after: key.after, seen: seen)
                 try Task.checkCancellation()
                 if let after = key.after, loaded == current {
                     guard page.after != after else { throw URLError(.cannotParseResponse) }
@@ -187,6 +154,41 @@ struct RecordedZIPSearch: View {
     struct Page: Decodable {
         let vehicles: [Hit]
         let after: UUID?
+    }
+
+    // Start with public matching vehicles in this ZIP. A photo-only placement has
+    // no listing observation to contribute an auction close. Other placements use
+    // the map's source-matched auction clock, then recheck those exact witnesses.
+    private static func search(_ request: Request, after: UUID?, seen: Set<UUID>) async throws -> Page {
+        let query = request.words.joined(separator: " ")
+        func members(after cursor: UUID?, observations: [UUID]? = nil) async throws -> Page {
+            try await page(zip: request.zip, counties: request.counties, term: query,
+                           make: request.make, after: cursor, observations: observations)
+        }
+        var cursor = after
+        while true {
+            try Task.checkCancellation()
+            let batch = try await members(after: cursor)
+            if request.window == .all { return batch }
+            let ids = batch.vehicles.filter { $0.source != "photo" && !seen.contains($0.id) }.map(\.id)
+            var qualified: [UUID: Hit] = [:]
+            if !ids.isEmpty {
+                let witnesses = try await ZIPLocationReader.datedListingWitnesses(
+                    vehicles: ids, counties: request.counties, window: request.window)
+                for start in stride(from: 0, to: witnesses.count, by: 36) {
+                    try Task.checkCancellation()
+                    let chunk = Array(witnesses[start..<min(start + 36, witnesses.count)])
+                    let verified = try await members(after: nil, observations: chunk)
+                    guard verified.after == nil else { throw URLError(.cannotParseResponse) }
+                    for hit in verified.vehicles { qualified[hit.id] = hit }
+                }
+            }
+            if batch.after == nil || !qualified.isEmpty {
+                return Page(vehicles: batch.vehicles.compactMap { qualified[$0.id] }, after: batch.after)
+            }
+            guard batch.after != cursor else { throw URLError(.cannotParseResponse) }
+            cursor = batch.after
+        }
     }
 
     static func page(zip: String, counties: [String], term: String, make: String?, after: UUID?, observations: [UUID]?) async throws -> Page {
