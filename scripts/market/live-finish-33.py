@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Where Bring a Trailer's live auctions should finish, written to the prediction ledger as model 33.
 
+Production scoring is paused: vehicle-keyed inputs can mix distinct auctions.
+The separate model-32 job and this script's local --build-cache remain available.
+
 Model 33 is model 32's analog read moved by a residual learner. The analog read: the 50 finished BaT lots nearest in bid
 and in the bid's position against the model page's usual finish (same no-reserve flag; same page, make and model year
 preferred) and their weighted median rise from that hour to the close. The learner (boosted trees on ln(final / analog
@@ -880,6 +883,12 @@ def score(T, facts, coms, a):
 
 
 def run(args):
+    # The vehicle-keyed input reader can mix bids and discussion from a prior
+    # auction into the current listing. Do not score, refresh freshness, or
+    # write model 33 until a reviewed episode-scoped input path is deployed.
+    # Model 32 runs independently before this process in the existing job.
+    raise SystemExit('model 33 paused: vehicle-scoped inputs can mix auction episodes; no estimates written')
+
     t0 = time.time()
     anon = os.environ.get('VITE_SUPABASE_ANON_KEY'); service = os.environ.get('SUPABASE_SERVICE_ROLE_KEY')
     if not os.environ.get('VITE_SUPABASE_URL') or not anon or not service:
@@ -923,8 +932,8 @@ if __name__ == '__main__':
     ap.add_argument('--out', help='also save the rows and skips to this JSON file')
     ap.add_argument('--build-cache', action='store_true', help='rebuild the archive history (after the daily archive append) and exit')
     a = ap.parse_args()
-    os.makedirs(ART, exist_ok=True)
     if a.build_cache:
+        os.makedirs(ART, exist_ok=True)
         build_cache()
     else:
         run(a)

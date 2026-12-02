@@ -29,6 +29,49 @@ struct ExplorePriceRail: Equatable {
     let bandStart: Double
     let bandEnd: Double
     let marker: Double
+    /// A sold spread too thin to gate a range (fewer than five sales, or marked thin). Never a range on the
+    /// card: the view draws it dashed and pale with "Few sales, rough guess", and the caption stays "No opinion yet".
+    var rough: RoughBand? = nil
+    /// The cohort is matched on family and year only (AskPosition.match "year" | "decade"), never on drivetrain,
+    /// body or bed configuration, or condition, so a cohort placement is always a loose match today.
+    var looseMatch = false
+
+    struct RoughBand: Equatable {
+        let n: Int
+        let low: Double
+        let high: Double
+        let bandStart: Double
+        let bandEnd: Double
+        let marker: Double
+    }
+
+    /// Where the amount sits against the band. A position against similar sales is not a buy verdict: the
+    /// wording stays neutral ("Under similar sales"), never praise like "cheap".
+    enum Relation: Equatable { case under, within, over }
+
+    var relation: Relation? {
+        guard hasBand else { return nil }
+        if marker < bandStart { return .under }
+        if marker > bandEnd { return .over }
+        return .within
+    }
+
+    /// The card's one plain phrase (five words or fewer) for the relationship the rail draws.
+    var phrase: String? {
+        switch basis {
+        case .projected:
+            return rangeText.map { "Likely " + $0 }
+        case .cohort:
+            switch relation {
+            case .under: return "Under similar sales"
+            case .over: return "Over similar sales"
+            case .within: return "In line with similar sales"
+            case nil: return caption
+            }
+        case .none:
+            return rough != nil ? "Few sales, rough guess" : caption
+        }
+    }
 
     var hasBand: Bool { basis != .none }
     /// A plain price has context too, but there is no range to explain.
@@ -50,7 +93,7 @@ struct ExplorePriceRail: Equatable {
     }
 
     /// The track runs a little beyond the band and the marker so neither sits on an end (AskPlacement's margins).
-    private static func build(basis: Basis, caption: String, low: Double, high: Double, at: Double) -> ExplorePriceRail {
+    static func build(basis: Basis, caption: String, low: Double, high: Double, at: Double) -> ExplorePriceRail {
         let lo = min(low, at) * 0.85
         let hi = max(high, at) * 1.1
         return ExplorePriceRail(basis: basis, caption: caption, low: low, high: high,
@@ -61,8 +104,21 @@ struct ExplorePriceRail: Equatable {
     /// An ask against its cohort's sold p25..p75; thin, short or missing cohorts read "No opinion yet".
     static func cohort(ask: Double?, position: AskPosition?) -> ExplorePriceRail {
         guard let ask, ask.isFinite, ask > 0 else { return .plain(caption: nil) }
-        guard let b = ExploreAnalytics.soldBracket(position) else { return .plain(caption: noOpinion) }
-        return build(basis: .cohort, caption: cohortCaption, low: b.p25, high: b.p75, at: ask)
+        guard let b = ExploreAnalytics.soldBracket(position) else {
+            var out = ExplorePriceRail.plain(caption: noOpinion)
+            out.rough = roughBand(ask: ask, position: position)
+            return out
+        }
+        var out = build(basis: .cohort, caption: cohortCaption, low: b.p25, high: b.p75, at: ask)
+        out.looseMatch = true
+        return out
+    }
+
+    /// A thin sold slice drawn only as a rough hint: at least two sales and a real p25..p75.
+    static func roughBand(ask: Double, position: AskPosition?) -> RoughBand? {
+        guard let s = position?.sold, s.n >= 2, let a = s.p25, let b = s.p75, a > 0, b >= a else { return nil }
+        let r = build(basis: .cohort, caption: "", low: a, high: b, at: ask)
+        return RoughBand(n: s.n, low: a, high: b, bandStart: r.bandStart, bandEnd: r.bandEnd, marker: r.marker)
     }
 
     /// A current bid against the lot's projected hammer band; only from a fresh board, and only while the bid
@@ -119,48 +175,38 @@ struct ExplorePriceRailView: View {
     /// On Liquid Glass the system picks light or dark ink for the backdrop; on the old scrim it is always white.
     var onGlass = false
 
-    private var ink: Color { onGlass ? .primary : .white }
     private var softInk: Color { onGlass ? .secondary : .white.opacity(0.85) }
+    private var inlineInk: Color { onGlass ? .primary : .white.opacity(0.92) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 5) {
             if showsLabel {
                 Text(item.amountLabel)
                     .font(.system(.caption, design: .rounded).weight(.semibold))
                     .foregroundStyle(softInk)
             }
-            Text(LiveBoardView.bidNumber(item.amount))
-                .font(.nukeBigNumber)
-                .foregroundStyle(ink)
-            if rail.hasBand {
-                GeometryReader { geo in
-                    let w = geo.size.width
-                    // One track: the dim line is the scale, the bright segment is the range named below, and the
-                    // ringed dot is this price. Nothing else is drawn on it.
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(onGlass ? Color.secondary.opacity(0.4) : .white.opacity(0.25)).frame(height: 4)
-                        Capsule().fill(Color.accentColor.opacity(0.95))
-                            .frame(width: max(4, w * (rail.bandEnd - rail.bandStart)), height: 8)
-                            .offset(x: w * rail.bandStart)
-                        Circle().fill(.white)
-                            .overlay(Circle().stroke(.black.opacity(0.6), lineWidth: 1.5))
-                            .frame(width: 12, height: 12)
-                            .offset(x: min(max(0, w * rail.marker - 6), max(0, w - 12)))
-                    }
-                    .frame(maxHeight: .infinity)
+            // The relationship is the emphasis: where this amount sits against the range, with the range's
+            // origin mark at the start of the track. The dollar figure is small and never stands alone.
+            if rail.hasBand || rail.rough != nil {
+                HStack(spacing: 6) {
+                    if let url = item.sourceLogoURL { ExploreOriginMark(url: url, name: item.source) }
+                    ExploreRelationTrack(rail: rail)
                 }
-                .frame(height: 14)
             }
-            // What the bright segment is, and its ends, in one line ("Vehicle estimate · $14k – $22k").
-            if let line = ExplorePriceRailView.legend(rail) {
-                Text(line).font(.caption2.weight(.medium).monospacedDigit()).foregroundStyle(onGlass ? Color.secondary : .white.opacity(0.9))
-                    .lineLimit(1).minimumScaleFactor(0.8)
-            }
+            Text(ExplorePriceRailView.inline(item: item, rail: rail))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(inlineInk)
+                .lineLimit(1).minimumScaleFactor(0.8)
         }
-        .frame(maxWidth: 200, alignment: .leading)
+        .frame(maxWidth: 210, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibility))
         .accessibilityHint(Text(rail.hasBand || item.kind == .classified ? "Tap for why this range." : ""))
+    }
+
+    /// "$5,800 · Likely $7.5k – $11.8k": the amount, small, always with what it means against the range.
+    static func inline(item: ExploreFeedItem, rail: ExplorePriceRail) -> String {
+        ExploreCardCopy.inline(item: item, rail: rail)
     }
 
     static func legend(_ rail: ExplorePriceRail) -> String? {
@@ -177,6 +223,66 @@ struct ExplorePriceRailView: View {
         if let caption = rail.caption { parts.append(caption) }
         if let range = rail.rangeText { parts.append(range) }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// The range as one track: the dim capsule is the scale, the bright band is the range the phrase names, the
+/// ringed dot is this amount. A rough (thin) band is dashed and pale.
+struct ExploreRelationTrack: View {
+    let rail: ExplorePriceRail
+    var height: CGFloat = 18
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let band: (Double, Double, Double)? = rail.hasBand ? (rail.bandStart, rail.bandEnd, rail.marker)
+                : rail.rough.map { ($0.bandStart, $0.bandEnd, $0.marker) }
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.22)).frame(height: 6)
+                if let band {
+                    let bw = max(8, w * (band.1 - band.0))
+                    if rail.rough != nil && !rail.hasBand {
+                        Capsule().strokeBorder(.white.opacity(0.7), style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
+                            .frame(width: bw, height: 10)
+                            .offset(x: w * band.0)
+                    } else {
+                        Capsule()
+                            .fill(LinearGradient(colors: rail.basis == .projected
+                                                 ? [Color.accentColor.opacity(0.65), Color.accentColor]
+                                                 : [.white.opacity(0.45), .white.opacity(0.8)],
+                                                 startPoint: .leading, endPoint: .trailing))
+                            .frame(width: bw, height: 10)
+                            .offset(x: w * band.0)
+                    }
+                    Circle().fill(.white)
+                        .overlay(Circle().stroke(.black.opacity(0.55), lineWidth: 1.5))
+                        .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                        .frame(width: 14, height: 14)
+                        .offset(x: min(max(0, w * band.2 - 7), max(0, w - 14)))
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: height)
+    }
+}
+
+/// The origin-of-data mark at its smallest: the venue's real logo file (nuke.ag/source-logos), or its name.
+struct ExploreOriginMark: View {
+    let url: URL
+    let name: String
+    var height: CGFloat = 16
+
+    var body: some View {
+        CachedAsyncImage(url: url, maxPixel: 96) { image in
+            image.resizable().scaledToFit()
+                .frame(height: height - 4)
+                .padding(2)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        } placeholder: {
+            Text(name).font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+        }
+        .accessibilityLabel(Text(name))
     }
 }
 
@@ -310,6 +416,13 @@ struct ExploreWhySheet: View {
                         if let url = why.item.link { Link("Open original listing", destination: url) }
                     }
                 } else {
+                    if why.rail.hasBand || why.rail.rough != nil {
+                        Section { ExploreRelationChart(item: why.item, rail: displayedWhy.rail) }
+                    }
+                    ExploreConfigSection(item: why.item)
+                    if let note = ExploreUserNote.matching(why.item) {
+                        ExploreUserNoteSection(note: note)
+                    }
                     Section {
                         ForEach(ExploreWhyStack.rows(item: why.item, estimate: displayedWhy.estimate, fresh: displayedWhy.fresh)) { row in
                             rowView(row)
@@ -446,6 +559,51 @@ struct ExploreWhySheet: View {
         } catch {
             guard !Task.isCancelled, readGeneration == generation else { return }
             analogs = .failed(ReadFailure.text(error), episode: false)
+        }
+    }
+}
+
+/// Configuration this truck carries, each row named with its origin. Nothing is inferred from photos.
+struct ExploreConfigSection: View {
+    let item: ExploreFeedItem
+    private var traits: ExploreVehicleTraits { .of(item) }
+
+    var body: some View {
+        if !traits.isEmpty {
+            Section("This truck") {
+                if let d = traits.drive {
+                    LabeledContent(d.value.rawValue) { Text(d.origin).foregroundStyle(.secondary) }
+                }
+                if let b = traits.bed {
+                    LabeledContent(b.value.rawValue) { Text(b.origin).foregroundStyle(.secondary) }
+                }
+                if let c = traits.condition {
+                    LabeledContent(c.value) { Text(c.origin).foregroundStyle(.secondary) }
+                }
+            }
+        }
+    }
+}
+
+/// A named expert note, labelled as such. Dollar figures here are the author's, not Nuke's.
+struct ExploreUserNoteSection: View {
+    let note: ExploreUserNote
+
+    var body: some View {
+        Section {
+            Text(note.text)
+            if let floor = note.partsFloor {
+                LabeledContent("Frame and cab") {
+                    Text(ExplorePriceRail.compact(floor) + " · " + note.credit)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(note.credit).font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text(note.credit)
+        } footer: {
+            Text("This is a user note, not a market figure from Nuke.")
         }
     }
 }
