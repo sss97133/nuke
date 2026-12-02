@@ -2,7 +2,7 @@
   "name": "Nuke Asset Advisor",
   "description": "Read-only, citation-first MCP for physical assets (vehicles first). Every claim carries sources, event dates, and confidence.",
   "url": "https://nuke.ag/mcp/advisor",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "protocol": "2025-03-26",
   "transport": "streamable-http",
   "authentication": {
@@ -18,5 +18,23 @@
     "budget_options"
   ],
   "documentation": "https://nuke.ag/llms.txt",
-  "full_connector": "https://nuke.ag/mcp"
+  "full_connector": "https://nuke.ag/mcp",
+  "account_connector": {
+    "name": "Nuke account connection",
+    "url": "https://nuke.ag/mcp",
+    "transport": "streamable-http",
+    "description": "Use this connector for tasks under the user's Nuke account. The user signs in on Nuke and approves the assistant's requested access.",
+    "authentication": {
+      "required": true,
+      "type": "oauth2",
+      "issuer": "https://nuke.ag",
+      "protected_resource_metadata": "https://nuke.ag/.well-known/oauth-protected-resource/mcp",
+      "authorization_server_metadata": "https://nuke.ag/.well-known/oauth-authorization-server",
+      "grant_type": "authorization_code",
+      "code_challenge_method": "S256"
+    },
+    "sign_in_providers": ["facebook", "apple", "google", "github"],
+    "scope_selection": "Request only the permissions needed for the user's task. User sign-in and connector consent are separate steps.",
+    "documentation": "https://nuke.ag/llms.txt"
+  }
 }

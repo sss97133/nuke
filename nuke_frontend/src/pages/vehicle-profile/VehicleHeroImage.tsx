@@ -69,6 +69,7 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
   // passed that selection and must not re-promote a rejected document on error.
   const [failedUrls, setFailedUrls] = useState<Set<string>>(() => new Set());
   const [fullLoaded, setFullLoaded] = useState(false);
+  const [thumbFailed, setThumbFailed] = useState(false);
   const candidates = React.useMemo(() => {
     const seen = new Set<string>();
     const out: string[] = [];
@@ -90,7 +91,7 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
     });
     setFullLoaded(false);
   }, [src]);
-  useEffect(() => { setFullLoaded(false); }, [src]);
+  useEffect(() => { setFullLoaded(false); setThumbFailed(false); }, [src]);
 
   // Build srcset + heroSrc unconditionally (no-photo branch ignores them).
   // Skip Supabase render endpoint for hero — it strips EXIF orientation,
@@ -235,13 +236,14 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
               {/* Image — fixed frame, toggle between contain and cover.
                   Speed: eager+async+fetchpriority=high on LCP candidate.
                   srcset/sizes lets mobile pull a 420w variant. */}
-              {heroThumbSrc && !fullLoaded && (
+              {heroThumbSrc && !fullLoaded && !thumbFailed && (
                 <img
                   src={heroThumbSrc}
                   alt=""
                   aria-hidden
                   loading="eager"
                   decoding="async"
+                  onError={() => setThumbFailed(true)}
                   style={{
                     position: 'absolute',
                     inset: 0,

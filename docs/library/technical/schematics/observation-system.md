@@ -1049,3 +1049,45 @@ ORDER BY vo.observed_at DESC;
 SELECT * FROM vehicle_observations
 WHERE vehicle_match_signals->>'multiple_candidates' = 'true';
 ```
+
+## Public reference source qualification
+
+The existing `index-reference-document` supplied modes retain immutable PDF bytes through `record_supplied_reference_document`. They share `reference_documents` and `document_pages`; the generic `supplied_document` mode emits no vehicle, property or assembly observation. `reference_document_evidence(document_id)` rechecks Storage object/version/hash/size, the canonical supplied-page hash and the source metadata revision. `reference_assembly_evidence(observation_id)` reuses that qualifier before checking its observation binding, assembly shape, part numbers and page excerpts. Both internal qualifiers remain service-only; existing assembly readers retain their current grants. No new source table, queue or writer is introduced.
+
+```mermaid
+flowchart LR
+  PDF[Retained public PDF object/version] --> DOC[reference_documents]
+  DOC --> PAGE[document_pages: canonical supplied pages]
+  DOC --> CUSTODY[reference_document_evidence]
+  PAGE --> CUSTODY
+  PDF --> CUSTODY
+  CUSTODY --> ASSEMBLY[reference_assembly_evidence]
+  OBS[Source-bound assembly observation] --> ASSEMBLY
+  ASSEMBLY --> READER[Existing assembly readers]
+```
+
+A changed title, category, source URL or page count cannot continue to qualify under an old revision. This is source currentness on read; electrical property admission, dependency invalidation and harness calculation release remain separate work. Contract: `supabase/sql/test_reference_document_evidence.sql`; existing source-bound assembly contract also runs the shared qualifier and retains its native concurrency test.
+
+The measured `schema_proposal_key_gate` can also accept canonical `document_pages` as vocabulary prototypes. It calls the shared document qualifier and requires the proposed witness's document ID, full file hash and revision to match the current retained source before checking verbatim text and the category quote rule. A registry row naming `document_pages` does not admit arbitrary page text. The measure records the current document/revision/file/page-text fingerprints. The resistance proposal is a concept request, not a numerical reading or human approval; future numerical intake must enforce conditions and electrical applicability independently. Contract: `supabase/sql/test_wire_reference_property_vocabulary.sql`.
+
+## Conditioned wire reference intake
+
+The existing `ingest-observation` service-only `wire_resistance_reference` mode accepts a reviewed reading selector with explicit dry run. PostgreSQL derives M22759/16 gauge, the selected resistance column, source units, temperature and maximum role from four exact current page spans. The caller supplies no numerical value. The observation keeps the source token, normalized property, clocks and exact interpreter fingerprint; the source guard, typed projection writer and read-time evidence function reuse one typed observation-binding predicate. Generic intake rejects this protected receipt marker.
+
+The two unit cells stay distinct source claims under one exact source-variant condition. They are one documentary source, not independent corroboration. Unit conversion uses the international foot (exactly 0.3048 m; [NIST](https://www.nist.gov/pml/us-surveyfoot)); maximum values normalize upward to 12 significant digits so JSON transport preserves a conservative bound while exact source tokens remain intact. A changed interpreter has a new identity; it does not relabel an older reading.
+
+`wire_resistance_conditions` owns only the source-relative variant and dimensions. `wire_resistance_claims` owns the observation/condition/document revision edge; its composite FK prevents a mismatched condition document. Four `observation_reference_spans` rows bind family, columns, value row and units/temperature to actual retained pages and character spans. Values remain in the existing observation/property owner. All new functions and projection tables are internal; existing observation RLS hides these unbound class-source rows. Stock matching, wiring applicability, operating conditions, ampacity and harness engineering remain separate checks.
+
+Contracts: `test_conditioned_wire_resistance_reference.sql` tests actual typed observation values without inserting testimony; the Deno source-mode tests cover the actual handler/SDK with a mock transport. Live sanctioned source admission and projection readback must still be verified after checked deployment.
+
+The live `observation_witnesses` store requires an image and photo capture method. It is not repurposed for document text. Shared `observation_reference_spans` adds typed public-reference page spans directly to the existing observation owner; it is not a wire-reader value store. The current wire profile enforces its four roles, while future qualified document profiles can reuse the same source-edge owner. No image witness or photo reader behavior changes.
+
+## Catalog-to-page source membership
+
+`index-reference-document`'s `catalog_page_membership` mode calls the service-only `record_catalog_page_membership` owner. It extends the existing `catalog_reference_documents` link, with a catalog-relative ordinal and composite FK to the page and its own reference document. Each link retains an attributed, fingerprinted client comparison of the complete catalog page with the independently retained source; PostgreSQL verifies the source's current qualifier but does not re-render either PDF. `catalog_page_member_evidence` rechecks the catalog, page, source revision and comparison receipt and holds ambiguous or changed sources. Existing whole-document links retain NULL page-specific fields. This is a source edge only: listing, diagram, component, application and vehicle relationships still require their own evidence and folds. Contract: `test_catalog_reference_page_membership.sql`; the client defaults to read-only verification.
+
+## Document page word geometry
+
+The existing `index-reference-document` owner accepts service-only `catalog_page_word_geometry` reads against an already-qualified catalog page. `document_page_word_extractions` binds the page, source revision, attributed extractor version and original geometry fingerprint; `document_page_word_regions` keys each unmodified word and PDF-point rectangle by extraction and ordinal. `catalog_page_word_geometry_evidence` rechecks source membership and compares every stored word with the exact attested geometry. Empty pages and out-of-page boxes remain explicit. The client defaults to no-write preflight and replays one page at a time. Word order is an extractor result, not necessarily stored-text order; no text-span, listing, physical-part, vehicle or fitment edge is inferred. Contract: `test_catalog_page_word_geometry.sql`.
+
+The `catalog_document_page_word_geometry` mode extends these same owners for a page of a qualified whole `catalog_text_source_v1` document. Its fingerprinted client receipt binds the document page, source revision, PDF hash, extractor and reader attribution; the qualifier checks the complete source transcript as well as the stored words. The writer locks the retained source and its pages before admission. Existing catalog-page-mapping evidence retains its original basis. Contracts: `test_catalog_document_page_word_geometry.sql` and `test_catalog_document_word_geometry_backcompat.sql`. This does not add a generic private-manual intake or establish an interpreted listing.
