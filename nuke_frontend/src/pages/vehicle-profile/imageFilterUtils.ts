@@ -146,6 +146,64 @@ export const isIconUrl = (rawUrl: string): boolean => {
   return false;
 };
 
+/**
+ * Promo / editorial graphics that should not win the vehicle profile hero
+ * when a photograph of the vehicle exists. Uses URL, filename and caption
+ * already stored on the image row — no extra reads or writes.
+ *
+ * Typical cases: Monterey Car Week postcards, "welcome" event cards, flyers
+ * and promotional graphics ingested as the first / is_primary gallery file.
+ */
+export type PromoGraphicRecord = {
+  image_url?: string | null;
+  large_url?: string | null;
+  medium_url?: string | null;
+  file_name?: string | null;
+  filename?: string | null;
+  caption?: string | null;
+  source_url?: string | null;
+  category?: string | null;
+  image_type?: string | null;
+  image_category?: string | null;
+  image_context?: string | null;
+  document_classification?: string | null;
+  document_category?: string | null;
+};
+
+export const isPromoGraphic = (value?: string | null, record?: PromoGraphicRecord | null): boolean => {
+  const parts = [
+    value,
+    record?.image_url,
+    record?.large_url,
+    record?.medium_url,
+    record?.file_name,
+    record?.filename,
+    record?.caption,
+    record?.source_url,
+  ].filter((part) => part != null && String(part).trim() !== '');
+  if (parts.length === 0) return false;
+  const text = parts.map((part) => String(part).toLowerCase()).join(' ');
+
+  const kind = [
+    record?.category,
+    record?.image_type,
+    record?.image_category,
+    record?.image_context,
+    record?.document_classification,
+    record?.document_category,
+  ].filter(Boolean).map((part) => String(part).toLowerCase()).join(' ');
+  if (/(?:^|[\s/_-])(promo|promotional|postcard|marketing|advert(?:isement)?|flyer|brochure|event[-_]?graphic|promo[-_]?graphic)(?:$|[\s/_-])/.test(kind)) {
+    return true;
+  }
+
+  if (/car[-_]?week/.test(text)) return true;
+  if (/postcard|post[-_]card/.test(text)) return true;
+  if (/welcome[-_]+to[-_]+/.test(text) && /cards?/.test(text)) return true;
+  if (/[-_]cards?[-_]\d+/.test(text)) return true;
+  if (/(?:^|[\/._-])(promo|promotional|flyer|brochure|advert(?:isement)?s?|event[-_]?graphic|promo[-_]?graphic)(?:$|[\/._-])/.test(text)) return true;
+  return false;
+};
+
 export const filterIconNoise = (urls: string[]): string[] => {
   const arr = Array.isArray(urls) ? urls : [];
   const keep = arr.filter((u) => !isIconUrl(String(u || '')));

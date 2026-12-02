@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { makeStudy, type BidLot, type StudyBid } from './bidMeasurements';
-import { cohortReadings } from './cohortMeasurements';
+import { MODEL_YEAR_BAND, cohortReadings } from './cohortMeasurements';
 import { expressionFromParams, stackBackParams } from './bidExpression';
 import type { OrderBookRead } from './orderBookReader';
 
@@ -69,4 +69,14 @@ it('restricts facet peers without filtering the subject or admitting another epi
   const result=cohortReadings(dataset,read,'model','typical',undefined,new Set(['vehicle-0','vehicle-2','vehicle-5']));
   expect(result.reading).toBe(75); expect(result.result.groups.flatMap(g => g.members.map(m => m.vehicleId))).toEqual(['vehicle-2','vehicle-5']);
   expect(cohortReadings(dataset,read,'model','typical',undefined,new Set()).result.rankValues).toHaveLength(0);
+});
+
+it('the profile default compares within the advisor model-year band (vehicle year ± 2), not every model year',() => {
+  const {dataset,read}=fixture();
+  const far = {...dataset,lots:dataset.lots.map(l => l.id === 'lot-6' ? {...l,vehicleYear:1990} : l)};
+  const band=cohortReadings(far,read,'modelYears','typical'), all=cohortReadings(far,read,'model','typical');
+  expect(MODEL_YEAR_BAND).toBe(2);
+  expect(band.effectiveScope).toBe('modelYears');expect(band.expression.modelYears).toEqual({from:1998,to:2002});
+  expect(all.result.eligibleLots).toBe(5);expect(band.result.eligibleLots).toBe(4);
+  expect(band.result.groups.flatMap(g => g.lotIds)).not.toContain('lot-6');
 });

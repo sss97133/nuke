@@ -17,6 +17,23 @@ export function vinMakeCheckApplies(vin: unknown): boolean {
 }
 
 
+/**
+ * Marques one manufacturer identifier legitimately covers across a rebrand. Ram became its own marque in 2010:
+ * the same Chrysler/FCA truck WMIs (1C6, 3C6, 3C7, 1D7, 3D7) carry both "Dodge Ram" and "RAM" claims, so a decoder
+ * reading "Dodge" from the prefix is not counterevidence to a seller's "RAM" (or the reverse). Measured 2026-12-01:
+ * PurpleWave FP3161, a 2019 RAM 1500 Classic (1C6RR7GT4KS589574), was rejected as vin_make_mismatch on every poll
+ * from 2026-11-13, and because the feed cursor does not advance past a failed lot, nothing else from PurpleWave landed.
+ */
+const SHARED_MARQUES: string[][] = [["Dodge", "RAM"]];
+
+function sameMarqueFamily(a: string | null, b: string | null): boolean {
+  if (!a || !b) return false;
+  return SHARED_MARQUES.some(group => {
+    const g = group.map(m => normalizeMake(m));
+    return g.includes(a) && g.includes(b);
+  });
+}
+
 /** Compatibility check only. An ambiguous manufacturer never becomes a vehicle make. */
 export function vinMakeConflict(vin: unknown, claimed: unknown, decoded: VINDecodeResult) {
   if (!vinMakeCheckApplies(vin) || typeof claimed !== "string") return null;
@@ -30,6 +47,7 @@ export function vinMakeConflict(vin: unknown, claimed: unknown, decoded: VINDeco
   const candidates = decoded.make ? [decoded.make] : decoded.manufacturer_make_candidates ?? [];
   const supported = candidates.map(value => normalizeMake(value)).filter(Boolean);
   if (!claimedMake || !supported.length || supported.includes(claimedMake)) return null;
+  if (supported.some(make => sameMarqueFamily(make, claimedMake))) return null;
   return { expected: supported.join(" / "), claimed: claimedMake,
     basis: decoded.make ? "VIN prefix" : "WMI manufacturer compatibility" };
 }
