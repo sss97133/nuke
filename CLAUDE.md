@@ -1,1 +1,2 @@
 @AGENTS.md
+@docs/PRODUCT_BRIEF.md

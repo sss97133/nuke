@@ -7,8 +7,9 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
-import { getVehicleIdentityTokens, type VehicleIdentitySource } from '../../utils/vehicleIdentity';
+import { type VehicleIdentitySource } from '../../utils/vehicleIdentity';
 import type { ProfileDocument } from '../../kit';
+import { canonicalIdentityTokens, displayPriceLabel, type ListingDisplayContext } from './canonicalDisplayName';
 // The kit index exports the Section component under the same name, which hides this type there.
 import type { Section } from '../../kit/types';
 
@@ -50,8 +51,18 @@ export function isProfileRead(x: unknown): x is ProfileRead {
   });
 }
 
+export type { ListingDisplayContext };
+
+function listingFrom(read: ProfileRead, listing?: ListingDisplayContext): ListingDisplayContext {
+  return {
+    ...listing,
+    description: listing?.description || read.description?.text || null,
+  };
+}
+
 /** The read's document as the kit renders it. */
-export function profileDocumentFrom(read: ProfileRead, priceOwnedByLiveStack: boolean): ProfileDocument {
+export function profileDocumentFrom(read: ProfileRead, priceOwnedByLiveStack: boolean, listing?: ListingDisplayContext): ProfileDocument {
+  const context = listingFrom(read, listing);
   return {
     vehicle_id: read.vehicle_id,
     viewer: read.viewer,
@@ -59,17 +70,21 @@ export function profileDocumentFrom(read: ProfileRead, priceOwnedByLiveStack: bo
     sections: read.sections.map((section): Section => {
       if (section.kind !== 'masthead') return section;
       const { identity_source, ...rest } = section;
-      const tokens = getVehicleIdentityTokens(identity_source, { transmissionStrategy: 'never' });
+      const tokens = canonicalIdentityTokens(identity_source, context);
       // The tribute marker opens the existing trim line items; the record still carries is_replica.
       const differentiators = tokens.differentiators.map(token => identity_source.is_replica && token.kind === 'trim'
         ? { ...token, value: token.value.replace(/-Style$/, '*') } : token);
+      const yearToken = tokens.primary.find(t => t.kind === 'year')?.value;
+      const year = yearToken && /^\d{4}$/.test(yearToken) ? Number(yearToken) : rest.year;
       return {
         ...rest,
+        year,
+        make: tokens.primary.find(t => t.kind === 'make')?.value ?? rest.make ?? null,
         identity: { primary: tokens.primary, differentiators },
         model: tokens.primary.find(t => t.kind === 'model')?.value ?? rest.model ?? null,
         transmissionModel: identity_source.transmission_model?.trim() || null,
         price: priceOwnedByLiveStack ? null : rest.price ?? null,
-        priceLabel: priceOwnedByLiveStack ? null : rest.priceLabel ?? null,
+        priceLabel: priceOwnedByLiveStack ? null : displayPriceLabel(rest.priceLabel ?? null, context) ?? null,
       };
     }),
   };
@@ -90,7 +105,7 @@ export function useProfileRead(vehicleId: string | undefined) {
   });
 }
 
-export function useProfileDocument(vehicleId: string | undefined, priceOwnedByLiveStack: boolean): ProfileDocument | null {
+export function useProfileDocument(vehicleId: string | undefined, priceOwnedByLiveStack: boolean, listing?: ListingDisplayContext): ProfileDocument | null {
   const { data } = useProfileRead(vehicleId);
-  return useMemo(() => (data ? profileDocumentFrom(data, priceOwnedByLiveStack) : null), [data, priceOwnedByLiveStack]);
+  return useMemo(() => (data ? profileDocumentFrom(data, priceOwnedByLiveStack, listing) : null), [data, priceOwnedByLiveStack, listing]);
 }
