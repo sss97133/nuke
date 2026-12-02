@@ -109,7 +109,8 @@ struct RecordedZIPSearch: View {
                             VehicleDetailView(vehicleId: hit.id.uuidString.lowercased(), embedInNavigationStack: false)
                         } label: {
                             NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(hit.vehicle.primary_image_url, width: 450),
-                                            name: hit.vehicle.title, detail: hit.evidenceLabel)
+                                            name: hit.vehicle.title, year: hit.vehicle.year, make: hit.vehicle.make,
+                                            detail: hit.evidenceLabel, vehicleId: hit.id.uuidString.lowercased())
                         }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal)
