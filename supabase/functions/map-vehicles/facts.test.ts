@@ -63,9 +63,13 @@ Deno.test("shaping: keyed areas with avg, unkeyed and undated apart, totals whol
 
 Deno.test("selected ZIP search preserves area, make and vehicle words", () => {
   const params = { zip: "01234", counties: ["25003", "25003"], query: "1984 K-10", make: "Chevrolet" };
-  assertEquals(zipSearchArgs(params), ["01234", ["25003"], ["1984", "k", "10"], "Chevrolet", null]);
+  assertEquals(zipSearchArgs(params), ["01234", ["25003"], ["1984", "k", "10"], "Chevrolet", null, null]);
   assertThrows(() => zipSearchArgs({ ...params, zip: "1234" }));
   assertThrows(() => zipSearchArgs({ ...params, counties: [] }));
   assertThrows(() => zipSearchArgs({ ...params, query: "++" }));
   assertThrows(() => zipSearchArgs({ ...params, after: "expired" }));
+  const witness = "00000000-0000-4000-8000-000000000001";
+  assertEquals(zipSearchArgs({ ...params, observations: [witness] })[5], [witness]);
+  assertThrows(() => zipSearchArgs({ ...params, observations: ["invalid"] }));
+  assertThrows(() => zipSearchArgs({ ...params, observations: Array(37).fill(witness) }));
 });

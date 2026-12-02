@@ -16,9 +16,12 @@ export function zipSearchArgs(params: Record<string, unknown>): unknown[] {
   if (!words?.length) throw new Error("Enter a vehicle year, make or model.");
   const make = params.make ?? null, after = params.after ?? null;
   if (make !== null && (typeof make !== "string" || make.length > 120)) throw new Error("Invalid make.");
-  if (after !== null && (typeof after !== "string" ||
-      !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(after))) throw new Error("Invalid page.");
-  return [zip, [...new Set(counties)], words, make, after];
+  const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+  if (after !== null && (typeof after !== "string" || !uuid.test(after))) throw new Error("Invalid page.");
+  const observations = params.observations ?? null;
+  if (observations !== null && (!Array.isArray(observations) || observations.length > zipPageSize ||
+      !observations.every((id) => typeof id === "string" && uuid.test(id)))) throw new Error("Invalid auction location records.");
+  return [zip, [...new Set(counties)], words, make, after, observations];
 }
 
 export const zipSearchSql = `
@@ -34,6 +37,7 @@ export const zipSearchSql = `
            OR substring(btrim(o.postal_code),1,5) = o.zcta)
       AND (o.zcta = $1 OR (o.source_type <> 'exif' AND btrim(o.postal_code) ~ ('^' || $1 || '(-[0-9]{4})?$')))
       AND ($5::uuid IS NULL OR o.vehicle_id > $5)
+      AND ($6::uuid[] IS NULL OR (o.source_type = 'listing' AND o.id = ANY($6::uuid[])))
     GROUP BY o.vehicle_id
   )
   SELECT v.id, v.year, v.make, v.model, v.trim, v.primary_image_url, v.city, v.state,
