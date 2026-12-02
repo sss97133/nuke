@@ -235,10 +235,9 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
 
 ## Writes and deploys
 Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
-- **Schema, cron and SQL functions.** Write a migration file, make one commit, and push it yourself.
-  - Before pushing, check that `gh run list --workflow supabase-deploy.yml` is idle, and tell the other
-    sessions "pushing <sha>, <file>".
-  - One migration per commit per push: CI applies only the last commit's new files.
+- **Schema, cron and SQL functions.** A migration file in a PR, merged like any other change (see **Merge policy**).
+  Merges may follow each other quickly: `supabase-deploy.yml` diffs from the last run that reached its apply step
+  (`scripts/ci/deploy-base.mjs`), so a run GitHub replaced while pending rides the next one.
   - Set `statement_timeout` and `lock_timeout` in any migration that can wait on a lock (the pooler
     default is 10 s).
   - Create a simple view in `public` (one table, no aggregate) `WITH (security_invoker = true)`. The
@@ -400,10 +399,6 @@ The only hard rails:
   daily backups and point-in-time recovery, when enabled on the project, remain the whole-database
   restore path; they do not replace this step.
 - Never force-push to `main`.
-
-`/workspace/bin/safe-merge.sh <pr> [repo-dir]` may squash-merge immediately once the PR is 0 commits
-behind `origin/main` and every check is success or skipped. It does not add an approval gate and does
-not replace merging on green.
 
 Secrets and private data never enter the repository (see Invariants). Never hand-apply a migration or
 function deploy, and never change compute, plan or disk.
