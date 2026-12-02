@@ -53,6 +53,7 @@ const log = (rec) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hoursAgo = (iso) => (Date.now() - Date.parse(iso)) / 36e5;
 
+const OWNER = process.env.TRAIN_OWNER ?? 'sss97133';
 const OK = new Set(['SUCCESS', 'SKIPPED', 'NEUTRAL']);
 const BAD = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE']);
 const HOLD_TITLE = /do not merge|not applied|^concept\(/i;
@@ -85,6 +86,27 @@ function tableRows(t) {
       `select c.reltuples::bigint as n from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = '${schema}' and c.relname = '${table}'`]));
     return out.length ? Math.max(Number(out[0].n), 0) : 0; // not there yet: the PR creates it elsewhere
   } catch { return NaN; }
+}
+
+// A migration's DO-block guards (anchors such as "vehicle_labor_appraisal is not at 20261125073000; rebase", or a
+// dependency "needs X first") run in a READ ONLY transaction against live before the merge, through q.sh. P0001 is the
+// guard refusing; 25006 (a write in a read-only transaction) and errors from objects the same file creates earlier are
+// not refusals. 2026-12-02: #3875 and #3877 merged and their deploys refused on exactly these guards.
+export function doBlocks(sql) {
+  return [...sql.matchAll(/\bdo\s+(\$[a-z_]*\$)[\s\S]*?\1\s*;/gi)].map((m) => m[0]);
+}
+function guardRefusals(migs) {
+  const out = [];
+  for (const m of migs) for (const block of doBlocks(m.sql)) {
+    let res = '';
+    try {
+      res = sh('bash', [join(REPO_DIR, 'scripts/data/q.sh'),
+        `begin transaction read only; set local statement_timeout = '15s'; ${block} rollback;`]);
+    } catch (e) { res = String(e.stdout || e.message); }
+    const msg = (res.match(/ERROR:\s+P0001:\s+([^\n\\]+)/) || [])[1];
+    if (msg) out.push(`${m.path.split('/').pop()}: ${msg}`);
+  }
+  return out;
 }
 
 function prFiles(n) {
@@ -158,7 +180,7 @@ async function main() {
     for (const { number: n } of prs) {
       if (merged >= MAX) break;
       const view = () => JSON.parse(gh('pr', 'view', String(n), '--json',
-        'number,title,isDraft,labels,headRefOid,mergeable,commits,statusCheckRollup,createdAt'));
+        'number,title,isDraft,labels,headRefOid,mergeable,commits,statusCheckRollup,createdAt,author'));
       // GitHub recomputes mergeability lazily after main moves: UNKNOWN until asked again.
       let p = view();
       for (let i = 0; i < 6 && p.mergeable === 'UNKNOWN'; i++) { await sleep(5e3); p = view(); }
@@ -190,6 +212,14 @@ async function main() {
         label(n, 'train:index', `Merge train: this PR builds ${idx.join(', ')} inside the deploy (120 s timeout). Pre-build it CONCURRENTLY, then remove the \`train:index\` label.`);
         skip('plain index', { idx }); continue;
       }
+      // Only the owner's own PRs run their SQL against production, even read-only (the repo is public).
+      if (migs.length && p.author?.login === OWNER) {
+        const refused = guardRefusals(migs);
+        if (refused.length) {
+          label(n, 'train:guard', `Merge train: this PR's migration guard refuses against live (read-only check):\n${refused.map((r) => '- ' + r).join('\n')}\nRebuild it on the current definition or merge its prerequisite first, push, and remove the \`train:guard\` label.`);
+          skip('guard refuses on live', { refused }); continue;
+        }
+      } else if (migs.length) { skip('migration from a non-owner author'); continue; }
       if (migs.length) {
         const mine = new Set(migs.map((m) => m.path));
         const since = own[0]?.committedDate ?? p.createdAt;

@@ -28,3 +28,9 @@ test('only non-concurrent index builds are held', () => {
     create unique index c_idx on t (k);`;
   assert.deepEqual(plainIndexes(sql), ['a_idx on public.vehicles', 'c_idx on t']);
 });
+
+test('DO blocks are found whole, with any dollar tag', async () => {
+  const { doBlocks } = await import('./merge-train.mjs');
+  const sql = `BEGIN;\nDO $guard$ BEGIN IF x THEN RAISE EXCEPTION 'a; b'; END IF; END $guard$;\ncreate table t();\ndo $$ begin perform 1; end $$;\nCOMMIT;`;
+  assert.deepEqual(doBlocks(sql).map((b) => b.slice(0, 9)), ['DO $guard', 'do $$ beg']);
+});
