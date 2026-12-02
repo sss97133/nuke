@@ -43,6 +43,10 @@ const CALL_DB = join(HOME, 'Library/Application Support/CallHistoryDB/CallHistor
 const STATE_DIR = process.env.THREAD_RELAY_STATE_DIR || join(HOME, '.nuke-thread-relay');
 const STATE_FILE = join(STATE_DIR, 'state.json');
 const FIRST_RUN_DAYS = 30;
+// A run stops landing at its budget and closes its run row; the next run carries on (every write is idempotent).
+// launchd-entry.mjs kills the child at 290 s, so the budget leaves room to close.
+const DEADLINE = Date.now() + Number(process.env.THREAD_RELAY_BUDGET_MS ?? 200000);
+const outOfTime = () => Date.now() > DEADLINE;
 
 if (!URL_ || !KEY || !/^[0-9a-f-]{36}$/.test(OPERATOR ?? '')) {
   console.error('thread-relay: needs SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and THREAD_RELAY_OPERATOR_USER_ID');
@@ -138,6 +142,7 @@ async function main() {
       }
     }
     for (const p of proposals.values()) {
+      if (outOfTime()) { counts.budget_stop = true; break; }
       counts.proposals++;
       if (DRY) { console.log(`dry-run proposal vehicle=${p.vehicle_id} basis=${p.basis} rowid=${p.rowid}`); continue; }
       const r = await rpc('thread_relay_propose_link_v1', {
@@ -184,6 +189,7 @@ async function main() {
         p_observation_id: obs, p_reason: reason }));
       let lastOperatorText = null;
       for (const m of msgs) {
+        if (outOfTime()) { counts.budget_stop = true; blocked = true; break; }
         const mkey = `msg:${safeKey(m.guid)}`;
         if (m.is_from_me === 1) {
           if (m.amt === 0 && m.body) lastOperatorText = { text: m.body, guid: m.guid, at: m.at };
@@ -245,6 +251,7 @@ async function main() {
 
     // 3. Calls on linked handles.
     for (const link of links) {
+      if (outOfTime()) { counts.budget_stop = true; break; }
       const since = (new Date(link.valid_from).getTime() - Number(S.call_lookback_days ?? 14) * 86400000 - Date.UTC(2001, 0, 1)) / 1000;
       for (const c of calls.prepare(`select ZDATE, ZDURATION, ZORIGINATED, ZANSWERED, ZCALLTYPE, ZSERVICE_PROVIDER, ZADDRESS,
           ZUNIQUE_ID from ZCALLRECORD where ZDATE >= ? and ZUNIQUE_ID is not null order by ZDATE`).all(since)) {
