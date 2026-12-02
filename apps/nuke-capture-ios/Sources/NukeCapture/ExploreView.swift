@@ -94,6 +94,8 @@ struct ExploreView: View {
         Binding(get: { query }, set: { query = $0 })
     }
 
+    @State private var mapZIP: String?
+    @State private var allAreas = false
     @State private var metros: [MarketMetro] = []
     @State private var results: [VehicleHeaderRow] = []
     @State private var loadingFeed = false
@@ -117,7 +119,8 @@ struct ExploreView: View {
         let term = query.trimmingCharacters(in: .whitespaces)
         // Keep ZIP entry on the map, including intermediate digits while typing.
         // Vehicle searches still use the established result/cohort destinations.
-        if lens == .map && !term.isEmpty && term.count <= 10 &&
+        if lens == .map && mapZIP != nil && !allAreas { return false }
+        if lens == .map && !allAreas && !term.isEmpty && term.count <= 10 &&
             term.allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "-" }) { return false }
         guard lens == .search || lens == .map else { return false }
         return term.count >= 2
@@ -271,7 +274,19 @@ struct ExploreView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if isSearching {
+                if lens == .map {
+                    marketLanding.accessibilityHidden(isSearching).overlay {
+                        if isSearching {
+                            VStack(alignment: .leading, spacing: 0) {
+                                if let mapZIP {
+                                    Button("Back to ZIP \(mapZIP)") { allAreas = false }.padding(.horizontal)
+                                }
+                                searchResults
+                            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(.background)
+                        }
+                    }
+                } else if isSearching {
                     searchResults
                 } else if lens == .search {
                     searchStart
@@ -323,7 +338,10 @@ struct ExploreView: View {
                                   injectedNodes: page.nodes,
                                   injectedTitle: page.title)
             }
-            .task(id: query) {
+            .onChange(of: query) { _, value in
+                if value.isEmpty { allAreas = false }
+            }
+            .task(id: isSearching ? query : "") {
                 let term = query.trimmingCharacters(in: .whitespaces)
                 let request = beginSearch()
                 guard isSearching else { return }
@@ -343,7 +361,7 @@ struct ExploreView: View {
         case .browse:   ExploreFeedView()
         // The live board by clock, the reader the web Market tab stands on.
         case .auctions: LiveBoardView()
-        case .map:      MarketMapView(query: queryBinding)
+        case .map:      MarketMapView(query: queryBinding, selectedZIP: $mapZIP, searchingArea: !allAreas, searchAll: { allAreas = true })
         case .trends:   MarketTreemapView()
         case .search:   searchStart
         }
