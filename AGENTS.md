@@ -438,6 +438,12 @@ function deploy, and never change compute, plan or disk.
   per agent). It is reloaded from GitHub every 10 minutes by `.github/workflows/pr-surfaces.yml`, which also comments
   on each PR the files it shares. Work that is not pushed to a branch on GitHub is invisible to every other agent:
   push a branch and open the PR early, whatever tool you run in (Claude, Codex, Cursor, Grok, Muse).
+- For an owner-requested close-out of inactive unfinished work, use
+  `scripts/agent-worktree-closeout.py`: private `snapshot`, independent `verify`,
+  guarded `retire`, and `restore`. Keep records outside the public checkout under
+  `~/nuke-logs/workspace-archive/`. Recovery commits preserve working and staging
+  state; they are private backups, not reviewed changes or completed requirements.
+  Keep active task/runtime paths in the required protected-path manifest.
 - `.claude/LANES.md` is retired (2026-12-02): `v_surface_contention` above is the lane list, and there is
   no pre-push messaging. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
   `claude-log-done` (both local). Codex lanes keep their working receipts under `~/nuke-logs/<lane>/`.
