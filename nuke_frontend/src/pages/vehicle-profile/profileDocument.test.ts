@@ -97,3 +97,57 @@ describe('isProfileRead', () => {
     expect(isProfileRead({ vehicle_id: 'v', viewer: 'anon', sections: [] })).toBe(false);
   });
 });
+
+describe('profileDocumentFrom listing display', () => {
+  it('names a 911T Targa from the listing instead of a bare 911', () => {
+    const doc = profileDocumentFrom({
+      ...read,
+      description: { text: 'This 1970 Porsche 911T Targa was refurbished in 2020.', length: 52, source: { kind: 'listing', url: 'https://bringatrailer.com/listing/x', method: 'html_description_capture' }, observed_at: '2026-11-14T00:00:00+00:00' },
+      sections: [{ ...read.sections[0], identity_source: { year: 1970, make: 'Porsche', model: '911T Targa 5-Speed', normalized_model: '911' }, year: 1970, make: 'Porsche', model: '911' } as ProfileRead['sections'][number], strip],
+    }, false, { listingTitle: '1970 Porsche 911T Targa 5-Speed' });
+    const masthead = doc.sections[0];
+    if (masthead.kind === 'masthead') {
+      expect(masthead.identity.primary.map(t => t.value).join(' ')).toMatch(/911T Targa/);
+      expect(masthead.model).toMatch(/911T Targa/);
+    }
+  });
+
+  it('names a Carrera RS when the record was normalized to 911', () => {
+    const doc = profileDocumentFrom({
+      ...read,
+      description: { text: 'This 1995 Porsche 911 Carrera RS is one of approximately 1,014 examples produced.', length: 80, source: { kind: 'listing', url: 'https://bringatrailer.com/listing/x', method: 'html_description_capture' }, observed_at: null },
+      sections: [{ ...read.sections[0], identity_source: { year: 1995, make: 'Porsche', model: '911 Carrera RS', normalized_model: '911' }, year: 1995, make: 'Porsche', model: '911' } as ProfileRead['sections'][number], strip],
+    }, false, { batListingTitle: '1995 Porsche 911 Carrera RS' });
+    const masthead = doc.sections[0];
+    if (masthead.kind === 'masthead') expect(masthead.model).toBe('911 Carrera RS');
+  });
+
+  it('titles a Corvette Coupe and labels a high bid Reserve not met', () => {
+    const doc = profileDocumentFrom({
+      ...read,
+      description: { text: 'This 1994 Chevrolet Corvette coupe has been driven 28k miles.', length: 60, source: { kind: 'listing', url: 'https://bringatrailer.com/listing/x', method: 'html_description_capture' }, observed_at: null },
+      sections: [{ ...read.sections[0], identity_source: { year: 1994, make: 'Chevrolet', model: 'Corvette Coupe', normalized_model: 'Corvette', series: 'Corvette & Convertible' }, year: 1994, make: 'Chevrolet', model: 'Corvette', price: { value: 6800, unit: 'USD', source: { kind: 'listing', url: 'https://bringatrailer.com/listing/x', label: 'BRING A TRAILER', method: 'bid' }, observed_at: null, trust: 0.7 }, priceLabel: 'High bid' } as ProfileRead['sections'][number], strip],
+    }, false, { listingTitle: '28k-Mile 1994 Chevrolet Corvette Coupe', bodyStyle: 'Coupe', auctionOutcome: 'reserve_not_met', reserveStatus: 'reserve_not_met' });
+    const masthead = doc.sections[0];
+    if (masthead.kind === 'masthead') {
+      expect(masthead.model).toBe('Corvette Coupe');
+      expect(masthead.identity.differentiators.map(t => t.value).join(' ')).not.toMatch(/Convertible/i);
+      expect(masthead.priceLabel).toBe('Reserve not met');
+      expect(masthead.price?.value).toBe(6800);
+    }
+  });
+
+  it('does not title a Mark III listing as Mark II', () => {
+    const doc = profileDocumentFrom({
+      ...read,
+      description: { text: 'This 1958 Lincoln Continental Mark III convertible is one of 3,048 examples produced for the model year.', length: 100, source: { kind: 'listing', url: 'https://bringatrailer.com/listing/x', method: 'html_description_capture' }, observed_at: null },
+      sections: [{ ...read.sections[0], identity_source: { year: 1958, make: 'Continental', model: 'Mark III Convertible', normalized_model: 'Mark II' }, year: 1958, make: 'Continental', model: 'Mark II' } as ProfileRead['sections'][number], strip],
+    }, false, { listingTitle: '1958 Lincoln Continental Mark III Convertible', bodyStyle: 'Convertible' });
+    const masthead = doc.sections[0];
+    if (masthead.kind === 'masthead') {
+      expect(masthead.identity.primary.map(t => t.value).join(' ')).toMatch(/Mark III/);
+      expect(masthead.identity.primary.map(t => t.value).join(' ')).not.toMatch(/Mark II(?!I)/);
+      expect(masthead.model).toMatch(/Mark III/);
+    }
+  });
+});

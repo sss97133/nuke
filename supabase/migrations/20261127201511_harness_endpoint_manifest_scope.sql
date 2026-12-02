@@ -1,0 +1,7 @@
+-- Superseded before successful application by
+-- 20261127204956_harness_endpoint_manifest_scope_supported.sql.
+-- The original transaction rolled back in deployment 46065934164 because
+-- hosted postgres cannot alter internal RI system triggers. This historical
+-- timestamp performs no DDL; the replacement installs supported native FKs.
+-- Retain the filename so the normal added-file deploy plan sees the replacement
+-- as an addition rather than excluding a detected rename.

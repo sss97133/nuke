@@ -63,20 +63,20 @@ export const ORDER_BOOK_STACK: StackDefinition = {
     },
     {
       id: 'key', name: 'Key', state: 'reader',
-      holds: 'Bid to identity (external_identity_id) and bid to lot (auction_event_id), both keyed 2026-10-06.',
-      reader: 'external_identities by key; the lot row keys its seller and winner where they resolve',
+      holds: 'Each selected book entry’s validated platform identity, exact auction and supporting bid records.',
+      reader: 'lot_order_book_read(auction, request): SQL entry relationships; current lot seller and winner keys are separate context',
       missing: null,
     },
     {
       id: 'dimension', name: 'Dimension', state: 'partial',
-      holds: 'Comment stance: bid, reservation price, refusal, question.',
-      reader: 'comment kind as the comment builder writes it (amount: bid; seller author: seller response; "?": question)',
-      missing: 'Stance from the text fold: a stated price ("I would pay X") as a reservation price, "too rich" as a refusal. No reader classifies comments that way.',
+      holds: 'Captured discussion volume, text and media coverage, literal text patterns and keyed participants.',
+      reader: 'popup_vehicle_intel(vehicle, auction, request): bounded SQL measurements and source evidence; stance remains unmeasured',
+      missing: 'Stance from the text fold: a stated price ("I would pay X") as a reservation price, "too rich" as a refusal. This view does not provide a qualified measurement of that stance.',
     },
     {
       id: 'fold', name: 'Fold', state: 'reader',
-      holds: 'Per lot, at every bid: the implied demand curve (identities that revealed a price at or above P), the price, the time to close.',
-      reader: "computed on each read from this lot's log only (one lot, bounded); no stored fold table",
+      holds: 'Captured running high bid through posted time, and each selected entry’s highest revealed bid. Willingness to pay is unmeasured.',
+      reader: 'lot_order_book_read(auction, request): bounded SQL path and selected book, recomputed against explicit input clocks; no stored fold writes',
       missing: null,
     },
     {
