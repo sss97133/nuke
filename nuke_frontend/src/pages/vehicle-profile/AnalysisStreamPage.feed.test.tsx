@@ -26,16 +26,14 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-it('reads only standing readings: not superseded, not automatic tier, untiered rows kept', async () => {
+it('reads deep readings through the feed, never the observations table', async () => {
   await act(async () => {
     root.render(<MemoryRouter initialEntries={[`/vehicle/${vehicleId}/analysis-stream`]}>
       <Routes><Route path="/vehicle/:vehicleId/analysis-stream" element={<AnalysisStreamPage />} /></Routes>
     </MemoryRouter>);
   });
-  const reads = urls.filter((u) => u.pathname === '/rest/v1/vehicle_observations');
-  expect(reads.length).toBeGreaterThan(0);
-  for (const u of reads) {
-    expect(u.searchParams.get('is_superseded')).toBe('not.is.true');
-    expect(u.searchParams.get('or')).toBe('(agent_tier.is.null,agent_tier.neq.subscription automatic)');
-  }
+  // The feed applies the standing-reading filter (not superseded, not automatic tier) and the image rules itself.
+  expect(urls.filter((u) => u.pathname === '/rest/v1/vehicle_observations')).toHaveLength(0);
+  const feed = urls.filter((u) => u.pathname === '/rest/v1/rpc/vehicle_deep_reading_feed');
+  expect(feed.length).toBeGreaterThan(0);
 });
