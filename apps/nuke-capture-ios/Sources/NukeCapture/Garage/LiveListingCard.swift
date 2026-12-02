@@ -1,6 +1,7 @@
 // LiveListingCard.swift — the Live now face for a garage vehicle. Bid, time left,
 // comment / view / watcher counts when known, an as-of clock, evidence ids, and
-// (on the full card and vehicle page, owner-only) the possible_buyers_v1 list.
+// (on the full card and vehicle page, owner-only) the possible_buyers_v1 list
+// and the in_market_buyers_v1 similar-lot matcher.
 // No chevron. A tap on the profile card opens the garage vehicle page.
 
 import SwiftUI
@@ -47,6 +48,9 @@ struct LiveListingCard: View {
                     if !listing.possibleBuyers.isEmpty {
                         PossibleBuyersList(rows: listing.possibleBuyers)
                     }
+                    if !listing.inMarketBuyers.isEmpty {
+                        InMarketBuyersList(rows: listing.inMarketBuyers)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -71,6 +75,9 @@ struct LiveListingCard: View {
                 LiveListingCard.facts(listing, now: ctx.date)
                 if !listing.possibleBuyers.isEmpty {
                     PossibleBuyersList(rows: listing.possibleBuyers)
+                }
+                if !listing.inMarketBuyers.isEmpty {
+                    InMarketBuyersList(rows: listing.inMarketBuyers)
                 }
             }
             .padding(.horizontal, 14)
@@ -149,6 +156,13 @@ struct LiveListingCard: View {
             })
             parts.append(PossibleBuyers.attribution)
         }
+        if !listing.inMarketBuyers.isEmpty {
+            parts.append("In-market buyers")
+            parts.append(contentsOf: listing.inMarketBuyers.prefix(8).map {
+                "\($0.username), \($0.confidenceLine), \($0.displayEvidence)"
+            })
+            parts.append(InMarketBuyers.attribution)
+        }
         if let evidence = LiveListingResolve.evidenceLine(listing.evidence) {
             parts.append(evidence)
         }
@@ -195,5 +209,47 @@ struct PossibleBuyersList: View {
         }
         .padding(.top, 6)
         .accessibilityIdentifier("possibleBuyers")
+    }
+}
+
+
+struct InMarketBuyersList: View {
+    let rows: [InMarketBuyers.Row]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("In-market buyers")
+                .font(.nukeCardTitle)
+                .foregroundStyle(.primary)
+            Text(InMarketBuyers.attribution)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(rows) { row in
+                    HStack(alignment: .top, spacing: 8) {
+                        VehicleSourceMark(label: row.sourceMarkLabel)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.username)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(row.displayEvidence)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(row.confidenceLine)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(Text("\(row.username), BaT, \(row.confidenceLine), \(row.displayEvidence)"))
+                }
+            }
+        }
+        .padding(.top, 6)
+        .accessibilityIdentifier("inMarketBuyers")
     }
 }
