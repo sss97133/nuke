@@ -414,6 +414,11 @@ function deploy, and never change compute, plan or disk.
   (`validate` runs it against a freshly fetched latest main) and fails the PR. When the PR is
   merged, `git worktree remove ~/.worktrees/<task>`; the branch may stay. A worktree is about 500 MB,
   and on 2026-10-13 the laptop held 404 of them (382 GB) with 14 GB of disk left.
+- Before you change a file, see which open PRs already change it: `scripts/data/q.sh "select * from v_surface_contention
+  where surface = '<path>'"` (every file held by open PRs of more than one lineage; `v_agent_open_work` gives open PRs
+  per agent). It is reloaded from GitHub every 10 minutes by `.github/workflows/pr-surfaces.yml`, which also comments
+  on each PR the files it shares. Work that is not pushed to a branch on GitHub is invisible to every other agent:
+  push a branch and open the PR early, whatever tool you run in (Claude, Codex, Cursor, Grok, Muse).
 - When several sessions run, one lane list says who owns what: `.claude/LANES.md` in the shared checkout
   (local, not committed). Codex threads register there too, with the path of their pickup file. Tell the
   others before you push. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
