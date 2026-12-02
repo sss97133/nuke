@@ -210,8 +210,8 @@ enum FixtureBackend {
         }
         guard request.httpMethod == "GET",
               matches("user_id", "eq.\(account)"), matches("is_favorite", "eq.true"),
-              matches("vehicles.is_public", "eq.true"), matches("vehicles.deleted_at", "is.null"),
-              matches("vehicles.merged_into_vehicle_id", "is.null"),
+              matches("vehicles.is_public", "eq.true"), matches("vehicles.deleted_at", "is.NULL"),
+              matches("vehicles.merged_into_vehicle_id", "is.NULL"),
               query.contains(where: { $0.name == "select" && $0.value?.contains("vehicles!inner(") == true })
         else { return (400, Data()) }
         return ok(favoriteAccounts.contains(account) ? """
