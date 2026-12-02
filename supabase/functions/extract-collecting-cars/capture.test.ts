@@ -94,7 +94,7 @@ Deno.test('authenticated user cannot use service-only historical replay', async 
   const r = await handler(new Request(base + '/functions/v1/extract-collecting-cars', { method: 'POST',
     headers: { authorization: `Bearer ${signing}.${b64(new Uint8Array(signature))}`, 'content-type': 'application/json' },
     body: JSON.stringify({ url, cc_snapshot: { snapshot_id: snapshot, expected_sha256: hash } }) }));
-  assertEquals(r.status, 403); assertEquals(calls.length, 0);
+  assertEquals(r.status, 403); assertEquals(calls.filter((c: { url: string }) => !c.url.includes('/rest/v1/admin_users')).length, 0); // the admin_users lookup is the authorization itself
 });
 
 Deno.test('non-car classification carries durable native capture before structural skip', async () => {
