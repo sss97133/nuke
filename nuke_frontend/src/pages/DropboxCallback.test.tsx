@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest';
 import { DROPBOX_OAUTH_STATE_KEY } from '../services/dropboxOAuth';
 
 const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }));
@@ -11,7 +11,7 @@ import DropboxCallback from './DropboxCallback';
 const importPath = '/dealer/11111111-1111-4111-8111-111111111111/dropbox-import';
 const token = 'test-token';
 let host: HTMLDivElement, root: Root;
-let writes: ReturnType<typeof vi.spyOn>;
+let writes: MockInstance<Storage['setItem']>;
 let logs: ReturnType<typeof vi.spyOn>[];
 
 beforeEach(() => {

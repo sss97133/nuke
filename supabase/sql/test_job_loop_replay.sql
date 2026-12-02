@@ -12,6 +12,8 @@
 --   readers, no job-loop function; test_receipt_quote_kind.sql)
 --   migrations/20261125090700_job_health_alarms.sql (ops lane: scheduled-job failure episodes and the issue alarm,
 --   no job-loop function; test_job_health_alarms.sql)
+--   migrations/20261126114500_job_health_worst_of_run_and_assay.sql (ops lane: v_job_health health_status takes a fresh
+--   failed own assay, no job-loop function; test_job_health_worst_of_run_and_assay.sql)
 --   migrations/20261125233000_listing_work_plan_shown_photos.sql (security lane: listing_work_plan_read takes image
 --   claims from shown photos only; needs the gallery fixture; test_listing_work_plan_shown_photos.sql)
 --   migrations/20261126062400_harness_component_requirements.sql (harness lane: typed component predictions,
