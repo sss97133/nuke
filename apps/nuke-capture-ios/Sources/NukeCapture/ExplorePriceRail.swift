@@ -172,13 +172,18 @@ struct ExplorePriceRailView: View {
     let rail: ExplorePriceRail
     /// The card's price chip draws the label (with its chevron) itself.
     var showsLabel = true
+    /// On Liquid Glass the system picks light or dark ink for the backdrop; on the old scrim it is always white.
+    var onGlass = false
+
+    private var softInk: Color { onGlass ? .secondary : .white.opacity(0.85) }
+    private var inlineInk: Color { onGlass ? .primary : .white.opacity(0.92) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             if showsLabel {
                 Text(item.amountLabel)
                     .font(.system(.caption, design: .rounded).weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(softInk)
             }
             // The relationship is the emphasis: where this amount sits against the range, with the range's
             // origin mark at the start of the track. The dollar figure is small and never stands alone.
@@ -190,7 +195,7 @@ struct ExplorePriceRailView: View {
             }
             Text(ExplorePriceRailView.inline(item: item, rail: rail))
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(inlineInk)
                 .lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: 210, alignment: .leading)
