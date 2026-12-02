@@ -346,7 +346,7 @@ const TOOLS: ToolDef[] = [
     name: "search_vehicles",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: "Search Vehicles" },
     description:
-      "Quick search across 1.25M+ vehicles. Accepts VIN (17 chars), listing URL, year, make/model text, or free-text query. Returns matching vehicles with thumbnails. " +
+      "Quick search across every vehicle in the ledger (live count: describe_platform stats.vehicles). Accepts VIN (17 chars), listing URL, year, make/model text, or free-text query. Returns matching vehicles with thumbnails. " +
       "Results contain only confirmed data. Never fabricate missing fields — null means 'not recorded'. For location/price/body_style filtering, use browse_inventory instead.",
     inputSchema: {
       type: "object",
@@ -1343,12 +1343,12 @@ const sb = () => getSupabase();
 async function handleDescribePlatform(): Promise<ToolResult> {
   const supabase = sb();
   const [vehicles, images, observations, sources, orgs, events] = await Promise.all([
-    supabase.from("vehicles").select("id", { count: "exact", head: true }),
-    supabase.from("vehicle_images").select("id", { count: "exact", head: true }),
-    supabase.from("vehicle_observations").select("id", { count: "exact", head: true }),
-    supabase.from("observation_sources").select("id", { count: "exact", head: true }),
-    supabase.from("organizations").select("id", { count: "exact", head: true }),
-    supabase.from("vehicle_events").select("id", { count: "exact", head: true }),
+    supabase.from("vehicles").select("id", { count: "estimated", head: true }),
+    supabase.from("vehicle_images").select("id", { count: "estimated", head: true }),
+    supabase.from("vehicle_observations").select("id", { count: "estimated", head: true }),
+    supabase.from("observation_sources").select("id", { count: "estimated", head: true }),
+    supabase.from("organizations").select("id", { count: "estimated", head: true }),
+    supabase.from("vehicle_events").select("id", { count: "estimated", head: true }),
   ]);
 
   return toolOk({
@@ -1370,17 +1370,17 @@ async function handleDescribePlatform(): Promise<ToolResult> {
       "2_factory_spec": "What the factory said it IS — production data, SPID, RPO codes, paint codes",
       "3_vehicle_state": "What THIS car is NOW — condition, modifications, known issues, documents",
       "4_market": "Auction events, valuations, comparable sales, bid curves, sentiment analysis",
-      "5_observations": "Every fact from every source with provenance. 117 registered sources with calibrated trust scores.",
+      "5_observations": "Every fact from every source with provenance; each registered source carries a calibrated trust score (live count: stats.observation_sources).",
       "6_actors": "Organizations, sellers, buyers, builders — everyone who touched the vehicle, with evidence chains",
     },
     capabilities: [
-      "Search 1.25M+ vehicles by VIN, URL, text, or filters",
+      "Search every vehicle (stats.vehicles) by VIN, URL, text, or filters",
       "Full digital twin query — all 6 layers for any vehicle",
       "Field-level provenance — trace any fact to its sources",
-      "Valuations at 6.3% MAPE across 773K estimates",
+      "Valuations with confidence scores; estimate vs sale per vehicle in v_valuation_accuracy",
       "YONO vision analysis at $0/image",
-      "117 data sources with calibrated trust scores",
-      "Comparable sales from BaT, Mecum, RM Sotheby's, and 100+ platforms",
+      "Every registered source (stats.observation_sources) with a calibrated trust score",
+      "Comparable sales from BaT, Mecum, RM Sotheby's and every other registered source",
       "Reference library: paint codes, condition knowledge, service manuals",
     ],
   });
