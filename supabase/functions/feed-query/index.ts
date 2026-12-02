@@ -134,6 +134,14 @@ interface FeedRequest {
   min_price?: number;
 }
 
+/** A Postgres timestamp string as microseconds since the epoch (Date.parse keeps only milliseconds). */
+function tsMicros(ts: string): number {
+  const ms = Date.parse(ts);
+  if (Number.isNaN(ms)) return 0;
+  const frac = /T[\d:]+\.(\d+)/.exec(ts)?.[1] ?? "";
+  return ms * 1000 + Number((frac + "000000").slice(3, 6));
+}
+
 // Valid sort fields mapped to MV columns
 const SORT_MAP: Record<string, { column: string; defaultDir: "asc" | "desc"; view?: string }> = {
   // event_at = COALESCE(sale_date, auction_end_at, created_at): the market event, not when the row reached
@@ -189,6 +197,28 @@ Deno.serve(async (req) => {
     const extraCols = sortKey === "find_score"
       ? ", find_score, find_signal_breakdown, find_model_total, find_red_flag_count, find_mod_count, find_cross_platform_count, find_condition_grade"
       : "";
+    const isSearching = !!(body.q && body.q.trim());
+    const showDealers = body.include_dealers === true || isSearching;
+    const dealerIds = showDealers ? [] : await getDealerOrgIds(supabase);
+
+    // Definition membership remains in force when a visitor narrows or resets
+    // the feed. Keyword membership is OR within the definition, AND with user filters.
+    let segment: { year_min: number | null; year_max: number | null; makes: string[] | null; model_keywords: string[] | null } | null = null;
+    if (body.segment_id) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.segment_id)) {
+        return json({ error: "Invalid segment id" }, 400);
+      }
+      const { data, error: segmentError } = await supabase
+        .from("market_segments_index")
+        .select("year_min, year_max, makes, model_keywords")
+        .eq("segment_id", body.segment_id).maybeSingle();
+      if (segmentError) return json({ error: "Segment definition unavailable" }, 503);
+      if (!data) return json({ error: "Segment not found" }, 404);
+      segment = data;
+    }
+
+    // Every filter, no order, cursor or limit: "newest" runs it twice (see below), every other sort once.
+    const buildBase = () => {
     let query = supabase
       .from(feedView)
       .select(`
@@ -212,13 +242,9 @@ Deno.serve(async (req) => {
         is_record_price, segment_record_price,
         feed_rank_score
         ${extraCols}
-      `)
-      .order(sortDef.column, { ascending })
-      .order("vehicle_id", { ascending: true });
+      `);
 
     // ----- QUALITY GATES -----
-
-    const isSearching = !!(body.q && body.q.trim());
 
     // Vehicle type filter (non-auto makes already excluded in MV WHERE clause)
     if (body.include_non_auto !== true) {
@@ -229,16 +255,12 @@ Deno.serve(async (req) => {
     }
 
     // Dealer exclusion (runtime — dealer list changes frequently)
-    const showDealers = body.include_dealers === true || isSearching;
-    if (!showDealers) {
-      const dealerIds = await getDealerOrgIds(supabase);
-      if (dealerIds.length > 0) {
-        query = query.not(
-          "origin_organization_id",
-          "in",
-          `(${dealerIds.join(",")})`,
-        );
-      }
+    if (!showDealers && dealerIds.length > 0) {
+      query = query.not(
+        "origin_organization_id",
+        "in",
+        `(${dealerIds.join(",")})`,
+      );
     }
 
     // Quality floor
@@ -249,18 +271,7 @@ Deno.serve(async (req) => {
 
     // ----- User Filters -----
 
-    // Definition membership remains in force when a visitor narrows or resets
-    // the feed. Keyword membership is OR within the definition, AND with user filters.
-    if (body.segment_id) {
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.segment_id)) {
-        return json({ error: "Invalid segment id" }, 400);
-      }
-      const { data: segment, error: segmentError } = await supabase
-        .from("market_segments_index")
-        .select("year_min, year_max, makes, model_keywords")
-        .eq("segment_id", body.segment_id).maybeSingle();
-      if (segmentError) return json({ error: "Segment definition unavailable" }, 503);
-      if (!segment) return json({ error: "Segment not found" }, 404);
+    if (segment) {
       if (segment.year_min != null) query = query.gte("year", segment.year_min);
       if (segment.year_max != null) query = query.lte("year", segment.year_max);
       const safe = (value: string) => value.replace(/[%_"\\]/g, "");
@@ -370,27 +381,51 @@ Deno.serve(async (req) => {
       }
     }
 
-    // ----- Keyset pagination -----
-    if (body.cursor) {
-      const [cursorVal, cursorId] = body.cursor.split("::");
-      if (cursorVal && cursorId) {
-        if (ascending) {
-          query = query.or(
-            `${sortDef.column}.gt.${cursorVal},and(${sortDef.column}.eq.${cursorVal},vehicle_id.gt.${cursorId})`,
-          );
-        } else {
-          query = query.or(
-            `${sortDef.column}.lt.${cursorVal},and(${sortDef.column}.eq.${cursorVal},vehicle_id.gt.${cursorId})`,
-          );
-        }
-      }
-    }
+    return query;
+    };
 
-    query = query.limit(limit + 1);
+    // ----- Keyset pagination -----
+    const [cursorVal, cursorId] = (body.cursor ?? "").split("::");
+    // deno-lint-ignore no-explicit-any
+    const page = (q: any, column: string) => {
+      q = q.order(column, { ascending }).order("vehicle_id", { ascending: true });
+      if (cursorVal && cursorId) {
+        q = q.or(
+          `${column}.${ascending ? "gt" : "lt"}.${cursorVal},and(${column}.eq.${cursorVal},vehicle_id.gt.${cursorId})`,
+        );
+      }
+      return q.limit(limit + 1);
+    };
+
+    // "newest" (descending) is two keyset streams merged on one key. A lot whose end is still ahead has no market
+    // event yet, so it is keyed by when it was listed (created_at); every other row by event_at. Ordered by event_at
+    // alone, the ~2,300 open lots that end up to 14 days out sat above every classified listed today (measured
+    // 2026-12-02: today's craigslist rows began on page ~47 of the default feed).
+    const nowIso = new Date().toISOString();
+    const splitNewest = sortKey === "newest" && !ascending;
+    const nowMicros = tsMicros(nowIso);
+    // deno-lint-ignore no-explicit-any
+    const keyOf = (row: any): string =>
+      splitNewest && row.event_at && tsMicros(row.event_at) > nowMicros ? row.created_at : (row[sortDef.column] ?? "");
 
     // ----- Execute main query -----
     let rows: any[];
-    const { data: rawRows, error: queryError } = await query;
+    let queryError: any = null;
+    if (splitNewest) {
+      const [ended, open] = await Promise.all([
+        page(buildBase().lte("event_at", nowIso), "event_at"),
+        page(buildBase().gt("event_at", nowIso), "created_at"),
+      ]);
+      queryError = ended.error ?? open.error;
+      rows = [...(ended.data ?? []), ...(open.data ?? [])].sort((a, b) => {
+        const d = tsMicros(keyOf(b)) - tsMicros(keyOf(a));
+        return d !== 0 ? d : (a.vehicle_id < b.vehicle_id ? -1 : a.vehicle_id > b.vehicle_id ? 1 : 0);
+      });
+    } else {
+      const res = await page(buildBase(), sortDef.column);
+      queryError = res.error;
+      rows = res.data ?? [];
+    }
 
     if (queryError) {
       const isTimeout = queryError.message?.includes("timeout") ||
@@ -404,8 +439,6 @@ Deno.serve(async (req) => {
         console.error("[feed-query] Query error:", queryError);
         return json({ error: queryError.message }, 500);
       }
-    } else {
-      rows = rawRows ?? [];
     }
     const hasMore = rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
@@ -535,8 +568,7 @@ Deno.serve(async (req) => {
     let next_cursor: string | null = null;
     if (hasMore && items.length > 0) {
       const lastItem = items[items.length - 1] as any;
-      const sortVal = lastItem[sortDef.column] ?? "";
-      next_cursor = `${sortVal}::${lastItem.vehicle_id}`;
+      next_cursor = `${keyOf(lastItem)}::${lastItem.vehicle_id}`;
     }
 
     // ----- Stats (cached module-level) -----
