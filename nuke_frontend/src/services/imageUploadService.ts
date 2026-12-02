@@ -535,7 +535,7 @@ export class ImageUploadService {
       if (dbError?.code === '42501' && row.vehicle_id) {
         // The database admits a photo onto a car only when the uploader may edit that car. Land it unfiled instead:
         // the pick stays recorded in exif_data.filing, and the photo waits in the uploader's own library.
-        refusedPick = row.vehicle_id;
+        refusedPick = String(row.vehicle_id);
         ({ data: dbResult, error: dbError } = await supabase
           .from('vehicle_images')
           .insert({ ...row, vehicle_id: null, is_primary: false })
@@ -638,7 +638,7 @@ export class ImageUploadService {
       return {
         success: true,
         outcome: 'landed',
-        imageId: dbResult.id,
+        imageId: dbResult!.id,
         imageUrl: await readBack(),
         ...(refusedPick ? { message: 'Landed in your unfiled photos: you cannot add photos to that vehicle' } : {}),
       };
