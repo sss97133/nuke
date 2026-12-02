@@ -39,6 +39,23 @@ final class BrowseDiscussionUITests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }
 
+    func testOlderListingEntriesCanRetryWithoutLosingTheFirstPage() {
+        let app = open(source: "pages-fail-once")
+        XCTAssertTrue(app.staticTexts["Retained entry 1"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Retained entry 31"].exists)
+        let more = app.buttons["Load older entries"]
+        for _ in 0..<14 where !more.isHittable { app.swipeUp() }
+        XCTAssertTrue(more.isHittable, app.debugDescription); more.tap()
+        let retry = app.buttons["Retry older entries"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Retained entry 30"].exists)
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["Retained entry 31"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["Retained entry 33"].exists, "Another listing is never mixed into this discussion")
+        XCTAssertFalse(app.buttons["Load older entries"].exists)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
+    }
+
     func testClassifiedOpensNukeDiscussionFirstAndKeepsSourceTab() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]

@@ -55,9 +55,56 @@ it for any vehicle or role.
 Run `bash scripts/ci/run-db-contracts.sh test_identity_artwork_derivative_formats.sql`
 for the format, replay, unchanged-access, withdrawal and drift-refusal contracts.
 
-Artwork usability and applicability are separate. Linking to an identity mark
-requires recorded applicability evidence. The per-vehicle reader additionally
-requires a vetted catalogue match, known vehicle year/model, usable artwork and
-an active original. Drafts and withdrawn/superseded revisions cannot display.
-The initial references have no asserted fitment bindings. This adds source
-custody and reusable rendering assets; fleet artwork coverage is unmeasured.
+Before registering new raster/font rows, verify the retained files with:
+
+```sh
+node scripts/artwork/verify-identity-artwork.mjs candidate-revisions.json receipt.json
+node --test scripts/artwork/verify-identity-artwork.test.mjs
+```
+
+The input is an array of candidate revision records, including every original
+parent and every image revision cited by a font glyph. Verification checks actual
+SHA-256 bytes, image headers/dimensions, font headers, sidecar bytes and family,
+glyph-origin counts, exact supported-text coverage, and unique keyed glyph-source
+revisions. Unencoded ligatures retain provenance without inventing character
+coverage. Paths cannot escape the retained public directory. The receipt records
+those checks; it is not a database write, fitment decision, file publication or
+registration permission. Complete SQL admission still belongs to the existing
+service-only writer. Publish immutable, content-addressed copies before admission;
+the retained working filenames are not a revision archive.
+
+The existing `vehicle_identity_marks` catalogue has a source-keyed reference
+class: canonical make, original artwork source, era/family/label, explicit
+`public_reference`, reference state and supersession. Its service-only
+`record_vehicle_identity_mark_reference` writer preserves immutable references.
+These records have `vetted=false` and no speculative SVG/style/color defaults;
+the legacy vetted resolver excludes them. A separate SELECT policy exposes only
+the explicitly public complete class, leaving legacy unvetted rows hidden.
+
+`vehicle_identity_artwork_bindings` assigns a shared derivative to an exact
+vehicle. The derivative's `identity_mark_id` supplies its source-linked role and
+scope; the binding cannot supply or override make/model/year/label applicability.
+Its service-only registrar refuses mismatched roles, originals, vehicles and
+retired sources. Multiple eligible current assignments return `conflict` and no
+winner. Catalogue, derivative, original and assignment supersession/withdrawal
+all remove affected choices. The reader preserves legacy marks and adds a
+qualified `presentation` contract. Canonical model ambiguity remains unresolved.
+
+Once a vehicle has binding history, `presentation.managed` stays true even when
+all its selections are missing or withdrawn. Consumers must not reopen local
+catalogue selection for that subject. The web profile uses these selected
+revisions and retains readable names and exploration actions on failure. Visible
+profiles refresh on foreground and at a bounded one-minute interval; responses
+from an older request cannot restore an older selection.
+
+This first binding contract admits only year/make/model image derivatives.
+Multi-input font provenance, observed vehicle decals, engine/component identity,
+cohort-wide applicability and native consumers remain separate open work. A
+catalogue reference is never a factory identity or installed-part assertion.
+
+Artwork usability and applicability are separate. The legacy mark path requires
+its existing vetted match. The reference-presentation path requires its own
+source-keyed catalogue role/scope and explicit exact-vehicle assignment. Both
+require usable images and current original sources. A reference label never
+establishes a factory trim, engine or installed badge. Fleet coverage is unmeasured;
+unmigrated profiles still use the compatibility catalogue and remain open work.

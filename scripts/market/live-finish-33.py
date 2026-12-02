@@ -1071,8 +1071,8 @@ if __name__ == '__main__':
     ap.add_argument('--out', help='also save the rows and skips to this JSON file')
     ap.add_argument('--build-cache', action='store_true', help='rebuild the archive history (after the daily archive append) and exit')
     a = ap.parse_args()
-    os.makedirs(ART, exist_ok=True)
     if a.build_cache:
+        os.makedirs(ART, exist_ok=True)
         build_cache()
     else:
         run(a)

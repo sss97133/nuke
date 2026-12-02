@@ -48,6 +48,11 @@ struct ExploreFeedItem: Identifiable, Equatable {
     var recordUpdatedAt: Date? = nil
     /// A successful refresh omitted this lot. Its last bid is retained, but its current status is unknown.
     var liveStatusUnavailable = false
+    /// The listing's own title, when it differs from the structured headline (classified `title`, live `title`).
+    /// Used to read configuration tokens the headline may have dropped.
+    var listingTitle: String? = nil
+    /// The classified board's condition field, when it is present. Never inferred.
+    var condition: String? = nil
 
     /// The vehicle id a live lot's finish estimate is keyed by (the card id without its "live:" prefix).
     var lotId: String? {
@@ -98,7 +103,8 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         // No listedAt: the board's listed_at is vehicles.created_at (when Nuke first wrote the row), not
                         // when bidding opened, so no "listed" date or auction length is derived from it.
                         link: lot.listingUrl.flatMap { URL(string: $0) },
-                        recordUpdatedAt: ProfileClock.date(lot.updatedAt))
+                        recordUpdatedAt: ProfileClock.date(lot.updatedAt),
+                        listingTitle: lot.title)
     }
 
     static func from(_ row: AskRow) -> ExploreFeedItem {
@@ -114,7 +120,9 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         postedWord: ProfileClock.date(row.posted_at) != nil ? "posted"
                             : (ProfileClock.date(row.listed_at) != nil ? "listed" : nil),
                         miles: row.odometer == "broken" ? nil : row.miles,
-                        lat: row.lat, lng: row.lng, position: row.position)
+                        lat: row.lat, lng: row.lng, position: row.position,
+                        listingTitle: row.title,
+                        condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
     }
 }
 
@@ -197,6 +205,7 @@ struct ExploreFeedView: View {
     @State private var showTune = false
     /// The projected-hammer board, read once per feed load; each lot's reading is looked up in it.
     @State private var finish: FinishBoard?
+    @State private var estimateClock = ServerClock.now()
     @State private var why: ExploreWhy?
     @State private var openCohort: CohortTarget?
     /// Paging. The live board is one read of every open lot, so its cards are revealed a page at a time; asks are
@@ -341,7 +350,7 @@ struct ExploreFeedView: View {
                         ForEach(Array(feed.enumerated()), id: \.element.id) { idx, item in
                             ExplorePagerCard(item: item, position: idx,
                                              hasBidReading: !item.liveStatusUnavailable && lots[item.id] != nil,
-                                             finish: item.lotId.flatMap { finish?.byId[$0] },
+                                             finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
                                              finishFresh: finish?.fresh == true,
                                              onDrill: openDrill, onOpenProfile: openProfile,
                                              onOpenDiscussion: { discussion = $0 }, onChoice: choose,
@@ -383,7 +392,15 @@ struct ExploreFeedView: View {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 20_000_000_000)
             guard !Task.isCancelled, loaded else { continue }
-            guard ExploreClock.needsRefresh(feed, now: ServerClock.now()) else { continue }
+            let now = ServerClock.now()
+            if abs(now.timeIntervalSince(estimateClock)) >= 60 {
+                estimateClock = now
+                if let open = why, open.item.kind == .live, open.estimate != nil,
+                   open.item.lotId.flatMap({ finish?.currentEstimate(for: $0, bid: open.item.amount, now: now) }) == nil {
+                    why = ExploreWhy(item: open.item, estimate: nil, fresh: false)
+                }
+            }
+            guard ExploreClock.needsRefresh(feed, now: now) else { continue }
             guard let board = try? await LiveBoard.fetch(maxAge: 15), !Task.isCancelled,
                   !reloading, !loadingMore else { continue }
             let byId = Dictionary(board.auctions.map { ("live:" + $0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -396,7 +413,8 @@ struct ExploreFeedView: View {
             }
             if let open = why, open.item.kind == .live,
                let refreshed = ExploreFeedPaging.reconcileLive([open.item], current: current).first {
-                why = ExploreWhy(item: refreshed, estimate: open.estimate, fresh: open.fresh)
+                let estimate = refreshed.lotId.flatMap { finish?.currentEstimate(for: $0, bid: refreshed.amount, now: now) }
+                why = ExploreWhy(item: refreshed, estimate: estimate, fresh: estimate != nil)
             }
             for (key, lot) in byId where lots[key] != nil { lots[key] = lot }
         }
@@ -465,7 +483,8 @@ struct ExploreFeedView: View {
     private func openDrill(_ d: ExploreCardDrill) { drill = d }
 
     private func openWhy(_ item: ExploreFeedItem) {
-        why = ExploreWhy(item: item, estimate: item.lotId.flatMap { finish?.byId[$0] }, fresh: finish?.fresh == true)
+        let estimate = item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount) }
+        why = ExploreWhy(item: item, estimate: estimate, fresh: estimate != nil)
     }
 
     /// The stack's cohort row: close the sheet, then push the cohort page.
@@ -579,6 +598,7 @@ struct ExploreFeedView: View {
         // The projection board only fills in the lots' rails (about 220 KB); the cards don't wait for it.
         let board = await FinishBoard.fetch()
         guard gen == generation else { return }
+        estimateClock = ServerClock.now()
         finish = board
     }
 
@@ -711,11 +731,11 @@ struct ExploreCardOverlay: View {
     }
 
     private func priceChip(_ amt: Double, tappable: Bool, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Text(priceLabel(now: now))
                     .font(.system(.caption, design: .rounded).weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.white.opacity(0.9))
                 if tappable {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .bold))
@@ -725,20 +745,16 @@ struct ExploreCardOverlay: View {
             if let rail {
                 ExplorePriceRailView(item: item, rail: rail, showsLabel: false)
             } else {
+                // No range to place it in: the amount stays small, under its label, never a headline.
                 Text(LiveBoardView.bidNumber(amt))
-                    .font(.nukeBigNumber)
+                    .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.white)
             }
         }
-        .padding(.horizontal, tappable ? 10 : 0)
-        .padding(.vertical, tappable ? 8 : 0)
-        .background {
-            if tappable {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(.black.opacity(0.35))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 0.5))
-            }
-        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        // Liquid Glass on the control layer only: the price chip is a control (it opens the evidence).
+        .glassEffect(tappable ? .regular.interactive() : .regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .frame(minHeight: NukeSize.minTap)
         .contentShape(Rectangle())
     }
@@ -756,8 +772,14 @@ struct ExploreCardOverlay: View {
     }
 
     private func clock(_ text: String) -> some View {
-        NukePill(text: text, icon: "clock", onPhoto: true, textColor: Color.red)
-            .monospacedDigit()
+        HStack(spacing: 4) {
+            Image(systemName: "clock").font(.caption2.weight(.bold))
+            Text(text).lineLimit(1)
+        }
+        .font(.nukePill.monospacedDigit())
+        .foregroundStyle(Color.red)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .glassEffect(.regular, in: .capsule)
     }
 }
 
