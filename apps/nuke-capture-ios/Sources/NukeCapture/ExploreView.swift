@@ -71,6 +71,8 @@ struct ExploreView: View {
         #endif
         return ""
     }()
+    @State private var mapZIP: String?
+    @State private var allAreas = false
     @State private var metros: [MarketMetro] = []
     @State private var results: [VehicleHeaderRow] = []
     @State private var loadingFeed = false
@@ -114,7 +116,8 @@ struct ExploreView: View {
         let term = query.trimmingCharacters(in: .whitespaces)
         // Keep ZIP entry on the map, including intermediate digits while typing.
         // Vehicle searches still use the established result/cohort destinations.
-        if landingMode == .map && !term.isEmpty && term.count <= 10 &&
+        if landingMode == .map && mapZIP != nil && !allAreas { return false }
+        if landingMode == .map && !allAreas && !term.isEmpty && term.count <= 10 &&
             term.allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "-" }) { return false }
         return term.count >= 2
     }
@@ -258,7 +261,19 @@ struct ExploreView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if isSearching {
+                if landingMode == .map {
+                    marketLanding.accessibilityHidden(isSearching).overlay {
+                        if isSearching {
+                            VStack(alignment: .leading, spacing: 0) {
+                                if let mapZIP {
+                                    Button("Back to ZIP \(mapZIP)") { allAreas = false }.padding(.horizontal)
+                                }
+                                searchResults
+                            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(.background)
+                        }
+                    }
+                } else if isSearching {
                     searchResults
                 } else {
                     marketLanding
@@ -306,7 +321,10 @@ struct ExploreView: View {
                                   injectedTitle: page.title)
             }
             .task(id: landingMode) { if landingMode == .metros { await loadMetros() } }
-            .task(id: query) {
+            .onChange(of: query) { _, value in
+                if value.isEmpty { allAreas = false }
+            }
+            .task(id: isSearching ? query : "") {
                 let term = query.trimmingCharacters(in: .whitespaces)
                 let request = beginSearch()
                 guard isSearching else { return }
@@ -325,7 +343,7 @@ struct ExploreView: View {
             Group {
                 switch landingMode {
                 case .metros:  metroList
-                case .map:     MarketMapView(query: $query)
+                case .map:     MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas, searchAll: { allAreas = true })
                 case .treemap: MarketTreemapView()
                 // The open board from market_pulse_live, the reader the web Market tab stands on.
                 case .feed:    ExploreFeedView().padding(.top, 52)
