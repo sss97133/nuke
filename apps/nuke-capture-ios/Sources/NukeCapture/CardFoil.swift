@@ -216,8 +216,10 @@ extension View {
 /// Every finish on one real car, side by side, so the ladder is judged on the phone. Drag on a card to move the
 /// light; let go and the phone's tilt takes it back.
 struct FoilGalleryView: View {
-    /// A cited 1970 Plymouth Barracuda (vehicle_production_data: 1970 Barracuda rows are cited) as the sample photo.
-    static let sampleVehicle = UUID(uuidString: "907b8ac9-b2d4-45a3-91c6-449d98f107ce")!
+    /// Cited 1970 Plymouth Barracudas (vehicle_production_data: 1970 Barracuda rows are cited) for the sample photo,
+    /// tried in turn so one failed read never leaves the gallery blank.
+    static let sampleVehicles = ["907b8ac9-b2d4-45a3-91c6-449d98f107ce", "05ff0ddd-9486-4c73-808c-accf065862db",
+                                 "dfcf579a-01b0-43c1-b295-9a0906ba7e41"]
     @State private var photo: URL?
     @State private var held: CGPoint?
 
@@ -268,8 +270,13 @@ struct FoilGalleryView: View {
         }
         .navigationTitle("Card finishes")
         .task {
-            if photo == nil, let first = await ExploreCardReads.photos(Self.sampleVehicle.uuidString.lowercased())?.first {
-                photo = NukeImage.thumb(first.image_url, width: 1080)
+            for attempt in 0..<3 where photo == nil {
+                for id in Self.sampleVehicles where photo == nil {
+                    if let first = await ExploreCardReads.photos(id)?.first(where: { $0.image_url != nil }) {
+                        photo = NukeImage.thumb(first.image_url, width: 1080)
+                    }
+                }
+                if photo == nil { try? await Task.sleep(for: .seconds(1 + attempt)) }
             }
         }
     }
