@@ -27,6 +27,7 @@ BEGIN
   IF target IS NULL AND (EXISTS (SELECT FROM pg_stat_progress_create_index WHERE relid='public.auction_events'::regclass)
       OR EXISTS (SELECT FROM pg_locks WHERE relation='public.auction_events'::regclass AND NOT granted)
       OR EXISTS (SELECT FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND datname=current_database()
+        AND backend_type='client backend'
         AND xact_start<statement_timestamp()-interval '5 seconds'
         AND (state IN ('idle in transaction','idle in transaction (aborted)') OR backend_xmin IS NOT NULL OR backend_xid IS NOT NULL))) THEN
     RAISE EXCEPTION 'BaT source key index requires a clear build and transaction window';
