@@ -116,7 +116,7 @@ export const vehicleService = {
     
     // Group images by vehicle_id
     const imagesByVehicle = new Map<string, any[]>();
-    (images || []).forEach(img => {
+    ((images || []) as any[]).forEach(img => {
       if (!imagesByVehicle.has(img.vehicle_id)) {
         imagesByVehicle.set(img.vehicle_id, []);
       }
