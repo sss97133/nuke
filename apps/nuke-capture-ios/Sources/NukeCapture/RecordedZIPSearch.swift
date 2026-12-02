@@ -38,7 +38,6 @@ struct RecordedZIPSearch: View {
             case "postal": return "Reported ZIP"
             case "area": return "Mapped ZIP area"
             case "photo": return "Located by photos"
-            case "auction": return "Recorded auction close"
             default: return "Location record"
             }
         }
@@ -78,12 +77,11 @@ struct RecordedZIPSearch: View {
     var body: some View {
         let current = request
         let key = PageKey(request: current, after: pageRequest == current ? pageAfter : nil, retry: retry)
-        let results = window == .all ? (loaded == current ? hits : []) :
-            (datedGroup?.vehicles ?? []).filter { member in
-                current.words.allSatisfy { member.vehicle.title.localizedCaseInsensitiveContains($0) }
-            }.map { Hit(vehicle: $0.vehicle, source: "auction") }
-        let finished = window == .all ? loaded == current : datesComplete
-        let failed = window == .all ? (loaded == current && failure) : datesFailed
+        let pageReady = loaded == current
+        let dateEligible = Set((datedGroup?.vehicles ?? []).map(\.id))
+        let results = (pageReady ? hits : []).filter { window == .all || dateEligible.contains($0.id) }
+        let finished = pageReady && (window == .all || datesComplete)
+        let failed = (pageReady && failure) || (window != .all && datesFailed)
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button(action: clear) { Label("ZIP \(zip)", systemImage: "chevron.backward") }
@@ -100,8 +98,8 @@ struct RecordedZIPSearch: View {
             if !finished && !failed { ProgressView("Reading ZIP \(zip)").padding() }
             if failed {
                 Text("Couldn’t finish reading this area.").foregroundStyle(.secondary).padding(.horizontal)
-                if window == .all { Button("Retry") { retry += 1 }.padding(.horizontal) }
-            } else if finished && results.isEmpty {
+                if failure { Button("Retry") { retry += 1 }.padding(.horizontal) }
+            } else if finished && results.isEmpty && nextPage == nil {
                 Text("No matching vehicles recorded in this ZIP for these filters.")
                     .foregroundStyle(.secondary).padding()
             }
@@ -116,7 +114,7 @@ struct RecordedZIPSearch: View {
                         }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal)
-                if current.window == .all, loaded == current, let nextPage {
+                if loaded == current, let nextPage {
                     if key.after == nextPage {
                         if !failure { ProgressView() }
                     } else {
@@ -132,7 +130,6 @@ struct RecordedZIPSearch: View {
             pageAfter = nil
         }
         .task(id: key) {
-            guard current.window == .all else { return }
             do {
                 try await Task.sleep(for: .milliseconds(250))
                 let page = try await Self.page(zip: current.zip, counties: current.counties,
