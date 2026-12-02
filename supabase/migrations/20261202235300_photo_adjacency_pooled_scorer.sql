@@ -13,6 +13,10 @@ SET statement_timeout = '60s';
 UPDATE public.photo_adjacency_rules
    SET text_values = array_replace(text_values, 'cabin', 'cabin\M'), updated_at = now()
  WHERE rule_key = 'system:interior' AND 'cabin' = ANY (text_values);
+-- Measured on the same probe: 10 frames per call answered in about 2 s, 40 hit the 10 s timeout. Each call reads
+-- every row within context_days of each frame, so the bound is 10, not 200.
+UPDATE public.photo_adjacency_rules SET num_value = 10, note = 'Bound on one scoring call (measured: 10 frames ~2 s, 40 frames > 10 s).', updated_at = now()
+ WHERE rule_key = 'max_images_per_call';
 UPDATE public.photo_adjacency_rules
    SET text_values = array_replace(text_values, 'rim', 'rim\M'), updated_at = now()
  WHERE rule_key = 'system:wheels';
