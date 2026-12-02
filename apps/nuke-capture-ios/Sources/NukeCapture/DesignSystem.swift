@@ -653,11 +653,13 @@ struct NukeCardBadgeView: View {
 // MARK: Live strip
 
 /// The live strip that composes onto any vehicle card or row: LIVE NOW and the source mark, the current bid
-/// beside its label with the countdown, then the comment count, the as-of clock and evidence ids when known.
-/// No views, no watchers. The bid stays small, next to "Current bid".
+/// beside its label with the countdown, then comment / view / watcher counts, the as-of clock and evidence ids when
+/// known. With `showsBuyers` (owner surfaces: the profile's Live now and the vehicle page) it adds the
+/// possible-buyers and in-market-buyers lists. The bid stays small, next to "Current bid".
 struct NukeLiveStrip: View {
     let listing: LiveListing
     var title: String? = nil
+    var showsBuyers = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
@@ -667,10 +669,19 @@ struct NukeLiveStrip: View {
                     Text(title).font(.nukeCardTitle).foregroundStyle(.primary).lineLimit(2)
                 }
                 facts(now: ctx.date)
+                if showsBuyers {
+                    if !listing.possibleBuyers.isEmpty {
+                        PossibleBuyersList(rows: listing.possibleBuyers)
+                    }
+                    if !listing.inMarketBuyers.isEmpty {
+                        InMarketBuyersList(rows: listing.inMarketBuyers)
+                    }
+                }
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(Self.spoken(listing, title: title, now: Date())))
+        // With the buyer lists each row stays its own element; the plain strip reads as one sentence.
+        .accessibilityElement(children: showsBuyers ? .contain : .combine)
+        .modifier(NukeLiveStripLabel(text: showsBuyers ? nil : Self.spoken(listing, title: title, now: Date())))
     }
 
     private var header: some View {
@@ -697,10 +708,10 @@ struct NukeLiveStrip: View {
                     .lineLimit(1)
             }
         }
-        if let comments = LiveListingResolve.commentsLine(listing.commentCount) {
-            Text(comments).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        if let counts = LiveListingResolve.activityLine(listing) {
+            Text(counts).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
-        if let asOf = listing.bidAsOf {
+        if let asOf = listing.asOf {
             Text(EventTime.label(asOf, verb: "As of")).font(.caption).foregroundStyle(.secondary)
         }
         if let evidence = LiveListingResolve.evidenceLine(listing.evidence) {
@@ -716,10 +727,33 @@ struct NukeLiveStrip: View {
         if let title, !title.isEmpty { parts.append(title) }
         parts.append("Current bid \(VehicleLiveBanner.bid(listing.bid))")
         if let ends = listing.endsAt { parts.append(VehicleLiveBanner.countdown(ends, now: now)) }
-        if let comments = LiveListingResolve.commentsLine(listing.commentCount) { parts.append(comments) }
-        if let asOf = listing.bidAsOf { parts.append(EventTime.label(asOf, verb: "As of")) }
+        if let counts = LiveListingResolve.activityLine(listing) { parts.append(counts) }
+        if let asOf = listing.asOf { parts.append(EventTime.label(asOf, verb: "As of")) }
+        if !listing.possibleBuyers.isEmpty {
+            parts.append("Possible buyers")
+            parts.append(contentsOf: listing.possibleBuyers.prefix(8).map {
+                "\($0.username), \($0.confidenceLine), \($0.evidence)"
+            })
+            parts.append(PossibleBuyers.attribution)
+        }
+        if !listing.inMarketBuyers.isEmpty {
+            parts.append("In-market buyers")
+            parts.append(contentsOf: listing.inMarketBuyers.prefix(8).map {
+                "\($0.username), \($0.confidenceLine), \($0.displayEvidence)"
+            })
+            parts.append(InMarketBuyers.attribution)
+        }
         if let evidence = LiveListingResolve.evidenceLine(listing.evidence) { parts.append(evidence) }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// The strip's one spoken sentence, only when it reads as a single element.
+private struct NukeLiveStripLabel: ViewModifier {
+    let text: String?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let text { content.accessibilityLabel(Text(text)) } else { content }
     }
 }
 

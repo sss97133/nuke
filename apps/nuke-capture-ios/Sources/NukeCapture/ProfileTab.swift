@@ -693,13 +693,15 @@ struct ProfileView: View {
         Section {
             ForEach(liveListings) { listing in
                 Button { openLiveVehicleId = listing.garageVehicleId } label: {
-                    NukeLiveStrip(listing: listing, title: liveTitle(listing))
+                    NukeLiveStrip(listing: listing, title: liveTitle(listing), showsBuyers: true)
                         .padding(.horizontal, NukeSpace.md + 2).padding(.vertical, NukeSpace.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .nukeSurface()
                 }
                 .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(Text(NukeLiveStrip.spoken(listing, title: liveTitle(listing), now: Date())))
                 .accessibilityHint(Text("Opens the vehicle profile"))
                 .accessibilityIdentifier("liveListing.\(listing.garageVehicleId)")
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
