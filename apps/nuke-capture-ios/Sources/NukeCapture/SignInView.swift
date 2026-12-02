@@ -399,6 +399,12 @@ struct AccountView: View {
                     Text("Re-detects your work sites and re-confirms what uploads. Already-uploaded photos are not sent again.")
                 }
 
+                Section {
+                    NavigationLink("Card finishes") { FoilGalleryView() }
+                } footer: {
+                    Text("Every foil a vehicle card can wear, and the fact that earns it.")
+                }
+
                 // ── Sign Out — separated from Delete Account ──────────────────
                 Section {
                     Button("Sign Out") {

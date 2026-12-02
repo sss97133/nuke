@@ -346,7 +346,7 @@ const TOOLS: ToolDef[] = [
     name: "search_vehicles",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: "Search Vehicles" },
     description:
-      "Quick search across 1.25M+ vehicles. Accepts VIN (17 chars), listing URL, year, make/model text, or free-text query. Returns matching vehicles with thumbnails. " +
+      "Quick search across every vehicle in the ledger (live count: describe_platform stats.vehicles). Accepts VIN (17 chars), listing URL, year, make/model text, or free-text query. Returns matching vehicles with thumbnails. " +
       "Results contain only confirmed data. Never fabricate missing fields — null means 'not recorded'. For location/price/body_style filtering, use browse_inventory instead.",
     inputSchema: {
       type: "object",
@@ -1351,6 +1351,19 @@ async function handleDescribePlatform(): Promise<ToolResult> {
     supabase.from("vehicle_events").select("id", { count: "estimated", head: true }),
   ]);
 
+  // Measured valuation error: the active pricing run's out-of-time split (v_pricing_accuracy over
+  // pricing_v2_backtest). Null when unreadable — never a typed number.
+  const { data: runRow } = await supabase.from("pricing_config").select("value").eq("key", "active_v2_run").maybeSingle();
+  const activeRun = runRow?.value ?? null;
+  const { data: acc } = activeRun
+    ? await supabase.from("v_pricing_accuracy")
+        .select("run_id, split, n, median_ape_pct, within_20_pct, first_event_at, last_event_at")
+        .eq("run_id", activeRun).eq("split", "oot").maybeSingle()
+    : { data: null };
+  const valuationAccuracy = acc
+    ? { ...acc, source: "v_pricing_accuracy (pricing_v2_backtest, held-out out-of-time sales)" }
+    : null;
+
   return toolOk({
     platform: "Nuke Vehicle Data Platform",
     description:
@@ -1365,22 +1378,25 @@ async function handleDescribePlatform(): Promise<ToolResult> {
       organizations: orgs.count ?? 0,
       market_events: events.count ?? 0,
     },
+    valuation_accuracy: valuationAccuracy,
     architecture_layers: {
       "1_identity": "VIN, year, make, model, platform — the vehicle's immutable identity",
       "2_factory_spec": "What the factory said it IS — production data, SPID, RPO codes, paint codes",
       "3_vehicle_state": "What THIS car is NOW — condition, modifications, known issues, documents",
       "4_market": "Auction events, valuations, comparable sales, bid curves, sentiment analysis",
-      "5_observations": "Every fact from every source with provenance. 117 registered sources with calibrated trust scores.",
+      "5_observations": "Every fact from every source with provenance; each registered source carries a calibrated trust score (live count: stats.observation_sources).",
       "6_actors": "Organizations, sellers, buyers, builders — everyone who touched the vehicle, with evidence chains",
     },
     capabilities: [
-      "Search 1.25M+ vehicles by VIN, URL, text, or filters",
+      "Search every vehicle (stats.vehicles) by VIN, URL, text, or filters",
       "Full digital twin query — all 6 layers for any vehicle",
       "Field-level provenance — trace any fact to its sources",
-      "Valuations at 6.3% MAPE across 773K estimates",
+      valuationAccuracy
+        ? `Valuations: median error ${valuationAccuracy.median_ape_pct}% on ${valuationAccuracy.n} held-out sales, ${valuationAccuracy.within_20_pct}% within 20% (valuation_accuracy)`
+        : "Valuations with calibrated ranges; measured error not readable right now",
       "YONO vision analysis at $0/image",
-      "117 data sources with calibrated trust scores",
-      "Comparable sales from BaT, Mecum, RM Sotheby's, and 100+ platforms",
+      "Every registered source (stats.observation_sources) with a calibrated trust score",
+      "Comparable sales from BaT, Mecum, RM Sotheby's and every other registered source",
       "Reference library: paint codes, condition knowledge, service manuals",
     ],
   });

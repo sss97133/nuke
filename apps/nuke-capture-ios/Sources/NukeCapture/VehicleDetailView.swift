@@ -1379,7 +1379,13 @@ struct VehicleDetailView: View {
         if let listing = liveListing, listing.isLive {
             // Owner live card: countdown from auction_events, fresh counts, possible buyers.
             // Replaces the pulse-only banner so each fact appears once on this page.
-            LiveListingCard.Page(listing: listing)
+            // Not a button: this is already the page. NukeLiveStrip with the owner-only buyer lists.
+            NukeLiveStrip(listing: listing, showsBuyers: true)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.red.opacity(0.06))
+                .overlay(alignment: .bottom) { Divider() }
         } else if let p = pulse, p.is_live {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 HStack(spacing: 8) {

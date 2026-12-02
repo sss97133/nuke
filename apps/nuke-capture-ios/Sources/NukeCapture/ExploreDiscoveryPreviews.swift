@@ -130,4 +130,29 @@ private struct FixtureChip: View {
         }
     }
 }
+
+/// The one vehicle card at each size, from the same real fixtures (photos left out so it renders offline).
+#Preview("NukeVehicleCard sizes") {
+    let live = ExploreDiscoveryFixtures.f250
+    let ask = ExploreDiscoveryFixtures.c3500
+    ScrollView {
+        VStack(alignment: .leading, spacing: NukeSpace.xl) {
+            NukeVehicleCard(size: .feed, name: live.title, year: live.year, make: live.make, detail: live.location,
+                            price: NukeCardPrice("Bid", live.amount))
+                .padding(.horizontal, NukeSpace.lg)
+            NukeVehicleCard(size: .board, name: ask.title, detail: NukeDisplay.joined([ask.source, ask.location]),
+                            price: NukeCardPrice("Asking", ask.amount)) {
+                if let facts = ask.facts { Text(facts).font(.caption).foregroundStyle(.secondary) }
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: NukeSpace.md), GridItem(.flexible())], spacing: NukeSpace.lg) {
+                NukeVehicleCard(size: .tile, name: live.title, detail: live.location,
+                                badge: NukeCardBadge(text: "LIVE", tint: .blue))
+                NukeVehicleCard(size: .tile, name: ask.title, detail: ask.location)
+            }
+            .padding(.horizontal, NukeSpace.lg)
+            NukeVehicleCard(size: .row, name: ask.title, detail: ask.location, showsChevron: true)
+                .padding(.horizontal, NukeSpace.lg)
+        }
+    }
+}
 #endif
