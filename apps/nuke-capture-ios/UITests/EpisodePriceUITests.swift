@@ -10,8 +10,9 @@ final class EpisodePriceUITests: XCTestCase {
                                  "NUKE_FIXTURE_EPISODE": mode]
         app.launch()
         let price = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Current bid")).firstMatch
-        XCTAssertTrue(price.waitForExistence(timeout: 20), app.debugDescription); price.tap()
-        XCTAssertTrue(app.navigationBars["Price details"].waitForExistence(timeout: 10), app.debugDescription)
+        waitForForegroundAndElement(app, price)
+        price.tap()
+        waitForForegroundAndElement(app, app.navigationBars["Price details"], retap: price)
         return app
     }
 

@@ -19,11 +19,14 @@ final class NavigationUITests: XCTestCase {
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "navigation-garage", "NUKE_FIXTURE_DAY_MODE": mode, "NUKE_FIXTURE_ANALYSIS_MODE": analysis]
         app.launch()
         let garage = app.tabBars.buttons["Garage"].firstMatch
-        XCTAssertTrue(garage.waitForExistence(timeout: 12)); garage.tap()
+        waitForForegroundAndElement(app, garage)
+        garage.tap()
         let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 5)); search.tap(); search.typeText("1973 Coupe\n")
+        waitForForegroundAndElement(app, search, retap: garage)
+        search.tap(); search.typeText("1973 Coupe\n")
         let vehicle = app.staticTexts["1973 Fixture Coupe"].firstMatch
-        XCTAssertTrue(vehicle.waitForExistence(timeout: 10)); vehicle.tap()
+        waitForForegroundAndElement(app, vehicle)
+        vehicle.tap()
         let timeline = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Build timeline")).firstMatch
         for _ in 0..<12 {
             if timeline.exists && timeline.isHittable { break }
@@ -33,7 +36,8 @@ final class NavigationUITests: XCTestCase {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
         f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0)
         let day = app.descendants(matching: .any).matching(identifier: "timeline.day.\(f.string(from: Date()))").firstMatch
-        XCTAssertTrue(day.waitForExistence(timeout: 5)); day.tap()
+        waitForForegroundAndElement(app, day, retap: timeline)
+        day.tap()
         return app
     }
 
@@ -472,7 +476,8 @@ final class NavigationUITests: XCTestCase {
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "garage-cards", "NUKE_FIXTURE_GARAGE_SOURCE": mode]
         app.launch()
         let garage = app.tabBars.buttons["Garage"].firstMatch
-        XCTAssertTrue(garage.waitForExistence(timeout: 12)); garage.tap()
+        waitForForegroundAndElement(app, garage)
+        garage.tap()
         let pending = app.descendants(matching: .any).matching(identifier: "garage.identityPending").firstMatch
         XCTAssertTrue(reveal(pending, in: app), app.debugDescription); pending.tap()
         let source = app.descendants(matching: .any).matching(identifier: "garage.unresolved.00000000-0000-4000-8000-00000000d301").firstMatch

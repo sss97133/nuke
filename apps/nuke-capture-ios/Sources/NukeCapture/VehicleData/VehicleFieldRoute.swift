@@ -20,6 +20,10 @@ struct VehicleFieldRoute: Hashable, Identifiable {
         case provenance(SpecDrill)
         /// A vetted factory emblem or fender badge.
         case identity(VehicleIdentityMark)
+        /// A graph node's fold: the records behind one edge group, or a deeper aggregate of them.
+        case graph(GraphFold)
+        /// An organization or identity the graph reached: its measures (actor_profile_read).
+        case actor(ActorRoute)
     }
 
     let vehicleId: String
@@ -33,6 +37,8 @@ struct VehicleFieldRoute: Hashable, Identifiable {
         case .claim(let d): key = "claim:" + d.id
         case .provenance(let s): key = "provenance:" + s.id
         case .identity(let m): key = "mark:" + m.id
+        case .graph(let f): key = "graph:" + f.key
+        case .actor(let a): key = "actor:\(a.kind):\(a.id)"
         }
         return vehicleId + "|" + key
     }
@@ -44,6 +50,8 @@ struct VehicleFieldRoute: Hashable, Identifiable {
         case .claim(let d): return d.title
         case .provenance(let s): return s.label
         case .identity(let m): return m.displayLabel
+        case .graph(let f): return f.title
+        case .actor(let a): return a.name ?? "Profile"
         }
     }
 
@@ -143,6 +151,8 @@ struct VehicleFieldDestination: View {
         case .claim(let d): ClaimSourceSheet(vehicleId: route.vehicleId, drill: d, asPage: true)
         case .provenance(let s): FieldProvenanceSheet(vehicleId: route.vehicleId, drill: s, asPage: true)
         case .identity(let m): IdentityMarkSheet(mark: m, asPage: true)
+        case .graph(let f): GraphFoldPage(vehicleId: route.vehicleId, fold: f)
+        case .actor(let a): ActorProfileView(route: a)
         }
     }
 }

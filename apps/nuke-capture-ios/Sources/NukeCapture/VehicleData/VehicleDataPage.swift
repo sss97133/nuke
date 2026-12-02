@@ -46,6 +46,9 @@ struct VehicleDataPage: View {
                                             loading: readsOnOpen && located == nil && locationError == nil,
                                             failure: locationError)
                 }
+                if drill == nil, let context {
+                    VehicleGraphCard(context: context)
+                }
                 if let context {
                     VehiclePopulationLayer(context: context, dimension: drill?.dimension, fieldValue: leadValue)
                 }

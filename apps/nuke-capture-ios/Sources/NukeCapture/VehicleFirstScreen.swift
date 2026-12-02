@@ -107,7 +107,7 @@ struct VehicleIdentityTitle: View {
         let parts = VehicleFirstScreen.splitTitle(words, make: make)
         return HStack(alignment: .center, spacing: 6) {
             if !parts.before.isEmpty { Text(parts.before) }
-            if let m = parts.make { MakeIdentityView(make: m, height: 22, maxWidth: 150) }
+            if let m = parts.make { VehicleMakeMark(make: m, height: 22, maxWidth: 150) }
             if !parts.after.isEmpty { Text(parts.after) }
             if chevron {
                 Image(systemName: "chevron.right")
