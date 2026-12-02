@@ -1,5 +1,6 @@
 // deno test --node-modules-dir=none supabase/functions/map-vehicles/facts.test.ts
 import { assertEquals, assertThrows } from "jsr:@std/assert@1";
+import { zipSearchArgs, zipSearchQuery, zipSearchSql } from "./zipSearch.ts";
 import { areaSql, areasSql, parseArea, parseAreas, shapeAreas } from "./facts.ts";
 
 const now = new Date("2026-10-20T05:00:00Z");
@@ -57,4 +58,23 @@ Deno.test("shaping: keyed areas with avg, unkeyed and undated apart, totals whol
   assertEquals(out.undated.entities, 2);
   assertEquals(out.totals, { entities: 45, value: 40000, areas: 2 });
   assertEquals(out.as_of, "2026-10-20T05:00:00+00");
+});
+
+
+Deno.test("selected ZIP search preserves area, make and vehicle words", () => {
+  const params = { zip: "01234", counties: ["25003", "25003"], query: "1984 K-10", make: "Chevrolet" };
+  assertEquals(zipSearchArgs(params), ["01234", ["25003"], ["1984", "k", "10"], "Chevrolet", null, null]);
+  assertThrows(() => zipSearchArgs({ ...params, zip: "1234" }));
+  assertThrows(() => zipSearchArgs({ ...params, counties: [] }));
+  assertThrows(() => zipSearchArgs({ ...params, query: "++" }));
+  assertThrows(() => zipSearchArgs({ ...params, after: "expired" }));
+  const witness = "00000000-0000-4000-8000-000000000001";
+  assertEquals(zipSearchArgs({ ...params, observations: [witness] })[5], [witness]);
+  assertThrows(() => zipSearchArgs({ ...params, observations: ["invalid"] }));
+  assertThrows(() => zipSearchArgs({ ...params, observations: Array(37).fill(witness) }));
+  const year = zipSearchQuery(params);
+  assertEquals(year.text, zipSearchSql);
+  assertEquals(year.args[6], 1984);
+  assertEquals(zipSearchQuery({ ...params, query: "Chevrolet" }).text, zipSearchSql);
+  assertEquals(zipSearchQuery({ ...params, observations: [witness] }).text, zipSearchSql);
 });
