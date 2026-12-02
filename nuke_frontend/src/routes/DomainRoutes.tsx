@@ -6,6 +6,10 @@ import { warmJobRoute } from '../pages/jobs/jobWarm';
 
 // Static pages (footer/legal) — lazy-loaded since rarely visited
 const About = React.lazy(() => import('../pages/About'));
+const Methodology = React.lazy(() => import('../pages/Methodology'));
+const Grades = React.lazy(() => import('../pages/Grades'));
+// Public paste-a-listing check (T8): one BaT link in, one card out, from the public advisor scope
+const CheckPage = React.lazy(() => import('../pages/check/CheckPage'));
 const NotFound = React.lazy(() => import('../pages/NotFound'));
 const PrivacyPolicy = React.lazy(() => import('../pages/PrivacyPolicy'));
 const TermsOfService = React.lazy(() => import('../pages/TermsOfService'));
@@ -19,11 +23,15 @@ const BrowseVehicles = React.lazy(() => import('../pages/BrowseVehicles'));
 const LiveFloor = React.lazy(() => import('../live/LiveFloor'));
 // Cohort terminal — Bloomberg-for-a-cohort (year-make-model landing)
 const CohortTerminal = React.lazy(() => import('../pages/CohortTerminal'));
+const CohortHub = React.lazy(() => import('../pages/CohortHub'));
 // Deal read — a marketplace ask placed on the cohort's BaT sales record
 const DealRead = React.lazy(() => import('../pages/DealRead'));
 // R&D: white-label / "make this my app" showroom
 const BrandStudio = React.lazy(() => import('../pages/BrandStudio'));
 const Valuation = React.lazy(() => import('../pages/Valuation'));
+const McpAdvisor = React.lazy(() => import('../pages/McpAdvisor'));
+const UseCase = React.lazy(() => import('../pages/UseCase'));
+const Compare = React.lazy(() => import('../pages/Compare'));
 const SourcesBoard = React.lazy(() => import('../pages/market/SourcesBoard'));
 // Stacks: a page per stack, a path through the nine layers (case ledger §13.2)
 const StacksIndex = React.lazy(() => import('../pages/stacks/StacksIndex'));
@@ -157,6 +165,12 @@ export const DomainRoutes = () => {
 
         {/* ── Static / legal ────────────────────────────────────────────── */}
         <Route path="/about" element={<About />} />
+        <Route path="/methodology" element={<Methodology />} />
+        <Route path="/grades" element={<Grades />} />
+        <Route path="/compare" element={<Compare />} />
+        <Route path="/compare/:slug" element={<Compare />} />
+        <Route path="/alternatives" element={<Compare />} />
+        <Route path="/check" element={<CheckPage />} />
         <Route path="/privacy" element={<PrivacyPolicy />} />
         <Route path="/terms" element={<TermsOfService />} />
         <Route path="/eula" element={<EULA />} />
@@ -202,6 +216,9 @@ export const DomainRoutes = () => {
 
         {/* Search + Browse + Map: public */}
         <Route path="/search" element={<Search />} />
+        <Route path="/cohort" element={<CohortHub />} />
+        <Route path="/cohort/:make" element={<CohortHub />} />
+        <Route path="/cohort/:make/:model" element={<CohortHub />} />
         <Route path="/cohort/:make/:model/:year" element={<CohortTerminal />} />
         <Route path="/deal/:vehicleId" element={<DealRead />} />
         <Route path="/browse" element={<BrowseVehicles />} />
@@ -209,6 +226,9 @@ export const DomainRoutes = () => {
         <Route path="/sources" element={<SourcesBoard />} />
         <Route path="/sources/:source" element={<SourcesBoard />} />
         <Route path="/valuation" element={<Valuation />} />
+        <Route path="/mcp-advisor" element={<McpAdvisor />} />
+        <Route path="/use" element={<UseCase />} />
+        <Route path="/use/:slug" element={<UseCase />} />
         <Route path="/stacks" element={<StacksIndex />} />
         <Route path="/stacks/order-book/:vehicleId" element={<OrderBookStack />} />
         {/* Public auction listings */}

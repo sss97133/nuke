@@ -14,34 +14,29 @@
  * /jobs, /jobs/:id, /providers/:handle, /org/:id, /sitemap-work.xml — titles, descriptions, OG tags and readable text
  *                        for the open job, provider and organization pages, and their sitemap, from anon readers only
  *                        (src/lib/discoveryFace.ts). No customer identity, payments, contact fields or private names.
+ * /cohort/:make/:model/:year — title, canonical (this page, not the homepage) and a readable median when the
+ *                        terminal has one, from get_make_model_terminal (anon, read-only).
  */
 import {
-  injectPage, jobFace, jobsBoardFace, organizationFace, providerFace, sitemapXml, staticFace, workSitemapUrls,
+  cohortFace, displayToken, injectPage, jobFace, jobsBoardFace, organizationFace, parseCohortPath,
+  providerFace, sitemapXml, staticFace, workSitemapUrls,
 } from './src/lib/discoveryFace';
+import MCP_SERVER_CARD from './public/.well-known/mcp.json';
+import {
+  buildCohortHubFace, parseCohortHubPath, parseYearProfile, yearProfilesQuery,
+} from './src/lib/cohortHubs';
+import { productFace } from './src/lib/productFaces';
+import { buildUseCaseFace } from './src/lib/useCases';
+import { trustFace } from './src/lib/trustFaces';
+import { isPublicMarketSource } from './src/lib/publicMarketSources';
+import { parseEvidence } from './src/pages/aboutEvidence';
+import { buildCompareFace } from './src/lib/compareFaces';
+import { buildVehicleReport } from './src/lib/vehicleReport';
 
 export const config = {
   matcher: ['/', '/market', '/journal', '/llms.txt', '/vehicle/:path*', '/api/v1/vehicle/:path*',
     '/jobs', '/jobs/:path*', '/providers/:path*', '/org/:path*', '/sitemap-work.xml', '/login', '/work', '/work/setup',
-    '/docs', '/docs/:path*', '/api', '/.well-known/mcp.json'],
-};
-
-const MCP_SERVER_CARD = {
-  name: 'Nuke Asset Advisor',
-  description:
-    'Read-only, citation-first MCP for physical assets (vehicles first). Every claim carries sources, event dates, and confidence.',
-  url: 'https://nuke.ag/mcp/advisor',
-  version: '1.1.0',
-  protocol: '2025-03-26',
-  transport: 'streamable-http',
-  authentication: {
-    required: false,
-    note: "No credential needed. The six advisor tools answer visitors from public records only (no private vehicles or owner data, nothing written, no photo analysis); evaluate_listing reads Bring a Trailer listings only for now.",
-  },
-  tools: [
-    'find_asset', 'get_asset', 'get_comps', 'value_asset', 'evaluate_listing', 'budget_options',
-  ],
-  documentation: 'https://nuke.ag/llms.txt',
-  full_connector: 'https://nuke.ag/mcp',
+    '/docs', '/docs/:path*', '/api', '/.well-known/mcp.json', '/cohort', '/cohort/:path*', '/valuation', '/developers', '/mcp-advisor', '/use', '/use/:path*', '/about', '/methodology', '/grades', '/sources', '/compare', '/compare/:path*', '/alternatives'],
 };
 
 // ── Vehicle data config ──────────────────────────────────────────────────────
@@ -67,58 +62,6 @@ function escapeHtml(str: string): string {
     .replace(/"/g, '&quot;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
-}
-
-function vehicleTitle(v: Record<string, unknown>): string {
-  const parts = [v.year, v.make, v.model].filter(Boolean);
-  if (v.trim) parts.push(v.trim as string);
-  return parts.join(' ');
-}
-
-function vehicleDescription(v: Record<string, unknown>): string {
-  const parts: string[] = [];
-  const title = vehicleTitle(v);
-  parts.push(title);
-  if (v.color) parts.push(`${v.color}`);
-  if (v.engine_type) parts.push(`${v.engine_type}`);
-  if (v.transmission) parts.push(`${v.transmission}`);
-  if (v.mileage) parts.push(`${Number(v.mileage).toLocaleString()} miles`);
-  if (v.sale_price) parts.push(`Sold for $${Number(v.sale_price).toLocaleString()}`);
-  if (v.city && v.state) parts.push(`${v.city}, ${v.state}`);
-  return parts.join(' · ');
-}
-
-function buildJsonLd(v: Record<string, unknown>): string {
-  const ld: Record<string, unknown> = {
-    '@context': 'https://schema.org',
-    '@type': 'Vehicle',
-    name: vehicleTitle(v),
-    url: `https://nuke.ag/vehicle/${v.id}`,
-    vehicleIdentificationNumber: v.vin || undefined,
-    modelDate: v.year ? String(v.year) : undefined,
-    manufacturer: v.make || undefined,
-    model: v.model || undefined,
-    bodyType: v.body_style || undefined,
-    driveWheelConfiguration: v.drivetrain || undefined,
-    vehicleTransmission: v.transmission || undefined,
-    color: v.color || undefined,
-    vehicleInteriorColor: v.interior_color || undefined,
-    mileageFromOdometer: v.mileage
-      ? { '@type': 'QuantitativeValue', value: v.mileage, unitCode: 'SMI' }
-      : undefined,
-    description: v.description || undefined,
-  };
-  if (v.primary_image_url) ld.image = v.primary_image_url;
-  if (v.sale_price) {
-    ld.offers = {
-      '@type': 'Offer',
-      price: v.sale_price,
-      priceCurrency: 'USD',
-      availability: 'https://schema.org/SoldOut',
-    };
-  }
-  // Strip undefined values
-  return JSON.stringify(ld, (_, val) => (val === undefined ? undefined : val));
 }
 
 // ── Fetch vehicle from PostgREST ─────────────────────────────────────────────
@@ -163,6 +106,32 @@ async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unkn
   }
 }
 
+
+
+/** Sold events for a vehicle already known to be public. Null value means the read failed. */
+async function fetchVehicleEvents(vehicleId: string): Promise<Read<Record<string, unknown>[] | null>> {
+  const select = 'id,source_platform,source_url,event_status,ended_at,final_price,currency_code,fx_to_usd,sold_at,price_verification,sale_truth_role';
+  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicle_events?vehicle_id=eq.${vehicleId}&event_status=eq.sold&final_price=gt.0&select=${select}&order=sold_at.desc.nullslast&limit=20`;
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 4000);
+    const resp = await fetch(apiUrl, {
+      headers: {
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${SUPABASE_KEY}`,
+        Accept: 'application/json',
+      },
+      signal: ctl.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) return { ok: false, status: resp.status };
+    const rows = await resp.json();
+    if (!Array.isArray(rows)) return { ok: false, status: null };
+    return { ok: true, value: rows };
+  } catch {
+    return { ok: false, status: null };
+  }
+}
 
 // ── Public face: readable text for crawlers and AI readers ──────────────────
 
@@ -213,6 +182,14 @@ async function fetchBoard(): Promise<Board> {
       const g = (c: string) => (at(c) >= 0 ? r[at(c)] : null);
       const name = strOrNull(g('name'));
       if (!name) continue;
+      // The crawler/AI HTML face is always signed-out. Hide owner-private capture channels even if
+      // the RPC still returns them (the reader filter is a separate, unapplied migration).
+      if (!isPublicMarketSource({
+        species: strOrNull(g('species')),
+        category: strOrNull(g('category')),
+        source: strOrNull(g('source')),
+        name,
+      })) continue;
       lines.push({
         name, category: strOrNull(g('category')), held: numOrNull(g('held_lots')), heldAt: strOrNull(g('held_at')),
         population: numOrNull(g('population')), method: strOrNull(g('population_method')),
@@ -224,6 +201,20 @@ async function fetchBoard(): Promise<Board> {
     return { asOf: v.as_of, lines };
   } catch (e) {
     boardStatus = e instanceof Error && e.name === 'AbortError' ? 'timeout' : 'fetch-error';
+    return null;
+  }
+}
+
+
+async function fetchEvidence(origin: string) {
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 4000);
+    const resp = await fetch(new URL('/evidence.md', origin).toString(), { signal: ctl.signal });
+    clearTimeout(timer);
+    if (!resp.ok) return null;
+    return parseEvidence(await resp.text());
+  } catch {
     return null;
   }
 }
@@ -276,12 +267,20 @@ function boardHtml(b: Board): string {
 }
 
 function faceBody(page: FacePage, b: Board): string {
-  return `<main><h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.lead)}</p>${page.withBoard ? boardHtml(b) : ''}` +
+  return `<main><h1>${escapeHtml(page.heading)}</h1><p>${escapeHtml(page.lead)}</p>` +
+    '<section aria-labelledby="connect-assistant"><h2 id="connect-assistant">Connect your assistant</h2>' +
+    '<p>To work through your Nuke account, connect your assistant to <a href="https://nuke.ag/mcp">https://nuke.ag/mcp</a>. ' +
+    'Your assistant opens Nuke sign-in: continue with Facebook or your existing account, then approve the requested access. ' +
+    'Sign-in and approval happen on Nuke.</p>' +
+    '<p><a href="https://nuke.ag/.well-known/mcp.json">Connector details</a> · ' +
+    '<a href="https://nuke.ag/.well-known/oauth-authorization-server">Sign-in discovery</a> · ' +
+    '<a href="https://nuke.ag/mcp/advisor">Public vehicle research</a></p></section>' +
+    `${page.withBoard ? boardHtml(b) : ''}` +
     '<h2>Read it</h2><ul>' +
     '<li><a href="https://github.com/sss97133/nuke">The repository and its generated, dated numbers</a></li>' +
     '<li><a href="https://nuke.ag/llms.txt">llms.txt</a></li>' +
     '<li><a href="https://nuke.ag/mcp">MCP endpoint</a> · <a href="https://nuke.ag/developers">API and developers</a></li>' +
-    '<li><a href="https://nuke.ag/market">Market</a> · <a href="https://nuke.ag/journal">Journal</a></li></ul></main>';
+    '<li><a href="https://nuke.ag/market">Market</a> · <a href="https://nuke.ag/journal">Journal</a> · <a href="https://nuke.ag/cohort">Cohorts</a> · <a href="https://nuke.ag/valuation">Recorded sale prices</a> · <a href="https://nuke.ag/mcp-advisor">Asset Advisor MCP</a> · <a href="https://nuke.ag/use">Use cases</a> · <a href="https://nuke.ag/developers">Developers</a> · <a href="https://nuke.ag/about">About</a> · <a href="https://nuke.ag/methodology">Methodology</a> · <a href="https://nuke.ag/grades">Grades</a> · <a href="https://nuke.ag/sources">Sources</a> · <a href="https://nuke.ag/api/docs">API docs</a> · <a href="https://nuke.ag/compare">Compare</a></li></ul></main>';
 }
 
 function injectFace(html: string, page: FacePage, b: Board): string {
@@ -303,16 +302,36 @@ function injectFace(html: string, page: FacePage, b: Board): string {
 function llmsTxt(b: Board): string {
   const lines = [
     '# Nuke', '', `> ${ABOUT}`, '',
+    '## Connect a user\'s Nuke account',
+    '- Account connector: https://nuke.ag/mcp (Streamable HTTP, OAuth authorization code with S256 PKCE).',
+    '- Protected resource metadata: https://nuke.ag/.well-known/oauth-protected-resource/mcp',
+    '- Authorization server metadata: https://nuke.ag/.well-known/oauth-authorization-server',
+    '- Connector details, including the separate public advisor: https://nuke.ag/.well-known/mcp.json',
+    'For a request involving the user\'s account, connect the account connector and start its OAuth sign-in flow. ' +
+      'The user can continue with Facebook, Apple, Google, GitHub, or their existing Nuke sign-in, then approve the requested access. ' +
+      'Use the registered client callback, state, and PKCE flow; do not construct a sign-in link without those values.',
+    'Request only the scopes needed for the user\'s task; sign-in does not grant every tool or access to every vehicle. ' +
+      'Keep credentials in the client\'s connection storage. Never ask for a password, browser session, or Supabase service key in chat.',
+    'A website link describes this connection; the assistant client must support remote MCP and OAuth to add it. ' +
+      'If it cannot add a discovered connector, show its connection settings and use https://nuke.ag/mcp there.',
+    '',
     '## Read these first',
     '- [Repository README, with generated and dated numbers](https://github.com/sss97133/nuke)',
     '- [The data machine: nine layers from log to outcome](https://github.com/sss97133/nuke/blob/main/docs/ledger/theory/data-machine.md)',
     '- [Evidence: graded predictions and the stack registry](https://nuke.ag/evidence.md)',
     '', '## Use it',
     '- [MCP Asset Advisor (read-only, cited)](https://nuke.ag/mcp/advisor)',
+    '- [How to connect the Asset Advisor in Claude, ChatGPT, or Cursor](https://nuke.ag/mcp-advisor)',
     '- [MCP server card](https://nuke.ag/.well-known/mcp.json)',
     '- [MCP full connector](https://nuke.ag/mcp)',
     '- [Vehicle API: GET /api/v1/vehicle/{id}](https://nuke.ag/api/v1/vehicle)',
     '- [Developers](https://nuke.ag/developers)',
+    '- [API docs](https://nuke.ag/api/docs)',
+    '- [Methodology](https://nuke.ag/methodology)',
+    '- [About](https://nuke.ag/about)',
+    '- [Grades](https://nuke.ag/grades)',
+    '- [Sources](https://nuke.ag/sources)',
+    '- [Compare](https://nuke.ag/compare)',
     '- [Sitemap](https://nuke.ag/sitemap.xml)',
     '', '## Nuke Asset Advisor',
     'Install in any MCP client as a Streamable HTTP server at `https://nuke.ag/mcp/advisor`.',
@@ -490,84 +509,13 @@ async function getBaseHtml(requestUrl: string): Promise<string> {
 
 // ── Inject vehicle data into HTML ────────────────────────────────────────────
 
-function injectVehicleData(html: string, v: Record<string, unknown>): string {
-  const title = escapeHtml(vehicleTitle(v));
-  const desc = escapeHtml(vehicleDescription(v));
-  const pageTitle = `${vehicleTitle(v)} | Nuke`;
-  const url = `https://nuke.ag/vehicle/${v.id}`;
-  const image = (v.primary_image_url as string) || 'https://nuke.ag/og-image.png';
-
-  // Replace title
-  html = html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(pageTitle)}</title>`);
-
-  // Replace meta description
-  html = html.replace(
-    /<meta name="description" content="[^"]*"\s*\/>/,
-    `<meta name="description" content="${desc}" />`,
-  );
-
-  // Replace OG tags
-  html = html.replace(
-    /<meta property="og:title" content="[^"]*"\s*\/>/,
-    `<meta property="og:title" content="${title}" />`,
-  );
-  html = html.replace(
-    /<meta property="og:description" content="[^"]*"\s*\/>/,
-    `<meta property="og:description" content="${desc}" />`,
-  );
-  html = html.replace(
-    /<meta property="og:url" content="[^"]*"\s*\/>/,
-    `<meta property="og:url" content="${url}" />`,
-  );
-  html = html.replace(
-    /<meta property="og:image" content="[^"]*"\s*\/>/,
-    `<meta property="og:image" content="${image}" />`,
-  );
-  html = html.replace(
-    /<meta property="og:type" content="[^"]*"\s*\/>/,
-    `<meta property="og:type" content="product" />`,
-  );
-
-  // Replace Twitter tags
-  html = html.replace(
-    /<meta name="twitter:title" content="[^"]*"\s*\/>/,
-    `<meta name="twitter:title" content="${title}" />`,
-  );
-  html = html.replace(
-    /<meta name="twitter:description" content="[^"]*"\s*\/>/,
-    `<meta name="twitter:description" content="${desc}" />`,
-  );
-  html = html.replace(
-    /<meta name="twitter:image" content="[^"]*"\s*\/>/,
-    `<meta name="twitter:image" content="${image}" />`,
-  );
-
-  // Replace existing JSON-LD with vehicle-specific one
-  html = html.replace(
-    /<script type="application\/ld\+json">[\s\S]*?<\/script>/,
-    `<script type="application/ld+json">\n${buildJsonLd(v)}\n</script>`,
-  );
-
-  // Visible text for readers that do not run JavaScript; React's createRoot replaces it on mount.
-  const facts: [string, unknown][] = [
-    ['VIN', v.vin], ['Color', v.color], ['Engine', v.engine_type], ['Transmission', v.transmission],
-    ['Drivetrain', v.drivetrain], ['Body', v.body_style],
-    ['Mileage', v.mileage ? `${Number(v.mileage).toLocaleString('en-US')} miles` : null],
-    ['Sold for', v.sale_price ? `$${Number(v.sale_price).toLocaleString('en-US')}` : null],
-    ['Location', v.city && v.state ? `${v.city}, ${v.state}` : null],
-  ];
-  const rows = facts.filter(([, x]) => x).map(([k, x]) => `<dt>${k}</dt><dd>${escapeHtml(String(x))}</dd>`).join('');
-  const blurb = typeof v.description === 'string' ? `<p>${escapeHtml(v.description.slice(0, 1200))}</p>` : '';
-  html = html.replace('<div id="root"></div>',
-    `<div id="root"><article><h1>${escapeHtml(vehicleTitle(v))}</h1><dl>${rows}</dl>${blurb}` +
-    `<p>Record last updated ${escapeHtml(day(typeof v.updated_at === 'string' ? v.updated_at : null))}. <a href="https://nuke.ag/api/v1/vehicle/${escapeHtml(String(v.id))}">JSON</a></p></article></div>`);
-
-  // Inject vehicle data JSON and API meta tag before </head>
+function injectVehicleData(html: string, v: Record<string, unknown>, sales: Record<string, unknown>[] | null, terminal: unknown): string {
+  const page = buildVehicleReport(v, sales, terminal);
+  if (!page) return html;
+  html = injectPage(html, page);
   const vehicleDataScript = `<script type="application/json" id="vehicle-data">${JSON.stringify(v)}</script>`;
   const apiMeta = `<meta name="nuke:api" content="https://nuke.ag/api/v1/vehicle/${v.id}" />`;
-  html = html.replace('</head>', `${apiMeta}\n${vehicleDataScript}\n</head>`);
-
-  return html;
+  return html.replace('</head>', `${apiMeta}\n${vehicleDataScript}\n</head>`);
 }
 
 // ── Main middleware ──────────────────────────────────────────────────────────
@@ -621,10 +569,91 @@ export default async function middleware(request: Request): Promise<Response | u
     });
   }
 
+  const product = productFace(url.pathname) ?? buildUseCaseFace(url.pathname);
+  if (product) {
+    const accept = request.headers.get('Accept') || '';
+    if (accept && !accept.includes('text/html') && !accept.includes('*/*')) return undefined;
+    const html = await getBaseHtml(request.url);
+    if (!html) return undefined;
+    return new Response(injectPage(html, product), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': FACE_CACHE },
+    });
+  }
+
+  const trustPath = url.pathname.length > 1 ? url.pathname.replace(/\/$/, '') : url.pathname;
+  if (trustPath === '/methodology' || trustPath === '/about' || trustPath === '/grades' || trustPath === '/sources') {
+    const accept = request.headers.get('Accept') || '';
+    if (accept && !accept.includes('text/html') && !accept.includes('*/*')) return undefined;
+    const origin = new URL(request.url).origin;
+    const [html, evidence, board] = await Promise.all([
+      getBaseHtml(request.url),
+      trustPath === '/about' || trustPath === '/grades' ? fetchEvidence(origin) : Promise.resolve(null),
+      trustPath === '/sources' ? fetchBoard() : Promise.resolve(null),
+    ]);
+    if (!html) return undefined;
+    const page = trustFace(trustPath, { evidence, board });
+    if (!page) return undefined;
+    return new Response(injectPage(html, page), {
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': FACE_CACHE,
+        ...(trustPath === '/sources' ? { 'x-nuke-board': boardStatus } : {}),
+      },
+    });
+  }
+
+  const compare = buildCompareFace(url.pathname);
+  if (compare) {
+    const accept = request.headers.get('Accept') || '';
+    if (accept && !accept.includes('text/html') && !accept.includes('*/*')) return undefined;
+    const html = await getBaseHtml(request.url);
+    if (!html) return undefined;
+    return new Response(injectPage(html, compare), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': FACE_CACHE },
+    });
+  }
+
   // ── Sign-in and work console: static text painted before the app's code arrives ──
   const fixed = staticFace(url.pathname);
   if (fixed) {
     return new Response(injectPage(await getBaseHtml(request.url), fixed), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': FACE_CACHE },
+    });
+  }
+
+  // ── /cohort/:make/:model/:year ──
+  const cohort = parseCohortPath(url.pathname);
+  if (cohort) {
+    const accept = request.headers.get('Accept') || '';
+    if (accept && !accept.includes('text/html') && !accept.includes('*/*')) return undefined;
+    const [html, terminal] = await Promise.all([
+      getBaseHtml(request.url),
+      anonRpc('get_make_model_terminal', {
+        p_make: displayToken(cohort.make),
+        p_model: displayToken(cohort.model),
+        p_year: cohort.year,
+        p_grain: 'year',
+      }),
+    ]);
+    if (!html) return undefined;
+    return new Response(injectPage(html, cohortFace(cohort.make, cohort.model, cohort.year, terminal)), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': FACE_CACHE },
+    });
+  }
+
+  const cohortHub = parseCohortHubPath(url.pathname);
+  if (cohortHub) {
+    const accept = request.headers.get('Accept') || '';
+    if (accept && !accept.includes('text/html') && !accept.includes('*/*')) return undefined;
+    const query = cohortHub.kind === 'index'
+      ? yearProfilesQuery()
+      : cohortHub.kind === 'make'
+        ? yearProfilesQuery(cohortHub.make)
+        : yearProfilesQuery(cohortHub.make, cohortHub.model);
+    const [html, read] = await Promise.all([getBaseHtml(request.url), anonRowsRead(query)]);
+    if (!html || !read.ok) return undefined;
+    const rows = read.value.map(parseYearProfile).filter((r): r is NonNullable<typeof r> => r != null);
+    return new Response(injectPage(html, buildCohortHubFace(cohortHub, rows)), {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': FACE_CACHE },
     });
   }
@@ -757,10 +786,19 @@ export default async function middleware(request: Request): Promise<Response | u
   }
 
   // ── HTML response with injected vehicle data ──
-  let html = await getBaseHtml(request.url);
-  html = injectVehicleData(html, vehicle);
+  const year = typeof vehicle.year === 'number' ? vehicle.year : Number(vehicle.year);
+  const make = typeof vehicle.make === 'string' ? vehicle.make : '';
+  const model = typeof vehicle.model === 'string' ? vehicle.model : '';
+  const [html, eventsRead, terminal] = await Promise.all([
+    getBaseHtml(request.url),
+    fetchVehicleEvents(String(vehicle.id)),
+    Number.isFinite(year) && make && model
+      ? anonRpc('get_make_model_terminal', { p_make: make, p_model: model, p_year: year, p_grain: 'year' })
+      : Promise.resolve(null),
+  ]);
+  const pageHtml = injectVehicleData(html, vehicle, eventsRead.ok ? eventsRead.value : null, terminal);
 
-  return new Response(html, {
+  return new Response(pageHtml, {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
