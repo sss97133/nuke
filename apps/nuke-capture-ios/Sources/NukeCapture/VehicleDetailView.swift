@@ -378,6 +378,7 @@ struct VehicleDetailView: View {
     @State private var sales: [Sale] = []          // real sale history (deduped), each → its listing
     @State private var salesError = false
     @State private var pulse: VehiclePulse?        // live arbitrated signal (vehicle_pulse, Realtime)
+    @State private var liveListing: LiveListing?   // owner live card + possible buyers
     @State private var pulseChannel: RealtimeChannelV2?
     @State private var bookendBefore: VehicleGalleryImage?   // earliest dated frame
     @State private var bookendAfter: VehicleGalleryImage?    // latest dated frame
@@ -401,8 +402,6 @@ struct VehicleDetailView: View {
     @State private var engagement: VehicleEngagement?
     @State private var testimonySummary: VehicleTestimonySummary?
     @State private var engagementError = false
-    @State private var commentDraft = ""
-    @State private var posting = false
     @State private var followBusy = false
     @State private var showComments = false   // the comment thread lives in a summoned sheet
     // COMMENT INTEL — the stored analysis of auction comments (popup_vehicle_intel)
@@ -422,6 +421,12 @@ struct VehicleDetailView: View {
     @State private var pendingAnalyze: VehicleGalleryImage? // viewer "Analysis" → atoms after dismiss
     @State private var provenanceDrill: SpecDrill?          // spec value → its source
     @State private var cohortTarget: CohortDrill?           // identity chip → its market cohort
+    @State private var workLaborRoute: WorkLaborRoute?
+
+    private struct WorkLaborRoute: Identifiable, Hashable {
+        let id = UUID()
+        let accountAtOpen: String?
+    }
 
     init(vehicleId: String, embedInNavigationStack: Bool = true, debugOpenField: String? = nil,
          mapContext: MapVehicleContext? = nil) {
@@ -482,13 +487,12 @@ struct VehicleDetailView: View {
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadBookends() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadEngagement() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadCommentIntel() } }
+        .task(id: belowFoldKey) { if mapContext == nil, loaded, isOwner { await loadLiveListing() } }
         .sheet(item: $provenanceDrill) { drill in
             FieldProvenanceSheet(vehicleId: vehicleId, drill: drill)
         }
         .sheet(isPresented: $showComments) {
-            CommentsSheet(engagement: engagement,
-                          commentDraft: $commentDraft, posting: $posting,
-                          onPost: { await postComment() })
+            VehicleDiscussionSheet(vehicleId: vehicleId, onPosted: { await loadEngagement() })
         }
         .fullScreenCover(isPresented: $galleryOpen) {
             FullScreenGalleryView(images: galleryURLs)
@@ -715,6 +719,7 @@ struct VehicleDetailView: View {
                         liveAuctionBanner
                         priceHeadline
                         heroActionRow
+                        workAndLaborShortcut
                         profileHeaderBlock
                         // The organizations behind the vehicle (seller, owner, consigner, shop), each a door to its measures.
                         VehicleActorLinks(vehicleId: vehicleId).id("actors")
@@ -762,6 +767,10 @@ struct VehicleDetailView: View {
             // chevron) so it's part of the navigable system, not a dead-end sheet.
             .navigationDestination(item: $cohortTarget) { c in
                 CohortTerminalView(make: c.make, model: c.model, year: c.year)
+            }
+            .navigationDestination(item: $workLaborRoute) { route in
+                VehicleWorkLaborDetail(vehicleId: vehicleId, vehicleTitle: vehicle?.title,
+                                       accountAtOpen: route.accountAtOpen)
             }
             #if DEBUG
             // Screenshot loop only: NUKE_DEBUG_SCROLL_TO=worth|proof|asset|specs lands
@@ -1348,7 +1357,11 @@ struct VehicleDetailView: View {
     // pulsing LIVE dot, the current bid, and a countdown derived client-side from ends_at
     // (TimelineView ticks it each second, always red, d/h/m/s). A real new bid chimes (applyPulse).
     @ViewBuilder private var liveAuctionBanner: some View {
-        if let p = pulse, p.is_live {
+        if let listing = liveListing, listing.isLive {
+            // Owner live card: countdown from auction_events, fresh counts, possible buyers.
+            // Replaces the pulse-only banner so each fact appears once on this page.
+            LiveListingCard.Page(listing: listing)
+        } else if let p = pulse, p.is_live {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 HStack(spacing: 8) {
                     Circle().fill(.red).frame(width: 8, height: 8)
@@ -1734,10 +1747,23 @@ struct VehicleDetailView: View {
         }
     }
 
+    /// A direct route to this vehicle's work, before the auto-paging photo grid.
+    private var workAndLaborShortcut: some View {
+        Button {
+            workLaborRoute = WorkLaborRoute(accountAtOpen: SupabaseService.currentUserId)
+        } label: {
+            Label("Work & labor", systemImage: "wrench.and.screwdriver")
+        }
+        .buttonStyle(NukeQuietButtonStyle())
+        .accessibilityIdentifier("vehicle.work-labor")
+        .padding(.horizontal, NukeSpace.lg)
+        .padding(.bottom, NukeSpace.md)
+    }
+
     // ─── ENGAGE — the visitor's job, the engagement ladder made real. Every
     // action is a typed interaction through ONE grammar (record_interaction):
-    // FOLLOW is signal (→ user_interactions); COMMENT is testimony (→ a kind=comment
-    // observation on the spine, authored by the user, trust-weighted). The counts
+    // FOLLOW is signal (→ user_interactions); COMMENT is testimony (→ user_comments).
+    // The counts
     // are depth (following · weighed-in · contributions), never hearts.
     // ─── The content-action row, directly under the hero — the slot every social
     // post reserves for the like/comment/share affordances. Follow (signal) + a
@@ -1755,7 +1781,7 @@ struct VehicleDetailView: View {
                     .disabled(followBusy)
 
                     Button { showComments = true } label: {
-                        Label(e.comment_count > 0 ? "\(e.comment_count) comments" : "Comment",
+                        Label(e.comment_count > 0 ? "\(e.comment_count) Nuke comment\(e.comment_count == 1 ? "" : "s")" : "Comment",
                               systemImage: "bubble.left")
                     }
                     .buttonStyle(NukeQuietButtonStyle())
@@ -1794,7 +1820,7 @@ struct VehicleDetailView: View {
         var parts: [String] = []
         if e.following_count > 0 { parts.append("\(e.following_count) following") }
         if e.contribution_count > 0 { parts.append(NukeDisplay.count(e.contribution_count, "contribution")) }
-        if parts.isEmpty { return e.comment_count > 0 ? "" : "Be the first to comment" }
+        if parts.isEmpty { return e.comment_count > 0 ? "" : "No Nuke comments yet" }
         return parts.joined(separator: " · ")
     }
 
@@ -1844,27 +1870,6 @@ struct VehicleDetailView: View {
             await loadEngagement()
         } catch {
             NSLog("NukeCapture follow failed: %@", String(describing: error))
-        }
-    }
-
-    private func postComment() async {
-        let text = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        posting = true
-        defer { posting = false }
-        struct CommentParams: Encodable {
-            let p_kind = "comment"; let p_target_type = "vehicle"
-            let p_target_id: String; let p_payload: [String: String]
-        }
-        do {
-            _ = try await SupabaseService.client
-                .rpc("record_interaction",
-                     params: CommentParams(p_target_id: vehicleId, p_payload: ["text": text]))
-                .execute()
-            commentDraft = ""
-            await loadEngagement()
-        } catch {
-            NSLog("NukeCapture comment post failed: %@", String(describing: error))
         }
     }
 
@@ -2129,7 +2134,18 @@ struct VehicleDetailView: View {
     // Hydrate from the canonical row, then subscribe to its Realtime changes. The header
     // re-headlines off the SAME server-arbitrated row the web reads (WEB_PARITY) — the
     // client never reconciles sources. Reconnect re-hydrates (postgres_changes has no replay).
+    private func loadLiveListing() async {
+        guard isOwner else {
+            liveListing = nil
+            return
+        }
+        if case .loaded(let rows) = await LiveListingReader.load() {
+            liveListing = rows.first { $0.garageVehicleId.lowercased() == vehicleId.lowercased() }
+        }
+    }
+
     private func loadPulse() async {
+
         let rows: [VehiclePulse]? = try? await SupabaseService.client
             .from("vehicle_pulse").select()
             .eq("vehicle_id", value: vehicleId).limit(1)
@@ -2298,6 +2314,65 @@ struct VehicleDetailView: View {
         } catch {
             NSLog("NukeCapture vehicle relationship load failed: %@", String(describing: error))
         }
+    }
+}
+
+/// Reuses the profile's current readers without navigating past the auto-paging gallery.
+private struct VehicleWorkLaborDetail: View {
+    let vehicleId: String
+    let vehicleTitle: String?
+    // SwiftUI may rebuild a destination after account changes; keep the opening identity.
+    @State private var accountAtOpen: String?
+    @EnvironmentObject private var session: SessionStore
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var readGeneration = 0
+    @State private var hasAppeared = false
+    @State private var selectedLaborSegment: String?
+
+    init(vehicleId: String, vehicleTitle: String?, accountAtOpen: String?) {
+        self.vehicleId = vehicleId
+        self.vehicleTitle = vehicleTitle
+        _accountAtOpen = State(initialValue: accountAtOpen)
+    }
+
+    private var accountKey: String {
+        "\(SupabaseService.currentUserId ?? "signed-out")|\(session.isSignedIn)|\(readGeneration)"
+    }
+
+    var body: some View {
+        Group {
+            if scenePhase != .active {
+                ProgressView("Refreshing work…")
+            } else if SupabaseService.currentUserId != accountAtOpen || (accountAtOpen != nil && !session.isSignedIn) {
+                Text("Your account changed. Return to the vehicle and reopen Work & labor.")
+                    .padding()
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let title = vehicleTitle, !title.isEmpty {
+                            Text(title).font(.caption).foregroundStyle(.secondary)
+                                .padding(.horizontal, 16)
+                        }
+                        VehicleWorkSection(vehicleId: vehicleId, requireAuthoritativeAccess: true)
+                        VehicleLaborAppraisalSection(vehicleId: vehicleId, showEmptyState: true) { segment in
+                            selectedLaborSegment = segment
+                        }
+                    }
+                    .padding(.vertical, 12)
+                }
+                .id(accountKey)
+            }
+        }
+        // The source route survives the parent work screen's foreground/account revalidation.
+        .navigationDestination(item: $selectedLaborSegment) { segment in
+            LaborPhotoEvidenceList(vehicleId: vehicleId, segment: segment, accountAtOpen: accountAtOpen)
+        }
+        .onAppear {
+            if hasAppeared { readGeneration += 1 } else { hasAppeared = true }
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle("Work & labor")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -2776,77 +2851,6 @@ struct VehicleSpec: Decodable, Identifiable {
 }
 
 /// get_vehicle_valuation — the comp-based market estimate + the basis it leaned on.
-// ─── The comment thread — a summoned bottom sheet (the universal social pattern),
-// never spliced into the page spine. Thread scrolls; the composer is pinned to the
-// bottom above the keyboard. Reuses the page's record_interaction/get_vehicle_engagement
-// grammar verbatim — this is placement, not new data.
-private struct CommentsSheet: View {
-    let engagement: VehicleEngagement?
-    @Binding var commentDraft: String
-    @Binding var posting: Bool
-    let onPost: () async -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    private var count: Int { engagement?.comment_count ?? 0 }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    if let e = engagement, !e.recent_comments.isEmpty {
-                        ForEach(e.recent_comments) { c in row(c) }
-                    } else {
-                        Text("Be the first to weigh in.")
-                            .font(.callout).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity).padding(.top, 48)
-                    }
-                }
-                .padding(16)
-            }
-            .navigationTitle(count > 0 ? "\(count) Comment\(count == 1 ? "" : "s")" : "Comments")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
-            .safeAreaInset(edge: .bottom) { composer }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    @ViewBuilder private func row(_ c: VehicleEngagement.Comment) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(c.text ?? "")
-                .font(.footnote).foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("\(c.is_me == true ? "you" : (c.author ?? "someone"))\(c.at.map { " · " + String($0.prefix(10)) } ?? "")")
-                .font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    @ViewBuilder private var composer: some View {
-        if SupabaseService.currentUserId != nil {
-            HStack(spacing: 8) {
-                TextField("Add a comment…", text: $commentDraft, axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(1...4).submitLabel(.send)
-                Button { Task { await onPost() } } label: {
-                    if posting { ProgressView().scaleEffect(0.7) }
-                    else { Image(systemName: "arrow.up.circle.fill").font(.title2) }
-                }
-                .accessibilityLabel("Post comment")
-                .disabled(posting || commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            .padding(12)
-            .background(.bar)
-        } else {
-            Text("Sign in to weigh in.")
-                .font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity).padding(12).background(.bar)
-        }
-    }
-}
-
 /// A horizontal strip of tappable "+ field" chips — the record's gaps as one-tap
 /// contribution prompts.
 private struct FlowChips: View {
@@ -2947,8 +2951,21 @@ struct FieldProvenance: Decodable {
     // Optional for older reader payloads. These are claim-specific citations,
     // already filtered by the RPC's vehicle and image visibility gates.
     let image_observations: [ImageObservation]?
+    /// The withheld shape (20261125175500): the caller may not read this field; value and evidence are empty.
+    var withheld: Bool? = nil
+    /// "column_not_public" | "field_not_recognized"
+    var withheld_reason: String? = nil
 
     var imageObservations: [ImageObservation] { image_observations ?? [] }
+
+    /// The withheld shape in words, the same on web and iOS (useFieldProvenance.ts withheldFieldWords).
+    static func withheldWords(_ reason: String?) -> String {
+        switch reason {
+        case "column_not_public": return "Private: only the owner and the people tied to this car can see this field."
+        case "field_not_recognized": return "This record has no field by that name."
+        default: return "Withheld for this viewer."
+        }
+    }
 
     var hasSharedImageSource: Bool {
         let citations = imageObservations
@@ -3106,7 +3123,14 @@ struct FieldProvenanceSheet: View {
                     Divider()
                     // Context section: what this value means + how it compares
                     if let ctx = context { contextSection(ctx) }
-                    if let p = prov {
+                    if let p = prov, p.withheld == true {
+                        // A field the caller may not read: private, never "no source" and never an empty card.
+                        Label(FieldProvenance.withheldWords(p.withheld_reason), systemImage: "lock")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                            .accessibilityIdentifier("field-provenance-withheld")
+                    } else if let p = prov {
                         sourceLine(p)
                         if let img = p.source_image_url, !img.isEmpty { sourceImage(img) }
                         if !p.imageObservations.isEmpty { imageObservationsSection(p) }

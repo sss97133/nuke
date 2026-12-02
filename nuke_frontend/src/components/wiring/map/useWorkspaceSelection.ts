@@ -81,7 +81,7 @@ export interface WsIndex {
 
 // a cavity as the page shows it: the cavity itself. A working note after it (" — pin order OPEN until …"), beside it
 // ("(AEM pin letter unknown until …)", "(ZGP p.11)") or a status clause (", candidate alternative to …") stays on the row.
-const cavOf = (c: string | null) => {
+export const cavOf = (c: string | null) => {
   if (!c) return c;
   const parts = c.split(' — ')[0].split(' (')[0].split(/\s*[,;]\s*/);
   return [parts[0], ...parts.slice(1).filter(x => !HIDE.test(x))].join(', ').trim();
@@ -166,11 +166,17 @@ export function useSelection(): [string | null, (id: string | null) => void] {
   const sel = params.get('sel') ?? (params.get('node') ? 'n:' + params.get('node') : params.get('call') ? 'k:' + params.get('call') : null);
   const set = (id: string | null) => setParams(prev => {
     const p = new URLSearchParams(prev);
-    p.delete('node'); p.delete('call');
+    p.delete('node'); p.delete('call'); p.delete('record');
     if (id) p.set('sel', id); else p.delete('sel');
     return p;
   }, { replace: true });
   return [sel, set];
+}
+
+/** Presentation only: stored numeric AWG keys remain untouched. */
+export function wireGaugeDisplay(value: number | null | undefined): string | number | null {
+  if (value == null) return null;
+  return Number.isInteger(value) && value <= 0 && value >= -3 ? `${1 - value}/0` : value;
 }
 
 /** What the page may print of free text from the records: amounts, order and listing numbers are masked. */

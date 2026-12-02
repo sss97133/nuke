@@ -1,12 +1,24 @@
 # Supabase Deploy — migrations + edge functions, automatically on merge.
 #
-# WHO HANDLES DEPLOYS: this workflow. Humans click "merge"; this does the rest.
+# WHO HANDLES DEPLOYS: this workflow. A merge to main (including an auto-merge
+# when checks go green) starts it; this does the rest.
+#
+# PRE-MIGRATION BACKUP: when the run will apply migrations, a step before
+# apply dumps the public schema and data for tables those files touch, encrypts
+# the archive (MIGRATION_BACKUP_KEY, else SUPABASE_DB_PASSWORD, else
+# SUPABASE_ACCESS_TOKEN) and uploads it as a 30-day artifact. The repository is
+# public, so row data is never uploaded unencrypted. Supabase daily backups and
+# PITR, when enabled on the plan, remain the whole-database restore path; they
+# do not replace this step.
 #
 # ONE-TIME SETUP (two clicks, no terminal — github.com → repo → Settings →
 # Secrets and variables → Actions → New repository secret):
 #   SUPABASE_DB_URL       Supabase dashboard → Project Settings → Database →
 #                         Connection string (URI, the pooler one, with password)
 #   SUPABASE_ACCESS_TOKEN supabase.com/dashboard/account/tokens → Generate
+#   MIGRATION_BACKUP_KEY  optional passphrase for the pre-migration artifact.
+#                         If unset, SUPABASE_DB_PASSWORD or SUPABASE_ACCESS_TOKEN
+#                         is used. If none of those exist, only schema is uploaded.
 #
 # Behavior:
 #   - On push to main touching supabase/: applies ONLY the migration files
@@ -118,6 +130,11 @@ jobs:
           echo "── migrations to apply:"; cat /tmp/migrations.txt || true
           echo "── functions to deploy ($(wc -l < /tmp/functions.txt)):"
           if [ -s /tmp/functions-explained.txt ]; then cat /tmp/functions-explained.txt; else cat /tmp/functions.txt || true; fi
+          if [ -s /tmp/migrations.txt ]; then
+            echo "has_migrations=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_migrations=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Resolve database URL
         id: db
@@ -168,6 +185,33 @@ jobs:
           echo "❌ could not connect with SUPABASE_DB_PASSWORD — add full SUPABASE_DB_URL secret instead"
           echo "   (Supabase dashboard → Project Settings → Database → Connection string URI)"
           exit 1
+
+      - name: Pre-migration backup
+        if: steps.plan.outputs.has_migrations == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ steps.db.outputs.url }}
+          MIGRATION_BACKUP_KEY: ${{ secrets.MIGRATION_BACKUP_KEY }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set +x
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "❌ no resolved database URL; refusing to apply without a backup"
+            exit 1
+          fi
+          export BACKUP_PASSPHRASE="${MIGRATION_BACKUP_KEY:-${SUPABASE_DB_PASSWORD:-${SUPABASE_ACCESS_TOKEN:-}}}"
+          unset MIGRATION_BACKUP_KEY SUPABASE_DB_PASSWORD SUPABASE_ACCESS_TOKEN
+          mkdir -p "$GITHUB_WORKSPACE/pre-migration-backup"
+          bash scripts/ci/pre-migration-backup.sh /tmp/migrations.txt "$GITHUB_WORKSPACE/pre-migration-backup"
+
+      - name: Upload pre-migration backup artifact
+        if: steps.plan.outputs.has_migrations == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pre-migration-backup-${{ github.sha }}
+          path: pre-migration-backup/
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Apply migrations (psql, in filename order)
         env:
