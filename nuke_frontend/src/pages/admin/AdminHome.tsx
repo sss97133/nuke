@@ -25,6 +25,7 @@ const cards: Card[] = [
   { title: 'Scrapers', description: 'KSL import and other ingestion tools', to: '/admin/ksl-scraper' },
   { title: 'Catalog', description: 'Browse extracted catalog data', to: '/admin/catalog' },
   { title: 'NL Query', description: 'Ask questions and see live SQL results', to: '/admin/query-console' },
+  { title: 'Dealer Queue', description: 'Weekly new-dealer outreach queue — copy a draft note, nothing is sent', to: '/admin/dealer-queue' },
 ];
 
 type CardCounts = {
