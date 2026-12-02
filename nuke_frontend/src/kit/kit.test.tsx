@@ -183,3 +183,24 @@ describe('plural and ShareBar', () => {
     expect(host.querySelector('svg')).toBeNull();
   });
 });
+
+describe('ItemInternals', () => {
+  it('a visitor sees the value, status and outside sources; the needed evidence, rule and self-record source are for admins', async () => {
+    const { ItemRow, ItemInternals } = await import('./index');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const item = { key: 'year.current.recorded', facet: 'current', status: 'claim', value: 1970, needed: 'a dated source for the year',
+      rule: { label: 'Year rule' },
+      sources: [{ label: 'BaT', url: 'https://bringatrailer.com/listing/x/', class: 'listing', value: 1970 }, { label: 'vehicle record', class: 'record', value: 1970 }] } as never;
+    const as = (admin: boolean) => renderToStaticMarkup(<ItemInternals.Provider value={admin}><ItemRow item={item} /></ItemInternals.Provider>);
+    expect(as(true)).toContain('Needed: a dated source for the year');
+    expect(as(true)).toContain('vehicle record');
+    expect(as(true)).toContain('Rule:');
+    const visitor = as(false);
+    expect(visitor).toContain('1970');
+    expect(visitor).toContain('claim');
+    expect(visitor).toContain('bringatrailer.com/listing/x/');
+    expect(visitor).not.toContain('Needed:');
+    expect(visitor).not.toContain('vehicle record');
+    expect(visitor).not.toContain('Rule:');
+  });
+});
