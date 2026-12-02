@@ -359,7 +359,8 @@ checks are over 24 h old and behind main. Before merging an owner PR with a migr
 blocks that precede its first DDL against live in a READ ONLY transaction and skips the PR while one refuses (rebuild
 it on the current definition, or let its prerequisite merge first). It merges up to 4 PRs that start
 `supabase-deploy.yml`, then waits for their deploy runs and one logged-out live check, and halts on a red one. It labels and skips `train:stale-object`
-(main redefined a function, policy, view or trigger the PR defines; merging would put the older body back live) and
+(main redefined a function, policy, view or trigger the PR defines; merging would put the older body back live: rebuild
+the PR's body on main's current one, then swap the label for `stale-checked`; merging main in alone changes nothing) and
 `train:index` (a plain `CREATE INDEX` on a table over 2M rows: pre-build it `CONCURRENTLY`); remove the label after
 the fix. A `hold` label keeps a PR out. A migration whose deploy refused is fixed in place (it never applied) and
 dispatched by name: `gh workflow run supabase-deploy.yml -f migration_file=<file>`, one at a time.

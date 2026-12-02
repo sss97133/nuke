@@ -267,7 +267,9 @@ async function main() {
         // No label: a refusal is often a prerequisite PR not yet merged (#3985 needs #3982), which clears by itself.
         if (refused.length) { skip('guard refuses on live', { refused }); continue; }
       } else if (migs.length) { skip('migration from a non-owner author'); continue; }
-      if (migs.length) {
+      // `stale-checked`: an agent rebuilt the PR's bodies on main's current definitions and compared them
+      // (#3994, 2026-12-02). Merging main into the branch alone never updates the PR's own migration files.
+      if (migs.length && !labels.includes('stale-checked')) {
         const mine = new Set(migs.map((m) => m.path));
         const since = own[0]?.committedDate ?? p.createdAt;
         const theirs = new Map();
