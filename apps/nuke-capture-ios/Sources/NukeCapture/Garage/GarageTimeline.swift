@@ -313,6 +313,14 @@ struct GarageReelPhoto: Decodable, Equatable {
     let image_url: String?
     let taken_at: String?
     let is_sensitive: Bool?
+    let source: String?
+
+    init(image_url: String?, taken_at: String?, is_sensitive: Bool?, source: String? = nil) {
+        self.image_url = image_url
+        self.taken_at = taken_at
+        self.is_sensitive = is_sensitive
+        self.source = source
+    }
 
     var day: String? { taken_at.map { String($0.prefix(10)) }.flatMap { GarageOrder.isDay($0) ? $0 : nil } }
 }
