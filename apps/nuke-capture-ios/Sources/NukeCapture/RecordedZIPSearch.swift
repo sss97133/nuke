@@ -47,7 +47,6 @@ struct RecordedZIPSearch: View {
         let counties: [String]
         let words: [String]
         let make: String?
-        let window: MapObservationWindow
     }
     private struct PageKey: Hashable {
         let request: Request
@@ -72,7 +71,7 @@ struct RecordedZIPSearch: View {
         return text.count >= 2 && CountyLocationRow.zip(text) == nil && !words(text).isEmpty
     }
 
-    private var request: Request { Request(zip: zip, counties: counties, words: Self.words(term), make: make, window: window) }
+    private var request: Request { Request(zip: zip, counties: counties, words: Self.words(term), make: make) }
 
     var body: some View {
         let current = request

@@ -862,6 +862,8 @@ struct CountyZIPDrill: View {
     @State private var live: LiveActivity?
     @State private var pulses: [ZIPPulseAnnotation] = []
     @State private var scale = GeographicScale.state
+    @State private var projectedWindow: MapObservationWindow?
+    @State private var projectedMake: String?
     @State private var summary = CountyEvidenceSummary(rows: [], fips: "", make: nil, crosswalk: [:])
     @State private var counts: [String: Int] = [:]
     @State private var latest: Date?
@@ -1070,8 +1072,8 @@ struct CountyZIPDrill: View {
         .overlay {
             if searchingArea, let zip = selectedZIP, RecordedZIPSearch.isVehicleTerm(query) {
                 RecordedZIPSearch(zip: zip, counties: selectedCounties(for: zip).sorted(), term: query, make: make,
-                                  window: period, datedGroup: selectedGroup,
-                                  datesComplete: selectedZIPComplete(zip) && !projectionBusy,
+                                  window: period, datedGroup: projectedWindow == period && projectedMake == make ? selectedGroup : nil,
+                                  datesComplete: projectedWindow == period && projectedMake == make && selectedZIPComplete(zip) && !projectionBusy,
                                   datesFailed: failed || geometryFailed,
                                   showAllDates: { period = .all }, clear: { query = "" }, searchAll: searchAll)
                     .padding(.top, 52)
@@ -1260,6 +1262,7 @@ struct CountyZIPDrill: View {
         }
         let result = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
         guard !Task.isCancelled else { return }
+        projectedWindow = window; projectedMake = selectedMake
         summary = result.summary; availableMakes = result.makes; observations = result.rows
         areas = result.areas; areaLabels = result.labels; visibleZIPs = result.visible
         live = result.live; pulses = result.pulses
