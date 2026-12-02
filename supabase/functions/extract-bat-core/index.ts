@@ -229,10 +229,18 @@ async function fetchHtmlDirect(url: string): Promise<{ html: string; status: num
   const delayMs = Math.random() * 500 + 200;
   await new Promise((r) => setTimeout(r, delayMs));
 
+  // BaT serves listing HTML from a cache that ran 20+ min behind the page on 2026-12-02 (16:41Z: a plain fetch showed
+  // 27 comments and 4,242 views; the same URL with a unique query string and no-cache showed 28 and 4,274, the 28th the
+  // seller's reply). The network request carries a unique query string and no-cache headers; every stored URL stays
+  // the canonical one the caller passed.
+  const fetchUrl = `${url}${url.includes("?") ? "&" : "?"}_nk=${Date.now()}`;
+
   // Use manual redirect to detect rate limiting/auth redirects
-  const resp = await fetch(url, {
+  const resp = await fetch(fetchUrl, {
     redirect: "manual",
     headers: {
+      "Cache-Control": "no-cache",
+      "Pragma": "no-cache",
       "User-Agent": userAgent,
       "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
       "Accept-Language": "en-US,en;q=0.5",
