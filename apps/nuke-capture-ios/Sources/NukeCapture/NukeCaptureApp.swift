@@ -84,6 +84,9 @@ struct NukeCaptureApp: App {
                     // straight on it for the market-pulse screenshot. DEBUG only.
                     ExploreView(lens: NukeNavigationModel.launch().destination == .search ? .search : .browse)
                         .environment(NukeNavigationModel.launch())
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "foils" {
+                    // Every card finish on one car (CardFoil.swift). DEBUG only.
+                    NavigationStack { FoilGalleryView() }
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "photo-load" {
                     DebugPhotoLoadHost()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "app" {
