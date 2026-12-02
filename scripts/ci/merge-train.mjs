@@ -101,18 +101,22 @@ function mainMigrationsSince(iso, excludePaths) {
   return [...new Set(out.split('\n').filter(Boolean))].filter((p) => !excludePaths.has(p));
 }
 
+// The 45 min budget starts when the run starts: a run queued behind PR CI on shared runners is not failing
+// (2026-12-02: #3875's deploy sat queued 45 min behind ~40 re-run PRs and the train halted on it). Queued waits up to 4 h.
 async function waitForDeploy(sha) {
-  const deadline = Date.now() + 45 * 60e3;
-  while (Date.now() < deadline) {
+  const hardStop = Date.now() + 4 * 36e5;
+  let deadline = null;
+  while (Date.now() < hardStop && (deadline === null || Date.now() < deadline)) {
     const runs = JSON.parse(gh('run', 'list', '--workflow', 'supabase-deploy.yml', '--branch', 'main', '--event', 'push',
       '--limit', '10', '--json', 'databaseId,headSha,status,conclusion'));
     const r = runs.find((x) => x.headSha === sha);
+    if (r && deadline === null && r.status === 'in_progress') deadline = Date.now() + 45 * 60e3;
     if (r && r.status === 'completed') return r.conclusion === 'success' ? { ok: true, run: r.databaseId }
       : r.conclusion === 'cancelled' ? { ok: true, run: r.databaseId, note: 'replaced; its files ride the next run (deploy-base.mjs)' }
       : { ok: false, run: r.databaseId, conclusion: r.conclusion };
     await sleep(30e3);
   }
-  return { ok: false, conclusion: 'timeout 45 min' };
+  return { ok: false, conclusion: deadline === null ? 'still queued after 4 h' : 'running over 45 min' };
 }
 
 // A grant or policy change can deploy green and still break the public site (2026-10-19, #2293): wait for the
@@ -141,7 +145,7 @@ function label(n, name, comment) {
 
 async function main() {
   if (existsSync(HALT)) { log({ halted: readFileSync(HALT, 'utf8').trim() }); return; }
-  if (existsSync(LOCK) && hoursAgo(new Date(Number(readFileSync(LOCK, 'utf8'))).toISOString()) < 2) { log({ skip: 'another tick holds the lock' }); return; }
+  if (existsSync(LOCK) && hoursAgo(new Date(Number(readFileSync(LOCK, 'utf8'))).toISOString()) < 5) { log({ skip: 'another tick holds the lock' }); return; }
   writeFileSync(LOCK, String(Date.now()));
   try {
     if (!existsSync(REPO_DIR)) sh('git', ['-C', join(homedir(), 'nuke'), 'worktree', 'add', '--detach', REPO_DIR, 'origin/main'], { cwd: homedir() });
