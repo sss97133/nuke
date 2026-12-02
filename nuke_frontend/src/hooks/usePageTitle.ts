@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { getVehicleIdentityParts } from '../utils/vehicleIdentity';
+import { canonicalVehicleTitle } from '../pages/vehicle-profile/canonicalDisplayName';
 
 /** Canonical app origin for QR codes and share links — vehicle profile URLs should point here. */
 export const CANONICAL_APP_ORIGIN = 'https://nuke.ag';
@@ -54,14 +54,17 @@ export function getVehicleTitle(vehicle: {
   transmission?: string | null;
   transmission_model?: string | null;
   listing_title?: string | null;
+  bat_listing_title?: string | null;
+  description?: string | null;
+  body_style?: string | null;
   listing_kind?: string | null;
 } | null): string {
   if (!vehicle) {
     return 'Vehicle Profile';
   }
 
-  const listingKind = String((vehicle as any).listing_kind ?? vehicle.listing_kind ?? '').trim().toLowerCase();
-  const listingTitle = String((vehicle as any).listing_title ?? vehicle.listing_title ?? '').trim();
+  const listingKind = String(vehicle.listing_kind ?? '').trim().toLowerCase();
+  const listingTitle = String(vehicle.listing_title ?? '').trim();
   const make = String(vehicle.make ?? '').trim();
   const model = String(vehicle.model ?? '').trim();
   const isPlaceholderIdentity = (() => {
@@ -88,26 +91,21 @@ export function getVehicleTitle(vehicle: {
     return listingTitle;
   }
 
-  const identity = getVehicleIdentityParts(vehicle as any);
-  // Build full title from primary + differentiators, but keep it concise for browser tabs.
-  // Browser tabs typically show ~60 chars before truncating; with " | Nuke" suffix that's ~52.
-  const fullParts = [...identity.primary, ...identity.differentiators];
-  let title = fullParts.join(' ').trim();
+  const title = canonicalVehicleTitle(vehicle, {
+    listingTitle: listingTitle || null,
+    batListingTitle: String(vehicle.bat_listing_title ?? '').trim() || null,
+    description: String(vehicle.description ?? '').trim() || null,
+    bodyStyle: vehicle.body_style ?? null,
+  });
   if (!title) return 'Vehicle Profile';
 
-  // If title is too long for a browser tab, progressively drop differentiators
+  // Browser tabs typically show ~60 chars before truncating; with " | Nuke" suffix that's ~52.
   const MAX_TAB_LENGTH = 55;
-  if (title.length > MAX_TAB_LENGTH && identity.differentiators.length > 0) {
-    // Try with fewer differentiators
-    for (let i = identity.differentiators.length - 1; i >= 0; i--) {
-      const shorter = [...identity.primary, ...identity.differentiators.slice(0, i)].join(' ').trim();
-      if (shorter.length <= MAX_TAB_LENGTH || i === 0) {
-        title = shorter;
-        break;
-      }
-    }
-  }
-  return title;
+  if (title.length <= MAX_TAB_LENGTH) return title;
+  // If the canonical name is long, drop trailing words rather than the listing trim.
+  const words = title.split(/\s+/);
+  while (words.length > 3 && words.join(' ').length > MAX_TAB_LENGTH) words.pop();
+  return words.join(' ') || title;
 }
 
 /**

@@ -104,8 +104,12 @@ if node --test "$ROOT/scripts/ci/invalid-indexes.test.mjs" >"$CI_TMP_DIR/ci_inva
 else red "  ✗ invalid-index detector contract FAILED"; cat "$CI_TMP_DIR/ci_invalid_indexes_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/function-drift-check.test.mjs" >"$CI_TMP_DIR/ci_fn_drift_tests.out" 2>&1; then grn "  ✓ function drift detector contract"
 else red "  ✗ function drift detector contract FAILED"; cat "$CI_TMP_DIR/ci_fn_drift_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/brief-learning.test.mjs" >"$CI_TMP_DIR/ci_brief_learning_tests.out" 2>&1; then grn "  ✓ product-brief learning parser contract"
+else red "  ✗ product-brief learning parser contract FAILED"; cat "$CI_TMP_DIR/ci_brief_learning_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/owner-writable-views.test.mjs" >"$CI_TMP_DIR/ci_owner_writable_views_tests.out" 2>&1; then grn "  ✓ owner-writable view detector contract"
 else red "  ✗ owner-writable view detector contract FAILED"; cat "$CI_TMP_DIR/ci_owner_writable_views_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/pr-surfaces.test.mjs" >"$CI_TMP_DIR/ci_pr_surfaces_tests.out" 2>&1; then grn "  ✓ PR surface and stack detector contract"
+else red "  ✗ PR surface and stack detector contract FAILED"; cat "$CI_TMP_DIR/ci_pr_surfaces_tests.out"; fail=1; fi
 if node --test "$GD/no-pii-exposure.test.mjs" >"$CI_TMP_DIR/ci_pii_exposure_tests.out" 2>&1; then grn "  ✓ pii-exposure detector contract"
 else red "  ✗ pii-exposure detector contract FAILED"; cat "$CI_TMP_DIR/ci_pii_exposure_tests.out"; fail=1; fi
 if node "$GD/no-pii-exposure.mjs" >"$CI_TMP_DIR/ci_pii_exposure.out" 2>&1; then grn "  ✓ no new migration opens personal columns to anon/authenticated"
@@ -134,13 +138,20 @@ keys_gate(){ # label command...
   elif [ $rc = 2 ] && [ -z "${GITHUB_ACTIONS:-}" ]; then ylw "  ! $label: no base revision to compare with (fetch origin/main)"
   else red "  ✗ $label"; cat "$CI_TMP_DIR/ci_keys.out"; fail=1; fi
 }
-if node --test "$GD/no-raw-testimony-insert.test.mjs" "$GD/no-new-photo-reader.test.mjs" >"$CI_TMP_DIR/ci_keys_tests.out" 2>&1; then grn "  ✓ testimony-writer, vocabulary and center-key detector contracts"
+if node --test "$GD/no-raw-testimony-insert.test.mjs" "$GD/no-new-photo-reader.test.mjs" "$GD/cron-notice-prefix.test.mjs" >"$CI_TMP_DIR/ci_keys_tests.out" 2>&1; then grn "  ✓ testimony-writer, vocabulary and center-key detector contracts"
 else red "  ✗ testimony-writer, vocabulary and center-key detector contracts FAILED"; cat "$CI_TMP_DIR/ci_keys_tests.out"; fail=1; fi
 keys_gate "no added migration writes testimony outside a sanctioned writer" node "$GD/no-raw-testimony-insert.mjs" --changes
 keys_gate "no added migration ratifies vocabulary without a proposal or adds an unkeyed center column (no-new-photo-reader)" node "$GD/no-new-photo-reader.mjs"
+# Public Actions logs (after #3823): a workflow step that runs a photo or document reader prints counts only, through a jq
+# filter probed for row text, and names the subscription secret once (scripts/ci/subscription-token.sh).
+if node --test "$GD/workflow-log-counts-only.test.mjs" "$ROOT/scripts/ci/subscription-token.test.mjs" >"$CI_TMP_DIR/ci_workflow_log_tests.out" 2>&1; then grn "  ✓ workflow-log counts-only detector and subscription-token contracts"
+else red "  ✗ workflow-log counts-only detector or subscription-token contract FAILED"; cat "$CI_TMP_DIR/ci_workflow_log_tests.out"; fail=1; fi
+if node "$GD/workflow-log-counts-only.mjs" >"$CI_TMP_DIR/ci_workflow_log.out" 2>&1; then grn "  ✓ no workflow step prints reader output beyond counts (workflow-log-counts-only)"
+else red "  ✗ a workflow step can print reader output (scripts/guardrails/workflow-log-counts-only.mjs)"; cat "$CI_TMP_DIR/ci_workflow_log.out"; fail=1; fi
 counts_warn="$(node "$GD/no-pii-exposure.mjs" --counts 2>/dev/null | grep -c '^WARN' || true)"
 if [ "${counts_warn:-0}" -gt 0 ]; then ylw "  • ungraded public counts: $counts_warn (advisory: no-pii-exposure.mjs --counts)"; node "$GD/no-pii-exposure.mjs" --counts 2>/dev/null | grep '^WARN' | sed 's/^/    /'
 else grn "  ✓ no added public reader counts memberships without a grade (advisory)"; fi
+keys_gate "no added cron command can raise a notice mid-run without the client_min_messages prefix (cron-notice-prefix)" node "$GD/cron-notice-prefix.mjs"
 ratchet "ghost-refs"       "$(count_ghost)"     "$(b no-dead-asset-references errors)"
 ratchet "raw-fetch"        "$(count_rawfetch)"  "$(b no-raw-fetch violations)"
 ratchet "testimony-insert" "$(count_testimony)" "$(b no-raw-testimony-insert violations)"
@@ -153,6 +164,13 @@ else red "  ✗ two migration files share a version"; cat "$CI_TMP_DIR/ci_migrat
 if bash "$ROOT/scripts/ci/migration-versions-vs-main.sh" origin/main >"$CI_TMP_DIR/ci_migration_vs_main.out" 2>&1; then grn "  ✓ migration versions unique against latest origin/main"
 else red "  ✗ a migration version collides with origin/main as merged"; cat "$CI_TMP_DIR/ci_migration_vs_main.out"; fail=1; fi
 ylw "  • schema-baked-labels $(count_labels) (advisory, non-blocking)"
+# iOS UI control registry (scripts/ui-registry): the scanner contract fails like any other contract; the violations it prints
+# for the Swift files this change touches are advisory and never fail the gate.
+if [ -f "$ROOT/scripts/ui-registry/scan.mjs" ]; then
+  if node --test "$ROOT/scripts/ui-registry/scan.test.mjs" >"$CI_TMP_DIR/ci_ui_registry_tests.out" 2>&1; then grn "  ✓ ui-registry scanner and rules contract"
+  else red "  ✗ ui-registry scanner and rules contract FAILED"; cat "$CI_TMP_DIR/ci_ui_registry_tests.out"; fail=1; fi
+  ylw "  • ui-registry (advisory, non-blocking):"; bash "$ROOT/scripts/ci/ui-registry-check.sh" 2>&1 | sed 's/^/    /'
+fi
 
 echo "──"
 if [ "$fail" = 1 ]; then

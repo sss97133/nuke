@@ -1,4 +1,4 @@
--- Disposable PG17: receipt line classification as rows (migration 20261124163000_receipt_line_rules, later 20261124221500).
+-- Disposable PG17: receipt line classification as rows (migration 20261124163000_receipt_line_rules, later 20261124221500, 20261124234000).
 -- Covers: the legacy CASE bodies, loaded verbatim from migration 20261119200000, and the rule reader return the same
 -- system and labor operation for a fixture set that hits every seeded rule plus the order collisions; the migration's
 -- own proof block runs over the fixture lines; scoped and proposed rules never reach the text-only wrappers; a pattern
@@ -421,4 +421,203 @@ BEGIN
   END;
 END $$;
 
+-- edges (migration 20261124234000): every line's classifier output is a stored row whose basis is its rule.
+RESET ROLE;
+\i supabase/migrations/20261124234000_receipt_line_edges.sql
+\i supabase/migrations/20261124234000_receipt_line_edges.sql
+DO $$
+DECLARE c text; bad int; m jsonb; j jsonb;
+BEGIN
+  -- Stored edges equal the per-line reader for every fixture line and classifier, after two runs of the migration.
+  FOREACH c IN ARRAY ARRAY['system', 'labor_operation', 'line_kind'] LOOP
+    SELECT count(*) INTO bad FROM public.receipt_items i
+      LEFT JOIN public.receipt_line_edges e ON e.receipt_item_id = i.id AND e.classifier = c
+     WHERE e.rule_id IS DISTINCT FROM (SELECT x.rule_id FROM public.receipt_line_rule_hit(c, i.description, i.part_number) x LIMIT 1);
+    PERFORM public.assert(bad = 0, c || ' edges differ from hit: ' || bad);
+  END LOOP;
+  PERFORM public.assert((SELECT count(*) FROM public.receipt_line_edges) > 0, 'edges written');
+  PERFORM public.assert((SELECT bool_and(grade = 'claim') FROM public.receipt_line_edges), 'every pattern edge is a claim');
+  PERFORM public.assert((SELECT line_kind FROM public.receipt_line_edges
+                          WHERE receipt_item_id = '00000000-0000-0000-0000-000000000d02' AND classifier = 'line_kind') = 'return',
+                        'line_kind edge for the return line');
+  PERFORM public.assert((SELECT count(*) FROM public.receipt_line_edge_runs WHERE source = 'backfill') = 2, 'backfill runs logged');
+  -- A second full run writes nothing: the hourly re-verify is quiet when no trigger missed a line.
+  j := public.receipt_line_edges_refresh(NULL, 'cron');
+  PERFORM public.assert((j->>'written')::int = 0 AND (j->>'deleted')::int = 0, 'quiet re-verify: ' || j::text);
+
+  -- A landed line is keyed by its trigger; an edit that no rule matches removes the edge.
+  INSERT INTO public.receipt_items (id, receipt_id, description) VALUES
+    ('00000000-0000-0000-0000-000000000e01', '00000000-0000-0000-0000-0000000000b1', 'Clutch Kit');
+  PERFORM public.assert((SELECT operation_code FROM public.receipt_line_edges
+                          WHERE receipt_item_id = '00000000-0000-0000-0000-000000000e01' AND classifier = 'labor_operation')
+                        = public.receipt_line_labor_operation('Clutch Kit'), 'insert trigger keyed the line');
+  UPDATE public.receipt_items SET description = 'zzqx widget' WHERE id = '00000000-0000-0000-0000-000000000e01';
+  PERFORM public.assert(NOT EXISTS (SELECT 1 FROM public.receipt_line_edges
+                                     WHERE receipt_item_id = '00000000-0000-0000-0000-000000000e01'), 'edit unkeyed the line');
+  -- A promoted rule keys the line it fills; a refused one leaves the edges as they were.
+  m := public.receipt_line_rule_propose('op.960.zzqx', 'labor_operation', 960, '\yzzqx\y', 'TRIM-GRILLE', 'test', 'test',
+         ARRAY['00000000-0000-0000-0000-000000000e01']::uuid[]);
+  PERFORM public.assert(m->>'decision' = 'promoted', 'zzqx rule: ' || m::text);
+  PERFORM public.assert((SELECT rule_id || ' ' || operation_code FROM public.receipt_line_edges
+                          WHERE receipt_item_id = '00000000-0000-0000-0000-000000000e01' AND classifier = 'labor_operation')
+                        = 'op.960.zzqx TRIM-GRILLE', 'promotion recomputed the edge');
+  SELECT count(*) INTO bad FROM public.receipt_line_edges;
+  m := public.receipt_line_rule_propose('op.970.too-broad', 'labor_operation', 970, '.', 'TRIM-GRILLE', 'test', 'test',
+         ARRAY['00000000-0000-0000-0000-000000000e01']::uuid[]);
+  PERFORM public.assert(m->>'decision' = 'rejected', 'broad rule refused: ' || m::text);
+  PERFORM public.assert((SELECT count(*) FROM public.receipt_line_edges) = bad, 'refused rule left the edges unchanged');
+  -- Retiring the rule removes its edges.
+  UPDATE public.receipt_line_rules SET status = 'retired', retired_at = now() WHERE rule_id = 'op.960.zzqx';
+  PERFORM public.assert(NOT EXISTS (SELECT 1 FROM public.receipt_line_edges WHERE rule_id = 'op.960.zzqx'), 'retired rule unkeyed');
+  PERFORM public.assert((SELECT count(*) FROM public.receipt_line_edge_runs WHERE source = 'rules') >= 2, 'rule changes logged');
+
+  -- The database refuses an edge that is not its rule's output, and an 'established' label with no basis.
+  BEGIN
+    INSERT INTO public.receipt_line_edges (receipt_item_id, classifier, rule_id, operation_code, input_md5)
+    SELECT '00000000-0000-0000-0000-000000000e01', 'labor_operation', rule_id, 'TRIM-WING-RR', 'x'
+      FROM public.receipt_line_rules WHERE classifier = 'labor_operation' AND status = 'active'
+       AND operation_code <> 'TRIM-WING-RR' LIMIT 1;
+    RAISE EXCEPTION 'FAIL: edge with a key its rule does not state accepted';
+  EXCEPTION WHEN foreign_key_violation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.receipt_line_edges (receipt_item_id, classifier, rule_id, operation_code, grade, input_md5)
+    SELECT '00000000-0000-0000-0000-000000000e01', 'labor_operation', rule_id, operation_code, 'established', 'x'
+      FROM public.receipt_line_rules WHERE classifier = 'labor_operation' AND status = 'active' LIMIT 1;
+    RAISE EXCEPTION 'FAIL: established edge with no basis accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  -- Deleting a line deletes its edges.
+  DELETE FROM public.receipt_items WHERE id = '00000000-0000-0000-0000-000000000e01';
+  PERFORM public.assert(NOT EXISTS (SELECT 1 FROM public.receipt_line_edges
+                                     WHERE receipt_item_id = '00000000-0000-0000-0000-000000000e01'), 'cascade');
+END $$;
+-- Logged out: no edge, run or writer is reachable.
+SET ROLE anon;
+DO $$
+BEGIN
+  BEGIN PERFORM 1 FROM public.receipt_line_edges; RAISE EXCEPTION 'FAIL: anon read edges';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN PERFORM public.receipt_line_edges_refresh(NULL, 'call'); RAISE EXCEPTION 'FAIL: anon ran the writer';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+RESET ROLE;
+
+-- gaps read edges (migration 20261124234600): the fold joins the stored edges; output identical (the migration proves it).
+-- The edges apply unscoped rules only (vendor scope comes by organisation key next), so while a scoped rule is active
+-- the fold's output would change and the migration refuses.
+\set gaps_mig `cat supabase/migrations/20261124234600_receipt_line_gaps_read_edges.sql`
+SELECT set_config('test.gaps_mig', :'gaps_mig', false) IS NOT NULL AS loaded;
+DO $$ BEGIN
+  BEGIN
+    EXECUTE current_setting('test.gaps_mig');
+    RAISE EXCEPTION 'FAIL: gaps switched while a scoped rule is active';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'receipt_line_gaps changed%' THEN RAISE; END IF;
+  END;
+END $$;
+SELECT public.assert(pg_get_viewdef('public.receipt_line_gaps'::regclass) LIKE '%receipt_line_rule_hit%', 'refused switch left the view');
+DROP TABLE IF EXISTS pg_temp._gaps_before;
+UPDATE public.receipt_line_rules SET status = 'retired', retired_at = now()
+ WHERE status = 'active' AND (scope_vendor_pattern IS NOT NULL OR scope_make IS NOT NULL OR scope_year_min IS NOT NULL OR scope_year_max IS NOT NULL);
+\i supabase/migrations/20261124234600_receipt_line_gaps_read_edges.sql
+\i supabase/migrations/20261124234600_receipt_line_gaps_read_edges.sql
+SELECT public.assert(pg_get_viewdef('public.receipt_line_gaps'::regclass) LIKE '%receipt_line_edges%'
+                     AND pg_get_viewdef('public.receipt_line_gaps'::regclass) NOT LIKE '%receipt_line_rule_hit%', 'gaps read edges');
+SELECT public.assert((SELECT count(*) FROM public.receipt_line_gaps g
+                       WHERE g.operation_rule_id IS DISTINCT FROM (SELECT x.rule_id FROM public.receipt_line_rule_hit('labor_operation', g.description, g.part_number) x LIMIT 1)
+                          OR g.system_rule_id IS DISTINCT FROM (SELECT x.rule_id FROM public.receipt_line_rule_hit('system', g.description, g.part_number) x LIMIT 1)) = 0,
+                     'gaps keys equal the per-line reader');
+INSERT INTO public.receipt_items (id, receipt_id, description) VALUES
+  ('00000000-0000-0000-0000-000000000e02', '00000000-0000-0000-0000-0000000000b1', 'clutch kit');
+SELECT public.assert((SELECT operation_code IS NOT NULL AND gap IS NULL FROM public.receipt_line_gaps
+                       WHERE item_id = '00000000-0000-0000-0000-000000000e02'), 'a landed line reaches the fold through its edge');
+
+
+-- build reconstruction reads edges (migration 20261124234700): the two classifier expressions are edited in place in
+-- the live body. A stub body holding both anchors stands in for the reader here.
+CREATE OR REPLACE FUNCTION public.vehicle_build_reconstruction(p_vehicle_id uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $f$
+  WITH v AS (SELECT p_vehicle_id AS id, 1973 AS year),
+  l AS (
+    SELECT k.item_id,
+           coalesce(public.receipt_line_system(k.description), 'unplaced') AS system_key,
+           (SELECT o.code FROM public.labor_operations o, v
+             WHERE o.code = public.receipt_line_labor_operation(k.description)) AS op_code
+      FROM (SELECT i.id AS item_id, i.description FROM public.receipt_items i
+              JOIN public.receipt_vehicle_links rl ON rl.receipt_id = i.receipt_id AND rl.vehicle_id = p_vehicle_id
+            UNION ALL SELECT NULL::uuid, 'clutch kit') k)
+  SELECT jsonb_agg(jsonb_build_object('item', item_id, 'system', system_key, 'op', op_code) ORDER BY item_id NULLS FIRST, system_key) FROM l
+$f$;
+SELECT public.vehicle_build_reconstruction('00000000-0000-0000-0000-0000000000a1') AS before_patch \gset
+-- Refused while a scoped rule is active.
+INSERT INTO public.receipt_line_rules (rule_id, classifier, priority, pattern, system_key, scope_make, status, source,
+                                       proposed_by_agent_key, promoted_at)
+VALUES ('sys.990.scoped-test', 'system', 990, '\yzzscope\y', 'body', 'Pontiac', 'active', 'test fixture', 'test', now());
+\set recon_mig `cat supabase/migrations/20261124234700_build_reconstruction_read_edges.sql`
+SELECT set_config('test.recon_mig', :'recon_mig', false) IS NOT NULL AS loaded;
+DO $$ BEGIN
+  BEGIN
+    EXECUTE current_setting('test.recon_mig');
+    RAISE EXCEPTION 'FAIL: reconstruction switched while a scoped rule is active';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'an active rule is scoped%' THEN RAISE; END IF;
+  END;
+END $$;
+UPDATE public.receipt_line_rules SET status = 'retired', retired_at = now() WHERE rule_id = 'sys.990.scoped-test';
+\i supabase/migrations/20261124234700_build_reconstruction_read_edges.sql
+\i supabase/migrations/20261124234700_build_reconstruction_read_edges.sql
+SELECT public.assert(prosrc LIKE '%receipt_line_edges%' AND (length(prosrc) - length(replace(prosrc, 'build_reconstruction_edges_v1', ''))) / 29 = 1,
+                     'reconstruction reads edges, patched once') FROM pg_proc WHERE proname = 'vehicle_build_reconstruction';
+SELECT public.assert(public.vehicle_build_reconstruction('00000000-0000-0000-0000-0000000000a1') = :'before_patch'::jsonb,
+                     'reconstruction output unchanged');
+-- It reads the edge, not the text (ta-skeptic2, #3903): with an item's edges removed the reader shows no key for it,
+-- though the text classifiers still find one.
+BEGIN;
+CREATE TEMP TABLE _probe AS
+SELECT e.receipt_item_id AS item_id
+  FROM public.receipt_line_edges e
+  JOIN public.receipt_items i ON i.id = e.receipt_item_id
+  JOIN public.receipt_vehicle_links rl ON rl.receipt_id = i.receipt_id AND rl.vehicle_id = '00000000-0000-0000-0000-0000000000a1'
+ WHERE e.classifier = 'system' AND public.receipt_line_system(i.description) IS NOT NULL
+   AND EXISTS (SELECT 1 FROM public.receipt_line_edges o WHERE o.receipt_item_id = e.receipt_item_id AND o.classifier = 'labor_operation')
+ LIMIT 1;
+SELECT public.assert((SELECT count(*) FROM _probe) = 1, 'probe item with a system and an operation edge');
+DELETE FROM public.receipt_line_edges WHERE receipt_item_id = (SELECT item_id FROM _probe) AND classifier IN ('system', 'labor_operation');
+SELECT public.assert((SELECT count(*) FROM jsonb_array_elements(public.vehicle_build_reconstruction('00000000-0000-0000-0000-0000000000a1')) x
+                        WHERE x->>'item' = (SELECT item_id::text FROM _probe) AND x->>'system' = 'unplaced' AND x->>'op' IS NULL) = 1,
+                     'reader follows the edge, not the text');
+ROLLBACK;
+-- A drifted anchor is refused.
+CREATE OR REPLACE FUNCTION public.vehicle_build_reconstruction(p_vehicle_id uuid) RETURNS jsonb
+LANGUAGE sql STABLE AS $f$ SELECT '{}'::jsonb $f$;
+DO $$ BEGIN
+  BEGIN
+    EXECUTE current_setting('test.recon_mig');
+    RAISE EXCEPTION 'FAIL: drifted anchor accepted';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'build reconstruction anchor drifted%' THEN RAISE; END IF;
+  END;
+END $$;
+
+-- 20261125111700: a scoped or part_number system / labor_operation rule cannot be active.
+\i supabase/migrations/20261125111700_receipt_line_rules_active_unscoped.sql
+\i supabase/migrations/20261125111700_receipt_line_rules_active_unscoped.sql
+DO $$ BEGIN
+  BEGIN
+    INSERT INTO public.receipt_line_rules (rule_id, classifier, priority, pattern, system_key, scope_make, status, source,
+                                           proposed_by_agent_key, promoted_at)
+    VALUES ('sys.991.scoped-active', 'system', 991, '\yzzscope\y', 'body', 'Pontiac', 'active', 'test fixture', 'test', now());
+    RAISE EXCEPTION 'FAIL: an active scoped rule was accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.receipt_line_rules SET status = 'active', retired_at = NULL, promoted_at = now() WHERE rule_id = 'sys.990.scoped-test';
+    RAISE EXCEPTION 'FAIL: a scoped rule was re-activated';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+END $$;
+-- Proposed scoped rules still land.
+INSERT INTO public.receipt_line_rules (rule_id, classifier, priority, pattern, system_key, scope_make, status, source, proposed_by_agent_key)
+VALUES ('sys.992.scoped-proposed', 'system', 992, '\yzzscope\y', 'body', 'Pontiac', 'proposed', 'test fixture', 'test');
 \echo 'test_receipt_line_rules: PASS'
