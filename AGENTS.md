@@ -350,8 +350,11 @@ Do not open a draft PR. Every PR is opened ready to merge (`gh pr create`, never
 own PR the moment every check is green:
 
 ```sh
-gh pr checks <n> --watch --fail-fast && gh pr merge <n> --squash --match-head-commit <sha>
+scripts/ci/merge-when-green.sh <n>
 ```
+
+Not `gh pr checks --watch`: it returns at once when Actions has not registered a check yet, and reads as green
+(2026-12-02: #4285 merged untested that way). The script waits for the Actions checks to exist and settle.
 
 Never `gh pr merge --auto`: main has no required status checks, so it merges before CI runs. A green PR
 left open is merged by the merge train (`scripts/ci/merge-train.mjs`, launchd `ag.nuke.merge-train` every

@@ -31,6 +31,10 @@ test('actual rendered role=main card shape retains raw text/label/image and aski
   for (const text of ['Contact seller\nUnknown car\nCity', '$1,000\n$2,000\n1980 Example coupe', 'Free\nExample trailer']) assert.equal(parse({ ...source, text, label: '' }, '2026-10-13T02:00:00Z').price, undefined);
   for (const label of ['Sold','Pending']) { const attributed = parse({ ...source, text: label + '\n' + source.text }, '2026-10-13T02:00:00Z'); assert.equal(attributed.status, label.toLowerCase()); assert.equal(attributed.agent_context.status_basis, 'displayed_seller_label'); assert.equal(attributed.agent_context.source_status_label, label); }
   assert.equal(parse({ ...source, href: 'https://outside.example/marketplace/item/1001/' }, '2026-10-13T02:00:00Z'), null);
+  // 2026-12 label shape: the badge leads the label. Title, year and location come from after it.
+  const badged = parse({ ...source, label: 'Just listed, 1987 Example coupe, $4,321, Fixture City, NV, listing 1001' }, '2026-12-02T19:00:00Z');
+  assert.equal(badged.title, '1987 Example coupe'); assert.equal(badged.parsed_year, 1987); assert.equal(badged.location, 'Fixture City, NV');
+  assert.equal(dom.window.NukeMarketplaceDOM.scoped('https://www.facebook.com/marketplace/category/vehicles?sortBy=creation_time_descend'), true);
   dom.window.close();
 });
 test('rendered collection excludes outside recommendations, retains out-of-priority and stops reads at source cap', () => {

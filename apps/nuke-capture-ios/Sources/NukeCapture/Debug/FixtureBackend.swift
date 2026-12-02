@@ -261,7 +261,7 @@ enum FixtureBackend {
         // A vehicle's log book (20261120100000_vehicle_bound_statements.sql): a STABLE reader.
         "vehicle_statements",
         // The labor appraisal by segment (VehicleLaborAppraisalSection): a STABLE reader.
-        "vehicle_labor_appraisal",
+        "vehicle_labor_appraisal", "vehicle_card_foil",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that
@@ -604,6 +604,7 @@ enum FixtureBackend {
             return ok(GarageCardFixtures.profileRead(args["p_vehicle_id"] as? String ?? ""))
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)
         case "vehicle_statements": return ok("null")
+        case "vehicle_card_foil": return ok("[]")
         case "vehicle_labor_appraisal" where scenario == "navigation-garage" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "pending":
             return ok(#"{"status":"not_yet_computed","segments":[],"state":{"fresh":false,"computed":false,"error":null}}"#)
         case "vehicle_labor_appraisal" where scenario == "navigation-garage" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "stale":

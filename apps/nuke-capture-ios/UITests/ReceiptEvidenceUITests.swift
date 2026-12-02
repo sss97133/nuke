@@ -8,7 +8,7 @@ final class ReceiptEvidenceUITests: XCTestCase {
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": scenario,
             "NUKE_DEBUG_VEHICLE_ID": "00000000-0000-4000-8000-00000000c001"]
         app.launch()
-        XCTAssertTrue(app.staticTexts["1973 FIXTURE COUPE"].firstMatch.waitForExistence(timeout: 15))
+        waitForForegroundAndElement(app, app.staticTexts["1973 FIXTURE COUPE"].firstMatch)
         let parts = app.descendants(matching: .any).matching(identifier: "investment-parts").firstMatch
         for _ in 0..<16 {
             if parts.exists && parts.isHittable { break }
@@ -17,7 +17,7 @@ final class ReceiptEvidenceUITests: XCTestCase {
         XCTAssertTrue(parts.exists && parts.isHittable)
         parts.tap()
         let source = app.buttons.matching(identifier: "receipt-source-00000000-0000-4000-8000-00000000a001").firstMatch
-        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        waitForForegroundAndElement(app, source, retap: parts)
         source.tap()
         return app
     }

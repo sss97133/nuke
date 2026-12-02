@@ -110,6 +110,7 @@ final class JobFlowUITests: XCTestCase {
         app.launchArguments += ["-NukeFixtureBackend", "1", "-NukeFixturePersona", persona]
         app.launchEnvironment = env.merging(["NUKE_FIXTURE_SCENARIO": scenario]) { $1 }
         app.launch()
+        waitForForeground(app)
         return app
     }
 

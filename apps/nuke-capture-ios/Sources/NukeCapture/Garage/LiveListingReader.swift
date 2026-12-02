@@ -88,6 +88,7 @@ enum LiveListingReader {
         async let vehicleEvents = loadVehicleEvents(urls: urlList, ids: ids)
         async let comments = loadComments(eventIds: eventRows.map(\.id), urls: urlList)
         async let inMarket = loadInMarket(vehicleIds: exports.map(\.vehicleId))
+        async let answers = loadCommentAnswers(eventIds: eventRows.filter { LiveListingResolve.liveOutcomes.contains(($0.outcome ?? "").lowercased()) }.map(\.id))
         return LiveListingSources(
             exports: exports,
             events: eventRows,
@@ -95,7 +96,8 @@ enum LiveListingReader {
             pulses: (try? await pulses) ?? [],
             vehicleEvents: (try? await vehicleEvents) ?? [],
             comments: (try? await comments) ?? [],
-            inMarketBuyers: (try? await inMarket) ?? [:]
+            inMarketBuyers: (try? await inMarket) ?? [:],
+            commentAnswers: await answers
         )
     }
 
@@ -268,6 +270,16 @@ enum LiveListingReader {
         let comment_type: String?
         let bid_amount: Double?
         let posted_at: String?
+    }
+
+    /// Owner-only comment drafts per live event. The RPC refuses non-owners; failures leave the list empty.
+    private static func loadCommentAnswers(eventIds: [String]) async -> [String: [CommentsToAnswer.Item]] {
+        var out: [String: [CommentsToAnswer.Item]] = [:]
+        for id in Array(Set(eventIds.map { $0.lowercased() })) {
+            let items = await CommentsToAnswer.load(auctionEventId: id)
+            if !items.isEmpty { out[id] = items }
+        }
+        return out
     }
 
     /// Owner-only similar-lot matcher. A failure leaves the list empty so the live card still loads.
