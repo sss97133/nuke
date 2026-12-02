@@ -351,19 +351,25 @@ Deno.serve(async (req) => {
       query = query.gte("created_at", yesterday);
     }
 
+    // discovery_source values are matched exactly (in / not.in), never with LIKE, so "_" is a literal:
+    // stripping it turned facebook_marketplace into facebookmarketplace and matched nothing. Keep only
+    // characters real source keys use; each value is double-quoted inside the PostgREST list.
+    const sourceKey = (s: string) => s.replace(/[^A-Za-z0-9 ._&-]/g, "").trim();
+    const sourceList = (xs: string[]) => xs.map((x) => `"${x}"`).join(",");
+
     if (body.excluded_sources && body.excluded_sources.length > 0) {
-      for (const src of body.excluded_sources) {
-        const safe = src.replace(/[%_'"\\]/g, "");
-        if (safe) {
-          query = query.neq("discovery_source", safe === "dealer_sites" ? "dealer_site" : safe === "dealer_listings" ? "dealer_listing" : safe);
-        }
+      const excluded = body.excluded_sources
+        .map(sourceKey)
+        .filter(Boolean)
+        .map((s) => (s === "dealer_sites" ? "dealer_site" : s === "dealer_listings" ? "dealer_listing" : s));
+      if (excluded.length > 0) {
+        // neq drops NULL discovery_source rows; hiding one source must not hide unsourced rows.
+        query = query.or(`discovery_source.is.null,discovery_source.not.in.(${sourceList(excluded)})`);
       }
     }
 
     if (body.included_sources && body.included_sources.length > 0) {
-      const safeSources = body.included_sources
-        .map((s) => s.replace(/[%_'"\\]/g, ""))
-        .filter(Boolean);
+      const safeSources = body.included_sources.map(sourceKey).filter(Boolean);
       if (safeSources.length > 0) {
         query = query.in("discovery_source", safeSources);
       }
