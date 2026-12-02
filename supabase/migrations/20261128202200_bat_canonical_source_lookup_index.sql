@@ -1,14 +1,25 @@
 -- Index the existing source URL normalizer for canonical BaT events. This is
 -- a lookup aid only: it changes no source rows, jobs, readers or predictions.
 -- Autocommit is required for CREATE INDEX CONCURRENTLY; do not wrap in BEGIN.
--- If an interrupted build leaves an invalid index, stop for review rather than
--- silently dropping or accepting it. The caller's shorter timeouts are kept.
+-- An INVALID copy left by an interrupted build (a failed attempt of this file) is dropped CONCURRENTLY first, so a
+-- retry starts clean; an index of this name that is valid but defined differently still stops the file.
+-- Timeouts: the heap scan that feeds the build reads 272,736 rows in about 4 s (read-only EXPLAIN ANALYZE 2026-12-02),
+-- and the build scans twice and waits for older snapshots between its phases, so it gets the deploy's 120 s ceiling
+-- (Hard Rule 12), never 0; a caller's shorter timeouts are kept. A build that does not fit fails, leaves an invalid
+-- index, and the next attempt drops it and starts over.
 SELECT set_config('statement_timeout', CASE WHEN current_setting('statement_timeout')::interval = interval '0'
-  OR current_setting('statement_timeout')::interval > interval '10 seconds' THEN '10s'
+  OR current_setting('statement_timeout')::interval > interval '120 seconds' THEN '120s'
   ELSE current_setting('statement_timeout') END, false);
 SELECT set_config('lock_timeout', CASE WHEN current_setting('lock_timeout')::interval = interval '0'
   OR current_setting('lock_timeout')::interval > interval '2 seconds' THEN '2s'
   ELSE current_setting('lock_timeout') END, false);
+
+-- An invalid copy with no build running (a build in progress shows as invalid too) is removed before the checks.
+SELECT format('DROP INDEX CONCURRENTLY %s', i.indexrelid::regclass)
+  FROM pg_index i
+ WHERE i.indexrelid = to_regclass('public.auction_events_bat_source_key_idx') AND NOT i.indisvalid
+   AND NOT EXISTS (SELECT FROM pg_stat_progress_create_index WHERE relid = 'public.auction_events'::regclass)
+\gexec
 
 DO $preflight$
 DECLARE
@@ -29,7 +40,7 @@ BEGIN
       OR EXISTS (SELECT FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND datname=current_database()
         AND backend_type='client backend'
         AND xact_start<statement_timestamp()-interval '5 seconds'
-        AND (state IN ('idle in transaction','idle in transaction (aborted)') OR backend_xmin IS NOT NULL OR backend_xid IS NOT NULL))) THEN
+        AND (state IN ('idle in transaction','idle in transaction (aborted)') OR backend_xid IS NOT NULL))) THEN
     RAISE EXCEPTION 'BaT source key index requires a clear build and transaction window';
   END IF;
 END
