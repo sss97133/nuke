@@ -302,7 +302,7 @@ enum FixtureBackend {
         // A vehicle's log book (20261120100000_vehicle_bound_statements.sql): a STABLE reader.
         "vehicle_statements",
         // The labor appraisal by segment (VehicleLaborAppraisalSection): a STABLE reader.
-        "vehicle_labor_appraisal",
+        "vehicle_labor_appraisal", "vehicle_card_foil",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that
@@ -518,6 +518,7 @@ enum FixtureBackend {
     private static func reader(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         let signedIn = persona != .visitor
         switch name {
+        case "vehicle_card_foil": return ok("[]")
         case "auction_calendar_read" where scenario == "saved-vehicles":
             return ok("""
             {"as_of":"2026-12-02T12:00:00Z","horizon_days":200,
