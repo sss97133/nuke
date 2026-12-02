@@ -165,7 +165,7 @@ export function useVehicleImageEvidence(vehicleId: string | undefined, field?: s
       signal.addEventListener('abort', abort, { once: true });
       const timeout = setTimeout(abort, 12_000);
       try {
-        const gallerySource = await vehicleImageGallerySource();
+        const gallerySource = await vehicleImageGallerySource(SELECT);
         const drillTerms = areas.length ? FIELD_TERMS[field!] || [] : [];
         // Signed out, the view redacts the reading for every photo of the car below the sort; read the page without it,
         // then the readings of exactly its rows. A drill that filters on the reading redacts each candidate anyway (the
@@ -212,7 +212,7 @@ export function useVehicleImageEvidence(vehicleId: string | undefined, field?: s
       const citationIds = [...new Set(citations.map(citation => citation.imageId))];
       if (citationIds.length > 100) throw new Error('Facet citation read exceeds bounded image selection');
       if (!citationIds.length) return { citations, citedImages: [] as CitedFieldImage[] };
-      const { data: images, error: imageError } = await supabase.from(await vehicleImageGallerySource()).select(SELECT)
+      const { data: images, error: imageError } = await supabase.from(await vehicleImageGallerySource(SELECT)).select(SELECT)
         .eq('vehicle_id', vehicleId!).in('id', citationIds)
         .eq('vehicle_image_gallery_eligible', true).not('is_sensitive', 'is', true)
         .not('is_document', 'is', true).not('is_duplicate', 'is', true)

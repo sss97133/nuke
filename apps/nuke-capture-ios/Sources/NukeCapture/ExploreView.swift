@@ -544,9 +544,9 @@ struct ExploreView: View {
 
     // ─── One vehicle tile — a big photo with the car's name beneath, never a void.
     @ViewBuilder private func cell(_ v: VehicleHeaderRow) -> some View {
-        NukeVehicleTile(imageURL: NukeImage.thumb(v.primary_image_url, width: 600),
-                        name: NukeDisplay.vehicleName(year: v.year, make: v.make, model: v.model),
-                        detail: NukeDisplay.joined([v.city, v.state], separator: ", "))
+        NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(v.primary_image_url, width: 600),
+                        name: NukeDisplay.vehicleName(year: v.year, make: v.make, model: v.model) ?? "Vehicle",
+                        detail: NukeDisplay.joined([v.city, v.state], separator: ", "), vehicleId: v.id.uuidString)
     }
 
     // ─── Landing load — the market pulse. The 12s timeout races the fetch so a

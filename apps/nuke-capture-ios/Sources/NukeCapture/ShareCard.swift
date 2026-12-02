@@ -27,7 +27,7 @@ struct ShareCardContent: View {
             // Hero block with title + worth on a scrim.
             ZStack(alignment: .bottomLeading) {
                 if let hero {
-                    Image(uiImage: hero).resizable().scaledToFill()
+                    NukePhoto(still: hero)
                 } else {
                     Color(white: 0.12)
                 }
@@ -53,8 +53,8 @@ struct ShareCardContent: View {
             if !strip.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(Array(strip.prefix(3).enumerated()), id: \.offset) { _, img in
-                        Image(uiImage: img).resizable().scaledToFill()
-                            .frame(width: (Self.W - 12) / 3, height: 342).clipped()
+                        NukePhoto(still: img)
+                            .frame(width: (Self.W - 12) / 3, height: 342)
                     }
                 }
                 .frame(width: Self.W, height: 342)
