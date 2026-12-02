@@ -232,7 +232,7 @@ struct SellerMarketProfileSections: View {
                             NukeVehicleCard(size: .tile, photoURL: SellerCompare.imageURL(car.image_url, width: 640),
                                             maxPixel: 640, name: car.title,
                                             price: car.isSold ? NukeCardPrice("Sold", car.price) : nil,
-                                            badge: badge(car))
+                                            badge: badge(car), vehicleId: car.vehicle_id.uuidString)
                                 .frame(width: 240)
                         }
                         .buttonStyle(.plain)
@@ -333,7 +333,7 @@ struct SellerMarketProfileSections: View {
                             name: car.title,
                             detail: car.isSold ? nil : endedLine(car),
                             price: car.isSold ? NukeCardPrice(label: "Sold", amount: SellerCompare.dollars(car.price)) : nil,
-                            badge: badge(car)) {
+                            badge: badge(car), vehicleId: car.vehicle_id.uuidString) {
                 if car.isSold { cohortLine(car) }
             }
         }

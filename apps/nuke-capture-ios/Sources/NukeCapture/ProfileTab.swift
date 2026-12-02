@@ -766,7 +766,7 @@ struct ProfileView: View {
             NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(v.image_url, width: 300), maxPixel: 480,
                             name: v.title,
                             detail: v.image_count > 0 ? NukeDisplay.count(v.image_count, "photo") : "No photos yet",
-                            showsChevron: true) {
+                            vehicleId: v.vehicle_id, showsChevron: true) {
                 if v.relationship != "owner" {
                     Text(v.relationshipLabel).font(.footnote).foregroundStyle(.secondary)
                 }

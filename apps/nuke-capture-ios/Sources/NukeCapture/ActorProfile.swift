@@ -320,7 +320,8 @@ struct ActorVehiclesView: View {
                     } label: {
                         NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(v.primary_image_url, width: 300),
                                         maxPixel: 300,
-                                        name: NukeDisplay.vehicleName(year: v.year, make: v.make, model: v.model) ?? "Vehicle")
+                                        name: NukeDisplay.vehicleName(year: v.year, make: v.make, model: v.model) ?? "Vehicle",
+                                        vehicleId: v.id.uuidString)
                     }
                     .buttonStyle(.plain)
                 }
