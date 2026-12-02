@@ -68,16 +68,18 @@ CREATE TABLE IF NOT EXISTS public.lot_inbox_kind_policy (
   priority    smallint NOT NULL CHECK (priority BETWEEN 1 AND 5),
   needs_reply boolean NOT NULL,
   sla_minutes integer CHECK (sla_minutes IS NULL OR sla_minutes BETWEEN 5 AND 10080),
+  close_needs_media_on text[] NOT NULL DEFAULT '{}',
   basis       text NOT NULL,
   CHECK (needs_reply = (sla_minutes IS NOT NULL))
 );
 INSERT INTO public.lot_inbox_kind_policy (kind, precedence, priority, needs_reply, sla_minutes, basis) VALUES
- ('request',            1, 1, true,  120, 'a bidder asking for video, photos or answers; the 2 h clock is the alert rule'),
+ ('request',            1, 1, true,  120, 'a bidder asking for video, photos or answers; the 2 h clock is the alert rule; a request on video_photos closes only on a seller reply that carries media (close_needs_media_on)'),
  ('question',           2, 1, true,  120, 'a bidder question to the seller'),
  ('objection',          3, 2, true,  120, 'a stated concern or criticism the seller can answer with evidence'),
  ('competitor_mention', 4, 3, true,  240, 'another lot named in the thread; answer once, not urgently'),
  ('bid',                5, 4, false, NULL, 'a bid: tracked for the final-window alert, needs no reply')
 ON CONFLICT (kind) DO NOTHING;
+UPDATE public.lot_inbox_kind_policy SET close_needs_media_on = ARRAY['video_photos'] WHERE kind = 'request' AND close_needs_media_on = '{}';
 
 CREATE TABLE IF NOT EXISTS public.lot_inbox_topic_evidence (
   topic           text NOT NULL CHECK (topic IN ('body_paint','drivetrain','documents_title','interior','provenance','video_photos','general')),
@@ -98,10 +100,10 @@ INSERT INTO public.lot_inbox_topic_evidence (topic, evidence_source, selector, m
  ('drivetrain','receipt_line_system','machining',6,'machine shop work orders on paper'),
  ('drivetrain','receipt_line_system','transmission',6,'gearbox and conversion parts'),
  ('drivetrain','receipt_line_system','axle',4,'rear axle work'),
- ('drivetrain','code_reading','^(trans_|engine_|axle|rear_axle)',12,'cast and stamped numbers read off photos'),
+ ('drivetrain','code_reading','(_casting|_stamp|_stamp_code)$|^(axle_ratio|rear_axle_ratio)$',12,'cast and stamped numbers read off photos (the #4222 selector; model/type/cid guesses excluded)'),
  ('interior','receipt_line_system','interior',10,'interior pieces bought'),
  ('documents_title','receipt_summary','*',1,'how much paper exists: receipts, lines, span, vendors'),
- ('provenance','code_reading','^(rpo_code|body_style|cowl_|vin)',8,'body tag and VIN decode readings'),
+ ('provenance','code_reading','^(rpo_code|cowl_|vin)',8,'body tag and VIN decode readings'),
  ('provenance','receipt_summary','*',1,'how much paper exists'),
  ('general','receipt_summary','*',1,'how much paper exists'),
  ('body_paint','owner_testimony','*',6,'owner statements on the topic'),
@@ -319,6 +321,7 @@ BEGIN
   WITH s AS (
     SELECT ac.id, ac.vehicle_id, ac.posted_at, lower(coalesce(ac.comment_text,'')) AS txt, ac.mentions,
            ARRAY(SELECT jsonb_array_elements_text(public.classify_comment_question_v1(ac.comment_text)->'topics')) AS topics,
+           (coalesce(ac.has_media, false) OR cardinality(coalesce(ac.media_urls, ARRAY[]::text[])) > 0) AS has_media,
            l.listing_url
       FROM pg_temp.lot_inbox_lots l
       JOIN public.auction_comments ac ON ac.vehicle_id = l.vehicle_id AND ac.source_url IN (l.listing_url, l.listing_url || '/')
@@ -331,6 +334,10 @@ BEGIN
      WHERE i.status = 'open' AND i.author_username IS NOT NULL
        AND (position('@' || lower(i.author_username) IN s.txt) > 0
             OR lower(i.author_username) IN (SELECT lower(x) FROM unnest(coalesce(s.mentions, ARRAY[]::text[])) x))
+       -- a request for media on a listed topic stays open until the seller's reply carries media; a promise is not delivery
+       AND (s.has_media OR NOT EXISTS (
+             SELECT 1 FROM public.lot_inbox_kind_policy p
+              WHERE p.kind = ANY (i.kinds) AND i.topics && p.close_needs_media_on))
   ), ranked AS (
     SELECT cand.*, count(*) OVER w AS n_open, max(score) OVER w AS best,
            row_number() OVER (PARTITION BY reply_id, who ORDER BY opened_at DESC) AS newest_rank
@@ -386,7 +393,7 @@ BEGIN
   LOOP
     IF r.evidence_source = 'receipt_line_system' THEN
       v_items := v_items || coalesce((SELECT jsonb_agg(x ORDER BY x->>'date', x->>'ref') FROM (
-        SELECT DISTINCT ON (ri.id) jsonb_build_object('ref', 'receipt_item:' || ri.id, 'kind', 'receipt_line', 'topic', r.topic,
+        SELECT jsonb_build_object('ref', 'receipt_item:' || ri.id, 'kind', 'receipt_line', 'topic', r.topic,
                  'system_key', r.selector, 'receipt_id', rc.id, 'vendor', rc.vendor_name,
                  'date', coalesce(rc.receipt_date, rc.transaction_date),
                  'text', regexp_replace(left(ri.description, 160), '\$\s*[0-9][0-9,.]*', '[amount]', 'g'),
@@ -394,9 +401,10 @@ BEGIN
                  'note', 'a receipt shows the part was bought, not that it was installed') AS x
           FROM public.receipts rc
           JOIN public.receipt_items ri ON ri.receipt_id = rc.id
-          JOIN public.receipt_line_edges ed ON ed.receipt_item_id = ri.id AND ed.classifier = 'system' AND ed.system_key = r.selector
          WHERE rc.vehicle_id = i.vehicle_id AND coalesce(rc.is_superseded,false) = false AND rc.duplicate_of IS NULL
-         ORDER BY ri.id LIMIT r.max_rows) s), '[]');
+           AND EXISTS (SELECT 1 FROM public.receipt_line_edges ed
+                        WHERE ed.receipt_item_id = ri.id AND ed.classifier = 'system' AND ed.system_key = r.selector)
+         ORDER BY coalesce(rc.receipt_date, rc.transaction_date) NULLS LAST, ri.line_number NULLS LAST, ri.id LIMIT r.max_rows) s), '[]');
     ELSIF r.evidence_source = 'code_reading' THEN
       v_items := v_items || coalesce((SELECT jsonb_agg(x ORDER BY x->>'ref') FROM (
         SELECT DISTINCT ON (k.kind, k.code) jsonb_build_object('ref', 'code_reading:' || k.id, 'kind', 'code_reading', 'topic', r.topic,
@@ -404,7 +412,7 @@ BEGIN
                  'note', 'read off a photo or document by a reader; a reading, not a verdict') AS x
           FROM public.vehicle_code_readings k
          WHERE k.vehicle_id = i.vehicle_id AND k.state = 'active' AND k.kind ~ r.selector
-         ORDER BY k.kind, k.code, k.confidence DESC NULLS LAST LIMIT r.max_rows) s), '[]');
+         ORDER BY k.kind, k.code, k.confidence DESC NULLS LAST, k.id LIMIT r.max_rows) s), '[]');
     ELSIF r.evidence_source = 'receipt_summary' THEN
       v_items := v_items || coalesce((SELECT jsonb_build_array(jsonb_build_object('ref', 'receipt_summary:' || i.vehicle_id,
                  'kind', 'receipt_summary', 'topic', r.topic, 'receipts', count(DISTINCT rc.id), 'lines', count(ri.id),
@@ -420,7 +428,7 @@ BEGIN
                  'topic', t.topic, 'statement', regexp_replace(t.statement, '\$\s*[0-9][0-9,.]*', '[amount]', 'g'), 'stated_at', t.stated_at,
                  'note', 'the owner''s word, not proof') ORDER BY t.stated_at)
           FROM (SELECT * FROM public.owner_testimony t WHERE t.vehicle_id = i.vehicle_id AND t.topic = r.topic AND t.retired_at IS NULL
-                 ORDER BY t.stated_at DESC LIMIT r.max_rows) t), '[]');
+                 ORDER BY t.stated_at DESC, t.id LIMIT r.max_rows) t), '[]');
     END IF;
   END LOOP;
 
@@ -626,7 +634,8 @@ BEGIN
   INSERT INTO public.lot_inbox_alerts (item_ids, reasons, channel, status, outbox_id, error)
   VALUES (coalesce(p_item_ids, '{}'), coalesce(p_reasons, '[]'), p_channel, p_status, p_outbox_id, left(p_error, 500))
   RETURNING id INTO v_id;
-  IF p_status IN ('sent','held') THEN
+  -- only a delivered digest stamps the items: a held or failed one is retried after min_gap_minutes
+  IF p_status = 'sent' THEN
     UPDATE public.lot_inbox SET alerted_at = now() WHERE id = ANY (p_item_ids);
   END IF;
   RETURN v_id;

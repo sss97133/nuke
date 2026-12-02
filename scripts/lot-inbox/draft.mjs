@@ -11,6 +11,9 @@
 // Each run reports to job_assay_readings ('lot-inbox-drafter') through lot_inbox_drafter_gauge_v1. Scheduled on the Mac by
 // launchd (ag.nuke.lot-inbox-drafter, every 10 min). Migration 20261202201500_lot_inbox.sql.
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { scrubbedEnv, readCliResult } from '../doubts/readers.mjs';
 
 const MODEL = 'claude-sonnet-5-5';
@@ -68,8 +71,14 @@ function rpcClient(url, key) {
 
 function runModel(prompt) {
   return new Promise((resolve, reject) => {
-    const child = spawn('claude', ['-p', '--output-format', 'json', '--model', MODEL],
-      { env: scrubbedEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'] });
+    // The comment text is a stranger's words: the model runs with no tools, no MCP servers, no settings or hooks, from an
+    // empty directory, one turn. (Measured 2026-12-02: num_turns 1, tools [], model claude-sonnet-5-5 on the subscription.)
+    const dir = mkdtempSync(join(tmpdir(), 'lot-inbox-draft-'));
+    const child = spawn('claude', ['-p', '--output-format', 'json', '--model', MODEL, '--tools', '', '--strict-mcp-config',
+      '--setting-sources', '', '--no-session-persistence', '--system-prompt', 'You draft auction comment replies and return JSON only.'],
+      { cwd: dir, env: scrubbedEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'] });
+    const done = () => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* temp */ } };
+    child.on('close', done);
     let out = ''; let err = '';
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('model timed out')); }, TIMEOUT_MS);
     child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { err += d; });
@@ -112,7 +121,7 @@ async function main() {
       tally.failed += 1; tally.errors.push(`${item.inbox_id}: ${String(e.message ?? e).slice(0, 160)}`);
     }
   }
-  const reading = { status: tally.failed || tally.stopped ? 'failed' : 'passed', ...tally, dry_run: dry,
+  const reading = { status: tally.failed || tally.refused || tally.stopped ? 'failed' : 'passed', ...tally, dry_run: dry,
     elapsed_ms: Date.now() - started, run_at: new Date().toISOString(), error: tally.stopped ?? (tally.errors[0] ?? null) };
   if (!dry) {
     const { error: gErr } = await rpc('lot_inbox_drafter_gauge_v1', { p_reading: reading });

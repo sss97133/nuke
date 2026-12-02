@@ -32,7 +32,7 @@ CREATE TABLE public.vehicles (id uuid PRIMARY KEY, owner_id uuid, user_id uuid, 
 CREATE TABLE public.auction_events (id uuid PRIMARY KEY, vehicle_id uuid, source text, outcome text, auction_end_date timestamptz, source_url text);
 CREATE TABLE public.auction_comments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), auction_event_id uuid, vehicle_id uuid, bat_comment_id int,
   author_username text, comment_text text, posted_at timestamptz DEFAULT now(), source_url text, is_seller boolean DEFAULT false,
-  comment_type text, bid_amount numeric, mentions text[]);
+  comment_type text, bid_amount numeric, mentions text[], has_media boolean, media_urls text[]);
 CREATE TABLE public.receipts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, vendor_name text, receipt_date date, transaction_date date, is_superseded boolean, duplicate_of uuid);
 CREATE TABLE public.receipt_items (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), receipt_id uuid, line_number int, description text, part_number text);
 CREATE TABLE public.receipt_line_edges (receipt_item_id uuid, classifier text, system_key text);
@@ -135,11 +135,16 @@ INSERT INTO public.auction_comments (id, auction_event_id, vehicle_id, bat_comme
   ('50000000-0000-0000-0000-000000000012', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 12, 'seller1',
    '@bob easy to do, it is a decal.', now() - interval '50 minutes', 'https://example.test/lot', 'seller_response', false),
   ('50000000-0000-0000-0000-000000000013', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 13, 'seller1',
-   '@hal shooting it today.', now() - interval '40 minutes', 'https://example.test/lot', 'seller_response', false);
+   '@hal shooting it today.', now() - interval '40 minutes', 'https://example.test/lot', 'seller_response', false),
+  ('50000000-0000-0000-0000-000000000014', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 14, 'seller1',
+   '@hal here it is.', now() - interval '30 minutes', 'https://example.test/lot', 'seller_response', false);
+UPDATE public.auction_comments SET has_media = true WHERE bat_comment_id = 14;
 DO $$ DECLARE r jsonb; BEGIN
   r := public.lot_inbox_sync_v1();
   IF (r->>'closed_items')::int <> 3 THEN RAISE EXCEPTION 'want 3 closed: %', r; END IF;
-  IF (SELECT close_reason FROM public.lot_inbox WHERE bat_comment_id = 8) <> 'seller_reply_sole_item' THEN RAISE EXCEPTION 'hal close'; END IF;
+  IF (SELECT close_reason FROM public.lot_inbox WHERE bat_comment_id = 8) <> 'seller_reply_sole_item'
+     OR (SELECT answered_by_comment_id FROM public.lot_inbox WHERE bat_comment_id = 8) <> '50000000-0000-0000-0000-000000000014'
+    THEN RAISE EXCEPTION 'a media request closed on a promise, or not on the media reply'; END IF;
   IF (SELECT close_reason FROM public.lot_inbox WHERE bat_comment_id = 2) <> 'seller_reply_topic' THEN RAISE EXCEPTION 'interior close'; END IF;
   IF (SELECT status FROM public.lot_inbox WHERE bat_comment_id = 1) <> 'open' THEN RAISE EXCEPTION 'a mention closed a second item'; END IF;
   IF (SELECT close_reason FROM public.lot_inbox WHERE bat_comment_id = 3) <> 'seller_reply_sole_item' THEN RAISE EXCEPTION 'bob close'; END IF;
@@ -209,7 +214,13 @@ DO $$ DECLARE d jsonb; BEGIN
   IF jsonb_array_length(d->'items') <> 1 OR d->'items'->0->>'reason' <> 'open_over_sla' THEN RAISE EXCEPTION 'digest items %', d; END IF;
   IF d::text ~ '\$\s*[0-9]' THEN RAISE EXCEPTION 'amount in digest'; END IF;
   PERFORM public.lot_inbox_alert_record_v1(ARRAY(SELECT (e->>'inbox_id')::uuid FROM jsonb_array_elements(d->'items') e), d->'items', 'email', 'held');
+  IF EXISTS (SELECT 1 FROM public.lot_inbox WHERE alerted_at IS NOT NULL) THEN RAISE EXCEPTION 'held digest stamped items'; END IF;
   IF public.lot_inbox_alert_due_v1()->>'reason' <> 'min_gap' THEN RAISE EXCEPTION 'gap'; END IF;
+  UPDATE public.lot_inbox_alerts SET created_at = now() - interval '2 hours';
+  d := public.lot_inbox_alert_due_v1();
+  IF NOT (d->>'send')::boolean THEN RAISE EXCEPTION 'held item not retried %', d; END IF;
+  PERFORM public.lot_inbox_alert_record_v1(ARRAY(SELECT (e->>'inbox_id')::uuid FROM jsonb_array_elements(d->'items') e), d->'items', 'email', 'sent');
+  IF public.lot_inbox_alert_due_v1()->>'reason' <> 'min_gap' THEN RAISE EXCEPTION 'gap after sent'; END IF;
   UPDATE public.lot_inbox_alerts SET created_at = now() - interval '2 hours';
   IF public.lot_inbox_alert_due_v1()->>'reason' <> 'nothing_due' THEN RAISE EXCEPTION 'realerted inside 4 h: %', public.lot_inbox_alert_due_v1(); END IF;
   -- final window: the lot ends in 10 h, a new bid lands -> due
