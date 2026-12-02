@@ -725,8 +725,12 @@
       "reason": "an end user calls it on ids it names; ownership helper lands in the row_owner PR"
     },
     "transfer-automator": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "by_mode",
+      "service_modes": [
+        "every action except the anonymous auction-seed route"
+      ],
+      "reason": "main (2026-11-25) gates every action to admin-or-service except the auction-seed route (isAuctionSeed), which an anonymous caller may use; the gate is conditional on that route",
+      "relay": "every action except the anonymous seed_from_auction passes admin-or-service before any relay; seed_from_auction names only an auction_event_id and takes buyer, seller and vehicle from that sold auction_events row (idempotent per event, relists skipped), so the caller picks no notification target"
     },
     "trickle-backfill-images": {
       "class": "service",
