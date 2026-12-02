@@ -1351,6 +1351,19 @@ async function handleDescribePlatform(): Promise<ToolResult> {
     supabase.from("vehicle_events").select("id", { count: "estimated", head: true }),
   ]);
 
+  // Measured valuation error: the active pricing run's out-of-time split (v_pricing_accuracy over
+  // pricing_v2_backtest). Null when unreadable — never a typed number.
+  const { data: runRow } = await supabase.from("pricing_config").select("value").eq("key", "active_v2_run").maybeSingle();
+  const activeRun = runRow?.value ?? null;
+  const { data: acc } = activeRun
+    ? await supabase.from("v_pricing_accuracy")
+        .select("run_id, split, n, median_ape_pct, within_20_pct, first_event_at, last_event_at")
+        .eq("run_id", activeRun).eq("split", "oot").maybeSingle()
+    : { data: null };
+  const valuationAccuracy = acc
+    ? { ...acc, source: "v_pricing_accuracy (pricing_v2_backtest, held-out out-of-time sales)" }
+    : null;
+
   return toolOk({
     platform: "Nuke Vehicle Data Platform",
     description:
@@ -1365,6 +1378,7 @@ async function handleDescribePlatform(): Promise<ToolResult> {
       organizations: orgs.count ?? 0,
       market_events: events.count ?? 0,
     },
+    valuation_accuracy: valuationAccuracy,
     architecture_layers: {
       "1_identity": "VIN, year, make, model, platform — the vehicle's immutable identity",
       "2_factory_spec": "What the factory said it IS — production data, SPID, RPO codes, paint codes",
@@ -1377,7 +1391,9 @@ async function handleDescribePlatform(): Promise<ToolResult> {
       "Search every vehicle (stats.vehicles) by VIN, URL, text, or filters",
       "Full digital twin query — all 6 layers for any vehicle",
       "Field-level provenance — trace any fact to its sources",
-      "Valuations with confidence scores; estimate vs sale per vehicle in v_valuation_accuracy",
+      valuationAccuracy
+        ? `Valuations: median error ${valuationAccuracy.median_ape_pct}% on ${valuationAccuracy.n} held-out sales, ${valuationAccuracy.within_20_pct}% within 20% (valuation_accuracy)`
+        : "Valuations with calibrated ranges; measured error not readable right now",
       "YONO vision analysis at $0/image",
       "Every registered source (stats.observation_sources) with a calibrated trust score",
       "Comparable sales from BaT, Mecum, RM Sotheby's and every other registered source",
