@@ -156,12 +156,12 @@ async function waitForDeploy(sha) {
 
 // A grant or policy change can deploy green and still break the public site (2026-10-19, #2293): wait for the
 // Logged-out live check that the deploy's completion starts, and treat its failure like a red deploy.
-async function waitForLoggedOut(afterIso) {
+async function waitForLoggedOut(afterIso, event = 'workflow_run') {
   const deadline = Date.now() + 25 * 60e3;
   while (Date.now() < deadline) {
     const runs = JSON.parse(gh('run', 'list', '--workflow', 'logged-out-live.yml', '--limit', '10',
       '--json', 'databaseId,event,status,conclusion,createdAt'));
-    const r = runs.filter((x) => x.event === 'workflow_run' && x.createdAt >= afterIso && x.conclusion !== 'cancelled')
+    const r = runs.filter((x) => x.event === event && x.createdAt >= afterIso && x.conclusion !== 'cancelled')
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
     if (r && r.status === 'completed') return { ok: r.conclusion === 'success', run: r.databaseId, conclusion: r.conclusion };
     await sleep(30e3);
@@ -263,7 +263,13 @@ async function main() {
       if (touchesSupabase && sha) {
         const mergedAt = new Date().toISOString();
         let d = await waitForDeploy(sha);
-        if (d.ok) { const l = await waitForLoggedOut(mergedAt); log({ pr: n, logged_out: l }); if (!l.ok) d = { ...l, conclusion: 'logged-out live check ' + l.conclusion }; }
+        if (d.ok) {
+          let l = await waitForLoggedOut(mergedAt);
+          // One slow request answers 504 now and then (2026-12-02 09:28Z; the next run passed): run it once more first.
+          if (!l.ok && !DRY) { const again = new Date().toISOString(); gh('workflow', 'run', 'logged-out-live.yml'); await sleep(10e3); l = await waitForLoggedOut(again, 'workflow_dispatch'); }
+          log({ pr: n, logged_out: l });
+          if (!l.ok) d = { ...l, conclusion: 'logged-out live check ' + l.conclusion + ' twice' };
+        }
         log({ pr: n, deploy: d });
         if (!d.ok) {
           writeFileSync(HALT, `#${n} ${sha} Supabase Deploy ${d.conclusion} (run ${d.run ?? '?'}) at ${new Date().toISOString()}\n`);
