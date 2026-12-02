@@ -29,7 +29,10 @@ set local statement_timeout = '60s';
 
 do $guard$
 begin
-  if md5(pg_get_functiondef('public.popup_make_intel(text)'::regprocedure)) <> '3b755f6f302120f74d2bd062f00ddf07' then
+  -- 3b755f6f...: the inspected pre-fold body. 81899020...: this file's own body (live since the 2026-12-02 17:57Z
+  -- apply), so a re-apply by a deploy that diffed from an older base is a no-op instead of a refusal.
+  if md5(pg_get_functiondef('public.popup_make_intel(text)'::regprocedure))
+     not in ('3b755f6f302120f74d2bd062f00ddf07', '81899020b0753bd707c670015173cc9c') then
     raise exception 'popup_make_intel(text) drifted from the inspected definition; rebuild on the live body';
   end if;
 end
