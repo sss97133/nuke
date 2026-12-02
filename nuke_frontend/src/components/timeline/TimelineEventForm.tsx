@@ -12,7 +12,7 @@ const timelineEventSchema = z.object({
     'inspection', 'modification', 'registration', 'accident',
     'milestone', 'custom'
   ], {
-    required_error: "Event type is required"
+    error: "Event type is required"
   }),
   title: z.string().min(3, "Title must be at least 3 characters"),
   description: z.string().optional(),
