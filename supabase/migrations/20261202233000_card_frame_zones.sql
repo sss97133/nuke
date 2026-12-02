@@ -58,7 +58,7 @@ INSERT INTO public.card_frame_zones (frame_key, zone_key, ord, school_element, c
   'How much of this car Nuke has seen: pictures, market appearances, and whether its identity is pinned to a VIN.','card-zones-20261202'),
  ('*','flavor',10,'Flavour text','The listing''s own words.','the feed row''s facts',
   'Flavour text is the voice of the card; the listing is the voice of the seller.','card-zones-20261202'),
- ('*','set',11,'Set symbol, number, rarity','The era set and parallel; the cited production and its tier mark. The card number n / N waits on a fold.','card_foil_sets, card_foil_parallels, vehicle_card_scarcity',
+ ('*','set',11,'Set symbol, number, rarity','The era set and parallel; the card number n / N: this car''s place among every vehicle of its make and model Nuke has recorded, in the order recorded; the cited production and its tier mark.','card_foil_sets, card_foil_parallels; vehicle_card_numbers + card_number_families (job card-numbers); vehicle_card_scarcity',
   'A set is a print run of an era; rarity is how many were made, cited, never the price.','card-zones-20261202'),
  ('creature','state',1,'"Basic" stage tag above the name','The state line in the stage-tag slot, italic.','*', 'Same content, the school''s position.','card-zones-20261202'),
  ('creature','figure',3,'HP top right, red','HP is horsepower when the row has it; L or YR otherwise.','*','The one place the number is red: the school''s HP colour.','card-zones-20261202'),
@@ -70,6 +70,135 @@ INSERT INTO public.card_frame_zones (frame_key, zone_key, ord, school_element, c
  ('tech','bar',8,'Hex stat cells','Specs in hex cells.','*','The 2014 frame''s cells.','card-zones-20261202')
 ON CONFLICT (frame_key, zone_key) DO NOTHING;
 
+
+-- The card number (Z10, the school's "58/102"): a car's place in its make and model, numbered in the order Nuke
+-- recorded the vehicles (vehicles.created_at, then id). Population: every vehicle row with a make and a model that was
+-- not deleted when it was numbered. A number, once printed, never changes; the total grows as cars land.
+--   card_number_state      one row: the watermark the numbering job has reached, and when it first caught up.
+--   card_number_families   per (make, model) key: how many cars are numbered.
+--   vehicle_card_numbers   per vehicle: its family key and number.
+-- Job card-numbers (every minute): card_numbers_run() numbers the next 3,000 vehicles past the watermark (index scan on
+-- idx_vehicles_created_at: 1,000 cold rows in 195 ms, measured 2026-12-02). ~1.52M rows → caught up in about nine hours; the
+-- reader prints numbers only after the first catch-up, so a partial total never reaches a card.
+CREATE TABLE IF NOT EXISTS public.card_number_state (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  watermark_at timestamptz NOT NULL DEFAULT '-infinity',
+  watermark_id uuid NOT NULL DEFAULT '00000000-0000-0000-0000-000000000000',
+  numbered bigint NOT NULL DEFAULT 0,
+  caught_up_at timestamptz,
+  last_run_at timestamptz
+);
+INSERT INTO public.card_number_state (id) VALUES (true) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.card_number_families (
+  make_key text NOT NULL,
+  model_key text NOT NULL,
+  total integer NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (make_key, model_key)
+);
+
+CREATE TABLE IF NOT EXISTS public.vehicle_card_numbers (
+  vehicle_id uuid PRIMARY KEY,
+  make_key text NOT NULL,
+  model_key text NOT NULL,
+  n integer NOT NULL CHECK (n > 0),
+  numbered_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (make_key, model_key, n)
+);
+COMMENT ON TABLE public.vehicle_card_numbers IS
+  'Fold: a vehicle''s card number within its make and model, in the order Nuke recorded the vehicles. Writer: card_numbers_run() (job card-numbers). Read by vehicle_card_face.';
+COMMENT ON TABLE public.card_number_families IS
+  'Fold: cars numbered per make and model (the card number''s total). Writer: card_numbers_run().';
+COMMENT ON TABLE public.card_number_state IS
+  'The card-numbers job''s watermark and first catch-up time. Writer: card_numbers_run().';
+
+ALTER TABLE public.card_number_state ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.card_number_families ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vehicle_card_numbers ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+  CREATE POLICY card_number_state_read ON public.card_number_state FOR SELECT USING (true);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  CREATE POLICY card_number_families_read ON public.card_number_families FOR SELECT USING (true);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN
+  CREATE POLICY vehicle_card_numbers_read ON public.vehicle_card_numbers FOR SELECT USING (true);
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+GRANT SELECT ON public.card_number_state, public.card_number_families, public.vehicle_card_numbers TO anon, authenticated;
+GRANT ALL ON public.card_number_state, public.card_number_families, public.vehicle_card_numbers TO service_role;
+
+CREATE OR REPLACE FUNCTION public.card_numbers_run(p_batch integer DEFAULT 5000)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  st public.card_number_state;
+  got integer;
+  last_at timestamptz;
+  last_id uuid;
+BEGIN
+  IF NOT pg_try_advisory_xact_lock(hashtext('card_numbers_run')) THEN RETURN 0; END IF;
+  SELECT * INTO st FROM public.card_number_state WHERE id FOR UPDATE;
+
+  CREATE TEMP TABLE IF NOT EXISTS _card_batch (id uuid, created_at timestamptz, make_key text, model_key text) ON COMMIT DROP;
+  TRUNCATE _card_batch;
+  INSERT INTO _card_batch
+  SELECT v.id, v.created_at,
+         CASE WHEN v.deleted_at IS NULL THEN lower(nullif(btrim(v.make), '')) END,
+         CASE WHEN v.deleted_at IS NULL THEN lower(nullif(btrim(v.model), '')) END
+    FROM public.vehicles v
+   WHERE v.created_at >= st.watermark_at
+     AND NOT (v.created_at = st.watermark_at AND v.id <= st.watermark_id)
+   ORDER BY v.created_at, v.id
+   LIMIT greatest(1, least(p_batch, 20000));
+  GET DIAGNOSTICS got = ROW_COUNT;
+
+  IF got = 0 THEN
+    UPDATE public.card_number_state
+       SET caught_up_at = coalesce(caught_up_at, now()), last_run_at = now() WHERE id;
+    RETURN 0;
+  END IF;
+
+  WITH b AS (
+    SELECT b.id, b.make_key, b.model_key,
+           coalesce(f.total, 0) + row_number() OVER (PARTITION BY b.make_key, b.model_key ORDER BY b.created_at, b.id) AS n
+      FROM _card_batch b
+      LEFT JOIN public.card_number_families f ON f.make_key = b.make_key AND f.model_key = b.model_key
+     WHERE b.make_key IS NOT NULL AND b.model_key IS NOT NULL
+  ), ins AS (
+    INSERT INTO public.vehicle_card_numbers (vehicle_id, make_key, model_key, n)
+    SELECT id, make_key, model_key, n FROM b
+    ON CONFLICT (vehicle_id) DO NOTHING
+    RETURNING make_key, model_key, n
+  )
+  INSERT INTO public.card_number_families AS f (make_key, model_key, total)
+  SELECT make_key, model_key, max(n) FROM ins GROUP BY 1, 2
+  ON CONFLICT (make_key, model_key) DO UPDATE SET total = greatest(f.total, excluded.total), updated_at = now();
+
+  SELECT created_at, id INTO last_at, last_id FROM _card_batch ORDER BY created_at DESC, id DESC LIMIT 1;
+  UPDATE public.card_number_state
+     SET watermark_at = last_at, watermark_id = last_id, numbered = numbered + got, last_run_at = now(),
+         caught_up_at = CASE WHEN got < p_batch THEN coalesce(caught_up_at, now()) ELSE caught_up_at END
+   WHERE id;
+  RETURN got;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.card_numbers_run(integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.card_numbers_run(integer) TO service_role;
+COMMENT ON FUNCTION public.card_numbers_run(integer) IS
+  'Writer of vehicle_card_numbers / card_number_families: numbers the next batch of vehicles past the watermark, in the order Nuke recorded them. Job card-numbers.';
+
+DO $sched$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'card-numbers') THEN
+    PERFORM cron.schedule('card-numbers', '* * * * *',
+      $c$SET client_min_messages = error; SET statement_timeout = '45s'; SELECT public.card_numbers_run(3000)$c$);
+  END IF;
+END $sched$;
+
 DROP FUNCTION IF EXISTS public.vehicle_card_face(uuid[]);
 CREATE FUNCTION public.vehicle_card_face(p_vehicle_ids uuid[])
  RETURNS TABLE(
@@ -80,7 +209,8 @@ CREATE FUNCTION public.vehicle_card_face(p_vehicle_ids uuid[])
    stats jsonb,
    trim text, body text,
    photos integer, seen integer,
-   vin_present boolean, vin_confidence integer)
+   vin_present boolean, vin_confidence integer,
+   card_no integer, card_total integer)
  LANGUAGE sql
  STABLE
  SET search_path TO 'public', 'pg_temp'
@@ -101,6 +231,8 @@ AS $function$
       FROM public.vehicles v
       JOIN ids ON ids.id = v.id
      WHERE v.deleted_at IS NULL
+  ), caught AS (
+    SELECT caught_up_at IS NOT NULL AS ok FROM public.card_number_state WHERE id
   ), ph AS (
     -- The public photo view (what a logged-out visitor's gallery reads), without documents, duplicates or superseded.
     SELECT i.vehicle_id, count(*)::int AS n
@@ -145,8 +277,12 @@ AS $function$
              ) s), '[]'::jsonb),
          nullif(btrim(v.trim), ''), nullif(btrim(v.canonical_body_style), ''),
          coalesce(ph.n, 0), coalesce(ev.n, 0),
-         nullif(btrim(v.vin), '') IS NOT NULL, v.vin_confidence
+         nullif(btrim(v.vin), '') IS NOT NULL, v.vin_confidence,
+         CASE WHEN (SELECT ok FROM caught) THEN cn.n END,
+         CASE WHEN (SELECT ok FROM caught) THEN cf.total END
     FROM v
+    LEFT JOIN public.vehicle_card_numbers cn ON cn.vehicle_id = v.id
+    LEFT JOIN public.card_number_families cf ON cf.make_key = cn.make_key AND cf.model_key = cn.model_key
     LEFT JOIN ph ON ph.vehicle_id = v.id
     LEFT JOIN ev ON ev.vehicle_id = v.id
     LEFT JOIN LATERAL (

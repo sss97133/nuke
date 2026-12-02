@@ -40,12 +40,16 @@ struct CardFace: Decodable, Equatable, Sendable {
     let seen: Int
     let vinPresent: Bool
     let vinConfidence: Int?
+    /// Z10: the car's place among every vehicle of its make and model Nuke has recorded (vehicle_card_numbers).
+    let cardNo: Int?
+    let cardTotal: Int?
 
     enum CodingKeys: String, CodingKey {
         case vehicleId = "vehicle_id", frameKey = "frame_key", frameName = "frame_name", frameRule = "frame_rule"
         case headlineValue = "headline_value", headlineLabel = "headline_label", headlineBasis = "headline_basis"
         case horsepower, torque, stats, trim, body, photos, seen
         case vinPresent = "vin_present", vinConfidence = "vin_confidence"
+        case cardNo = "card_no", cardTotal = "card_total"
     }
 
     init(from decoder: Decoder) throws {
@@ -66,6 +70,14 @@ struct CardFace: Decodable, Equatable, Sendable {
         seen = (try? c.decodeIfPresent(Int.self, forKey: .seen)) ?? 0
         vinPresent = (try? c.decodeIfPresent(Bool.self, forKey: .vinPresent)) ?? false
         vinConfidence = try? c.decodeIfPresent(Int.self, forKey: .vinConfidence)
+        cardNo = try? c.decodeIfPresent(Int.self, forKey: .cardNo)
+        cardTotal = try? c.decodeIfPresent(Int.self, forKey: .cardTotal)
+    }
+
+    /// "58/102", the school's set number, when the reader numbered the car.
+    var cardNumber: String? {
+        guard let n = cardNo, let t = cardTotal, n > 0, t >= n else { return nil }
+        return "\(n.formatted())/\(t.formatted())"
     }
 
     /// Z1: the kind of car before its name ("Premium · SUV"), from the row's own trim and body; nil when it has neither.
@@ -696,7 +708,8 @@ private struct CreatureFrame: View {
                 Spacer(minLength: k.mm(1))
                 k.built(
                     HStack(spacing: k.mm(0.6)) {
-                        Text(p.builtLine ?? p.setLine ?? p.phase).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.setLine ?? p.phase)
+                            .lineLimit(1).minimumScaleFactor(0.7).monospacedDigit()
                         if let s = p.tierSymbol { Image(systemName: s) }
                     }
                 )
@@ -1292,7 +1305,7 @@ private struct HouseFrame: View {
                 if let ink = p.inkName { Text("· \(ink)").lineLimit(1) }
                 Spacer(minLength: k.mm(1))
                 k.built(HStack(spacing: k.mm(0.5)) {
-                    Text(p.builtLine ?? p.phase).lineLimit(1)
+                    Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.phase).lineLimit(1).monospacedDigit()
                     if let s = p.tierSymbol { Image(systemName: s) }
                 })
             }
@@ -1527,7 +1540,7 @@ struct CardZoneList: View {
             let c = p.face?.counts ?? []
             return c.isEmpty ? nil : c.map { "\($0.label) \($0.value)" }.joined(separator: " · ")
         case "flavor": return p.note
-        case "set": return NukeDisplay.joined([p.setLine, p.builtLine])
+        case "set": return NukeDisplay.joined([p.setLine, p.face?.cardNumber, p.builtLine])
         default: return nil
         }
     }
