@@ -43,17 +43,24 @@ COMMENT ON TABLE public.thread_relay_rules IS
   'out. stop_token: vehicle names too generic to link on. setting: numbers the job reads. Read by thread_relay_rules_v1.';
 
 INSERT INTO public.thread_relay_rules (rule_kind, key, num_value, auto_link, note) VALUES
-  ('link_basis', 'vin_mention',               0.99, true,  'the thread quotes the vehicle VIN'),
-  ('link_basis', 'listing_url_mention',       0.98, true,  'the thread quotes the vehicle listing URL'),
-  ('link_basis', 'operator_named_rep_lot',    0.92, true,  'in a one-to-one thread the operator named exactly one candidate, and it is a live lot he reps'),
-  ('link_basis', 'operator_named_vehicle',    0.75, false, 'in a one-to-one thread the operator named exactly one of his vehicles (not a live rep lot)'),
-  ('link_basis', 'counterparty_named_rep_lot',0.70, false, 'the other party named exactly one live rep lot'),
-  ('link_basis', 'counterparty_named_vehicle',0.60, false, 'the other party named exactly one of the operator vehicles'),
+  -- Only a thread OPENED about the car links on its own: the operator's message starts a one-to-one thread (nothing in
+  -- it for thread_opening_quiet_days) and names exactly one candidate, a live lot he reps. Sharing a listing or naming
+  -- the car inside an existing conversation (a friend, a partner, a shop) goes to review: measured 2026-12-02, two
+  -- long-running personal threads named the same car the same day.
+  ('link_basis', 'operator_opened_thread_on_rep_lot', 0.92, true,  'the operator opened a one-to-one thread naming exactly one candidate, a live lot he reps'),
+  ('link_basis', 'operator_opened_thread_on_vehicle', 0.80, false, 'the operator opened a one-to-one thread naming exactly one of his vehicles (not a live rep lot)'),
+  ('link_basis', 'vin_mention',               0.85, false, 'the thread quotes the vehicle VIN'),
+  ('link_basis', 'operator_named_rep_lot',    0.70, false, 'inside an existing thread the operator named exactly one candidate, a live rep lot'),
+  ('link_basis', 'listing_url_mention',       0.65, false, 'the thread quotes the vehicle listing URL (sharing a link is not a thread about the car)'),
+  ('link_basis', 'operator_named_vehicle',    0.60, false, 'inside an existing thread the operator named exactly one of his vehicles'),
+  ('link_basis', 'counterparty_named_rep_lot',0.60, false, 'the other party named exactly one live rep lot'),
+  ('link_basis', 'counterparty_named_vehicle',0.50, false, 'the other party named exactly one of the operator vehicles'),
   ('link_basis', 'ambiguous_name',            0.40, false, 'a name matched more than one candidate vehicle'),
   ('link_basis', 'owner_confirmed',           1.00, true,  'the owner confirmed the link'),
   ('setting', 'session_gap_minutes',        120,  NULL, 'messages closer than this belong to one session'),
   ('setting', 'lookback_hours_before_link',  24,  NULL, 'messages this long before the link basis message are read'),
   ('setting', 'call_lookback_days',          14,  NULL, 'calls this long before the link are recorded'),
+  ('setting', 'thread_opening_quiet_days',   30,  NULL, 'a message opens a thread when nothing was said in it for this long'),
   ('setting', 'max_attachments_per_run',     40,  NULL, 'bound per run'),
   ('setting', 'max_messages_per_run',       400,  NULL, 'bound per run')
 ON CONFLICT DO NOTHING;

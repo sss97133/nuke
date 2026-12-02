@@ -126,23 +126,29 @@ SELECT pg_temp.ok('vocab: a stop token model is dropped, an operator vehicle is 
 -- Links ------------------------------------------------------------------------------------------------------------------
 SELECT pg_temp.ok('evidence holding text is refused', pg_temp.raises($q$SELECT public.thread_relay_propose_link_v1(
   '00000000-0000-0000-0000-00000000000f', repeat('a', 64), NULL, '00000000-0000-0000-0000-0000000000a1',
-  'operator_named_rep_lot', '{"text":"x"}', now())$q$));
+  'operator_opened_thread_on_rep_lot', '{"text":"x"}', now())$q$));
 SELECT pg_temp.ok('an unknown basis is refused', pg_temp.raises($q$SELECT public.thread_relay_propose_link_v1(
   '00000000-0000-0000-0000-00000000000f', repeat('a', 64), NULL, '00000000-0000-0000-0000-0000000000a1', 'hunch', '{}', now())$q$));
 SELECT pg_temp.ok('a review basis does not link',
   public.thread_relay_propose_link_v1('00000000-0000-0000-0000-00000000000f', repeat('b', 64), NULL,
     '00000000-0000-0000-0000-0000000000a2', 'counterparty_named_vehicle', '{"message_guid":"g0"}', now()) ->> 'status' = 'review');
-SELECT pg_temp.ok('an operator naming the one rep lot links, with the open invite as witness',
+SELECT pg_temp.ok('naming the rep lot inside an existing thread does not link',
+  public.thread_relay_propose_link_v1('00000000-0000-0000-0000-00000000000f', repeat('a', 64), NULL,
+    '00000000-0000-0000-0000-0000000000a1', 'operator_named_rep_lot', '{"message_guid":"g9"}', now()) ->> 'status' = 'review');
+SELECT pg_temp.ok('a sharing of the listing URL does not link',
+  public.thread_relay_propose_link_v1('00000000-0000-0000-0000-00000000000f', repeat('a', 64), NULL,
+    '00000000-0000-0000-0000-0000000000a1', 'listing_url_mention', '{"message_guid":"g8"}', now()) ->> 'status' = 'review');
+SELECT pg_temp.ok('an operator opening a thread on the one rep lot links, with the open invite as witness',
   (SELECT r ->> 'status' = 'linked' AND r ->> 'witness_contributor_id' = '00000000-0000-0000-0000-0000000000c1'
      FROM public.thread_relay_propose_link_v1('00000000-0000-0000-0000-00000000000f', repeat('a', 64), ARRAY[repeat('c', 64)],
-       '00000000-0000-0000-0000-0000000000a1', 'operator_named_rep_lot', '{"message_guid":"g1","token":"trans am"}', now()) r));
+       '00000000-0000-0000-0000-0000000000a1', 'operator_opened_thread_on_rep_lot', '{"message_guid":"g1","token":"trans am"}', now()) r));
 SELECT pg_temp.ok('a weaker basis never downgrades a link',
   public.thread_relay_propose_link_v1('00000000-0000-0000-0000-00000000000f', repeat('a', 64), NULL,
     '00000000-0000-0000-0000-0000000000a1', 'ambiguous_name', '{}', now()) ->> 'status' = 'linked');
 UPDATE public.thread_vehicle_links SET status = 'rejected' WHERE handle_sha256 = repeat('b', 64);
 SELECT pg_temp.ok('a rejected link is never revived',
   public.thread_relay_propose_link_v1('00000000-0000-0000-0000-00000000000f', repeat('b', 64), NULL,
-    '00000000-0000-0000-0000-0000000000a2', 'vin_mention', '{}', now()) ->> 'status' = 'rejected');
+    '00000000-0000-0000-0000-0000000000a2', 'owner_confirmed', '{}', now()) ->> 'status' = 'rejected');
 SELECT pg_temp.ok('links reader returns the linked row with its relationship',
   (SELECT count(*) = 1 AND min(relationship) = 'builder' FROM public.thread_relay_links_v1('00000000-0000-0000-0000-00000000000f')
     WHERE status = 'linked'));

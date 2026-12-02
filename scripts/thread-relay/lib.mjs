@@ -137,7 +137,9 @@ export function exifTakenAt(dateTimeOriginal, offsetTimeOriginal, timeZone) {
 
 // ─── Linking ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 // vocab rows: { vehicle_id, token, token_kind, rep_lot }. Returns the strongest basis per vehicle named in one message.
-export function linkProposals(text, vocab, fromOperator) {
+// opensThread: the message starts a one-to-one thread (nothing said in it for the quiet window). Only an operator's
+// thread-opening message can earn an auto-link basis; a name dropped inside a running conversation goes to review.
+export function linkProposals(text, vocab, fromOperator, opensThread = false) {
   const norm = normalizeForMatch(text);
   const raw = String(text).toLowerCase();
   const hits = new Map(); // vehicle_id -> { strong: basis|null, name: token|null, rep_lot }
@@ -156,6 +158,7 @@ export function linkProposals(text, vocab, fromOperator) {
     let basis = h.strong;
     if (!basis) {
       if (named.length > 1) basis = 'ambiguous_name';
+      else if (fromOperator && opensThread) basis = h.rep_lot ? 'operator_opened_thread_on_rep_lot' : 'operator_opened_thread_on_vehicle';
       else if (fromOperator) basis = h.rep_lot ? 'operator_named_rep_lot' : 'operator_named_vehicle';
       else basis = h.rep_lot ? 'counterparty_named_rep_lot' : 'counterparty_named_vehicle';
     }

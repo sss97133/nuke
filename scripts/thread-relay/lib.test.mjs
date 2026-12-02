@@ -78,9 +78,11 @@ const vocab = [
   { vehicle_id: 'v2', token: 'k5 blazer', token_kind: 'model', rep_lot: false },
   { vehicle_id: 'v3', token: 'firebird', token_kind: 'model', rep_lot: false },
 ];
-test('link: the operator naming the one rep lot', () => {
-  const p = linkProposals('Hey, do u have time to answer some questions on the trans am?', vocab, true);
-  assert.deepEqual(p.map((x) => [x.vehicle_id, x.basis]), [['v1', 'operator_named_rep_lot']]);
+test('link: the operator opening a thread on the one rep lot; the same words mid-conversation go to review', () => {
+  const t = 'Hey, do u have time to answer some questions on the trans am?';
+  assert.deepEqual(linkProposals(t, vocab, true, true).map((x) => [x.vehicle_id, x.basis]), [['v1', 'operator_opened_thread_on_rep_lot']]);
+  assert.deepEqual(linkProposals(t, vocab, true, false).map((x) => x.basis), ['operator_named_rep_lot']);
+  assert.deepEqual(linkProposals(t, vocab, false, true).map((x) => x.basis), ['counterparty_named_rep_lot']);
 });
 test('link: a name shared by two candidates is ambiguous; a VIN is decisive; the counterparty is weaker', () => {
   assert.deepEqual(linkProposals('the firebird', vocab, true).map((x) => x.basis).sort(), ['ambiguous_name', 'ambiguous_name']);

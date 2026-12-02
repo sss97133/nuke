@@ -40,7 +40,7 @@ const LAUNCHED_BY = process.env.THREAD_RELAY_LAUNCHED_BY === 'launchd' ? 'launch
 const HOME = os.homedir();
 const CHAT_DB = join(HOME, 'Library/Messages/chat.db');
 const CALL_DB = join(HOME, 'Library/Application Support/CallHistoryDB/CallHistory.storedata');
-const STATE_DIR = join(HOME, '.nuke-thread-relay');
+const STATE_DIR = process.env.THREAD_RELAY_STATE_DIR || join(HOME, '.nuke-thread-relay');
 const STATE_FILE = join(STATE_DIR, 'state.json');
 const FIRST_RUN_DAYS = 30;
 
@@ -115,10 +115,10 @@ async function main() {
       const since = appleNs(new Date(Date.now() - FIRST_RUN_DAYS * 86400000));
       state.detect_cursor = Number(chat.prepare('select coalesce(max(ROWID), 0) m from message where date < ?').get(since).m);
     }
-    const fresh = chat.prepare(`select m.ROWID rowid, m.guid, m.text, m.attributedBody, m.is_from_me, m.date, cmj.chat_id
+    const fresh = chat.prepare(`select m.ROWID rowid, m.guid, m.text, m.attributedBody, m.is_from_me, cast(m.date as real) date, cmj.chat_id
       from message m join chat_message_join cmj on cmj.message_id = m.ROWID
       where m.ROWID > ? and m.associated_message_type = 0 and (m.text is not null or m.attributedBody is not null)
-      order by m.ROWID limit ?`).all(state.detect_cursor, Number(S.max_messages_per_run ?? 400));
+      order by m.ROWID limit ?`).all(state.detect_cursor, Number(S.max_detect_messages_per_run ?? 5000)); // matched on this Mac only
     const proposals = new Map();
     for (const m of fresh) {
       counts.scanned++;
@@ -127,7 +127,10 @@ async function main() {
       if (!keys) continue;
       const text = messageText(m);
       if (!text) continue;
-      for (const p of linkProposals(text, vocab, m.is_from_me === 1)) {
+      const quietNs = appleNs(new Date(appleDate(m.date).getTime() - Number(S.thread_opening_quiet_days ?? 30) * 86400000));
+      const opens = Number(chat.prepare(`select count(*) n from chat_message_join c join message p on p.ROWID = c.message_id
+        where c.chat_id = ? and p.ROWID < ? and p.date >= ?`).get(m.chat_id, m.rowid, quietNs).n) === 0;
+      for (const p of linkProposals(text, vocab, m.is_from_me === 1, opens)) {
         const conf = rules.link_basis[p.basis]?.confidence ?? 0;
         const key = `${keys.sha256}|${p.vehicle_id}`;
         const prev = proposals.get(key);
@@ -161,7 +164,7 @@ async function main() {
       const doneAt = state.links?.[link.link_id] ?? 0;
       const from = appleNs(new Date(Math.max(windowStart, doneAt - 2 * gapMs)));
       let doneThrough = doneAt, blocked = false;
-      const msgs = chat.prepare(`select m.ROWID rowid, m.guid, m.text, m.attributedBody, m.is_from_me, m.date,
+      const msgs = chat.prepare(`select m.ROWID rowid, m.guid, m.text, m.attributedBody, m.is_from_me, cast(m.date as real) date,
           m.associated_message_type amt, m.cache_has_attachments att
         from message m join chat_message_join cmj on cmj.message_id = m.ROWID
         where cmj.chat_id in (${chatIds.map(() => '?').join(',')}) and m.date >= ? order by m.ROWID limit ?`)
