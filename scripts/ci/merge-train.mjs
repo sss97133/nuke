@@ -1,0 +1,215 @@
+#!/usr/bin/env node
+// Merge train: merges open PRs whose checks are all green, oldest first, one at a time, and stops on a red deploy.
+//
+// Why (owner, 2026-12-02): "we need to ship those prs and merge them faster than what our md files state".
+// 76 PRs sat open on 12-02, 57 of them green, 55 opened on 11-25. Agents opened them and ran out of context before
+// merging. main has no required checks, so `gh pr merge --auto` merges at once, before CI (#4225, 05:15:01Z).
+// This job is the merger of last resort: it runs on Skylar's laptop (launchd ag.nuke.merge-train) with his `gh` login,
+// because a merge made with Actions' GITHUB_TOKEN does not fire the push workflows that deploy.
+//
+// A PR is merged when all of these hold:
+//   - ready (not draft), no `hold` label, title not "do not merge" / "NOT APPLIED" / concept(...)
+//   - idle: no commit other than a merge-from-main for IDLE_HOURS (a live session still owns a fresher PR)
+//   - every check finished with success, skipped or neutral; none pending; none failed
+//   - checks ran recently: when the PR is behind main and its newest check finished more than STALE_HOURS ago, the
+//     train runs `gh pr update-branch` (CI runs again) and merges it on a later tick
+//   - no SQL object it defines (function, policy, view, trigger) was redefined on main after the PR's first commit: the
+//     PR's older body would replace the newer live one. Labelled `train:stale-object` for an agent to rebase.
+//   - no CREATE INDEX on a table without CONCURRENTLY pre-built: labelled `train:index` (120 s deploy timeout, auction
+//     closes); an agent pre-builds it CONCURRENTLY and removes the label.
+// After a merge touching supabase/, the train waits for that commit's Supabase Deploy run; a red run writes HALT and
+// stops the train. Remove ~/nuke-logs/merge-train/HALT once the cause is fixed.
+//
+// Usage: node scripts/ci/merge-train.mjs [--dry-run] [--max N] [--update-stale] [--only 3875,3877]
+// Log: ~/nuke-logs/merge-train/train.log (one JSON line per decision).
+
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+const args = process.argv.slice(2);
+const flag = (n) => args.includes(n);
+const opt = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
+const DRY = flag('--dry-run');
+const MAX = Number(opt('--max', 8));
+const ONLY = opt('--only', '') ? new Set(opt('--only', '').split(',').map(Number)) : null;
+const IDLE_HOURS = Number(process.env.TRAIN_IDLE_HOURS ?? 6);
+const STALE_HOURS = Number(process.env.TRAIN_STALE_HOURS ?? 24);
+const REPO_DIR = process.env.TRAIN_REPO_DIR ?? join(homedir(), '.worktrees', 'merge-train-runner');
+const LOG_DIR = join(homedir(), 'nuke-logs', 'merge-train');
+const HALT = join(LOG_DIR, 'HALT');
+const LOCK = join(LOG_DIR, 'LOCK');
+mkdirSync(LOG_DIR, { recursive: true });
+
+const sh = (cmd, a, o = {}) => execFileSync(cmd, a, { encoding: 'utf8', maxBuffer: 64 << 20, cwd: REPO_DIR, ...o }).trim();
+const gh = (...a) => sh('gh', a);
+const git = (...a) => sh('git', a);
+const log = (rec) => {
+  const line = JSON.stringify({ at: new Date().toISOString(), ...rec });
+  appendFileSync(join(LOG_DIR, 'train.log'), line + '\n');
+  console.log(line);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hoursAgo = (iso) => (Date.now() - Date.parse(iso)) / 36e5;
+
+const OK = new Set(['SUCCESS', 'SKIPPED', 'NEUTRAL']);
+const BAD = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE']);
+const HOLD_TITLE = /do not merge|not applied|^concept\(/i;
+const MERGE_FROM_MAIN = /^Merge (remote-tracking )?branch '(origin\/)?main'/;
+
+// SQL objects a migration defines: a later file that defines the same one replaces it.
+export function definedObjects(sql) {
+  const out = new Set();
+  const s = sql.replace(/--[^\n]*/g, '').toLowerCase();
+  const name = (x) => x.replace(/"/g, '').replace(/^public\./, '');
+  for (const m of s.matchAll(/create\s+(?:or\s+replace\s+)?function\s+([a-z0-9_."]+)/g)) out.add('function ' + name(m[1]));
+  for (const m of s.matchAll(/create\s+(?:or\s+replace\s+)?(?:materialized\s+)?view\s+(?:if\s+not\s+exists\s+)?([a-z0-9_."]+)/g)) out.add('view ' + name(m[1]));
+  for (const m of s.matchAll(/create\s+policy\s+("[^"]+"|[a-z0-9_]+)\s+on\s+([a-z0-9_."]+)/g)) out.add(`policy ${name(m[1])} on ${name(m[2])}`);
+  for (const m of s.matchAll(/create\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger\s+([a-z0-9_"]+)[^;]*?\son\s+([a-z0-9_."]+)/g)) out.add(`trigger ${name(m[1])} on ${name(m[2])}`);
+  return out;
+}
+export function plainIndexes(sql) {
+  const s = sql.replace(/--[^\n]*/g, '').toLowerCase();
+  return [...s.matchAll(/create\s+(?:unique\s+)?index\s+(?!concurrently)(?:if\s+not\s+exists\s+)?([a-z0-9_"]+)\s+on\s+(?:only\s+)?([a-z0-9_."]+)/g)]
+    .map((m) => `${m[1]} on ${m[2]}`);
+}
+
+const INDEX_ROWS = Number(process.env.TRAIN_INDEX_ROWS ?? 500000);
+// Planner row estimate from the live database (read-only, scripts/data/q.sh); NaN when unknown, which holds the PR.
+function tableRows(t) {
+  const [schema, table] = t.includes('.') ? t.split('.') : ['public', t];
+  if (!/^[a-z0-9_]+$/.test(schema) || !/^[a-z0-9_]+$/.test(table)) return NaN;
+  try {
+    const out = JSON.parse(sh('bash', [join(REPO_DIR, 'scripts/data/q.sh'),
+      `select c.reltuples::bigint as n from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = '${schema}' and c.relname = '${table}'`]));
+    return out.length ? Math.max(Number(out[0].n), 0) : 0; // not there yet: the PR creates it elsewhere
+  } catch { return NaN; }
+}
+
+function prFiles(n) {
+  return JSON.parse(gh('pr', 'view', String(n), '--json', 'files')).files.map((f) => f.path);
+}
+function addedMigrations(n, headSha) {
+  try { git('cat-file', '-e', `${headSha}^{commit}`); } catch { git('fetch', '-q', 'origin', `refs/pull/${n}/head`); }
+  return prFiles(n).filter((p) => /^supabase\/migrations\/.*\.sql$/.test(p))
+    .map((p) => { try { return { path: p, sql: git('show', `${headSha}:${p}`) }; } catch { return null; } })
+    .filter(Boolean);
+}
+function mainMigrationsSince(iso, excludePaths) {
+  const out = git('log', 'origin/main', `--since=${iso}`, '--diff-filter=AM', '--name-only', '--format=', '--', 'supabase/migrations/*.sql');
+  return [...new Set(out.split('\n').filter(Boolean))].filter((p) => !excludePaths.has(p));
+}
+
+async function waitForDeploy(sha) {
+  const deadline = Date.now() + 45 * 60e3;
+  while (Date.now() < deadline) {
+    const runs = JSON.parse(gh('run', 'list', '--workflow', 'supabase-deploy.yml', '--branch', 'main', '--event', 'push',
+      '--limit', '10', '--json', 'databaseId,headSha,status,conclusion'));
+    const r = runs.find((x) => x.headSha === sha);
+    if (r && r.status === 'completed') return r.conclusion === 'success' ? { ok: true, run: r.databaseId }
+      : r.conclusion === 'cancelled' ? { ok: true, run: r.databaseId, note: 'replaced; its files ride the next run (deploy-base.mjs)' }
+      : { ok: false, run: r.databaseId, conclusion: r.conclusion };
+    await sleep(30e3);
+  }
+  return { ok: false, conclusion: 'timeout 45 min' };
+}
+
+function label(n, name, comment) {
+  if (DRY) return;
+  try { gh('label', 'create', name, '--force', '--color', 'bfd4f2'); } catch {}
+  const cur = JSON.parse(gh('pr', 'view', String(n), '--json', 'labels')).labels.map((l) => l.name);
+  if (cur.includes(name)) return;
+  gh('pr', 'edit', String(n), '--add-label', name);
+  if (comment) gh('pr', 'comment', String(n), '--body', comment);
+}
+
+async function main() {
+  if (existsSync(HALT)) { log({ halted: readFileSync(HALT, 'utf8').trim() }); return; }
+  if (existsSync(LOCK) && hoursAgo(new Date(Number(readFileSync(LOCK, 'utf8'))).toISOString()) < 2) { log({ skip: 'another tick holds the lock' }); return; }
+  writeFileSync(LOCK, String(Date.now()));
+  try {
+    if (!existsSync(REPO_DIR)) sh('git', ['-C', join(homedir(), 'nuke'), 'worktree', 'add', '--detach', REPO_DIR, 'origin/main'], { cwd: homedir() });
+    git('fetch', '-q', 'origin', 'main');
+    // The list query stays small (commits and checks across 200 PRs exceed GitHub's node limit); details per PR.
+    const prs = JSON.parse(gh('pr', 'list', '--state', 'open', '--base', 'main', '--limit', '200', '--json', 'number,isDraft'))
+      .filter((p) => !p.isDraft && (!ONLY || ONLY.has(p.number)))
+      .sort((a, b) => a.number - b.number);
+    let merged = 0;
+    for (const { number: n } of prs) {
+      if (merged >= MAX) break;
+      const p = JSON.parse(gh('pr', 'view', String(n), '--json',
+        'number,title,isDraft,labels,headRefOid,mergeable,commits,statusCheckRollup,createdAt'));
+      const skip = (why, extra = {}) => log({ pr: n, skip: why, ...extra });
+      if (p.isDraft) { skip('draft'); continue; }
+      if (HOLD_TITLE.test(p.title)) { skip('title says hold'); continue; }
+      const labels = p.labels.map((l) => l.name);
+      const held = labels.find((l) => l === 'hold' || l.startsWith('train:'));
+      if (held) { skip('label ' + held); continue; }
+      if (p.mergeable !== 'MERGEABLE') { skip('conflicts with main: ' + p.mergeable); continue; }
+      const own = p.commits.filter((c) => !MERGE_FROM_MAIN.test(c.messageHeadline));
+      const lastOwn = own.at(-1)?.committedDate ?? p.createdAt;
+      if (hoursAgo(lastOwn) < IDLE_HOURS) { skip(`active: last commit ${hoursAgo(lastOwn).toFixed(1)} h ago`); continue; }
+      const checks = p.statusCheckRollup.map((c) => ({ name: c.name || c.context, state: (c.conclusion || c.state || 'PENDING').toUpperCase(), done: c.completedAt }));
+      if (!checks.length) { skip('no checks ran'); continue; }
+      const bad = checks.filter((c) => BAD.has(c.state));
+      if (bad.length) { skip('red', { checks: bad.map((c) => c.name) }); continue; }
+      const pending = checks.filter((c) => !OK.has(c.state));
+      if (pending.length) { skip('pending', { checks: pending.map((c) => c.name) }); continue; }
+
+      const migs = addedMigrations(n, p.headRefOid);
+      // An index on a table the same PR creates is built empty; only an existing table's index can hit the timeout.
+      const created = new Set(migs.flatMap((m) => [...m.sql.toLowerCase().matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?([a-z0-9_."]+)/g)]
+        .map((x) => x[1].replace(/"/g, '').replace(/^public\./, ''))));
+      // A small table builds in well under the 120 s deploy timeout: hold only tables over INDEX_ROWS (or unknown).
+      const idx = migs.flatMap((m) => plainIndexes(m.sql)).filter((i) => !created.has(i.split(' on ')[1].replace(/^public\./, '')))
+        .filter((i) => !(tableRows(i.split(' on ')[1]) < INDEX_ROWS));
+      if (idx.length) {
+        label(n, 'train:index', `Merge train: this PR builds ${idx.join(', ')} inside the deploy (120 s timeout). Pre-build it CONCURRENTLY, then remove the \`train:index\` label.`);
+        skip('plain index', { idx }); continue;
+      }
+      if (migs.length) {
+        const mine = new Set(migs.map((m) => m.path));
+        const since = own[0]?.committedDate ?? p.createdAt;
+        const theirs = new Map();
+        for (const path of mainMigrationsSince(since, mine)) {
+          let sql = ''; try { sql = git('show', `origin/main:${path}`); } catch { continue; }
+          for (const o of definedObjects(sql)) theirs.set(o, path);
+        }
+        const clash = migs.flatMap((m) => [...definedObjects(m.sql)]).filter((o) => theirs.has(o));
+        if (clash.length) {
+          const list = [...new Set(clash)].map((o) => `- \`${o}\` (newer: \`${theirs.get(o)}\`)`).join('\n');
+          label(n, 'train:stale-object', `Merge train: main redefined objects this PR also defines after it was written. Merging would put the older body back live:\n${list}\nRebuild the change on the current definitions, push, and remove the \`train:stale-object\` label.`);
+          skip('stale object', { clash }); continue;
+        }
+      }
+      const behind = Number(gh('api', `repos/{owner}/{repo}/compare/${p.headRefOid}...main`, '--jq', '.ahead_by'));
+      const newest = checks.map((c) => c.done).filter(Boolean).sort().at(-1);
+      if (behind > 0 && newest && hoursAgo(newest) > STALE_HOURS) {
+        if (!DRY) gh('pr', 'update-branch', String(n));
+        log({ pr: n, updated: `behind ${behind}, checks ${hoursAgo(newest).toFixed(0)} h old: CI re-runs, merge on a later tick` });
+        continue;
+      }
+      if (DRY) { log({ pr: n, would_merge: p.title, migrations: migs.map((m) => m.path) }); merged++; continue; }
+      gh('pr', 'merge', String(n), '--squash', '--match-head-commit', p.headRefOid);
+      const sha = JSON.parse(gh('pr', 'view', String(n), '--json', 'mergeCommit')).mergeCommit?.oid;
+      merged++;
+      const touchesSupabase = prFiles(n).some((f) => f.startsWith('supabase/'));
+      log({ pr: n, merged: sha, title: p.title, migrations: migs.map((m) => m.path), touchesSupabase });
+      if (touchesSupabase && sha) {
+        const d = await waitForDeploy(sha);
+        log({ pr: n, deploy: d });
+        if (!d.ok) {
+          writeFileSync(HALT, `#${n} ${sha} Supabase Deploy ${d.conclusion} (run ${d.run ?? '?'}) at ${new Date().toISOString()}\n`);
+          log({ halt: `deploy red after #${n}` });
+          return;
+        }
+      }
+    }
+    log({ tick: 'done', merged });
+  } finally {
+    if (existsSync(LOCK)) unlinkSync(LOCK);
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { log({ error: String(e.message || e).slice(0, 500) }); process.exit(1); });

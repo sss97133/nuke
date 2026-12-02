@@ -114,12 +114,12 @@ Not yet decided:
   that is Skylar's decision.
 - A missing card is usually a reader or board problem, not missing data. Check the board's filter and index
   before re-ingesting anything.
-- Main has no required status checks, so `gh pr merge --auto --squash` can land a PR before CI has run (Db
-  Jobs, 2026-12-01). A merge is not "green" until every job has passed; `/workspace/bin/safe-merge.sh` still
-  checks that.
+- Main has no required status checks, so `gh pr merge --auto --squash` lands a PR before CI has run (2026-12-01,
+  and #4225 on 2026-12-02). Since 2026-12-02 an agent merges its own PR when every check is green, and the merge
+  train (`scripts/ci/merge-train.mjs`) merges any green PR left idle, so open PRs stop piling up (76 open that morning).
 - Merged 2026-12-01 included #4165, #4167, #4168, #4169, #4170, #4171, #4172, #4173, #4174, #4175, #4176, #4178,
   #4180, #4182, #4184, #4185, #4187, #4189, #4190, #4191 and #4194. Since #4189, an agent opens a PR ready
-  (never a draft) and queues `gh pr merge --auto --squash`. A merge to main deploys. #4194 recorded Skylar's
+  (never a draft) and merges it on green. A merge to main deploys. #4194 recorded Skylar's
   1:44 PM AST standing approval for the November 30 and December 1 work.
 
 ## How this brief stays current

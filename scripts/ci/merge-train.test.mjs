@@ -1,0 +1,30 @@
+// Contract for scripts/ci/merge-train.mjs: which SQL objects a migration defines, and which index builds it holds.
+//   node --test scripts/ci/merge-train.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { definedObjects, plainIndexes } from './merge-train.mjs';
+
+test('functions, views, policies and triggers are named the same way across files', () => {
+  const sql = `-- create function public.ignored()
+    CREATE OR REPLACE FUNCTION public.vehicle_publicly_readable(v vehicles) RETURNS boolean AS $$ select true $$;
+    create view public.v_x with (security_invoker = true) as select 1;
+    CREATE POLICY "vehicles anon read" ON public.vehicles FOR SELECT USING (true);
+    create trigger trg_x after insert on public.vehicle_images for each row execute function f();`;
+  assert.deepEqual([...definedObjects(sql)].sort(), [
+    'function vehicle_publicly_readable',
+    'policy vehicles anon read on vehicles',
+    'trigger trg_x on vehicle_images',
+    'view v_x',
+  ]);
+});
+
+test('a trigger name never pairs with a table from a later statement', () => {
+  assert.deepEqual([...definedObjects('create trigger t1 before update; select 1 on x;')], []);
+});
+
+test('only non-concurrent index builds are held', () => {
+  const sql = `create index if not exists a_idx on public.vehicles (id);
+    create index concurrently if not exists b_idx on public.vehicles (vin);
+    create unique index c_idx on t (k);`;
+  assert.deepEqual(plainIndexes(sql), ['a_idx on public.vehicles', 'c_idx on t']);
+});
