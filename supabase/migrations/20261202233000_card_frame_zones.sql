@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS public.card_number_families (
 );
 
 CREATE TABLE IF NOT EXISTS public.vehicle_card_numbers (
-  vehicle_id uuid PRIMARY KEY,
+  vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id) ON DELETE CASCADE,
   make_key text NOT NULL,
   model_key text NOT NULL,
   n integer NOT NULL CHECK (n > 0),
