@@ -506,17 +506,43 @@ export function selectIntakeFeeds<T extends { source_slug: string; last_polled_a
     const group = groups.get(feed.source_slug) ?? [];
     group.push(feed); groups.set(feed.source_slug, group);
   }
-  // Within a source, a lower tier (search_criteria.tier) is selected first; the order inside a tier stays oldest-poll-first.
+  // Within a source, due tiers share slots: each source keeps one oldest-first
+  // queue per search_criteria.tier, and a source's turn takes the next due tier
+  // in rotation. A lower tier is still first in that rotation, but it cannot
+  // take every slot while a higher tier stays due for days (Craigslist T5
+  // "all years" went unpolled for 8–12 days when T1–T4 filled every batch).
   const tierRank = (f: T) => { const t = Number(f.search_criteria?.tier); return Number.isInteger(t) && t >= 1 && t <= 9 ? t : 9; };
-  for (const group of groups.values()) group.sort((a, b) => tierRank(a) - tierRank(b));
+  type SourceQueues = { queues: T[][]; cursor: number };
+  const sourceQueues = new Map<string, SourceQueues>();
+  for (const [slug, group] of groups) {
+    const byTier = new Map<number, T[]>();
+    for (const feed of group) {
+      const rank = tierRank(feed);
+      const queue = byTier.get(rank) ?? [];
+      queue.push(feed);
+      byTier.set(rank, queue);
+    }
+    sourceQueues.set(slug, { queues: [...byTier.entries()].sort((a, b) => a[0] - b[0]).map(([, q]) => q), cursor: 0 });
+  }
   // Oldest due source first, then round-robin. Hundreds of metro feeds must
   // not take every slot ahead of a single auction-house feed.
   const selected: T[] = [];
-  const fairGroups = new Map([...groups].sort(([a], [b]) => (sourceLatest.get(a) ?? 0) - (sourceLatest.get(b) ?? 0)));
+  const fairGroups = new Map([...sourceQueues].sort(([a], [b]) => (sourceLatest.get(a) ?? 0) - (sourceLatest.get(b) ?? 0)));
+  const takeOne = (state: SourceQueues): T | undefined => {
+    for (let i = 0; i < state.queues.length; i++) {
+      const qi = (state.cursor + i) % state.queues.length;
+      const feed = state.queues[qi].shift();
+      if (feed) {
+        state.cursor = (qi + 1) % state.queues.length;
+        return feed;
+      }
+    }
+  };
   while (selected.length < limit && fairGroups.size) {
-    for (const [slug, group] of fairGroups) {
-      selected.push(group.shift()!);
-      if (!group.length) fairGroups.delete(slug);
+    for (const [slug, state] of fairGroups) {
+      const feed = takeOne(state);
+      if (feed) selected.push(feed);
+      if (!state.queues.some((q) => q.length)) fairGroups.delete(slug);
       if (selected.length === limit) break;
     }
   }
