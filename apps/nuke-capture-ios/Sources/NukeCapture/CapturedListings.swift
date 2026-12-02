@@ -921,62 +921,35 @@ struct CapturedListingsView: View {
         .buttonStyle(.plain)
     }
 
+    /// A sale on the board: location, mileage, seen and where the ask sits against comparable sales.
     @ViewBuilder private func askRowView(_ row: AskRow) -> some View {
         let place = AskPlacement.placement(pos: row.position, ask: row.ask)
         let facts = row.listingFacts
-        VStack(alignment: .leading, spacing: 8) {
-            ListingHeroPhoto(raw: row.image, amountLabel: "ASKING",
-                             amount: row.ask > 0 ? AskPlacement.dollars(row.ask) : nil)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(row.headline)
-                    .font(.headline)
-                    .lineLimit(2)
-                HStack(spacing: 6) {
-                    Text(CapturedListings.sourceName(row.source).uppercased())
-                        .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    if let loc = row.location, !loc.isEmpty {
-                        Text("· \(loc)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                    Text(ProfileClock.day(row.seen_at).map { "seen \($0)" } ?? "clock missing")
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                }
-                if !facts.isEmpty {
-                    Text(facts)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-                if let place {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(place.headline)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(place.tone == .below ? Color.green : (place.tone == .above ? Color.orange : Color.primary))
-                        AskPriceStripView(place: place)
-                        Text(place.spreadLine)
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                        if let mLine = place.milesLine {
-                            Text(mLine)
-                                .font(.system(.caption2, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
-                        if let vLine = place.venuesLine {
-                            Text(vLine)
-                                .font(.system(.caption2))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.top, 2)
-                }
+        NukeVehicleCard(size: .board, photoURL: NukeImage.thumb(row.image, width: 1080), name: row.headline,
+                        detail: NukeDisplay.joined([CapturedListings.sourceName(row.source), row.location]),
+                        price: row.ask > 0 ? NukeCardPrice(label: "Asking", amount: AskPlacement.dollars(row.ask)) : nil) {
+            if !facts.isEmpty {
+                Text(facts).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 14)
+            Text(ProfileClock.day(row.seen_at).map { "Seen \($0)" } ?? "Clock missing")
+                .font(.caption).foregroundStyle(.tertiary)
+            if let place {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(place.headline)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(place.tone == .below ? Color.green : (place.tone == .above ? Color.orange : Color.primary))
+                    AskPriceStripView(place: place)
+                    Text(place.spreadLine).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                    if let mLine = place.milesLine {
+                        Text(mLine).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    if let vLine = place.venuesLine {
+                        Text(vLine).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 2)
+            }
         }
-        .padding(.bottom, 14)
     }
 
     private func load() async {
@@ -1006,65 +979,18 @@ struct CapturedListingsView: View {
                 ? p.formatted(.currency(code: "USD").precision(.fractionLength(0)))
                 : Int(p.rounded()).formatted()
         }
-        VStack(alignment: .leading, spacing: 8) {
-            ListingHeroPhoto(raw: row.vehicle?.primary_image_url, amountLabel: isUS ? "ASKING" : "RECORDED AMOUNT",
-                             amount: amount)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(row.headline).font(.headline).lineLimit(2)
-                HStack(spacing: 8) {
-                    Text(CapturedListings.sourceName(row.source_platform).uppercased())
-                        .font(.system(.caption2, design: .monospaced, weight: .semibold)).foregroundStyle(.secondary)
-                    if row.current_price == nil {
-                        Text("amount unrecorded")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Text(ProfileClock.day(row.clock).map { (row.source_observed_at != nil ? "seen " : "captured ") + $0 } ?? "clock missing")
-                        .font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
-                }
-            }
-            .padding(.horizontal, 14)
+        NukeVehicleCard(size: .board, photoURL: NukeImage.thumb(row.vehicle?.primary_image_url, width: 1080),
+                        name: row.headline,
+                        detail: NukeDisplay.joined([CapturedListings.sourceName(row.source_platform),
+                                                    row.current_price == nil ? "Amount unrecorded" : nil]),
+                        price: amount.map { NukeCardPrice(label: isUS ? "Asking" : "Recorded amount", amount: $0) }) {
+            Text(ProfileClock.day(row.clock).map { (row.source_observed_at != nil ? "Seen " : "Captured ") + $0 } ?? "Clock missing")
+                .font(.caption).foregroundStyle(.tertiary)
         }
-        .padding(.bottom, 14)
     }
 
     /// True if the platform is a US-based marketplace where prices are assumed USD.
     private static func isUSPlatform(_ platform: String) -> Bool {
         ["facebook_marketplace", "craigslist", "ksl", "autotrader", "cargurus", "cars_com", "carfax"].contains(platform)
-    }
-}
-
-/// Edge-to-edge 4:3 listing photo with the recorded amount over a gradient — the
-/// Listings tab's card head, same style as the Live board and the Explore feed.
-struct ListingHeroPhoto: View {
-    let raw: String?
-    let amountLabel: String
-    let amount: String?
-
-    var body: some View {
-        Color(.secondarySystemFill)
-            .aspectRatio(4.0 / 3.0, contentMode: .fit)
-            .overlay {
-                CachedAsyncImage(url: NukeImage.thumb(raw, width: 1080), maxPixel: 1280) { i in
-                    i.resizable().scaledToFill()
-                } placeholder: {
-                    Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.secondary)
-                }
-            }
-            .clipped()
-            .overlay(alignment: .bottomLeading) {
-                if let amount {
-                    ZStack(alignment: .bottomLeading) {
-                        LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(amountLabel).font(.system(.caption2, design: .monospaced, weight: .semibold))
-                            Text(amount).font(.system(size: 24, weight: .bold, design: .rounded)).monospacedDigit()
-                        }
-                        .foregroundStyle(.white)
-                        .padding(12)
-                    }
-                    .allowsHitTesting(false)
-                }
-            }
     }
 }

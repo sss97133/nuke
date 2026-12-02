@@ -1,7 +1,7 @@
 // DesignSystem.swift — the small shared kit every polished screen draws from.
 //
-// One spacing scale, one corner-radius scale, a handful of type styles, a card with a large
-// hero photo, shimmer skeletons for loading, and a friendly empty state. The goal is the
+// One spacing scale, one corner-radius scale, a handful of type styles, the one vehicle card
+// (`NukeVehicleCard`: feed / board / tile / row, plus `NukeLiveStrip`), shimmer skeletons for loading, and a friendly empty state. The goal is the
 // "wife test": a first-time, non-technical person can look at a screen and know what it is
 // and what to tap, with photos leading and as little text as the facts allow.
 //
@@ -106,6 +106,45 @@ enum NukeDisplay {
         "\(n.formatted()) " + (n == 1 ? singular : (plural ?? singular + "s"))
     }
 
+    /// The title without the year and make a wordmark line already shows: "2027 Chevrolet Corvette ZR1X" with
+    /// year 2027 and make "CHEVROLET" reads "Corvette ZR1X". A leading year is dropped only when it is `year`; the
+    /// make is matched case-insensitively and word by word, with a space and a hyphen treated alike, so
+    /// "Mercedes-Benz", "Mercedes Benz" and "Land Rover" match. Anything that does not match is left alone, and a
+    /// title that would be left empty comes back whole.
+    static func modelTitle(_ title: String, year: Int?, make: String?) -> String {
+        let separators: Set<Character> = [" ", "-", "\u{00A0}"]
+        var rest = Substring(title.trimmingCharacters(in: .whitespacesAndNewlines))
+        func dropSeparators(_ s: Substring) -> Substring { s.drop(while: { separators.contains($0) || $0 == "," }) }
+        /// `rest` with `words` (already split) removed from its front, or nil when they are not its first words.
+        func dropWords(_ words: [String], from s: Substring) -> Substring? {
+            var cursor = s
+            for (n, word) in words.enumerated() {
+                if n > 0 {
+                    guard let first = cursor.first, separators.contains(first) else { return nil }
+                    cursor = cursor.drop(while: { separators.contains($0) })
+                }
+                guard cursor.count >= word.count,
+                      cursor.prefix(word.count).compare(word, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+                else { return nil }
+                cursor = cursor.dropFirst(word.count)
+            }
+            // The match must end on a word boundary ("Ford" is not the front of "Fordson").
+            if let next = cursor.first, !separators.contains(next), next != "," { return nil }
+            return cursor
+        }
+        if let year, let after = dropWords([String(year)], from: rest) {
+            rest = dropSeparators(after)
+        }
+        if let make = text(make) {
+            let words = make.split(whereSeparator: { separators.contains($0) }).map(String.init)
+            if !words.isEmpty, let after = dropWords(words, from: rest) {
+                rest = dropSeparators(after)
+            }
+        }
+        let model = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.isEmpty ? title : model
+    }
+
     /// "1973 Ford Mustang" from the parts that exist, in the casing the record carries.
     static func vehicleName(year: Int?, make: String?, model: String?) -> String? {
         joined([year.map { String($0) }, make, model], separator: " ")
@@ -165,7 +204,7 @@ struct NukeSkeletonBlock: View {
     }
 }
 
-/// A loading stand-in shaped like `NukeHeroCard`: a big photo and two lines of text.
+/// A loading stand-in shaped like a feed-size `NukeVehicleCard`: a big photo and two lines of text.
 struct NukeHeroCardSkeleton: View {
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.md) {
@@ -367,6 +406,10 @@ struct NukePhoto: View {
     @State private var loadedURL: URL?
     @State private var failedURL: URL?
 
+    /// Set by `init(still:)`: a photo already in memory, drawn the same way and never read.
+    private var still: UIImage? = nil
+    private var isStill = false
+
     init(url: URL?, maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel, emptyIcon: String = "car.side") {
         self.url = url; self.maxPixel = maxPixel; self.emptyIcon = emptyIcon
         let cached = url.flatMap { RemoteImageCache.shared.cached($0, maxPixel: maxPixel) }
@@ -374,10 +417,23 @@ struct NukePhoto: View {
         _loadedURL = State(initialValue: cached == nil ? nil : url)
     }
 
+    /// A photo already decoded (share cards drawn with ImageRenderer, which cannot wait on a read). Same
+    /// fill-and-clip box as a URL photo; nil shows the empty icon.
+    init(still: UIImage?, emptyIcon: String = "car.side") {
+        self.url = nil; self.emptyIcon = emptyIcon
+        self.still = still; self.isStill = true
+    }
+
     var body: some View {
         Color(.tertiarySystemFill)
             .overlay {
-                if let url, loadedURL == url, let image {
+                if isStill {
+                    if let still {
+                        Image(uiImage: still).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: emptyIcon).font(.largeTitle).foregroundStyle(.tertiary)
+                    }
+                } else if let url, loadedURL == url, let image {
                     Image(uiImage: image).resizable().scaledToFill()
                         .accessibilityLabel("Photo")
                         .accessibilityIdentifier("nuke-photo-loaded")
@@ -401,6 +457,7 @@ struct NukePhoto: View {
             }
             .clipped()
             .task(id: url) {
+                guard !isStill else { return }
                 guard let requested = url else { image = nil; loadedURL = nil; failedURL = nil; return }
                 if let cached = RemoteImageCache.shared.cached(requested, maxPixel: maxPixel) {
                     image = cached; loadedURL = requested; failedURL = nil; return
@@ -414,74 +471,342 @@ struct NukePhoto: View {
     }
 }
 
-/// The signature card: a large rounded photo, an optional overlay (price, time left), and a
-/// title block beneath. Used by the Explore feed and anywhere a car should lead with its photo.
-struct NukeHeroCard<Overlay: View>: View {
-    let imageURL: URL?
-    let title: String
-    var subtitle: String? = nil
-    var pills: [String] = []
-    /// The source's mark, shown ahead of the pills; leave nil to show the source as a text pill.
-    var sourceLogoURL: URL? = nil
-    var sourceName: String = ""
-    /// A tappable stand-in for the source's mark or pill (Explore's source door); nil keeps the static mark.
-    var sourceDoor: AnyView? = nil
-    @ViewBuilder let overlay: () -> Overlay
+// MARK: Vehicle card
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: NukeSpace.md) {
-            NukePhoto(url: imageURL, maxPixel: 1280)
-                .aspectRatio(NukeSize.heroPhotoAspect, contentMode: .fit)
-                .overlay(alignment: .bottom) {
-                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
-                        .allowsHitTesting(false)
-                }
-                .overlay(alignment: .bottomLeading) { overlay().padding(NukeSpace.lg) }
-                .clipShape(RoundedRectangle(cornerRadius: NukeRadius.hero, style: .continuous))
-                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-            VStack(alignment: .leading, spacing: NukeSpace.xs) {
-                Text(title).font(.nukeCardTitle).lineLimit(2)
-                if let subtitle {
-                    Text(subtitle).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(2)
-                }
-                if let sourceDoor {
-                    sourceDoor.padding(.top, 2)
-                } else if !pills.isEmpty || sourceLogoURL != nil {
-                    HStack(spacing: NukeSpace.sm) {
-                        if let sourceLogoURL { NukeSourceLogo(url: sourceLogoURL, name: sourceName) }
-                        ForEach(pills, id: \.self) { NukePill(text: $0) }
-                    }
-                    .padding(.top, 2)
-                }
-            }
-            .padding(.horizontal, NukeSpace.xs)
-        }
-        .padding(.horizontal, NukeSpace.lg)
-        .contentShape(Rectangle())
+/// The one vehicle card's four sizes. Every screen that shows a car as a card, a tile or a row draws it with
+/// `NukeVehicleCard`; the size picks the layout, the caller's footer adds only what that screen knows.
+///   • feed  — Explore: the caller's pager (photos, map, listing) over the name; the price lives on the pager.
+///   • board — a full-width 4:3 photo, the name under it, a small price beside its label, then the board's facts
+///             (auctions: countdown, comps, finish; sales: location, mileage, seen, ask-vs-comps).
+///   • tile  — two- or three-up grids: a 4:3 photo with an optional status badge, the name under it.
+///   • row   — lists: a 4:3 thumbnail with the name and detail beside it.
+enum NukeVehicleCardSize: Equatable {
+    case feed, board, tile, row
+}
+
+/// A price and the word that says what it is ("Asking", "Sold", "Bid"). A price is never shown on its own and
+/// never large: it sits at body-detail size next to its label.
+struct NukeCardPrice: Equatable {
+    let label: String
+    let amount: String
+
+    /// nil when the amount is missing or not positive (a zero is "not recorded", not "free").
+    init?(_ label: String, _ amount: Double?) {
+        guard let text = NukeDisplay.money(amount) else { return nil }
+        self.label = label; self.amount = text
+    }
+
+    init(label: String, amount: String) {
+        self.label = label; self.amount = amount
     }
 }
 
-/// A compact vehicle tile for two-up grids (search results, a pulse's cars): photo on top,
-/// the car's name and place beneath. The name never sits on the photo, so the photo stays clear.
-struct NukeVehicleTile: View {
-    let imageURL: URL?
-    let name: String?
-    var detail: String? = nil
+/// A status word on a tile's photo (the seller grid's SOLD / LIVE / NOT SOLD). Glass, tinted by the caller's
+/// system color, never a hand-rolled fill.
+struct NukeCardBadge: Equatable {
+    let text: String
+    var tint: Color = .gray
+}
+
+/// The small price line: the label in secondary, the amount in primary, both at subheadline size.
+struct NukeCardPriceLine: View {
+    let price: NukeCardPrice
 
     var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: NukeSpace.xs) {
+            Text(price.label).foregroundStyle(.secondary)
+            Text(price.amount).fontWeight(.semibold).monospacedDigit().foregroundStyle(.primary)
+        }
+        .font(.subheadline)
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The canonical vehicle card. The name is always under (or, in a row, beside) the photo, never on it. Values the
+/// record does not carry are left out, never estimated.
+struct NukeVehicleCard<Footer: View>: View {
+    let size: NukeVehicleCardSize
+    var photoURL: URL? = nil
+    var maxPixel: CGFloat? = nil
+    let name: String
+    /// The identity line, at any size: the year and the make's bundled wordmark (its name when there is no asset).
+    /// When either is set, the shown title drops a leading year and make (`NukeDisplay.modelTitle`).
+    var year: Int? = nil
+    var make: String? = nil
+    var detail: String? = nil
+    var price: NukeCardPrice? = nil
+    var badge: NukeCardBadge? = nil
+    var showsChevron = false
+    /// Replaces the photo (Explore's pager, a garage reel). The caller sizes and clips it.
+    var media: AnyView? = nil
+    /// A tap on the name block; the media keeps its own taps.
+    var onOpen: (() -> Void)? = nil
+    @ViewBuilder var footer: () -> Footer
+
+    var body: some View {
+        switch size {
+        case .feed: feedBody
+        case .board: boardBody
+        case .tile: tileBody
+        case .row: rowBody
+        }
+    }
+
+    // MARK: Sizes
+
+    private var feedBody: some View {
+        VStack(alignment: .leading, spacing: NukeSpace.md) {
+            mediaOrPhoto(aspect: NukeSize.heroPhotoAspect, radius: NukeRadius.hero, pixels: 1280)
+            nameBlock.padding(.horizontal, NukeSpace.xs)
+        }
+    }
+
+    private var boardBody: some View {
+        VStack(alignment: .leading, spacing: NukeSpace.sm + 2) {
+            mediaOrPhoto(aspect: 4.0 / 3.0, radius: 0, pixels: 1280)
+            nameBlock
+                .padding(.horizontal, NukeSpace.lg)
+                .padding(.bottom, NukeSpace.lg)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var tileBody: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            NukePhoto(url: imageURL, maxPixel: 640)
-                .aspectRatio(4.0 / 3.0, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: NukeRadius.card, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                if let name { Text(name).font(.subheadline.weight(.semibold)).lineLimit(2) }
-                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 2)
+            mediaOrPhoto(aspect: 4.0 / 3.0, radius: NukeRadius.card, pixels: 640)
+                .overlay(alignment: .topLeading) {
+                    if let badge { NukeCardBadgeView(badge: badge).padding(NukeSpace.sm - 2) }
+                }
+            nameBlock.padding(.horizontal, 2)
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    private var rowBody: some View {
+        HStack(alignment: .top, spacing: NukeSpace.md) {
+            NukePhoto(url: photoURL, maxPixel: maxPixel ?? 480)
+                .frame(width: 88, height: 66)
+                .clipShape(RoundedRectangle(cornerRadius: NukeRadius.small, style: .continuous))
+            nameBlock
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .frame(maxHeight: 66)
+            }
+        }
+        .frame(minHeight: NukeSize.minTap)
+        .contentShape(Rectangle())
+    }
+
+    // MARK: Parts
+
+    @ViewBuilder private func mediaOrPhoto(aspect: CGFloat, radius: CGFloat, pixels: CGFloat) -> some View {
+        if let media {
+            media
+        } else {
+            Color(.secondarySystemFill)
+                .frame(maxWidth: .infinity)
+                .aspectRatio(aspect, contentMode: .fit)
+                .overlay { NukePhoto(url: photoURL, maxPixel: maxPixel ?? pixels) }
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        }
+    }
+
+    private var nameFont: Font {
+        switch size {
+        case .feed: return .nukeCardTitle
+        case .board, .row: return .headline
+        case .tile: return .subheadline.weight(.semibold)
+        }
+    }
+
+    private var detailFont: Font { size == .tile ? .caption : .nukeDetail }
+
+    /// The year-and-wordmark line shows whenever the caller passes a year or a make, at every size.
+    private var showsIdentity: Bool { year != nil || NukeDisplay.text(make) != nil }
+
+    /// The title with the year and make the identity line already shows removed ("repeat data is nasty").
+    private var shownName: String {
+        showsIdentity ? NukeDisplay.modelTitle(name, year: year, make: make) : name
+    }
+
+    private var nameBlock: some View {
+        VStack(alignment: .leading, spacing: size == .tile ? 2 : NukeSpace.xs) {
+            if showsIdentity {
+                HStack(alignment: .center, spacing: NukeSpace.sm) {
+                    if let year { Text(String(year)).font(size == .feed ? .nukeCardTitle : nameFont) }
+                    if let make = NukeDisplay.text(make) {
+                        MakeIdentityView(make: make, height: size == .feed || size == .board ? 20 : 16)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+            // A Text, so VoiceOver and UI tests that look up staticTexts[name] find it. When the identity line
+            // already shows the year and make, the title shows only the rest (model and trim) and VoiceOver
+            // still reads the whole name.
+            Text(shownName)
+                .font(nameFont)
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .accessibilityLabel(Text(name))
+            if let detail = NukeDisplay.text(detail) {
+                Text(detail)
+                    .font(detailFont)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(size == .tile ? 1 : 2)
+            }
+            if let price { NukeCardPriceLine(price: price) }
+            footer()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(NukeOpenTap(action: onOpen))
+    }
+}
+
+/// A tap only when there is something to open, so a card inside a NavigationLink or Button keeps the link's tap.
+private struct NukeOpenTap: ViewModifier {
+    let action: (() -> Void)?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let action {
+            content.contentShape(Rectangle()).onTapGesture(perform: action)
+        } else {
+            content
+        }
+    }
+}
+
+extension NukeVehicleCard where Footer == EmptyView {
+    init(size: NukeVehicleCardSize, photoURL: URL? = nil, maxPixel: CGFloat? = nil, name: String,
+         year: Int? = nil, make: String? = nil, detail: String? = nil, price: NukeCardPrice? = nil,
+         badge: NukeCardBadge? = nil, showsChevron: Bool = false, media: AnyView? = nil) {
+        // No closure parameter here, so a trailing closure always means the footer.
+        self.init(size: size, photoURL: photoURL, maxPixel: maxPixel, name: name, year: year, make: make,
+                  detail: detail, price: price, badge: badge, showsChevron: showsChevron, media: media,
+                  onOpen: nil, footer: { EmptyView() })
+    }
+}
+
+/// A tile's status word on the photo, on Liquid Glass tinted with the caller's system color.
+struct NukeCardBadgeView: View {
+    let badge: NukeCardBadge
+
+    var body: some View {
+        Text(badge.text)
+            .font(.caption2.weight(.bold))
+            .padding(.horizontal, NukeSpace.sm - 2).padding(.vertical, 2)
+            .glassEffect(.regular.tint(badge.tint), in: .capsule)
+    }
+}
+
+// MARK: Live strip
+
+/// The live strip that composes onto any vehicle card or row: LIVE NOW and the source mark, the current bid
+/// beside its label with the countdown, then comment / view / watcher counts, the as-of clock and evidence ids when
+/// known. With `showsBuyers` (owner surfaces: the profile's Live now and the vehicle page) it adds the
+/// possible-buyers and in-market-buyers lists. The bid stays small, next to "Current bid".
+struct NukeLiveStrip: View {
+    let listing: LiveListing
+    var title: String? = nil
+    var showsBuyers = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            VStack(alignment: .leading, spacing: NukeSpace.xs) {
+                header
+                if let title = NukeDisplay.text(title) {
+                    Text(title).font(.nukeCardTitle).foregroundStyle(.primary).lineLimit(2)
+                }
+                facts(now: ctx.date)
+                if showsBuyers {
+                    if !listing.possibleBuyers.isEmpty {
+                        PossibleBuyersList(rows: listing.possibleBuyers)
+                    }
+                    if !listing.inMarketBuyers.isEmpty {
+                        InMarketBuyersList(rows: listing.inMarketBuyers)
+                    }
+                }
+            }
+        }
+        // With the buyer lists each row stays its own element; the plain strip reads as one sentence.
+        .accessibilityElement(children: showsBuyers ? .contain : .combine)
+        .modifier(NukeLiveStripLabel(text: showsBuyers ? nil : Self.spoken(listing, title: title, now: Date())))
+    }
+
+    private var header: some View {
+        HStack(spacing: NukeSpace.sm) {
+            Image(systemName: "circle.fill").font(.system(size: 8)).foregroundStyle(.red)
+            Text("LIVE NOW").font(.caption2.weight(.heavy)).foregroundStyle(.red)
+            VehicleSourceMark(label: listing.sourceMarkLabel)
+            Spacer(minLength: 0)
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func facts(now: Date) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
+            Text("Current bid").font(.subheadline).foregroundStyle(.secondary)
+            Text(VehicleLiveBanner.bid(listing.bid))
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(listing.bid == nil ? Color.secondary : Color.primary)
+            Spacer(minLength: NukeSpace.sm)
+            if let ends = listing.endsAt {
+                Text(VehicleLiveBanner.countdown(ends, now: now))
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+            }
+        }
+        if let counts = LiveListingResolve.activityLine(listing) {
+            Text(counts).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        if let asOf = listing.asOf {
+            Text(EventTime.label(asOf, verb: "As of")).font(.caption).foregroundStyle(.secondary)
+        }
+        if let evidence = LiveListingResolve.evidenceLine(listing.evidence) {
+            Text(evidence)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    static func spoken(_ listing: LiveListing, title: String?, now: Date) -> String {
+        var parts = ["Live now", listing.sourceLabel]
+        if let title, !title.isEmpty { parts.append(title) }
+        parts.append("Current bid \(VehicleLiveBanner.bid(listing.bid))")
+        if let ends = listing.endsAt { parts.append(VehicleLiveBanner.countdown(ends, now: now)) }
+        if let counts = LiveListingResolve.activityLine(listing) { parts.append(counts) }
+        if let asOf = listing.asOf { parts.append(EventTime.label(asOf, verb: "As of")) }
+        if !listing.possibleBuyers.isEmpty {
+            parts.append("Possible buyers")
+            parts.append(contentsOf: listing.possibleBuyers.prefix(8).map {
+                "\($0.username), \($0.confidenceLine), \($0.evidence)"
+            })
+            parts.append(PossibleBuyers.attribution)
+        }
+        if !listing.inMarketBuyers.isEmpty {
+            parts.append("In-market buyers")
+            parts.append(contentsOf: listing.inMarketBuyers.prefix(8).map {
+                "\($0.username), \($0.confidenceLine), \($0.displayEvidence)"
+            })
+            parts.append(InMarketBuyers.attribution)
+        }
+        if let evidence = LiveListingResolve.evidenceLine(listing.evidence) { parts.append(evidence) }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// The strip's one spoken sentence, only when it reads as a single element.
+private struct NukeLiveStripLabel: ViewModifier {
+    let text: String?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let text { content.accessibilityLabel(Text(text)) } else { content }
     }
 }
 

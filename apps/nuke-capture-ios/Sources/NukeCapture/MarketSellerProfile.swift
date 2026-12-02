@@ -220,7 +220,7 @@ struct SellerMarketProfileSections: View {
         .task(id: handle) { await loader.load(handle: handle) }
     }
 
-    // Hero: the account's cars, edge to edge.
+    // Hero: the account's cars, a strip of tiles with the name under each photo.
     private var hero: some View {
         Section {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -229,22 +229,11 @@ struct SellerMarketProfileSections: View {
                         NavigationLink {
                             VehicleDetailView(vehicleId: car.vehicle_id.uuidString.lowercased(), embedInNavigationStack: false)
                         } label: {
-                            ZStack(alignment: .bottomLeading) {
-                                photo(car, width: 640)
-                                    .frame(width: 260, height: 180).clipped()
-                                LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(car.title).font(.subheadline.bold()).lineLimit(1)
-                                    if car.isSold, let price = car.price {
-                                        Text("Sold \(SellerCompare.dollars(price))").font(.caption)
-                                    } else if car.status == "live" {
-                                        Text("Live auction").font(.caption)
-                                    }
-                                }
-                                .foregroundStyle(.white).padding(10)
-                            }
-                            .frame(width: 260, height: 180)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            NukeVehicleCard(size: .tile, photoURL: SellerCompare.imageURL(car.image_url, width: 640),
+                                            maxPixel: 640, name: car.title,
+                                            price: car.isSold ? NukeCardPrice("Sold", car.price) : nil,
+                                            badge: badge(car))
+                                .frame(width: 240)
                         }
                         .buttonStyle(.plain)
                     }
@@ -340,18 +329,12 @@ struct SellerMarketProfileSections: View {
         NavigationLink {
             VehicleDetailView(vehicleId: car.vehicle_id.uuidString.lowercased(), embedInNavigationStack: false)
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                photo(car, width: 480)
-                    .frame(maxWidth: .infinity).aspectRatio(4 / 3, contentMode: .fit).clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(alignment: .topLeading) { badge(car).padding(6) }
-                Text(car.title).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                if car.isSold {
-                    Text(SellerCompare.dollars(car.price)).font(.subheadline.monospacedDigit())
-                    cohortLine(car)
-                } else if let ends = car.ends_at, let day = AuctionLocationClock.day(ends) {
-                    Text("Ended \(AuctionLocationClock.label(day))").font(.caption).foregroundStyle(.secondary)
-                }
+            NukeVehicleCard(size: .tile, photoURL: SellerCompare.imageURL(car.image_url, width: 480), maxPixel: 480,
+                            name: car.title,
+                            detail: car.isSold ? nil : endedLine(car),
+                            price: car.isSold ? NukeCardPrice(label: "Sold", amount: SellerCompare.dollars(car.price)) : nil,
+                            badge: badge(car)) {
+                if car.isSold { cohortLine(car) }
             }
         }
         .buttonStyle(.plain)
@@ -367,24 +350,19 @@ struct SellerMarketProfileSections: View {
         }
     }
 
-    private func badge(_ car: SellerProfileListing) -> some View {
-        let (label, color): (String, Color) = {
-            switch car.status {
-            case "sold": return ("SOLD", .green)
-            case "live": return ("LIVE", .blue)
-            case "not_sold": return ("NOT SOLD", .gray)
-            default: return ("UNRESOLVED", .gray)
-            }
-        }()
-        return Text(label).font(.caption2.bold()).padding(.horizontal, 6).padding(.vertical, 2)
-            .background(color.opacity(0.85), in: Capsule()).foregroundStyle(.white)
-    }
-
-    @ViewBuilder private func photo(_ car: SellerProfileListing, width: Int) -> some View {
-        CachedAsyncImage(url: SellerCompare.imageURL(car.image_url, width: width), maxPixel: CGFloat(width)) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Rectangle().fill(.quaternary).overlay(Image(systemName: "car.side").foregroundStyle(.secondary))
+    /// The seller's status words, kept as they were (SOLD / LIVE / NOT SOLD / UNRESOLVED), on the card's glass badge.
+    private func badge(_ car: SellerProfileListing) -> NukeCardBadge {
+        switch car.status {
+        case "sold": return NukeCardBadge(text: "SOLD", tint: .green)
+        case "live": return NukeCardBadge(text: "LIVE", tint: .blue)
+        case "not_sold": return NukeCardBadge(text: "NOT SOLD", tint: .gray)
+        default: return NukeCardBadge(text: "UNRESOLVED", tint: .gray)
         }
     }
+
+    private func endedLine(_ car: SellerProfileListing) -> String? {
+        guard let ends = car.ends_at, let day = AuctionLocationClock.day(ends) else { return nil }
+        return "Ended \(AuctionLocationClock.label(day))"
+    }
+
 }

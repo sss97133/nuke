@@ -298,7 +298,7 @@ struct ActorVehiclesView: View {
         return "\(shown.formatted()) shown · the most recently linked first; this role has more links than one read takes"
     }
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: NukeSpace.sm), count: 3)
 
     var body: some View {
         ScrollView {
@@ -313,28 +313,19 @@ struct ActorVehiclesView: View {
             Text(!loaded ? "Reading…" : failed ? "" : Self.header(shown: rows.count, total: total, linked: linked))
                 .font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 6)
-            LazyVGrid(columns: columns, spacing: 2) {
+            LazyVGrid(columns: columns, spacing: NukeSpace.md) {
                 ForEach(rows) { v in
                     NavigationLink {
                         VehicleDetailView(vehicleId: v.id.uuidString.lowercased(), embedInNavigationStack: false)
                     } label: {
-                        Color(.secondarySystemFill)
-                            .aspectRatio(1, contentMode: .fit)
-                            .overlay {
-                                CachedAsyncImage(url: NukeImage.thumb(v.primary_image_url, width: 300)) { i in
-                                    i.resizable().scaledToFill()
-                                } placeholder: { Image(systemName: "car.side").foregroundStyle(.secondary) }
-                            }
-                            .overlay(alignment: .bottomLeading) {
-                                Text([v.year.map(String.init), v.make, v.model].compactMap { $0 }.joined(separator: " "))
-                                    .font(.caption2.weight(.semibold)).foregroundStyle(.white).lineLimit(2)
-                                    .padding(4).shadow(radius: 2)
-                            }
-                            .clipped()
+                        NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(v.primary_image_url, width: 300),
+                                        maxPixel: 300,
+                                        name: NukeDisplay.vehicleName(year: v.year, make: v.make, model: v.model) ?? "Vehicle")
                     }
                     .buttonStyle(.plain)
                 }
             }
+            .padding(.horizontal, NukeSpace.lg)
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
