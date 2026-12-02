@@ -190,6 +190,18 @@ const ObservationPageContent: React.FC<{ publicViewer: boolean }> = ({ publicVie
           if (obsRes.error) throw new Error('Unable to load this observation. Try again.');
           rawObs = obsRes.data;
           if (!rawObs && !publicViewer) rawObs = await readPublicClaim();
+          if (!rawObs) {
+            // A deep photo reading is read straight from the table only by a viewer tied to the car; everyone else
+            // gets it through the feed, which withholds what the image rules withhold (20261126103500).
+            const feed = await supabase
+              .rpc('vehicle_deep_reading_feed', { p_vehicle_id: vehicleId, p_limit: 1, p_observation_id: obsId })
+              .abortSignal(controller.signal);
+            const row = Array.isArray(feed.data) ? feed.data[0] : null;
+            if (row && row.id === obsId) {
+              rawObs = { ...row, vehicle_id: vehicleId, kind: 'condition', source_id: null, property_id: null,
+                is_superseded: false, superseded_by: null, observation_sources: null };
+            }
+          }
         }
         if (cancelled) return;
         if (!rawObs || rawObs.id !== obsId || rawObs.vehicle_id !== vehicleId) throw new Error('Observation unavailable for this vehicle.');
