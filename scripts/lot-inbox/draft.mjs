@@ -11,7 +11,6 @@
 // Each run reports to job_assay_readings ('lot-inbox-drafter') through lot_inbox_drafter_gauge_v1. Scheduled on the Mac by
 // launchd (ag.nuke.lot-inbox-drafter, every 10 min). Migration 20261202201500_lot_inbox.sql.
 import { spawn } from 'node:child_process';
-import { createClient } from '@supabase/supabase-js';
 import { scrubbedEnv, readCliResult } from '../doubts/readers.mjs';
 
 const MODEL = 'claude-sonnet-5-5';
@@ -56,6 +55,17 @@ export function parseDraft(text) {
   return { draft: o.draft.trim(), cited, unknowns };
 }
 
+// PostgREST RPC with the service key (no client library: the launchd checkout has no node_modules).
+function rpcClient(url, key) {
+  return async (name, args) => {
+    const r = await fetch(`${url}/rest/v1/rpc/${name}`, { method: 'POST', signal: AbortSignal.timeout(60_000),
+      headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(args ?? {}) });
+    const text = await r.text();
+    if (!r.ok) { let m = text; try { m = JSON.parse(text).message ?? text; } catch { /* raw */ } return { data: null, error: { message: String(m) } }; }
+    return { data: text ? JSON.parse(text) : null, error: null };
+  };
+}
+
 function runModel(prompt) {
   return new Promise((resolve, reject) => {
     const child = spawn('claude', ['-p', '--output-format', 'json', '--model', MODEL],
@@ -79,11 +89,11 @@ async function main() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error('run under dotenvx: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are needed');
-  const db = createClient(url, key, { auth: { persistSession: false } });
+  const rpc = rpcClient(url, key);
   const started = Date.now();
   const tally = { due: 0, drafted: 0, refused: 0, failed: 0, stopped: null, errors: [] };
 
-  const { data: due, error } = await db.rpc('lot_inbox_drafts_due_v1', { p_limit: limit });
+  const { data: due, error } = await rpc('lot_inbox_drafts_due_v1', { p_limit: limit });
   if (error) throw new Error(`lot_inbox_drafts_due_v1: ${error.message}`);
   tally.due = due.items.length;
   for (const item of due.items) {
@@ -93,7 +103,7 @@ async function main() {
       if (res.error) throw new Error(res.error);
       const d = parseDraft(res.text);
       if (dry) { console.log(JSON.stringify({ inbox_id: item.inbox_id, ...d }, null, 1)); continue; }
-      const { error: wErr } = await db.rpc('lot_inbox_draft_record_v1', {
+      const { error: wErr } = await rpc('lot_inbox_draft_record_v1', {
         p_inbox_id: item.inbox_id, p_evidence_hash: item.evidence.hash, p_draft_text: d.draft, p_cited_refs: d.cited,
         p_unknowns: d.unknowns, p_model: res.model ?? MODEL, p_drafted_by: 'scripts/lot-inbox/draft.mjs' });
       if (wErr) { tally.refused += 1; tally.errors.push(`${item.inbox_id}: ${wErr.message.slice(0, 160)}`); continue; }
@@ -105,7 +115,7 @@ async function main() {
   const reading = { status: tally.failed || tally.stopped ? 'failed' : 'passed', ...tally, dry_run: dry,
     elapsed_ms: Date.now() - started, run_at: new Date().toISOString(), error: tally.stopped ?? (tally.errors[0] ?? null) };
   if (!dry) {
-    const { error: gErr } = await db.rpc('lot_inbox_drafter_gauge_v1', { p_reading: reading });
+    const { error: gErr } = await rpc('lot_inbox_drafter_gauge_v1', { p_reading: reading });
     if (gErr) console.error(`gauge: ${gErr.message}`);
   }
   console.log(JSON.stringify(reading));
