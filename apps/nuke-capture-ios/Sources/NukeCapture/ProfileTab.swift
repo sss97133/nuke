@@ -386,6 +386,14 @@ struct ProfileView: View {
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
 
+            if isOwn {
+                NavigationLink {
+                    SavedVehiclesView(accountID: userId)
+                } label: {
+                    Label("Saved vehicles", systemImage: "bookmark")
+                }
+            }
+
             // LIVE NOW — the owner's own live auction, joined from listing_exports to the
             // public live row. A visitor does not get this: listing_exports is own-account only,
             // and the garage vehicle may not carry the live event until the rows are merged.

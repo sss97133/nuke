@@ -423,12 +423,15 @@ struct ExplorePagerCard: View {
     // MARK: Actions under the card
 
     private var viewer: String? { session.viewerId }
+    @EnvironmentObject private var saveSelection: VehicleSaveSelection
     private var canFollow: Bool { item.vehicleId != nil && viewer != nil && viewer == SupabaseService.currentUserId }
     private var shownFollowing: Bool { followViewer == viewer && following == true }
 
     private var actions: some View {
         HStack(spacing: 0) {
-            if item.vehicleId != nil {
+            if let vehicle = item.vehicleId {
+                actionButton("Save", "bookmark") { saveSelection.select(vehicle, title: item.title, viewer: viewer) }
+                    .accessibilityLabel("Save to collection")
                 actionButton("Comments", "bubble.left") {
                     record(.commentOpen)
                     onOpenDiscussion(item)
@@ -466,6 +469,9 @@ struct ExplorePagerCard: View {
 
     @ViewBuilder private var menu: some View {
         let hasTaste = ExplorePreferences.key(item) != nil
+        if let vehicle = item.vehicleId {
+            Button("Save to collection", systemImage: "bookmark") { saveSelection.select(vehicle, title: item.title, viewer: viewer) }
+        }
         if item.amount != nil && !item.liveStatusUnavailable {
             Button { showWhy() } label: {
                 Label(ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh).detailsTitle,

@@ -179,6 +179,47 @@ enum FixtureBackend {
     private static let fixtureFollowLock = NSLock()
     private static var fixtureFollowingByUser: [String: Bool] = [:]
 
+    private static let favoritesLock = NSLock()
+    private static var favoriteAccounts: Set<String> = []
+    private static var loseFirstReceipt = true
+
+    private static func savedVehicles(_ request: URLRequest, url: URL) -> (Int, Data) {
+        guard let account = userId else { return (403, Data()) }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func matches(_ name: String, _ value: String) -> Bool {
+            query.contains { $0.name == name && $0.value == value }
+        }
+        favoritesLock.lock()
+        defer { favoritesLock.unlock() }
+        if request.httpMethod == "POST" {
+            guard let data = FixtureURLProtocol.body(of: request),
+                  let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  Set(row.keys) == Set(["user_id", "vehicle_id", "is_favorite"]),
+                  row["user_id"] as? String == account,
+                  (row["vehicle_id"] as? String)?.lowercased() == navigationVehicleId,
+                  let value = row["is_favorite"] as? Bool,
+                  matches("on_conflict", "user_id,vehicle_id") else { return (400, Data()) }
+            log.record(rpc: "favorite", args: row)
+            if value { favoriteAccounts.insert(account) } else { favoriteAccounts.remove(account) }
+            // The insert took effect but could not be confirmed. Replaying it must preserve one save.
+            if value, loseFirstReceipt {
+                loseFirstReceipt = false
+                return ok("{}")
+            }
+            return (201, data)
+        }
+        guard request.httpMethod == "GET",
+              matches("user_id", "eq.\(account)"), matches("is_favorite", "eq.true"),
+              matches("vehicles.is_public", "eq.true"), matches("vehicles.deleted_at", "is.NULL"),
+              matches("vehicles.merged_into_vehicle_id", "is.NULL"),
+              query.contains(where: { $0.name == "select" && $0.value?.contains("vehicles!inner(") == true })
+        else { return (400, Data()) }
+        return ok(favoriteAccounts.contains(account) ? """
+            [{"updated_at":"2026-12-02T00:00:00Z","vehicles":{"id":"\(navigationVehicleId)",
+              "year":1973,"make":"Fixture","model":"Coupe","city":"Las Vegas","state":"NV"}}]
+            """ : "[]")
+    }
+
     private static func fixtureFollow(toggle: Bool) -> Bool {
         fixtureFollowLock.lock(); defer { fixtureFollowLock.unlock() }
         let user = userId ?? "visitor"
@@ -295,6 +336,9 @@ enum FixtureBackend {
                 #"{"image_url":"http://[\#(prefix)-\#(index)","taken_at":null,"is_sensitive":false,"source":"\#(source)"}"#
             }.joined(separator: ",")
             return ok("[\(rows)]")
+        }
+        if scenario == "saved-vehicles", path == "/rest/v1/user_vehicle_preferences" {
+            return savedVehicles(request, url: url)
         }
         if scenario == "social-browse", path == "/rest/v1/auction_comments" {
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -834,7 +878,7 @@ enum FixtureBackend {
             return ok(#"{"work_order_id":"\#(args["p_work_order_id"] as? String ?? "")","visibility":"\#(args["p_visibility"] as? String ?? "")","providers_notified":false,"payment_authorized":false}"#)
         case "claim_organization": return ok(ParityFixtures.claimed)
         case "create_supplier_invite": return ok(ParityFixtures.invite)
-        case "market_pulse_live" where scenario == "social-follow":
+        case "market_pulse_live" where ["social-follow", "saved-vehicles"].contains(scenario):
             // Use the static fallback instead of an endlessly loading fixture image.
             return ok("""
             {"auctions":[["\(navigationVehicleId)",1973,"Fixture","Coupe",5000,"2099-11-27T12:00:00Z",

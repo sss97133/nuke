@@ -202,6 +202,7 @@ struct NukeCaptureApp: App {
                 }
             }
             #endif
+            .modifier(VehicleSavePresenter())
             .environmentObject(session)
             .onOpenURL(perform: handleOpenURL)
             #if DEBUG
