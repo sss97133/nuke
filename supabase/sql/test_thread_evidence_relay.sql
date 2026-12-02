@@ -68,6 +68,12 @@ CREATE TABLE public.bat_rep_lot_stub (vehicle_id uuid REFERENCES public.vehicles
 CREATE FUNCTION public.bat_rep_live_lots() RETURNS TABLE (monitor_id uuid, vehicle_id uuid, listing_url text)
   LANGUAGE sql STABLE AS $$ SELECT NULL::uuid, vehicle_id, listing_url FROM public.bat_rep_lot_stub $$;
 CREATE FUNCTION public.vehicle_user_has_access(uuid, uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+CREATE FUNCTION public.vehicle_viewer_tied(uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$;
+CREATE TABLE public.work_sessions (vehicle_id uuid REFERENCES public.vehicles(id), session_date date);
+CREATE TABLE public.vehicle_timeline_events (vehicle_id uuid REFERENCES public.vehicles(id), event_date date);
+CREATE TABLE public.receipts (id uuid PRIMARY KEY, is_superseded boolean, duplicate_of uuid);
+CREATE TABLE public.receipt_vehicle_links (receipt_id uuid REFERENCES public.receipts(id), vehicle_id uuid REFERENCES public.vehicles(id), status text,
+  retired_at timestamptz, page_date date);
 CREATE FUNCTION public.jsonb_mask_money(jsonb) RETURNS jsonb LANGUAGE sql AS $$ SELECT $1 $$;
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
@@ -226,3 +232,8 @@ SELECT pg_temp.ok('the daily receipt photo list hides a sensitive photo from a c
   (SELECT prosrc LIKE '%AND (vi.is_sensitive IS NOT TRUE OR v_money);%' FROM pg_proc WHERE proname = 'get_daily_work_receipt'));
 SELECT pg_temp.ok('a sensitive photo makes no timeline event',
   (SELECT prosrc LIKE '%if coalesce(NEW.is_sensitive, false) then return NEW; end if;%' FROM pg_proc WHERE proname = 'auto_group_photos_into_events'));
+SELECT pg_temp.ok('contribution days and work dates leave sensitive photos to tied viewers',
+  (SELECT prosrc LIKE '%OR public.vehicle_viewer_tied(p_vehicle_id))%' FROM pg_proc WHERE proname = 'get_vehicle_contribution_days')
+  AND (SELECT prosrc LIKE '%AND (is_sensitive IS NOT TRUE OR v_money)%' FROM pg_proc WHERE proname = 'get_vehicle_work_dates'));
+SELECT pg_temp.ok('a received photo is external, like a contributor upload',
+  (SELECT bool_and(is_external) FROM public.vehicle_images WHERE source = 'imessage_thread'));

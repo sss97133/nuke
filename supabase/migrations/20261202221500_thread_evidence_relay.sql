@@ -346,7 +346,7 @@ BEGIN
       mime_type, source, is_external, exif_data, taken_at, ingest_kind, image_medium, photographer_attribution,
       is_sensitive, sensitive_type, ai_processing_status, vision_gate_status, vision_gate_agent_reasoning)
     VALUES (l.vehicle_id, '', v_path, v_sha, left(p_file ->> 'file_name', 120), left(p_file ->> 'file_name', 120),
-      nullif(p_file ->> 'size_bytes', '')::bigint, left(p_file ->> 'mime_type', 64), 'imessage_thread', false,
+      nullif(p_file ->> 'size_bytes', '')::bigint, left(p_file ->> 'mime_type', 64), 'imessage_thread', true,
       v_exif || jsonb_build_object('thread_relay', jsonb_build_object('link_id', l.id, 'attachment_guid', v_att,
         'message_guid', p_file ->> 'message_guid', 'received_at', p_file ->> 'received_at', 'taken_at_basis', p_file ->> 'taken_at_basis')),
       nullif(p_file ->> 'taken_at', '')::timestamptz, 'import', 'received',
@@ -702,3 +702,112 @@ begin
   end if;
   return NEW;
 end $function$;
+
+-- 13. get_vehicle_contribution_days (anon-executable, no visibility test of its own) counted every dated photo by day,
+-- sensitive or not. Live body (read 2026-12-02 19:55Z) with one predicate added.
+CREATE OR REPLACE FUNCTION public.get_vehicle_contribution_days(p_vehicle_id uuid)
+ RETURNS TABLE(day date, kind text, n integer)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  SELECT vi.taken_at::date AS day, 'photo'::text AS kind, count(*)::int AS n
+  FROM vehicle_images vi
+  WHERE vi.vehicle_id = p_vehicle_id
+    AND vi.taken_at IS NOT NULL
+    AND vi.taken_at >= '2000-01-01'          -- bogus-EXIF floor
+    AND COALESCE(vi.is_duplicate, false) = false
+    -- a sensitive photo (a document, a private thread photo) is not a public day (20261202221500)
+    AND (COALESCE(vi.is_sensitive, false) = false OR public.vehicle_viewer_tied(p_vehicle_id))
+  GROUP BY 1
+  UNION ALL
+  SELECT ws.session_date, 'work', count(*)::int
+  FROM work_sessions ws
+  WHERE ws.vehicle_id = p_vehicle_id AND ws.session_date >= '2000-01-01'
+  GROUP BY 1
+  UNION ALL
+  SELECT vte.event_date, 'event', count(*)::int
+  FROM vehicle_timeline_events vte
+  WHERE vte.vehicle_id = p_vehicle_id AND vte.event_date >= '2000-01-01'
+  GROUP BY 1
+  UNION ALL
+  SELECT l.page_date, 'document', count(*)::int
+  FROM receipt_vehicle_links l
+  JOIN receipts r ON r.id = l.receipt_id
+  WHERE l.vehicle_id = p_vehicle_id AND l.status = 'linked' AND l.retired_at IS NULL
+    AND l.page_date IS NOT NULL AND l.page_date >= '2000-01-01'
+    AND COALESCE(r.is_superseded, false) = false AND r.duplicate_of IS NULL
+  GROUP BY 1;
+$function$;
+
+-- 14. get_vehicle_work_dates (anon-executable) counted every photo in the range, sensitive or not. Live body (read
+-- 2026-12-02 19:55Z) with one predicate added.
+CREATE OR REPLACE FUNCTION public.get_vehicle_work_dates(p_vehicle_id uuid, p_start_date date DEFAULT '2026-02-27'::date, p_end_date date DEFAULT CURRENT_DATE)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  result jsonb;
+  v_out jsonb;
+  v_uid uuid := auth.uid();
+  v_money boolean := false;
+  v_visible boolean := false;
+BEGIN
+  -- Money is the owner's (owner rule, 2026-09-28): costs, receipts and line-item prices reach the
+  -- signed-in owner, uploader or a contributor with access; every other caller gets the same record
+  -- with its money masked. A private vehicle reads as NULL for anyone its policies exclude.
+  SELECT v_uid IS NOT NULL AND (v.user_id = v_uid OR v.owner_id = v_uid OR v.uploaded_by = v_uid
+           OR public.vehicle_user_has_access(v.id, v_uid)),
+         coalesce(v.is_public, false)
+    INTO v_money, v_visible
+  FROM vehicles v WHERE v.id = p_vehicle_id;
+  IF NOT (coalesce(v_visible, false) OR coalesce(v_money, false)) THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT COALESCE(jsonb_agg(
+    jsonb_build_object(
+      'date', ws.session_date,
+      'title', ws.title,
+      'work_type', ws.work_type,
+      'image_count', ws.image_count,
+      'duration_minutes', ws.duration_minutes,
+      'total_parts_cost', ws.total_parts_cost,
+      'has_receipts', ws.total_parts_cost > 0,
+      'work_description', ws.work_description,
+      'status', ws.status
+    ) ORDER BY ws.session_date
+  ), '[]'::jsonb) INTO result
+  FROM work_sessions ws
+  WHERE ws.vehicle_id = p_vehicle_id
+  AND ws.session_date BETWEEN p_start_date AND p_end_date;
+
+  v_out := jsonb_build_object(
+    'vehicle_id', p_vehicle_id,
+    'date_range', jsonb_build_object('start', p_start_date, 'end', p_end_date),
+    'total_sessions', jsonb_array_length(result),
+    'total_photos', (
+      SELECT count(*) FROM vehicle_images
+      WHERE vehicle_id = p_vehicle_id
+      AND taken_at::date BETWEEN p_start_date AND p_end_date
+      AND (vision_gate_status IS NULL OR vision_gate_status::text NOT IN ('rejected_personal', 'rejected_misattributed'))
+      AND is_duplicate IS NOT TRUE
+      AND is_superseded IS NOT TRUE
+      AND (is_sensitive IS NOT TRUE OR v_money)
+    ),
+    'total_parts_spend', (
+      SELECT COALESCE(sum(total::numeric), 0)
+      FROM receipts
+      WHERE vehicle_id = p_vehicle_id
+      AND receipt_date BETWEEN p_start_date AND p_end_date AND NOT public.receipt_doc_kind_quoted(document_kind)
+    ),
+    'sessions', result
+  );
+  IF NOT coalesce(v_money, false) THEN
+    v_out := public.jsonb_mask_money(v_out);
+  END IF;
+  RETURN v_out || jsonb_build_object('money_masked', NOT coalesce(v_money, false));
+END;
+$function$;
