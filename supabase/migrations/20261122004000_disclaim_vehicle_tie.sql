@@ -243,7 +243,7 @@ AS $function$
       FROM public.vehicle_images i
      WHERE i.vehicle_id = ANY (p_vehicle_ids) AND i.user_id = p_user_id
        AND i.is_superseded IS NOT TRUE AND i.is_duplicate IS NOT TRUE
-       AND (coalesce(i.vision_gate_status, '') NOT IN ('rejected_misattributed', 'rejected_personal') OR i.user_confirmed_vehicle IS TRUE)
+       AND (coalesce(i.vision_gate_status::text, '') NOT IN ('rejected_misattributed', 'rejected_personal') OR i.user_confirmed_vehicle IS TRUE)
        AND (i.source IN ('iphoto', 'iphoto_60d', 'ssd_blast', 'capture_relay_ios', 'hd_archive', 'drop-folder', 'dropbox',
                          'dropbox_import', 'library_recovery', 'photo_auto_sync', 'owner_capture')
             OR nullif(btrim(coalesce(i.exif_data->>'Make', i.exif_data->>'make', i.exif_data->>'camera_make',
