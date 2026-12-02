@@ -1,3 +1,6 @@
+-- guardrail-allow(testimony-write): record_vehicle_image_phashes: fills the derived phash/dhash columns only where NULL, never overwrites a stored value, one run row per landing; the photo row itself (url, source, time, owner) is untouched.
+-- guardrail-allow(testimony-write): link_near_duplicate_vehicle_images: sets the existing is_duplicate/duplicate_of marker that retire_duplicate_vehicle_image sets, with the before-image logged to capture_exact_copy_log per row and undone by revert_duplicate_image_run; supersedes, never deletes.
+-- guardrail-allow(testimony-write): revert_duplicate_image_run: the live revert writer of 20261122000500, redefined with the same two UPDATEs; only its writer filter widens to admit this linker's runs.
 -- Cross-source near-duplicate photos: one physical photo counts once even when it reaches a vehicle through several
 -- channels (owner's phone relay, iPhoto, SSD sweep, and the same frames re-uploaded to a listing site).
 --
