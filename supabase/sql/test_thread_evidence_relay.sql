@@ -50,7 +50,7 @@ CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY DEFAULT gen_random_uuid(
   thumbnail_url text, medium_url text);
 CREATE UNIQUE INDEX idx_unique_vehicle_file_hash ON public.vehicle_images (vehicle_id, file_hash)
   WHERE file_hash IS NOT NULL AND vehicle_id IS NOT NULL AND coalesce(is_superseded, false) = false;
-CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, kind public.observation_kind,
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id), kind public.observation_kind,
   is_superseded boolean DEFAULT false);
 CREATE TABLE public.observation_witnesses (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   observation_id uuid NOT NULL REFERENCES public.vehicle_observations(id) ON DELETE CASCADE,
@@ -62,9 +62,9 @@ CREATE TABLE public.observation_witnesses (id uuid PRIMARY KEY DEFAULT gen_rando
   CONSTRAINT attribution_required CHECK (added_by_user_id IS NOT NULL OR added_by_agent_key IS NOT NULL));
 CREATE TABLE public.external_identities (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), platform text, handle text, metadata jsonb);
 CREATE TABLE public.contributors (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), external_identity_id uuid, created_at timestamptz DEFAULT now());
-CREATE TABLE public.vehicle_contributor_invites (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, contributor_id uuid,
+CREATE TABLE public.vehicle_contributor_invites (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id), contributor_id uuid,
   relationship text, created_at timestamptz DEFAULT now(), expires_at timestamptz DEFAULT now() + interval '30 days', revoked_at timestamptz);
-CREATE TABLE public.bat_rep_lot_stub (vehicle_id uuid, listing_url text);
+CREATE TABLE public.bat_rep_lot_stub (vehicle_id uuid REFERENCES public.vehicles(id), listing_url text);
 CREATE FUNCTION public.bat_rep_live_lots() RETURNS TABLE (monitor_id uuid, vehicle_id uuid, listing_url text)
   LANGUAGE sql STABLE AS $$ SELECT NULL::uuid, vehicle_id, listing_url FROM public.bat_rep_lot_stub $$;
 CREATE FUNCTION public.vehicle_user_has_access(uuid, uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;

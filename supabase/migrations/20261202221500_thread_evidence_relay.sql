@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS public.thread_relay_items (
   item_kind       text NOT NULL CHECK (item_kind IN ('text', 'attachment')),
   disposition     text NOT NULL CHECK (disposition IN ('testimony', 'image', 'review_foreign_vehicle', 'skipped_personal',
                     'skipped_out_of_session', 'skipped_operator', 'skipped_reaction', 'skipped_empty', 'skipped_not_image')),
-  observation_id  uuid,
+  observation_id  uuid REFERENCES public.vehicle_observations(id),
   reason          text,
   message_at      timestamptz NOT NULL,
   created_at      timestamptz NOT NULL DEFAULT now(),
@@ -305,6 +305,9 @@ BEGIN
   RETURN v_id;
 END $$;
 
+-- guardrail-allow(testimony-write): thread_relay_land_image_v1: ingest-observation writes no image rows; this is the
+-- contributor_intake_file shape for a received file (dedup on vehicle_id + file_hash, never an update), held private
+-- (sensitive, URL-less, review_needed) so the gate and a person decide publication, not this writer.
 -- A received photo lands private: sensitive, in the private user-documents bucket, no object URL, GPS only in exif_data,
 -- no user_id (so no activity bump and no uploader read), no pixel reading until a person publishes it.
 CREATE OR REPLACE FUNCTION public.thread_relay_land_image_v1(p_link_id uuid, p_file jsonb)
