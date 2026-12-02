@@ -53,11 +53,18 @@ export function MakeIdentity({ make, inverse = false, compact = false }: { make:
 }
 
 export type ModelIdentityArtwork = { path: string; width: number; height: number; description: string };
+export type IdentityArtworkRole = 'year' | 'make' | 'model';
+export type PresentationArtwork = ModelIdentityArtwork & {
+  revisionId: string; sha256: string; tone: 'monochrome' | 'chrome' | 'color'; capHeight: number; baseline: number;
+};
 type VehicleIdentityProps = { make: string; model: string; year?: number | string | null; variants?: VehicleIdentityToken[]; compact?: boolean; onExplore?: (field: string, value: string) => void;
   /** The profile's vehicle: lettering cut from this car's own photographs (catalogue vehicleIds) applies to it alone. */
   vehicleId?: string;
   /** What pressing a part does, when it is not the profile's explore dialog (the live board re-scopes in place). */
   exploreLabel?: (field: string, value: string) => string; modelArtwork?: ModelIdentityArtwork | null;
+  /** Defined when the database owns this subject. Empty/null means readable text,
+   * including after withdrawal; it cannot reopen the local artwork catalogue. */
+  presentationArtwork?: Partial<Record<IdentityArtworkRole, PresentationArtwork>> | null;
   /** False keeps text where the catalogue's headline-scale lettering would be illegible. */
   artwork?: boolean;
   /** 'text' sets the identity inside a line of text (a live board row): only vector lettering the catalogue sizes for
@@ -153,14 +160,28 @@ function VehicleArtworkImage({ asset, fallback, text = false, lettering }: { ass
   </span>;
 }
 
+function PresentationArtworkImage({ asset, role, fallback }: { asset: PresentationArtwork; role: IdentityArtworkRole; fallback: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <>{fallback}</>;
+  const src = `${asset.path}?revision=${encodeURIComponent(asset.sha256)}`;
+  const style = { '--art-ratio': asset.width / asset.height, '--art-src': `url("${src}")`,
+    '--art-cap': asset.capHeight, '--art-base': asset.baseline } as React.CSSProperties;
+  return <span className={`vehicle-identity__art vehicle-identity__art--cutout${asset.tone === 'monochrome' ? ' vehicle-identity__art--mask' : ''}`}
+    data-role={role} data-artwork-revision={asset.revisionId} style={style} title={asset.description}>
+    <img src={src} alt="" width={asset.width} height={asset.height} hidden={asset.tone === 'monochrome'} onError={() => setFailed(true)} />
+  </span>;
+}
+
 /** The vehicle's own nameplate, selected by year/make/model, with a readable fallback. */
-export function VehicleIdentity({ make, model, year, variants = [], compact = false, onExplore, exploreLabel, modelArtwork, artwork = true, scale = 'headline', vehicleId }: VehicleIdentityProps) {
+export function VehicleIdentity({ make, model, year, variants = [], compact = false, onExplore, exploreLabel, modelArtwork, presentationArtwork, artwork = true, scale = 'headline', vehicleId }: VehicleIdentityProps) {
   const [failedArtwork, setFailedArtwork] = useState<string | null>(null);
   const text = scale === 'text';
-  const sourcedModel = artwork && !text && modelArtwork && failedArtwork !== modelArtwork.path ? modelArtwork : null;
+  const managed = presentationArtwork !== undefined;
+  const resolved = artwork && !text ? presentationArtwork : null;
+  const sourcedModel = !managed && artwork && !text && modelArtwork && failedArtwork !== modelArtwork.path ? modelArtwork : null;
   // Photographed badges, emblems and variant scripts are headline art; a line of text takes vector lettering only.
   // Library-only entries (boxed or shadowed crops) are kept for reference and never set a headline.
-  const assets = artwork ? resolveVehicleArtwork({ make, model, year, variants, vehicleId })
+  const assets = artwork && !managed ? resolveVehicleArtwork({ make, model, year, variants, vehicleId })
     .filter(asset => asset.headline !== 'library')
     .filter(asset => !text || (asset.textScale && asset.file.endsWith('.svg') && (asset.role === 'make' || asset.role === 'model'))) : [];
   const maker = assets.find(asset => asset.role === 'make');
@@ -173,25 +194,29 @@ export function VehicleIdentity({ make, model, year, variants = [], compact = fa
   const qualifier = variantScript ? variantQualifier(variantScript, variantName) : '';
   // Every mark shown is a cutout: no nameplate panel, the lettering sits on the page surface.
   const shown = [maker, emblem, variantScript, yearArt, (!variantScript || compact) && !sourcedModel ? script : undefined].filter(Boolean);
-  const inline = shown.length > 0 && !sourcedModel && shown.every(asset => asset?.cutout);
-  const yearContent = yearArt && year ? <VehicleArtworkImage key={yearArt.file + yearArt.viewport} asset={yearArt} fallback={String(year)} lettering={String(year)} /> : year;
+  const hasResolved = !!resolved && Object.values(resolved).length > 0;
+  const inline = hasResolved || (shown.length > 0 && !sourcedModel && shown.every(asset => asset?.cutout));
+  const yearContent = resolved?.year ? <PresentationArtworkImage key={resolved.year.revisionId} asset={resolved.year} role="year" fallback={String(year)} />
+    : yearArt && year ? <VehicleArtworkImage key={yearArt.file + yearArt.viewport} asset={yearArt} fallback={String(year)} lettering={String(year)} /> : year;
   const part = (field: string, value: string, content: React.ReactNode) => onExplore
     ? <button type="button" className="vehicle-identity__explore" aria-haspopup={exploreLabel ? undefined : 'dialog'}
       aria-label={exploreLabel ? exploreLabel(field, value) : `Explore ${value} in this profile`} title={exploreLabel?.(field, value)}
       onClick={() => onExplore(field, value)}>{content}</button>
     : content;
-  return <span className={`vehicle-identity${compact ? ' vehicle-identity--compact' : ''}${text ? ' vehicle-identity--text' : ''}`} data-period-artwork={assets.length > 0 || !!sourcedModel} data-variant-artwork={!!variantScript} data-inline-artwork={inline || undefined}>
+  return <span className={`vehicle-identity${compact ? ' vehicle-identity--compact' : ''}${text ? ' vehicle-identity--text' : ''}`} data-period-artwork={hasResolved || assets.length > 0 || !!sourcedModel} data-variant-artwork={!!variantScript} data-inline-artwork={inline || undefined}>
     {compact && year && <span className="vehicle-identity__year" aria-hidden={onExplore ? undefined : true}>{part('year', String(year), yearContent)}</span>}
     <span className="vehicle-identity__maker" aria-hidden={onExplore ? undefined : true}>
       {part('make', make, <>
-      {maker ? <VehicleArtworkImage key={maker.file} asset={maker} fallback={make} text={text} lettering={make} /> : <span>{make}</span>}
+      {resolved?.make ? <PresentationArtworkImage key={resolved.make.revisionId} asset={resolved.make} role="make" fallback={make} />
+        : maker ? <VehicleArtworkImage key={maker.file} asset={maker} fallback={make} text={text} lettering={make} /> : <span>{make}</span>}
       {!compact && <span className="vehicle-identity__year">{yearContent}{variantScript && <>{year ? ' · ' : ''}<span className="vehicle-identity__model">{model}</span></>}</span>}
       </>)}
     </span>
     {emblem && <VehicleArtworkImage key={emblem.file} asset={emblem} />}
     <span className="vehicle-identity__name">
       {(!variantScript || compact) && <span className="vehicle-identity__model" aria-hidden={onExplore ? undefined : true}>{part('model', model, <>
-        {sourcedModel ? <span className="vehicle-identity__art vehicle-identity__art--model"><img src={sourcedModel.path}
+        {resolved?.model ? <PresentationArtworkImage key={resolved.model.revisionId} asset={resolved.model} role="model" fallback={model} />
+          : sourcedModel ? <span className="vehicle-identity__art vehicle-identity__art--model"><img src={sourcedModel.path}
           width={sourcedModel.width} height={sourcedModel.height} alt="" title={sourcedModel.description}
           onError={() => setFailedArtwork(sourcedModel.path)} /></span>
           : script ? <VehicleArtworkImage key={script.file} asset={script} fallback={model} text={text} lettering={model} /> : model}

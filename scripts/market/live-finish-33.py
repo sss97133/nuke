@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Where Bring a Trailer's live auctions should finish, written to the prediction ledger as model 33.
 
+Production scoring is paused: vehicle-keyed inputs can mix distinct auctions.
+The separate model-32 job and this script's local --build-cache remain available.
+
 Model 33 is model 32's analog read moved by a residual learner. The analog read: the 50 finished BaT lots nearest in bid
 and in the bid's position against the model page's usual finish (same no-reserve flag; same page, make and model year
 preferred) and their weighted median rise from that hour to the close. The learner (boosted trees on ln(final / analog
@@ -33,7 +36,7 @@ One hourly run, after model 32 in ag.nuke.market-live-finish (a failure here nev
      when its bid changed, or when it crossed a horizon (120, 72, 48, 24, 12, 6, 3, 1 h, 10 min); when nothing is due the
      lot closing soonest is written, so the reader's two-hour freshness check holds;
   3. the due lots' listing facts and bid and comment rows: live_finish_33_inputs() with the service key, 100 lots per
-     call (no usernames, no comment text);
+     call, split on a database statement timeout down to 25 lots (no usernames, no comment text);
   4. the estimate;
   5. the write: hammer_predictions through PostgREST with the service key and X-Nuke-Writer live-finish-33.
 
@@ -61,6 +64,7 @@ HORIZONS = sorted(H.values(), reverse=True)            # the write rule's horizo
 MAX_HOURS = 168.0
 K = 50
 CHUNK = 100                                            # lots per live_finish_33_inputs call (cold read ~1 s at 100)
+MIN_TIMEOUT_CHUNK = 25                                 # never retry a timeout by making requests smaller than this
 WRITER = 'live-finish-33'
 ART = os.path.expanduser(os.environ.get('LIVE_FINISH_33_DIR', '~/Library/Caches/nuke-finish-33'))
 ARCHIVE = os.path.abspath(os.environ.get('BAT_ARCHIVE', 'scripts/data/bat-archive.duckdb'))
@@ -634,6 +638,20 @@ def load_artifacts(art=ART):
 
 
 # ------------------------------------------------------------------------------------------------- PostgREST
+class RestError(RuntimeError):
+    """An HTTP error with its PostgREST code, when the response provides one."""
+    def __init__(self, method, path, status, raw):
+        super().__init__(f'{method} {path[:60]}: HTTP {status} {raw[:300]!r}')
+        self.status = status
+        self.pg_code = None
+        try:
+            detail = json.loads(raw)
+            if isinstance(detail, dict) and isinstance(detail.get('code'), str):
+                self.pg_code = detail['code']
+        except (UnicodeDecodeError, ValueError):
+            pass
+
+
 def rest(path, key, method='GET', body=None, prefer=None, timeout=60):
     url = os.environ['VITE_SUPABASE_URL']
     headers = {'apikey': key, 'Authorization': f'Bearer {key}', 'Content-Type': 'application/json', 'X-Nuke-Writer': WRITER}
@@ -646,7 +664,7 @@ def rest(path, key, method='GET', body=None, prefer=None, timeout=60):
             raw = r.read()
             return json.loads(raw) if raw else None
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f'{method} {path[:60]}: HTTP {e.code} {e.read()[:300]!r}')
+        raise RestError(method, path, e.code, e.read()) from e
 
 
 def board(anon):
@@ -670,17 +688,32 @@ def latest_rows(anon, ids):
     return out
 
 
+def input_chunks(service, ids):
+    """Split only a server-side statement timeout; any other failure still aborts the run."""
+    t = time.monotonic()
+    try:
+        d = rest('rpc/live_finish_33_inputs', service, 'POST', {'p_vehicle_ids': ids})
+    except RestError as e:
+        if e.status != 500 or e.pg_code != '57014' or len(ids) < 2 * MIN_TIMEOUT_CHUNK:
+            raise
+        mid = len(ids) // 2
+        log(f'inputs: statement timeout on {len(ids)} lots; retrying {mid} and {len(ids) - mid}')
+        yield from input_chunks(service, ids[:mid])
+        yield from input_chunks(service, ids[mid:])
+        return
+    log(f'inputs: {len(ids)} lots, {len(d["comments"])} rows, {time.monotonic() - t:.2f} s')
+    yield d
+
+
 def read_inputs(service, ids):
     lots, coms = {}, defaultdict(list)
     for s in range(0, len(ids), CHUNK):
-        t = time.time()
-        d = rest('rpc/live_finish_33_inputs', service, 'POST', {'p_vehicle_ids': ids[s:s + CHUNK]})
-        lc, cc = d['lot_columns'], d['comment_columns']
-        for r in d['lots']:
-            x = dict(zip(lc, r)); lots[x['vehicle_id']] = x
-        for r in d['comments']:
-            x = dict(zip(cc, r)); coms[x['vehicle_id']].append(x)
-        log(f'inputs: {len(ids[s:s + CHUNK])} lots, {len(d["comments"])} rows, {time.time() - t:.2f} s')
+        for d in input_chunks(service, ids[s:s + CHUNK]):
+            lc, cc = d['lot_columns'], d['comment_columns']
+            for r in d['lots']:
+                x = dict(zip(lc, r)); lots[x['vehicle_id']] = x
+            for r in d['comments']:
+                x = dict(zip(cc, r)); coms[x['vehicle_id']].append(x)
     return lots, coms
 
 
@@ -850,6 +883,12 @@ def score(T, facts, coms, a):
 
 
 def run(args):
+    # The vehicle-keyed input reader can mix bids and discussion from a prior
+    # auction into the current listing. Do not score, refresh freshness, or
+    # write model 33 until a reviewed episode-scoped input path is deployed.
+    # Model 32 runs independently before this process in the existing job.
+    raise SystemExit('model 33 paused: vehicle-scoped inputs can mix auction episodes; no estimates written')
+
     t0 = time.time()
     anon = os.environ.get('VITE_SUPABASE_ANON_KEY'); service = os.environ.get('SUPABASE_SERVICE_ROLE_KEY')
     if not os.environ.get('VITE_SUPABASE_URL') or not anon or not service:
@@ -893,8 +932,8 @@ if __name__ == '__main__':
     ap.add_argument('--out', help='also save the rows and skips to this JSON file')
     ap.add_argument('--build-cache', action='store_true', help='rebuild the archive history (after the daily archive append) and exit')
     a = ap.parse_args()
-    os.makedirs(ART, exist_ok=True)
     if a.build_cache:
+        os.makedirs(ART, exist_ok=True)
         build_cache()
     else:
         run(a)
