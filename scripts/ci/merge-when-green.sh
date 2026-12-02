@@ -12,7 +12,9 @@ sha=$(gh pr view "$n" --json headRefOid --jq .headRefOid) || exit 2
 deadline=$(( $(date +%s) + 3 * 3600 )); stable_since=0; last=""
 while [ "$(date +%s)" -lt "$deadline" ]; do
   sleep 30
-  [ "$(gh pr view "$n" --json headRefOid --jq .headRefOid 2>/dev/null)" = "$sha" ] || { echo "#$n: head moved; not merging"; exit 2; }
+  head=$(gh pr view "$n" --json headRefOid --jq .headRefOid 2>/dev/null) || continue   # a network blip is not a push
+  [ -z "$head" ] && continue
+  [ "$head" = "$sha" ] || { echo "#$n: head moved to ${head:0:9}; not merging"; exit 2; }
   runs=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" --paginate \
     --jq '[.check_runs[] | select(.app.slug=="github-actions")] | group_by(.name)[] | max_by(.started_at // "")
       | "\(.name)\t\(.status)\t\(.conclusion)"' 2>/dev/null) || continue
