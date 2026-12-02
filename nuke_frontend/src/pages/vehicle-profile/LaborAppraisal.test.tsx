@@ -2,6 +2,7 @@
 import React from 'react';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { ItemInternals } from '../../kit';
 import { LaborAppraisalView, rangeText, stepText, witnessText, witnessedHoursText, witnessedTotalText, witnessedUnknownText } from './LaborAppraisal';
 import live214500 from './__fixtures__/labor-appraisal-214500.json';
 import type { LaborAppraisal } from './hooks/useLaborAppraisal';
@@ -62,7 +63,7 @@ describe('LaborAppraisalView', () => {
       with_unwitnessed_purchases: { hours_min: 130.5, hours_typical: 174.5, hours_max: 259.5 } } };
     const page = text(renderToStaticMarkup(<LaborAppraisalView appraisal={two} />));
     expect(page).toMatch(/Witnessed\s+88\.5 h to 149\.5 h, typical 112\.5 h/);
-    expect(page).toMatch(/With purchases not seen fitted\s+130\.5 h to 259\.5 h, typical 174\.5 h/);
+    expect(page).toMatch(/With work not witnessed\s+130\.5 h to 259\.5 h, typical 174\.5 h/);
     // The reader's rule is its own identifiers: kept in the title attribute, not printed.
     expect(page).not.toContain('Witnessed hours exclude purchases not seen fitted.');
     expect(renderToStaticMarkup(<LaborAppraisalView appraisal={two} />)).toContain('title="Witnessed hours exclude purchases not seen fitted."');
@@ -72,6 +73,18 @@ describe('LaborAppraisalView', () => {
     const none: LaborAppraisal = { ...appraisal, segments: appraisal.segments.map(s => ({ ...s, hours_min: null, hours_typical: null, hours_max: null })),
       totals: { hours_min: null, hours_typical: null, hours_max: null, priced_segments: 0 } };
     expect(text(renderToStaticMarkup(<LaborAppraisalView appraisal={none} />))).toContain('Not appraised');
+  });
+
+  it('shows the reader job id only to admins; a visitor gets no empty "not appraised" section', () => {
+    const none: LaborAppraisal = { ...appraisal, logic_version: 'vehicle_labor_appraisal/20261125073000.1', segments: appraisal.segments.map(s => ({ ...s, hours_min: null, hours_typical: null, hours_max: null })),
+      totals: { hours_min: null, hours_typical: null, hours_max: null, priced_segments: 0 } };
+    const priced: LaborAppraisal = { ...appraisal, logic_version: 'vehicle_labor_appraisal/20261125073000.1' };
+    const as = (admin: boolean, a: LaborAppraisal) => renderToStaticMarkup(<ItemInternals.Provider value={admin}><LaborAppraisalView appraisal={a} /></ItemInternals.Provider>);
+    expect(as(true, none)).toContain('vehicle_labor_appraisal/20261125073000.1');
+    expect(as(false, none)).toBe('');
+    expect(as(true, priced)).toContain('Reader: vehicle_labor_appraisal');
+    expect(as(false, priced)).not.toContain('vehicle_labor_appraisal');
+    expect(as(false, priced)).toContain('Labor appraisal by segment');
   });
 
   it('counts pieces by witness and never calls an unwitnessed piece not fitted', () => {
@@ -115,7 +128,7 @@ describe('LaborAppraisalView', () => {
     const a = live214500 as unknown as LaborAppraisal;
     const page = text(renderToStaticMarkup(<LaborAppraisalView appraisal={a} />));
     expect(page).toContain('Witnessed');
-    expect(page).toContain('With purchases not seen fitted');
+    expect(page).toContain('With work not witnessed');
     expect(page).toContain('bought; fitted question cannot tell');
     expect(page).not.toMatch(/\d+ not fitted/);
     const allowed = readerNumbers(a);
