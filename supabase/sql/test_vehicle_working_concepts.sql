@@ -12,15 +12,41 @@ $$;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
   SELECT (auth.jwt()->>'sub')::uuid
 $$;
-CREATE TABLE public.vehicles(id uuid PRIMARY KEY, is_public boolean, deleted_at timestamptz, merged_into_vehicle_id uuid, status text, listing_kind text);
+CREATE TABLE public.vehicles(id uuid PRIMARY KEY, is_public boolean, deleted_at timestamptz, merged_into_vehicle_id uuid REFERENCES public.vehicles(id), status text, listing_kind text);
 CREATE TABLE public.profiles(id uuid PRIMARY KEY, username text, is_public boolean);
-CREATE TABLE public.vehicle_contributors(vehicle_id uuid, user_id uuid, status text, role text, start_date date, end_date date);
-CREATE TABLE public.ownership_verifications(user_id uuid, vehicle_id uuid, status text, expires_at timestamptz);
+CREATE TABLE public.vehicle_contributors(vehicle_id uuid REFERENCES public.vehicles(id), user_id uuid, status text, role text, start_date date, end_date date);
+CREATE TABLE public.ownership_verifications(user_id uuid REFERENCES auth.users(id), vehicle_id uuid REFERENCES public.vehicles(id), status text, expires_at timestamptz);
 CREATE FUNCTION public.vehicle_verified_owner(p_user uuid, p_vehicle uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT p_user IS NOT NULL AND EXISTS (SELECT 1 FROM public.ownership_verifications ov
     WHERE ov.user_id = p_user AND ov.vehicle_id = p_vehicle AND ov.status = 'approved'
       AND (ov.expires_at IS NULL OR ov.expires_at > now()))
 $$;
+-- Supabase has broad default object privileges. Force a late DDL failure before the
+-- writer grants, then prove the entire install disappeared before exercising success.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
+CREATE TEMP SEQUENCE concept_failure_seen;
+CREATE FUNCTION pg_temp.interrupt_concept_install() RETURNS event_trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_event_trigger_ddl_commands() WHERE object_identity LIKE 'public.publish_vehicle_working_concept(%') THEN
+    PERFORM nextval('pg_temp.concept_failure_seen');
+    RAISE EXCEPTION 'Injected publish routine installation failure';
+  END IF;
+END $$;
+CREATE EVENT TRIGGER concept_install_interrupt ON ddl_command_end WHEN TAG IN ('CREATE FUNCTION')
+  EXECUTE FUNCTION pg_temp.interrupt_concept_install();
+\set ON_ERROR_STOP off
+\ir ../migrations/20261203001200_vehicle_working_concepts.sql
+\set ON_ERROR_STOP on
+DROP EVENT TRIGGER concept_install_interrupt;
+DO $$ BEGIN
+  IF NOT (SELECT is_called FROM pg_temp.concept_failure_seen)
+    OR to_regclass('public.vehicle_working_concept_revisions') IS NOT NULL
+    OR to_regprocedure('public.vehicle_working_concept_author(uuid,uuid)') IS NOT NULL
+    OR to_regprocedure('public.vehicle_working_concepts(uuid,boolean)') IS NOT NULL
+    OR to_regprocedure('public.publish_vehicle_working_concept(uuid,uuid,uuid,text,text,boolean)') IS NOT NULL
+  THEN RAISE EXCEPTION 'Failed migration must leave no new objects'; END IF;
+END $$;
 \ir ../migrations/20261203001200_vehicle_working_concepts.sql
 \set car '11111111-1111-4111-a111-111111111111'
 \set other_car '11111111-1111-4111-a111-111111111112'

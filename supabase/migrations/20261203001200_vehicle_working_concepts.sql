@@ -1,6 +1,9 @@
 -- A builder's explicit publication on one vehicle, including each replacement and withdrawal.
 -- vehicle_builds is the private project ledger. This relation contains only the text the
 -- builder chose to publish. A local draft, source documents, and financials never enter it.
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+
 CREATE TABLE public.vehicle_working_concept_revisions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   vehicle_id uuid NOT NULL REFERENCES public.vehicles(id) ON DELETE CASCADE,
@@ -126,3 +129,5 @@ END
 $$;
 REVOKE ALL ON FUNCTION public.publish_vehicle_working_concept(uuid,uuid,uuid,text,text,boolean) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.publish_vehicle_working_concept(uuid,uuid,uuid,text,text,boolean) TO authenticated;
+
+COMMIT;
