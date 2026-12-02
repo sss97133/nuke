@@ -355,7 +355,7 @@ left open is merged by the merge train (`scripts/ci/merge-train.mjs`, launchd `a
 idea not ready to merge is an issue, not a PR.
 
 The train merges, oldest first, every ready PR idle 2 h whose checks are all green. It re-runs CI on a PR whose
-checks are over 24 h old and behind main. Before merging an owner PR with a migration it runs the file's `DO` guard
+checks are over 24 h old and behind main. Before merging an owner PR with a migration it runs its first migration file's `DO` guard
 blocks that precede its first DDL against live in a READ ONLY transaction and skips the PR while one refuses (rebuild
 it on the current definition, or let its prerequisite merge first). It merges up to 4 PRs that start
 `supabase-deploy.yml`, then waits for their deploy runs and one logged-out live check, and halts on a red one. It labels and skips `train:stale-object`

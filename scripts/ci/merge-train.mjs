@@ -113,9 +113,12 @@ export function doBlocks(sql) {
   }
   return out;
 }
+// Only the PR's first migration runs against live as it stands: a later file's guard expects the earlier files
+// applied (2026-12-02: #4012's 110500 refused because its own 105000 was not live yet).
 function guardRefusals(migs) {
   const out = [];
-  for (const m of migs) for (const block of doBlocks(m.sql)) {
+  const first = [...migs].sort((a, b) => a.path.localeCompare(b.path)).slice(0, 1);
+  for (const m of first) for (const block of doBlocks(m.sql)) {
     let res = '';
     try {
       res = sh('bash', [join(REPO_DIR, 'scripts/data/q.sh'),
