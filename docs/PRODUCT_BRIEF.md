@@ -119,7 +119,8 @@ Not yet decided:
   checks that.
 - Merged 2026-12-01 included #4165, #4167, #4168, #4169, #4170, #4171, #4172, #4173, #4174, #4175, #4176, #4178,
   #4180, #4182, #4184, #4185, #4187, #4189, #4190, #4191 and #4194. Since #4189, an agent opens a PR ready
-  (never a draft) and queues `gh pr merge --auto --squash`. A merge to main deploys. #4194 recorded Skylar's
+  (never a draft). Since 2026-12-02 it merges on green itself (never `--auto`) and the merge train takes the
+  rest (`AGENTS.md`, Merge policy). A merge to main deploys. #4194 recorded Skylar's
   1:44 PM AST standing approval for the November 30 and December 1 work.
 
 ## How this brief stays current
