@@ -9,7 +9,6 @@
  */
 
 import { supabase } from '../lib/supabase';
-import { explainRefusal } from '../lib/adminOnlyRefusal';
 
 // =====================================================
 // TYPES
@@ -340,7 +339,7 @@ export class MarketIndexService {
         }
       });
 
-      if (error) throw explainRefusal(error);
+      if (error) throw error;
       return data;
     } catch (error) {
       console.error('Error triggering index recalculation:', error);

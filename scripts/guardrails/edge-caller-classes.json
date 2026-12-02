@@ -1,14 +1,18 @@
 {
   "_doc": "Caller class per edge function that passes requireWriteAuth and writes with the service client. Checked by scripts/guardrails/check-write-guard.mjs; classes and rules are in its header.",
-  "open_ceiling": 26,
+  "open_ceiling": 38,
   "functions": {
     "acquire-vehicle": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature"
     },
     "admin-update-vehicle-field": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature"
     },
     "agent-chat": {
       "class": "self",
@@ -67,8 +71,10 @@
       "reason": "an end user calls it on ids it names; ownership helper lands in the row_owner PR"
     },
     "auto-sort-photos": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature"
     },
     "backfill-comments": {
       "class": "service",
@@ -122,16 +128,20 @@
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
     },
     "calculate-market-indexes": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature"
     },
     "calculate-market-trends": {
       "class": "service",
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
     },
     "calculate-vehicle-scores": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature"
     },
     "check-image-vehicle-match": {
       "class": "by_mode",
@@ -309,12 +319,16 @@
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
     },
     "extract-bat-parts-brands": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature"
     },
     "extract-bat-profile-vehicles": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature"
     },
     "extract-bat-seller-location": {
       "class": "service",
@@ -368,8 +382,10 @@
       "reason": "action parts (partsFinder) writes nothing and has its own capped quota; every other action writes vehicles, images and observations from a caller URL or query"
     },
     "extract-facebook-marketplace": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature"
     },
     "extract-gaa-classics": {
       "class": "service",
@@ -380,8 +396,11 @@
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
     },
     "extract-hagerty-listing": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature",
+      "relay": "open: forwards the extracted listing to ingest-observation with the service key; the caller's right to the target is not checked yet (row_owner PR)"
     },
     "extract-jamesedition": {
       "class": "service",
@@ -448,8 +467,10 @@
       "reason": "an end user calls it on ids it names; ownership helper lands in the row_owner PR"
     },
     "generate-vehicle-description": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature"
     },
     "generate-vehicle-diagram": {
       "class": "service",
@@ -542,8 +563,10 @@
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
     },
     "ingest-external-profile": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature"
     },
     "ingest-observation": {
       "class": "public",
@@ -671,8 +694,10 @@
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
     },
     "recommend-parts-for-vehicle": {
-      "class": "service",
-      "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+      "class": "row_owner",
+      "owns": "the id or url the body names",
+      "status": "open",
+      "reason": "called from signed-in UI or app code on main (grep of nuke_frontend/src and apps/, 2026-12-02), so it stays at requireWriteAuth until the row_owner PR adds an ownership check; made service-only and then restored here because that would break a live feature"
     },
     "refine-fb-listing": {
       "class": "service",

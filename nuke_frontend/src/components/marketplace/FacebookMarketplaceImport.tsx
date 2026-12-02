@@ -11,7 +11,6 @@
 import React, { useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/hooks/useAuth";
-import { explainRefusal } from '../../lib/adminOnlyRefusal';
 
 interface ExtractedData {
   year: number | null;
@@ -67,7 +66,7 @@ export default function FacebookMarketplaceImport() {
         },
       });
 
-      if (error) throw explainRefusal(error);
+      if (error) throw error;
       setResult(data);
 
       // If this is owner's listing, show sale form option
