@@ -50,7 +50,7 @@ final class LaborAppraisalTests: XCTestCase {
 
     func testSegmentLinesPrintWordsNotIdentifiers() throws {
         let a = try appraisal()
-        let all = a.segments.flatMap(LaborWords.lines).joined(separator: "\n")
+        let all = a.segments.flatMap { LaborWords.lines($0) }.joined(separator: "\n")
         XCTAssertFalse(all.contains("stage_transition_labor_map"), "a rule identifier reached the screen")
         XCTAssertFalse(all.contains("INT-CARPET-RR"), "an operation code reached the screen")
         XCTAssertFalse(all.contains("not named"))
@@ -68,7 +68,7 @@ final class LaborAppraisalTests: XCTestCase {
         XCTAssertEqual(LaborWords.witness(a.segments[2]), "2 bought; fitted question cannot tell")
         XCTAssertEqual(LaborWords.witnessedHours(a.segments[1]), "Witnessed: fitted, no book hours; minimum unknown, at most 24 h")
         XCTAssertNil(LaborWords.witnessedHours(a.segments[0]), "witnessed hours equal to the segment's are not repeated")
-        XCTAssertTrue(LaborWords.lines(a.segments[2])[0].contains("counted with purchases not seen fitted"))
+        XCTAssertTrue(LaborWords.lines(a.segments[2])[0].contains("counted with work not witnessed"))
     }
 
     func testPartsAreNamedByCatalogPartAndTheRestCounted() throws {
@@ -83,6 +83,20 @@ final class LaborAppraisalTests: XCTestCase {
         var floor = w; floor.max_witnessed = false
         XCTAssertEqual(LaborWords.witnessedTotal(floor), "at least 71 h, typical 81 h")
         XCTAssertNil(LaborWords.witnessedTotal(.init(hours_min: nil, hours_typical: nil, hours_max: 40)))
+        // 20261125033000: a witnessed max that leaves segments unknown is not a bound either.
+        let known = LaborAppraisal.WitnessedTotal(hours_min: 71, hours_typical: 81, hours_max: 92, unknown_min_segments: 4, unknown_max_segments: 4)
+        XCTAssertEqual(LaborWords.witnessedTotal(known), "at least 71 h, typical 81 h")
+        XCTAssertEqual(LaborWords.witnessedUnknown(known), "4 segments with no witnessed minimum, 4 with no witnessed maximum")
+        XCTAssertEqual(LaborWords.witnessedUnknown(.init(unknown_min_segments: 0)), "")
+    }
+
+    func testStepsAndPartsUseTheReadersNames() {
+        let names = LaborNames(transitions: ["t1": .init(label: "Full body block sand")], operations: ["INT-SEATS-RR": .init(name: "Seats R&R (pair)")])
+        XCTAssertEqual(LaborWords.step(LaborStageStep(from_stage: "primed", to_stage: "blocked", transition_id: "t1"), names), "Full body block sand")
+        XCTAssertEqual(LaborWords.step(LaborStageStep(from_stage: "primed", to_stage: "blocked", transition_id: "t2"), names), "primed to blocked")
+        XCTAssertEqual(LaborWords.parts("Fitted parts with a book operation",
+                                        [LaborPart(item_id: "r2", hours: 1, operation_code: "INT-SEATS-RR")], names),
+                       "Fitted parts with a book operation: 1. Seats R&R (pair), 1 h")
     }
 
     func testCoverageCountsPricedSegmentsAndDatesInTheViewersZone() throws {
@@ -94,5 +108,79 @@ final class LaborAppraisalTests: XCTestCase {
         XCTAssertEqual(LaborWords.coverage(a), "4 of 5 segments with hours · Nov 24, 2026")
         ProfileClock.timeZone = TimeZone(identifier: "UTC")!
         XCTAssertEqual(LaborWords.coverage(a), "4 of 5 segments with hours · Nov 25, 2026")
+    }
+
+    func testOnlyExactShopPaperHoursAreAttributed() throws {
+        var segment = try appraisal().segments[0]
+        guard case .attributed = LaborWords.hoursStatus(segment) else { return XCTFail("exact shop-paper hours should be attributed") }
+        segment.hours_max = 51
+        guard case .projected = LaborWords.hoursStatus(segment) else { return XCTFail("a mixed range is projected") }
+        segment.hours_max = segment.paper_hours
+        segment.hours_basis = "book_at_or_above_paper"
+        guard case .projected = LaborWords.hoursStatus(segment) else { return XCTFail("a book range is projected") }
+        segment.hours_basis = "shop_paper"
+        segment.paper_hours = nil
+        guard case .projected = LaborWords.hoursStatus(segment) else { return XCTFail("missing paper hours are not attributed") }
+    }
+
+    func testStoredFoldStatusKeepsStaleAndFailedResultsQualified() throws {
+        let zone = ProfileClock.timeZone
+        defer { ProfileClock.timeZone = zone }
+        ProfileClock.timeZone = TimeZone(identifier: "UTC")!
+        var a = try appraisal()
+        XCTAssertNil(LaborWords.foldStatus(a), "older readers need no invented status")
+        a.state = .init(fresh: true, computed: true, computed_at: a.as_of)
+        XCTAssertNil(LaborWords.foldStatus(a))
+        a.state?.fresh = false
+        XCTAssertEqual(LaborWords.foldStatus(a), "Last calculated Nov 25, 2026. An update is needed.")
+        a.state?.error = "internal error"
+        XCTAssertEqual(LaborWords.foldStatus(a), "Last calculated Nov 25, 2026. The update failed.")
+    }
+
+    func testNotYetComputedFoldDecodesWithoutPretendingThereAreNoWorkRecords() throws {
+        let pending = Data("""
+        {"status":"not_yet_computed","segments":[],"state":{"fresh":false,"computed":false,"error":null}}
+        """.utf8)
+        var a = try JSONDecoder().decode(LaborAppraisal.self, from: pending)
+        XCTAssertEqual(LaborWords.foldStatus(a), "Labor appraisal has not been calculated yet.")
+        a.state?.error = "internal error"
+        XCTAssertEqual(LaborWords.foldStatus(a), "Labor appraisal could not be calculated.")
+    }
+
+    func testPhotoLinksUseOnlyExplicitReassemblyImageReferences() throws {
+        let data = Data("""
+        {"segment":"reassembly","evidence_ids":["00000000-0000-4000-8000-000000000002"],
+         "witness_share":{"pieces":[{"image_id":"00000000-0000-4000-8000-000000000003"}]},
+         "reassembly":{"matched":[
+           {"judgment_id":"00000000-0000-4000-8000-000000000004","image_id":"00000000-0000-4000-8000-000000000001","part":{"name":"Carpet"}},
+           {"judgment_id":"00000000-0000-4000-8000-000000000005","image_id":"not-a-uuid","part":{"name":"Bad reference"}},
+           {"image_id":"00000000-0000-4000-8000-000000000006","part":{"name":"Unverifiable association"}}],
+           "unmatched":[{"part":{"name":"No photo returned"}}]}}
+        """.utf8)
+        let segment = try JSONDecoder().decode(LaborSegment.self, from: data)
+        let links = LaborPhotoReference.from(segment, names: nil)
+        XCTAssertEqual(links.count, 1)
+        XCTAssertEqual(links.first?.imageId.uuidString.lowercased(), "00000000-0000-4000-8000-000000000001")
+        XCTAssertEqual(links.first?.judgmentId.uuidString.lowercased(), "00000000-0000-4000-8000-000000000004")
+        XCTAssertEqual(links.first?.part, "Carpet")
+    }
+
+    func testPhotoLinksRefuseAnotherVehicleOrAccount() throws {
+        let data = Data("""
+        {"vehicle_id":"00000000-0000-4000-8000-000000000001",
+         "segments":[{"segment":"reassembly","reassembly":{"matched":[
+           {"judgment_id":"00000000-0000-4000-8000-000000000004","image_id":"00000000-0000-4000-8000-000000000002"}]}}]}
+        """.utf8)
+        let appraisal = try JSONDecoder().decode(LaborAppraisal.self, from: data)
+        XCTAssertEqual(LaborPhotoReference.from(appraisal, vehicleId: "00000000-0000-4000-8000-000000000001", segment: "reassembly")?.count, 1)
+        XCTAssertNil(LaborPhotoReference.from(appraisal, vehicleId: "00000000-0000-4000-8000-000000000003", segment: "reassembly"))
+        XCTAssertNil(LaborPhotoReference.from(appraisal, vehicleId: "not-a-vehicle", segment: "reassembly"))
+        XCTAssertNil(LaborPhotoReference.from(appraisal, vehicleId: "00000000-0000-4000-8000-000000000001", segment: "engine"))
+        XCTAssertTrue(LaborPhotoAccess.allows(openedAs: nil, current: nil, signedIn: false))
+        XCTAssertTrue(LaborPhotoAccess.allows(openedAs: "a", current: "a", signedIn: true))
+        XCTAssertFalse(LaborPhotoAccess.allows(openedAs: "a", current: "b", signedIn: true))
+        XCTAssertFalse(LaborPhotoAccess.allows(openedAs: "a", current: nil, signedIn: false))
+        XCTAssertFalse(LaborPhotoAccess.allows(openedAs: "a", current: "a", signedIn: false))
+        XCTAssertFalse(LaborPhotoAccess.allows(openedAs: nil, current: "a", signedIn: true))
     }
 }
