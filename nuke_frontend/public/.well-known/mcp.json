@@ -2,12 +2,12 @@
   "name": "Nuke Asset Advisor",
   "description": "Read-only, citation-first MCP for physical assets (vehicles first). Every claim carries sources, event dates, and confidence.",
   "url": "https://nuke.ag/mcp/advisor",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "protocol": "2025-03-26",
   "transport": "streamable-http",
   "authentication": {
-    "required": true,
-    "note": "Listing the tools needs no credential. Calling a tool needs a signed-in administrator's credential for now; each tool reopens to visitors once it is shown to return only public data."
+    "required": false,
+    "note": "No credential needed. The six advisor tools answer visitors from public records only (no private vehicles or owner data, nothing written, no photo analysis); evaluate_listing reads Bring a Trailer listings only for now."
   },
   "tools": [
     "find_asset",
@@ -18,5 +18,23 @@
     "budget_options"
   ],
   "documentation": "https://nuke.ag/llms.txt",
-  "full_connector": "https://nuke.ag/mcp"
+  "full_connector": "https://nuke.ag/mcp",
+  "account_connector": {
+    "name": "Nuke account connection",
+    "url": "https://nuke.ag/mcp",
+    "transport": "streamable-http",
+    "description": "Use this connector for tasks under the user's Nuke account. The user signs in on Nuke and approves the assistant's requested access.",
+    "authentication": {
+      "required": true,
+      "type": "oauth2",
+      "issuer": "https://nuke.ag",
+      "protected_resource_metadata": "https://nuke.ag/.well-known/oauth-protected-resource/mcp",
+      "authorization_server_metadata": "https://nuke.ag/.well-known/oauth-authorization-server",
+      "grant_type": "authorization_code",
+      "code_challenge_method": "S256"
+    },
+    "sign_in_providers": ["facebook", "apple", "google", "github"],
+    "scope_selection": "Request only the permissions needed for the user's task. User sign-in and connector consent are separate steps.",
+    "documentation": "https://nuke.ag/llms.txt"
+  }
 }

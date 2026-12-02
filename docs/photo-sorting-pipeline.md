@@ -114,7 +114,7 @@ Already-filed public photos that do not belong on a vehicle are not deleted and 
 | `held` | photo sits on an **open** `capture_set_review` row |
 | `unsorted` | none of the above (reason is usually `not_scored`) |
 
-There is no ledger state for "document / typ=other / non-vehicle." `typ` lives at `ai_scan_metadata#>>'{classification,image_type}'` and is used by planning (typ `other` / `receipt_document` stay out of clear sets) but does not terminate a row by itself.
+A typ=other photo has no ledger state of its own; it becomes `non_vehicle` only through a verdict in `capture_non_vehicle_log` (person-given via `capture_non_vehicle_review_v1`, or `capture_non_vehicle_auto_v1`, §6.3). `typ` lives at `ai_scan_metadata#>>'{classification,image_type}'` and is used by planning (typ `other` / `receipt_document` stay out of clear sets) but does not terminate a row by itself.
 
 `privacy_promote_v1` (PR #3300, migration `20261115181000`, applied 10 Nov ~13:10 AST) moved already-classified `is_sensitive` unfiled rows to `rejected_personal`, so they now count as `private`. It does not make new judgments, does not touch photo content, and hard-skips empty `image_url` (the 276 privacy-hold class) plus IDs in `capture_privacy_promote_exclude` (the 452-id local backup union, loaded at run time, not committed in the repo). Revert a run with `capture_privacy_promote_revert_v1('<user>', '<run>')`.
 
@@ -172,6 +172,14 @@ Official entry point for a day is `capture_sets_enqueue(p_user, p_day, p_reason)
 Scoring is `capture_sets_score_v3`. It already excludes `is_sensitive`. A set may be **clear** (candidate for the gate) or **review** (reasons such as `no_clear_lead`, `score_below_threshold`, `priors_only`). Finalize writes `capture_set_review` for review sets and leaves clear sets in an `awaiting_gate` chunk.
 
 A historical bug: finalize could mark a plan `applied` when `n_clear = 0` even if `sets = 0`. `arm_new` only fires on new arrivals, so those days never re-armed. On 10 Nov this was 1,153 photos / 361 days (eligible pool after privacy/dup/empty-url filters: **915 photos / 341 days**). Migration `20261114120100` (`capture_sets_arm_empty_applied`, PR #3264) made empty-applied days re-armable, with an epoch table so the same day does not loop. Applied live 10 Nov ~01:57 AST. Rollback: `supabase/sql/revert_20261114120100_capture_replan_empty_applied.sql`.
+
+**Arm on classification** (migration `20261122030000_capture_arm_on_classified`, not yet applied). `capture_sets_arm_new_photos` arms a day when a photo of it arrives (`arrival`) and again when a photo of it finishes classification (`ai_processing_completed_at` inside the cursor window, photos uploaded in the last 14 days; reason `classified`). `capture_sets_drain` defers a due day (moves `requested_at`, plans nothing; the run list shows `deferred: awaiting_classification`) while one of its admitted, stored, non-duplicate photos uploaded in the last 6 hours is still `pending`/`processing`. A `classified` or `read_after_scoring` reason re-plans a day whose last plan the gate refused (`refused_no_new_evidence`), never a day whose plan is still pending. Days planned before their photos were classified are re-queued by `capture_sets_rearm_read_after_scoring_v1(user, run, dry, cap ≤ 50)` (reason `read_after_scoring`; revert `capture_sets_rearm_read_after_scoring_revert_v1(user, run)`).
+
+Classifier-`other` photos: `capture_non_vehicle_auto_v1(user, run, granted_by, dry, cap, day, include_held)` writes a `non_vehicle` verdict to `capture_non_vehicle_log` (signature `capture_non_vehicle_auto_v1/<run>`; the photo row is untouched) when a second reader agrees: the photo has Apple Vision labels, none in the owner's learned vehicle-label set (`capture_vehicle_label_profile(user)`, learned from the owner's gate-approved filed photos vs. private / person-given non_vehicle photos; null below 200 / 50 such photos), no vehicle score and no VIN candidate. Rows without a stored picture, privacy-excluded ids, sensitive / duplicate / superseded / rejected rows and photos with any live verdict are never taken. The drain runs it for each drained day under that day's run id only when `capture_landing_config.auto_non_vehicle_granted_by` is set (null by default). Revert a run with `capture_non_vehicle_review_revert_v1(user, run)`.
+
+Upload status (same migration): `capture_upload_status_upsert` shows a metadata-only row (empty `image_url`) or a duplicate as `done` with `step_detail.terminal` = `metadata_only` / `duplicate`, and a classified photo never as `failed`; `report_capture_step(…, 'failed', …)` for a photo already classified keeps the step and stores the error as `step_detail.post_classification_error`. `flag_duplicate_image` marks a phone (`capture_relay_ios`) duplicate re-send `skipped` at insert (`ai_scan_metadata.skipped = duplicate_at_insert`). `capture_upload_status_resync_v1(user, since, dry)` re-derives existing status rows. Rollback: `supabase/sql/revert_20261122030000_capture_arm_on_classified.sql`.
+
+**Camera fields and handset session** (migration `20261122210000_capture_exif_complete`). `derive-image-exif` with `mode: "complete"` reads, from the head of the stored JPEG or HEIC (`camera.ts`), Make, Model, Software, LensMake, LensModel and Apple's MakerNote ContentIdentifier, BurstUUID and RunTime (flags, value, epoch, timescale), and derives `capture_session.anchor_at` (the file's DateTimeOriginal minus RunTimeValue / RunTimeScale; RunTime pauses while the phone sleeps, so within one boot uptime only grows and a reboot resets it). `capture_exif_complete_v1(user, run, granted_by, items, dry)` adds only absent keys to `vehicle_images.exif_data` and marks each examined row `exif_data.exif_completeness` (run, granted_by, keys, was_null); it never writes taken_at, a clock key or GPS, and skips empty-url, privacy-excluded, sensitive and rejected_personal rows. Dry by default, 50 items a call. Revert a run with `capture_exif_complete_revert_v1(user, run)`.
 
 Related earlier landing fixes, also live-applied (some still draft / unmerged):
 
@@ -1420,3 +1428,69 @@ Gallery hygiene and identity (does not shrink unsorted, but unblocks later visua
 - Scripts and artifacts under `/workspace/sortrun`: `gate_reader.py`, `drain_loop.py`, `ledger_now.py`, `emptyplan/*`, `fingerprint/*`, `lookalike_pilot/*`, `garage/gallery_pollution_audit.md`, `garage/visual_identity_recheck_v1.md`, `garage/gross_mismatch_v1/*`, `held/same_scene_dryrun.py`, `ingest_audit/`, `unsorted/breakdown.json`, `unsorted/fresh_20261110/*`, `stamp_dto_pr/BRIEF.md`, `receipt_order_fix/`, `ledger_live_def.txt`
 - Repository: `github.com/sss97133/nuke` — especially `docs/receipt-work-contract.md`, `supabase/migrations/20261020001000_vehicle_image_review_holds.sql`, `supabase/migrations/20261109070000_rederive_ownership_roles.sql`, `scripts/ownership/rederive-ownership-roles.mjs`, `scripts/receipt-work/reconcile-receipt-work.mjs`, `scripts/photo-pipeline/local_image_analysis.py`, `scripts/iphoto-intake.mjs`, and the PRs in §20
 - Live read-only ledger and producer verifies on Supabase project `qkgaybvrernstplzjaam` (10 Nov 2026, last official in-database pass ~18:44 AST, after the typ-other restore and refused-day batch 3)
+
+## 23. Library coverage: the completion metric (2026-11-17)
+
+"Unsorted = 0" in `capture_ledger_states` only covers photos that already reached Nuke. It is not the same as "every photo from the last nine years is sorted". On 2026-11-17 Skylar asked "are all images from the last 9 years sorted? Your metric is flawed". The metric is now per capture month, and it is measured against a count of the library.
+
+**Definition (`capture_library_coverage_v1(p_uid, p_tz='America/Los_Angeles', p_from='2017-01-01', p_to)`, service role, #3555, live 2026-11-17).** Each capture month gets one row, plus an `undated` row:
+- `library_count`: the library census count L. It is taken from `library_inventory_census` and never derived from Nuke rows. The status is one of `unknown_no_census`, `limited_scope_lower_bound`, `max_of_origins_lower_bound` or `census`.
+- `census_age_hours`: how fresh the census is.
+- `sorted`: on_vehicle, private, pulled, non_vehicle, junk, duplicate or no_file.
+- `held_for_review`: held or unverified. This counts as **not** sorted.
+- `in_nuke_unsorted`: unsorted, failed or waiting.
+- `kept_as_evidence`, `counted_elsewhere`, `pending` and `gave_up` come from the phone's `library_inventory` drain states.
+- `unowned_linked_rows`: rows in a library source that have no `user_id` but are linked to him (documented_by, imported_by, or on his vehicles). The ledger does not count these.
+- `coverage_pct = (sorted + kept_as_evidence + counted_elsewhere) / L`. It is NULL unless there is a full census.
+
+**Done** means that every month has a fresh full census, with `pending = 0`, `in_nuke_unsorted = 0`, `unowned_linked_rows = 0`, and `coverage_pct` explained to 100%.
+
+**Census producers.**
+- Phone: `library_inventory_record_census` from LibraryInventory, at the start of each full run (#3557, not on the phone yet).
+- Mac Photos: `scripts/photo-library-census-mac.mjs` via `library_inventory_record_census_for` (#3557; run it on the Mac). Each origin is its own row. The month value is the max over origins and is shown as a lower bound until the reconciler joins assets by `cloud_identifier`.
+
+**Report.** `dotenvx run -- node scripts/photo-library-coverage.mjs [--json]`
+
+**Revert.** `supabase/sql/revert_20261117140000_library_coverage_v1.sql`. It refuses while census rows or non-phone inventory rows exist.
+
+**First live read (2026-11-17, America/Los_Angeles months, 2017-01 to 2026-11):** library count unknown for every month, because no census has been taken yet.
+
+| year | Nuke rows | sorted | held for review | unsorted | unowned linked |
+|---|---:|---:|---:|---:|---:|
+| 2017 | 1,672 | 441 | 1,229 | 2 | 2 |
+| 2018 | 4,144 | 763 | 3,377 | 4 | 29 |
+| 2019 | 2,585 | 507 | 2,076 | 2 | 0 |
+| 2020 | 1,464 | 1,142 | 322 | 0 | 20 |
+| 2021 | 2,260 | 2,106 | 154 | 0 | 1,076 |
+| 2022 | 798 | 725 | 73 | 0 | 451 |
+| 2023 | 1,022 | 967 | 55 | 0 | 772 |
+| 2024 | 3,871 | 3,271 | 600 | 0 | 2,058 |
+| 2025 | 4,943 | 4,213 | 730 | 0 | 4,013 |
+| 2026 | 6,841 | 4,826 | 2,014 | 1 | 1,845 |
+| undated | 43 | 31 | 12 | 0 | 5,392 |
+| total | 29,643 | 18,992 | 10,642 | 9 | 15,658 |
+
+The phone counted about 76K images at ignition. Nuke's owned rows from 2017 onward come to 29,643, so at least about 46K library photos never reached Nuke, or reached it without an owner.
+
+**Unowned archive rows (#3556, not live).** `capture_archive_owner_attribution_v1` stamps `user_id` only when the row records `documented_by_user_id = him`. It skips any conflicting attribution, private, privacy-hold, empty-url, superseded or primary rows, and any row on a vehicle that is not his. It is signed and capped at 50 per run, with revert-by-run through `capture_archive_owner_revert_v1`. Dry-run counts, read-only:
+
+| source | eligible | skipped |
+|---|---:|---|
+| hd_archive | 1,901 | superseded 633, other_vehicle 67, primary 1 |
+| iphoto | 1,114 | no owner evidence 462, other_vehicle 308, primary 3, superseded 1 (rule seeded with apply off) |
+| ssd_blast | 0 | 33,927 have no recorded owner evidence |
+| ssd_export | 0 | 11,088 have no recorded owner evidence |
+
+What would prove ownership for each source:
+- **ssd_blast:** the original intake run log or path, or a sha256 match to his owned rows (226 hash matches so far).
+- **ssd_export:** a content match, because these rows have no hash, no clock, and uuid names that match nothing.
+- **iphoto:** the same documented_by rule, after a review of the album-stamp history.
+
+**Blocked:** the `no-new-photo-reader` guardrail requires the owner's approval for the new photo-keyed revert log `capture_archive_owner_log` (an entry in `scripts/guardrails/photo-stores.allow.json`).
+
+**Matcher dry run (2026-11-17, no writes).** The source pairs are L = ledger, S = ssd_blast, E = ssd_export, H = hd_archive and I = unowned iphoto.
+- **No iCloud ids anywhere.** Nothing stores an iCloud id, and device-id matches are rare (I→L 47, L→L 1,144).
+- **Content hash:** S→L 226, S→S 3,487, L→L 2,801.
+- **Name + size:** H→I 747, I→H 659, H→L 63.
+- **Exact time:** this is proposal-only and needs a dhash/size check: S→L 9,664, L→S 11,116, S→I 848, S→H 589.
+- **E matches nothing** by any key.

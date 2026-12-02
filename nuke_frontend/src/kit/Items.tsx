@@ -12,6 +12,16 @@ import { optimizeImageUrl } from '../lib/imageOptimizer';
  * A missing item names the evidence that would establish it.
  */
 
+/**
+ * Whether the reader's working shows: what evidence is still needed, the rule and equation behind an item, examinations,
+ * and sources that are only this record restating itself. A public page shows the value, status and real sources; an
+ * admin also sees the working. Default true so every page outside the vehicle profile renders as before.
+ */
+export const ItemInternals = React.createContext(true);
+
+/** A source that is only the vehicle's own record (no outside document or link). Not provenance a visitor can follow. */
+const isSelfRecord = (s: FacetItemSource) => s.class === 'record' && !(s.url && /^https?:\/\//i.test(s.url));
+
 const FACET_TITLE: Record<FacetItem['facet'], string> = { decode: 'Decoded', as_built: 'As built', current: 'Current', derived: 'Derived' };
 /** Key segments that place the item (its facet, or the source list it belongs to), not its name. */
 const FACET_SEGMENTS = new Set(['as_built', 'current', 'derived', 'sources']);
@@ -114,7 +124,9 @@ function SourceLine({ source }: { source: FacetItemSource }) {
   </li>;
 }
 
-function Sources({ sources }: { sources: FacetItemSource[] }) {
+function Sources({ sources: all }: { sources: FacetItemSource[] }) {
+  const internals = React.useContext(ItemInternals);
+  const sources = internals ? all : all.filter(s => !isSelfRecord(s));
   if (!sources.length) return null;
   return <ul className="k-item__sources">{sources.map((s, i) => <SourceLine key={`${s.witness?.id ?? s.slug ?? s.label}-${i}`} source={s} />)}</ul>;
 }
@@ -138,6 +150,7 @@ function EquationLine({ equation }: { equation: Record<string, unknown> }) {
 /** One item: name, value and status on one row, then its sources, rule or equation, and what would establish it. */
 export function ItemRow({ item, after }: { item: FacetItem; after?: React.ReactNode }) {
   const value = valueText(item.value, item.unit);
+  const internals = React.useContext(ItemInternals);
   return <div className="k-item" data-key={item.key} data-status={item.status}>
     <div className="k-row">
       <Text role="label">{itemLabel(item)}</Text>
@@ -149,15 +162,32 @@ export function ItemRow({ item, after }: { item: FacetItem; after?: React.ReactN
     {item.stated && <Text role="caption" as="p" className="k-item__line">Stated: {item.stated}</Text>}
     {item.sides?.length ? <ul className="k-item__sides">{item.sides.map((side, i) => <li key={i}>
       <Text role="body">{valueText(side.value) ?? 'No value'}</Text>
+      {side.witnesses != null && <Text role="caption"> · {side.witnesses} {side.witnesses === 1 ? 'witness' : 'witnesses'}</Text>}
       <Sources sources={side.sources} />
     </li>)}</ul> : <Sources sources={item.sources} />}
+    {item.agreement?.readings != null && <Text role="caption" as="p" className="k-item__line">
+      {[`${item.agreement.readings} ${item.agreement.readings === 1 ? 'reading' : 'readings'}`,
+        item.agreement.photos != null ? `${item.agreement.photos} ${item.agreement.photos === 1 ? 'photo' : 'photos'}` : null,
+        item.agreement.families != null ? `${item.agreement.families} reader ${item.agreement.families === 1 ? 'family' : 'families'}` : null,
+      ].filter(Boolean).join(' · ')}
+    </Text>}
+    {item.agreement?.readings == null && item.status === 'claim' && (item.agreement?.sources ?? 0) > 1 && <Text role="caption" as="p" className="k-item__line">
+      {[`${item.agreement!.sources} sources agree`,
+        item.agreement!.source_families != null ? `${item.agreement!.source_families} ${item.agreement!.source_families === 1 ? 'source family' : 'source families'}` : null,
+      ].filter(Boolean).join(' · ')}
+    </Text>}
+    {item.status === 'established' && item.basis?.code && <Text role="caption" as="p" className="k-item__line">
+      {[`Established by: ${item.basis.label ?? codeText(item.basis.code)}`,
+        item.basis.code.startsWith('independent.') && item.basis.sources != null ? `${item.basis.sources} sources` : null,
+      ].filter(Boolean).join(' · ')}
+    </Text>}
     {item.candidates?.length ? <ul className="k-item__sides">{item.candidates.map((c, i) => <li key={i}>
       <Text role="body">{[c.code, ratioText(c.gears), c.reverse != null ? `reverse ${ratioText(c.reverse)}` : null,
         c.countershaft_in ? `${c.countershaft_in} in countershaft` : null].filter(Boolean).join(' · ')}</Text>
       {typeof c.citation_url === 'string' && /^https?:\/\//i.test(c.citation_url) &&
         <Text role="caption"> <a href={c.citation_url} target="_blank" rel="noreferrer">{String(c.citation_title ?? 'citation')}</a></Text>}
     </li>)}</ul> : null}
-    {item.examined?.length ? <ul className="k-item__sides">{item.examined.map((e, i) => <li key={i}>
+    {internals && item.examined?.length ? <ul className="k-item__sides">{item.examined.map((e, i) => <li key={i}>
       <Text role="caption">Examined: {codeText(String(e.result ?? e.method ?? ''))} · {day(e.observed_at as string)}</Text>
     </li>)}</ul> : null}
     {item.availability?.length ? <ul className="k-item__sides">{item.availability.map((a, i) => <li key={String(a.rule_id ?? i)}>
@@ -169,9 +199,9 @@ export function ItemRow({ item, after }: { item: FacetItem; after?: React.ReactN
         <Text role="caption" as="p" className="k-item__line"><a href={a.citation_url} target="_blank" rel="noreferrer">{String(a.citation_title ?? 'citation')}</a>
           {typeof a.citation_locator === 'string' && ` · ${a.citation_locator}`}</Text>}
     </li>)}</ul> : null}
-    {item.rule && <RuleLine rule={item.rule} />}
-    {item.equation && <EquationLine equation={item.equation} />}
-    {item.needed && item.status !== 'established' && <Text role="caption" as="p" className="k-item__line">Needed: {item.needed}</Text>}
+    {internals && item.rule && <RuleLine rule={item.rule} />}
+    {internals && item.equation && <EquationLine equation={item.equation} />}
+    {internals && item.needed && item.status !== 'established' && <Text role="caption" as="p" className="k-item__line">Needed: {item.needed}</Text>}
     {after}
   </div>;
 }

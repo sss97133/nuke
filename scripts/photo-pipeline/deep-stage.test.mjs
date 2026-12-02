@@ -12,7 +12,7 @@ import { childCarriesOnlyEnumAndPointers, projectImageProperties } from '../lib/
 import { stageSchema } from '../lib/byok-stage-schema.mjs';
 import {
   AUTOMATIC_METHOD, AUTOMATIC_NOTES, AUTOMATIC_TIER, DEFAULT_MODEL, OPEN_QUESTION_PATTERNS, STATE_STANDARD, admitsFingerprint, admitsFrom, automaticMethod, automaticProvenance, buildEnvelope, countReceipt, deepPrompt, deepReadFrame,
-  PRINT_WORDS, REFUSAL_STREAK_STOP, refusalStreak, saysPictureOfPicture, thinNarrative, thinVerdict, thinViolation,
+  PLACE_SCENES, PRINT_WORDS, REFUSAL_STREAK_STOP, refusalStreak, saysPictureOfPicture, sceneForAutomatic, thinNarrative, thinVerdict, thinViolation,
   cliStats, claimAndWork, deepChildEnv, eligibilityHold, intakeShape, keyedValuesForFrame, leanClaudeArgs, newRunId, newStageSummary, readOnce, subscriptionEnv, verdictFromCliOutput, QUESTION_TOKENS, standingReadingHold, standingReadingQuery,
   PROJECTION_WORDS, finishedLanding, ownReading, ownReadingQuery, projectionAnswer,
 } from './deep-stage.mjs';
@@ -110,6 +110,36 @@ test('a thin verdict: no admitted set posts nothing; a reading that cannot name 
     'a value a read left out is said as unknown: the intake refuses a question that names any word outside the closed values');
 });
 
+test('a place-named scene is posted as body_exterior, so agreed rust and paint are not dropped; a VIN plate is unchanged', () => {
+  const admits = { scene_type: ADMITS.scene_type, rust_severity: ['surface', 'none'], paint_state: ['aged', 'clear', 'primer', 'bare_metal'] };
+  const booth = (over = {}, state = {}) => verdict({ scene_type: 'paint_booth', ...over }, { rust_severity: 'surface', paint_state: 'aged', completeness: 'unknown', ...state });
+  const r = thinVerdict(booth(), booth({ confidence: 0.7, narrative_one_line: 'A Chevelle in a paint booth with surface rust on the quarter.' }), admits);
+  assert.deepEqual(r.posted, { scene_type: 'body_exterior', rust_severity: 'surface', paint_state: 'aged' });
+  assert.deepEqual(r.values.scene_type, { first: 'paint_booth', second: 'paint_booth' }, 'the receipt keeps the words each pass used');
+  assert.equal(r.agreed, true);
+  assert.deepEqual(r.verdict.open_questions, []);
+  assert.equal(r.verdict.narrative_one_line, 'Automatic read: scene body_exterior; rust surface; paint aged.');
+  assert.deepEqual(r.errors, []);
+  assert.equal(thinViolation(r.verdict, admits), null);
+  // one pass already used the vehicle region: they agree
+  const mixed = thinVerdict(booth(), verdict({ scene_type: 'body_exterior' }, { rust_severity: 'surface', paint_state: 'aged', completeness: 'unknown' }), admits);
+  assert.deepEqual(mixed.posted, { scene_type: 'body_exterior', rust_severity: 'surface', paint_state: 'aged' });
+  assert.equal(mixed.agreed, true);
+  // a VIN plate close-up is not a place scene: still posts nothing, including agreed rust and paint
+  const plate = thinVerdict(verdict({ scene_type: 'data_plate' }, { rust_severity: 'surface', paint_state: 'aged' }), verdict({ scene_type: 'data_plate' }, { rust_severity: 'surface', paint_state: 'aged' }), admits);
+  assert.deepEqual(plate.posted, { scene_type: 'unknown', rust_severity: 'unknown', paint_state: 'unknown' });
+  assert.ok(plate.verdict.open_questions.includes('Both reads say scene_type is data_plate; this reader may not post that value yet.'));
+  for (const place of PLACE_SCENES) {
+    assert.equal(sceneForAutomatic(place, admits), 'body_exterior', place);
+    const p = thinVerdict(verdict({ scene_type: place }, { rust_severity: 'unknown', paint_state: 'aged' }), verdict({ scene_type: place }, { rust_severity: 'unknown', paint_state: 'aged' }), admits);
+    assert.deepEqual(p.posted, { scene_type: 'body_exterior', rust_severity: 'unknown', paint_state: 'aged' }, place);
+  }
+  assert.equal(sceneForAutomatic('data_plate', admits), 'data_plate');
+  assert.equal(sceneForAutomatic('paint_booth', { scene_type: [] }), 'paint_booth', 'no admitted body_exterior: the token is unchanged');
+  assert.match(STATE_STANDARD, /SCENE TYPE: THE VEHICLE REGION, NOT THE ROOM/);
+  assert.match(STATE_STANDARD, /paint booth/);
+});
+
 test('the shared cases: the reader builds each accepted verdict, and its own rule refuses each refused one', () => {
   const ids = { image_id: FIXTURE.accepted[0].image_id, vehicle_id: FIXTURE.accepted[0].vehicle_id };
   const read = (scene, state, extra = {}) => verdict({ ...ids, scene_type: scene, ...extra }, state);
@@ -118,7 +148,7 @@ test('the shared cases: the reader builds each accepted verdict, and its own rul
     thinVerdict(read('undercarriage', { rust_severity: 'none', paint_state: 'unknown', completeness: 'unknown' }, { confidence: 0.55, presence: { person: true, dog: false, place_hint: null } }),
       read('data_plate', { rust_severity: 'none', paint_state: 'unknown', completeness: 'unknown' }, { confidence: 0.6, presence: { person: true, dog: false, place_hint: null } }), ADMITS),
     thinVerdict(read('body_exterior', { rust_severity: 'unknown', paint_state: 'clear', completeness: 'assembled' }, { confidence: 0.8 }), read('body_exterior', { rust_severity: 'unknown', paint_state: 'clear', completeness: 'assembled' }, { confidence: 0.8 }), ADMITS),
-    // a scene value of the grammar that the guard's first word list left out (off_property): the question must be storable
+    // a place-named scene of the grammar (off_property) is posted as body_exterior, the vehicle region this reader admits
     thinVerdict(read('off_property', { rust_severity: 'unknown', paint_state: 'unknown', completeness: 'partial' }, { confidence: 0.7 }), read('off_property', { rust_severity: 'unknown', paint_state: 'unknown', completeness: 'unknown' }, { confidence: 0.8 }), ADMITS),
   ];
   assert.equal(FIXTURE.accepted.length, built.length);
@@ -141,6 +171,35 @@ test('the admitted set is the database row; its fingerprint is part of the metho
   assert.equal(admitsFingerprint({ ...ADMITS, scene_type: [...ADMITS.scene_type].reverse() }), admitsFingerprint(ADMITS), 'order does not matter');
   assert.match(automaticMethod(ADMITS), /; pixels only, v2; admits [0-9a-f]{8}$/);
   assert.ok(automaticMethod(ADMITS).length <= 200, 'inside the intake\'s text limit');
+});
+
+test('when the database admits rust none and paint aged, an agreed pair is posted; assembly stays unpublished on the thin parent', () => {
+  const wide = {
+    ...ADMITS,
+    rust_severity: ['none', 'surface', 'pitting', 'perforation'],
+    paint_state: ['bare_metal', 'primer', 'sealer', 'base', 'clear', 'aged'],
+  };
+  const first = verdict({ scene_type: 'body_exterior' }, { rust_severity: 'none', paint_state: 'aged', completeness: 'assembled' });
+  const second = verdict({ scene_type: 'body_exterior' }, { rust_severity: 'none', paint_state: 'aged', completeness: 'assembled' });
+  const r = thinVerdict(first, second, wide);
+  assert.equal(r.errors.length, 0);
+  assert.deepEqual(r.posted, { scene_type: 'body_exterior', rust_severity: 'none', paint_state: 'aged' });
+  assert.equal(r.verdict.state_observations.completeness, 'unknown', 'assembly state is still not posted on the thin parent');
+  assert.equal(thinViolation(r.verdict, wide), null);
+  const stored = {
+    id: '30000000-0000-4000-8000-000000000002', kind: 'condition', is_superseded: false, vehicle_id: r.verdict.vehicle_id,
+    confidence: 'medium', confidence_score: 0.6, agent_model: 'claude-sonnet-5-5', agent_tier: AUTOMATIC_TIER,
+    extraction_method: 'reviewed_image_analysis_v1', observed_at: '2026-11-20T18:05:00.000Z', ingested_at: '2026-11-20T18:05:03.123456+00:00',
+    structured_data: { ...r.verdict, analysis_kind: 'image_deep_byok', witness_image_id: r.verdict.image_id, is_inferred: true },
+  };
+  const image = { id: r.verdict.image_id, vehicle_id: r.verdict.vehicle_id, is_sensitive: false, is_superseded: false,
+    is_duplicate: false, is_document: false, vision_gate_status: 'approved', image_vehicle_match_status: 'match' };
+  const keyed = projectImageProperties(stored, image, { releaseIntentOnlyClarification: true });
+  assert.equal(keyed.deferred, null);
+  assert.deepEqual(keyed.claims.map((c) => [c.property_key, c.structured_data[c.property_key]]), [
+    ['image_visible_rust_severity', 'none'],
+    ['image_visible_paint_stage', 'aged'],
+  ]);
 });
 
 test('a thin reading keys: the row the intake stores for it projects exactly its posted rust value, through the one-photo route only', () => {
@@ -283,6 +342,13 @@ test('a photo that no longer satisfies the intake is not read', () => {
   // what is not a stamp object does not hold the photo (the intake's rule reads the same: jsonb_typeof = 'object')
   for (const notAStamp of [null, undefined, 'engine_bay', [], 0, false]) assert.equal(eligibilityHold({ ...ok, deep_stamp: notAStamp }), null, JSON.stringify(notAStamp));
   assert.equal(eligibilityHold(null), 'photo_not_found');
+  // the owner's own cached Photos preview is read like any filed photo (image_stage_custody_external, 20261124214000)
+  const preview = { ...ok, is_external: true, user_id: VEHICLE, source: 'iphoto', rendition_contract: 'photos_cached_preview_v1' };
+  assert.equal(eligibilityHold(preview), null);
+  for (const over of [{ user_id: null }, { source: 'user_upload' }, { rendition_contract: null }, { rendition_contract: 'photos_original_v1' }]) {
+    assert.equal(eligibilityHold({ ...preview, ...over }), 'external', JSON.stringify(over));
+  }
+  assert.equal(eligibilityHold({ ...preview, vehicle_id: null }), 'unfiled', 'an unfiled preview is still held');
 });
 
 test('one CLI answer: valid on its own means the grammar, the identity and validateVerdict', () => {
@@ -354,6 +420,8 @@ test('two agreeing reads: the row is snapshotted before the download, both reads
   assert.equal(calls.rest[1], standingReadingQuery(IMAGE));
   assert.equal(standingReadingQuery(IMAGE), `vehicle_observations?select=id,kind,is_superseded,agent_tier&structured_data->>analysis_kind=eq.image_deep_byok&structured_data->>image_id=eq.${IMAGE}&kind=eq.condition&is_superseded=not.is.true&or=(agent_tier.is.null,agent_tier.neq.subscription automatic)&limit=1`);
   assert.match(calls.rest[0], /select=id,vehicle_id,image_url,updated_at,/);
+  // the columns custodyExternal reads (an owner's cached preview is read like any filed photo)
+  assert.match(calls.rest[0], /,user_id,source,rendition_contract:exif_data->source_rendition->>contract,is_external,/);
   assert.match(calls.rest[0], /id=eq\.10000000-0000-4000-8000-000000000001$/);
   assert.equal(calls.ask.length, 2);
   for (const a of calls.ask) {
@@ -593,7 +661,8 @@ test('the words a question may name are the grammar\'s closed values, the list t
     assert.ok(words.every((w) => guard.includes(w)), q);
     assert.ok(OPEN_QUESTION_PATTERNS.some((p) => p.test(q)), q);
   }
-  assert.ok(odd.verdict.open_questions.includes('Both reads say scene_type is off_property; this reader may not post that value yet.'));
+  assert.equal(odd.posted.scene_type, 'body_exterior', 'a place-named scene is posted as the vehicle region, not left unknown');
+  assert.equal(odd.verdict.open_questions.includes('Both reads say scene_type is off_property; this reader may not post that value yet.'), false);
   assert.ok(odd.verdict.open_questions.includes('Two independent reads of this photo disagree on rust_severity: unknown vs surface; posted as unknown.'));
   assert.ok(odd.verdict.open_questions.length <= 8);
 });

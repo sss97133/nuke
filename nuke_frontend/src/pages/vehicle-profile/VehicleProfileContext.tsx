@@ -16,6 +16,7 @@ import { useAdminAccess } from '../../hooks/useAdminAccess';
 import { useViewHistory } from '../../hooks/useViewHistory';
 import { auctionSourceUrlVariants, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult } from './buildAuctionPulse';
 import { loadVehicleImpl, selectBestHeroImage, type RpcLoadResult, type TimelineReadState } from './loadVehicleData';
+import { isPromoGraphic } from './imageFilterUtils';
 import { resolveVehicleImages } from './resolveVehicleImages';
 import { isVerifiedOwnerOf } from './ownerStatus';
 import { withTimeout } from '../../lib/withTimeout';
@@ -882,6 +883,8 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
           });
           return keep.length > 0 ? keep : urls;
         };
+        const firstPhotograph = (arr: string[]): string | undefined =>
+          arr.find((url) => !isPromoGraphic(url)) || arr[0];
 
         // Check localStorage cache first
         try {
@@ -892,7 +895,10 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
               const urls = filterNonPhotoUrls(parsed.filter((u: any) => typeof u === 'string' && u.startsWith('http')));
               if (urls.length > 0) {
                 setFallbackListingImageUrls(urls);
-                if (!leadImageUrl && !heroResolvedRef.current && urls[0]) setLeadImageUrl(urls[0]);
+                {
+                  const photo = firstPhotograph(urls);
+                  if (!leadImageUrl && !heroResolvedRef.current && photo) setLeadImageUrl(photo);
+                }
                 return;
               }
             }
@@ -918,7 +924,10 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
             if (filtered.length > 0) {
               setFallbackListingImageUrls(filtered);
               try { window.localStorage.setItem(cacheKey, JSON.stringify(filtered.slice(0, 250))); } catch { /* ignore */ }
-              if (!leadImageUrl && !heroResolvedRef.current && filtered[0]) setLeadImageUrl(filtered[0]);
+              {
+                const photo = firstPhotograph(filtered);
+                if (!leadImageUrl && !heroResolvedRef.current && photo) setLeadImageUrl(photo);
+              }
             }
           } catch { /* ignore */ }
           return;
@@ -937,7 +946,10 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
         if (filtered.length > 0) {
           setFallbackListingImageUrls(filtered);
           try { window.localStorage.setItem(cacheKey, JSON.stringify(filtered.slice(0, 250))); } catch { /* ignore */ }
-          if (!leadImageUrl && !heroResolvedRef.current && filtered[0]) setLeadImageUrl(filtered[0]);
+          {
+                const photo = firstPhotograph(filtered);
+                if (!leadImageUrl && !heroResolvedRef.current && photo) setLeadImageUrl(photo);
+              }
         }
       } catch { /* ignore */ }
     })();
@@ -1004,6 +1016,8 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
       try {
         const { data: auth } = await supabase.auth.getUser();
         const uid = auth?.user?.id || null;
+        // Presence is a signed-in user's own row (20261125091500): an anonymous upsert is refused, so none is sent.
+        if (!uid) return;
         await supabase.from('user_presence').upsert(
           { vehicle_id: vehicle!.id, user_id: uid, last_seen_at: new Date().toISOString() },
           { onConflict: 'vehicle_id,user_id' },
