@@ -36,6 +36,9 @@ struct VehicleHeaderRow: Decodable, Identifiable, Hashable {
     /// The record's image count (denormalized on vehicles, kept by triggers): the population the
     /// gallery's loaded rows are a window onto. Optional: the search door's rows do not carry it.
     var image_count: Int? = nil
+    var is_public: Bool? = nil
+    var deleted_at: String? = nil
+    var merged_into_vehicle_id: UUID? = nil
 
     /// "YEAR MAKE MODEL TRIM" — only the parts that exist, never a lone "—".
     var title: String {
@@ -360,6 +363,11 @@ struct VehicleDetailView: View {
     var debugOpenField: String? = nil
     @Environment(\.dismiss) private var dismiss
 
+    @EnvironmentObject private var saveSelection: VehicleSaveSelection
+    @EnvironmentObject private var saveSession: SessionStore
+    @Environment(\.savedVehicleBeingViewed) private var savedVehicleBeingViewed
+    @State private var profileSaveHost = UUID()
+
     @State private var vehicle: VehicleHeaderRow?
     @State private var specs: [VehicleSpec] = []   // get_vehicle_specs: fact vs facade
     @State private var valuation: VehicleValuation?  // get_vehicle_valuation: comp-based estimate + basis
@@ -453,7 +461,7 @@ struct VehicleDetailView: View {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button("Done") { dismiss() }
                             }
-                            ToolbarItem(placement: .topBarTrailing) { shareButton }
+                            ToolbarItemGroup(placement: .topBarTrailing) { saveButton; shareButton }
                         }
                         // This sheet owns its stack, so register the vehicle
                         // destination here too — a cohort comp row drills to that
@@ -468,10 +476,11 @@ struct VehicleDetailView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbarBackground(.hidden, for: .navigationBar)
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) { shareButton }
+                        ToolbarItemGroup(placement: .topBarTrailing) { saveButton; shareButton }
                     }
             }
         }
+        .modifier(VehicleSaveHost(id: profileSaveHost))
         .task(id: vehicleId) { await load() }
         .task(id: vehicleId) { if mapContext == nil { await loadHero() } }
         .task(id: vehicle?.primary_image_url) { if mapContext == nil { await loadCover() } }
@@ -1283,6 +1292,16 @@ struct VehicleDetailView: View {
         .disabled(renderingShare)
     }
 
+    @ViewBuilder private var saveButton: some View {
+        if let vehicle, vehicle.id != savedVehicleBeingViewed, vehicle.is_public == true,
+           vehicle.id == UUID(uuidString: vehicleId), vehicle.deleted_at == nil, vehicle.merged_into_vehicle_id == nil {
+            Button("Save to collection", systemImage: "bookmark") {
+                saveSelection.select(vehicle.id, title: vehicle.title, viewer: saveSession.viewerId,
+                                     host: profileSaveHost)
+            }
+        }
+    }
+
     /// Compose the shareable card (image + the nuke.ag URL) and present the sheet.
     /// Fired by the nav-bar share button.
     private func shareRecord() {
@@ -1907,7 +1926,7 @@ struct VehicleDetailView: View {
             // One select covers header + spec table.
             let rows: [VehicleHeaderRow] = try await SupabaseService.client
                 .from("vehicles")
-                .select("id,year,make,model,trim,city,state,primary_image_url,image_count")
+                .select("id,year,make,model,trim,city,state,primary_image_url,image_count,is_public,deleted_at,merged_into_vehicle_id")
                 .eq("id", value: vehicleId)
                 .limit(1)
                 .execute()

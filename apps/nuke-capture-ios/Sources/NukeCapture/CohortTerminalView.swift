@@ -14,8 +14,7 @@
 // `populated` flag from the RPC; a false flag renders an HONEST empty line ("Not
 // recorded yet"), NEVER a fabricated number or a bare "—" posing as data (the
 // cardinal rule). Every comp row DRILLS to its VehicleDetailView source (C10) via
-// the SAME .navigationDestination(for: VehicleHeaderRow.self) the host stack
-// already registers — the cohort is a lens onto real records, not a dead-end
+// its retained vehicle ID — the cohort is a lens onto real records, not a dead-end
 // dashboard. Proven substrate aggregates and projected/modeled values stay
 // visually distinct (a quarterly median is labeled as flow, never as a price).
 
@@ -442,16 +441,17 @@ struct CohortTerminalView: View {
     }
 
     // ─── COMPS — the real recent sales behind the median. Each row DRILLS to its
-    // VehicleDetailView via the host stack's .navigationDestination(for:
-    // VehicleHeaderRow.self) — built from the comp's vehicle_id, so the cohort is
+    // VehicleDetailView using the comp's vehicle_id, so the cohort is
     // a lens onto real records, not a terminal page. A comp without a vehicle_id
     // renders as a non-drillable record line (honest: nothing to drill to).
     @ViewBuilder private func compsSection(_ c: CohortTerminal.Comps?) -> some View {
         Section(c?.n.map { "COMPARABLE SALES · \(int($0))" } ?? "COMPARABLE SALES") {
             if let c, c.populated == true, let rows = c.rows, !rows.isEmpty {
                 ForEach(rows) { comp in
-                    if let vid = comp.vehicle_id, let header = headerRow(for: comp, id: vid) {
-                        NavigationLink(value: header) { compRow(comp) }
+                    if let vid = comp.vehicle_id, let id = UUID(uuidString: vid) {
+                        NavigationLink {
+                            VehicleDetailView(vehicleId: id.uuidString.lowercased(), embedInNavigationStack: false)
+                        } label: { compRow(comp) }
                     } else {
                         compRow(comp)   // no source row to drill to — honest non-link
                     }
@@ -518,23 +518,6 @@ struct CohortTerminalView: View {
         if let md = comp.model, !md.isEmpty { parts.append(md) }
         if let tr = comp.trim, !tr.isEmpty { parts.append(tr) }
         return parts.joined(separator: " ")
-    }
-
-    /// Build the VehicleHeaderRow the host stack pushes to VehicleDetailView. Only
-    /// the id is load-bearing for the drill (VehicleDetailView re-fetches the row
-    /// by id); the rest seeds a sensible back-title. nil when the id isn't a UUID.
-    private func headerRow(for comp: CohortTerminal.Comps.CompRow, id: String) -> VehicleHeaderRow? {
-        guard let uuid = UUID(uuidString: id) else { return nil }
-        return VehicleHeaderRow(
-            id: uuid,
-            year: comp.year,
-            make: comp.make,
-            model: comp.model,
-            trim: comp.trim,
-            primary_image_url: comp.image_url,
-            city: nil,
-            state: nil
-        )
     }
 
     // ─── Shared row primitives (Apple-stock LabeledContent, mono value). ─────
