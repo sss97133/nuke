@@ -8,7 +8,15 @@ description: Scope, resume, review, or ship Nuke work while preserving decisions
 Use the current request and existing pickup to choose a mode below. This workflow
 does not change the active model, grant access, launch other agents, or authorize
 unrelated work. Follow the selected checkout's `AGENTS.md`; its release and data
-rules take precedence over old command recipes.
+rules take precedence over old command recipes. Merge and deployment follow its
+Merge policy: open every PR ready to merge (never `--draft`), merge it on green
+(never `--auto`; the merge train takes green PRs left open), and do not wait for
+approval except for the two Skylar checkpoints in `AGENTS.md` (user-data deletion;
+payment-touching production deploys). Migrations name their tables in the PR body. Standing approval, 2026-12-01 (1:44 PM AST): work discussed with
+Skylar on November 30 and December 1 2026 — including UI fixes, NukeVehicleCard,
+the iOS Explore top-area compaction, ingest, and feed and filter work — ships on
+green without asking him; that supersedes earlier per-job holds, including the
+Explore compaction hold. Merging to `main` auto-deploys, and that is intended.
 
 ## Choose who does the next piece
 
@@ -45,8 +53,8 @@ the relevant owner; do not rebuild the inventory for each task.
   and holds, refresh only the state the next action depends on, then resume that
   action. Prefer a dated current receipt over older contradictory status text.
 - **Review**: inspect the exact diff, the relevant consumer and applicable checks.
-  Give actionable findings or a supported clean review. Follow existing review
-  authority; a review request alone does not authorize merge or deployment.
+  Give actionable findings or a supported clean review. A review does not gate
+  merge; green checks merge the PR (see `AGENTS.md`, Merge policy).
 - **Ship**: carry authorized work through the repository's checked PR/CI path and
   verify the changed consumer. Do not substitute local tests or an empty checks list
   for completed CI. Keep implemented, tested, merged, deployed and runtime-verified
