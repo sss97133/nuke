@@ -2,7 +2,7 @@
 
 Standing, source-measured list of layout and design problems in `apps/nuke-capture-ios`. This is not a report that sits: **top items become implementation PRs, worked top-down**. When an item ships, mark it **shipped** and link the PR. After each iOS merge, re-audit the screens that PR touched and update this list. Run a **full pass weekly**.
 
-**Recurring trigger:** weekly full pass (Sunday, America/Guadeloupe) plus a pass over touched screens after every iOS merge to `main`.
+**Recurring trigger:** weekly full pass (Monday, America/Guadeloupe) plus a pass over touched screens after every iOS merge to `main`.
 
 **Item #1** is the Explore top area. Grok Bot measured the Browse stack on a 393×852pt iPhone (2026-12-01, 1:51 PM AST) and the figures below use that reading. **Implement #1 after the NukeVehicleCard consolidation ships. It merges on green**, like the other items.
 
