@@ -1,6 +1,7 @@
 // WorkConsoleView.swift — the Work tab: what needs you now.
 //
-// Sections (R4 §2 "Work"): Awaiting your signature (my_signature_queue: each work day opens an
+// Sections (R4 §2 "Work"): Money to confirm (work_money_pending_read; MoneyConfirmations.swift, hidden until
+// deployed or when nothing waits), Awaiting your signature (my_signature_queue: each work day opens an
 // explicit confirm sheet over confirm_work_session), Jobs in motion (my_work_orders, paged by
 // next_after, each row a seven-dot stage rail that opens JobView), Messages (Contact via Nuke),
 // Notifications (user_notifications; NotificationsSection), Jobs looking for someone (open_requirements_read with the viewer's match), and Capture (the Engine's
@@ -26,7 +27,8 @@ struct WorkConsoleView: View {
                                loadingMore: reader.loadingMore || reader.loadingJobs,
                                jobsPageFailure: reader.jobsPageFailure,
                                onLoadMore: { Task { await reader.loadMoreJobs() } },
-                               onSigned: { Task { await reader.loadSignatures() } })
+                               onSigned: { Task { await reader.loadSignatures() } },
+                               onMoneyDecided: { Task { await reader.loadJobs() } })
                 .navigationTitle("Work")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -208,6 +210,8 @@ struct WorkConsoleContent: View {
     var jobsPageFailure: JobRefusal?
     var onLoadMore: (() -> Void)? = nil
     var onSigned: (() -> Void)? = nil
+    /// A money item was accepted or rejected; a signed completion moves its job to Finished.
+    var onMoneyDecided: (() -> Void)? = nil
 
     @State private var signing: SignatureItem?
     @State private var opening: SignatureItem?
@@ -216,6 +220,7 @@ struct WorkConsoleContent: View {
         List {
             ListingSubmissionsSection(page: listings)
             PrioritiesSection()
+            MoneyConfirmationsSection(onDecided: onMoneyDecided)
             signatureSection
             ContactInboxSection(inbox: inbox, onChanged: onInboxChanged)
             NotificationsSection(page: notifications, onChanged: onNotificationsChanged)

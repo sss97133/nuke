@@ -132,11 +132,11 @@ function dnsFetch(url, options = {}) {
   });
 }
 
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 if (!SUPABASE_URL || !SUPABASE_KEY) {
-  console.error("Missing VITE_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY");
+  console.error("Missing VITE_SUPABASE_URL or SUPABASE_URL, or SUPABASE_SERVICE_ROLE_KEY");
   process.exit(1);
 }
 
