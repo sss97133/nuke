@@ -207,7 +207,7 @@ struct TradingCardPrint {
     var isLive: Bool { item.kind == .live }
     var phase: String { isLive ? "Live" : "For sale" }
 
-    var ink: Color { Color(hex: foil?.ink) ?? Color(red: 0.75, green: 0.78, blue: 0.8) }
+    var ink: Color { Color(hex: foil?.ink) ?? Color(red: 0.75, green: 0.78, blue: 0.8) }  // native-first-allow: printed 63x88 card (fixed ink and mm type)
     var inkName: String? { foil?.inkName }
 
     var tierSymbol: String? {
@@ -328,7 +328,7 @@ struct CardKit {
     /// A font sized in millimetres, never under 11 pt at any width.
     func font(_ size: CGFloat, _ weight: Font.Weight = .regular, _ design: Font.Design = .default,
               width: Font.Width = .standard, italic: Bool = false) -> Font {
-        var f = Font.system(size: max(size * u, 10.5), weight: weight, design: design).width(width)
+        var f = Font.system(size: max(size * u, 10.5), weight: weight, design: design).width(width)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
         if italic { f = f.italic() }
         return f
     }
@@ -521,7 +521,7 @@ private struct CreatureFrame: View {
         let p = k.print
         ZStack(alignment: .topLeading) {
             // Border and field.
-            LinearGradient(colors: [Color(white: 0.93), Color(red: 0.80, green: 0.79, blue: 0.75)],
+            LinearGradient(colors: [Color(white: 0.93), Color(red: 0.80, green: 0.79, blue: 0.75)],  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             RoundedRectangle(cornerRadius: k.mm(1.6), style: .continuous)
                 .fill(LinearGradient(colors: [p.ink.mix(with: .white, by: 0.72), p.ink.mix(with: .white, by: 0.45)],
@@ -548,7 +548,7 @@ private struct CreatureFrame: View {
                     Text(h.label).font(k.font(1.7, .heavy))
                     Text(h.value).font(k.font(3.8, .heavy, .rounded)).monospacedDigit()
                 }
-                .foregroundStyle(Color(red: 0.75, green: 0.1, blue: 0.08))
+                .foregroundStyle(Color(red: 0.75, green: 0.1, blue: 0.08))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .box(k, 38.6, 4.9, 14.9, 5.2, .trailing)
                 .accessibilityLabel(Text("\(h.label) \(h.value)"))
@@ -561,7 +561,7 @@ private struct CreatureFrame: View {
             // The art window: a silver bevel around the pager.
             art.artBox(k, 6.2, 11, 50.6, 30.5)
             Rectangle()
-                .strokeBorder(LinearGradient(colors: [Color(white: 0.97), Color(white: 0.62), Color(white: 0.92)],
+                .strokeBorder(LinearGradient(colors: [Color(white: 0.97), Color(white: 0.62), Color(white: 0.92)],  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                                              startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: k.mm(0.9))
                 .allowsHitTesting(false)
                 .box(k, 5.4, 10.2, 52.2, 32.1)
@@ -573,8 +573,8 @@ private struct CreatureFrame: View {
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .padding(.horizontal, k.mm(2))
                 .frame(maxWidth: .infinity)
-                .background(SlantShape(lean: k.mm(1.2)).fill(Color(white: 0.92)).overlay(
-                    SlantShape(lean: k.mm(1.2)).stroke(Color(white: 0.6), lineWidth: 0.6)))
+                .background(SlantShape(lean: k.mm(1.2)).fill(Color(white: 0.92)).overlay(  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+                    SlantShape(lean: k.mm(1.2)).stroke(Color(white: 0.6), lineWidth: 0.6)))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                 .box(k, 10, 42.6, 43, 3.2)
 
             // Move one: the price.
@@ -605,7 +605,7 @@ private struct CreatureFrame: View {
                             Text(p.isLive ? "Hammer" : "Ends").font(k.font(2.35, .heavy))
                             Spacer(minLength: k.mm(1))
                             CardClockText(item: p.item).font(k.font(2.4, .heavy, .rounded)).monospacedDigit()
-                                .foregroundStyle(Color(red: 0.75, green: 0.1, blue: 0.08))
+                                .foregroundStyle(Color(red: 0.75, green: 0.1, blue: 0.08))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                         }
                     )
                 } else {
@@ -704,7 +704,7 @@ private struct BattleFrame: View {
     var body: some View {
         let p = k.print
         ZStack(alignment: .topLeading) {
-            Color(red: 0.05, green: 0.05, blue: 0.08)
+            Color(red: 0.05, green: 0.05, blue: 0.08)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
             BurstShape().fill(p.ink.opacity(0.22)).box(k, 0, 0, 63, 88)
             // The metal band, foiled.
             ChamferShape(cut: k.mm(5))
@@ -805,7 +805,7 @@ private struct BattleFrame: View {
                             Spacer(minLength: 0)
                         }
                         .font(k.font(1.9, .heavy, width: .condensed))
-                        .foregroundStyle(Color(red: 1, green: 0.42, blue: 0.3))
+                        .foregroundStyle(Color(red: 1, green: 0.42, blue: 0.3))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                     )
                 } else if let note = p.note ?? p.item.location {
                     Text(note).font(k.font(1.65)).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
@@ -869,7 +869,7 @@ private struct StagesFrame: View {
         ZStack(alignment: .topLeading) {
             p.ink.mix(with: .black, by: 0.2)
             Rectangle().strokeBorder(p.ink.mix(with: .black, by: 0.55), lineWidth: k.mm(0.5)).box(k, 2.4, 2.4, 58.2, 83.2)
-            Color(red: 0.07, green: 0.07, blue: 0.09).box(k, 3.2, 3.2, 56.6, 81.6)
+            Color(red: 0.07, green: 0.07, blue: 0.09).box(k, 3.2, 3.2, 56.6, 81.6)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
 
             // The name bar.
             k.name(
@@ -897,7 +897,7 @@ private struct StagesFrame: View {
                 }
                 .foregroundStyle(.black)
                 .frame(width: k.mm(10), height: k.mm(10))
-                .background(HexShape().fill(LinearGradient(colors: [Color(white: 0.97), p.ink.mix(with: .white, by: 0.5)],
+                .background(HexShape().fill(LinearGradient(colors: [Color(white: 0.97), p.ink.mix(with: .white, by: 0.5)],  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                                                            startPoint: .top, endPoint: .bottom)))
                 .overlay(HexShape().stroke(.black.opacity(0.6), lineWidth: 1))
                 .box(k, 1.6, 1.8, 10, 10)
@@ -929,7 +929,7 @@ private struct StagesFrame: View {
                         HStack(spacing: k.mm(1)) {
                             Text("ENDS").font(k.font(1.5, .black, width: .expanded))
                             CardClockText(item: p.item).font(k.font(2.0, .heavy, width: .condensed)).monospacedDigit()
-                                .foregroundStyle(Color(red: 0.7, green: 0.08, blue: 0.05))
+                                .foregroundStyle(Color(red: 0.7, green: 0.08, blue: 0.05))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                             Spacer(minLength: 0)
                         }
                     )
@@ -941,7 +941,7 @@ private struct StagesFrame: View {
             .foregroundStyle(.black.opacity(0.88))
             .padding(k.mm(1.8))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(red: 0.95, green: 0.93, blue: 0.88))
+            .background(Color(red: 0.95, green: 0.93, blue: 0.88))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
             .box(k, 4.2, 59.4, 55, 21.8)
 
             // The bottom corners: production and the set mark.
@@ -982,7 +982,7 @@ private struct StagesFrame: View {
                     .padding(.vertical, k.mm(0.8))
                     .background(r.1 ? AnyShapeStyle(p.ink.mix(with: .white, by: 0.45)) : AnyShapeStyle(.white.opacity(0.08)))
                     .overlay(alignment: .leading) {
-                        if r.1 { Image(systemName: "arrowtriangle.right.fill").font(.system(size: k.mm(1.4))).offset(x: -k.mm(1.6)) }
+                        if r.1 { Image(systemName: "arrowtriangle.right.fill").font(.system(size: k.mm(1.4))).offset(x: -k.mm(1.6)) }  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                     }
             }
             ForEach(Array(specs.enumerated()), id: \.offset) { _, s in
@@ -1014,14 +1014,14 @@ private struct TechFrame: View {
     var body: some View {
         let p = k.print
         ZStack(alignment: .topLeading) {
-            Color(red: 0.04, green: 0.05, blue: 0.07)
+            Color(red: 0.04, green: 0.05, blue: 0.07)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
             art.artBox(k, 0, 0, 63, 60)
-            LinearGradient(colors: [.clear, Color(red: 0.04, green: 0.05, blue: 0.07)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.clear, Color(red: 0.04, green: 0.05, blue: 0.07)], startPoint: .top, endPoint: .bottom)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                 .allowsHitTesting(false)
                 .box(k, 0, 48, 63, 12)
             // The metal frame, foiled.
             ChamferShape(cut: k.mm(4))
-                .strokeBorder(LinearGradient(colors: [Color(white: 0.92), Color(white: 0.55), p.ink, Color(white: 0.85)],
+                .strokeBorder(LinearGradient(colors: [Color(white: 0.92), Color(white: 0.55), p.ink, Color(white: 0.85)],  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                                              startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: k.mm(1.5))
                 .cardFoil(p.foil, sheet: 98, moves: true)
                 .allowsHitTesting(false)
@@ -1032,7 +1032,7 @@ private struct TechFrame: View {
                 .font(k.font(1.4, .black, width: .expanded))
                 .foregroundStyle(.white)
                 .padding(.horizontal, k.mm(1.6)).padding(.vertical, k.mm(0.4))
-                .background(ChamferShape(cut: k.mm(0.8)).fill(p.isLive ? Color(red: 0.8, green: 0.15, blue: 0.1) : p.ink.mix(with: .black, by: 0.3)))
+                .background(ChamferShape(cut: k.mm(0.8)).fill(p.isLive ? Color(red: 0.8, green: 0.15, blue: 0.1) : p.ink.mix(with: .black, by: 0.3)))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                 .box(k, 13.5, 4.2, 30, 4, .leading)
             if let h = p.headline {
                 VStack(spacing: -k.mm(0.4)) {
@@ -1043,7 +1043,7 @@ private struct TechFrame: View {
                 .foregroundStyle(.white)
                 .frame(width: k.mm(10), height: k.mm(8.6))
                 .background(HexShape().fill(p.ink.mix(with: .black, by: 0.35)))
-                .overlay(HexShape().stroke(Color(white: 0.85), lineWidth: k.mm(0.4)))
+                .overlay(HexShape().stroke(Color(white: 0.85), lineWidth: k.mm(0.4)))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                 .box(k, 2.6, 2.6, 10, 8.6)
                 .accessibilityLabel(Text("\(h.label) \(h.value)"))
             }
@@ -1065,7 +1065,7 @@ private struct TechFrame: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, k.mm(2.4))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(ChamferShape(cut: k.mm(2)).fill(Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.92)))
+                .background(ChamferShape(cut: k.mm(2)).fill(Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.92)))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                 .overlay(ChamferShape(cut: k.mm(2)).stroke(p.ink.mix(with: .white, by: 0.3), lineWidth: k.mm(0.35)))
             )
             .box(k, 3.4, 51.5, 56.2, 8.6)
@@ -1091,7 +1091,7 @@ private struct TechFrame: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 Text("ENDS").font(k.font(1.4, .black, width: .expanded)).foregroundStyle(.white.opacity(0.6))
                                 CardClockText(item: p.item).font(k.font(2.3, .heavy, width: .condensed)).monospacedDigit()
-                                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.35)).lineLimit(1).minimumScaleFactor(0.6)
+                                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.35)).lineLimit(1).minimumScaleFactor(0.6)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         )
@@ -1161,7 +1161,7 @@ private struct HouseFrame: View {
         let p = k.print
         ZStack(alignment: .topLeading) {
             p.ink.mix(with: .black, by: 0.1)
-            Color(white: 0.985).box(k, 2, 2, 59, 84)
+            Color(white: 0.985).box(k, 2, 2, 59, 84)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
 
             k.name(
                 HStack(alignment: .firstTextBaseline, spacing: k.mm(1.4)) {
@@ -1286,7 +1286,7 @@ private struct ArcaneFrame: View {
                     .font(k.font(2.0, .bold, .serif)).lineLimit(1).minimumScaleFactor(0.6)
                 Spacer(minLength: 0)
                 Image(systemName: p.tierSymbol ?? "circle.fill")
-                    .font(.system(size: k.mm(2.4)))
+                    .font(.system(size: k.mm(2.4)))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                     .foregroundStyle(markColor(p.foil?.tier))
             }
             .foregroundStyle(.black)
@@ -1322,7 +1322,7 @@ private struct ArcaneFrame: View {
             .foregroundStyle(.black.opacity(0.9))
             .padding(k.mm(1.8))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(red: 0.96, green: 0.94, blue: 0.9))
+            .background(Color(red: 0.96, green: 0.94, blue: 0.9))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
             .box(k, 5.2, 56.4, 52.6, 24.4)
 
             if let hp = p.face?.horsepower, let tq = p.face?.torque {
@@ -1349,15 +1349,15 @@ private struct ArcaneFrame: View {
     private func pip(_ t: String) -> some View {
         Text(t).font(k.font(1.5, .heavy)).foregroundStyle(.black)
             .frame(width: k.mm(4.4), height: k.mm(4.4))
-            .background(Circle().fill(Color(white: 0.85)))
+            .background(Circle().fill(Color(white: 0.85)))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
             .overlay(Circle().stroke(.black.opacity(0.4), lineWidth: 0.6))
     }
 
     private func markColor(_ tier: String?) -> Color {
         switch tier {
-        case "uncommon": return Color(white: 0.75)
-        case "rare": return Color(red: 0.85, green: 0.68, blue: 0.25)
-        case "ultra", "grail", "one_off": return Color(red: 0.92, green: 0.38, blue: 0.12)
+        case "uncommon": return Color(white: 0.75)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+        case "rare": return Color(red: 0.85, green: 0.68, blue: 0.25)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+        case "ultra", "grail", "one_off": return Color(red: 0.92, green: 0.38, blue: 0.12)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
         default: return .black
         }
     }
