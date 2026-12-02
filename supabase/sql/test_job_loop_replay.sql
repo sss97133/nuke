@@ -12,6 +12,8 @@
 --   readers, no job-loop function; test_receipt_quote_kind.sql)
 --   migrations/20261125233000_listing_work_plan_shown_photos.sql (security lane: listing_work_plan_read takes image
 --   claims from shown photos only; needs the gallery fixture; test_listing_work_plan_shown_photos.sql)
+--   migrations/20261126062400_harness_component_requirements.sql (harness lane: typed component predictions,
+--   no job-loop function; test_harness_component_requirements.sql)
 --   and the non-job files of 2026-10-19: facet, truck, auction bids, org signals, lotus/honda identity, cab custody,
 --   device capture, live auction board, profile reader role, merge identity, source species, broadcast profile, org
 --   name trgm, canonical make, identity marks/handle index, family sales, fold docket, marketplace listings.
