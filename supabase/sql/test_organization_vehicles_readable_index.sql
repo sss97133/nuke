@@ -1,6 +1,6 @@
 -- Empty disposable PG17 only:
 --   createdb dm_refinement_ov_index; psql -X -v ON_ERROR_STOP=1 -d dm_refinement_ov_index -f this-file.sql
--- Proves 20261126074500_organization_vehicles_readable_index.sql: it refuses before the backfill records done_at; then
+-- Proves 20261202121500_organization_vehicles_readable_index.sql: it refuses before the backfill records done_at; then
 -- it builds a valid partial index (organization_id, status) WHERE vehicle_readable; a re-run is a no-op; and under the
 -- anon policy USING (vehicle_readable) the organization + status count is an index-only scan of it. Timings at scale
 -- are in the migration header (PG17 scale model, 895,839 links).
@@ -35,7 +35,7 @@ SELECT md5('ov' || g)::uuid, md5('org' || (g % 3))::uuid,
 -- 1. Before the backfill is done the migration refuses and builds nothing.
 INSERT INTO public.platform_config (config_key, config_value) VALUES ('org_vehicles_readable_backfill_state', '{"runs": 3}');
 \set ON_ERROR_STOP off
-\ir ../migrations/20261126074500_organization_vehicles_readable_index.sql
+\ir ../migrations/20261202121500_organization_vehicles_readable_index.sql
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   ASSERT to_regclass('public.idx_org_vehicles_org_status_readable') IS NULL, '1 refused before done_at';
@@ -44,8 +44,8 @@ END $$;
 -- 2. After done_at it builds a valid partial index; a re-run is a no-op.
 UPDATE public.platform_config SET config_value = config_value || '{"done_at": "2026-11-26T00:00:00Z"}'
  WHERE config_key = 'org_vehicles_readable_backfill_state';
-\ir ../migrations/20261126074500_organization_vehicles_readable_index.sql
-\ir ../migrations/20261126074500_organization_vehicles_readable_index.sql
+\ir ../migrations/20261202121500_organization_vehicles_readable_index.sql
+\ir ../migrations/20261202121500_organization_vehicles_readable_index.sql
 RESET statement_timeout;
 RESET lock_timeout;
 DO $$ BEGIN

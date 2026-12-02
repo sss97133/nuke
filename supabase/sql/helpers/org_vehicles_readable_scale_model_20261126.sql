@@ -1,5 +1,5 @@
 -- guardrail-allow(center-key-fk): organization_vehicles.vehicle_id: synthetic fixture table in a disposable test database, not a production table
--- Scale model behind 20261126074500's timings. Empty disposable PG17 only (a dm_refinement_* database):
+-- Scale model behind 20261202121500's timings. Empty disposable PG17 only (a dm_refinement_* database):
 --   createdb dm_refinement_ovidx; psql -X -d dm_refinement_ovidx -f this-file.sql
 -- Builds 895,839 synthetic links, then times the two shapes as anon under four policy/index variants:
 --   V0 live USING (true); V1 USING (vehicle_readable); V2 V1 + the partial index; V3 one OR policy + the index.
