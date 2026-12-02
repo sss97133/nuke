@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from '../../hooks/useAuth';
+import { PublicDiscoveryLinks } from '../../components/PublicDiscoveryLinks';
 import { supabase } from '../../lib/supabase';
 import { OrgLogo } from '../../components/common/OrgLogo';
 import { MakeIdentity } from '../../components/common/MakeIdentity';
@@ -786,6 +788,36 @@ const SPECIES_HELD_LABELS: Record<string, string> = {
   private_seller: 'BaT lots (by seller cohort)',
   owner_private: 'Vehicles with owner records',
 };
+
+/** Public market venue species a signed-out visitor may see. owner_private (Apple Photos, iMessage,
+ *  Claude Extension, K5 Owner Email Provenance, and other capture channels) and any species not on
+ *  this list stay off the public board. Signed-in sessions still see the full reader payload. */
+export const PUBLIC_MARKET_SPECIES = [
+  'timed_auction', 'block_house', 'dealer', 'classifieds', 'auth_walled_marketplace',
+  'aggregator', 'private_seller', 'media_forum_video',
+] as const;
+
+const PUBLIC_MARKET_SPECIES_SET = new Set<string>(PUBLIC_MARKET_SPECIES);
+const PRIVATE_NOT_RANKED_KEYS = new Set(['capture channels']);
+
+export function isPublicMarketSource(
+  row: Pick<SourceRow, 'species' | 'category' | 'businessType'>,
+): boolean {
+  if (row.species) return PUBLIC_MARKET_SPECIES_SET.has(row.species);
+  // Older payloads grouped by category; keep only auction, marketplace and dealer venues.
+  return resolveSourceCategory(row) != null;
+}
+
+/** The board a signed-out visitor sees: public venues only, without private capture footnotes. */
+export function publicSourcesBoard(data: SourcesBoardData): SourcesBoardData {
+  return {
+    ...data,
+    rows: data.rows.filter(isPublicMarketSource),
+    speciesGroups: data.speciesGroups?.filter((g) => PUBLIC_MARKET_SPECIES_SET.has(g.species)) ?? data.speciesGroups,
+    notRanked: Object.fromEntries(Object.entries(data.notRanked).filter(([k]) => !PRIVATE_NOT_RANKED_KEYS.has(k))),
+  };
+}
+
 /** The venue's short name on a row's "+N sold on …" note (venue_slug from the reader). */
 const VENUE_NAMES: Record<string, string> = { bat: 'BaT' };
 
@@ -1975,9 +2007,13 @@ export function SourcesBoardView({
    *  once; he liked the bar, so it moved here instead of going). Shown on the all-makes board only. */
   houseMix?: HouseMix | null;
 }) {
-  const [all, setAll] = useState(() => !!resolveInitialSource(data.rows, initialSource));
+  const { user } = useAuth();
+  // Signed-out (and unresolved) visitors see only public market venues. Logos still come from the
+  // reader's logo_url through OrgLogo, which does not invent a mark from the name.
+  const board = user ? data : publicSourcesBoard(data);
+  const [all, setAll] = useState(() => !!resolveInitialSource(board.rows, initialSource));
   const [horizon, setHorizon] = useState<LandingHorizon>('14d');
-  const [openSource, setOpenSource] = useState<string | null>(() => resolveInitialSource(data.rows, initialSource));
+  const [openSource, setOpenSource] = useState<string | null>(() => resolveInitialSource(board.rows, initialSource));
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showCollection, setShowCollection] = useState(false);
   // Groups the reader opened past their top rows (a long group, such as the dealers, shows its top and a show-all).
@@ -1991,29 +2027,29 @@ export function SourcesBoardView({
     if (openSource) dialogRef.current?.showModal?.();
   }, [openSource]);
 
-  const heldAt = data.rows.map((r) => r.heldAt).filter((x): x is string => !!x).sort().at(-1) ?? null;
+  const heldAt = board.rows.map((r) => r.heldAt).filter((x): x is string => !!x).sort().at(-1) ?? null;
   const scopeTotal = (r: SourceRow) => scoped?.bySource.get(r.source)?.total ?? 0;
   // The reader's species groups when it sends them (the doc's names, in its order); older payloads group by category.
-  const bySpecies = !!data.speciesGroups?.length;
+  const bySpecies = !!board.speciesGroups?.length;
   const groupDefs = bySpecies
-    ? data.speciesGroups!.map((g) => ({ key: g.species, title: g.label, unit: g.unit,
+    ? board.speciesGroups!.map((g) => ({ key: g.species, title: g.label, unit: g.unit,
         badge: SPECIES_BADGE_LABELS[g.species] ?? g.label.toUpperCase() }))
     : GROUPS.map(([key, title, unit]) => ({ key: key as string, title, unit, badge: CATEGORY_BADGE_LABELS[key] }));
   const groupOf = (r: SourceRow): string | null => (bySpecies ? r.species ?? null : resolveSourceCategory(r));
   const allGroups = groupDefs.map((g) => {
-    const rows = data.rows.filter((r) => groupOf(r) === g.key && (!scoped || all || scopeTotal(r) > 0));
+    const rows = board.rows.filter((r) => groupOf(r) === g.key && (!scoped || all || scopeTotal(r) > 0));
     return { ...g, rows: scoped ? [...rows].sort((a, b) => scopeTotal(b) - scopeTotal(a)) : rows };
   }).filter((g) => g.rows.length);
   const groups = categoryFilter === 'all' ? allGroups : allGroups.filter((g) => g.key === categoryFilter);
   const shownPer = scoped || all || categoryFilter !== 'all' ? Infinity : SHOWN;
   const shownIn = (key: string) => (openGroups.has(key) ? Infinity : shownPer);
-  const hidden = scoped ? data.rows.filter((r) => groupOf(r) && scopeTotal(r) === 0).length
+  const hidden = scoped ? board.rows.filter((r) => groupOf(r) && scopeTotal(r) === 0).length
     : categoryFilter === 'all' ? allGroups.reduce((n, g) => n + Math.max(0, g.rows.length - shownIn(g.key)), 0) : 0;
-  const notRanked = Object.entries(data.notRanked).sort((x, y) => y[1] - x[1])
+  const notRanked = Object.entries(board.notRanked).sort((x, y) => y[1] - x[1])
     .map(([k, n]) => `${n} ${NOT_RANKED_WORDS[k] ?? k}${n > 1 ? 's' : ''}`);
   const scopedLabel = scoped ? `Sources · ${scoped.label}` : scope?.trim() ? 'Sources · all makes' : 'Sources';
   const sourceNames = new Map<string, string>();
-  for (const r of data.rows) {
+  for (const r of board.rows) {
     const clean = shortName(r.name);
     sourceNames.set(r.source, clean);
     sourceNames.set(normKey(r.source), clean);
@@ -2038,6 +2074,7 @@ export function SourcesBoardView({
       </svg>
       <div className="market-sources__head">
         <span className="market-sources__title">{scopedLabel}</span>
+        <PublicDiscoveryLinks className="market-sources__also" />
         <button type="button" className="market-sources__collection-toggle" aria-pressed={showCollection}
           onClick={() => setShowCollection(value => !value)}>Collection detail</button>
         {showCollection && <span className="market-sources__note">
@@ -2245,7 +2282,7 @@ export function SourcesBoardView({
       <div className="market-sources__foot">
         {hidden > 0
           ? <button type="button" className="market-sources__more" onClick={() => setAll((x) => !x)}>
-            {all ? (scoped ? `Show only sources with ${scoped.label} sales` : 'Show the top of each group') : `Show all ${data.rows.length} sources`}
+            {all ? (scoped ? `Show only sources with ${scoped.label} sales` : 'Show the top of each group') : `Show all ${board.rows.length} sources`}
           </button>
           : null}
         {notRanked.length ? <span className="market-sources__note">not ranked: {notRanked.join(', ')}</span> : null}

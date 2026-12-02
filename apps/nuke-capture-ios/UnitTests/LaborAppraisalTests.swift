@@ -86,7 +86,7 @@ final class LaborAppraisalTests: XCTestCase {
         // 20261125033000: a witnessed max that leaves segments unknown is not a bound either.
         let known = LaborAppraisal.WitnessedTotal(hours_min: 71, hours_typical: 81, hours_max: 92, unknown_min_segments: 4, unknown_max_segments: 4)
         XCTAssertEqual(LaborWords.witnessedTotal(known), "at least 71 h, typical 81 h")
-        XCTAssertEqual(LaborWords.witnessedUnknown(known), " (4 segments with no witnessed minimum, 4 with no witnessed maximum)")
+        XCTAssertEqual(LaborWords.witnessedUnknown(known), "4 segments with no witnessed minimum, 4 with no witnessed maximum")
         XCTAssertEqual(LaborWords.witnessedUnknown(.init(unknown_min_segments: 0)), "")
     }
 
@@ -110,46 +110,78 @@ final class LaborAppraisalTests: XCTestCase {
         XCTAssertEqual(LaborWords.coverage(a), "4 of 5 segments with hours · Nov 25, 2026")
     }
 
-    private func decode(_ j: String) throws -> LaborAppraisal { try JSONDecoder().decode(LaborAppraisal.self, from: Data(j.utf8)) }
-
-    func testStoredFoldStatePrintsTheReadersLabelOnly() throws {
-        let zone = ProfileClock.timeZone
-        defer { ProfileClock.timeZone = zone }
-        ProfileClock.timeZone = TimeZone(identifier: "UTC")!
-        let notYet = try decode(#"{"vehicle_id":"v","status":"not_yet_computed","segments":[],"state":{"fresh":false,"computed":false,"basis":null,"label":"not yet computed","error":null}}"#)
-        XCTAssertTrue(LaborWords.noReadYet(notYet))
-        XCTAssertEqual(LaborWords.foldState(notYet), "not yet computed")
-        let unlabelled = try decode(#"{"vehicle_id":"v","status":"recomputing","segments":[]}"#)
-        XCTAssertNil(LaborWords.foldState(unlabelled))
-
-        var stale = try appraisal()
-        stale.as_of = "2026-11-25T18:00:00.123456+00:00"
-        stale.state = .init(fresh: false, computed: true, key_current: true, label: "recomputing", basis: "stored")
-        XCTAssertEqual(LaborWords.foldState(stale), "As of Nov 25, 2026, recomputing")
-        var computedNow = try appraisal()
-        computedNow.state = .init(fresh: true, computed: true, label: nil, basis: "computed_now", stored_at: "2026-11-24T10:00:00+00:00")
-        XCTAssertNil(LaborWords.foldState(computedNow))
-        var unlabelledStale = try appraisal()
-        unlabelledStale.state = .init(fresh: false, computed: true, labelSent: true)
-        XCTAssertNil(LaborWords.foldState(unlabelledStale))
-        XCTAssertNil(LaborWords.foldState(try appraisal()))
+    func testOnlyExactShopPaperHoursAreAttributed() throws {
+        var segment = try appraisal().segments[0]
+        guard case .attributed = LaborWords.hoursStatus(segment) else { return XCTFail("exact shop-paper hours should be attributed") }
+        segment.hours_max = 51
+        guard case .projected = LaborWords.hoursStatus(segment) else { return XCTFail("a mixed range is projected") }
+        segment.hours_max = segment.paper_hours
+        segment.hours_basis = "book_at_or_above_paper"
+        guard case .projected = LaborWords.hoursStatus(segment) else { return XCTFail("a book range is projected") }
+        segment.hours_basis = "shop_paper"
+        segment.paper_hours = nil
+        guard case .projected = LaborWords.hoursStatus(segment) else { return XCTFail("missing paper hours are not attributed") }
     }
 
-    func testLiveReaderShapeWithNoLabelKey() throws {
+    func testStoredFoldStatusKeepsStaleAndFailedResultsQualified() throws {
         let zone = ProfileClock.timeZone
         defer { ProfileClock.timeZone = zone }
         ProfileClock.timeZone = TimeZone(identifier: "UTC")!
-        // Verbatim shape of the live vehicle_labor_appraisal (labor_fold_v1) for an in-scope car with no stored read.
-        let live = try decode(#"{"vehicle_id":"v","status":"not_yet_computed","segments":[],"state":{"fresh":false,"computed":false,"error":null}}"#)
-        XCTAssertFalse(live.state?.labelSent ?? true)
-        XCTAssertEqual(LaborWords.foldState(live)?.lowercased(), "not yet computed")
-        let nullLabel = try decode(#"{"vehicle_id":"v","status":"ok","segments":[],"state":{"fresh":false,"computed":true,"label":null}}"#)
-        XCTAssertTrue(nullLabel.state?.labelSent ?? false)
-        XCTAssertNil(LaborWords.foldState(nullLabel))
-        var stale = try appraisal()
-        stale.as_of = "2026-11-25T18:00:00+00:00"
-        stale.state = .init(fresh: false, computed: true, key_current: true, queued: true)
-        XCTAssertEqual(LaborWords.foldState(stale), "As of Nov 25, 2026, recomputing")
+        var a = try appraisal()
+        XCTAssertNil(LaborWords.foldStatus(a), "older readers need no invented status")
+        a.state = .init(fresh: true, computed: true, computed_at: a.as_of)
+        XCTAssertNil(LaborWords.foldStatus(a))
+        a.state?.fresh = false
+        XCTAssertEqual(LaborWords.foldStatus(a), "Last calculated Nov 25, 2026. An update is needed.")
+        a.state?.error = "internal error"
+        XCTAssertEqual(LaborWords.foldStatus(a), "Last calculated Nov 25, 2026. The update failed.")
+    }
+
+    func testNotYetComputedFoldDecodesWithoutPretendingThereAreNoWorkRecords() throws {
+        let pending = Data("""
+        {"status":"not_yet_computed","segments":[],"state":{"fresh":false,"computed":false,"error":null}}
+        """.utf8)
+        var a = try JSONDecoder().decode(LaborAppraisal.self, from: pending)
+        XCTAssertEqual(LaborWords.foldStatus(a), "Labor appraisal has not been calculated yet.")
+        a.state?.error = "internal error"
+        XCTAssertEqual(LaborWords.foldStatus(a), "Labor appraisal could not be calculated.")
+    }
+
+    func testPhotoLinksUseOnlyExplicitReassemblyImageReferences() throws {
+        let data = Data("""
+        {"segment":"reassembly","evidence_ids":["00000000-0000-4000-8000-000000000002"],
+         "witness_share":{"pieces":[{"image_id":"00000000-0000-4000-8000-000000000003"}]},
+         "reassembly":{"matched":[
+           {"judgment_id":"00000000-0000-4000-8000-000000000004","image_id":"00000000-0000-4000-8000-000000000001","part":{"name":"Carpet"}},
+           {"judgment_id":"00000000-0000-4000-8000-000000000005","image_id":"not-a-uuid","part":{"name":"Bad reference"}},
+           {"image_id":"00000000-0000-4000-8000-000000000006","part":{"name":"Unverifiable association"}}],
+           "unmatched":[{"part":{"name":"No photo returned"}}]}}
+        """.utf8)
+        let segment = try JSONDecoder().decode(LaborSegment.self, from: data)
+        let links = LaborPhotoReference.from(segment, names: nil)
+        XCTAssertEqual(links.count, 1)
+        XCTAssertEqual(links.first?.imageId.uuidString.lowercased(), "00000000-0000-4000-8000-000000000001")
+        XCTAssertEqual(links.first?.judgmentId.uuidString.lowercased(), "00000000-0000-4000-8000-000000000004")
+        XCTAssertEqual(links.first?.part, "Carpet")
+    }
+
+    func testPhotoLinksRefuseAnotherVehicleOrAccount() throws {
+        let data = Data("""
+        {"vehicle_id":"00000000-0000-4000-8000-000000000001",
+         "segments":[{"segment":"reassembly","reassembly":{"matched":[
+           {"judgment_id":"00000000-0000-4000-8000-000000000004","image_id":"00000000-0000-4000-8000-000000000002"}]}}]}
+        """.utf8)
+        let appraisal = try JSONDecoder().decode(LaborAppraisal.self, from: data)
+        XCTAssertEqual(LaborPhotoReference.from(appraisal, vehicleId: "00000000-0000-4000-8000-000000000001", segment: "reassembly")?.count, 1)
+        XCTAssertNil(LaborPhotoReference.from(appraisal, vehicleId: "00000000-0000-4000-8000-000000000003", segment: "reassembly"))
+        XCTAssertNil(LaborPhotoReference.from(appraisal, vehicleId: "not-a-vehicle", segment: "reassembly"))
+        XCTAssertNil(LaborPhotoReference.from(appraisal, vehicleId: "00000000-0000-4000-8000-000000000001", segment: "engine"))
+        XCTAssertTrue(LaborPhotoAccess.allows(openedAs: nil, current: nil, signedIn: false))
+        XCTAssertTrue(LaborPhotoAccess.allows(openedAs: "a", current: "a", signedIn: true))
+        XCTAssertFalse(LaborPhotoAccess.allows(openedAs: "a", current: "b", signedIn: true))
+        XCTAssertFalse(LaborPhotoAccess.allows(openedAs: "a", current: nil, signedIn: false))
+        XCTAssertFalse(LaborPhotoAccess.allows(openedAs: "a", current: "a", signedIn: false))
+        XCTAssertFalse(LaborPhotoAccess.allows(openedAs: nil, current: "a", signedIn: true))
     }
 
     func testBasisInTheReadersWordsElseTheKey() {

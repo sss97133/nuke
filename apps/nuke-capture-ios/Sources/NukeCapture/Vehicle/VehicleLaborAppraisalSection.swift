@@ -14,7 +14,10 @@ struct LaborRange: Decodable, Equatable {
 
 struct LaborPart: Decodable, Equatable {
     struct CatalogPart: Decodable, Equatable { var catalog_part_id: String?; var name: String? }
+    var judgment_id: String?
     var item_id: String?
+    /// A gallery-eligible photo linked by the reassembly reading, when the reader returns one.
+    var image_id: String?
     var hours: Double?
     var operation_code: String?
     var name: String?
@@ -79,6 +82,12 @@ struct LaborSegment: Decodable, Equatable, Identifiable {
 }
 
 struct LaborAppraisal: Decodable, Equatable {
+    struct FoldState: Decodable, Equatable {
+        var fresh: Bool?
+        var computed: Bool?
+        var computed_at: String?
+        var error: String?
+    }
     struct WitnessedTotal: Decodable, Equatable {
         var hours_min: Double?
         var hours_typical: Double?
@@ -94,9 +103,7 @@ struct LaborAppraisal: Decodable, Equatable {
         var hours_typical: Double?
         var hours_max: Double?
         var by_grade: [String: LaborRange]?
-        /// The reader's sums by where the book hours come from (labor_hours_bases key), beside by_grade.
         var by_basis: [String: LaborRange]?
-        var uncited_segments: Int?
         var witnessed: WitnessedTotal?
         /// with_unwitnessed is the renamed with_unwitnessed_purchases (an alias for one release).
         var with_unwitnessed: LaborRange?
@@ -107,53 +114,13 @@ struct LaborAppraisal: Decodable, Equatable {
     var vehicle_id: String?
     var as_of: String?
     var logic_version: String?
+    var status: String?
+    var state: FoldState?
     var applicable: Bool?
     var segments: [LaborSegment]
     var totals: Totals?
     /// The keys' words, read from their own rows (20261125073000).
     var names: LaborNames?
-    /// "not_yet_computed" (or "recomputing") with no segments: the stored fold has no read for this car yet.
-    var status: String?
-    /// The stored fold's state (20261125153000). Absent when the read was computed at read time.
-    var state: FoldState?
-
-    struct FoldState: Decodable, Equatable {
-        /// true: the hours are current. false with computed true: the last good read, served while the fold recomputes.
-        var fresh: Bool?
-        var computed: Bool?
-        var computed_at: String?
-        var evidence_changed_at: String?
-        var key_current: Bool?
-        var queued: Bool?
-        var error: String?
-        /// The words to print: nil (print nothing), "recomputing" (printed with as_of), "not yet computed".
-        var label: String?
-        /// "stored" (a fresh fold), "computed_now" (computed at read; the stored row's time in stored_at), nil.
-        var basis: String?
-        var stored_at: String?
-        /// The reader sent a label key (even null). The live labor_fold_v1 reader sends none; #3947's does.
-        var labelSent: Bool = false
-    }
-}
-
-extension LaborAppraisal.FoldState {
-    private enum Keys: String, CodingKey {
-        case fresh, computed, computed_at, evidence_changed_at, key_current, queued, error, label, basis, stored_at
-    }
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: Keys.self)
-        fresh = try c.decodeIfPresent(Bool.self, forKey: .fresh)
-        computed = try c.decodeIfPresent(Bool.self, forKey: .computed)
-        computed_at = try c.decodeIfPresent(String.self, forKey: .computed_at)
-        evidence_changed_at = try c.decodeIfPresent(String.self, forKey: .evidence_changed_at)
-        key_current = try c.decodeIfPresent(Bool.self, forKey: .key_current)
-        queued = try c.decodeIfPresent(Bool.self, forKey: .queued)
-        error = try c.decodeIfPresent(String.self, forKey: .error)
-        label = try c.decodeIfPresent(String.self, forKey: .label)
-        basis = try c.decodeIfPresent(String.self, forKey: .basis)
-        stored_at = try c.decodeIfPresent(String.self, forKey: .stored_at)
-        labelSent = c.contains(.label)
-    }
 }
 
 struct LaborNames: Decodable, Equatable {
@@ -168,6 +135,19 @@ struct LaborNames: Decodable, Equatable {
 
 /// The web renderer's words (LaborAppraisal.tsx), ported one function to one function.
 enum LaborWords {
+    /// A stored fold can be older than its inputs or have failed to update.
+    static func foldStatus(_ a: LaborAppraisal) -> String? {
+        guard let state = a.state else { return nil }
+        if state.computed == false {
+            return state.error == nil
+                ? "Labor appraisal has not been calculated yet."
+                : "Labor appraisal could not be calculated."
+        }
+        guard state.fresh == false else { return nil }
+        let date = ProfileClock.day(state.computed_at ?? a.as_of)
+        let prefix = date.map { "Last calculated \($0). " } ?? ""
+        return prefix + (state.error == nil ? "An update is needed." : "The update failed.")
+    }
     private static let number: NumberFormatter = {
         let f = NumberFormatter()
         f.locale = Locale(identifier: "en_US"); f.numberStyle = .decimal; f.maximumFractionDigits = 2
@@ -184,6 +164,11 @@ enum LaborWords {
         guard let typical else { return nil }
         guard let min, let max, min != max else { return h(typical) }
         return "\(h(min)!) to \(h(max)!), typical \(h(typical)!)"
+    }
+
+    /// A basis key in the reader's words (names.bases), else the key itself.
+    static func basisWords(_ key: String, _ names: LaborNames? = nil) -> String {
+        names?.bases?[key]?.label.flatMap { $0.isEmpty ? nil : $0 } ?? ItemText.codeText(key)
     }
 
     static func range(_ r: LaborRange?) -> String? { r.flatMap { range($0.hours_min, $0.hours_typical, $0.hours_max) } }
@@ -282,7 +267,17 @@ enum LaborWords {
             (w?.unknown_min_segments ?? 0) > 0 ? "\(w!.unknown_min_segments!) segments with no witnessed minimum" : nil,
             (w?.unknown_max_segments ?? 0) > 0 ? "\(w!.unknown_max_segments!) with no witnessed maximum" : nil,
         ].compactMap { $0 }
-        return said.isEmpty ? "" : " (" + said.joined(separator: ", ") + ")"
+        return said.joined(separator: ", ")
+    }
+
+    /// A segment is attributed only when all displayed hours come directly from the reported shop-paper total.
+    /// A book range, a mixed basis, or a missing bound remains projected.
+    static func hoursStatus(_ segment: LaborSegment) -> RootStatus {
+        guard segment.hours_basis == "shop_paper", let paper = segment.paper_hours,
+              segment.hours_min == paper, segment.hours_typical == paper, segment.hours_max == paper else {
+            return .projected
+        }
+        return .attributed
     }
 
     /// How the segment's hours are known, then its witness, stages and parts: the web's caption lines in order.
@@ -290,7 +285,7 @@ enum LaborWords {
         let known = [
             s.evidence_grade.map { "Evidence: \(ItemText.codeText($0))" } ?? "Ungraded by the reader",
             s.counts_in == "unwitnessed" || s.counts_in == "unwitnessed_purchase" ? "counted with work not witnessed" : nil,
-            s.hours_basis.map { "hours from \(basisWords($0, names))" },
+            s.hours_basis.map { "hours from \(ItemText.codeText($0))" },
             s.paper_hours.map { "\(h($0)!) on shop paper" },
             range(s.book_hours).map { "book range \($0)" },
             s.hours_counted_elsewhere.map { "\(h($0)!) counted in other segments" },
@@ -306,33 +301,6 @@ enum LaborWords {
         return out
     }
 
-    /// A basis key in the reader's words (names.bases), else the key itself.
-    static func basisWords(_ key: String, _ names: LaborNames? = nil) -> String {
-        names?.bases?[key]?.label.flatMap { $0.isEmpty ? nil : $0 } ?? ItemText.codeText(key)
-    }
-
-    /// The stored fold's state in the reader's words (state.label), or nil when it sends none. The page adds only the
-    /// date to "recomputing": "As of Nov 25, 2026, recomputing", so a stored read is never shown as current.
-    /// A reader with no label key yet (the live labor_fold_v1 shape, before #3947) is read by its own keys: status
-    /// not_yet_computed prints as that status, and a computed read that is not fresh prints as recomputing.
-    static func foldState(_ a: LaborAppraisal) -> String? {
-        let recomputing = { (label: String) -> String in
-            ProfileClock.day(a.as_of ?? a.state?.computed_at).map { "As of \($0), \(label)" } ?? label
-        }
-        if let st = a.state, st.labelSent || st.label != nil {
-            guard let label = st.label, !label.isEmpty else { return nil }
-            return label == "recomputing" ? recomputing(label) : label
-        }
-        if a.status == "not_yet_computed" { return ItemText.codeText("not_yet_computed") }
-        if a.state?.computed == true && a.state?.fresh == false { return recomputing("recomputing") }
-        return nil
-    }
-
-    /// No stored read yet: the reader returned no segments and says so in its status.
-    static func noReadYet(_ a: LaborAppraisal) -> Bool {
-        (a.status == "not_yet_computed" || a.status == "recomputing") && a.segments.isEmpty
-    }
-
     /// The coverage line, as the kit's CoverageView prints it.
     static func coverage(_ a: LaborAppraisal) -> String {
         let priced = a.segments.filter { $0.hours_typical != nil }.count
@@ -344,6 +312,8 @@ enum LaborWords {
 /// except the reader's own "nothing priced" answer, which is printed as one.
 struct VehicleLaborAppraisalSection: View {
     let vehicleId: String
+    var showEmptyState = false
+    var openPhotoLinks: ((String) -> Void)? = nil
     @State private var appraisal: LaborAppraisal?
     @State private var failed = false
     @State private var loading = true
@@ -351,16 +321,22 @@ struct VehicleLaborAppraisalSection: View {
     var body: some View {
         // A VStack, not a Group: an empty Group holds no view, so its .task would never run.
         VStack(alignment: .leading, spacing: 0) {
-            if let appraisal { LaborAppraisalContent(appraisal: appraisal) }
+            if let appraisal {
+                LaborAppraisalContent(appraisal: appraisal, vehicleId: vehicleId, showEmptyState: showEmptyState,
+                                      openPhotoLinks: openPhotoLinks)
+            }
             else if loading { Text("Reading the labor appraisal…").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16) }
             else if failed {
                 HStack {
                     Text("The labor appraisal could not load.").font(.caption).foregroundStyle(.secondary)
                     Button("Retry") { Task { await load() } }.font(.caption)
                 }.padding(.horizontal, 16)
+            } else if showEmptyState {
+                Text("No labor appraisal is available for this vehicle.")
+                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16)
+                    .accessibilityIdentifier("labor.empty")
             }
         }
-        .accessibilityIdentifier("vehicle-labor-appraisal")
         .task(id: vehicleId) { await load() }
     }
 
@@ -388,30 +364,34 @@ struct VehicleLaborAppraisalSection: View {
 
 struct LaborAppraisalContent: View {
     let appraisal: LaborAppraisal
+    var vehicleId: String? = nil
+    var showEmptyState = false
+    var openPhotoLinks: ((String) -> Void)? = nil
 
     private var priced: [LaborSegment] { appraisal.segments.filter { $0.hours_typical != nil } }
+    private var calculationClock: String {
+        ProfileClock.day(appraisal.state?.computed_at ?? appraisal.as_of).map { "Calculated \($0)" }
+            ?? "Calculation date not returned"
+    }
 
     var body: some View {
-        if LaborWords.noReadYet(appraisal) {
-            // A status line like the loading one, not a section: the reader returned no segments to count.
-            if let line = LaborWords.foldState(appraisal) {
-                Text("Labor appraisal: " + line)
-                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16)
-                    .accessibilityIdentifier("labor-state")
-            }
+        if appraisal.state?.computed == false {
+            section { if let status = LaborWords.foldStatus(appraisal) { caption(status) } }
         } else if appraisal.applicable == true, appraisal.totals?.priced_segments == 0, !appraisal.segments.isEmpty {
             section {
-                stateLine
+                if let status = LaborWords.foldStatus(appraisal) { caption(status) }
                 caption("Not appraised: the reader has no segment with hours for this car yet.")
             }
         } else if appraisal.applicable == true, !priced.isEmpty {
             section {
-                stateLine
-                caption("Each segment carries its own hours and how they are witnessed. Segments are not added into one figure.")
+                if let status = LaborWords.foldStatus(appraisal) { caption(status) }
+                caption("Reported hours and estimates are shown where available; totals come from the appraisal.")
+                if appraisal.totals != nil { caption("Some sources, including receipts, cannot be opened here yet.") }
                 if let totals = appraisal.totals, totals.witnessed != nil, let with = LaborWords.range(totals.with_unwitnessed ?? totals.with_unwitnessed_purchases) {
-                    Text("Hours, two totals side by side").font(.caption.weight(.semibold)).padding(.top, 4)
-                    row("Witnessed", (LaborWords.witnessedTotal(totals.witnessed) ?? "none established")
-                        + LaborWords.witnessedUnknown(totals.witnessed))
+                    Text("Appraisal totals").font(.caption.weight(.semibold)).padding(.top, 4)
+                    row("Witnessed", LaborWords.witnessedTotal(totals.witnessed) ?? "none established")
+                    let unknown = LaborWords.witnessedUnknown(totals.witnessed)
+                    if !unknown.isEmpty { caption(unknown) }
                     row("With work not witnessed", with)
                 }
                 if let byBasis = appraisal.totals?.by_basis, !byBasis.isEmpty {
@@ -430,18 +410,40 @@ struct LaborAppraisalContent: View {
                     DisclosureGroup {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(Array(LaborWords.lines(segment, appraisal.names).enumerated()), id: \.offset) { _, line in caption(line) }
+                            if let vehicleId, !LaborPhotoReference.from(segment, names: appraisal.names).isEmpty {
+                                let count = LaborPhotoReference.from(segment, names: appraisal.names).count
+                                Group {
+                                    if let openPhotoLinks {
+                                        Button { openPhotoLinks(segment.segment) } label: {
+                                            Label("View \(count) photo link\(count == 1 ? "" : "s")", systemImage: "photo")
+                                        }
+                                    } else {
+                                        NavigationLink {
+                                            LaborPhotoEvidenceList(vehicleId: vehicleId, segment: segment.segment,
+                                                                   accountAtOpen: SupabaseService.currentUserId)
+                                        } label: {
+                                            Label("View \(count) photo link\(count == 1 ? "" : "s")", systemImage: "photo")
+                                        }
+                                    }
+                                }
+                                .font(.caption.weight(.medium))
+                                .accessibilityIdentifier("labor-photos-\(segment.segment)")
+                            }
+                            caption("Some sources for this segment cannot be opened here yet.")
+                                .accessibilityIdentifier("labor-source-unavailable-\(segment.segment)")
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
                     } label: {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(ItemText.codeText(segment.segment)).font(.subheadline).foregroundStyle(Color.primary)
-                            Spacer()
-                            Text(LaborWords.range(segment.hours_min, segment.hours_typical, segment.hours_max) ?? "No hours")
-                                .font(.subheadline.monospacedDigit()).foregroundStyle(Color.primary)
-                        }
+                        RootedValueView(label: ItemText.codeText(segment.segment),
+                            value: LaborWords.range(segment.hours_min, segment.hours_typical, segment.hours_max) ?? "No hours",
+                            status: LaborWords.hoursStatus(segment), decay: calculationClock)
+                            .accessibilityIdentifier("labor-segment-\(segment.segment)")
                     }
-                    .accessibilityIdentifier("labor-segment-\(segment.segment)")
                 }
             }
+        } else if let status = LaborWords.foldStatus(appraisal) {
+            section { caption(status) }
+        } else if showEmptyState {
+            section { caption("No labor appraisal is available for this vehicle.") }
         }
     }
 
@@ -449,16 +451,15 @@ struct LaborAppraisalContent: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Label("Labor appraisal by segment", systemImage: "wrench.and.screwdriver")
+                    .accessibilityIdentifier("vehicle-labor-appraisal")
                 Spacer()
-                Text(LaborWords.coverage(appraisal)).foregroundStyle(.secondary)
+                if appraisal.state?.computed != false {
+                    Text(LaborWords.coverage(appraisal)).foregroundStyle(.secondary)
+                }
             }.font(.caption)
             content()
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
-    }
-
-    @ViewBuilder private var stateLine: some View {
-        if let line = LaborWords.foldState(appraisal) { caption(line).accessibilityIdentifier("labor-state") }
     }
 
     private func caption(_ s: String) -> some View {
@@ -466,10 +467,6 @@ struct LaborAppraisalContent: View {
     }
 
     private func row(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label).font(.caption)
-            Spacer()
-            Text(value).font(.caption.monospacedDigit()).multilineTextAlignment(.trailing)
-        }
+        RootedValueView(label: label, value: value, status: .projected, decay: calculationClock)
     }
 }
