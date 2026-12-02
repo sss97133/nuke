@@ -108,6 +108,8 @@ if node --test "$ROOT/scripts/ci/brief-learning.test.mjs" >"$CI_TMP_DIR/ci_brief
 else red "  ✗ product-brief learning parser contract FAILED"; cat "$CI_TMP_DIR/ci_brief_learning_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/owner-writable-views.test.mjs" >"$CI_TMP_DIR/ci_owner_writable_views_tests.out" 2>&1; then grn "  ✓ owner-writable view detector contract"
 else red "  ✗ owner-writable view detector contract FAILED"; cat "$CI_TMP_DIR/ci_owner_writable_views_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/pr-surfaces.test.mjs" >"$CI_TMP_DIR/ci_pr_surfaces_tests.out" 2>&1; then grn "  ✓ PR surface and stack detector contract"
+else red "  ✗ PR surface and stack detector contract FAILED"; cat "$CI_TMP_DIR/ci_pr_surfaces_tests.out"; fail=1; fi
 if node --test "$GD/no-pii-exposure.test.mjs" >"$CI_TMP_DIR/ci_pii_exposure_tests.out" 2>&1; then grn "  ✓ pii-exposure detector contract"
 else red "  ✗ pii-exposure detector contract FAILED"; cat "$CI_TMP_DIR/ci_pii_exposure_tests.out"; fail=1; fi
 if node "$GD/no-pii-exposure.mjs" >"$CI_TMP_DIR/ci_pii_exposure.out" 2>&1; then grn "  ✓ no new migration opens personal columns to anon/authenticated"
