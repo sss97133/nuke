@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { SUPABASE_ANON_KEY } from '../../lib/supabase';
 import {
   FORECAST_PATH, STALE_AGE_S, STALE_WINDOW_S, biddersFor, forecastGate, forecastUrl, readForecast, readingFrom, staleness,
   type ForecastRequest,
@@ -200,7 +201,9 @@ describe('readForecast: one call, the session\'s token, every refusal a state', 
     expect(String(url)).not.toContain('session-token-abc');
     expect(init.headers.Authorization).toBe('Bearer session-token-abc');
     expect(typeof init.headers.apikey).toBe('string');
-    expect(init.headers.apikey.length).toBeGreaterThan(20);
+    // the key is the build's own public key; a build without secrets (Dependabot) carries a short placeholder
+    expect(init.headers.apikey).toBe(SUPABASE_ANON_KEY);
+    expect(init.headers.apikey.length).toBeGreaterThan(0);
     expect(init.method).toBeUndefined();
   });
 

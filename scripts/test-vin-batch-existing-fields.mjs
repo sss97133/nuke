@@ -41,7 +41,7 @@ function fixture(existing) {
   runInNewContext(code, {
     Deno: { serve(callback) { handler = callback; }, env: { get() { return 'synthetic-only'; } } },
     createClient: () => database,
-    requireWriteAuth: async () => null,
+    requireWriteAuth: async () => null, requireAdminOrService: async () => null,
     projectSecretKey: () => 'synthetic-only',
     NHTSA_FIELD_MAP: fieldMap,
     decodeVinsBatch: async () => new Map([[record.vin, { DisplacementCC: '1984' }]]),

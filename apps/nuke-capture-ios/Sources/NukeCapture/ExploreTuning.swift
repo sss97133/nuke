@@ -105,6 +105,7 @@ struct ExploreTuningSheet: View {
     /// Absent key = on, the same rule ExploreSignalLog.uploadEnabled reads.
     // Held with the rest of the sheet: written on Apply, dropped on Cancel.
     @State private var shareSignals = ExploreSignalLog.uploadEnabled(.standard)
+    @AppStorage(ExploreGlassCardFlag.key) private var glassCard = false
 
     init(current: ExploreTuning, onApply: @escaping (ExploreTuning) -> Void) {
         _draft = State(initialValue: current)
@@ -186,6 +187,16 @@ struct ExploreTuningSheet: View {
                     Text("Recommendations")
                 } footer: {
                     Text("Which cards you viewed, for how long, how far you swiped, what you opened and your more or less choices, saved to your account to rank Browse. No one else can read them. Off keeps them on this phone only.")
+                }
+
+                if #available(iOS 26, *) {
+                    Section {
+                        Toggle("Liquid Glass cards", isOn: $glassCard)
+                    } header: {
+                        Text("Card style")
+                    } footer: {
+                        Text("Preview. Controls float on the photos in Apple's glass. Changes right away.")
+                    }
                 }
 
                 if draft.isActive {

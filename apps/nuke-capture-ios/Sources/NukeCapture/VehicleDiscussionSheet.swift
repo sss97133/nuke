@@ -274,6 +274,11 @@ struct VehicleDiscussionSheet: View {
                     Button("Retry listing discussion") { Task { await loadSource(viewer) } }
                 }.font(.subheadline)
             case .loaded(let entries):
+                let events = Set(entries.compactMap(\.auction_event_id))
+                if scope.key.hasPrefix("bringatrailer.com/listing/"), events.count == 1, let event = events.first {
+                    ListingBidTimeline(scope: scope, event: event, viewer: viewer)
+                        .id("\(viewer)|\(scope.key)|\(event.uuidString)")
+                }
                 if entries.isEmpty {
                     Text("No matching listing entries were returned.")
                         .font(.subheadline).foregroundStyle(.secondary)
