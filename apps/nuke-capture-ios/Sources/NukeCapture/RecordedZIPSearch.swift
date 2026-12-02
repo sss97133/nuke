@@ -12,6 +12,7 @@ struct RecordedZIPSearch: View {
     let datedGroup: CountyZIPGroup?
     let datesComplete: Bool
     let datesFailed: Bool
+    let showAllDates: () -> Void
     let clear: () -> Void
     let searchAll: () -> Void
 
@@ -92,6 +93,10 @@ struct RecordedZIPSearch: View {
             .padding(.horizontal)
             Text([make, window == .all ? "Recorded vehicles · all dates" : window.displayLabel + " · auction closes"].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+            if window != .all {
+                Button("All recorded dates in ZIP \(zip)", action: showAllDates)
+                    .buttonStyle(.bordered).padding(.horizontal)
+            }
             if !finished && !failed { ProgressView("Reading ZIP \(zip)").padding() }
             if failed {
                 Text("Couldn’t finish reading this area.").foregroundStyle(.secondary).padding(.horizontal)

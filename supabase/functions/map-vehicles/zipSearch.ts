@@ -39,7 +39,7 @@ export const zipSearchSql = `
   SELECT v.id, v.year, v.make, v.model, v.trim, v.primary_image_url, v.city, v.state,
          CASE WHEN m.postal THEN 'postal' WHEN m.area THEN 'area' ELSE 'photo' END AS source
   FROM members m JOIN public.vehicles v ON v.id = m.vehicle_id
-  WHERE v.is_public IS TRUE AND v.deleted_at IS NULL
+  WHERE v.is_public IS TRUE AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
     AND coalesce(v.status, '') NOT IN ('deleted','merged','rejected','duplicate')
     AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item'
     AND ($4::text IS NULL OR lower(btrim(v.make)) = lower(btrim($4)))

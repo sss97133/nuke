@@ -1073,7 +1073,7 @@ struct CountyZIPDrill: View {
                                   window: period, datedGroup: selectedGroup,
                                   datesComplete: selectedZIPComplete(zip) && !projectionBusy,
                                   datesFailed: failed || geometryFailed,
-                                  clear: { query = "" }, searchAll: searchAll)
+                                  showAllDates: { period = .all }, clear: { query = "" }, searchAll: searchAll)
                     .padding(.top, 52)
             }
         }
