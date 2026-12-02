@@ -333,15 +333,15 @@ function userToken(role) {
 for (const role of ['authenticated','anon']) test(`${role} caller cannot read protected prose through actual core`, async () => {
   const f = canonicalIntake({ core: true });
   const result = await f.call({}, userToken(role));
-  assert.equal(result.status, role === 'authenticated' ? 403 : 401);
-  assert.equal(f.requests.length, 0, 'No protected source or private parent lookup before authorization');
+  assert.equal(result.status, 403); // requireAdminOrService runs first and refuses every non-admin the same way, anon included
+  assert.deepEqual(f.requests.filter(r => r.path !== '/rest/v1/admin_users'), [], 'No protected source or private parent lookup before authorization (the admin_users check is the authorization)');
 });
 
 for (const role of ['authenticated','anon']) test(`${role} cannot enable terminal evidence retention through actual core`, async () => {
   const f = canonicalIntake({ core: true });
   const result = await f.call({ retain_terminal_evidence: true }, userToken(role));
-  assert.equal(result.status, role === 'authenticated' ? 403 : 401);
-  assert.equal(f.requests.length, 0, 'Retention authorization precedes any source or database work');
+  assert.equal(result.status, 403); // requireAdminOrService runs first and refuses every non-admin the same way, anon included
+  assert.deepEqual(f.requests.filter(r => r.path !== '/rest/v1/admin_users'), [], 'Retention authorization precedes any source or database work (the admin_users check is the authorization)');
   assert.equal(f.intakes.length, 0);
 });
 

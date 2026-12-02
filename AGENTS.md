@@ -247,7 +247,11 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
   - Verify it live after the run.
 - **Edge functions.** Same path; CI deploys the function folders the commit changed. A function that
   writes calls `requireWriteAuth` (`supabase/functions/_shared/writeGuard.ts`), and
-  `scripts/guardrails/check-write-guard.mjs` fails the deploy otherwise.
+  `scripts/guardrails/check-write-guard.mjs` fails the deploy otherwise. Signed in is anyone (sign-up is open), so a
+  function that then writes with the service client also has one row in `scripts/guardrails/edge-caller-classes.json`
+  saying who may call it (service, self, row_owner, by_mode, public); a service row needs `requireAdminOrService`,
+  `requireOwnerOrService` or `isServiceCaller` as the handler's first statement after `requireWriteAuth`, and a
+  function that hands the service key to another function says in `relay` how it checks the caller first.
 - **Row writes.** Only through the sanctioned writers: `ingest-observation`,
   `correct_vehicle_sale_provenance_batch`, `correct_vehicle_event_attribution` (a BaT event's organization,
   seller identity and metadata, by merge, with the before-image kept on the row), and the supersession functions.
@@ -354,12 +358,13 @@ left open is merged by the merge train (`scripts/ci/merge-train.mjs`, launchd `a
 15 minutes, log `~/nuke-logs/merge-train/train.log`; a file at `~/nuke-logs/merge-train/HALT` stops it). An
 idea not ready to merge is an issue, not a PR.
 
-The train merges, oldest first, every ready PR idle 6 h whose checks are all green. It re-runs CI on a PR whose
-checks are over 24 h old and behind main. Before merging an owner PR with a migration it runs the file's `DO` guard
+The train merges, oldest first, every ready PR idle 2 h whose checks are all green. It re-runs CI on a PR whose
+checks are over 24 h old and behind main. Before merging an owner PR with a migration it runs its first migration file's `DO` guard
 blocks that precede its first DDL against live in a READ ONLY transaction and skips the PR while one refuses (rebuild
-it on the current definition, or let its prerequisite merge first). After a merge that starts `supabase-deploy.yml` it
-waits for that deploy and the logged-out live check, and halts on a red one. It labels and skips `train:stale-object`
-(main redefined a function, policy, view or trigger the PR defines; merging would put the older body back live) and
+it on the current definition, or let its prerequisite merge first). It merges up to 4 PRs that start
+`supabase-deploy.yml`, then waits for their deploy runs and one logged-out live check, and halts on a red one. It labels and skips `train:stale-object`
+(main redefined a function, policy, view or trigger the PR defines; merging would put the older body back live: rebuild
+the PR's body on main's current one, then swap the label for `stale-checked`; merging main in alone changes nothing) and
 `train:index` (a plain `CREATE INDEX` on a table over 2M rows: pre-build it `CONCURRENTLY`); remove the label after
 the fix. A `hold` label keeps a PR out. A migration whose deploy refused is fixed in place (it never applied) and
 dispatched by name: `gh workflow run supabase-deploy.yml -f migration_file=<file>`, one at a time.
@@ -433,6 +438,12 @@ function deploy, and never change compute, plan or disk.
   per agent). It is reloaded from GitHub every 10 minutes by `.github/workflows/pr-surfaces.yml`, which also comments
   on each PR the files it shares. Work that is not pushed to a branch on GitHub is invisible to every other agent:
   push a branch and open the PR early, whatever tool you run in (Claude, Codex, Cursor, Grok, Muse).
+- For an owner-requested close-out of inactive unfinished work, use
+  `scripts/agent-worktree-closeout.py`: private `snapshot`, independent `verify`,
+  guarded `retire`, and `restore`. Keep records outside the public checkout under
+  `~/nuke-logs/workspace-archive/`. Recovery commits preserve working and staging
+  state; they are private backups, not reviewed changes or completed requirements.
+  Keep active task/runtime paths in the required protected-path manifest.
 - `.claude/LANES.md` is retired (2026-12-02): `v_surface_contention` above is the lane list, and there is
   no pre-push messaging. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
   `claude-log-done` (both local). Codex lanes keep their working receipts under `~/nuke-logs/<lane>/`.

@@ -264,7 +264,7 @@ export function fixture(options = {}) {
       if (name.endsWith('/yearFilter.ts')) return { splitByYear };
       if (name.endsWith('/firecrawlGate.ts')) return { firecrawlGate: () => ({ allow: async () => true, record: async () => {} }), ALLOWANCE_EXHAUSTED: 'allowance_deferred: test' };
       if (name.endsWith('/extractionMetrics.ts')) return metrics.exports;
-      if (name.endsWith('/writeGuard.ts')) return { requireWriteAuth: async () => null };
+      if (name.endsWith('/writeGuard.ts')) return { requireWriteAuth: async () => null, requireAdminOrService: async () => null };
       if (name.endsWith('/supabaseKeys.ts')) return { projectSecretKey: () => 'synthetic-service-key' };
       if (name.endsWith('/normalizeVehicle.ts')) return { isGarbageMake: () => false };
       if (name.endsWith('/urlNormalization.ts')) return { extractCraigslistCanonicalUrls: () => [] };
