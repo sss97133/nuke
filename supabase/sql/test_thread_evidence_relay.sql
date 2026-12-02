@@ -218,3 +218,5 @@ SELECT pg_temp.ok('health reads the launchd run, links by status and today''s it
 -- Its body reads a dozen tables this contract does not stub; the predicate is checked in the stored body.
 SELECT pg_temp.ok('the daily receipt photo list hides a sensitive photo from a caller without money access',
   (SELECT prosrc LIKE '%AND (vi.is_sensitive IS NOT TRUE OR v_money);%' FROM pg_proc WHERE proname = 'get_daily_work_receipt'));
+SELECT pg_temp.ok('a sensitive photo makes no timeline event',
+  (SELECT prosrc LIKE '%if coalesce(NEW.is_sensitive, false) then return NEW; end if;%' FROM pg_proc WHERE proname = 'auto_group_photos_into_events'));
