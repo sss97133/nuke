@@ -138,8 +138,11 @@ async function main() {
     let merged = 0;
     for (const { number: n } of prs) {
       if (merged >= MAX) break;
-      const p = JSON.parse(gh('pr', 'view', String(n), '--json',
+      const view = () => JSON.parse(gh('pr', 'view', String(n), '--json',
         'number,title,isDraft,labels,headRefOid,mergeable,commits,statusCheckRollup,createdAt'));
+      // GitHub recomputes mergeability lazily after main moves: UNKNOWN until asked again.
+      let p = view();
+      for (let i = 0; i < 6 && p.mergeable === 'UNKNOWN'; i++) { await sleep(5e3); p = view(); }
       const skip = (why, extra = {}) => log({ pr: n, skip: why, ...extra });
       if (p.isDraft) { skip('draft'); continue; }
       if (HOLD_TITLE.test(p.title)) { skip('title says hold'); continue; }
