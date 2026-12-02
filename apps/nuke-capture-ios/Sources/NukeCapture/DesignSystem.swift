@@ -106,6 +106,45 @@ enum NukeDisplay {
         "\(n.formatted()) " + (n == 1 ? singular : (plural ?? singular + "s"))
     }
 
+    /// The title without the year and make a wordmark line already shows: "2027 Chevrolet Corvette ZR1X" with
+    /// year 2027 and make "CHEVROLET" reads "Corvette ZR1X". A leading year is dropped only when it is `year`; the
+    /// make is matched case-insensitively and word by word, with a space and a hyphen treated alike, so
+    /// "Mercedes-Benz", "Mercedes Benz" and "Land Rover" match. Anything that does not match is left alone, and a
+    /// title that would be left empty comes back whole.
+    static func modelTitle(_ title: String, year: Int?, make: String?) -> String {
+        let separators: Set<Character> = [" ", "-", "\u{00A0}"]
+        var rest = Substring(title.trimmingCharacters(in: .whitespacesAndNewlines))
+        func dropSeparators(_ s: Substring) -> Substring { s.drop(while: { separators.contains($0) || $0 == "," }) }
+        /// `rest` with `words` (already split) removed from its front, or nil when they are not its first words.
+        func dropWords(_ words: [String], from s: Substring) -> Substring? {
+            var cursor = s
+            for (n, word) in words.enumerated() {
+                if n > 0 {
+                    guard let first = cursor.first, separators.contains(first) else { return nil }
+                    cursor = cursor.drop(while: { separators.contains($0) })
+                }
+                guard cursor.count >= word.count,
+                      cursor.prefix(word.count).compare(word, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+                else { return nil }
+                cursor = cursor.dropFirst(word.count)
+            }
+            // The match must end on a word boundary ("Ford" is not the front of "Fordson").
+            if let next = cursor.first, !separators.contains(next), next != "," { return nil }
+            return cursor
+        }
+        if let year, let after = dropWords([String(year)], from: rest) {
+            rest = dropSeparators(after)
+        }
+        if let make = text(make) {
+            let words = make.split(whereSeparator: { separators.contains($0) }).map(String.init)
+            if !words.isEmpty, let after = dropWords(words, from: rest) {
+                rest = dropSeparators(after)
+            }
+        }
+        let model = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.isEmpty ? title : model
+    }
+
     /// "1973 Ford Mustang" from the parts that exist, in the casing the record carries.
     static func vehicleName(year: Int?, make: String?, model: String?) -> String? {
         joined([year.map { String($0) }, make, model], separator: " ")
@@ -491,7 +530,8 @@ struct NukeVehicleCard<Footer: View>: View {
     var photoURL: URL? = nil
     var maxPixel: CGFloat? = nil
     let name: String
-    /// The feed's identity line: the year and the make's bundled wordmark (its name when there is no asset).
+    /// The identity line, at any size: the year and the make's bundled wordmark (its name when there is no asset).
+    /// When either is set, the shown title drops a leading year and make (`NukeDisplay.modelTitle`).
     var year: Int? = nil
     var make: String? = nil
     var detail: String? = nil
@@ -585,21 +625,34 @@ struct NukeVehicleCard<Footer: View>: View {
 
     private var detailFont: Font { size == .tile ? .caption : .nukeDetail }
 
+    /// The year-and-wordmark line shows whenever the caller passes a year or a make, at every size.
+    private var showsIdentity: Bool { year != nil || NukeDisplay.text(make) != nil }
+
+    /// The title with the year and make the identity line already shows removed ("repeat data is nasty").
+    private var shownName: String {
+        showsIdentity ? NukeDisplay.modelTitle(name, year: year, make: make) : name
+    }
+
     private var nameBlock: some View {
         VStack(alignment: .leading, spacing: size == .tile ? 2 : NukeSpace.xs) {
-            if size == .feed, year != nil || !(make ?? "").isEmpty {
+            if showsIdentity {
                 HStack(alignment: .center, spacing: NukeSpace.sm) {
-                    if let year { Text(String(year)).font(.nukeCardTitle) }
-                    if let make, !make.isEmpty { MakeIdentityView(make: make, height: 20) }
+                    if let year { Text(String(year)).font(size == .feed ? .nukeCardTitle : nameFont) }
+                    if let make = NukeDisplay.text(make) {
+                        MakeIdentityView(make: make, height: size == .feed || size == .board ? 20 : 16)
+                    }
                 }
                 .accessibilityHidden(true)
             }
-            // A Text, so VoiceOver and UI tests that look up staticTexts[name] find it.
-            Text(name)
+            // A Text, so VoiceOver and UI tests that look up staticTexts[name] find it. When the identity line
+            // already shows the year and make, the title shows only the rest (model and trim) and VoiceOver
+            // still reads the whole name.
+            Text(shownName)
                 .font(nameFont)
                 .foregroundStyle(.primary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
+                .accessibilityLabel(Text(name))
             if let detail = NukeDisplay.text(detail) {
                 Text(detail)
                     .font(detailFont)
