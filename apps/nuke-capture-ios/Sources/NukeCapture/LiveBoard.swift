@@ -1771,7 +1771,9 @@ struct LiveBoardView: View {
         NukeVehicleCard(size: .board, photoURL: Self.heroURL(lot.imageUrl), maxPixel: Self.heroMaxPixel,
                         name: lot.headline,
                         price: bid.map { NukeCardPrice(label: lot.noReserve ? "Bid · no reserve" : "Bid",
-                                                       amount: Self.bidNumber($0)) }) {
+                                                       amount: Self.bidNumber($0)) },
+                        vehicleId: lot.vehicleUUID?.uuidString,
+                        live: CardFoilLive.strength(endsAt: lot.endsAtDate, now: ServerClock.now(now))) {
             HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
                 if bid == nil {
                     Text(lot.noReserve ? "No bids yet · no reserve" : "No bids yet")
@@ -2094,7 +2096,7 @@ private struct SaleRosterLotRow: View {
             guard let url = URL(string: raw), url.scheme == "https", url.user == nil, url.password == nil else { return nil }
             return NukeImage.thumb(raw, width: 200)
         }
-        return NukeVehicleCard(size: .row, photoURL: photo, maxPixel: 200, name: lot.title,
+        return NukeVehicleCard(size: .row, photoURL: photo, maxPixel: 200, name: lot.title, vehicleId: lot.vehicleUUID?.uuidString,
                                showsChevron: lot.vehicleUUID != nil)
     }
 

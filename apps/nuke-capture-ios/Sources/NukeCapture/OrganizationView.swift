@@ -204,7 +204,7 @@ struct OrganizationView: View {
 
     @ViewBuilder private func vehicleRow(_ v: OrgPage.Vehicle) -> some View {
         NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(v.image_url, width: 300), maxPixel: 300,
-                        name: v.title.isEmpty ? "Vehicle" : v.title) {
+                        name: v.title.isEmpty ? "Vehicle" : v.title, vehicleId: v.vehicle_id) {
             HStack(spacing: 4) {
                 Circle().fill(RelationWeight.color(v.relation)).frame(width: 6, height: 6)
                 Text([RelationWeight.word(v.relation),

@@ -927,7 +927,8 @@ struct CapturedListingsView: View {
         let facts = row.listingFacts
         NukeVehicleCard(size: .board, photoURL: NukeImage.thumb(row.image, width: 1080), name: row.headline,
                         detail: NukeDisplay.joined([CapturedListings.sourceName(row.source), row.location]),
-                        price: row.ask > 0 ? NukeCardPrice(label: "Asking", amount: AskPlacement.dollars(row.ask)) : nil) {
+                        price: row.ask > 0 ? NukeCardPrice(label: "Asking", amount: AskPlacement.dollars(row.ask)) : nil,
+                        vehicleId: row.vehicle_id) {
             if !facts.isEmpty {
                 Text(facts).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
@@ -983,7 +984,8 @@ struct CapturedListingsView: View {
                         name: row.headline,
                         detail: NukeDisplay.joined([CapturedListings.sourceName(row.source_platform),
                                                     row.current_price == nil ? "Amount unrecorded" : nil]),
-                        price: amount.map { NukeCardPrice(label: isUS ? "Asking" : "Recorded amount", amount: $0) }) {
+                        price: amount.map { NukeCardPrice(label: isUS ? "Asking" : "Recorded amount", amount: $0) },
+                        vehicleId: row.vehicle_id ?? row.vehicle?.id) {
             Text(ProfileClock.day(row.clock).map { (row.source_observed_at != nil ? "Seen " : "Captured ") + $0 } ?? "Clock missing")
                 .font(.caption).foregroundStyle(.tertiary)
         }
