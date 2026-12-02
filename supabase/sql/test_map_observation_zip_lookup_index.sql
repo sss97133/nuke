@@ -6,8 +6,11 @@ DO $$ BEGIN
     RAISE EXCEPTION 'Requires a fresh disposable PostgreSQL 17 database';
   END IF;
 END $$;
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY);
+INSERT INTO public.vehicles VALUES ('00000000-0000-4000-8000-000000000001');
 CREATE TABLE public.vehicle_location_observations (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid NOT NULL DEFAULT gen_random_uuid(),
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  vehicle_id uuid NOT NULL DEFAULT '00000000-0000-4000-8000-000000000001' REFERENCES public.vehicles(id),
   county_fips text, postal_code text, zcta text, source_type text NOT NULL, confidence real
 );
 \ir ../migrations/20261202204500_map_observation_zip_lookup_index.sql
