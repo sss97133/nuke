@@ -9,6 +9,7 @@ import {
   type VehicleCohortFilterKey,
 } from '../../lib/market/vehicleTaxonomy';
 import type { CompSale, CompScope } from './hooks/useVehicleIntel';
+import { formatSoldPrice } from '../../lib/market/soldPriceBasis';
 import { day } from '../../kit';
 
 const money = (value: number) => `$${Math.round(value).toLocaleString('en-US')}`;
@@ -152,10 +153,10 @@ export default function SoldContext({
           <span>{day(sale.sale_date)}
             <small>{sale.mileage != null ? `${sale.mileage.toLocaleString()} mi recorded` : 'Mileage unrecorded'}</small></span>
         </Link>
-        <strong>{money(sale.sale_price)}</strong>
+        <strong>{formatSoldPrice(sale.sale_price, sale.sold_basis, money)}</strong>
         {sale.source_url && /^https?:\/\//i.test(sale.source_url) && <a href={sale.source_url} target="_blank" rel="noreferrer" aria-label={`Sale source for ${group.label}, ${sale.sale_date}`}>↗</a>}
       </div>)}
     </section>)}
-    <p className="vp-sold-context__basis">Mileage and model labels are current records. Condition, equipment at sale and sale terms have not been matched.</p>
+    <p className="vp-sold-context__basis">Mileage and model labels are current records. Condition, equipment at sale and sale terms have not been matched. A labeled hammer / premium / gross amount is the recorded price basis when present.</p>
   </details>;
 }

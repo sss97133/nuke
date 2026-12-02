@@ -20,7 +20,7 @@
  * for accounts without a password; it lands on /oauth/callback.
  *
  * The page offers the same sign-ins as nuke.ag itself: a browser already signed in to nuke.ag
- * continues as that account, and Google, Apple and GitHub sign in through the auth server and
+ * continues as that account, and Facebook, Google, Apple and GitHub sign in through the auth server and
  * return to /oauth/callback in the same browser. A provider session starts without an email
  * (stored as "provider:<name>") and is bound to the signed-in account's email when that
  * account approves; an emailed-link session keeps the email it was sent to.
@@ -43,7 +43,7 @@ const REVOCATION_ENDPOINT = `${ISSUER}/oauth/revoke`;
 const RESOURCE_METADATA_ENDPOINT = `${ISSUER}/.well-known/oauth-protected-resource`;
 const LOGIN_ENDPOINT = `${ISSUER}/oauth/login`;
 const CALLBACK_ENDPOINT = `${ISSUER}/oauth/callback`;
-const SIGN_IN_PROVIDERS = ["google", "apple", "github"];
+const SIGN_IN_PROVIDERS = ["facebook", "google", "apple", "github"];
 const CALLBACK_FINISH_ENDPOINT = `${ISSUER}/oauth/callback-finish`;
 const MCP_RESOURCE = `${ISSUER}/mcp`;
 
@@ -354,6 +354,7 @@ async function handleAuthorize(req: Request): Promise<Response> {
     </form>
     <form method="post" action="${LOGIN_ENDPOINT}">
       <input type="hidden" name="oauth_params" value="${params2}" />
+      <button type="submit" name="method" value="facebook" class="alt">Continue with Facebook</button>
       <button type="submit" name="method" value="google" class="alt">Continue with Google</button>
       <button type="submit" name="method" value="apple" class="alt">Continue with Apple</button>
       <button type="submit" name="method" value="github" class="alt">Continue with GitHub</button>
@@ -553,8 +554,10 @@ async function handleCallback(req: Request): Promise<Response> {
     has_access_token: !!url.searchParams.get("access_token"),
     has_token_hash: !!(url.searchParams.get("token_hash") ?? url.searchParams.get("token")),
     has_code: !!url.searchParams.get("code"),
+    has_provider_error: url.searchParams.has("error"),
     user_agent: req.headers.get("user-agent") ?? null,
   });
+  if (url.searchParams.has("error")) return errorPage("Sign-in was not completed. Return to the app and connect again.");
   if (!sessionId) return errorPage("missing session id");
 
   // Supabase magic link redirect appends #access_token=...&refresh_token=... as URL fragment.
@@ -631,6 +634,7 @@ function consentPage(sess: { client_id: string; redirect_uri: string; scope?: st
  const access_token = ${JSON.stringify(accessToken).replace(/</g,'\\u003c')} || frag.get('access_token');
  if(location.pathname.endsWith('/oauth/callback')) history.replaceState(null,'',location.pathname + '?session=' + encodeURIComponent(${JSON.stringify(sessionId).replace(/</g,'\\u003c')}));
  const button=document.getElementById('approve'), status=document.getElementById('status');
+ if(frag.has('error')){button.disabled=true;status.textContent='Sign-in was not completed. Return to the app and connect again.';return;}
  button.addEventListener('click', async () => {
   button.disabled=true;button.style.opacity='0.5';status.textContent='Finishing…';
   if(!access_token){status.textContent='Sign-in could not be verified. Request a new connection.';return;}

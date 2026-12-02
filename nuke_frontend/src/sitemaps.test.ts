@@ -1,0 +1,196 @@
+import { gunzipSync } from 'node:zlib';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { SITE, sitemapIndexXml, sitemapXml } from './lib/discoveryFace';
+import {
+  STATIC_SITEMAP_URLS,
+  SITEMAP_CHUNK,
+  buildSitemapIndex,
+  buildStaticSitemap,
+  buildUrlset,
+  chunkCount,
+  encodeSitemap,
+  SITEMAP_CACHE,
+  SITEMAP_FALLBACK_CACHE,
+  indexLocs,
+  indexXmlOrFallback,
+  withBudget,
+  parseChunkParam,
+  parseContentRangeTotal,
+} from './lib/sitemaps';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+describe('sitemap helpers', () => {
+  it('chunks at 50,000 URLs', () => {
+    expect(SITEMAP_CHUNK).toBe(50_000);
+    expect(chunkCount(0)).toBe(0);
+    expect(chunkCount(1)).toBe(1);
+    expect(chunkCount(50_000)).toBe(1);
+    expect(chunkCount(50_001)).toBe(2);
+    expect(chunkCount(879_876)).toBe(18);
+  });
+
+  it('parses chunk path parameters', () => {
+    expect(parseChunkParam('0')).toBe(0);
+    expect(parseChunkParam('17')).toBe(17);
+    expect(parseChunkParam('00')).toBe(0);
+    expect(parseChunkParam('-1')).toBeNull();
+    expect(parseChunkParam('1.5')).toBeNull();
+    expect(parseChunkParam('abc')).toBeNull();
+    expect(parseChunkParam(undefined)).toBeNull();
+  });
+
+  it('reads a PostgREST Content-Range total', () => {
+    expect(parseContentRangeTotal('0-0/879876')).toBe(879876);
+    expect(parseContentRangeTotal('0-999/110')).toBe(110);
+    expect(parseContentRangeTotal('0-0/*')).toBeNull();
+    expect(parseContentRangeTotal(null)).toBeNull();
+  });
+
+  it('the static sitemap keeps prerendered public pages and drops the broken /api URL', () => {
+    const locs = STATIC_SITEMAP_URLS.map((u) => u.loc);
+    expect(locs).toContain(`${SITE}/`);
+    expect(locs).toContain(`${SITE}/market`);
+    expect(locs).toContain(`${SITE}/journal`);
+    expect(locs).toContain(`${SITE}/cohort`);
+    expect(locs).toContain(`${SITE}/valuation`);
+    expect(locs).toContain(`${SITE}/mcp-advisor`);
+    expect(locs).toContain(`${SITE}/use`);
+    expect(locs).toContain(`${SITE}/use/dealers`);
+    expect(locs).toContain(`${SITE}/use/shops`);
+    expect(locs).toContain(`${SITE}/use/auction-houses`);
+    expect(locs).toContain(`${SITE}/developers`);
+    expect(locs).toContain(`${SITE}/about`);
+    expect(locs).toContain(`${SITE}/methodology`);
+    expect(locs).toContain(`${SITE}/grades`);
+    expect(locs).toContain(`${SITE}/sources`);
+    expect(locs).toContain(`${SITE}/api/docs`);
+    expect(locs).toContain(`${SITE}/compare`);
+    expect(locs).toContain(`${SITE}/compare/nuke-vs-hagerty`);
+    expect(locs).toContain(`${SITE}/compare/nuke-vs-classic-com`);
+    expect(locs).toContain(`${SITE}/compare/nuke-vs-bat-results`);
+    expect(locs).toContain(`${SITE}/alternatives`);
+    expect(locs).not.toContain(`${SITE}/api`);
+    expect(locs).not.toContain(`${SITE}/search`);
+    expect(locs).not.toContain(`${SITE}/market/dashboard`);
+    const xml = buildStaticSitemap();
+    expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
+    expect(xml).not.toContain('/api</loc>');
+  });
+
+  it('the index lists static, work, vehicle and cohort sitemaps', () => {
+    const xml = buildSitemapIndex(50_001, 110, '2026-11-23');
+    expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex ')).toBe(true);
+    expect(xml).toContain(`${SITE}/sitemap-static.xml`);
+    expect(xml).toContain(`${SITE}/sitemap-work.xml`);
+    expect(xml).toContain(`${SITE}/sitemap-vehicles/0.xml`);
+    expect(xml).toContain(`${SITE}/sitemap-vehicles/1.xml`);
+    expect(xml).not.toContain(`${SITE}/sitemap-vehicles/2.xml`);
+    expect(xml).toContain(`${SITE}/sitemap-cohorts/0.xml`);
+    expect(xml).not.toContain(`${SITE}/sitemap-cohorts/1.xml`);
+    expect(indexLocs(0, 0, '2026-11-23').map((u) => u.loc)).toEqual([
+      `${SITE}/sitemap-static.xml`,
+      `${SITE}/sitemap-work.xml`,
+    ]);
+    expect(sitemapIndexXml([])).toContain('</sitemapindex>');
+  });
+
+  it('gzips a large urlset when the client accepts gzip', () => {
+    const xml = buildUrlset(Array.from({ length: 3 }, (_, i) => ({ loc: `${SITE}/vehicle/${i}` })));
+    const raw = encodeSitemap(xml, undefined);
+    expect(typeof raw.body).toBe('string');
+    const gz = encodeSitemap(xml, 'gzip, deflate');
+    expect(Buffer.isBuffer(gz.body)).toBe(true);
+    expect(gz.headers['Content-Encoding']).toBe('gzip');
+    expect(gunzipSync(gz.body as Buffer).toString('utf8')).toBe(xml);
+    expect(sitemapXml([])).toContain('<urlset');
+  });
+
+  it('uses a short cache on fallback so a stale 2-entry index is not kept for a day', () => {
+    const live = encodeSitemap(buildStaticSitemap(), undefined, SITEMAP_CACHE);
+    const fb = encodeSitemap(buildStaticSitemap(), undefined, SITEMAP_FALLBACK_CACHE);
+    expect(live.headers['Cache-Control']).toContain('s-maxage=86400');
+    expect(fb.headers['Cache-Control']).toContain('s-maxage=60');
+    expect(fb.headers['Cache-Control']).not.toContain('s-maxage=86400');
+  });
+});
+
+describe('robots.txt', () => {
+  const robots = readFileSync(path.resolve(here, '../public/robots.txt'), 'utf8');
+
+  it('points at the sitemap index and allows the public vehicle API and docs', () => {
+    expect(robots).toContain('Sitemap: https://nuke.ag/sitemap.xml');
+    expect(robots).not.toContain('sitemap-work.xml');
+    expect(robots).toMatch(/Allow:\s+\/api\/docs/);
+    expect(robots).toMatch(/Allow:\s+\/api\/v1\/vehicle\//);
+    expect(robots).toMatch(/Allow:\s+\/llms\.txt/);
+    expect(robots).toMatch(/Disallow:\s+\/api\//);
+    expect(robots).toMatch(/Disallow:\s+\/admin\//);
+  });
+
+  it('keeps admin pages out of the static sitemap', () => {
+    const locs = STATIC_SITEMAP_URLS.map((u) => u.loc);
+    expect(locs.some((loc) => loc.includes('/admin'))).toBe(false);
+  });
+
+  it('does not prerender /admin routes in edge middleware', () => {
+    const middleware = readFileSync(new URL('../middleware.ts', import.meta.url), 'utf8');
+    const matcher = middleware.match(/export const config = \{[\s\S]*?matcher:\s*\[([\s\S]*?)\]/);
+    expect(matcher).toBeTruthy();
+    expect(matcher![1]).not.toMatch(/\/admin/);
+  });
+
+  it('explicitly allows major AI crawlers', () => {
+    for (const bot of [
+      'GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'PerplexityBot',
+      'ClaudeBot', 'Claude-SearchBot', 'Google-Extended', 'Applebot',
+    ]) {
+      expect(robots).toContain(`User-agent: ${bot}`);
+    }
+    const gpt = robots.slice(robots.indexOf('User-agent: GPTBot'));
+    expect(gpt).toMatch(/Allow:\s+\//);
+    expect(gpt).toMatch(/Disallow:\s+\/api\//);
+    expect(gpt).toMatch(/Allow:\s+\/api\/docs/);
+  });
+});
+
+describe('index fallback', () => {
+  it('returns the live index when both counts succeed', () => {
+    const { xml, fallback } = indexXmlOrFallback(
+      { ok: true, value: 50_001 },
+      { ok: true, value: 110 },
+      '2026-11-30',
+    );
+    expect(fallback).toBe(false);
+    expect(xml).toContain('sitemap-vehicles/1.xml');
+    expect(xml).toContain('sitemap-cohorts/0.xml');
+    expect(xml).toContain('</sitemapindex>');
+  });
+
+  it('falls back to a valid index of static and work urlsets when a count is missing', () => {
+    const missing = indexXmlOrFallback(null, null, '2026-11-30');
+    const unread = indexXmlOrFallback({ ok: false, status: 503 }, { ok: true, value: 10 }, '2026-11-30');
+    for (const got of [missing, unread]) {
+      expect(got.fallback).toBe(true);
+      expect(got.xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+      expect(got.xml).toContain('<sitemapindex ');
+      expect(got.xml).toContain('https://nuke.ag/sitemap-static.xml');
+      expect(got.xml).toContain('https://nuke.ag/sitemap-work.xml');
+      expect(got.xml).not.toContain('sitemap-vehicles/');
+      expect(got.xml).not.toContain('sitemap-cohorts/');
+    }
+  });
+});
+
+describe('withBudget', () => {
+  it('returns the value when the promise settles in time', async () => {
+    await expect(withBudget(Promise.resolve(7), 200)).resolves.toBe(7);
+  });
+
+  it('returns null when the promise exceeds the budget, so the index can fall back', async () => {
+    await expect(withBudget(new Promise(() => undefined), 20)).resolves.toBeNull();
+  });
+});

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Section, Rows, Row, Text, codeText } from '../../kit';
+import { ItemInternals, Section, Rows, Row, Text, codeText } from '../../kit';
 import { useLaborAppraisal, type LaborAppraisal as Appraisal, type LaborNames, type LaborPart, type LaborRange, type LaborSegment, type LaborStageStep } from './hooks/useLaborAppraisal';
 
 /**
@@ -120,7 +120,7 @@ export function SegmentRows({ segment, names }: { segment: LaborSegment; names?:
   const r = segment.reassembly;
   const known = [
     segment.evidence_grade ? `Evidence: ${codeText(segment.evidence_grade)}` : 'Ungraded by the reader',
-    segment.counts_in === 'unwitnessed' || segment.counts_in === 'unwitnessed_purchase' ? 'counted with purchases not seen fitted' : null,
+    segment.counts_in === 'unwitnessed' || segment.counts_in === 'unwitnessed_purchase' ? 'counted with work not witnessed' : null,
     segment.hours_basis ? `hours from ${codeText(segment.hours_basis)}` : null,
     segment.paper_hours != null ? `${h(segment.paper_hours)} on shop paper` : null,
     segment.book_hours ? `book range ${rangeText(segment.book_hours)}` : null,
@@ -145,14 +145,18 @@ export function SegmentRows({ segment, names }: { segment: LaborSegment; names?:
 }
 
 export function LaborAppraisalView({ appraisal }: { appraisal: Appraisal }) {
+  // The reader's name and job version are for admins; a visitor sees the appraisal, not the job that wrote it.
+  const internals = React.useContext(ItemInternals);
   // A segment the reader gives no hours is not printed (no empty rows); the coverage line still counts every segment it returned.
   const priced = appraisal.segments.filter(s => s.hours_typical != null);
   const coverage = { n: priced.length, of: appraisal.segments.length, grain: 'segments with hours', as_of: appraisal.as_of };
   // The reader says "nothing priced" with priced_segments = 0: that is an answer, printed as one.
   if (appraisal.applicable && appraisal.totals?.priced_segments === 0 && appraisal.segments.length) {
+    // Nothing priced is an answer for an admin; a visitor gets no empty section.
+    if (!internals) return null;
     return <Section title="Labor appraisal by segment" coverage={coverage}>
       <Text role="caption" as="p">Not appraised: the reader has no segment with hours for this car yet.</Text>
-      {appraisal.logic_version && <Text role="caption" as="p" className="vp-reader-version">Reader: vehicle_labor_appraisal · {appraisal.logic_version}</Text>}
+      {internals && appraisal.logic_version && <Text role="caption" as="p" className="vp-reader-version">Reader: vehicle_labor_appraisal · {appraisal.logic_version}</Text>}
     </Section>;
   }
   if (!appraisal.applicable || !priced.length) return null;
@@ -163,13 +167,13 @@ export function LaborAppraisalView({ appraisal }: { appraisal: Appraisal }) {
     <Text role="caption" as="p">Each segment carries its own hours and how they are witnessed. Segments are not added into one figure.</Text>
     {appraisal.totals?.witnessed && withPurchases && <div title={appraisal.totals?.rule ?? undefined}><Rows title="Hours, two totals side by side">
       <Row label="Witnessed" role="measure">{witnessedTotal ?? 'none established'}{witnessedUnknownText(appraisal.totals?.witnessed)}</Row>
-      <Row label="With purchases not seen fitted" role="measure">{withPurchases}</Row>
+      <Row label="With work not witnessed" role="measure">{withPurchases}</Row>
     </Rows></div>}
     {byGrade.length > 0 && <Rows title="Hours by evidence grade">
       {byGrade.map(([grade, range]) => <Row key={grade} label={codeText(grade)} role="measure">{rangeText(range) ?? 'No hours'}</Row>)}
     </Rows>}
     <div className="k-items">{priced.map(s => <SegmentRows key={s.segment} segment={s} names={appraisal.names} />)}</div>
-    {appraisal.logic_version && <Text role="caption" as="p" className="vp-reader-version">Reader: vehicle_labor_appraisal · {appraisal.logic_version}</Text>}
+    {internals && appraisal.logic_version && <Text role="caption" as="p" className="vp-reader-version">Reader: vehicle_labor_appraisal · {appraisal.logic_version}</Text>}
   </Section>;
 }
 
