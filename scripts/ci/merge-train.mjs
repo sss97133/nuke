@@ -212,7 +212,8 @@ async function main() {
       gh('pr', 'merge', String(n), '--squash', '--match-head-commit', p.headRefOid);
       const sha = JSON.parse(gh('pr', 'view', String(n), '--json', 'mergeCommit')).mergeCommit?.oid;
       merged++;
-      const touchesSupabase = prFiles(n).some((f) => f.startsWith('supabase/'));
+      // The paths that start supabase-deploy.yml; any other supabase/ file (sql tests, docs) starts no run to wait for.
+      const touchesSupabase = prFiles(n).some((f) => /^supabase\/(migrations|functions)\//.test(f));
       log({ pr: n, merged: sha, title: p.title, migrations: migs.map((m) => m.path), touchesSupabase });
       if (touchesSupabase && sha) {
         const mergedAt = new Date().toISOString();
