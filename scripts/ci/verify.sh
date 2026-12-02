@@ -116,6 +116,8 @@ if node "$GD/no-pii-exposure.mjs" >"$CI_TMP_DIR/ci_pii_exposure.out" 2>&1; then 
 else red "  ✗ a migration opens personal columns to anon/authenticated (scripts/guardrails/pii-exposure-allowlist.json)"; cat "$CI_TMP_DIR/ci_pii_exposure.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/pr-title-check.test.mjs" >"$CI_TMP_DIR/ci_pr_title_tests.out" 2>&1; then grn "  ✓ PR title check contract"
 else red "  ✗ PR title check contract FAILED"; cat "$CI_TMP_DIR/ci_pr_title_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/merge-train.test.mjs" >"$CI_TMP_DIR/ci_merge_train_tests.out" 2>&1; then grn "  ✓ merge train contract"
+else red "  ✗ merge train contract FAILED"; cat "$CI_TMP_DIR/ci_merge_train_tests.out"; fail=1; fi
 # Hint only, never fails: the branch's open PR title against the pre-deploy-check.yml gate. Skipped in Actions, which runs the gate.
 if [[ -z "${GITHUB_ACTIONS:-}" ]] && command -v gh >/dev/null 2>&1; then
   title_hint="$(cd "$ROOT" && node scripts/ci/pr-title-check.mjs --warn 2>/dev/null || true)"
@@ -158,6 +160,9 @@ ratchet "testimony-insert" "$(count_testimony)" "$(b no-raw-testimony-insert vio
 ratchet "swallowed-write-errors" "$(count_swallowed)" "$(b no-swallowed-write-errors violations)"
 design_prepare
 for rule in $DESIGN_RULES; do ratchet "design/$rule" "$(count_design $rule)" "$(b design-system $rule)"; done
+# iOS visual ratchet lives in its own baseline (scripts/ci/ios-native-first-baseline.json).
+if python3 -I "$GD/ios-native-first.py" >"$CI_TMP_DIR/ci_ios_native.out" 2>&1; then grn "  ✓ iOS native-first lint (scripts/ci/ios-native-first-baseline.json)"
+else red "  ✗ iOS native-first lint REGRESSED (Color(hex), fixed font sizes, custom shadow/blur, hand-rolled tab bars)"; cat "$CI_TMP_DIR/ci_ios_native.out"; fail=1; fi
 if secrets_ok; then grn "  ✓ secrets clean"; else red "  ✗ SECRET DETECTED"; cat "$CI_TMP_DIR/ci_sec.out"; fail=1; fi
 if bash "$ROOT/scripts/ci/migration-versions-unique.sh" >"$CI_TMP_DIR/ci_migration_versions.out" 2>&1; then grn "  ✓ migration versions unique"
 else red "  ✗ two migration files share a version"; cat "$CI_TMP_DIR/ci_migration_versions.out"; fail=1; fi
