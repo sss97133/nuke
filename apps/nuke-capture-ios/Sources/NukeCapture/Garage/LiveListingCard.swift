@@ -51,6 +51,9 @@ struct LiveListingCard: View {
                     if !listing.inMarketBuyers.isEmpty {
                         InMarketBuyersList(rows: listing.inMarketBuyers)
                     }
+                    if !listing.commentAnswers.isEmpty {
+                        CommentsToAnswerList(items: listing.commentAnswers, vehicleId: listing.liveVehicleId ?? listing.garageVehicleId)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
