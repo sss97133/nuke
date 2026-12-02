@@ -53,9 +53,10 @@ struct SavedVehiclesView: View {
                                     .environment(\.savedVehicleBeingViewed, row.id)
                             } label: {
                                 let car = row.vehicles
-                                NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(car.primary_image_url, width: 480),
+                                NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(car.primary_image_url, width: 600),
                                     name: NukeDisplay.joined([NukeDisplay.vehicleName(year: car.year, make: car.make, model: car.model), car.trim], separator: " ") ?? "Vehicle",
-                                    detail: NukeDisplay.joined([car.city, car.state], separator: ", "))
+                                    year: car.year, make: car.make,
+                                    detail: NukeDisplay.joined([car.city, car.state], separator: ", "), vehicleId: row.id.uuidString)
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("saved.vehicle.\(row.id.uuidString.lowercased())")
