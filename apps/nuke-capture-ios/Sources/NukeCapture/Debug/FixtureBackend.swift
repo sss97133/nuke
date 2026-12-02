@@ -300,7 +300,7 @@ enum FixtureBackend {
         // Their _v1 suffix does not match the generic _read classifier.
         "profile_vehicle_relationships_read_v1", "profile_labor_read_v1", "profile_money_read_v1",
         // A vehicle's log book (20261120100000_vehicle_bound_statements.sql): a STABLE reader.
-        "vehicle_statements",
+        "vehicle_statements", "vehicle_card_scarcity",
         // The labor appraisal by segment (VehicleLaborAppraisalSection): a STABLE reader.
         "vehicle_labor_appraisal",
         // Duo phase 3 (pending migrations, STABLE readers): the car's art and its graph's edges and folds.
@@ -578,6 +578,7 @@ enum FixtureBackend {
             return ok(GarageCardFixtures.profileRead(args["p_vehicle_id"] as? String ?? ""))
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)
         case "vehicle_statements": return ok("null")
+        case "vehicle_card_scarcity": return ok("[]")
         case "vehicle_labor_appraisal" where scenario == "navigation-garage" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "pending":
             return ok(#"{"status":"not_yet_computed","segments":[],"state":{"fresh":false,"computed":false,"error":null}}"#)
         case "vehicle_labor_appraisal" where scenario == "navigation-garage" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "stale":
