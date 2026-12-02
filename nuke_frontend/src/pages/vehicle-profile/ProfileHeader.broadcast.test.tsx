@@ -14,6 +14,7 @@ vi.mock('../../lib/supabase', () => ({ supabase: {
 vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({ vehicle: fixture.vehicle, auctionPulse: null }) }));
 vi.mock('../stacks/VehicleCohort', () => ({ VehiclePerformance: () => null }));
 vi.mock('../../hooks/useIsMobile', () => ({ useIsMobile: () => false }));
+vi.mock('../../lib/publicCopy/useIsPublicViewer', () => ({ useIsPublicViewer: () => false }));
 import ProfileHeader from './ProfileHeader';
 
 const vehicleId = '00000000-0000-0000-0000-0000000000a1';

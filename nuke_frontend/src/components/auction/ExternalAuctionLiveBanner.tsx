@@ -92,13 +92,19 @@ function formatTimeRemaining(endDate: string | null, status: string | null): { t
 }
 
 /** Priority readings from the same live episode; complete controls open in place. */
-export function ExternalAuctionSummary({ currentBid, currencyCode, endDate, listingStatus, sourceObservedAt, hideAmount = false, onClick }: Pick<ExternalAuctionLiveBannerProps, 'currentBid' | 'currencyCode' | 'endDate' | 'listingStatus'> & { sourceObservedAt?: string | null; hideAmount?: boolean; onClick: () => void }) {
+export function ExternalAuctionSummary({ currentBid, currencyCode, endDate, listingStatus, sourceObservedAt, hideAmount = false, citation, sourceName, onClick }: Pick<ExternalAuctionLiveBannerProps, 'currentBid' | 'currencyCode' | 'endDate' | 'listingStatus'> & {
+  sourceObservedAt?: string | null; hideAmount?: boolean;
+  /** Public copy layer: the one line that cites the bid ("Current bid on Bring a Trailer, as of …"); shown as the tooltip. */
+  citation?: string; /** Public copy layer: the source's public name, shown beside the bid. */ sourceName?: string;
+  onClick: () => void }) {
   useSecondClock();
   const clock = formatTimeRemaining(endDate, listingStatus);
   const fresh = hasFreshAuctionFeed(listingStatus, endDate, sourceObservedAt);
-  return <button type="button" className="external-auction-summary" aria-haspopup="dialog" aria-label={fresh ? 'Explore live auction' : 'Explore auction'} onClick={onClick}>
-    <span>{fresh ? 'Live auction' : 'Auction'}</span>
+  const label = fresh ? 'Explore live auction' : 'Explore auction';
+  return <button type="button" className="external-auction-summary" aria-haspopup="dialog" aria-label={citation ? `${label}. ${citation}` : label} title={citation} onClick={onClick}>
+    <span>{sourceName ? (fresh ? 'Current bid' : 'Last bid') : fresh ? 'Live auction' : 'Auction'}</span>
     {!hideAmount && <strong>{currentBid !== null && Number.isFinite(currentBid) && currentBid > 0 ? formatCurrencyAmount(currentBid, { currency: currencyCode }) : 'Awaiting bid'}</strong>}
+    {sourceName && <span className="external-auction-summary__source">{sourceName}</span>}
     <span>{clock.text}</span>
   </button>;
 }

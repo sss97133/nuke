@@ -4,6 +4,9 @@
 // organization_supply_read, discovery_providers_read and the public organizations row. Never customer identity,
 // payments, contact fields or private names.
 
+import { buildCohortReport } from './cohortReport';
+export { cohortPath, displayToken } from './cohortReport';
+
 export const SITE = 'https://nuke.ag';
 export const DEFAULT_IMAGE = `${SITE}/og-image.png`;
 
@@ -230,6 +233,11 @@ function setMeta(html: string, re: RegExp, tag: string): string {
   return re.test(html) ? html.replace(re, tag) : html.replace('</head>', `${tag}\n</head>`);
 }
 
+/** Point the document at this page's own URL, even when the app shell's canonical is the homepage. */
+export function setCanonical(html: string, url: string): string {
+  return setMeta(html, /<link rel="canonical" href="[^"]*"\s*\/>/, `<link rel="canonical" href="${escapeHtml(url)}" />`);
+}
+
 export function injectPage(html: string, page: FacePage): string {
   const t = escapeHtml(page.title);
   const d = escapeHtml(clip(page.description, 300));
@@ -237,7 +245,7 @@ export function injectPage(html: string, page: FacePage): string {
   const image = escapeHtml(page.image || DEFAULT_IMAGE);
   html = html.replace(/<title>[^<]*<\/title>/, `<title>${t}</title>`);
   html = setMeta(html, /<meta name="description" content="[^"]*"\s*\/>/, `<meta name="description" content="${d}" />`);
-  html = setMeta(html, /<link rel="canonical" href="[^"]*"\s*\/>/, `<link rel="canonical" href="${url}" />`);
+  html = setCanonical(html, url);
   html = setMeta(html, /<meta property="og:title" content="[^"]*"\s*\/>/, `<meta property="og:title" content="${t}" />`);
   html = setMeta(html, /<meta property="og:description" content="[^"]*"\s*\/>/, `<meta property="og:description" content="${d}" />`);
   html = setMeta(html, /<meta property="og:type" content="[^"]*"\s*\/>/, `<meta property="og:type" content="${page.type ?? 'website'}" />`);
@@ -273,4 +281,36 @@ export function sitemapXml(urls: SitemapUrl[]): string {
   return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
     urls.map(u => `  <url><loc>${escapeHtml(u.loc)}</loc>${u.lastmod ? `<lastmod>${escapeHtml(u.lastmod)}</lastmod>` : ''}</url>`).join('\n') +
     '\n</urlset>\n';
+}
+
+// ── Cohort terminal (year / make / model) ─────────────────────────────────
+
+/** Decode a /cohort/:make/:model/:year path. Year must be four digits. */
+export function parseCohortPath(pathname: string): { make: string; model: string; year: number } | null {
+  const path = pathname.length > 1 ? pathname.replace(/\/$/, '') : pathname;
+  const m = /^\/cohort\/([^/]+)\/([^/]+)\/(\d{4})$/.exec(path);
+  if (!m) return null;
+  let make = '';
+  let model = '';
+  try {
+    make = decodeURIComponent(m[1]).trim();
+    model = decodeURIComponent(m[2]).trim();
+  } catch {
+    return null;
+  }
+  const year = Number(m[3]);
+  if (!make || !model || year < 1885 || year > 2100) return null;
+  return { make, model, year };
+}
+
+export function cohortFace(make: string, model: string, year: number, terminal: unknown): FacePage {
+  return buildCohortReport(make, model, year, terminal);
+}
+
+// ── Sitemap index ─────────────────────────────────────────────────────────
+
+export function sitemapIndexXml(sitemaps: SitemapUrl[]): string {
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    sitemaps.map((u) => `  <sitemap><loc>${escapeHtml(u.loc)}</loc>${u.lastmod ? `<lastmod>${escapeHtml(u.lastmod)}</lastmod>` : ''}</sitemap>`).join('\n') +
+    '\n</sitemapindex>\n';
 }
