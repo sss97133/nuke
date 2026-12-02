@@ -243,7 +243,15 @@ async function main() {
       const own = p.commits.filter((c) => !MERGE_FROM_MAIN.test(c.messageHeadline));
       const lastOwn = own.at(-1)?.committedDate ?? p.createdAt;
       if (hoursAgo(lastOwn) < IDLE_HOURS) { skip(`active: last commit ${hoursAgo(lastOwn).toFixed(1)} h ago`); continue; }
-      const checks = p.statusCheckRollup.map((c) => ({ name: c.name || c.context, state: (c.conclusion || c.state || 'PENDING').toUpperCase(), done: c.completedAt }));
+      // One entry per workflow/job, the newest run: a run cancelled because a newer one replaced it is not red
+      // (2026-12-02: #4151 and #4062 carried a CANCELLED and a SUCCESS `comment`).
+      const latest = new Map();
+      for (const c of p.statusCheckRollup) {
+        const key = `${c.workflowName || ''}/${c.name || c.context}`;
+        const at = c.startedAt || c.completedAt || '';
+        if (!latest.has(key) || at > latest.get(key).at) latest.set(key, { c, at });
+      }
+      const checks = [...latest.values()].map(({ c }) => ({ name: c.name || c.context, state: (c.conclusion || c.state || 'PENDING').toUpperCase(), done: c.completedAt }));
       if (!checks.length) { skip('no checks ran'); continue; }
       const bad = checks.filter((c) => BAD.has(c.state));
       if (bad.length) { skip('red', { checks: bad.map((c) => c.name) }); continue; }
