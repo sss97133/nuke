@@ -1,6 +1,6 @@
 // Isolated-world rendered DOM only. No page-world scripts, hidden stores or API access.
 (() => {
-  function scoped(value) { try { const u = new URL(value); return u.protocol === 'https:' && ['www.facebook.com','facebook.com'].includes(u.hostname) && u.pathname === '/marketplace/category/vehicles/' && !u.username && !u.password; } catch { return false; } }
+  function scoped(value) { try { const u = new URL(value); return u.protocol === 'https:' && ['www.facebook.com','facebook.com'].includes(u.hostname) && /^\/marketplace\/category\/vehicles\/?$/.test(u.pathname) && !u.username && !u.password; } catch { return false; } }
   function visible(node) {
     const r = node.getBoundingClientRect(), style = getComputedStyle(node);
     return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && style.display !== 'none' && style.visibility !== 'hidden';
@@ -10,10 +10,11 @@
     if (!id || !text?.trim()) return null;
     const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
     const asking = lines.filter(line => /^[€£$]\s*[\d,.]|^free$|contact seller|negotiable/i.test(line));
-    const labelPrice = (label ?? '').match(/,\s*(\$[\d,]+)(?=,\s)/);
     const priceText = asking.length === 1 ? asking[0] : null;
     const price = priceText && /^\$\d[\d,]*$/.test(priceText) ? Number(priceText.slice(1).replaceAll(',','')) : null;
-    const cleanLabel = (label ?? '').replace(/,\s*listing\s+\d+\s*$/i, '');
+    // 2026-12: Facebook prefixes the card label with its badge ("Just listed, 1970 Plymouth…"); the badge is not the title.
+    const cleanLabel = (label ?? '').replace(/,\s*listing\s+\d+\s*$/i, '').replace(/^(?:(?:just listed|sponsored|pending|sold|reduced|new listing|price dropped)\s*,\s*)+/i, '');
+    const labelPrice = cleanLabel.match(/,\s*(\$[\d,]+)(?=,\s)/);
     const title = labelPrice ? cleanLabel.slice(0, labelPrice.index).trim() : lines.find(line => !asking.includes(line) && !/^(just listed|sponsored|pending|sold|reduced|new listing)$/i.test(line)) ?? '';
     if (!title) return null;
     const location = labelPrice ? cleanLabel.slice(labelPrice.index + labelPrice[0].length).replace(/^,\s*/, '').trim() : null;
