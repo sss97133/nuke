@@ -24,6 +24,8 @@ struct GarageCard: View {
 
     @State private var header: GarageCardHeader?
     @State private var reel: [GarageReelPhoto]?
+    /// The car's foil (vehicle_card_foil), nil until read or when the car has no model year.
+    @State private var foil: CardFoilRecipe?
     @State private var reelAsked = false
     @State private var page = 0
     @State private var drill: ClaimDrill?
@@ -79,7 +81,7 @@ struct GarageCard: View {
                 } else {
                     TabView(selection: $page) {
                         ForEach(Array(pages.enumerated()), id: \.element.url) { i, p in
-                            pagePhoto(p.url)
+                            pagePhoto(p.url, sheet: i)
                                 .tag(i)
                                 .onTapGesture(perform: onOpen)
                                 .accessibilityLabel(Text(reel == nil ? "Photo" : "Photo \(i + 1) of \(pages.count)"))
@@ -109,11 +111,14 @@ struct GarageCard: View {
             .clipped()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("garage.card.photo.\(vehicle.vehicle_id)")
+            .task(id: vehicle.vehicle_id) { foil = await CardFoilReads.recipe(vehicle.vehicle_id) }
     }
 
     // The shared photo primitive (NukePhoto): a fixed box that sizes the page, the image filling and clipping inside it.
-    private func pagePhoto(_ url: String) -> some View {
+    // The car's foil is printed on each photo (CardFoil.swift), so it moves with the photo as the pager swipes.
+    private func pagePhoto(_ url: String, sheet: Int) -> some View {
         NukePhoto(url: NukeImage.thumb(url, width: 800), maxPixel: 1000)
+            .cardFoil(foil, sheet: sheet)
             .contentShape(Rectangle())
     }
 

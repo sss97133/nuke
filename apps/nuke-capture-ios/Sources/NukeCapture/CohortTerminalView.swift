@@ -942,7 +942,7 @@ private struct SaleSnapshotSheet: View {
         ScrollView {
             NukeVehicleCard(size: .board, photoURL: NukeImage.thumb(v?.primary_image_url, width: 900), maxPixel: 1000,
                             name: loaded || v != nil ? title : "Loading…",
-                            price: NukeCardPrice(label: "Sold", amount: money(sale.price))) {
+                            price: NukeCardPrice(label: "Sold", amount: money(sale.price)), vehicleId: sale.vehicleId) {
                 // The sold-fact row: miles, where and when, each beside its own word.
                 Text([sale.miles.map { "\($0.formatted(.number)) mi" } ?? "Miles unrecorded",
                       prettySource(sale.source), dateLabel].joined(separator: " · "))
