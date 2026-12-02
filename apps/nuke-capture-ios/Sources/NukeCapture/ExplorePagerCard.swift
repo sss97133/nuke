@@ -110,8 +110,9 @@ struct ExplorePagerCard: View {
     @State private var followEpoch = 0
     @State private var tick = 0
     @State private var followTick = 0
-    /// The car's cited production tier (vehicle_card_scarcity), nil until read or when none is cited.
-    @State private var scarcity: CardScarcity?
+    /// The car's foil (vehicle_card_foil: set by era, ink by make, cut by model, parallel by cited scarcity), nil
+    /// until read or when the car has no model year.
+    @State private var foil: CardFoilRecipe?
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var session: SessionStore
@@ -144,7 +145,7 @@ struct ExplorePagerCard: View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
             NukeVehicleCard(size: .feed, name: item.title, year: item.year, make: item.make,
                             detail: item.location,
-                            media: AnyView(VStack(spacing: NukeSpace.md) { pager; indicator }),
+                            media: AnyView(VStack(spacing: NukeSpace.sm) { pager; indicator }),
                             onOpen: openProfile) {
                 feedFacts
             }
@@ -203,17 +204,9 @@ struct ExplorePagerCard: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
             }
-            // Starlight while the lot is open, else the car's scarcity rung; under the price and the clock (CardFoil.swift).
-            .overlay {
-                if selected.kind == .photos,
-                   let finish = CardFinish.card(isLive: item.kind == .live, endsAt: item.endsAt, scarcity: scarcity) {
-                    CardFoilLayer(finish: finish)
-                }
-            }
-            .task(id: item.vehicleId) {
-                guard let id = item.vehicleId else { scarcity = nil; return }
-                scarcity = await CardScarcityReads.scarcity(id)
-            }
+            // The foil is printed on each photo page (photoPage), so it moves with its photo; the price and the
+            // clock below sit on the frame, above it.
+            .task(id: item.vehicleId) { foil = await CardFoilReads.recipe(item.vehicleId) }
             // The price, clock and doors sit still on the card while only the photos page underneath. They show
             // on the photo pages; the map and clock pages are their own content.
             .overlay(alignment: .bottom) {
@@ -235,11 +228,11 @@ struct ExplorePagerCard: View {
             .animation(.easeOut(duration: 0.2), value: selected.kind)
             // How many were built, cited: the fact the scarcity foil answers. Opens the production source.
             .overlay(alignment: .topLeading) {
-                if selected == .photo(0), let scarcity, CardFinish.scarcity(scarcity) != nil {
+                if selected == .photo(0), let foil, let built = foil.builtText {
                     Button {
-                        if let s = scarcity.sourceUrl, let url = URL(string: s) { openURL(url) }
+                        if let s = foil.productionUrl, let url = URL(string: s) { openURL(url) }
                     } label: {
-                        Text("\(scarcity.tierLabel) · \(scarcity.builtText)")
+                        Text("\(foil.tierLabel) · \(built)")
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7).padding(.vertical, 2)
@@ -299,6 +292,7 @@ struct ExplorePagerCard: View {
         let urls = photoURLs
         let url = i < urls.count ? urls[i] : item.image
         return NukePhoto(url: NukeImage.thumb(url, width: 1080), maxPixel: 1280)
+            .cardFoil(foil, live: item.kind == .live ? CardFoilLive.strength(endsAt: item.endsAt) : nil, sheet: i)
             .contentShape(Rectangle())
             .onTapGesture { openProfile() }
             .accessibilityLabel(Text(reel == nil ? "Photo" : "Photo \(i + 1) of \(urls.count)"))
@@ -417,7 +411,17 @@ struct ExplorePagerCard: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(traits.chips.joined(separator: ", ")))
         }
-        ExploreSourceDoor(item: item, onDrill: onDrill).padding(.top, 2)
+        // The source's mark already sits on the photo, beside the price; a second one under the name is repeat data.
+        if !sourceOnPhoto {
+            ExploreSourceDoor(item: item, onDrill: onDrill).padding(.top, 2)
+        }
+    }
+
+    /// True when the price rail on the photo carries the source's mark (ExplorePriceRailView).
+    private var sourceOnPhoto: Bool {
+        guard item.sourceLogoURL != nil, item.amount != nil, !item.liveStatusUnavailable else { return false }
+        let rail = ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh)
+        return rail.hasBand || rail.rough != nil
     }
 
     // MARK: Actions under the card

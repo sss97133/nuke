@@ -537,8 +537,11 @@ struct NukeVehicleCard<Footer: View>: View {
     var detail: String? = nil
     var price: NukeCardPrice? = nil
     var badge: NukeCardBadge? = nil
-    /// Starlight foil over the photo while the lot is open (`CardFinish.live`); light only, under every mark.
-    var finish: CardFinish? = nil
+    /// The car, for its foil (vehicle_card_foil: set by era, ink by make, cut by model, parallel by cited
+    /// scarcity). Nil draws the photo plain.
+    var vehicleId: String? = nil
+    /// Starlight over the foil while the lot is open (`CardFoilLive.strength`).
+    var live: Double? = nil
     var showsChevron = false
     /// Replaces the photo (Explore's pager, a garage reel). The caller sizes and clips it.
     var media: AnyView? = nil
@@ -588,7 +591,7 @@ struct NukeVehicleCard<Footer: View>: View {
 
     private var rowBody: some View {
         HStack(alignment: .top, spacing: NukeSpace.md) {
-            NukePhoto(url: photoURL, maxPixel: maxPixel ?? 480)
+            NukeFoilPhoto(url: photoURL, maxPixel: maxPixel ?? 480, vehicleId: vehicleId, live: live, moves: false)
                 .frame(width: 88, height: 66)
                 .clipShape(RoundedRectangle(cornerRadius: NukeRadius.small, style: .continuous))
             nameBlock
@@ -612,8 +615,10 @@ struct NukeVehicleCard<Footer: View>: View {
             Color(.secondarySystemFill)
                 .frame(maxWidth: .infinity)
                 .aspectRatio(aspect, contentMode: .fit)
-                .overlay { NukePhoto(url: photoURL, maxPixel: maxPixel ?? pixels) }
-                .cardFoil(finish)
+                .overlay {
+                    NukeFoilPhoto(url: photoURL, maxPixel: maxPixel ?? pixels, vehicleId: vehicleId, live: live,
+                                  moves: size != .tile)
+                }
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
     }
@@ -686,10 +691,12 @@ private struct NukeOpenTap: ViewModifier {
 extension NukeVehicleCard where Footer == EmptyView {
     init(size: NukeVehicleCardSize, photoURL: URL? = nil, maxPixel: CGFloat? = nil, name: String,
          year: Int? = nil, make: String? = nil, detail: String? = nil, price: NukeCardPrice? = nil,
-         badge: NukeCardBadge? = nil, showsChevron: Bool = false, media: AnyView? = nil) {
+         badge: NukeCardBadge? = nil, vehicleId: String? = nil, live: Double? = nil, showsChevron: Bool = false,
+         media: AnyView? = nil) {
         // No closure parameter here, so a trailing closure always means the footer.
         self.init(size: size, photoURL: photoURL, maxPixel: maxPixel, name: name, year: year, make: make,
-                  detail: detail, price: price, badge: badge, showsChevron: showsChevron, media: media,
+                  detail: detail, price: price, badge: badge, vehicleId: vehicleId, live: live,
+                  showsChevron: showsChevron, media: media,
                   onOpen: nil, footer: { EmptyView() })
     }
 }

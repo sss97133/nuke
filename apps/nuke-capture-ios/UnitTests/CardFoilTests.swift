@@ -1,46 +1,64 @@
 import XCTest
 @testable import NukeCapture
 
-/// The foil ladder: which finish a card wears and what earns it (CardFoil.swift, vehicle_card_scarcity).
 final class CardFoilTests: XCTestCase {
-    private func row(_ tier: String, _ n: Int = 500) -> CardScarcity {
-        try! JSONDecoder().decode(CardScarcity.self, from: Data("""
-        {"vehicle_id":"907b8ac9-b2d4-45a3-91c6-449d98f107ce","produced":\(n),"tier":"\(tier)","basis":"model_year",
-         "production_row_id":"907b8ac9-b2d4-45a3-91c6-449d98f107ce","source_url":"https://example.org/production"}
+    /// A vehicle_card_foil row as PostgREST returns it.
+    private func row(tier: String = "uncommon", produced: Int? = 48867, basis: String? = "model_year") -> CardFoilRecipe {
+        let p = produced.map(String.init) ?? "null"
+        let b = basis.map { "\"\($0)\"" } ?? "null"
+        return try! JSONDecoder().decode(CardFoilRecipe.self, from: Data("""
+        {"vehicle_id":"907b8ac9-b2d4-45a3-91c6-449d98f107ce","set_key":"wave","set_name":"Wave","pattern":8,
+         "set_rule":"r","set_url":"https://en.wikipedia.org/wiki/Muscle_car","ink":"#1F4E9C",
+         "ink_name":"Racing blue on white","ink_basis":"country","ink_rule":"r","ink_url":null,
+         "cut_deg":231,"cut_x":0.184,"cut_y":0.5,"parallel_key":"refractor","parallel_name":"Refractor",
+         "sat":1,"ink_amount":0.15,"gold":0,"strength":0.75,"produced":\(p),"tier":"\(tier)","basis":\(b),
+         "production_url":"https://en.wikipedia.org/wiki/Plymouth_Barracuda"}
         """.utf8))
     }
 
-    func testScarcityTiersMapToTheLadder() {
-        XCTAssertEqual(CardFinish.scarcity(row("uncommon")), .refractor)
-        XCTAssertEqual(CardFinish.scarcity(row("rare")), .crackedIce)
-        XCTAssertEqual(CardFinish.scarcity(row("ultra")), .etchedGold)
-        XCTAssertEqual(CardFinish.scarcity(row("grail")), .superfractor)
-        XCTAssertEqual(CardFinish.scarcity(row("one_off")), .superfractor)
+    func testDecodesTheReaderRow() {
+        let r = row()
+        XCTAssertEqual(r.pattern, 8)
+        XCTAssertEqual(r.label, "Wave · Racing blue on white · Refractor")
+        XCTAssertEqual(r.builtText, "48,867 built")
+        XCTAssertEqual(r.tierLabel, "Uncommon")
     }
 
-    func testCommonAndUnratedCarsStayPlain() {
-        XCTAssertNil(CardFinish.scarcity(row("common")))
-        XCTAssertNil(CardFinish.scarcity(nil))
-        XCTAssertNil(CardFinish.card(isLive: false, endsAt: nil, scarcity: nil))
+    func testUnratedCarStillWearsItsSetButShowsNoCount() {
+        let r = row(tier: "unrated", produced: nil, basis: nil)
+        XCTAssertNil(r.builtText)
+        XCTAssertEqual(r.tierLabel, "Unrated")
+        XCTAssertEqual(r.pattern, 8)
     }
 
-    func testLiveLotWearsStarlightUntilTheHammerThenItsRung() {
-        let now = Date(timeIntervalSince1970: 2_000_000_000)
-        let open = CardFinish.card(isLive: true, endsAt: now.addingTimeInterval(3600), scarcity: row("ultra"), now: now)
-        if case .starlight = open {} else { XCTFail("an open lot wears starlight, got \(String(describing: open))") }
-        XCTAssertEqual(CardFinish.card(isLive: true, endsAt: now.addingTimeInterval(-60), scarcity: row("ultra"), now: now), .etchedGold)
-        XCTAssertEqual(CardFinish.card(isLive: false, endsAt: nil, scarcity: row("rare")), .crackedIce)
+    func testTrimRunSaysSo() {
+        XCTAssertEqual(row(produced: 4475, basis: "trim").builtText, "4,475 built (trim)")
     }
 
-    func testStarlightGrowsTowardTheClose() {
-        let now = Date(timeIntervalSince1970: 2_000_000_000)
-        XCTAssertEqual(CardFinish.live(endsAt: now.addingTimeInterval(5 * 86400), now: now)?.strength ?? 0, 0.4, accuracy: 1e-9)
-        XCTAssertEqual(CardFinish.live(endsAt: now.addingTimeInterval(1), now: now)?.strength ?? 0, 1, accuracy: 1e-4)
-        XCTAssertNil(CardFinish.live(endsAt: now, now: now))
+    func testInkHexParses() {
+        let c = CardFoilRecipe.rgb("#D40000")
+        XCTAssertEqual(c.x, 212.0 / 255, accuracy: 1e-6)
+        XCTAssertEqual(c.y, 0, accuracy: 1e-6)
+        XCTAssertEqual(CardFoilRecipe.rgb("nope"), SIMD3(0.75, 0.78, 0.8))
     }
 
-    func testBuiltTextCitesTheRun() {
-        XCTAssertEqual(row("rare", 4475).builtText, "4,475 built")
-        XCTAssertEqual(row("rare", 4475).tierLabel, "Rare")
+    func testParallelOverrideKeepsTheCarsCutAndSet() throws {
+        let gold = try JSONDecoder().decode(CardFoilParallel.self, from: Data("""
+        {"tier":"grail","key":"superfractor","name":"Superfractor","pattern":4,"sat":1,"ink_amount":0.2,"gold":0.75,
+         "strength":1,"rule":"Under 100 built"}
+        """.utf8))
+        let r = row().with(parallel: gold)
+        XCTAssertEqual(r.pattern, 4)
+        XCTAssertEqual(r.parallelName, "Superfractor")
+        XCTAssertEqual(r.cutDeg, 231)
+        XCTAssertEqual(r.setName, "Wave")
+    }
+
+    func testStarlightGrowsTowardTheCloseAndEndsAtTheHammer() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(CardFoilLive.strength(endsAt: now.addingTimeInterval(5 * 86400), now: now) ?? 0, 0.4, accuracy: 1e-9)
+        XCTAssertEqual(CardFoilLive.strength(endsAt: now.addingTimeInterval(1), now: now) ?? 0, 1, accuracy: 1e-4)
+        XCTAssertNil(CardFoilLive.strength(endsAt: now, now: now))
+        XCTAssertNil(CardFoilLive.strength(endsAt: nil, now: now))
     }
 }

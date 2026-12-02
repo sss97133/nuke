@@ -2052,7 +2052,8 @@ struct CountyZIPVehicles: View {
                                         name: evidence.vehicle.title.isEmpty ? "Vehicle record" : evidence.vehicle.title,
                                         detail: evidence.observations.first?.auctionClock.date
                                             .map { "Auction close: \(AuctionLocationClock.label($0)) · UTC" }
-                                            ?? "Auction close date unknown")
+                                            ?? "Auction close date unknown",
+                                        vehicleId: evidence.id.uuidString)
                     }
                     DisclosureGroup("Location evidence · \(evidence.observations.count)") {
                         ForEach(evidence.observations) { row in
