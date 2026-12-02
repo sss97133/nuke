@@ -419,7 +419,12 @@ struct VehicleDetailView: View {
     @State private var dayDrill: DayRecord?                 // calendar cell → that day's evidence
     @State private var viewerStart: GalleryStart?           // grid tap → swipeable Photos-style viewer
     @State private var pendingAnalyze: VehicleGalleryImage? // viewer "Analysis" → atoms after dismiss
-    @State private var provenanceDrill: SpecDrill?          // spec value → its source
+    // A field (spec value → its source, strip token, claim, identity mark) never opens a sheet: it
+    // goes on the field trail. Regular width shows it in the data pane beside the card; compact
+    // pushes it. The trail lives in NukeNavigationModel when there is one, so a fold keeps it.
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(NukeNavigationModel.self) private var navModel: NukeNavigationModel?
+    @State private var localFieldTrail: [VehicleFieldRoute] = []
     @State private var cohortTarget: CohortDrill?           // identity chip → its market cohort
     @State private var workLaborRoute: WorkLaborRoute?
 
@@ -442,7 +447,7 @@ struct VehicleDetailView: View {
         Group {
             if embedInNavigationStack {
                 NavigationStack {
-                    content
+                    layout
                         // No generic "Vehicle" title + a transparent nav background:
                         // the living header IS the title now, and the translucent
                         // system bar was the plane the hero+chips ghosted through.
@@ -464,7 +469,7 @@ struct VehicleDetailView: View {
                         }
                 }
             } else {
-                content
+                layout
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbarBackground(.hidden, for: .navigationBar)
                     .toolbar {
@@ -488,9 +493,6 @@ struct VehicleDetailView: View {
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadEngagement() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadCommentIntel() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded, isOwner { await loadLiveListing() } }
-        .sheet(item: $provenanceDrill) { drill in
-            FieldProvenanceSheet(vehicleId: vehicleId, drill: drill)
-        }
         .sheet(isPresented: $showComments) {
             VehicleDiscussionSheet(vehicleId: vehicleId, onPosted: { await loadEngagement() })
         }
@@ -675,6 +677,65 @@ struct VehicleDetailView: View {
             // platforms or someone resident in the vehicle's ZIP.
             return String(key.prefix { $0 != "/" }) + "|" + handle.lowercased()
         }).count
+    }
+
+    // MARK: card | data
+
+    /// Card and data back to back on a wide window (the Duo unfolded, iPad): the card keeps the left
+    /// half, the data pane the right, so the hinge falls between them. Compact keeps the card alone
+    /// and pushes the field's page. The map's vehicle sheet stays a card.
+    private var isSplit: Bool { horizontalSizeClass == .regular && mapContext == nil }
+
+    private var fieldTrailRoutes: [VehicleFieldRoute] {
+        (navModel?.vehicleFieldTrail ?? localFieldTrail).filter { $0.vehicleId == vehicleId }
+    }
+
+    private var fieldTrail: VehicleFieldTrail {
+        VehicleFieldTrail(routes: fieldTrailRoutes, compact: !isSplit) { routes in
+            if let navModel { navModel.vehicleFieldTrail = routes } else { localFieldTrail = routes }
+        }
+    }
+
+    private var fieldContext: VehicleFieldContext {
+        VehicleFieldContext(vehicleId: vehicleId, year: vehicle?.year, make: vehicle?.make,
+                            model: vehicle?.model, price: profile?.masthead?.price?.value.number,
+                            tokenItems: profile?.masthead?.tokenItems)
+    }
+
+    /// The card opens a field as the trail's root: a new field replaces what the pane showed.
+    private func openFieldPage(_ kind: VehicleFieldRoute.Kind) {
+        fieldTrail.set([VehicleFieldRoute(vehicleId: vehicleId, kind: kind)])
+    }
+
+    private var compactRoot: Binding<VehicleFieldRoute?> {
+        Binding(
+            get: { isSplit ? nil : fieldTrailRoutes.first },
+            set: { if $0 == nil, !isSplit { fieldTrail.set([]) } }
+        )
+    }
+
+    @ViewBuilder private var layout: some View {
+        let opener = OpenVehicleFieldAction { kind in openFieldPage(kind) }
+        if isSplit {
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    content
+                        .frame(width: geo.size.width / 2)
+                    Divider().ignoresSafeArea()
+                    VehicleDataPane(vehicleId: vehicleId, trail: fieldTrail, context: fieldContext)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .environment(\.openVehicleField, opener)
+            .environment(\.vehicleFieldContext, fieldContext)
+        } else {
+            content
+                .environment(\.openVehicleField, opener)
+                .environment(\.vehicleFieldContext, fieldContext)
+                .navigationDestination(item: compactRoot) { r in
+                    VehicleFieldDestination(route: r, depth: 0, trail: fieldTrail, context: fieldContext)
+                }
+        }
     }
 
     private var content: some View {
@@ -1254,7 +1315,7 @@ struct VehicleDetailView: View {
             status: s.reported_conflict == true ? .conflicting : (s.rooted || s.reported_value != nil ? .attributed : .facade),
             decay: s.reported_conflict == true ? "reports disagree · not resolved" : (s.reported_value != nil ? "reported · not verified" : nil),
             onDrill: s.rooted || s.reported_value != nil || s.reported_conflict == true
-                ? { provenanceDrill = SpecDrill(label: s.label, value: s.value ?? s.reported_value ?? "Unknown", field: s.field) }
+                ? { openFieldPage(.provenance(SpecDrill(label: s.label, value: s.value ?? s.reported_value ?? "Unknown", field: s.field))) }
                 : nil
         )
         Divider()
@@ -2051,7 +2112,7 @@ struct VehicleDetailView: View {
             specs = rows
             #if DEBUG
             if let f = debugOpenField, let s = specs.first(where: { $0.field == f && $0.rooted }) {
-                provenanceDrill = SpecDrill(label: s.label, value: s.value ?? "", field: f)
+                openFieldPage(.provenance(SpecDrill(label: s.label, value: s.value ?? "", field: f)))
             }
             #endif
         } catch {
@@ -3092,6 +3153,8 @@ struct FieldProvenance: Decodable {
 struct FieldProvenanceSheet: View {
     let vehicleId: String
     let drill: SpecDrill
+    /// true = a page in the vehicle's navigation (data pane or compact push), no sheet chrome.
+    var asPage = false
     @Environment(\.dismiss) private var dismiss
 
     @State private var prov: FieldProvenance?
@@ -3103,7 +3166,25 @@ struct FieldProvenanceSheet: View {
     @State private var sheetDetent: PresentationDetent = .medium
 
     var body: some View {
-        NavigationStack {
+        Group {
+            if asPage {
+                page
+            } else {
+                NavigationStack {
+                    page.toolbar {
+                        ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+                    }
+                }
+                .presentationDetents([.medium, .large], selection: $sheetDetent)
+            }
+        }
+        .task { await load() }
+        .fullScreenCover(isPresented: $zoomOpen) {
+            FullScreenGalleryView(images: zoomURL.map { [$0] } ?? [])
+        }
+    }
+
+    private var page: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     valueHeader
@@ -3138,17 +3219,7 @@ struct FieldProvenanceSheet: View {
                 }
             }
             .refreshable { VehicleImageLoader.invalidate(vehicleId: vehicleId); await load() }
-            .navigationTitle(drill.label)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
-            }
-        }
-        .presentationDetents([.medium, .large], selection: $sheetDetent)
-        .task { await load() }
-        .fullScreenCover(isPresented: $zoomOpen) {
-            FullScreenGalleryView(images: zoomURL.map { [$0] } ?? [])
-        }
+            .vehiclePageTitle(drill.label)
     }
 
     // ─── Value header — the figure, its confidence, copy ─────────────────────
