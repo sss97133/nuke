@@ -2,11 +2,13 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RecordedSalesReceipt, SalesScopeOption, SalesRequest } from './useRecordedSales';
+import { QueryClient } from '@tanstack/react-query';
+import type { RecordedSalesReceipt, SalesScopeOption, SalesRequest, SalesScopeExclusion } from './useRecordedSales';
 
-const fixture = vi.hoisted(() => ({ catalog: {} as any, query: {} as any, request: null as SalesRequest | null, retry: vi.fn() }));
+const fixture = vi.hoisted(() => ({ catalog: {} as any, descriptive: {} as any, query: {} as any, request: null as SalesRequest | null, retry: vi.fn(), client: null as import('@tanstack/react-query').QueryClient | null }));
+vi.mock('@tanstack/react-query', async original => ({ ...await original<typeof import('@tanstack/react-query')>(), useQueryClient: () => fixture.client }));
 vi.mock('./useRecordedSales', async original => ({ ...await original<typeof import('./useRecordedSales')>(),
-  useSalesScopes: () => fixture.catalog, useRecordedSales: (request: SalesRequest | null) => { fixture.request = request; return fixture.query; } }));
+  useSalesScopes: () => fixture.catalog, useDescriptiveSalesScopes: () => fixture.descriptive, useRecordedSales: (request: SalesRequest | null) => { fixture.request = request; return fixture.query; } }));
 vi.mock('../../components/PrefetchLink', () => ({ PrefetchLink: ({ to, ...props }: any) => <a href={to} {...props} /> }));
 import RecordedSalesComparison, { MarketScopeControls } from './RecordedSalesComparison';
 
@@ -37,6 +39,18 @@ async function render(makeName: string | null = 'FIXTURE MAKE') {
   await act(async () => root.render(<RecordedSalesComparison make={makeName} />));
 }
 function countButton(prefix: string) { return [...container.querySelectorAll('button')].find(b => b.getAttribute('aria-label')?.includes(prefix))!; }
+function capturedReceipt(): RecordedSalesReceipt {
+  const r=receipt();r.metric_id='captured_sell_through';r.unit='fraction_of_known_retained_bidding_outcomes';
+  r.summary=[{series:'selected',numerator:0,denominator:4,ratio:0,withdrawn:1,unresolved:2},
+    {series:'benchmark',numerator:10,denominator:40,ratio:.25,withdrawn:0,unresolved:0}];
+  r.series=r.series.map(p=>({...p,value:p.series==='selected'?0:.25,ratio:p.series==='selected'?0:.25,
+    numerator:p.series==='selected'?0:10,coverage:{...p.coverage,withdrawn:1,unresolved:2}}));
+  r.evidence={...r.evidence,pagination_supported:true,offset:0,snapshot_hash:'a'.repeat(32),
+    has_more:true,next_offset:20,contributors:r.evidence.contributors.map(c=>({...c,
+      outcome_class:'no_sale',source_outcome:'reserve_not_met',numerator_contribution:0,denominator_contribution:1,
+      vehicle_identity:{year:2000,make:'Fixture',model:'Model'}}))};
+  return r;
+}
 async function select(label: string, value: string) {
   const element = container.querySelector(`select[aria-label="${label}"]`) as HTMLSelectElement;
   await act(async () => { element.value = value; element.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -45,11 +59,13 @@ beforeEach(() => {
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-10-04T09:30:00Z'));
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   fixture.retry.mockReset(); fixture.request = null;
+  fixture.client = new QueryClient();
   fixture.catalog = { data: [make, subject], isLoading: false, isError: false, refetch: fixture.retry };
+  fixture.descriptive={data:{candidateCount:0,options:[],rules:[]},isPending:false,isFetching:false,isError:false,refetch:fixture.retry};
   fixture.query = { data: receipt(), isFetching: false, isError: false, refetch: fixture.retry };
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); });
+afterEach(async () => { await act(async () => root.unmount()); fixture.client?.clear(); container.remove(); vi.useRealTimers(); });
 
 describe('recorded sales evidence comparison', () => {
   it('keeps the shared context in inventory mode without requesting ended outcomes', async () => {
@@ -104,7 +120,7 @@ describe('recorded sales evidence comparison', () => {
     expect(container.textContent).toContain('Source clocks: 0 recorded · 4 unknown. Ended pending: 1');
     expect(container.textContent).toContain('Ratios and period changes: unknown');
     expect(container.textContent).toContain('partial capture');
-    expect(container.textContent).not.toMatch(/50%|25%|USD|sell-through|market strength/);
+    expect(container.textContent).not.toMatch(/50%|25%|USD|market strength/);
     expect(container.querySelector('time')?.dateTime).toBe('2026-10-04T09:00:00Z');
     expect(container.querySelector('[aria-label="Recorded sales contributors"]')).toBeNull();
   });
@@ -233,4 +249,188 @@ describe('recorded sales evidence comparison', () => {
     expect(fixture.request).toBeNull();
     expect(container.querySelector('[aria-label="Daily recorded sales counts"]')).toBeNull();
   });
+});
+
+describe('captured sell-through through the existing comparison', () => {
+  async function captured() { fixture.query.data=capturedReceipt();await render();await select('Market outcome measure','captured_sell_through'); }
+  it('keeps a real zero clickable and opens no-sale records in their exact auction episode', async () => {
+    await captured();
+    expect(fixture.request).toMatchObject({metric:'captured_sell_through',reserve_policy:'all_recorded_policies'});
+    const point=countButton('FIXTURE MAKE: 0% captured');expect(point.disabled).toBe(false);
+    await act(async()=>point.click());
+    const evidence=container.querySelector('[aria-label="Recorded sales contributors"]')!;
+    expect(evidence.textContent).toContain('reserve not met');
+    expect(evidence.textContent).toContain('contributes 0 sold / 1 known outcome');
+    expect(evidence.querySelector('a[href="/stacks/order-book/fixture-vehicle?lot=fixture-auction"]')).toBeTruthy();
+    expect(container.textContent).toContain('0/4 known bidding outcomes');
+  });
+  it('carries the snapshot on continuation and discards old records when it changes', async () => {
+    await captured();await act(async()=>countButton('FIXTURE MAKE: 0% captured').click());
+    const firstRequest=fixture.request!;
+    fixture.client!.setQueryData(['market-recorded-sales',firstRequest],capturedReceipt());
+    const fetchFresh=vi.fn().mockResolvedValue({...capturedReceipt(),evidence:{...capturedReceipt().evidence,snapshot_hash:'b'.repeat(32)}});
+    await fixture.client!.fetchQuery({queryKey:['market-recorded-sales',firstRequest],queryFn:fetchFresh,staleTime:60_000});
+    expect(fetchFresh).not.toHaveBeenCalled(); // The first page is still fresh before recovery.
+    await act(async()=>[...container.querySelectorAll('button')].find(b=>b.textContent==='Next source records')!.click());
+    expect(fixture.request).toMatchObject({evidence_offset:20,evidence_snapshot_hash:'a'.repeat(32)});
+    fixture.query.data={state:'unavailable',reason:'evidence_snapshot_changed'};await render();
+    expect(container.textContent).toContain('evidence snapshot changed');
+    expect(container.querySelector('[aria-label="Recorded sales contributors"]')).toBeNull();
+    await act(async()=>[...container.querySelectorAll('button')].find(b=>b.textContent==='Refresh recorded evidence')!.click());
+    expect(fixture.request).not.toHaveProperty('evidence_snapshot_hash');
+    expect(fixture.request).not.toHaveProperty('evidence_offset');
+    const refreshed=await fixture.client!.fetchQuery({queryKey:['market-recorded-sales',fixture.request],queryFn:fetchFresh,staleTime:60_000});
+    expect(fetchFresh).toHaveBeenCalledOnce();
+    expect(refreshed.evidence.snapshot_hash).toBe('b'.repeat(32));
+  });
+  it('changes outcome filters without reusing another filter’s continuation', async () => {
+    await captured();await act(async()=>countButton('FIXTURE MAKE: 0% captured').click());
+    await select('Contributing outcome type','unresolved');
+    expect(fixture.request).toMatchObject({evidence_outcome:'unresolved'});
+    expect(fixture.request).not.toHaveProperty('evidence_snapshot_hash');
+    expect(fixture.request).not.toHaveProperty('evidence_offset');
+  });
+  it('requests an earlier seven-day window in UTC without client-computing its rate', async () => {
+    await captured();await select('Recorded sales event window','7:1');
+    expect(fixture.request).toMatchObject({event_from:'2026-09-20T00:00:00.000Z',event_to:'2026-09-27T00:00:00.000Z'});
+  });
+  it('keeps matched unresolved episodes distinct from an empty population', async () => {
+    const r=capturedReceipt();r.series[0]={...r.series[0],value:null,ratio:null,numerator:0,denominator:0};
+    r.summary![0]={...r.summary![0],numerator:0,denominator:0,ratio:null};
+    r.evidence.contributors=[];r.evidence.has_more=false;r.evidence.next_offset=null;
+    fixture.query.data=r;await render();await select('Market outcome measure','captured_sell_through');
+    expect(countButton('no known bidding outcomes; fraction unknown').disabled).toBe(true);
+    expect(container.textContent).toContain('unresolved and withdrawn records remain inspectable');
+    expect(container.textContent).not.toContain('No matched captured episodes');
+    await act(async()=>[...container.querySelectorAll('button')].find(b=>b.textContent==='Inspect unresolved outcomes')!.click());
+    expect(fixture.request).toMatchObject({evidence_outcome:'unresolved',evidence_series:'selected'});
+  });
+  it('opens withdrawn evidence when a bucket has no known or unresolved outcomes', async () => {
+    const r=capturedReceipt();r.series=[{...r.series[0],value:null,ratio:null,numerator:0,denominator:0,
+      coverage:{...r.series[0].coverage,unresolved:0,withdrawn:1}}];
+    r.evidence.contributors=[];fixture.query.data=r;await render();await select('Market outcome measure','captured_sell_through');
+    expect(countButton('no known bidding outcomes; fraction unknown').disabled).toBe(true);
+    expect(container.textContent).not.toContain('Inspect unresolved outcomes');
+    await act(async()=>[...container.querySelectorAll('button')].find(b=>b.textContent==='Inspect withdrawn outcomes')!.click());
+    expect(fixture.request).toMatchObject({evidence_outcome:'withdrawn',evidence_series:'selected',evidence_bucket:bucket});
+  });
+});
+
+const descId='70000000-0000-4000-8000-000000000001';
+const desc:SalesScopeOption={key:`descriptive:${descId}`,label:'FIXTURE MAKE MODEL · 1969 model year',make:'FIXTURE MAKE',
+ scope:{kind:'descriptive_subject',subject_id:descId},descriptive:{model:'MODEL',grain:'year',year:1969,yearStart:null,yearEnd:null}};
+function withDescriptive(){fixture.descriptive.data={candidateCount:2,options:[desc],rules:[
+ {subject_id:descId,canonical_make:'FIXTURE MAKE',canonical_model:'MODEL',registered_model_label:'MODEL',grain:'year',year:1969,
+  state:'admitted',reason:'canonical_registry_scope_shape_supported_for_descriptive_outcomes',catalog_subject_id:descId,
+  equivalent_catalog_subjects:1,canonical_model_id:'20000000-0000-4000-8000-000000000001'},
+ {subject_id:'70000000-0000-4000-8000-000000000002',canonical_model:'MODEL',registered_model_label:'MODEL',grain:'model',year_start:1970,year_end:null,
+  state:'unavailable',reason:'model_bounds_do_not_match_registry',catalog_subject_id:null,equivalent_catalog_subjects:0,canonical_model_id:'20000000-0000-4000-8000-000000000001'}]};}
+function descriptiveReceipt(){const r=capturedReceipt();r.scope={kind:'descriptive_subject',subject_id:descId,label:'FIXTURE MAKE MODEL',grain:'year',year:1977,year_start:null,year_end:null};return r;}
+it('keeps make selection separate and sends the SQL-admitted model/year scope to the captured reader',async()=>{
+ withDescriptive();fixture.query.data=descriptiveReceipt();fixture.query.data.coverage.unresolved_scope=3;await render();await select('Recorded model and year group',desc.key);
+ expect(fixture.request).toBeNull();expect(container.textContent).toContain('currently measure captured sell-through');
+ expect(container.querySelector('[aria-label="Daily recorded sales counts"]')).toBeNull();
+ await act(async()=>[...container.querySelectorAll('button')].find(b=>b.textContent==='Show captured sell-through')!.click());
+ expect(fixture.request?.scope).toEqual(desc.scope);expect(fixture.request?.metric).toBe('captured_sell_through');
+ expect((container.querySelector('[aria-label="Recorded sales scope"]') as HTMLSelectElement).value).toBe(make.key);
+ expect(container.textContent).toContain('1977 model year: 0% recorded sold');
+ expect(container.textContent).toContain('3 captured episodes have unresolved group membership and are excluded from both series');
+});
+it('clears contributor pins when the shared model/year control selects another scope',async()=>{
+ withDescriptive();const change=vi.fn();await act(async()=>root.render(<MarketScopeControls make="FIXTURE MAKE" scopeKey={make.key} view="sales" onMakeChange={change} onViewChange={vi.fn()}/>));
+ await select('Recorded model and year group',desc.key);expect(change).toHaveBeenCalledWith('FIXTURE MAKE',desc.key);
+ expect(container.querySelector(`[data-scope-rule-id="${descId}"]`)).toBeTruthy();expect(container.textContent).toContain('model bounds do not match registry');
+});
+it('does not replace a missing descriptive scope with the make population',async()=>{
+ withDescriptive();await act(async()=>root.render(<RecordedSalesComparison make="FIXTURE MAKE" lens={{scopeKey:'descriptive:missing',days:7,metric:'captured_sell_through',drill:null,benchmark:false}}/>));
+ expect(fixture.request).toBeNull();expect(container.textContent).toContain('requested group is not admitted');expect(container.querySelector('.sales-count-point')).toBeNull();
+});
+it('withholds a selected descriptive group when its SQL catalog cannot be read',async()=>{
+ withDescriptive();fixture.descriptive.isError=true;await act(async()=>root.render(<RecordedSalesComparison make="FIXTURE MAKE" lens={{scopeKey:desc.key,days:7,metric:'captured_sell_through',drill:null,benchmark:false}}/>));
+ expect(fixture.request).toBeNull();expect(container.textContent).toContain('No make population is substituted');expect(container.querySelector('.sales-count-point')).toBeNull();
+});
+
+function scopeExclusionReceipt(){
+ const r=descriptiveReceipt();r.scope.canonical_model_id='20000000-0000-4000-8000-000000000001';r.coverage.unresolved_scope=21;
+ const record=(i:number):SalesScopeExclusion=>{
+  const auction=`82000000-0000-4000-8000-${String(i).padStart(12,'0')}`,vehicle=`81000000-0000-4000-8000-${String(i).padStart(12,'0')}`;
+  return {auction_event_id:auction,vehicle_id:vehicle,source_event_ids:[auction],source_url:`https://bringatrailer.com/listing/excluded-${i}/`,event_at:bucket,
+   vehicle_identity:{year:1977,make:'Fixture',model:'MODEL special'},vehicle_identity_basis:'current_representative_parent_record',
+   source_read_basis:'unknown',source_observed_at:null,source_outcome:'reserve_not_met',recorded_outcome_class:'no_sale',
+   membership_reason:'no_exact_registered_model_label',conflicting_listing_aliases:false,recorded_canonical_make_id:null,resolved_make_id:null,
+   requested_canonical_model_id:r.scope.canonical_model_id!,exact_registered_model_count:0,matching_model_keys_limit:20,
+   matching_model_keys_fingerprint:null,matching_model_keys_truncated:false,matching_model_ids:[]};
+ };
+ r.scope_exclusions={contract_version:1,state:'partial',reason:'unresolved_membership_not_assigned_to_either_series',membership_method:'fixture',
+  snapshot_hash:'a'.repeat(32),record_limit:20,complete_external_capture:false,current_parent_identity_only:true,total:21,
+  records_truncated:true,omitted_records:1,reason_counts:[{reason:'no_exact_registered_model_label',episodes:21}],records:Array.from({length:20},(_,i)=>record(i+1))};
+ return r;
+}
+it('opens SQL membership reasons and exact source records while declaring omitted episodes',async()=>{
+ withDescriptive();fixture.query.data=scopeExclusionReceipt();
+ await act(async()=>root.render(<RecordedSalesComparison make="FIXTURE MAKE" lens={{scopeKey:desc.key,days:7,metric:'captured_sell_through',drill:null,benchmark:false}}/>));
+ await act(async()=>container.querySelector<HTMLDetailsElement>('.market-scope-exclusions')!.querySelector('summary')!.click());
+ expect(container.querySelector('.market-scope-exclusions')?.textContent).toContain('Showing 20 of 21 excluded episodes');
+ expect(container.querySelector('.market-scope-exclusions')?.textContent).toContain('1 episode is omitted');
+ expect(container.querySelectorAll('[data-scope-exclusion-id]')).toHaveLength(20);
+ const item=container.querySelector('[data-scope-exclusion-id="82000000-0000-4000-8000-000000000001"]')!;
+ expect(item.querySelector('a')?.getAttribute('href')).toBe('/stacks/order-book/81000000-0000-4000-8000-000000000001?lot=82000000-0000-4000-8000-000000000001');
+ expect(item.textContent).toContain('no exact registered model label · recorded source result: reserve not met');
+ expect(item.textContent).toContain('Requested model 20000000-0000-4000-8000-000000000001');
+ expect(item.textContent).toContain('Source read time unknown');
+});
+it('withholds the previous membership records when the snapshot is refused',async()=>{
+ withDescriptive();const lens={scopeKey:desc.key,days:7 as const,metric:'captured_sell_through' as const,drill:null,benchmark:false};
+ fixture.query.data=scopeExclusionReceipt();await act(async()=>root.render(<RecordedSalesComparison make="FIXTURE MAKE" lens={lens}/>));
+ expect(container.querySelectorAll('[data-scope-exclusion-id]')).toHaveLength(20);
+ fixture.query.data={state:'unavailable',reason:'evidence_snapshot_changed'};await act(async()=>root.render(<RecordedSalesComparison make="FIXTURE MAKE" lens={lens}/>));
+ expect(container.querySelector('[data-scope-exclusion-id]')).toBeNull();expect(container.textContent).toContain('evidence snapshot changed');
+});
+it('clears local evidence selection when changing between year and make scopes',async()=>{
+ withDescriptive();fixture.query.data=descriptiveReceipt();await render();await select('Market outcome measure','captured_sell_through');
+ await select('Recorded model and year group',desc.key);expect(fixture.request?.scope).toEqual(desc.scope);
+ await select('Recorded model and year group','');expect(fixture.request?.scope).toEqual(make.scope);expect(fixture.request?.evidence_snapshot_hash).toBeUndefined();
+});
+
+it('uses the existing family/year hierarchy and the SQL label without adding a competing model catalog',async()=>{
+  const familyKey='95000000-0000-4000-8000-000000000001';
+  const lens={scopeKey:null,days:7 as const,metric:'captured_sell_through' as const,drill:null,benchmark:false,
+    recordedFamily:{familyKey,familyName:'Untrusted URL label',year:'1969',era:null,model:null}};
+  const r=capturedReceipt();r.scope={kind:'recorded_family',label:'FIXTURE MAKE SQL family',family:'SQL family',family_key:familyKey,year:1969};
+  fixture.query.data=r;
+  await act(async()=>root.render(<RecordedSalesComparison make="FIXTURE MAKE" lens={lens}/>));
+  expect(fixture.request?.scope).toEqual({kind:'recorded_family',canonical_make_id:'fixture-make',family_key:familyKey,year:1969});
+  expect(container.querySelector('[aria-label="Recorded model and year group"]')).toBeNull();
+  expect(container.textContent).toContain('FIXTURE MAKE SQL family · 1969: 0% recorded sold');
+  expect(container.textContent).not.toContain('Untrusted URL label');
+});
+it.each(['invalid year','unkeyed model','unsupported configuration','conflicting sales group'])(
+  'refuses %s and withholds the previously rendered chart',async(reason)=>{
+    const selected={familyKey:'95000000-0000-4000-8000-000000000001',familyName:'Fixture',year:'1969',era:null,model:null} as any;
+    if(reason==='invalid year')selected.year='bad';
+    if(reason==='unkeyed model'){selected.familyKey=null;selected.model='Camaro';}
+    if(reason==='unsupported configuration')selected.unsupportedFilters=['truck_drive'];
+    if(reason==='conflicting sales group')selected.conflictingScope=true;
+    fixture.query.data=capturedReceipt();const changed=vi.fn();
+    const lens={scopeKey:null,days:7 as const,metric:'captured_sell_through' as const,drill:null,benchmark:false,recordedFamily:selected};
+    await act(async()=>root.render(<RecordedSalesComparison make="FIXTURE MAKE" lens={lens} onLensChange={changed}/>));
+    expect(fixture.request).toBeNull();expect(container.querySelector('.sales-count-point')).toBeNull();
+    if(reason==='unsupported configuration'){
+      expect(container.textContent).toContain('No broader population is substituted');
+      await act(async()=>[...container.querySelectorAll('button')].find(b=>b.textContent==='Clear configuration filters')!.click());
+      expect(changed).toHaveBeenCalledWith({recordedFamily:{...selected,unsupportedFilters:[]},drill:null});
+    }else if(reason==='conflicting sales group'){
+      expect(container.textContent).toContain('Choose one population');
+      await act(async()=>[...container.querySelectorAll('button')].find(b=>b.textContent==='Use this vehicle family')!.click());
+      expect(changed).toHaveBeenCalledWith({recordedFamily:{...selected,conflictingScope:false},drill:null});
+    }else expect(container.textContent).toContain('make population is not substituted');
+  });
+it('makes a series-name cohort visible before the evidence disclosure',async()=>{
+ const familyKey='95000000-0000-4000-8000-000000000005',r=capturedReceipt();
+ r.scope={kind:'recorded_family',label:'FIXTURE MAKE Silverado',family:'Silverado',family_key:familyKey,family_rule:{model_contains:['silverado']} as any};fixture.query.data=r;
+ const lens={scopeKey:null,days:7 as const,metric:'captured_sell_through' as const,drill:null,benchmark:false,
+ recordedFamily:{familyKey,familyName:'Silverado',year:null,era:null,model:null}};
+ await act(async()=>root.render(<RecordedSalesComparison make="FIXTURE MAKE" lens={lens}/>));
+ const text=container.querySelector('p.market-scope-exclusions__family');expect(text?.textContent).toContain('containing “silverado”');
+ expect(text?.textContent).toContain('older truck series');expect(text?.closest('details')).toBeNull();
 });

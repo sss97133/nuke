@@ -28,6 +28,7 @@ import { SourcePopup } from './SourcePopup';
 import './vehicle-popup.css';
 import PrefetchLink from '../PrefetchLink';
 import type { CompScope } from '../../pages/vehicle-profile/hooks/useVehicleIntel';
+import { formatSoldPrice } from '../../lib/market/soldPriceBasis';
 
 interface Props {
   vehicle: Pick<FeedVehicle, 'id'> & Partial<FeedVehicle>;
@@ -98,6 +99,7 @@ interface CompSale {
   sale_date: string | null;
   thumbnail: string | null;
   mileage: number | null;
+  sold_basis?: string | null;
 }
 
 function formatPrice(n: number | null): string {
@@ -423,7 +425,7 @@ export function VehiclePopup({ vehicle, showRelatedSales = true }: Props) {
                   )}
                 </div>
                 <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                  <span style={{ fontFamily: MONO, fontSize: 'var(--text-callout)', fontWeight: 700, color: 'var(--vehicle-popup-success)' }}>{formatPrice(c.sale_price)}</span>
+                  <span style={{ fontFamily: MONO, fontSize: 'var(--text-callout)', fontWeight: 700, color: 'var(--vehicle-popup-success)' }}>{formatSoldPrice(c.sale_price, c.sold_basis, formatPrice)}</span>
                   {c.sale_date && (
                     <div style={{ fontFamily: MONO, fontSize: 'var(--text-caption)', color: 'var(--text-secondary)' }}>
                       {new Date(c.sale_date).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}

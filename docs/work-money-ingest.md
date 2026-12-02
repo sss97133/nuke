@@ -185,3 +185,20 @@ Proposed replacement (not installed or started):
 This is a replacement design, not a claim that text ingestion is revived. Phase 1 is
 implemented/tested preparation; deployed intake, signed-in iOS review and actual job
 closure remain open until their explicit release and later UI/Sign work.
+
+## Owner confirmation (Phase 2 UI) — prepared, not applied
+
+`20261201113500_work_money_confirm_decisions.sql` adds the owner's side of the loop; merging it applies it through
+`supabase-deploy.yml`, so it needs the same release approval as Phase 1.
+
+- `work_money_pending_read(p_limit)` (authenticated, owner-only via `auth.uid()`): undecided staged items, newest
+  first, with source evidence and the proposed jobs re-checked against the owner's current party scope.
+- `work_money_decide(p_staging_id, p_decision, p_work_order_id, p_mark_completed, p_note)`: records one decision in
+  `work_money_decisions`. Reject records only that. Accept links one *proposed* job. Only with
+  `p_mark_completed = true` does it call the canonical `attest_work_completion` in the same transaction, which is
+  what moves the job's completion stage to recorded (Work → Finished). It never writes `work_order_payments`,
+  `payment_events`, `record_work_order_payment`, invoices or `work_orders.status`; `payment_recorded` is pinned
+  false by a CHECK. A payment path is a separate, owner-approved change.
+- iOS: Work → "Money to confirm" (`Work/MoneyConfirmations.swift`). Hidden until the reader is deployed or when
+  nothing waits. Rows show amount, who · when and the proposed job; the email is behind "Source".
+- Contract: `supabase/sql/test_work_money_confirm.sql` (disposable PostgreSQL only).

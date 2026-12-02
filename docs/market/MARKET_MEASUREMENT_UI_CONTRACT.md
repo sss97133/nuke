@@ -203,6 +203,50 @@ The next comparison requires a subject and sale-time feature receipts, not an ad
 
 The visual reference is the analytical operation, not an automotive chart imitation: [Observable's ordinal dot example](https://observablehq.github.io/plot/marks/dot) associates named entities with values on a common scale; [Bloomberg's relative-value teaching example](https://data.bloomberglp.com/professional/sites/10/AdamLei-WP.pdf) distinguishes a chosen peer group and explicit comparison measures. Applying these here means showing which assets produce a distribution and qualifying their matching before treating the result as value.
 
+### Existing set price-claim reader
+
+`data_set_comps(uuid,uuid,price_basis_t)` delegates each selected set to the existing
+`data_set_comps_one` owner. Its price output describes current stored listing
+claims, separately from the source-qualified `/valuation` receipt above. It does
+not qualify set membership as equivalent factory identity, condition or build at
+sale. It cannot enable a qualified valuation or profit comparison.
+
+`price_measurement.method_id = recorded_set_price_claims_usd_v2` binds the USD
+summary and period summaries to the same eligible inputs on the requested stored
+hammer, gross or owner-net basis. A missing currency is never USD. Currency codes
+must be explicit uppercase three-letter claims. Non-USD conversion uses the
+existing `fx_usd_rate` owner and the UTC auction close date; an unavailable,
+undated, future-dated or nonpositive/nonfinite rate cannot supply a USD amount.
+USD preserves its stored amount; converted values round to USD cents. Invalid
+amounts and numeric values outside the percentile representation are excluded
+explicitly. `native_currency_claims` groups positive finite amounts separately by
+their recorded currency and does not combine those medians.
+
+`retained_sold_listings = eligible_usd_price_claims + excluded_price_claims`.
+The exclusion counts partition the excluded population; missing amount precedes
+currency checks, so a listing with both missing is counted once. The legacy
+`sold.n_currency_unknown` now counts excluded positive amount claims with unknown
+currency; those rows never enter `sold.n`, its quantiles or `sold_by_period`.
+This is measured retained input eligibility, not source capture completeness.
+
+`price_evidence` returns up to 20 retained sold listing IDs, vehicle IDs, source
+URLs, close clocks, requested basis, stored currency/amount, eligible USD amount,
+conversion date/rate and exclusion. Eligible price contributors come first, then
+excluded inputs; within each group, newest close comes first, with UUID
+tie-breaking and undated rows last. Explicit returned/omitted counts for each
+group qualify this inspection cap; it does not truncate the statistics. Newer
+excluded inputs cannot hide every available price contributor. Nonfinite or
+unrepresentable numeric inputs are null in numeric evidence fields and carry
+their exclusion. Visibility, canonical listing deduplication, exact selected
+episode for comment themes, and subject/VIN exclusion follow the existing owner.
+
+The receipt explicitly returns `source_qualified`,
+`at_sale_configuration_qualified`, `settlement_qualified` and `profit_supported`
+as false. Currency and stored fee-basis claims, including platform conventions,
+are not source witnesses or a historical input manifest. Source-qualified price,
+sale-time features, matched build/builder cohorts and costs remain open. This
+change neither rewrites those inputs nor runs a producer, fold or inference job.
+
 The October 4 anonymous receipt for 1966 Ford Mustang returned 18 qualified USD source lots from 1,729 current public year/model records, within the requested October 4, 2023–October 4, 2026 window. Its latest qualifying sale was April 3, 2026. These are dated reader observations, not platform sales totals or pinned production metrics. The UI revealed the six-month qualifying-evidence gap rather than claiming a current market trend.
 
 Next reader work stays with existing owners: add source-bound public title and sale-time variant/build context for each contributing sale, metric-specific membership/matching and exclusions, explicit snapshot/source-read clocks, and phase-matched bid exposure with contributing episode IDs. A same-label cohort cannot explain why two different builds have different prices. `live_lot_temperature` must qualify these semantics and expose bounded contributors before the UI promotes its ranks into performance heat. Browser latency and duplicate reader requests need separate measurement; this slice does not establish a two-second market answer.
@@ -223,6 +267,46 @@ Each metric requires: metric_id, state (ready/partial/unknown/unavailable/confli
 Series points require the same receipt at bucket grain, comparison value and baseline, plus SQL-calculated absolute/relative change when defined. Denominator zero yields a null ratio with a reason. A known zero under complete coverage remains zero. Overlap, incompatible scoring revisions, stale sources or mixed currency prevent an unqualified comparison. Current cumulative materialization is not historical as-of; future knowledge cannot silently enter a sale-time assessment.
 
 Evidence responses repeat metric/cohort/bucket/cutoffs and provide stable UUIDs for contributing lots/observations/comments, contribution/weight, method and source attribution. Cursor pagination is server-side and bounded. Public/undeleted/vehicle-only eligibility applies to aggregates AND drill. Denied/private records must contribute neither payload nor public aggregate counts. No service-role browser credentials, no page-time observation-log reconstruction.
+
+### Captured outcome fractions in the existing comparison owner
+
+`get_market_trends(jsonb)` accepts the additive metric `captured_sell_through`,
+with the existing scope/source/benchmark and explicit event-window fields plus
+`reserve_policy: "all_recorded_policies"`. Its population is the retained public,
+undeleted, vehicle-only, canonical BaT listing episodes assigned by the existing
+registry membership rule. Slash aliases count once; conflicting vehicle/outcome
+aliases have no assigned series. The seven-day, 2,000-plus-sentinel candidate bound
+and invoker permissions stay in force. A truncated read withholds fractions.
+
+The numerator is the existing supported source-sold outcome: explicit `sold` with
+a positive finite winning amount. The denominator adds explicit `reserve_not_met`
+episodes. A bare `no_sale` label remains unresolved: the extractor can assign it
+when no result was extracted. `cancelled` is a separate withdrawal. Past-close `live`,
+`pending`, `relisted`, `bid_to`, unsupported sold amounts and other outcomes remain
+unresolved. Empty known-outcome populations yield a null ratio and a reason.
+Daily points and whole-window totals are computed in SQL; the latter divides
+summed outcome counts rather than averaging daily fractions. The benchmark
+excludes the selected population under the same rules.
+
+This is a captured-known-outcome fraction, not platform-wide sell-through or
+verified financial settlement. Reserve policies are unstratified. Broad make
+membership does not establish model, build or condition equivalence. Repeated
+periods, minimum support and the relevant build/reserve strata are still required
+before describing a cohort as consistently strong. Currency and cost evidence
+are separate prerequisites for price and profit questions.
+
+Evidence includes sales and no-sales with numerator/denominator contributions.
+`evidence_outcome` can instead select `sold`, `no_sale`, `withdrawn` or `unresolved`.
+Each page contains at most the requested `evidence_limit` (maximum 20) per bucket
+and series. Continuation supplies `evidence_offset`, an explicit `evidence_bucket`
+and `evidence_series`, and the returned `evidence_snapshot_hash`. A change to the
+public projected source/membership state refuses continuation with
+`evidence_snapshot_changed`; it does not serve a frozen historical snapshot.
+Hidden parents neither enter the result nor invalidate its public fingerprint.
+The legacy `recorded_sale_events` count payload is retained.
+
+Contract: `supabase/sql/test_market_captured_sell_through.sql`. Implementation,
+normal deployment and anonymous runtime verification remain distinct stages.
 
 ## Live reader inspection and exact gaps
 
@@ -621,3 +705,44 @@ line). (5) `/search` reduced to the fallback.
 **Acceptance.** Type "mustang" on the home page: the URL gains the Ford Mustang scope, the treemap shows the Mustang
 family's models, the live board lists the 48 live Ford Mustangs, the price section reads the Mustang family's like-for-like
 change, the Sources board shows the houses behind the 9,173 sales, and Back returns to all makes. Nothing leaves the page.
+
+
+## Exact-episode discussion trajectory
+
+The existing `popup_vehicle_intel(uuid,uuid,jsonb)` reader accepts an explicit `include_trajectory: true` projection. Its `auction_comment_hourly_v1` result groups the same eligible discussion entries into at most 337 UTC hours within the existing recorded-close-minus-fourteen-days window. Source event and database arrival cutoffs still apply separately. It is a reconstruction of retained input, without an observed opening, capture uptime or historical forecast claim.
+
+Hourly text, media, missing-content, token, literal-pattern, seller-flag and unknown-participant totals reconcile to the existing full-window features. The reader returns clipped `window_start`, `window_end` and `window_seconds`; rates divide by those eligible-window seconds. An exact-cutoff entry in a zero-duration terminal bucket remains countable, with a null rate. Zero counts establish zero retained eligible entries. Distinct platform identity counts per hour are not additive people counts.
+
+An optional finite `evidence_bucket` must resolve to an intersecting UTC-hour boundary and requires the trajectory projection. It selects source records under the same source-population hash, cutoffs and evidence filter; it does not replace the full-window measurements or curve. Pages retain twenty keyed records, and a source or close-anchor change refuses continuation. The no-opt-in and explicit-false projections retain their existing payloads and fingerprints. Caller budgets, access gates, the one-argument owner, source testimony and semantic scores remain unchanged. The consumer and real deployed interaction must be verified separately from this database contract.
+
+Native contract: `supabase/sql/test_market_comment_hourly_trajectory.sql`, including the original surface-reader contract, old-projection parity, partial/instant boundaries, source-page selection and continuation, 5,000/5,001-row limits, source changes, anonymous gates and caller budgets.
+
+The existing Dimension view requests this projection through `commentSurfaceReader` and leads with the hourly timeline. The browser draws SQL bucket counts, with an equivalent native hour selector and one shared source table. Selecting an hour preserves the fingerprint and cutoffs without rereading the bid path. `csHour` is a fully pinned source-page selection; shared cutoff changes and auction switches clear it. Missing projections, invalid pins, unsupported receipts and changed fingerprints withhold the old chart and source records. Existing content partitions remain in a disclosure below the timeline. Unqualified stance output is described as a limitation of this measurement, rather than an assertion that no retained scoring exists.
+
+## Descriptive year/model outcome scopes
+
+`get_market_trends(jsonb)` accepts `descriptive_subject` only for `captured_sell_through`. The existing `cohort_scope_rule(uuid[],text)` overload qualifies at most 1,000 explicit registry candidate IDs for the `captured_sell_through_descriptive` purpose. It uses the existing canonical model FK, make/name aliases and the subject's declared year or model bounds. An unknown model end remains unknown. Each distinct requested nonnull ID has an admitted/unavailable result and a specific database reason. Canonical display and the original registered label are separate. Equivalent model/year/range subjects share a deterministic catalog representative and count within the requested candidates; these are registry-subject aliases, not vehicle counts. Generation and inconsistent year/range shapes refuse. No registry status is promoted, and the original scope rule, member resolver and valuation policy stay intact.
+
+A source row joins this descriptive group only through a unique exact canonical name/alias resolution at its known model year. Unknown year can join a model-only group when the name is unambiguous across the registry; it cannot join an exact-year group. Unknown or competing model labels remain unresolved instead of being inferred from trim words. The returned scope states the purpose, model key and membership method. This is a distribution of recorded labels, not a condition-matched valuation or a factory-generation claim.
+
+The existing public episode gates, source alias reconciliation, seven-day/2,000-candidate bound, sold/known-outcome formula and consistency-pinned source contributors still apply. A bounded catalog consumer must pass candidate IDs through the same SQL purpose rule before offering them. A cohort change resets its contributor snapshot. API/native implementation is separate from catalog/UI release and real user-flow acceptance.
+
+Descriptive responses additionally return `scope_exclusions`: whole-window unresolved membership counts by database reason, plus at most 20 keyed listing episodes and explicit omitted-record counts. This population is excluded from both the selected and benchmark series; it is separate from unresolved **outcomes** within an assigned series. Reasons distinguish unresolved makes, missing or invalid recorded years, absent exact registered model labels, ambiguous model keys and conflicting listing aliases. Each returned record retains its episode/source keys, current representative parent identity, requested model key, bounded matching model keys and qualified source clock. A representative of conflicting listing aliases does not establish which vehicle the listing depicts.
+
+The explanation shares the contributor snapshot fingerprint, including excluded matching keys and reasons. A registry change can therefore invalidate a continuation even if the outcome totals have not changed. The explanation is a bounded current read, with no pagination or historical reconstruction claim; omitted episodes remain explicitly omitted. If the source candidate cap is exceeded, its totals and reason counts are null and records are withheld along with the outcome fractions. These explanatory rows do not repair membership or activate a broader family matcher.
+
+## Recorded family outcome scope
+
+`get_market_trends(jsonb)` accepts `scope.kind = recorded_family` only for `captured_sell_through`: canonical make ID, existing text `family_key`, optional typed exact `year` or inclusive `year_start`/`year_end`, and an optional literal case-insensitive trimmed `model_name` leaf. The existing `treemap_family_models(text,text,text)` owner supplies the `recorded_family_rule` navigation recipe. Its two-argument model list uses the same pickup/series recipe while keeping its existing positive-sale filter and 200-row presentation limit. That list is never the auction membership denominator.
+
+Membership uses each public parent's current raw make/model name, its existing `mv_model_family_names` assignment, and current keyed `canonical_models` witnesses. The dictionary's normalized phrases, same-name family key and union bounds must still agree with the registry. A unique longest registered phrase qualifies a recorded family; equally long competing families stay unresolved. If every competing family belongs to the same declared pickup union and the cached assignment remains current and within its declared year policy, union membership can be known while specific family identity remains ambiguous. The ambiguity stays in the witness. Existing Silverado/Sierra substring recipes remain explicit source-label groupings, including older truck series; they do not prove a factory model. Without an exact/range year filter, unknown parent year remains unknown and can enter a current recorded family group. Known years use the dictionary owner's one-year family-range slack.
+
+The reader refuses mixed `other`, stale/unknown root keys, ambiguous root labels and registry/recipe expansions beyond 1,000 keys. Candidate eligibility, 2,000+1 sentinel, seven-day limit, source alias reconciliation, outcome math, public-parent gates and five-second budget remain shared with existing scopes. The new scope returns keyed membership on contributors and version2 unresolved-scope explanations (20 source episodes, exact reason totals and explicit omissions). Exact-label version1 explanations retain their original grain. Current recipe, registry and candidate witnesses bind continuation hashes; changing them can refuse continuation even if visible fractions are unchanged. Dictionary row clocks and historical dictionary versions remain unavailable.
+
+The sales view reads the existing `make/family/model/year/era` URL hierarchy, keeps it while switching views, and clears previous source-page pins when navigation changes population. It suppresses the separate exact-label catalog while a vehicle scope is active. Invalid/unkeyed scopes, conflicting legacy sales groups, and unsupported configuration facets refuse a comparison rather than substituting a make or broader family. Clearing a conflicting group or configuration filter is an explicit action. SQL labels and membership evidence govern the returned comparison. Recorded family scope does not establish auction-time configuration, condition equivalence, builder quality, complete platform capture, settlement, reserve adjustment, price currency, costs or profit. Those outcomes remain open.
+
+Native contract: `supabase/sql/test_recorded_market_family_scope.sql`; client contract and navigation cases live beside `useRecordedSales`, `RecordedSalesComparison`, `MarketPulse`, the scope URL resolver and `HomePage`.
+
+The reader resolves its current canonical make names and aliases once per call, with one match per make regardless of repeated or case-equivalent aliases. It retains the existing recorded-key precedence, unique-name contradiction refusal and ambiguous unkeyed spelling behavior. Display names, short names and trimmed spellings do not expand this matching vocabulary. This query optimization changes no response, membership rule, source admission, grant, planner mode or time budget. `supabase/sql/test_market_make_label_lookup.sql` checks full payload parity across existing scopes and caller roles, explicit source membership for identity edge cases, and the candidate-cap refusal. A passing warm plan does not establish a cold-cache latency guarantee or close intermittent timeout reports.
+
+Explicit `view=sales` links place the existing outcome comparison before the family navigator and source coverage. The same keyed panels remain mounted when their order changes. Default market browsing retains its navigator-first order. The lazy header initializes the full input from its captured draft and carries an explicit Enter submission into the existing unselected-Enter handler once; later draft edits or Escape cancel a queued submission. Typing, Shift+Enter and composition commits alone do not submit a cold query. Warm and cold inputs share the same market/search and URL/VIN processing paths.
