@@ -55,6 +55,20 @@ const PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
     }
   }
 }`;
+// The same page with what scripts/ci/pr-surfaces.mjs needs to tell agents and stacks apart: branch names, draft state,
+// last update, and up to 100 commits (oid, author names, message for the Co-Authored-By trailer).
+const PRS_DETAIL_QUERY = `query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 50, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number headRefName baseRefName isDraft updatedAt
+        files(first: 100) { pageInfo { hasNextPage endCursor } nodes { path changeType } }
+        commits(first: 100) { nodes { commit { oid message authors(first: 3) { nodes { name } } } } }
+      }
+    }
+  }
+}`;
 const FILES_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) { files(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { path changeType } } }
@@ -62,11 +76,11 @@ const FILES_QUERY = `query($owner: String!, $name: String!, $number: Int!, $afte
 }`;
 
 /** Every open PR with all its files. `gql(query, variables)` returns the response's data. */
-export async function openPrs(gql, owner, name, { maxPages = 10 } = {}) {
+export async function openPrs(gql, owner, name, { maxPages = 10, detail = false } = {}) {
   const prs = [];
   let after = null;
   for (let page = 0; page < maxPages; page++) {
-    const data = await gql(PRS_QUERY, { owner, name, after });
+    const data = await gql(detail ? PRS_DETAIL_QUERY : PRS_QUERY, { owner, name, after });
     const conn = data.repository.pullRequests;
     for (const n of conn.nodes) {
       const files = [...n.files.nodes];
@@ -77,7 +91,13 @@ export async function openPrs(gql, owner, name, { maxPages = 10 } = {}) {
         files.push(...fc.nodes);
         fAfter = fc.pageInfo.hasNextPage ? fc.pageInfo.endCursor : null;
       }
-      prs.push({ number: n.number, files });
+      if (!detail) { prs.push({ number: n.number, files }); continue; }
+      prs.push({
+        number: n.number, files, head: n.headRefName, base: n.baseRefName, isDraft: n.isDraft, updatedAt: n.updatedAt,
+        commits: n.commits.nodes.map((c) => ({
+          oid: c.commit.oid, message: c.commit.message, authors: c.commit.authors.nodes.map((a) => a.name),
+        })),
+      });
     }
     if (!conn.pageInfo.hasNextPage) return prs;
     after = conn.pageInfo.endCursor;
@@ -85,7 +105,7 @@ export async function openPrs(gql, owner, name, { maxPages = 10 } = {}) {
   throw new Error(`more than ${maxPages * 50} open pull requests; raise maxPages`);
 }
 
-function githubGql(token) {
+export function githubGql(token) {
   return async (query, variables) => {
     const r = await fetch('https://api.github.com/graphql', {
       method: 'POST',

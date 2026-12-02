@@ -238,9 +238,16 @@ struct LiveBoard: Decodable {
     }
 
     // One read per 30 seconds across lens switches, as the web caches it (useMarketPulse staleTime).
+    // A user-initiated Browse refresh passes maxAge 0 so this cache cannot satisfy the pull.
     private static var cached: (board: LiveBoard, at: Date)?
+    /// The 30-second board cache is for lens switches, not for a user-initiated refresh.
+    /// A maxAge of 0 (or a missing cache) always re-queries.
+    static func shouldReuseCache(cachedAt: Date?, now: Date = Date(), maxAge: TimeInterval) -> Bool {
+        guard maxAge > 0, let cachedAt else { return false }
+        return now.timeIntervalSince(cachedAt) < maxAge
+    }
     static func fetch(maxAge: TimeInterval = 30) async throws -> LiveBoard {
-        if let c = cached, Date().timeIntervalSince(c.at) < maxAge { return c.board }
+        if shouldReuseCache(cachedAt: cached?.at, maxAge: maxAge), let c = cached { return c.board }
         let res = try await SupabaseService.client.rpc("market_pulse_live").execute()
         ServerClock.observe(dateHeader: res.response.value(forHTTPHeaderField: "Date"))
         try BoardContract.check(res.data)       // a renamed or moved slot stops the read (BoardContract.swift)
