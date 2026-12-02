@@ -122,6 +122,18 @@ export async function landPurplewaveLot(client: any, lot: ReturnType<typeof purp
     ...(lot.vin ? { vin: lot.vin } : {}),
     ...(lot.image ? { image_url: lot.image, image_urls: lot.images } : {}) } });
   const vehicleId = identity.data?.vehicle_id;
+  if (!identity.error && identity.data?.status === "rejected"
+    && typeof identity.data?.reason === "string" && identity.data.reason.startsWith("quality_gate_reject")) {
+    // A deterministic quality-gate refusal fails the same way on every retry. Keep the lot as an attributed
+    // unresolved snapshot (no vehicle, no episode) so the paged cursor advances instead of wedging the whole feed
+    // on one lot, which is what held PurpleWave at page 13 offset 22 from 2026-11-13 to 2026-12-01.
+    const pending = await db.functions.invoke("ingest-observation", { body: {
+      ...purplewaveObservation(lot),
+      extraction_metadata: { ...purplewaveObservation(lot).extraction_metadata, identity_refusal: identity.data.reason } } });
+    if (pending.error || pending.data?.success !== true || !pending.data.observation_id) throw Error("PurpleWave refused-identity snapshot admission failed");
+    return { vehicle_id: null, observation_id: pending.data.observation_id, episode_id: null, created: false,
+      identity_refused: identity.data.reason as string };
+  }
   if (identity.error || !vehicleId || !["created", "matched", "updated", "duplicate"].includes(identity.data?.status))
     throw Error(`PurpleWave identity unresolved: ${identity.data?.reason ?? identity.error?.message ?? identity.data?.status}`);
   const payload = purplewaveObservation(lot, vehicleId);
@@ -163,7 +175,7 @@ export async function landPurplewaveLot(client: any, lot: ReturnType<typeof purp
 /** Rotating bounded snapshots under the existing feed allocation; not a full-stream coverage claim. */
 export async function pollPurplewave(db: any, feed: any, budget: IntakeBudget, allocation: number, fetcher = fetch) {
   const result = { feed: feed.display_name, source: "purplewave", items_found: 0, new_ingested: 0,
-    snapshots_admitted: 0, unresolved: 0, newer_state_preserved: 0, native_limit: MAX_NATIVE_LOTS, error: null as string | null, coverage: "paged snapshots; individual bids and full inventory unverified" };
+    snapshots_admitted: 0, unresolved: 0, identity_refused: 0, newer_state_preserved: 0, native_limit: MAX_NATIVE_LOTS, error: null as string | null, coverage: "paged snapshots; individual bids and full inventory unverified" };
   let config = feed.search_criteria ?? {};
   let page = Number(config.native_page ?? 1), offset = Number(config.native_offset ?? 0);
   let capture: PageCapture | null = config.native_capture ?? null;
@@ -238,6 +250,7 @@ export async function pollPurplewave(db: any, feed: any, budget: IntakeBudget, a
         throw error;
       }
       if (!landed.vehicle_id) result.unresolved++;
+      if ("identity_refused" in landed && landed.identity_refused) result.identity_refused++;
       if ("newer_state_preserved" in landed && landed.newer_state_preserved) result.newer_state_preserved++;
       if (landed.created) result.new_ingested++;
       result.snapshots_admitted++;
