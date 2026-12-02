@@ -67,7 +67,29 @@ INSERT INTO public.card_frame_zones (frame_key, zone_key, ord, school_element, c
  ('battle','figure',3,'Power number, upper right','Horsepower / litres / year as POWER / LITRES / YEAR.','*','Battle cards lead with power.','card-zones-20261202'),
  ('battle','move',6,'Skill panel','Market move and the clock in the skill panel.','*','The skill is what the card does.','card-zones-20261202'),
  ('stages','move',6,'Power-stage ladder down the right edge','The range''s real rungs (high, the price, low), else the specs.','*','Stages rise in fixed steps on the school''s card; here only numbers a reader returned are rungs.','card-zones-20261202'),
- ('tech','bar',8,'Hex stat cells','Specs in hex cells.','*','The 2014 frame''s cells.','card-zones-20261202')
+ ('tech','bar',8,'Hex stat cells','Specs in hex cells.','*','The 2014 frame''s cells.','card-zones-20261202'),
+ -- The school elements with no vehicle fact that means the same thing: kept as rows so the gap is on the record.
+ ('creature','weakness',12,'Weakness / resistance / retreat cost','Not printed. The bar holds specs under their own names.','none',
+  'A matchup against another card type has no counterpart in a car''s record; a spec labelled "weakness" would be invented.','card-zones-20261202'),
+ ('creature','evolves',13,'Stage 1 / Stage 2, "evolves from"','Not printed until generations exist: the model''s predecessor generation (canonical_models.generation, 14 of 4,497 rows on 2026-12-02; 0 of 199 feed cars).','canonical_models.generation',
+  'Evolution is a lineage; a car''s lineage is its model generation, which Nuke does not yet hold for feed cars.','card-zones-20261202'),
+ ('creature','dex',14,'Species number ("No. 025")','The card number n / N in the set line.','vehicle_card_numbers',
+  'The species number places one creature in the whole roster; the card number places one car among every car of its make and model Nuke recorded.','card-zones-20261202'),
+ ('creature','set',11,'Set number "58/102" and rarity symbol, bottom right','n / N, the cited production line, the tier mark.','*','Same content, the school''s position.','card-zones-20261202'),
+ ('battle','cost',2,'Energy cost gem, top left','The model year, short ("''77"); the make''s initial when the headline is already the year.','vehicles.year',
+  'The cost is the first fact read on a battle card; the year is the first fact read on a car. Price is never the cost: it is a claim, not a property.','card-zones-20261202'),
+ ('battle','combo',4,'Combo power ("+5000")','Torque, beside horsepower, only when both are on the row.','vehicle_card_face.torque',
+  'Combo power is the number a card adds behind another''s power; torque is the number behind horsepower.','card-zones-20261202'),
+ ('stages','pur',9,'Power-up rating (PUR)','Not printed.','none',
+  'PUR is how far a card climbs the power ladder per turn; no car fact is a rate of climb, and the ladder already holds the price''s real rungs.','card-zones-20261202'),
+ ('stages','anger',10,'Anger counter','Not printed.','none',
+  'Anger is game state, not a property of the card; a car''s record has no counter that rises during play.','card-zones-20261202'),
+ ('stages','level',3,'Personality level badge','The headline: horsepower, else litres, else the year.','*','The level is the card''s rank; the headline is the car''s.','card-zones-20261202'),
+ ('arcane','mana',2,'Mana cost, top right','The year pip.','vehicles.year','The cost slot holds the first fact, as on the battle frame.','card-zones-20261202'),
+ ('arcane','type',5,'Type line ("Creature — Elf Warrior")','"Vehicle — <Make> <year>", the set mark coloured by tier.','vehicles.make/year; card_foil tier',
+  'The type line says what the card is and its tribe; a car''s tribe is its make.','card-zones-20261202'),
+ ('arcane','pt',7,'Power / toughness','Horsepower / torque, only when both are known.','vehicle_card_face.horsepower, torque',
+  'Two numbers a card fights with; two numbers an engine is rated by.','card-zones-20261202')
 ON CONFLICT (frame_key, zone_key) DO NOTHING;
 
 

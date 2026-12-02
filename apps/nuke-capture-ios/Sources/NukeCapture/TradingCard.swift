@@ -816,6 +816,16 @@ private struct BattleFrame: View {
                 .box(k, 32, 2.2, 28, 9, .trailing)
                 .accessibilityLabel(Text("\(h.label) \(h.value)"))
             }
+            // Combo power: torque, the number that backs the power, only when both are on the row.
+            if p.headline?.label == "HP", let tq = p.face?.torque {
+                Text("TORQUE \(tq)")
+                    .font(k.font(1.5, .black, width: .condensed, italic: true))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, k.mm(1.2)).padding(.vertical, k.mm(0.15))
+                    .background(SlantShape(lean: k.mm(0.8)).fill(p.ink.mix(with: .white, by: 0.45)))
+                    .box(k, 38, 11.2, 21.4, 3, .trailing)
+                    .accessibilityLabel(Text("Torque \(tq)"))
+            }
 
             // The phase tab on the left edge.
             Text(p.phase.uppercased())
@@ -897,7 +907,8 @@ private struct BattleFrame: View {
             // Footer.
             HStack(spacing: k.mm(0.8)) {
                 if let s = p.tierSymbol { Image(systemName: s).foregroundStyle(p.ink.mix(with: .white, by: 0.4)) }
-                k.built(Text(p.builtLine ?? p.setLine ?? p.phase).lineLimit(1))
+                k.built(Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.setLine ?? p.phase).lineLimit(1)
+                    .monospacedDigit())
                 Spacer(minLength: k.mm(1))
                 k.source(Text(p.item.source.uppercased()).lineLimit(1))
             }
@@ -1511,6 +1522,23 @@ struct CardZoneList: View {
                 }
             } header: {
                 Text("How this card reads")
+            }
+            ForEach(TradingCardFrame.allCases) { frame in
+                let rows = rules.filter { $0.frame_key == "\(frame)" }
+                if !rows.isEmpty {
+                    Section {
+                        ForEach(rows) { r in
+                            VStack(alignment: .leading, spacing: NukeSpace.xs) {
+                                Text(r.school_element).font(.nukeDetail.weight(.semibold))
+                                Text(r.conversion).font(.nukeDetail)
+                                Text(r.reasoning).font(.nukeDetail).foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    } header: {
+                        Text("\(frame.name) frame")
+                    }
+                }
             }
         }
         .listStyle(.plain)
