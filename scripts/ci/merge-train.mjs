@@ -17,8 +17,8 @@
 //     PR's older body would replace the newer live one. Labelled `train:stale-object` for an agent to rebase.
 //   - no CREATE INDEX on a table without CONCURRENTLY pre-built: labelled `train:index` (120 s deploy timeout, auction
 //     closes); an agent pre-builds it CONCURRENTLY and removes the label.
-// After a merge touching supabase/, the train waits for that commit's Supabase Deploy run; a red run writes HALT and
-// stops the train. Remove ~/nuke-logs/merge-train/HALT once the cause is fixed.
+// After a merge touching supabase/, the train waits for that commit's Supabase Deploy run and the Logged-out live
+// check it starts; a red one writes HALT and stops the train. Remove ~/nuke-logs/merge-train/HALT once the cause is fixed.
 //
 // Usage: node scripts/ci/merge-train.mjs [--dry-run] [--max N] [--update-stale] [--only 3875,3877]
 // Log: ~/nuke-logs/merge-train/train.log (one JSON line per decision).
@@ -115,6 +115,21 @@ async function waitForDeploy(sha) {
   return { ok: false, conclusion: 'timeout 45 min' };
 }
 
+// A grant or policy change can deploy green and still break the public site (2026-10-19, #2293): wait for the
+// Logged-out live check that the deploy's completion starts, and treat its failure like a red deploy.
+async function waitForLoggedOut(afterIso) {
+  const deadline = Date.now() + 25 * 60e3;
+  while (Date.now() < deadline) {
+    const runs = JSON.parse(gh('run', 'list', '--workflow', 'logged-out-live.yml', '--limit', '10',
+      '--json', 'databaseId,event,status,conclusion,createdAt'));
+    const r = runs.filter((x) => x.event === 'workflow_run' && x.createdAt >= afterIso && x.conclusion !== 'cancelled')
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+    if (r && r.status === 'completed') return { ok: r.conclusion === 'success', run: r.databaseId, conclusion: r.conclusion };
+    await sleep(30e3);
+  }
+  return { ok: false, conclusion: 'timeout 25 min' };
+}
+
 function label(n, name, comment) {
   if (DRY) return;
   try { gh('label', 'create', name, '--force', '--color', 'bfd4f2'); } catch {}
@@ -200,7 +215,9 @@ async function main() {
       const touchesSupabase = prFiles(n).some((f) => f.startsWith('supabase/'));
       log({ pr: n, merged: sha, title: p.title, migrations: migs.map((m) => m.path), touchesSupabase });
       if (touchesSupabase && sha) {
-        const d = await waitForDeploy(sha);
+        const mergedAt = new Date().toISOString();
+        let d = await waitForDeploy(sha);
+        if (d.ok) { const l = await waitForLoggedOut(mergedAt); log({ pr: n, logged_out: l }); if (!l.ok) d = { ...l, conclusion: 'logged-out live check ' + l.conclusion }; }
         log({ pr: n, deploy: d });
         if (!d.ok) {
           writeFileSync(HALT, `#${n} ${sha} Supabase Deploy ${d.conclusion} (run ${d.run ?? '?'}) at ${new Date().toISOString()}\n`);

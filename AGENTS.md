@@ -353,7 +353,7 @@ gh pr checks <n> --watch --fail-fast && gh pr merge <n> --squash --match-head-co
 05:15Z): do not use it. A PR you leave open is merged by the **merge train** (`scripts/ci/merge-train.mjs`, launchd
 `ag.nuke.merge-train` every 15 minutes, Skylar's `gh` login so deploys fire). It merges, oldest first, every ready PR
 idle 6 h whose checks are all green; re-runs CI on a PR whose checks are over 24 h old and behind main; after a
-`supabase/` merge waits for that deploy and halts on a red one (`~/nuke-logs/merge-train/HALT`). It labels and skips
+`supabase/` merge waits for that deploy and the logged-out live check, and halts on a red one (`~/nuke-logs/merge-train/HALT`). It labels and skips
 a PR it must not merge: `train:stale-object` (main redefined a function, policy, view or trigger the PR also defines;
 merging would put the older body back live: rebuild it on the current definition) and `train:index` (a plain
 `CREATE INDEX` on a table over 500k rows: pre-build it `CONCURRENTLY`). Remove the label after the fix. A `hold`
