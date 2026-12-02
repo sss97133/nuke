@@ -1,0 +1,46 @@
+.live-floor__photo {
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: var(--surface-hover);
+}
+
+.live-floor__photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.live-floor__source {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 60%;
+  opacity: 0.75;
+}
+
+.live-floor__source-logo {
+  height: 14px;
+  width: auto;
+  max-width: 72px;
+  object-fit: contain;
+  display: block;
+  flex: 0 0 auto;
+}
+
+.live-floor__source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Dark marks on the dark floor (and light marks on a light theme) need a flip, same rule as the market board. */
+:root[data-theme="dark"] .live-floor__source-logo--dark,
+:root:not([data-theme="light"]) .live-floor__source-logo--dark {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+:root[data-theme="light"] .live-floor__source-logo--light {
+  filter: invert(1) hue-rotate(180deg);
+}
