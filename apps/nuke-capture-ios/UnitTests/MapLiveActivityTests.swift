@@ -20,6 +20,8 @@ final class MapLiveActivityTests: XCTestCase {
         }
         XCTAssertTrue(RecordedZIPSearch.isVehicleTerm("1984 K10"))
         XCTAssertTrue(RecordedZIPSearch.isVehicleTerm("Chevrolet"))
+        XCTAssertTrue(RecordedZIPSearch.isVehicleTerm("C-10"))
+        XCTAssertTrue(RecordedZIPSearch.isVehicleTerm("1984 K‑10"))
     }
 
     func testLastSevenDaysCoversTodayAndSixPriorUTCDays() {

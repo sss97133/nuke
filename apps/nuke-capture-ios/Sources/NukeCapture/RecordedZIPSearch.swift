@@ -42,7 +42,7 @@ struct RecordedZIPSearch: View {
     private struct Request: Hashable {
         let zip: String
         let counties: [String]
-        let words: [String]
+        let query: String
         let make: String?
         let window: MapObservationWindow
     }
@@ -59,19 +59,15 @@ struct RecordedZIPSearch: View {
     @State private var hits: [Hit] = []
     @State private var failure = false
 
-    static func words(_ term: String) -> [String] {
-        term.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-    }
-
     static func isVehicleTerm(_ term: String) -> Bool {
         let text = term.trimmingCharacters(in: .whitespacesAndNewlines)
         let zipEntry = text.count <= 10 && text.allSatisfy { ($0 >= "0" && $0 <= "9") || $0 == "-" }
-        return text.count >= 2 && !zipEntry && !words(text).isEmpty
+        return text.count >= 2 && !zipEntry && text.rangeOfCharacter(from: .alphanumerics) != nil
     }
 
     private var request: Request {
-        Request(zip: zip, counties: counties, words: Self.words(term), make: make, window: window)
+        Request(zip: zip, counties: counties, query: term.trimmingCharacters(in: .whitespacesAndNewlines),
+                make: make, window: window)
     }
 
     var body: some View {
@@ -160,9 +156,8 @@ struct RecordedZIPSearch: View {
     // no listing observation to contribute an auction close. Other placements use
     // the map's source-matched auction clock, then recheck those exact witnesses.
     private static func search(_ request: Request, after: UUID?, seen: Set<UUID>) async throws -> Page {
-        let query = request.words.joined(separator: " ")
         func members(after cursor: UUID?, observations: [UUID]? = nil) async throws -> Page {
-            try await page(zip: request.zip, counties: request.counties, term: query,
+            try await page(zip: request.zip, counties: request.counties, term: request.query,
                            make: request.make, after: cursor, observations: observations)
         }
         var cursor = after
