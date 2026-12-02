@@ -27,6 +27,7 @@ import SwiftUI
 // ─── The constellation ───────────────────────────────────────────────────────
 
 struct SignInView: View {
+    var onBrowse: (() -> Void)? = nil
     @AppStorage("exploreMode") private var exploreMode = false
     @State private var isWorking = false
     @State private var errorMessage: String?
@@ -96,8 +97,8 @@ struct SignInView: View {
                         .multilineTextAlignment(.center)
                 }
 
-                Button("Look around first") {
-                    exploreMode = true
+                Button(onBrowse == nil ? "Look around first" : "Back to vehicle") {
+                    if let onBrowse { onBrowse() } else { exploreMode = true }
                 }
                 .font(.body)
                 .padding(.top, 12)
