@@ -94,7 +94,7 @@ final class ExploreFeedFreshnessTests: XCTestCase {
         ]
         let out = ExploreFeedFreshness.assemble(live: live, classified: asks,
                                                 shown: ["live:seen", "ask:seen"], cursor: t1)
-        XCTAssertEqual(out.map(\.id), ["live:fresh", "ask:fresh", "live:back"])
+        XCTAssertEqual(out.map(\.id), ["ask:fresh", "live:fresh", "live:back"])
         XCTAssertFalse(out.map(\.id).contains("live:seen"))
         XCTAssertFalse(out.map(\.id).contains("ask:seen"))
     }

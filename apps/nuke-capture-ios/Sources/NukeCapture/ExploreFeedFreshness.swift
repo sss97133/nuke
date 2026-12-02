@@ -198,13 +198,14 @@ enum ExploreFeedFreshness {
         return head + ordered(rest, shown: shown, cursor: cursor).filter { !headIds.contains($0.id) }
     }
 
-    /// Fresh live and fresh classified are interleaved first, then the two backlogs, so a new
-    /// ingest is never buried under an older unseen card, and neither source buries the other.
+    /// Newly ingested cards from both sources are sorted by ingest time (newest first) so a
+    /// later ask cannot sit behind an earlier live card. Unseen backlog still interleaves so
+    /// neither source buries the other once "new" is exhausted.
     static func assemble(live: [ExploreFeedItem], classified: [ExploreFeedItem],
                          shown: Set<String>, cursor: Date?) -> [ExploreFeedItem] {
         let liveSplit = split(unseen: unseen(live, shown: shown), cursor: cursor)
         let askSplit = split(unseen: unseen(classified, shown: shown), cursor: cursor)
-        return ExploreFeedItem.interleave(live: liveSplit.fresh, classified: askSplit.fresh)
+        return sortByIngest(liveSplit.fresh + askSplit.fresh)
             + ExploreFeedItem.interleave(live: liveSplit.backlog, classified: askSplit.backlog)
     }
 
