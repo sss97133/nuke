@@ -2,6 +2,10 @@
 // A photo-geography claim counts only while its public area fold retains a visible witness.
 export const zipPageSize = 36;
 
+// Preserve model codes across common printed dash variants, including nonbreaking hyphens.
+const modelDashes = "-‐‑‒–—―−";
+const dashPattern = new RegExp(`[${modelDashes}]`, "gu");
+
 export function zipSearchArgs(params: Record<string, unknown>) {
   const zip = params.zip, counties = params.counties, term = params.query;
   if (typeof zip !== "string" || !/^\d{5}$/.test(zip) ||
@@ -12,7 +16,8 @@ export function zipSearchArgs(params: Record<string, unknown>) {
   if (typeof term !== "string" || term.length < 2 || term.length > 160) {
     throw new Error("Enter a vehicle year, make or model.");
   }
-  const words = term.toLowerCase().match(/[\p{L}\p{N}]+/gu);
+  const text = term.toLowerCase().replace(/^(\s*(?:18|19|20)\d{2})(?=[^\p{L}\p{N}\s])/u, "$1 ");
+  const words = text.replace(dashPattern, "").match(/[\p{L}\p{N}]+/gu);
   if (!words?.length) throw new Error("Enter a vehicle year, make or model.");
   const make = params.make ?? null, after = params.after ?? null;
   if (make !== null && (typeof make !== "string" || make.length > 120)) throw new Error("Invalid make.");
@@ -49,7 +54,7 @@ const vehicleCriteria = `
     AND ($4::text IS NULL OR lower(btrim(v.make)) = lower(btrim($4)))
     AND NOT EXISTS (
       SELECT 1 FROM unnest($3::text[]) word
-      WHERE strpos(lower(concat_ws(' ', v.year, v.make, v.model, v.trim)), word) = 0
+      WHERE strpos(translate(lower(concat_ws(' ', v.year, v.make, v.model, v.trim)), '${modelDashes}', ''), word) = 0
     )`;
 
 const header = "v.id, v.year, v.make, v.model, v.trim, v.primary_image_url, v.city, v.state";
@@ -68,8 +73,10 @@ export const zipSearchSql = `
     WHERE ($7::integer IS NULL OR v.year = $7) AND ${vehicleCriteria}
   )
   SELECT * FROM matched v
-  WHERE v.source <> 'photo' OR public.vehicle_location_areas(v.id)
-    @> jsonb_build_array(jsonb_build_object('zcta', $1::text))
+  WHERE v.source <> 'photo' OR EXISTS (
+    SELECT FROM jsonb_array_elements(public.vehicle_location_areas(v.id)) area
+    WHERE area->>'zcta' = $1 AND area->>'county_fips' = ANY($2::text[])
+  )
   ORDER BY v.id LIMIT ${zipPageSize + 1}
 `;
 
