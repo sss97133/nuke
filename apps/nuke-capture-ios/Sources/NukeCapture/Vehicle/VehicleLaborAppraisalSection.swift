@@ -122,6 +122,79 @@ struct LaborAppraisal: Decodable, Equatable {
     var names: LaborNames?
 }
 
+/// vehicle_labor_segment_sources (labor_sources_v1): what each evidence id behind one segment is, and the receipt to open
+/// for a receipt line this account may open. The reader decides openability; nothing here guesses it from an id.
+struct LaborSourceEntry: Decodable, Equatable {
+    var kind: String?
+    var openable: Bool?
+    var id: String?
+    var receipt_id: String?
+    var line_number: Int?
+    var page_date: String?
+}
+
+struct LaborSegmentSources: Decodable, Equatable {
+    var vehicle_id: String?
+    var segment: String?
+    var tied: Bool?
+    var sources: [LaborSourceEntry]?
+    var openable_count: Int?
+    var unopenable_count: Int?
+}
+
+/// One receipt the segment's evidence points at, with the lines of it that the segment counts.
+struct LaborReceiptSource: Identifiable, Equatable {
+    let receiptId: UUID
+    let pageDate: String?
+    let lines: [Int]
+    var id: UUID { receiptId }
+    var label: String {
+        let lineWords = lines.isEmpty ? nil : "line " + lines.map(String.init).joined(separator: ", ")
+        return (["Receipt", pageDate].compactMap { $0 }.joined(separator: " ") + (lineWords.map { " · \($0)" } ?? ""))
+    }
+}
+
+enum LaborSourceWords {
+    static let generic = "Some sources for this segment cannot be opened here yet."
+
+    /// The reader's answer for this car and segment, or nil when it answers for another one (or says nothing).
+    static func accepted(_ read: LaborSegmentSources?, vehicleId: String, segment: String) -> LaborSegmentSources? {
+        guard let read, let returned = read.vehicle_id.flatMap(UUID.init(uuidString:)),
+              let expected = UUID(uuidString: vehicleId), returned == expected, read.segment == segment,
+              read.sources != nil else { return nil }
+        return read
+    }
+
+    /// Receipts the reader says this account may open, once each, in the reader's order.
+    static func receipts(_ read: LaborSegmentSources?, vehicleId: String, segment: String) -> [LaborReceiptSource] {
+        guard let read = accepted(read, vehicleId: vehicleId, segment: segment) else { return [] }
+        var order: [UUID] = []
+        var dates: [UUID: String] = [:]
+        var lines: [UUID: [Int]] = [:]
+        for s in read.sources ?? [] where s.kind == "receipt_line" && s.openable == true {
+            guard let id = s.receipt_id.flatMap(UUID.init(uuidString:)) else { continue }
+            if lines[id] == nil { order.append(id); lines[id] = [] }
+            if let d = s.page_date { dates[id] = d }
+            if let n = s.line_number, !(lines[id] ?? []).contains(n) { lines[id]?.append(n) }
+        }
+        return order.map { LaborReceiptSource(receiptId: $0, pageDate: dates[$0], lines: (lines[$0] ?? []).sorted()) }
+    }
+
+    /// What is left unopened, said by count. Nothing when every source opens (or the segment has none); the old
+    /// blanket sentence when the reader did not answer, because then nothing is known to open.
+    static func unavailable(_ read: LaborSegmentSources?, vehicleId: String, segment: String) -> String? {
+        guard let read = accepted(read, vehicleId: vehicleId, segment: segment) else { return generic }
+        let all = read.sources ?? []
+        let closed = read.unopenable_count ?? all.filter { $0.openable != true }.count
+        guard closed > 0 else { return nil }
+        let head = "\(closed) of \(all.count) \(all.count == 1 ? "source" : "sources") for this segment cannot be opened here"
+        if read.tied == false, all.contains(where: { $0.kind == "receipt_line" }) {
+            return head + ". Receipts open only for accounts tied to this vehicle."
+        }
+        return head + " yet."
+    }
+}
+
 struct LaborNames: Decodable, Equatable {
     struct Transition: Decodable, Equatable { var label: String? }
     struct Operation: Decodable, Equatable { var name: String? }
@@ -377,7 +450,7 @@ struct LaborAppraisalContent: View {
             section {
                 if let status = LaborWords.foldStatus(appraisal) { caption(status) }
                 caption("Reported hours and estimates are shown where available; totals come from the appraisal.")
-                if appraisal.totals != nil { caption("Some sources, including receipts, cannot be opened here yet.") }
+                if appraisal.totals != nil { caption("Receipts open from each segment below. Some other sources cannot be opened here yet.") }
                 if let totals = appraisal.totals, totals.witnessed != nil, let with = LaborWords.range(totals.with_unwitnessed ?? totals.with_unwitnessed_purchases) {
                     Text("Appraisal totals").font(.caption.weight(.semibold)).padding(.top, 4)
                     row("Witnessed", LaborWords.witnessedTotal(totals.witnessed) ?? "none established")
@@ -414,8 +487,12 @@ struct LaborAppraisalContent: View {
                                 .font(.caption.weight(.medium))
                                 .accessibilityIdentifier("labor-photos-\(segment.segment)")
                             }
-                            caption("Some sources for this segment cannot be opened here yet.")
-                                .accessibilityIdentifier("labor-source-unavailable-\(segment.segment)")
+                            if let vehicleId {
+                                LaborSegmentSourcesBlock(vehicleId: vehicleId, segment: segment.segment)
+                            } else {
+                                caption(LaborSourceWords.generic)
+                                    .accessibilityIdentifier("labor-source-unavailable-\(segment.segment)")
+                            }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
                     } label: {
                         RootedValueView(label: ItemText.codeText(segment.segment),
@@ -453,5 +530,51 @@ struct LaborAppraisalContent: View {
 
     private func row(_ label: String, _ value: String) -> some View {
         RootedValueView(label: label, value: value, status: .projected, decay: calculationClock)
+    }
+}
+
+/// A segment's receipts, opened in the receipt viewer, and what still cannot be opened, by count. The read is the
+/// reader's (vehicle_labor_segment_sources); a failed or foreign answer leaves the old sentence, never a link.
+struct LaborSegmentSourcesBlock: View {
+    let vehicleId: String
+    let segment: String
+    @State private var read: LaborSegmentSources?
+    @State private var loaded = false
+
+    var body: some View {
+        let receipts = LaborSourceWords.receipts(read, vehicleId: vehicleId, segment: segment)
+        VStack(alignment: .leading, spacing: 4) {
+            if let vehicle = UUID(uuidString: vehicleId) {
+                ForEach(receipts) { receipt in
+                    NavigationLink {
+                        ReceiptEvidenceView(receiptId: receipt.receiptId, vehicleId: vehicle)
+                    } label: {
+                        Label(receipt.label, systemImage: "doc.text")
+                    }
+                    .font(.caption.weight(.medium))
+                    .accessibilityIdentifier("labor-receipt-\(receipt.receiptId.uuidString.lowercased())")
+                }
+            }
+            if loaded, let words = LaborSourceWords.unavailable(read, vehicleId: vehicleId, segment: segment) {
+                Text(words).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("labor-source-unavailable-\(segment)")
+            }
+        }
+        .task(id: "\(vehicleId)|\(segment)|\(SupabaseService.currentUserId ?? "signed-out")") { await load() }
+    }
+
+    @MainActor private func load() async {
+        let account = SupabaseService.currentUserId
+        do {
+            let answer: LaborSegmentSources? = try await SupabaseService.client
+                .rpc("vehicle_labor_segment_sources", params: ["p_vehicle_id": vehicleId, "p_segment": segment])
+                .execute().value
+            guard !Task.isCancelled, account == SupabaseService.currentUserId else { return }
+            read = answer
+        } catch {
+            guard !Task.isCancelled else { return }
+            read = nil
+        }
+        loaded = true
     }
 }
