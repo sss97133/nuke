@@ -9,7 +9,12 @@ import { enrichReceiptProducts } from './receiptProducts.ts';
 import { authenticateWriter, isServiceCaller, requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { geminiFetch } from '../_shared/geminiGuard.ts';
-import { recordSuppliedReference, ReferenceError, sha256 } from './suppliedReference.ts';
+import { recordSuppliedDocument, recordSuppliedReference, ReferenceError, sha256 } from './suppliedReference.ts';
+import { recordCatalogTextSource } from './catalogTextSource.ts';
+import { recordAttestedPdfText } from './attestedPdfText.ts';
+import { recordCatalogPageMembership } from './catalogPageMembership.ts';
+import { recordCatalogPageWordGeometry } from './catalogPageWordGeometry.ts';
+import { recordCatalogDocumentPageWordGeometry } from './catalogDocumentPageWordGeometry.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -31,9 +36,96 @@ Deno.serve(async (req) => {
     )
 
     const body = await req.json();
-    if (body.mode === 'supplied_reference') {
+    if (body.mode === 'catalog_document_page_word_geometry') {
       try {
-        const result = await recordSuppliedReference(body, {
+        const result=await recordCatalogDocumentPageWordGeometry(body,{
+          authorize:()=>isServiceCaller(req),
+          async record(catalogId,documentId,page,pdfSha256,geometry,version,actor,runId,verifiedAt) {
+            const {data,error}=await supabase.rpc('record_catalog_document_page_word_geometry',{
+              p_catalog:catalogId,p_document:documentId,p_page:page,p_pdf_sha256:pdfSha256,p_geometry:geometry,
+              p_extractor_version:version,p_actor:actor,p_run_id:runId,p_verified_at:verifiedAt,
+            });
+            if(error)throw new ReferenceError('catalog_word_source_not_recorded',409);
+            return data;
+          },
+        });
+        return Response.json(result,{headers:corsHeaders});
+      } catch(error) {
+        return Response.json({success:false,error:error instanceof ReferenceError?error.code:'catalog_word_persistence_failed',model_calls:0},
+          {status:error instanceof ReferenceError?error.status:500,headers:corsHeaders});
+      }
+    }
+    if (body.mode === 'catalog_page_word_geometry') {
+      try {
+        const result = await recordCatalogPageWordGeometry(body, {
+          authorize: () => isServiceCaller(req),
+          async record(catalogId, page, edition, geometry, extractorVersion) {
+            const { data, error } = await supabase.rpc('record_catalog_page_word_geometry', {
+              p_catalog: catalogId, p_page: page, p_edition_sha256: edition, p_geometry: geometry, p_extractor_version: extractorVersion,
+            });
+            if (error) throw new ReferenceError('catalog_word_source_not_recorded', 409);
+            return data;
+          },
+        });
+        return Response.json(result, { headers: corsHeaders });
+      } catch (error) {
+        return Response.json({ success:false, error:error instanceof ReferenceError ? error.code : 'catalog_word_persistence_failed', model_calls:0 },
+          { status:error instanceof ReferenceError ? error.status : 500, headers:corsHeaders });
+      }
+    }
+    if (body.mode === 'catalog_page_membership') {
+      try {
+        const result = await recordCatalogPageMembership(body, {
+          authorize: () => isServiceCaller(req),
+          async record(catalog, pages) {
+            const { data, error } = await supabase.rpc('record_catalog_page_membership', { p_catalog: catalog, p_pages: pages });
+            if (error) throw new ReferenceError('catalog_page_source_not_recorded', 409);
+            return data;
+          },
+        });
+        return Response.json(result, { headers: corsHeaders });
+      } catch (error) {
+        return Response.json({ success: false, error: error instanceof ReferenceError ? error.code : 'catalog_page_persistence_failed', model_calls: 0 },
+          { status: error instanceof ReferenceError ? error.status : 500, headers: corsHeaders });
+      }
+    }
+    if (body.mode === 'attested_pdf_text') {
+      try {
+        const result = await recordAttestedPdfText(body, {
+          authorize: () => isServiceCaller(req),
+          async record(source, pages) {
+            const { data, error } = await supabase.rpc('record_attested_pdf_text', { p_source: source, p_pages: pages });
+            if (error) throw new ReferenceError('attested_pdf_source_not_recorded', 409);
+            return data;
+          },
+        });
+        return Response.json(result, { headers: corsHeaders });
+      } catch (error) {
+        return Response.json({ success: false, error: error instanceof ReferenceError ? error.code : 'attested_pdf_persistence_failed', model_calls: 0 },
+          { status: error instanceof ReferenceError ? error.status : 500, headers: corsHeaders });
+      }
+    }
+    if (body.mode === 'retained_catalog_text') {
+      try {
+        const result = await recordCatalogTextSource(body, {
+          authorize: () => isServiceCaller(req),
+          projectUrl: Deno.env.get('SUPABASE_URL') ?? '',
+          async record(source) {
+            const { data, error } = await supabase.rpc('record_catalog_text_source', { p_source: source });
+            if (error) throw new ReferenceError('catalog_text_source_not_recorded', 409);
+            return data;
+          },
+        });
+        return Response.json(result, { headers: corsHeaders });
+      } catch (error) {
+        return Response.json({ success: false, error: error instanceof ReferenceError ? error.code : 'catalog_text_persistence_failed', model_calls: 0 },
+          { status: error instanceof ReferenceError ? error.status : 500, headers: corsHeaders });
+      }
+    }
+    if (body.mode === 'supplied_reference' || body.mode === 'supplied_document') {
+      try {
+        const record = body.mode === 'supplied_document' ? recordSuppliedDocument : recordSuppliedReference;
+        const result = await record(body, {
           authorize: () => isServiceCaller(req),
           async retain(bytes, hash) {
             const storage = supabase.storage.from('reference-docs');
@@ -79,6 +171,13 @@ Deno.serve(async (req) => {
     if (body.mode === 'receipt_products') {
       if (!(await isServiceCaller(req))) return new Response(JSON.stringify({ error: 'service_role required' }), { status: 403, headers: corsHeaders });
       return new Response(JSON.stringify(await enrichReceiptProducts(supabase, body)), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+    if (body.mode === 'extract_parts') {
+      // This legacy path writes model output directly into catalog_parts,
+      // without an exact retained listing or application witness. Keep the
+      // source-custody modes above available while that admission is rebuilt.
+      return Response.json({ success: false, error: 'catalog_source_scope_unqualified', model_calls: 0 },
+        { status: 409, headers: corsHeaders });
     }
     const { document_id, pdf_url, user_id, mode, page_start, page_end } = body
     if (!pdf_url) throw new Error('Missing pdf_url')
