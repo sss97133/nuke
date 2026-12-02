@@ -15,18 +15,35 @@ export const vehicleAlbum = (title) => /^(19|20)\d\d\s/.test(title || '');
 const hasGps = (lat, lon) => lat != null && lon != null && lat >= -90 && lat <= 90 && !(lat === 0 && lon === 0)
   && !(lat === -180 && lon === -180);
 
-// assets: Photos rows {uuid, ms, lat, lon, kind, albums[]}; rows: the user's vehicle_images rows in the padded window.
+// The Photos asset of a Nuke row: by the uuid kept at ingest, else by capture time to the millisecond (±1 ms).
+export function assetIndex(assets) {
+  const byUuid = new Map(assets.map((a) => [a.uuid, a]));
+  const byMs = new Map(assets.map((a) => [a.ms, a]));
+  return (row) => (row.uuid && byUuid.get(row.uuid))
+    || [0, -1, 1].map((k) => byMs.get(Date.parse(row.taken_at) + k)).find(Boolean) || null;
+}
+
+// Filed rows whose Photos asset sits in a vehicle album: the album anchors the database scores with.
+export function albumAnchorIds({ assets, rows }) {
+  const assetOf = assetIndex(assets);
+  return rows.filter((r) => r.vehicle_id && assetOf(r)?.albums.some(vehicleAlbum)).map((r) => r.id);
+}
+
+// assets: Photos rows {uuid, ms, lat, lon, kind, albums[]}; rows: the user's vehicle_images rows in the padded window;
+// anchorIds: the filed rows that may anchor (album members and reviewed filings; null = every filed row).
 // Returns every asset in [fromMs, toMs) that is a still photo, has GPS, is in no vehicle album and sits within windowS
-// and radiusM of a filed row (any filed row: the database decides which filings are trusted anchors), with its status:
-// in_nuke_unfiled (scored by the database), in_nuke_filed (already on a car) or not_in_nuke (needs ingest first).
-export function findCandidates({ assets, rows, fromMs, toMs, windowS, radiusM, onlyVehicle = null }) {
+// and radiusM of an anchor, with its status: in_nuke_unfiled (scored by the database), in_nuke_filed (already on a
+// car) or not_in_nuke (needs ingest first). An asset taken within 1 s of its anchor is a second copy of that photo
+// (same_capture) and is counted apart, not as a candidate.
+export function findCandidates({ assets, rows, fromMs, toMs, windowS, radiusM, onlyVehicle = null, anchorIds = null }) {
   const byUuid = new Map(rows.filter((r) => r.uuid).map((r) => [r.uuid, r]));
   const byMs = new Map(rows.map((r) => [Date.parse(r.taken_at), r]));
   const filed = rows.filter((r) => r.vehicle_id && r.latitude != null && r.longitude != null)
+    .filter((r) => !anchorIds || anchorIds.has(r.id))
     .map((r) => ({ ...r, ms: Date.parse(r.taken_at), lat: Number(r.latitude), lon: Number(r.longitude) }))
     .sort((a, b) => a.ms - b.ms);
   const counts = { assets_in_window: 0, still_with_gps: 0, in_vehicle_album: 0, candidates: 0,
-    in_nuke_unfiled: 0, in_nuke_filed: 0, in_nuke_filed_elsewhere: 0, not_in_nuke: 0 };
+    in_nuke_unfiled: 0, in_nuke_filed: 0, in_nuke_filed_elsewhere: 0, not_in_nuke: 0, same_capture: 0 };
   const candidates = [];
   const lo = (ms) => { let a = 0, b = filed.length; while (a < b) { const m = (a + b) >> 1; if (filed[m].ms < ms) a = m + 1; else b = m; } return a; };
   for (const x of assets) {
@@ -47,6 +64,7 @@ export function findCandidates({ assets, rows, fromMs, toMs, windowS, radiusM, o
       if (!cur || dt < cur.dt) near.set(f.vehicle_id, { dt, d: Math.round(d), anchor: f.id });
     }
     if (!near.size || (onlyVehicle && !near.has(onlyVehicle))) continue;
+    if ([...near.values()].some((n) => n.dt < 1)) { counts.same_capture++; continue; }
     counts.candidates++;
     const status = !row ? 'not_in_nuke' : row.vehicle_id ? 'in_nuke_filed' : 'in_nuke_unfiled';
     counts[status]++;

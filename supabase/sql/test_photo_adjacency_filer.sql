@@ -208,6 +208,7 @@ $function$
 
 \i supabase/migrations/20261202230500_photo_adjacency_filer.sql
 \i supabase/migrations/20261202235300_photo_adjacency_pooled_scorer.sql
+\i supabase/migrations/20261203001100_photo_adjacency_album_anchors.sql
 
 CREATE FUNCTION pg_temp.check(ok boolean, what text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FAIL: %', what; END IF; END $$;
@@ -253,7 +254,8 @@ SELECT pg_temp.img('306', NULL, '2026-04-28 19:44:52Z', 'iphoto', 'Black-covered
 
 CREATE TEMP TABLE s AS SELECT * FROM photo_adjacency_score('00000000-0000-4000-8000-000000000001',
   ARRAY['00000000-0000-4000-8000-000000000301','00000000-0000-4000-8000-000000000302','00000000-0000-4000-8000-000000000303',
-        '00000000-0000-4000-8000-000000000304','00000000-0000-4000-8000-000000000305']::uuid[]);
+        '00000000-0000-4000-8000-000000000304','00000000-0000-4000-8000-000000000305']::uuid[], false,
+  (SELECT array_agg(id) FROM vehicle_images WHERE vehicle_id = '00000000-0000-4000-8000-0000000000aa' AND source = 'iphoto'));
 SELECT pg_temp.check((SELECT band = 'clear' AND vehicle_id = '00000000-0000-4000-8000-0000000000fb' AND (signals->>'near_dt_s')::numeric = 5
   FROM s WHERE image_id = '00000000-0000-4000-8000-000000000301'), 'C1 clear for the Firebird, 5 s from its anchor');
 SELECT pg_temp.check((SELECT band = 'clear' AND signals->>'system' = 'interior' AND signals->>'system_basis' = 'sequence'
@@ -270,10 +272,25 @@ SELECT pg_temp.check(NOT EXISTS (SELECT 1 FROM s WHERE vehicle_id = '00000000-00
 -- A trusted Mustang frame inside the contest window makes the frame a tie
 SELECT pg_temp.img('205', 'mu', '2026-04-28 19:40:00Z', 'iphoto', 'Mustang floor pan underside', 'undercarriage');
 SELECT pg_temp.check((SELECT band FROM photo_adjacency_score('00000000-0000-4000-8000-000000000001',
-  ARRAY['00000000-0000-4000-8000-000000000301']::uuid[]) WHERE rank = 1) = 'tie', 'another car at the site within the hour contests');
+  ARRAY['00000000-0000-4000-8000-000000000301']::uuid[], false, (SELECT array_agg(id) FROM vehicle_images WHERE vehicle_id = '00000000-0000-4000-8000-0000000000aa' AND source = 'iphoto')) WHERE rank = 1) = 'tie',
+  'another car at the site within the hour contests');
+-- the same Mustang frame does not contest when the scan did not see it in a vehicle album
+SELECT pg_temp.check((SELECT band FROM photo_adjacency_score('00000000-0000-4000-8000-000000000001',
+  ARRAY['00000000-0000-4000-8000-000000000301']::uuid[], false, ARRAY['00000000-0000-4000-8000-000000000201']::uuid[])
+  WHERE rank = 1) = 'clear', 'an ingest-stamped filing outside the album list neither anchors nor contests');
+-- a second copy of a filed photo (within 1 s of it) is never clear
+SELECT pg_temp.img('307', NULL, '2026-04-28 19:05:18.4Z', 'iphoto', 'Four reddish interior trim panels hanging on rack.', 'part_closeup');
+SELECT pg_temp.check((SELECT band <> 'clear' AND signals->'reasons' ? 'same_capture_as_filed_row' FROM photo_adjacency_score(
+  '00000000-0000-4000-8000-000000000001', ARRAY['00000000-0000-4000-8000-000000000307']::uuid[], false, (SELECT array_agg(id) FROM vehicle_images WHERE vehicle_id = '00000000-0000-4000-8000-0000000000aa' AND source = 'iphoto')) WHERE rank = 1),
+  'same capture as a filed row');
+UPDATE vehicle_images SET is_duplicate = true WHERE id = '00000000-0000-4000-8000-000000000307';
 UPDATE vehicle_images SET is_superseded = true WHERE id = '00000000-0000-4000-8000-000000000205';
 
--- Gate, then apply: refused before the visual gate passes, filed after
+-- Gate, then apply: refused before the visual gate passes, filed after. The scan records the run and its album anchors.
+SELECT photo_adjacency_run_record('00000000-0000-4000-8000-00000000a001', '00000000-0000-4000-8000-000000000001',
+  jsonb_build_object('window_from', '2026-04-28', 'window_to', '2026-04-29', 'scan', '{}'::jsonb,
+                     'album_anchor_ids', to_jsonb((SELECT array_agg(id) FROM vehicle_images WHERE vehicle_id = '00000000-0000-4000-8000-0000000000aa' AND source = 'iphoto'))));
+SELECT pg_temp.check((SELECT cardinality(album_anchor_ids) = 4 FROM photo_adjacency_runs), 'run keeps its album anchors');
 SELECT photo_adjacency_apply('00000000-0000-4000-8000-00000000a001', '00000000-0000-4000-8000-000000000001',
   ARRAY['00000000-0000-4000-8000-000000000301','00000000-0000-4000-8000-000000000302','00000000-0000-4000-8000-000000000304']::uuid[], 'gate');
 SELECT pg_temp.check((SELECT count(*) FROM capture_set_candidates WHERE method = 'album_adjacent_v1') = 3, 'three proposals queued');
@@ -301,7 +318,7 @@ SELECT pg_temp.check(NOT photo_adjacency_anchor_trusted('00000000-0000-4000-8000
   'this filer''s own filings never become anchors');
 -- holdout judges a filed frame as if it were not
 SELECT pg_temp.check((SELECT signals->>'holdout_filed_vehicle' = '00000000-0000-4000-8000-0000000000fb' FROM photo_adjacency_score(
-  '00000000-0000-4000-8000-000000000001', ARRAY['00000000-0000-4000-8000-000000000301']::uuid[], true) WHERE rank = 1), 'holdout');
+  '00000000-0000-4000-8000-000000000001', ARRAY['00000000-0000-4000-8000-000000000301']::uuid[], true, (SELECT array_agg(id) FROM vehicle_images WHERE vehicle_id = '00000000-0000-4000-8000-0000000000aa' AND source = 'iphoto')) WHERE rank = 1), 'holdout');
 -- callers
 SET ROLE anon;
 DO $$ BEGIN PERFORM photo_adjacency_score('00000000-0000-4000-8000-000000000001', '{}'::uuid[]); RAISE EXCEPTION 'anon scored';
