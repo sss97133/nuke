@@ -283,7 +283,7 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
   - No `DISABLE TRIGGER`.
   - No `statement_timeout = 0`.
 - **Reads.** Use `scripts/data/q.sh "SELECT …"`.
-- **Frontend.** Open a PR to `main` (never as a draft) and queue `gh pr merge --auto --squash`.
+- **Frontend.** Open a PR to `main` (never as a draft) and merge it on green (Merge policy).
   Merging starts `deploy-vercel.yml`, which deploys production and takes 8–10 min. That auto-deploy
   is intended. Check the live page afterwards.
 - **Grants, policies and public reads.** A migration that revokes or narrows a grant or policy on a table the public
@@ -339,14 +339,23 @@ permanent record. Write both as `type(scope): summary`, at most 72 characters. T
 Owner rule, 2026-12-01 (1:44 PM AST; extends the 1:30 PM AST no-draft and auto-merge rule from the
 same day). This applies to every agent.
 
-Do not open a draft PR. Every PR is opened ready to merge (`gh pr create`, never `--draft`) and is
-queued to merge automatically when its checks are green:
+Owner rule, 2026-12-02 (Skylar: "id rather be working on the product than the delivery of code. we need
+to ship those prs and merge them faster than what our md files state"). It replaces the auto-merge step
+below.
+
+Do not open a draft PR. Every PR is opened ready to merge (`gh pr create`, never `--draft`). Merge your
+own PR the moment every check is green:
 
 ```sh
-gh pr merge --auto --squash
+gh pr checks <n> --watch --fail-fast && gh pr merge <n> --squash --match-head-commit <sha>
 ```
 
-The repo allows auto-merge and squash only (`allow_merge_commit` and `allow_rebase_merge` are off).
+Never `gh pr merge --auto`: main has no required status checks, so it merges before CI runs. A green PR
+left open is merged by the merge train (`scripts/ci/merge-train.mjs`, launchd `ag.nuke.merge-train` every
+15 minutes, log `~/nuke-logs/merge-train/train.log`; a file at `~/nuke-logs/merge-train/HALT` stops it). An
+idea not ready to merge is an issue, not a PR.
+
+The repo allows squash only for merges (`allow_merge_commit` and `allow_rebase_merge` are off).
 Opening a draft, or holding a green PR for a second yes except where this section requires Skylar,
 is a failure mode.
 
@@ -357,34 +366,34 @@ and filter work, and any PR tied to those conversations. Agents merge these on g
 auto-merge policy and do not ask Skylar. This supersedes any earlier per-job "wait for Skylar's yes"
 hold on those items, including the Explore compaction hold.
 
-Only three things still need Skylar:
-- Database schema migrations: the automatic backup still runs, and the agent must also post a
-  heads-up in Skylar's chat before merging (what the migration changes and which tables it touches).
+Only two things still need Skylar:
 - Anything that deletes user data.
 - Production deploys that touch payments.
 
-For everything else, there is no human approval step and no waiting for Skylar. His checkpoint is
-the live product, plus the three exceptions above.
+Schema migrations do not wait for him (2026-12-02): the automatic backup runs, and the PR body names what
+the migration changes and which tables it touches; that is the heads-up. For everything else, there is no
+human approval step and no waiting for Skylar. His checkpoint is the live product, plus the two exceptions
+above.
 
 Merging to `main` auto-deploys, and that is intended. `deploy-vercel.yml` deploys production on every
 push to `main`. `supabase-deploy.yml` applies new migrations and deploys changed edge functions when
 those paths change. After a merge, verify the live surface and say which stage was reached:
 implemented, tested, merged, deployed or runtime-verified. Green means every job the workflows define
 ran and passed: "nothing pending" with jobs missing is a broken workflow, not a pass (2026-10-13,
-four PRs merged while `frontend-tests` ran zero jobs). When a PR carries a migration or a function,
-merge one at a time so the deploy run applies each.
+four PRs merged while `frontend-tests` ran zero jobs). Do not wait for deploy idle and do not merge one at
+a time: `scripts/ci/deploy-base.mjs` applies every migration in each merge commit (fixed 2026-11-25 after
+#3919).
 
 The only hard rails:
 - Before any database-touching migration is applied, `supabase-deploy.yml` takes an automatic backup
   first (schema plus touched-table dump, encrypted and stored as a workflow artifact). Supabase's own
   daily backups and point-in-time recovery, when enabled on the project, remain the whole-database
-  restore path; they do not replace this step. For a schema migration, also post the heads-up in
-  Skylar's chat before merging, as above.
+  restore path; they do not replace this step.
 - Never force-push to `main`.
 
 `/workspace/bin/safe-merge.sh <pr> [repo-dir]` may squash-merge immediately once the PR is 0 commits
 behind `origin/main` and every check is success or skipped. It does not add an approval gate and does
-not replace `gh pr merge --auto --squash`.
+not replace merging on green.
 
 Secrets and private data never enter the repository (see Invariants). Never hand-apply a migration or
 function deploy, and never change compute, plan or disk.
@@ -419,17 +428,16 @@ function deploy, and never change compute, plan or disk.
   per agent). It is reloaded from GitHub every 10 minutes by `.github/workflows/pr-surfaces.yml`, which also comments
   on each PR the files it shares. Work that is not pushed to a branch on GitHub is invisible to every other agent:
   push a branch and open the PR early, whatever tool you run in (Claude, Codex, Cursor, Grok, Muse).
-- When several sessions run, one lane list says who owns what: `.claude/LANES.md` in the shared checkout
-  (local, not committed). Codex threads register there too, with the path of their pickup file. Tell the
-  others before you push. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
+- `.claude/LANES.md` is retired (2026-12-02): `v_surface_contention` above is the lane list, and there is
+  no pre-push messaging. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
   `claude-log-done` (both local). Codex lanes keep their working receipts under `~/nuke-logs/<lane>/`.
-- Merge policy is above: open the PR ready to merge, queue `gh pr merge --auto --squash`, and do not
-  open a draft or wait for a yes, except for the three Skylar checkpoints in Merge policy (schema
-  migrations, user-data deletion, and payment-touching production deploys). If it cannot land, write
+- Merge policy is above: open the PR ready to merge, merge it on green, and do not open a draft or wait
+  for a yes, except for the two Skylar checkpoints in Merge policy (user-data deletion and
+  payment-touching production deploys). If it cannot land, write
   the blocker on the PR in one line, then
   fix it or close it with the reason (the branch stays). Before a session ends, every PR it opened is
-  merged, queued for auto-merge, closed with a reason, or listed with its blocker in
-  `.claude/LANES.md` or the lane's handoff. An open PR that is neither green nor blocked hides whether
+  merged, green and left for the merge train, closed with a reason, or carries its blocker in one line on
+  the PR. An open PR that is neither green nor blocked hides whether
   the implementation landed. This does not widen any authority: the decisions that are the owner's
   (spending, permanent deletion, messages to other people, credentials, anything signed in his name)
   stay as they are in this file. Name such a decision to him once; it is not a merge gate.

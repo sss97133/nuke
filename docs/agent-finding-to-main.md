@@ -14,4 +14,4 @@ numbers, Kardex/COA and body style living only in description text), the fix shi
 4. **Check**: a scorecard measured against listings as ground truth (precision/recall per field), kept in the PR and
    re-run when the extractor changes.
 
-Prod writes (migration apply, backfill) happen when the PR merges. Open it ready to merge, never as a draft, and queue `gh pr merge --auto --squash`. Merging to `main` auto-deploys, and that is intended. `supabase-deploy.yml` takes an automatic backup before it applies migrations. See `AGENTS.md`, Merge policy.
+Prod writes (migration apply, backfill) happen when the PR merges. Open it ready to merge, never as a draft, and merge it on green (never `--auto`). Merging to `main` auto-deploys, and that is intended. `supabase-deploy.yml` takes an automatic backup before it applies migrations. See `AGENTS.md`, Merge policy.
