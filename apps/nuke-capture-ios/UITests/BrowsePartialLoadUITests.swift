@@ -61,6 +61,8 @@ final class BrowsePartialLoadUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Some cars couldn't load"].waitForExistence(timeout: 20), app.debugDescription)
         app.buttons["Tune Browse"].tap()
         let toggle = app.switches["Limit model years"]
+        // The grouped sheet opens at a medium detent; the Era group sits below Make, so scroll it into view.
+        for _ in 0..<8 where !toggle.exists || !toggle.isHittable { app.swipeUp() }
         XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription); toggle.tap()
         app.buttons["Apply"].tap()
         XCTAssertTrue(app.staticTexts["Some cars couldn't load"].waitForExistence(timeout: 15), app.debugDescription)
