@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createClient } from '@supabase/supabase-js';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi, type Mock } from 'vitest';
 
 const fixture = vi.hoisted(() => ({ client: null as any }));
 vi.mock('../../lib/supabase', () => ({ get supabase() { return fixture.client; } }));
@@ -32,7 +32,7 @@ type RequestRecord = { url: URL; method: string; body: any; headers: Headers };
 let root: Root, container: HTMLDivElement, go: ReturnType<typeof useNavigate>;
 let current: ReturnType<typeof useVehicleProfile>, a: string, b: string, merged: string;
 let serial = 0;
-let frames: any[], requests: RequestRecord[], functions: ReturnType<typeof vi.fn>;
+let frames: any[], requests: RequestRecord[], functions: Mock<(name: string, payload: { body: any }) => void>;
 let allowedSyntheticScrapes: Set<string>;
 let popupCalls: { content: React.ReactElement<any>; title: string }[];
 let reply: (request: RequestRecord) => Response | Promise<Response> | undefined;
