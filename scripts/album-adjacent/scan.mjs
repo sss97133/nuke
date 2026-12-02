@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process';
 import { statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
-import { appleToMs, findCandidates, vehicleAlbum } from './lib.mjs';
+import { albumAnchorIds, appleToMs, findCandidates, vehicleAlbum } from './lib.mjs';
 
 const args = process.argv.slice(2);
 const arg = (n, d = null) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
@@ -84,27 +84,67 @@ function libraryAssets(fromMs, toMs) {
       albums: x.albums ? x.albums.split('\u001f') : [] }));
 }
 
+// Filed rows the scorer will trust by their attribution signal (reattribution_audit, newest row for the current car).
+async function reviewedIds(rows, trustedSignals) {
+  const filed = rows.filter((r) => r.vehicle_id);
+  const ok = new Set();
+  for (let i = 0; i < filed.length; i += 150) {
+    const chunk = filed.slice(i, i + 150);
+    const audits = await rest(`reattribution_audit?select=old_observation_id,new_vehicle_id,reason,created_at`
+      + `&old_observation_id=in.(${chunk.map((r) => r.id).join(',')})&order=created_at.desc`);
+    const seen = new Set();
+    for (const a of audits) {
+      const r = chunk.find((x) => x.id === a.old_observation_id);
+      if (!r || a.new_vehicle_id !== r.vehicle_id || seen.has(r.id)) continue;
+      seen.add(r.id);
+      const sig = (a.reason || '').split('signal=')[1]?.split(';')[0];
+      if ((trustedSignals || []).includes(sig)) ok.add(r.id);
+    }
+  }
+  return ok;
+}
+
+// The anchors of a window: album members (passed to the database, recorded on the run) and reviewed filings.
+async function anchorsFor(from, to, R) {
+  const padMs = Math.max(R.contest_s ?? 3600, (R.context_days ?? 3) * 86400) * 1000;
+  const assets = libraryAssets(from.getTime() - padMs, to.getTime() + padMs);
+  const rows = await nukeRows(new Date(from.getTime() - padMs).toISOString(), new Date(to.getTime() + padMs).toISOString());
+  const album = albumAnchorIds({ assets, rows });
+  const reviewed = await reviewedIds(rows, R.trusted_signals);
+  return { assets, rows, album, anchors: new Set([...album, ...reviewed]) };
+}
+
 async function scan() {
   const from = new Date(arg('--from') || new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10));
   const to = new Date(arg('--to') || new Date(Date.now() + 864e5).toISOString().slice(0, 10));
   const mode = arg('--mode', 'dry');
   if (!['dry', 'gate'].includes(mode)) throw new Error('--mode dry|gate (apply is --apply-run after the gate passes)');
   const R = await rules();
-  const padMs = (R.contest_s ?? 3600) * 1000;
-  const assets = libraryAssets(from.getTime() - padMs, to.getTime() + padMs);
-  const rows = await nukeRows(new Date(from.getTime() - padMs).toISOString(), new Date(to.getTime() + padMs).toISOString());
+  const { assets, rows, album, anchors } = await anchorsFor(from, to, R);
   const res = findCandidates({ assets, rows, fromMs: from.getTime(), toMs: to.getTime(),
-    windowS: R.window_s, radiusM: R.radius_m, onlyVehicle: arg('--vehicle') });
+    windowS: R.window_s, radiusM: R.radius_m, onlyVehicle: arg('--vehicle'), anchorIds: anchors });
   const run = arg('--run', randomUUID());
   const snapshot = new Date(statSync(LIB).mtimeMs).toISOString();
   const receipt = { launched_by: LAUNCHED_BY, window_from: from.toISOString(), window_to: to.toISOString(),
-    photos_snapshot_at: snapshot, scan: res.counts };
+    photos_snapshot_at: snapshot, scan: { ...res.counts, album_anchors: album.length, anchors: anchors.size } };
   const results = [];
-  if (mode === 'gate') await rpc('photo_adjacency_run_record', { p_run_id: run, p_user: USER, p_receipt: receipt });
+  if (mode === 'gate') {
+    await rpc('photo_adjacency_run_record', { p_run_id: run, p_user: USER, p_receipt: { ...receipt, album_anchor_ids: album } });
+  }
   const ids = res.candidates.filter((c) => c.status === 'in_nuke_unfiled').map((c) => c.image_id);
   const per = await perCall();
   for (let i = 0; i < ids.length; i += per) {
-    results.push(await rpc('photo_adjacency_apply', { p_run_id: run, p_user: USER, p_image_ids: ids.slice(i, i + per), p_mode: mode }));
+    const chunk = ids.slice(i, i + per);
+    if (mode === 'gate') {
+      results.push(await rpc('photo_adjacency_apply', { p_run_id: run, p_user: USER, p_image_ids: chunk, p_mode: mode }));
+    } else {
+      // dry writes nothing, so it scores directly with the album anchors instead of through a run row
+      const items = await rpc('photo_adjacency_score', { p_user: USER, p_image_ids: chunk, p_holdout: false, p_album_anchor_ids: album });
+      const top = items.filter((x) => x.rank === 1);
+      results.push({ scored: new Set(items.map((x) => x.image_id)).size, items,
+        clear: top.filter((x) => x.band === 'clear').length, likely: top.filter((x) => x.band === 'likely').length,
+        tie: top.filter((x) => x.band === 'tie').length });
+    }
   }
   const sum = (k) => results.reduce((s, r) => s + (r?.[k] ?? 0), 0);
   const summary = { run, mode, ...receipt, scored: sum('scored'), clear: sum('clear'), likely: sum('likely'), tie: sum('tie'),
@@ -139,13 +179,13 @@ async function applyPassed() {
 async function holdout() {
   const from = new Date(arg('--from')), to = new Date(arg('--to'));
   const limit = Number(arg('--limit', 400));
-  const assets = libraryAssets(from.getTime(), to.getTime());
-  const rows = await nukeRows(from.toISOString(), to.toISOString());
+  const R = await rules();
+  const { assets, rows, album } = await anchorsFor(from, to, R);
   const byUuid = new Map(rows.filter((r) => r.uuid).map((r) => [r.uuid, r]));
   // album members already filed in Nuke, judged as if they were not
   const members = [];
   for (const a of assets) {
-    if (!a.albums.some(vehicleAlbum) || a.lat == null || a.lat < -90) continue;
+    if (a.ms < from.getTime() || a.ms >= to.getTime() || !a.albums.some(vehicleAlbum) || a.lat == null || a.lat < -90) continue;
     const r = byUuid.get(a.uuid) || rows.find((x) => Math.abs(Date.parse(x.taken_at) - a.ms) < 2);
     if (r?.vehicle_id) members.push(r);
   }
@@ -153,7 +193,8 @@ async function holdout() {
   const scored = [];
   const per = await perCall();
   for (let i = 0; i < sample.length; i += per) {
-    scored.push(...await rpc('photo_adjacency_score', { p_user: USER, p_image_ids: sample.slice(i, i + per).map((r) => r.id), p_holdout: true }));
+    scored.push(...await rpc('photo_adjacency_score', { p_user: USER, p_image_ids: sample.slice(i, i + per).map((r) => r.id),
+      p_holdout: true, p_album_anchor_ids: album }));
   }
   const clear = scored.filter((s) => s.band === 'clear' && s.rank === 1);
   const right = clear.filter((s) => s.vehicle_id === s.signals.holdout_filed_vehicle).length;
