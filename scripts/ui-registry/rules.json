@@ -1,0 +1,159 @@
+[
+  {
+    "id": "close-style",
+    "role": "close",
+    "canonical_style": "done_trailing",
+    "allowed_styles": [
+      "done_trailing",
+      "xmark_glass"
+    ],
+    "allowed_labels": null,
+    "allowed_symbols": null,
+    "exceptions": [],
+    "severity": "error",
+    "rationale": "A sheet is dismissed one way: the system Done in the trailing toolbar slot (done_trailing). Full-screen photo and media viewers have no navigation bar, so they use the system xmark in a trailing glass control (xmark_glass). Canonical is done_trailing because it is the native, localized control that Liquid Glass styles for free, and 30 of the 34 plain Done buttons in main already use it. Not allowed: Done on the leading side, a Cancel/Done label swap on one button, 'Close' text, xmark.circle.fill, and hand-drawn xmark circles."
+  },
+  {
+    "id": "open-vehicle-push",
+    "role": "open_vehicle",
+    "canonical_style": "push",
+    "allowed_styles": [
+      "push"
+    ],
+    "allowed_labels": null,
+    "allowed_symbols": null,
+    "exceptions": [
+      {
+        "file": "VehicleDetailView.swift",
+        "reason": "the sheet shell itself (embedInNavigationStack: true owns its own stack) and the vehicle-to-vehicle destination registered inside that sheet"
+      },
+      {
+        "file": "NukeCaptureApp.swift",
+        "reason": "debug/deep-link root that presents the vehicle as the app root, not from another screen"
+      }
+    ],
+    "severity": "error",
+    "rationale": "A vehicle opens one way from every screen: a push with embedInNavigationStack: false, so the system back chevron and edge swipe always work and the user keeps their place. Sheets with a leading Done (ProfileTab Live now card, garage row, photo viewer) and pushes that leave embedInNavigationStack at its default (a second NavigationStack and a Done inside a pushed page) are the violations."
+  },
+  {
+    "id": "filter-style",
+    "role": "filter",
+    "canonical_style": "filter_sheet",
+    "allowed_styles": [
+      "filter_sheet",
+      "segmented"
+    ],
+    "allowed_labels": null,
+    "allowed_symbols": [
+      "line.3.horizontal.decrease.circle",
+      "line.3.horizontal.decrease"
+    ],
+    "exceptions": [],
+    "severity": "warn",
+    "rationale": "Two filter controls, each with one job. A segmented Picker switches between a few exclusive views of the same data (lens, list/map/chart). Anything with more than one facet is one icon-only toolbar button, line.3.horizontal.decrease.circle, that opens one filter sheet (filter_sheet). Menus, text+icon buttons, glass chips and per-facet menu pickers are the variants to retire. The symbol is Apple's own filter glyph; slider.horizontal.3 reads as 'adjust', not 'filter'."
+  },
+  {
+    "id": "primary-button-style",
+    "role": "primary",
+    "canonical_style": "NukePrimaryButtonStyle",
+    "allowed_styles": [
+      "NukePrimaryButtonStyle"
+    ],
+    "allowed_labels": null,
+    "allowed_symbols": null,
+    "exceptions": [],
+    "severity": "error",
+    "rationale": "One main button. DesignSystem.swift declares NukePrimaryButtonStyle 'the one main button style', and it is the only name that lets Liquid Glass land in one place: change its body to .glassProminent once and every main button follows. borderedProminent (13 main buttons, plus 10 retry buttons) and one-off custom fills are the variants to move over."
+  },
+  {
+    "id": "retry-label-style",
+    "role": "retry",
+    "canonical_style": "NukePrimaryButtonStyle",
+    "allowed_styles": [
+      "NukePrimaryButtonStyle"
+    ],
+    "allowed_labels": [
+      "Try again"
+    ],
+    "allowed_symbols": null,
+    "exceptions": [],
+    "severity": "warn",
+    "rationale": "A failed read shows NukeLoadFailed (one sentence and a 'Try again' button in the main style, DesignSystem.swift). The label is 'Try again' because the shared component already says it, so adopting the component fixes label and style together. 'Retry' is the majority wording in the code today, but it is typed by hand in dozens of places instead of living in one."
+  },
+  {
+    "id": "share-native",
+    "role": "share",
+    "canonical_style": "ShareLink",
+    "allowed_styles": [
+      "ShareLink"
+    ],
+    "allowed_labels": null,
+    "allowed_symbols": [
+      "square.and.arrow.up"
+    ],
+    "exceptions": [],
+    "severity": "warn",
+    "rationale": "Sharing is the system ShareLink with square.and.arrow.up. A UIActivityViewController wrapper or a hand-built Button is a second way to say the same thing; when the payload has to be built asynchronously (a rendered card), ShareLink still takes a Transferable preview."
+  },
+  {
+    "id": "refresh-pull",
+    "role": "refresh",
+    "canonical_style": "pull",
+    "allowed_styles": [
+      "pull"
+    ],
+    "allowed_labels": null,
+    "allowed_symbols": null,
+    "exceptions": [],
+    "severity": "info",
+    "rationale": "Refreshing a list is the system pull (.refreshable). A visible Refresh button duplicates it and puts a second control on screen. Absence (a scrolling remote list with no .refreshable) is not a row the scanner can see; that check needs per-screen data and is not built yet."
+  },
+  {
+    "id": "sign-in-entry",
+    "role": "sign_in",
+    "canonical_style": "NukePrimaryButtonStyle",
+    "allowed_styles": [
+      "NukePrimaryButtonStyle",
+      "icon_person"
+    ],
+    "allowed_labels": [
+      "Sign in"
+    ],
+    "allowed_symbols": [
+      "person.circle",
+      "person.circle.fill"
+    ],
+    "exceptions": [],
+    "severity": "warn",
+    "rationale": "Signed out, the way in is a main-style button reading 'Sign in' (sentence case, like every other Nuke button). Signed in, the account door is the person.circle toolbar icon. 'Sign In' in title case, plain-text variants and bordered variants are the ones to align."
+  },
+  {
+    "id": "page-indicator-system",
+    "role": "page_indicator",
+    "canonical_style": "system_dots",
+    "allowed_styles": [
+      "system_dots"
+    ],
+    "allowed_labels": null,
+    "allowed_symbols": null,
+    "exceptions": [],
+    "severity": "info",
+    "rationale": "A paged TabView shows the system page dots. indexDisplayMode: .never hides them; that is only right where the screen draws a stronger indicator of its own, so each hidden case needs a reason (add an exception row naming it) instead of a silent absence."
+  },
+  {
+    "id": "back-system",
+    "role": "back",
+    "canonical_style": "system",
+    "allowed_styles": [],
+    "allowed_labels": null,
+    "allowed_symbols": null,
+    "exceptions": [
+      {
+        "file": "LedgerMap.swift",
+        "reason": "the map's own back chevron steps up one market level (make, family, model, year), which is not a navigation-stack pop; the system chevron cannot do that"
+      }
+    ],
+    "severity": "error",
+    "rationale": "Back is the system chevron and edge swipe of a NavigationStack; the app draws none. A custom chevron button or navigationBarBackButtonHidden is a violation unless the screen steps through state that is not a stack push, which is the one named exception (Ledger map levels)."
+  }
+]
