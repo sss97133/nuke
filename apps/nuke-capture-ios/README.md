@@ -392,7 +392,7 @@ and say which, with the delivery stage (implemented → built → archived → u
 3. **GitHub Actions** (`.github/workflows/ios-testflight.yml`): manual trigger, needs six secrets, two
    were never set. Not a working path as of 2026-10-13.
 
-One agent owns this folder at a time; register in `.claude/LANES.md` (local) and `.claude/agents/active/`.
+One agent owns this folder at a time; check `v_surface_contention` for open PRs on these files and push your branch early (`AGENTS.md`).
 Migrations and edge functions belong to their own rooms; this app only reads them. Shapes are decided in
 `nuke_frontend/src/kit`; change `types.ts` and this app's twin together, or not at all.
 

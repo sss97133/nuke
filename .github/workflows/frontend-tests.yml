@@ -30,7 +30,9 @@ jobs:
         run: >-
           deno test --node-modules-dir=none --allow-env --allow-read
           supabase/functions/ingest-observation/financialDelegation.test.ts
+          supabase/functions/deal-jacket-pipeline/handler.test.ts
           supabase/functions/ingest-observation/handler.test.ts
+          supabase/functions/ingest-observation/reportedLaborHours.test.ts
           supabase/functions/mcp-connector/accountingTools.test.ts
           supabase/functions/mcp-connector/ownerStatements.test.ts
           supabase/functions/mcp-connector/oauth_test.ts
@@ -741,6 +743,8 @@ jobs:
         run: python3 scripts/discovery/inclusion_pass_test.py
       - name: Verify private owner-intent retrieval and incomplete-work contracts
         run: python3 -m unittest discover -s scripts/tests -p test_agent_intent.py
+      - name: Verify private worktree source, staging, local-evidence recovery and retirement guards
+        run: python3 -m unittest discover -s scripts/tests -p test_agent_worktree_closeout.py
 
   poller-ledger-contract:
     runs-on: ubuntu-latest
