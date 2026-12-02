@@ -64,9 +64,12 @@ DECLARE
                                                  THEN (j.answer ->> 'image_id')::uuid END) END) END) END$new$;
   old_anchor text := $old$          'reading', 'An older model reading of its original photo context, not proof.'),$old$;
   old_replacement text := $new$          'reading', 'An older model reading of its original photo context, not proof.',
-          'frame_context', public.receipt_work_reading_frame_context(p_vehicle_id,
-            CASE WHEN hj.answer ->> 'image_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-                 THEN (hj.answer ->> 'image_id')::uuid END)),$new$;
+          'frame_context', CASE WHEN EXISTS (SELECT 1 FROM public.vehicle_images vi
+                                             WHERE vi.vehicle_id = p_vehicle_id AND vi.id::text = hj.answer ->> 'image_id'
+                                               AND @FRAME_PRED@)
+            THEN public.receipt_work_reading_frame_context(p_vehicle_id,
+              CASE WHEN hj.answer ->> 'image_id' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                   THEN (hj.answer ->> 'image_id')::uuid END) END),$new$;
   question_anchor text := $old$    SELECT * FROM qualified_questions WHERE qualification = 'current'$old$;
   question_replacement text := $new$    SELECT cq.* FROM qualified_questions cq
       JOIN public.evidence_judgment_requests jq ON jq.id = cq.judgment_id
@@ -75,9 +78,8 @@ DECLARE
        LEFT JOIN public.vehicle_images vi ON vi.id = CASE
          WHEN x.image_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN x.image_id::uuid END
        WHERE vi.id IS NULL OR public.receipt_work_frame_viewer_eligible(vi) IS NOT TRUE)$new$;
-  frame_anchor text := $old$ON vi.id = x.id AND vi.vehicle_id = p_vehicle_id AND receipt_work_frame_eligible(vi) AND public.vehicle_image_gallery_eligible(vi)$old$;
-  frame_replacement text := $new$ON vi.id = x.id AND vi.vehicle_id = p_vehicle_id AND receipt_work_frame_eligible(vi) AND public.vehicle_image_gallery_eligible(vi)
-          AND public.receipt_work_frame_viewer_eligible(vi)$new$;
+  frame_anchor text;
+  frame_replacement text;
   historical_policy text := $old$WHERE EXISTS (SELECT 1 FROM public.vehicles v
                     WHERE v.id = p_vehicle_id AND (auth.role() = 'service_role' OR v.is_public IS TRUE
                       OR auth.uid() IN (v.user_id, v.owner_id, v.uploaded_by)))$old$;
@@ -93,6 +95,18 @@ DECLARE
 BEGIN
   d := pg_get_functiondef('public.get_vehicle_receipt_work_context(uuid,date)'::regprocedure);
   IF position('receipt_work_reading_frame_context' IN d) > 0 THEN RETURN; END IF;
+  -- The frame join reads either receipt_context_frame_visible (the reader after 20261128160000, which already holds
+  -- the caller's photo access) or the earlier eligibility pair; the viewer check is added to whichever is there.
+  frame_anchor := 'ON vi.id = x.id AND vi.vehicle_id = p_vehicle_id AND ' || CASE
+    WHEN position('ON vi.id = x.id AND vi.vehicle_id = p_vehicle_id AND public.receipt_context_frame_visible(vi)' IN d) > 0
+    THEN 'public.receipt_context_frame_visible(vi)'
+    ELSE 'receipt_work_frame_eligible(vi) AND public.vehicle_image_gallery_eligible(vi)' END;
+  frame_replacement := frame_anchor || E'\n          AND public.receipt_work_frame_viewer_eligible(vi)';
+  -- The historical reading's session context is shown only for a frame this caller may see, as its `frame` is.
+  old_replacement := replace(old_replacement, '@FRAME_PRED@', CASE
+    WHEN position('ON vi.id = x.id AND vi.vehicle_id = p_vehicle_id AND public.receipt_context_frame_visible(vi)' IN d) > 0
+    THEN 'public.receipt_context_frame_visible(vi)'
+    ELSE 'public.receipt_work_frame_eligible(vi) AND public.vehicle_image_gallery_eligible(vi)' END);
   IF (length(d)-length(replace(d,current_anchor,'')))/length(current_anchor) <> 1
      OR (length(d)-length(replace(d,old_anchor,'')))/length(old_anchor) <> 1
      OR (length(d)-length(replace(d,question_anchor,'')))/length(question_anchor) <> 1

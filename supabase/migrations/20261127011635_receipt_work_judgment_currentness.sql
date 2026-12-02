@@ -114,6 +114,13 @@ COMMENT ON FUNCTION public.receipt_work_current_judgments(uuid) IS
 DO $patch$
 DECLARE
   d text;
+  live_frame boolean;
+  frame_pred text;
+  vis_j text;
+  old_join text;
+  new_join text;
+  old_frame text;
+  new_frame text;
   old_cte text := $old$  judgment AS (
     SELECT DISTINCT ON (j.subject_id) j.*
       FROM evidence_judgment_requests j
@@ -166,8 +173,6 @@ DECLARE
        AND e.evidence #> '{printed_claims,performer}' IS NOT DISTINCT FROM j.params #> '{context,printed_performer}'
      ORDER BY e.id, j.created_at DESC, j.id DESC
   ),$new$;
-  old_join text := 'LEFT JOIN judgment j ON j.subject_id = e.item_id';
-  new_join text := E'LEFT JOIN judgment j ON j.evidence_id = e.id\n      LEFT JOIN historical_judgment hj ON hj.evidence_id = e.id';
   old_json text := $old$      'judgment', CASE WHEN j.id IS NULL THEN NULL ELSE jsonb_build_object($old$;
   new_json text := $new$      'historical_judgment', CASE WHEN hj.id IS NULL THEN NULL ELSE jsonb_build_object(
         'question_id', hj.id,
@@ -177,20 +182,35 @@ DECLARE
           'visible', hj.answer ->> 'visible',
           'installed', hj.answer ->> 'installed',
           'confidence', (hj.answer ->> 'confidence')::numeric,
-          'image_id', hj.answer ->> 'image_id',
+          'image_id', CASE WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(f.shown) s
+                                         WHERE s ->> 'image_id' = hj.answer ->> 'image_id')
+                           THEN hj.answer ->> 'image_id' END,
           'quote', hj.answer ->> 'quote',
           'answered_at', hj.answered_at,
           'reading', 'An older model reading of its original photo context, not proof.'),
         'frame', (SELECT jsonb_build_object('image_id', vi.id, 'image_url', vi.image_url, 'taken_at', vi.taken_at)
                     FROM public.vehicle_images vi
                    WHERE vi.vehicle_id = p_vehicle_id AND vi.id::text = hj.answer ->> 'image_id'
-                     AND public.receipt_work_frame_eligible(vi) AND public.vehicle_image_gallery_eligible(vi))) END,
+                     AND @FRAME_PRED@)) END,
       'judgment', CASE WHEN j.id IS NULL THEN NULL ELSE jsonb_build_object($new$;
-  old_frame text := 'ON vi.id = x.id AND vi.vehicle_id = p_vehicle_id AND receipt_work_frame_eligible(vi)';
-  new_frame text := 'ON vi.id = x.id AND vi.vehicle_id = p_vehicle_id AND receipt_work_frame_eligible(vi) AND public.vehicle_image_gallery_eligible(vi)';
 BEGIN
   d := pg_get_functiondef('public.get_vehicle_receipt_work_context(uuid,date)'::regprocedure);
   IF position('current_questions AS MATERIALIZED' IN d) > 0 THEN RETURN; END IF;
+  -- The reader as 20261128160000 (#4133) left it keeps the caller's photo access in receipt_context_frame_visible and the
+  -- caller's question access in receipt_context_question_visible; the earlier text (a fresh replay of the chain) has
+  -- neither. Anchor on whichever the reader holds, and carry every access check it holds onto the historical branch.
+  live_frame := position('public.receipt_context_frame_visible(vi)' IN d) > 0;
+  frame_pred := CASE WHEN live_frame THEN 'public.receipt_context_frame_visible(vi)'
+                     ELSE 'public.receipt_work_frame_eligible(vi) AND public.vehicle_image_gallery_eligible(vi)' END;
+  vis_j := CASE WHEN position(' AND public.receipt_context_question_visible(p_vehicle_id, j.params)' IN d) > 0
+                THEN ' AND public.receipt_context_question_visible(p_vehicle_id, j.params)' ELSE '' END;
+  old_join := 'LEFT JOIN judgment j ON j.subject_id = e.item_id' || vis_j;
+  new_join := 'LEFT JOIN judgment j ON j.evidence_id = e.id' || vis_j || E'\n      LEFT JOIN historical_judgment hj ON hj.evidence_id = e.id'
+              || replace(vis_j, 'j.params', 'hj.params');
+  old_frame := 'ON vi.id = x.id AND vi.vehicle_id = p_vehicle_id AND '
+               || CASE WHEN live_frame THEN 'public.receipt_context_frame_visible(vi)' ELSE 'receipt_work_frame_eligible(vi)' END;
+  new_frame := CASE WHEN live_frame THEN old_frame ELSE old_frame || ' AND public.vehicle_image_gallery_eligible(vi)' END;
+  new_json := replace(new_json, '@FRAME_PRED@', frame_pred);
   IF (length(d) - length(replace(d, old_cte, ''))) / length(old_cte) <> 1
      OR (length(d) - length(replace(d, old_join, ''))) / length(old_join) <> 1
      OR (length(d) - length(replace(d, old_frame, ''))) / length(old_frame) <> 1
