@@ -15,13 +15,12 @@
 // routes, the part-model index). Chrome from the connector inspector's colorways (PAPER default).
 // URL-addressable: ?tab=map&view=&sel= (older ?node= and ?call= still open).
 
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../../hooks/useAuth';
 import { useVehiclePermissions } from '../../../hooks/useVehiclePermissions';
 import {
-  COLORWAYS, COLORWAY_LIST, COLORWAY_STORAGE_KEY, ColorwayContext, DEFAULT_COLORWAY,
-  frame, isColorwayId, rule, textOn, type Colorway, type ColorwayId,
+  COLORWAYS, ColorwayContext, frame, rule, textOn, type Colorway,
 } from '../connector-inspector/colorways';
 import { useWiringFacts, type WiringFact, type PurchaseRecord, type ListingRecord } from '../connector-inspector/useWiringFacts';
 import { optimizeImageUrl } from '../../../lib/imageOptimizer';
@@ -31,12 +30,17 @@ import {
   SECTIONS, useWiringMap, type MapCall, type MapEnd, type MapNode, type MapWire, type Section, type WiringMapData, type WorkStatus,
 } from './useWiringMap';
 import {
-  SHAPE_ORDER, coverage, kindOf, mask, publicName, relOf, useSelection, useSiteFiles, useWsIndex, valOf,
+  SHAPE_ORDER, coverage, kindOf, mask, publicName, relOf, useSelection, useSiteFiles, useWsIndex, valOf, wireGaugeDisplay,
   type SiteFiles, type WsIndex,
 } from './useWorkspaceSelection';
 import { WorkspaceTree } from './WorkspaceTree';
 import { ConnectorFace, PlanView } from './WorkspaceViews';
-import { SchematicBlock } from './SchematicBlock';
+import { PhysicalSchematicBlock } from './SchematicBlock';
+import { usePhysicalHarnessModel } from './usePhysicalHarnessModel';
+import { PhysicalRecordDetail, readSourceRecordTarget, sourceCircuitForRecord } from './PhysicalRecordDetail';
+import type { SourceRecordTarget } from './wiringSchedule';
+import { sourcePinEnds } from './physicalPieceSchedule';
+import './physical-record.css';
 import { WorkspaceTables } from './WorkspaceTables';
 import { WorkspaceProps } from './WorkspaceProps';
 import { PartLibrary } from './PartLibrary';
@@ -92,8 +96,9 @@ type View = 'plan' | '3d' | 'face' | 'sch' | 'lib';
 const TRUCK_VIEWS: [View, string][] = [['plan', 'PLAN'], ['3d', '3D']];
 const MANUAL_VIEWS: [View, string][] = [['sch', 'WIRING DIAGRAM'], ['face', 'CONNECTOR END VIEW'], ['lib', 'PARTS']];
 
-type Door = 'truck' | 'wire' | 'manual' | 'missing';
+type Door = 'schedule' | 'truck' | 'wire' | 'manual' | 'missing';
 const DOORS: { id: Door; title: string; line: string }[] = [
+  { id: 'schedule', title: 'Wiring schedule', line: 'Recorded circuits, connector ends and an Excel workbook.' },
   { id: 'truck', title: 'See the truck', line: 'Where every part and loom run sits, on the plan or in 3D.' },
   { id: 'wire', title: 'Follow a wire', line: 'Search a part or a wire and read its card: both ends, gauge, colour, length, terminals.' },
   { id: 'manual', title: 'Read the manual', line: 'The wiring diagram system by system, the connector end views and the parts.' },
@@ -119,28 +124,25 @@ function useNarrow(px: number): boolean {
 // the results; the owner also sees what needs him, the open calls and decisions, and each record's proof and sources.
 export function WiringMap({ vehicleId }: { vehicleId?: string }) {
   const [params, setParams] = useSearchParams();
-  const rawCw = params.get('cw');
-  let storedCw: string | null = null;
-  try { storedCw = window.localStorage.getItem(COLORWAY_STORAGE_KEY); } catch { /* private mode */ }
-  const colorwayId: ColorwayId = isColorwayId(rawCw) ? rawCw : isColorwayId(storedCw) ? storedCw : DEFAULT_COLORWAY;
-  const cw = COLORWAYS[colorwayId];
+  const cw = COLORWAYS.paper;
+  useEffect(() => {
+    if (!params.has('cw')) return;
+    setParams(prev => { const p = new URLSearchParams(prev); p.delete('cw'); return p; }, { replace: true });
+  }, [params, setParams]);
   const set = (patch: Record<string, string | null>) => setParams(prev => {
     const p = new URLSearchParams(prev);
     for (const [k, v] of Object.entries(patch)) { if (v === null) p.delete(k); else p.set(k, v); }
     return p;
   }, { replace: true });
-  const setColorway = (id: ColorwayId) => {
-    try { window.localStorage.setItem(COLORWAY_STORAGE_KEY, id); } catch { /* private mode */ }
-    set({ cw: id });
-  };
-
   // The owner's layer takes the profile's owner check (useVehiclePermissions: the profile's isRowOwner). ?asOwner=1
   // previews it on the dev server only (import.meta.env.DEV), for local screenshots; a build never honours it.
   const { session } = useAuth();
   const { isOwner: isRowOwner } = useVehiclePermissions(vehicleId ?? null, session, null);
-  const isOwner = isRowOwner || (import.meta.env.DEV && params.get('asOwner') === '1');
+  const isOwner = (!!session?.user && isRowOwner) || (import.meta.env.DEV && params.get('asOwner') === '1');
 
   const raw = useWiringMap(vehicleId);
+  const physicalRead = usePhysicalHarnessModel(vehicleId);
+  const sourceRecord = readSourceRecordTarget(params.get('record'));
   const facts = useWiringFacts(isOwner ? vehicleId : undefined);
   const site = useSiteFiles(vehicleId);
   // the workspace draws results: names without the buying story (the owner's records card keeps the full text)
@@ -158,11 +160,21 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
   const cov = useMemo(() => coverage(site), [site]);
 
   const k = kindOf(sel), v = valOf(sel);
+  const pinRecords = useMemo(() => sourcePinEnds(physicalRead.model, sel), [physicalRead.model, sel]);
+  const pinRecord: SourceRecordTarget | null = !sourceRecord && k === 'p' && pinRecords.length === 1 ? { kind: 'ends', id: pinRecords[0].id } : null;
+  const recordPane = useRef<HTMLDivElement>(null);
+  const sourceAddress = params.get('record') ?? (k === 'w' || k === 'p' ? sel : null);
+  const sourceReady = physicalRead.model !== null;
+  useEffect(() => {
+    if (!narrow || !sourceAddress || !sourceReady || !map.loaded) return;
+    const record = recordPane.current?.querySelector<HTMLElement>('.physical-record-detail');
+    if (record) { record.scrollIntoView({ block: 'start' }); record.focus({ preventScroll: true }); }
+  }, [sourceAddress, narrow, sourceReady, map.loaded]);
   // the open door; an older link with a view or a selection (?view=, ?sel=, ?node=, ?call=) opens the door that holds it
   const rawDoor = params.get('door'), rawView = params.get('view');
   const door: Door | null = isDoor(rawDoor) ? rawDoor
     : rawView ? (MANUAL_VIEWS.some(x => x[0] === rawView) ? 'manual' : 'truck')
-    : sel ? (k === 'w' ? 'wire' : 'truck') : null;
+    : sel ? (k === 'w' ? 'wire' : 'truck') : 'schedule';
   useEffect(() => { if (door && !isDoor(rawDoor)) set({ door }); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   const doorViews = door === 'manual' ? MANUAL_VIEWS : TRUCK_VIEWS;
   const view: View = doorViews.find(x => x[0] === rawView)?.[0] ?? doorViews[0][0];
@@ -172,7 +184,7 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
   const scene3d = sceneURL.init;
   // one URL write per click (two in the same tick would each start from the same URL and the second would win)
   const go = (d: Door | null, id?: string | null) => {
-    set({ door: d, view: null, ...(id !== undefined ? { sel: id, node: null, call: null } : {}) });
+    set({ door: d, view: null, ...(id !== undefined ? { sel: id, node: null, call: null, record: null } : {}) });
     setTreeOpen(false); setTablesOpen(false);
   };
   const withWires = SECTIONS.filter(s => map.wires.some(w => w.section === s.id));
@@ -185,11 +197,20 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
   const faceCode = k === 'n' ? v : k === 'p' ? v.split('|')[0] : k === 'w' ? (ix.chain.get(v) ?? [])[0]?.code ?? null
     : k === 'd' ? map.nodes.find(n => ix.devOf(n.code) === v)?.code ?? null : null;
   const pick = (id: string) => { setSel(id); setTreeOpen(false); };
+  const pickRecord = (target: SourceRecordTarget) => {
+    const model = physicalRead.model;
+    const c = sourceCircuitForRecord(model, target);
+    const e = target.kind === 'endpoints' ? model?.endpoints.find(e => e.id === target.id) : undefined;
+    set({ record: `${target.kind}:${target.id}`, sel: c ? `w:${c.code}` : e ? `n:${e.code}` : null, node: null, call: null });
+    setTreeOpen(false);
+  };
   const clearSel = React.useCallback(() => setSel(null), [setSel]);
 
   // the owner's records for the selection: proof, notes, sources, rule checks, the calls it hangs on
-  const rawNode = k === 'n' ? raw.nodes.find(n => n.code === v) : undefined;
-  const rawWire = k === 'w' ? raw.wires.find(w => w.code === v) : undefined;
+  const activeSourceCircuit = sourceCircuitForRecord(physicalRead.model, sourceRecord ?? pinRecord);
+  const rawNode = sourceRecord ? sourceRecord.kind === 'endpoints' && physicalRead.model?.endpoints.some(e => e.id === sourceRecord.id)
+    ? raw.nodes.find(n => n.id === sourceRecord.id) : undefined : k === 'n' ? raw.nodes.find(n => n.code === v) : undefined;
+  const rawWire = sourceRecord || pinRecord ? raw.wires.find(w => w.id === activeSourceCircuit?.id) : k === 'w' ? raw.wires.find(w => w.code === v) : undefined;
   const rawCall = k === 'k' ? raw.calls.find(c => c.slug === v) : undefined;
   const records = !isOwner ? undefined
     : rawNode ? <NodeCard cw={cw} n={rawNode} map={raw} byId={byId} facts={facts} recordsOnly onNode={c => pick('n:' + c)} onCall={s => pick('k:' + s)} />
@@ -226,18 +247,39 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
           </Suspense>
         )}
         {view === 'face' && <ConnectorFace cw={cw} ix={ix} site={site} code={faceCode} sel={sel} rel={rel} onSelect={pick} />}
-        {view === 'sch' && <SchematicBlock cw={cw} map={map} ix={ix} section={sys} sel={sel} rel={rel} isOwner={isOwner} onSelect={pick} />}
+        {view === 'sch' && <PhysicalSchematicBlock cw={cw} vehicleId={vehicleId} section={sys} sel={sel} rel={rel} isOwner={isOwner} onSelect={pick} read={physicalRead}
+          onSourceSelect={pickRecord} />}
         {view === 'lib' && <PartLibrary cw={cw} ix={ix} site={site} sel={sel} rel={rel} onSelect={pick} />}
       </div>
     </div>
   );
   const props = (
-    <div style={{ padding: '10px 12px' }}>
-      {sel && (
+    <div ref={recordPane} style={{ padding: '10px 12px' }}>
+      {(sel || params.has('record')) && (
         <button onClick={() => setSel(null)} style={{ float: 'right', border: frame(cw), background: cw.surface, color: cw.ink,
-          fontFamily: cw.fontBody, fontSize: 10, fontWeight: 700, padding: '2px 6px', cursor: 'pointer' }}>CLEAR</button>
+          fontFamily: cw.fontBody, fontSize: 13, fontWeight: 600, minHeight: 44, padding: '5px 10px', cursor: 'pointer' }}>Clear</button>
       )}
-      {sel
+      {params.has('record')
+        ? !sourceRecord ? <p role="alert">This source-record address is not supported.</p>
+          : physicalRead.error ? <p role="alert">{physicalRead.error}</p>
+            : !physicalRead.model ? <p>Reading the exact source record…</p>
+              : <PhysicalRecordDetail model={physicalRead.model} target={sourceRecord} onRecord={pickRecord} isOwner={isOwner} ownerExtra={records} />
+        : k === 'p'
+          ? physicalRead.error ? <p role="alert">{physicalRead.error}</p>
+            : !physicalRead.model ? <p>Reading physical termination records…</p>
+              : pinRecord ? <PhysicalRecordDetail model={physicalRead.model} target={pinRecord} onRecord={pickRecord} isOwner={isOwner} ownerExtra={records} />
+                : pinRecords.length ? <div><p>Several source ends use this pin address. Choose the exact termination.</p><ul>{pinRecords.map(t => <li key={t.id}>
+                  <button type="button" onClick={() => pickRecord({ kind: 'ends', id: t.id })}
+                    style={{ minHeight: 44, padding: '6px 0', border: 0, background: 'transparent', color: cw.accent, font: 'inherit', textAlign: 'left', overflowWrap: 'anywhere' }}>
+                    {physicalRead.model!.circuits.find(c => c.id === t.circuit_id)?.code ?? 'Circuit not returned'} · {t.id}</button>
+                </li>)}</ul></div> : <p role="alert">This pin address is not returned by the current physical source reader. Open a termination from the schedule to inspect its exact record.</p>
+        : k === 'w'
+          ? physicalRead.error ? <p role="alert">{physicalRead.error}</p>
+            : !physicalRead.model ? <p>Reading physical wire records…</p>
+              : physicalRead.model.circuits.some(c => c.code === v)
+                ? <PhysicalRecordDetail model={physicalRead.model} target={{ kind: 'circuits', id: physicalRead.model.circuits.find(c => c.code === v)!.id }} onRecord={pickRecord} isOwner={isOwner} ownerExtra={records} />
+                : <p role="alert">This circuit is not returned by the current physical source reader.</p>
+        : sel
         ? <WorkspaceProps cw={cw} map={map} ix={ix} site={site} sel={sel} isOwner={isOwner} onSelect={pick} ownerExtra={records}
             onShowOnTruck={door === 'wire' && k === 'w' ? () => go('truck') : undefined} />
         : door === 'wire'
@@ -245,7 +287,8 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
           : <AtRest cw={cw} map={map} ix={ix} site={site} vehicleId={vehicleId} isOwner={isOwner} rollupFacts={facts} calls={raw.calls} />}
     </div>
   );
-  const tables = <WorkspaceTables cw={cw} map={map} ix={ix} site={site} sel={sel} rel={rel} isOwner={isOwner} onSelect={pick} />;
+  const tables = <WorkspaceTables cw={cw} map={map} ix={ix} site={site} sel={sel} rel={rel} isOwner={isOwner} onSelect={pick} vehicleId={vehicleId}
+    physicalRead={physicalRead} selectedRecord={sourceRecord} onRecord={pickRecord} />;
 
   // the landing: four doors, each a sentence; "What's still missing" says how much, counted the way its list counts
   const missingCount = useMemo(() => (map.loaded && site.loaded ? missingOf(map, ix, site).length : null), [map, ix, site]);
@@ -267,25 +310,20 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
     border: frame(cw), background: on ? cw.ink : cw.surface, color: on ? textOn(cw.ink) : cw.ink,
     fontFamily: cw.fontBody, fontSize: 11, fontWeight: 700, letterSpacing: 0.6, padding: '3px 8px', cursor: 'pointer', whiteSpace: 'nowrap',
   });
-  // inside a door: the way back, the door's name, and the tools it can open (the tree and the tables); the colourway
-  // switch waits here too, off the first screen
+  // Current task and its shared tools. The workspace has one Paper appearance.
   const doorBar = door && (
     <div style={{ display: 'flex', alignItems: 'center', gap: '4px 8px', flexWrap: 'wrap', padding: '5px 12px', borderBottom: frame(cw), background: cw.bg, flexShrink: 0 }}>
-      <button onClick={() => go(null, null)} style={barBtn(false)}>◂ ALL FOUR</button>
-      <span style={{ fontSize: 15, fontWeight: 700 }}>{DOORS.find(d => d.id === door)?.title}</span>
+      <nav aria-label="Wiring views" style={{ display: 'flex', gap: 6, overflowX: 'auto' }}>
+        {DOORS.map(d => <button key={d.id} onClick={() => go(d.id)} aria-current={door === d.id ? 'page' : undefined}
+          style={{ ...barBtn(door === d.id), minHeight: 44, fontSize: 13, letterSpacing: 0 }}>{d.title}</button>)}
+      </nav>
       <span style={{ marginLeft: 'auto', display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-        {door !== 'missing' && (
+        {door !== 'missing' && door !== 'schedule' && (
           <>
             <button onClick={() => setTreeOpen(true)} style={barBtn(treeOpen)}>TREE ▸</button>
             <button onClick={() => setTablesOpen(o => !o)} aria-expanded={tablesOpen} style={barBtn(tablesOpen)}>{tablesOpen ? 'TABLES ▾' : 'TABLES ▴'}</button>
           </>
         )}
-        {COLORWAY_LIST.map(c => (
-          <button key={c.id} onClick={() => setColorway(c.id)} title={`${c.label} colours`} style={{
-            background: c.id === colorwayId ? cw.accent : cw.surface, color: c.id === colorwayId ? cw.onAccent : cw.ink,
-            border: frame(cw), fontFamily: cw.fontBody, fontSize: 11, fontWeight: 700, padding: '2px 7px', cursor: 'pointer',
-          }}>{c.label}</button>
-        ))}
       </span>
     </div>
   );
@@ -308,10 +346,10 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
     <ColorwayContext.Provider value={cw}>
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: cw.bg, color: cw.ink, fontFamily: cw.fontBody,
         overflowY: narrow || !door ? 'auto' : 'hidden', overflowX: 'hidden' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 12px', borderBottom: frame(cw), background: cw.surface, flexShrink: 0 }}>
+        {door !== 'schedule' && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 12px', borderBottom: frame(cw), background: cw.surface, flexShrink: 0 }}>
           <Summary cw={cw} map={map} ix={ix} site={site} cov={cov} isOwner={isOwner} />
-        </div>
-        {needCalls.length > 0 && (
+        </div>}
+        {door !== 'schedule' && needCalls.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap', overflowX: 'auto', padding: '5px 12px', borderBottom: `2px solid ${cw.warn}`, background: cw.bg, flexShrink: 0 }}>
             <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.8, color: cw.warn, whiteSpace: 'nowrap' }}>NEEDS YOU ({needCalls.length}) · OWNER ONLY</span>
             {needCalls.slice(0, 10).map(c => (
@@ -326,7 +364,14 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
         {!loading && !map.error && door && (
           <>
             {doorBar}
-            {door === 'missing' ? (
+            {door === 'schedule' ? (
+              <div style={{ flex: narrow ? '0 0 auto' : 1, minHeight: narrow ? 540 : 0, display: 'grid',
+                gridTemplateColumns: (sel || params.has('record')) && !narrow ? 'minmax(0, 1fr) 360px' : 'minmax(0, 1fr)',
+                gridTemplateRows: (sel || params.has('record')) && narrow ? 'minmax(420px, 65vh) auto' : 'minmax(0, 1fr)' }}>
+                <div style={{ minWidth: 0, minHeight: 0, background: cw.surface }}>{tables}</div>
+                {(sel || params.has('record')) && <aside aria-label="Selected record" style={{ overflowY: narrow ? 'visible' : 'auto', minWidth: 0, borderLeft: rule(cw), background: cw.bg }}>{props}</aside>}
+              </div>
+            ) : door === 'missing' ? (
               <div style={{ flex: narrow ? undefined : 1, minHeight: 0, overflowY: narrow ? undefined : 'auto' }}>{missing}</div>
             ) : narrow ? (
               <>
@@ -634,7 +679,7 @@ function NodeCard({ cw, n, map, byId, facts, recordsOnly, onNode, onCall }: {
             }}>
               <span style={{ fontFamily: cw.fontMono, fontWeight: 700, color: cw.accent }}>#{w.code}</span> {w.name}
               <span style={{ color: cw.inkFaint }}>
-                {' · '}{w.gauge ? `${w.gauge} AWG ` : ''}{w.color ?? ''}{cav ? ` · CAVITY ${cav}` : ''}
+                {' · '}{w.gauge != null ? `${wireGaugeDisplay(w.gauge)} AWG ` : ''}{w.color ?? ''}{cav ? ` · CAVITY ${cav}` : ''}
                 {' · '}{pathOf(w)}
                 {w.designStatus === 'concept' ? ' · CONCEPT' : ''}{isOpen ? ' ▾' : ' ▸'}
               </span>
