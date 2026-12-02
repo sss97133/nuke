@@ -239,12 +239,12 @@ SELECT pg_temp.ok('contribution days and work dates leave sensitive photos to ti
 SELECT pg_temp.ok('a received photo is external, like a contributor upload',
   (SELECT bool_and(is_external) FROM public.vehicle_images WHERE source = 'imessage_thread'));
 
--- 20261202233000: the witness is named only on a linked thread; device rows point at the witness ---------------------------
+-- 20261202233700: the witness is named only on a linked thread; device rows point at the witness ---------------------------
 UPDATE public.thread_vehicle_links SET witness_contributor_id = '00000000-0000-0000-0000-0000000000c1', witness_basis = 'sole_open_contributor_invite'
  WHERE handle_sha256 = repeat('b', 64);
 INSERT INTO public.device_attributions (image_id) SELECT id FROM public.vehicle_images WHERE file_hash = repeat('d', 64);
-\ir ../migrations/20261202233000_thread_relay_witness_on_link.sql
-\ir ../migrations/20261202233000_thread_relay_witness_on_link.sql
+\ir ../migrations/20261202233700_thread_relay_witness_on_link.sql
+\ir ../migrations/20261202233700_thread_relay_witness_on_link.sql
 SELECT pg_temp.ok('a review or rejected link names no witness',
   NOT EXISTS (SELECT 1 FROM public.thread_vehicle_links WHERE status <> 'linked' AND witness_contributor_id IS NOT NULL));
 SELECT pg_temp.ok('a new review proposal names no witness',
