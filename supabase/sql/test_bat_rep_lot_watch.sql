@@ -25,7 +25,10 @@ CREATE FUNCTION public.get_service_role_key_for_cron() RETURNS text LANGUAGE sql
 CREATE TABLE public.job_assay_readings(jobname text PRIMARY KEY, reading jsonb, assayed_at timestamptz, elapsed_ms integer,
   attempted_at timestamptz, attempt_error text, refresh_every interval, fresh_for interval, run_started_at timestamptz);
 CREATE TABLE public.live_auction_sources(id uuid PRIMARY KEY, slug text UNIQUE, scraping_config jsonb DEFAULT '{}');
--- guardrail-allow(center-key-fk): disposable fixtures with the live columns the watch reads
+-- guardrail-allow(center-key-fk): monitored_auctions: disposable fixture with the live columns the watch reads
+-- guardrail-allow(center-key-fk): vehicle_events: disposable fixture with the live columns the watch reads
+-- guardrail-allow(center-key-fk): vehicle_user_permissions: disposable fixture with the live columns the watch reads
+-- guardrail-allow(center-key-fk): auction_comments: disposable fixture with the live columns the watch reads
 CREATE TABLE public.monitored_auctions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), source_id uuid, external_auction_url text,
   vehicle_id uuid, is_live boolean, auction_end_time timestamptz, last_synced_at timestamptz, next_poll_at timestamptz,
   poll_interval_ms integer);
