@@ -271,16 +271,16 @@ describe('signed out: the page is cut without the photo reading, then the readin
     expect(requests().map(url => url.pathname)).toEqual(['/rest/v1/vehicle_images_public', '/rest/v1/vehicle_images_public']);
   });
 
-  it('signed in: keeps the read on the table, one request, the reading in its select', async () => {
+  it('signed in: a read naming the reading goes to the view too, the page first, then the readings of its rows', async () => {
     const session = vi.spyOn(supabase.auth, 'getSession').mockResolvedValue({ data: { session: { access_token: 'fixture', user: { id: 'viewer-fixture' } } }, error: null } as never);
     // A fixed viewer for the read: the client's own INITIAL_SESSION event would report no session.
     const events = vi.spyOn(supabase.auth, 'onAuthStateChange').mockReturnValue({ data: { subscription: { unsubscribe() {} } } } as never);
     try {
-      transport.fetch.mockResolvedValueOnce(response([photo(0)], 1));
+      transport.fetch.mockResolvedValueOnce(response([photo(0)], 1)).mockResolvedValueOnce(response([]));
       await fetchVehicleImages(vehicleId, SELECT, { maxRows: 7 });
-      expect(transport.fetch).toHaveBeenCalledTimes(1);
-      expect(requests()[0].pathname).toBe('/rest/v1/vehicle_images');
-      expect(requests()[0].searchParams.get('select')).toContain('ai_scan_metadata->byok_deep_analysis->>scene_type');
+      expect(requests()[0].pathname).toBe('/rest/v1/vehicle_images_public');
+      expect(requests()[0].searchParams.get('select')).not.toContain('ai_scan_metadata');
+      expect(requests().map(url => url.pathname)).not.toContain('/rest/v1/vehicle_images');
     } finally { session.mockRestore(); events.mockRestore(); }
   });
 
