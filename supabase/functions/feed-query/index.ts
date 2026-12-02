@@ -404,17 +404,23 @@ Deno.serve(async (req) => {
     const nowIso = new Date().toISOString();
     const splitNewest = sortKey === "newest" && !ascending;
     const nowMicros = tsMicros(nowIso);
+    // An open lot is one the view's last refresh still calls auction_live, or whose end is ahead. A lot that ended since
+    // that refresh has no recorded outcome yet, so it stays keyed by its listing until the next refresh dates its end
+    // (2026-12-02 16:23 UTC: 77 such ebay-motors rows, ended 3-14 min earlier, filled page 1 as "LIVE · ENDED").
+    // deno-lint-ignore no-explicit-any
+    const isOpen = (row: any): boolean =>
+      row.sale_status === "auction_live" || (!!row.event_at && tsMicros(row.event_at) > nowMicros);
     // deno-lint-ignore no-explicit-any
     const keyOf = (row: any): string =>
-      splitNewest && row.event_at && tsMicros(row.event_at) > nowMicros ? row.created_at : (row[sortDef.column] ?? "");
+      splitNewest && isOpen(row) ? row.created_at : (row[sortDef.column] ?? "");
 
     // ----- Execute main query -----
     let rows: any[];
     let queryError: any = null;
     if (splitNewest) {
       const [ended, open] = await Promise.all([
-        page(buildBase().lte("event_at", nowIso), "event_at"),
-        page(buildBase().gt("event_at", nowIso), "created_at"),
+        page(buildBase().lte("event_at", nowIso).or("sale_status.is.null,sale_status.neq.auction_live"), "event_at"),
+        page(buildBase().or(`event_at.gt.${nowIso},sale_status.eq.auction_live`), "created_at"),
       ]);
       queryError = ended.error ?? open.error;
       rows = [...(ended.data ?? []), ...(open.data ?? [])].sort((a, b) => {
