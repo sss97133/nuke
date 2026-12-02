@@ -13,6 +13,12 @@ SELECT set_config('statement_timeout', CASE WHEN current_setting('statement_time
 SELECT set_config('lock_timeout', CASE WHEN current_setting('lock_timeout')::interval = interval '0'
   OR current_setting('lock_timeout')::interval > interval '2 seconds' THEN '2s'
   ELSE current_setting('lock_timeout') END, false);
+-- A CONCURRENTLY drop or build takes SHARE UPDATE EXCLUSIVE (it blocks no reads or writes) and then waits for older
+-- transactions; under 2 s both timed out on live (runs 46901864658 line 22, 46904431009 line 51, 2026-12-02), so while
+-- the index is missing or invalid the waits get 60 s inside the 120 s statement cap. A re-run over a valid index keeps
+-- the caller's timeouts.
+SELECT set_config('lock_timeout', '60s', false)
+ WHERE NOT EXISTS (SELECT FROM pg_index WHERE indexrelid = to_regclass('public.auction_events_bat_source_key_idx') AND indisvalid);
 
 -- An invalid copy with no build running (a build in progress shows as invalid too) is removed before the checks.
 SELECT format('DROP INDEX CONCURRENTLY %s', i.indexrelid::regclass)

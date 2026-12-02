@@ -103,6 +103,7 @@ struct LaborAppraisal: Decodable, Equatable {
         var hours_typical: Double?
         var hours_max: Double?
         var by_grade: [String: LaborRange]?
+        var by_basis: [String: LaborRange]?
         var witnessed: WitnessedTotal?
         /// with_unwitnessed is the renamed with_unwitnessed_purchases (an alias for one release).
         var with_unwitnessed: LaborRange?
@@ -198,8 +199,11 @@ enum LaborSourceWords {
 struct LaborNames: Decodable, Equatable {
     struct Transition: Decodable, Equatable { var label: String? }
     struct Operation: Decodable, Equatable { var name: String? }
+    struct Basis: Decodable, Equatable { var label: String?; var meaning: String?; var rank: Int? }
     var transitions: [String: Transition]?
     var operations: [String: Operation]?
+    /// labor_hours_bases rows by basis_key: the reader's words for each basis.
+    var bases: [String: Basis]?
 }
 
 /// The web renderer's words (LaborAppraisal.tsx), ported one function to one function.
@@ -233,6 +237,11 @@ enum LaborWords {
         guard let typical else { return nil }
         guard let min, let max, min != max else { return h(typical) }
         return "\(h(min)!) to \(h(max)!), typical \(h(typical)!)"
+    }
+
+    /// A basis key in the reader's words (names.bases), else the key itself.
+    static func basisWords(_ key: String, _ names: LaborNames? = nil) -> String {
+        names?.bases?[key]?.label.flatMap { $0.isEmpty ? nil : $0 } ?? ItemText.codeText(key)
     }
 
     static func range(_ r: LaborRange?) -> String? { r.flatMap { range($0.hours_min, $0.hours_typical, $0.hours_max) } }
@@ -457,6 +466,12 @@ struct LaborAppraisalContent: View {
                     let unknown = LaborWords.witnessedUnknown(totals.witnessed)
                     if !unknown.isEmpty { caption(unknown) }
                     row("With work not witnessed", with)
+                }
+                if let byBasis = appraisal.totals?.by_basis, !byBasis.isEmpty {
+                    Text("Hours by basis").font(.caption.weight(.semibold)).padding(.top, 4)
+                    ForEach(byBasis.keys.sorted(), id: \.self) { basis in
+                        row(LaborWords.basisWords(basis, appraisal.names), LaborWords.range(byBasis[basis]) ?? "No hours")
+                    }
                 }
                 if let byGrade = appraisal.totals?.by_grade, !byGrade.isEmpty {
                     Text("Hours by evidence grade").font(.caption.weight(.semibold)).padding(.top, 4)

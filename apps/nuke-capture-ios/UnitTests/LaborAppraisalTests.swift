@@ -244,4 +244,10 @@ final class LaborAppraisalTests: XCTestCase {
         XCTAssertEqual(LaborSourceWords.unavailable(read, vehicleId: carId, segment: "gearbox"),
                        "2 of 2 sources for this segment cannot be opened here. Receipts open only for accounts tied to this vehicle.")
     }
+
+    func testBasisInTheReadersWordsElseTheKey() {
+        let names = LaborNames(bases: ["uncited_seed": .init(label: "book estimate, no cited source")])
+        XCTAssertEqual(LaborWords.basisWords("uncited_seed", names), "book estimate, no cited source")
+        XCTAssertEqual(LaborWords.basisWords("shop_paper", names), "shop paper")
+    }
 }
