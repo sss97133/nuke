@@ -1,3 +1,13 @@
+-- guardrail-allow(center-key-fk): vehicle_class_price.vehicle_id: synthetic fixture table in a disposable test database, not a production table
+-- guardrail-allow(center-key-fk): vehicle_activity.vehicle_id: synthetic fixture table in a disposable test database, not a production table
+-- guardrail-allow(center-key-fk): work_sessions.vehicle_id: synthetic fixture table in a disposable test database, not a production table
+-- guardrail-allow(center-key-fk): work_orders.vehicle_id: synthetic fixture table in a disposable test database, not a production table
+-- guardrail-allow(center-key-fk): vehicle_documents.vehicle_id: synthetic fixture table in a disposable test database, not a production table
+-- guardrail-allow(center-key-fk): vehicle_images.vehicle_id: synthetic fixture table in a disposable test database, not a production table
+-- guardrail-allow(center-key-fk): vehicle_observations.vehicle_id: synthetic fixture table in a disposable test database, not a production table
+-- guardrail-allow(center-key-fk): vehicle_ownerships.vehicle_id: synthetic fixture table in a disposable test database, not a production table
+-- guardrail-allow(center-key-fk): ownership_verifications.vehicle_id: synthetic fixture table in a disposable test database, not a production table
+-- guardrail-allow(center-key-fk): vehicles.merged_into_vehicle_id: synthetic fixture table in a disposable test database, not a production table
 -- disclaim_vehicle_tie / restore_vehicle_tie (20261122004000). Empty disposable PG17 only.
 -- Proves: only importer- or agent-made ties end (automatic contributor rows, permission rows no person granted, system
 -- discoveries, the record's user_id/owner_id); stated ties stay and are named; first-hand evidence (own device photos,

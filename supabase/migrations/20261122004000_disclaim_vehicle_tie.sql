@@ -1,3 +1,4 @@
+-- guardrail-allow(center-key-fk): vehicle_tie_journal.vehicle_id: journal row keeps the vehicle id it named after the vehicle row is gone, so no foreign key by design
 -- disclaim_vehicle_tie / restore_vehicle_tie: the sanctioned way for a person to take a vehicle out of their garage when
 -- the tie was made by an importer or an agent, not by them. Journaled with before-images; nothing deleted.
 --
