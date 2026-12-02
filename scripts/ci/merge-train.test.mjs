@@ -2,7 +2,7 @@
 //   node --test scripts/ci/merge-train.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { definedObjects, plainIndexes } from './merge-train.mjs';
+import { definedObjects, plainIndexes, isMergeFromMain } from './merge-train.mjs';
 
 test('functions, views, policies and triggers are named the same way across files', () => {
   const sql = `-- create function public.ignored()
@@ -33,4 +33,15 @@ test('DO blocks are found whole, with any dollar tag', async () => {
   const { doBlocks } = await import('./merge-train.mjs');
   const sql = `BEGIN;\nSET LOCAL lock_timeout = '5s';\n-- create table in a comment\nDO $guard$ BEGIN IF x THEN RAISE EXCEPTION 'a; b'; END IF; END $guard$;\nDO $g2$ BEGIN PERFORM 1; END $g2$;\ncreate table t();\ndo $check$ begin perform 1; end $check$;\nCOMMIT;`;
   assert.deepEqual(doBlocks(sql).map((b) => b.slice(0, 9)), ['DO $guard', 'DO $g2$ B']);
+});
+
+test('bringing main in never restarts the idle clock; real commits do', () => {
+  assert.ok(isMergeFromMain("Merge branch 'main' into fix/x"));
+  assert.ok(isMergeFromMain("Merge remote-tracking branch 'origin/main' into feat/y"));
+  assert.ok(isMergeFromMain('merge origin/main; keep both AGENTS.md worktree bullets'));
+  assert.ok(isMergeFromMain('Merge main into feat/ios-card-foil (resolve NukeCaptureApp)'));
+  assert.ok(!isMergeFromMain("Merge remote-tracking branch 'origin/fix/web-reads-vehicle-images-public'"));
+  assert.ok(!isMergeFromMain('fix(frontend): type the refused-car upload fallback'));
+  assert.ok(!isMergeFromMain('feat: maintain the domain list'));
+  assert.ok(!isMergeFromMain(undefined));
 });
