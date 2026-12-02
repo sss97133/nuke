@@ -242,9 +242,9 @@ Foil speckle(float2 p) {
     Foil f = base();
     f.g = dirA(.4); f.d = 1150.; grain(f, p, .4, 1.2, .02); f.m = .6;
     float2 c = floor(p / .9); float2 d = p - (c + .2 + .6 * h22(c + 61.)) * .9;
-    if (h21(c + 62.) > .55 && length(d) < .3) {
-        f.g = dirA(h21(c + 63.) * PI); f.d = 900. + 700. * h21(c + 64.); f.m = 1.5; f.t = (h22(c + 65.) - .5) * .4;
-        f.spark = .5;
+    if (h21(c + 62.) > .86 && length(d) < .22) {
+        f.g = dirA(h21(c + 63.) * PI); f.d = 900. + 700. * h21(c + 64.); f.m = 1.15; f.t = (h22(c + 65.) - .5) * .4;
+        f.spark = .35;
     }
     return f;
 }
@@ -329,8 +329,15 @@ static float3 foilLight(float2 position, float2 size, float2 light, float kind, 
 [[ stitchable ]] half4 nukeFoilPhoto(float2 position, half4 color, float2 size, float2 light, float kind, float strength,
                                      float3 ink, float inkAmount, float sat, float gold, float3 cut, float sheet, float live) {
     float3 add = foilLight(position, size, light, kind, strength, ink, inkAmount, sat, gold, cut, sheet, live);
-    float3 c = float3(color.rgb);
-    float lum = dot(c, float3(.299, .587, .114)) / max(float(color.a), 1e-3);
-    float key = mix(.3, 1., smoothstep(.12, .8, lum));
-    return half4(half3(clamp(c + add * key * float(color.a), 0., 1.)), color.a);
+    float a = max(float(color.a), 1e-3);
+    float3 c = float3(color.rgb) / a;
+    float lum = dot(c, float3(.299, .587, .114));
+    float key = mix(.35, 1., smoothstep(.1, .75, lum));
+    // A real foil card prints its ink over silver foil: where the photo is light the ink is thin and the foil
+    // shows, a little greyer than paper, and the rainbow rides on it. Dark ink (the car's body) keeps the photo.
+    float keep = 1. - smoothstep(.55, .78, position.y / max(size.y, 1.));
+    float paper = .3 * strength * smoothstep(.35, 1., lum) * keep;
+    c = c * (1. - paper) + float3(.62, .65, .70) * paper * .35;
+    c += add * key * 1.8;
+    return half4(half3(clamp(c, 0., 1.) * a), color.a);
 }
