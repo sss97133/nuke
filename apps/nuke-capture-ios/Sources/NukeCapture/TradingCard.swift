@@ -1282,7 +1282,7 @@ private struct ArcaneFrame: View {
             Rectangle().strokeBorder(.black.opacity(0.7), lineWidth: 1).allowsHitTesting(false).box(k, 5.2, 10.8, 52.6, 39)
 
             HStack(spacing: k.mm(1)) {
-                Text("Vehicle — " + [p.make, p.year].compactMap { $0 }.joined(separator: " "))
+                Text("Vehicle — " + [p.makeName, p.headlineIsYear ? nil : p.year].compactMap { $0 }.joined(separator: " "))
                     .font(k.font(2.0, .bold, .serif)).lineLimit(1).minimumScaleFactor(0.6)
                 Spacer(minLength: 0)
                 Image(systemName: p.tierSymbol ?? "circle.fill")
