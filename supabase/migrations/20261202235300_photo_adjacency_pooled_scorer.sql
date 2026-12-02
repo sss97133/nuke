@@ -13,6 +13,8 @@ SET statement_timeout = '60s';
 UPDATE public.photo_adjacency_rules
    SET text_values = array_replace(text_values, 'cabin', 'cabin\M'), updated_at = now()
  WHERE rule_key = 'system:interior' AND 'cabin' = ANY (text_values);
+-- The scorer no longer carries its own statement_timeout (a function-level SET does not extend the caller's statement
+-- timer, and the rule is to narrow the query, not raise the timeout); bounded calls answer inside the role default.
 -- Measured on the same probe: 10 frames per call answered in about 2 s, 40 hit the 10 s timeout. Each call reads
 -- every row within context_days of each frame, so the bound is 10, not 200.
 UPDATE public.photo_adjacency_rules SET num_value = 10, note = 'Bound on one scoring call (measured: 10 frames ~2 s, 40 frames > 10 s).', updated_at = now()
@@ -35,7 +37,7 @@ $fn$;
 
 CREATE OR REPLACE FUNCTION public.photo_adjacency_score(p_user uuid, p_image_ids uuid[], p_holdout boolean DEFAULT false)
 RETURNS TABLE (image_id uuid, vehicle_id uuid, rank integer, band text, combined numeric, margin numeric, signals jsonb)
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp SET statement_timeout = '120s'
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp
 AS $fn$
 DECLARE
   r_window  numeric := (SELECT num_value FROM photo_adjacency_rules WHERE rule_key = 'window_s' AND enabled);
