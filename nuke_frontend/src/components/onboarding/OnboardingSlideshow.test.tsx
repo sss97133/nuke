@@ -2,10 +2,10 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { OnboardingSlideshow } from './OnboardingSlideshow';
 
-let root: Root, host: HTMLDivElement, onClose: ReturnType<typeof vi.fn>;
+let root: Root, host: HTMLDivElement, onClose: Mock<() => void>;
 function Where() { return <div data-testid="where">{useLocation().pathname}</div>; }
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
