@@ -207,6 +207,7 @@ $function$
 ;
 
 \i supabase/migrations/20261202230500_photo_adjacency_filer.sql
+\i supabase/migrations/20261202235300_photo_adjacency_pooled_scorer.sql
 
 CREATE FUNCTION pg_temp.check(ok boolean, what text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FAIL: %', what; END IF; END $$;
@@ -306,4 +307,8 @@ SET ROLE anon;
 DO $$ BEGIN PERFORM photo_adjacency_score('00000000-0000-4000-8000-000000000001', '{}'::uuid[]); RAISE EXCEPTION 'anon scored';
 EXCEPTION WHEN insufficient_privilege THEN NULL; END $$;
 RESET ROLE;
+-- keywords match at a word start: a welding machine beside cabinets is not interior work, a primer is not a rim
+SELECT pg_temp.check(photo_adjacency_system('A Miller welding machine next to black storage cabinets') IS NULL, 'cabinets is not cabin');
+SELECT pg_temp.check(photo_adjacency_system('Fresh primer on the quarter') = 'body', 'primer is body, not wheels');
+SELECT pg_temp.check(photo_adjacency_system('Torn red seats, bare floor') = 'interior', 'seats are interior');
 SELECT 'photo adjacency filer PASS' AS result;

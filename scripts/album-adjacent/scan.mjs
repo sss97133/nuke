@@ -46,6 +46,9 @@ function photos(sql) {
   return out.trim() ? JSON.parse(out) : [];
 }
 
+// One scoring call reads every user row near its frames; the rules row bounds the frames per call.
+const perCall = async () => Number((await rules()).max_images_per_call) || 10;
+
 async function rules() {
   const rows = await rest('photo_adjacency_rules?select=rule_key,num_value,text_values&enabled=eq.true');
   return Object.fromEntries(rows.map((r) => [r.rule_key, r.num_value ?? r.text_values]));
@@ -99,8 +102,9 @@ async function scan() {
   const results = [];
   if (mode === 'gate') await rpc('photo_adjacency_run_record', { p_run_id: run, p_user: USER, p_receipt: receipt });
   const ids = res.candidates.filter((c) => c.status === 'in_nuke_unfiled').map((c) => c.image_id);
-  for (let i = 0; i < ids.length; i += 200) {
-    results.push(await rpc('photo_adjacency_apply', { p_run_id: run, p_user: USER, p_image_ids: ids.slice(i, i + 200), p_mode: mode }));
+  const per = await perCall();
+  for (let i = 0; i < ids.length; i += per) {
+    results.push(await rpc('photo_adjacency_apply', { p_run_id: run, p_user: USER, p_image_ids: ids.slice(i, i + per), p_mode: mode }));
   }
   const sum = (k) => results.reduce((s, r) => s + (r?.[k] ?? 0), 0);
   const summary = { run, mode, ...receipt, scored: sum('scored'), clear: sum('clear'), likely: sum('likely'), tie: sum('tie'),
@@ -115,8 +119,9 @@ async function applyRun(run) {
     + `&method=eq.album_adjacent_v1&band=eq.clear&rank=eq.1&revoked_at=is.null`);
   const ids = [...new Set(cands.map((c) => c.image_ids[0]))];
   const out = [];
-  for (let i = 0; i < ids.length; i += 200) {
-    out.push(await rpc('photo_adjacency_apply', { p_run_id: run, p_user: USER, p_image_ids: ids.slice(i, i + 200), p_mode: 'apply' }));
+  const per = await perCall();
+  for (let i = 0; i < ids.length; i += per) {
+    out.push(await rpc('photo_adjacency_apply', { p_run_id: run, p_user: USER, p_image_ids: ids.slice(i, i + per), p_mode: 'apply' }));
   }
   return { run, clear_candidates: ids.length, filed: out.reduce((s, r) => s + (r.filed || 0), 0), refused: out.flatMap((r) => r.refused || []) };
 }
@@ -146,8 +151,9 @@ async function holdout() {
   }
   const sample = members.sort(() => Math.random() - 0.5).slice(0, limit);
   const scored = [];
-  for (let i = 0; i < sample.length; i += 100) {
-    scored.push(...await rpc('photo_adjacency_score', { p_user: USER, p_image_ids: sample.slice(i, i + 100).map((r) => r.id), p_holdout: true }));
+  const per = await perCall();
+  for (let i = 0; i < sample.length; i += per) {
+    scored.push(...await rpc('photo_adjacency_score', { p_user: USER, p_image_ids: sample.slice(i, i + per).map((r) => r.id), p_holdout: true }));
   }
   const clear = scored.filter((s) => s.band === 'clear' && s.rank === 1);
   const right = clear.filter((s) => s.vehicle_id === s.signals.holdout_filed_vehicle).length;
