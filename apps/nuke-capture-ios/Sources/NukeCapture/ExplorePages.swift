@@ -264,6 +264,24 @@ enum ExplorePhotos {
         Array(GarageCardReads.pages(cover: cover, reel: reel).map(\.url).prefix(cap))
     }
 
+    /// Reels contain vehicle photos across sources, not a confirmed listing-specific gallery.
+    /// Attribute only known, unambiguous source metadata for this exact URL.
+    static func sourceLabel(url: String, reel: [GarageReelPhoto]) -> String {
+        let rows = reel.filter { $0.image_url == url && $0.is_sensitive != true }
+        let names = rows.compactMap { row -> String? in
+            switch row.source?.lowercased() {
+            case "ebay_motors": return "eBay Motors"
+            case "bat_import": return "Bring a Trailer"
+            default: return nil
+            }
+        }
+        let unique = Set(names)
+        guard !rows.isEmpty, names.count == rows.count, unique.count == 1, let name = unique.first else {
+            return "Vehicle photo · listing unconfirmed"
+        }
+        return "Photo via \(name) · listing unconfirmed"
+    }
+
     /// "3 / 14", only once the whole reel is known and there is more than one photo.
     static func counter(index: Int, total: Int, reelKnown: Bool) -> String? {
         guard reelKnown, total > 1 else { return nil }

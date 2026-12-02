@@ -1,4 +1,6 @@
 import { delegatedFinancialEvidence } from "./financialDelegation.ts";
+import { ingestWireResistanceReference, WIRE_RESISTANCE_MODE, WIRE_RESISTANCE_METHOD,
+  ingestWireCurrentRatingReference, WIRE_CURRENT_RATING_MODE, WIRE_CURRENT_RATING_METHOD } from "./wireResistanceReference.ts";
 /**
  * INGEST OBSERVATION
  *
@@ -30,7 +32,7 @@ import { normalizeListingUrl, normalizeVin } from "../_shared/urlNormalization.t
 import { FINANCIAL_EVIDENCE_MODE, financialActor, ingestFinancialEvidence } from "./financialEvidence.ts";
 import { requireWriteAuth, authenticateWriter } from "../_shared/writeGuard.ts";
 import { checkRateLimit, getClientIp } from "../_shared/rateLimit.ts";
-import { validateObservationProperty, isSupportedImagePropertyKey, isImageReadingKey, isPhysicalReadingKey } from "./imageProperties.ts";
+import { validateObservationProperty, isSupportedImagePropertyKey, isImageReadingKey, isPhysicalReadingKey, cachedImagePropertySourceId } from "./imageProperties.ts";
 import { prepareComponentEvidence, componentReadingSelector, COMPONENT_PRESENCE_PROPERTY, COMPONENT_READING_METHOD,
   type ComponentEvidenceResult } from "./componentEvidence.ts";
 import { observationContentHash, observationClockMicroseconds } from "../_shared/observationContentHash.ts";
@@ -313,6 +315,28 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
 
   try {
     let input: ObservationInput = await req.json();
+    if(input.mode===WIRE_RESISTANCE_MODE||input.mode===WIRE_CURRENT_RATING_MODE){
+      const denied=await requireWriteAuth(req);if(denied)return denied;
+      const currentRating=input.mode===WIRE_CURRENT_RATING_MODE;
+      const intake=currentRating?ingestWireCurrentRatingReference:ingestWireResistanceReference;
+      const result=await intake(input,{
+        async authorize(){const writer=await authenticateWriter(req);return writer.ok&&writer.caller.kind==='service_role';},
+        qualify:reading=>supabase.rpc(currentRating?'qualify_wire_current_rating_reference':'qualify_wire_resistance_reference',{p_reading:reading}).abortSignal(AbortSignal.timeout(5000)),
+        find:recipe=>supabase.from('vehicle_observations').select('id').eq('source_id',recipe.source_id)
+          .eq('source_identifier',recipe.source_identifier).eq('kind',recipe.kind).eq('content_hash',recipe.content_hash)
+          .abortSignal(AbortSignal.timeout(5000)).maybeSingle(),
+        insert:recipe=>supabase.from('vehicle_observations').insert(recipe).select('id')
+          .abortSignal(AbortSignal.timeout(5000)).single(),
+        project:id=>supabase.rpc(currentRating?'project_wire_current_rating_reference':'project_wire_resistance_reference',{p_observation_id:id}).abortSignal(AbortSignal.timeout(5000)),
+      });
+      return new Response(JSON.stringify(result.body),{status:result.status,headers:{...corsHeaders,'Content-Type':'application/json'}});
+    }
+    if(input.extraction_method===WIRE_RESISTANCE_METHOD||input.extraction_method===WIRE_CURRENT_RATING_METHOD
+      ||input.structured_data?.wire_reference_input!==undefined||input.structured_data?.wire_current_rating_reference_input!==undefined){
+      return new Response(JSON.stringify({error:'Wire reference receipt requires the protected source mode',writes:0,model_calls:0}),
+        {status:400,headers:{...corsHeaders,'Content-Type':'application/json'}});
+    }
+
     let ecr: Extract<Awaited<ReturnType<typeof import("./retainedEcr.ts").readEcrCapture>>, { ok: true }> | undefined;
     if (input.mode === ECR_MODE) {
       const denied = await requireWriteAuth(req);
@@ -1277,6 +1301,8 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
     else if (confidenceScore >= 0.85) confidenceLevel = "high";
     else if (confidenceScore < 0.4) confidenceLevel = "low";
 
+    // A cached image property projection's source reading, as the typed key (the database checks it on insert).
+    const cachedImageSourceId = cachedImagePropertySourceId(input);
     // Insert observation
     const { data: observation, error: insertError } = await supabase
       .from("vehicle_observations")
@@ -1291,6 +1317,7 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
           source_vin_taxonomy_revision_id: input.source_vin_taxonomy_revision_id } : {}),
         ...(archivedSale?.ok && input.source_vehicle_event_id ? { source_vehicle_event_id: input.source_vehicle_event_id } : {}),
         ...(retainedSourceId ? { source_observation_id: retainedSourceId } : {}),
+        ...(cachedImageSourceId && !retainedSourceId && !component ? { source_observation_id: cachedImageSourceId } : {}),
         ...(component ? { component_subject_id: component.subjectId, source_observation_id: component.sourceId,
           observed_at_basis: "source_analysis_time", source_event_time_precision: "unknown", source_event_at: null } : {}),
         vehicle_match_confidence: vehicleId ? vehicleMatchConfidence : null,

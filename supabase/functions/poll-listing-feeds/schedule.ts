@@ -7,8 +7,10 @@
  * A quiet metro backs off to hours; a busy one is read on every run. The rate is an exponential average per hour, kept
  * on the feed row (listing_feeds.new_rate_per_hour, last_new_count).
  *
- * Tier (search_criteria.tier) orders the due feeds: 1 = private party 1964-1973, 2 = private party 1974-1991,
- * 3 = the rest of 1960-1999, 4 = dealer posts, 5 = all other years. A lower tier is always selected first.
+ * Tier (search_criteria.tier) is 1 = private party 1964-1973, 2 = private party 1974-1991,
+ * 3 = the rest of 1960-1999, 4 = dealer posts, 5 = all other years. Due tiers share a
+ * source's poll slots in rotation (lowest tier first in the rotation). A lower tier is
+ * not allowed to take every slot while a higher tier remains due.
  */
 
 export const MIN_INTERVAL_MIN = 10;
