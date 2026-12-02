@@ -100,7 +100,7 @@ export function doBlocks(sql) {
   const out = [];
   let rest = '';
   let last = 0;
-  for (const m of s.matchAll(/\bdo\s+(\$[a-z_]*\$)[\s\S]*?\1\s*;/gi)) {
+  for (const m of s.matchAll(/\bdo\s+(\$[a-z0-9_]*\$)[\s\S]*?\1\s*;/gi)) {
     rest += s.slice(last, m.index);
     last = m.index + m[0].length;
     if (DDL.test(rest)) break;
