@@ -3,6 +3,17 @@
 Rules for every coding agent here. Claude Code loads this file through `CLAUDE.md`; Cursor, Codex and
 other tools read it directly. It holds what is true everywhere and points to the rest.
 
+## Session start
+Owner rule, 2026-12-01 (call): every agent works from the same product context.
+1. Read [`docs/PRODUCT_BRIEF.md`](docs/PRODUCT_BRIEF.md) first. It says what Nuke is, what the vehicle card should
+   feel like, what the ledger model means for the app, and what "done" looks like on each surface.
+2. Before starting any job, write one sentence on how it serves the brief: in your plan, and as the
+   `Serves the brief:` line of the PR body.
+3. After finishing, write one sentence on what you learned that belongs back in the brief, as the
+   `Learned for the brief:` line of the PR body (or "none"). On merge, `.github/workflows/brief-learnings.yml`
+   copies it to `docs/brief/learnings.md` on one rolling PR. The coordinating agent promotes those lines into
+   the brief in a curation pass and merges that PR.
+
 ## What this is
 Nuke (nuke.ag) is a data machine for physical assets: every observation about an asset is kept with its
 source, its clocks and its trust, and state, baselines and predictions are computed from that log, point-in-time,
@@ -117,6 +128,14 @@ into permanent identity types or mandatory arrival choices without a separate mo
 
 ## What the owner has already told an agent
 
+For product requirements, `python3 scripts/agent-intent.py packet --scope <scope>` retrieves the
+reviewed requirements, original conversation context, declared implementation links and open outcomes
+from the existing private `~/nuke-logs/design-memory/` archive. `doctor` checks availability and frozen
+input identity; `doctor --verify-inputs` rehashes exports within a bounded budget. The code is versioned
+here; transcripts and receipts stay private. A missing scope, a
+partial archive or an unavailable source is unreviewed context, not abandonment or permission to
+invent a replacement. A retrievable packet does not establish deployment or owner acceptance.
+
 A person's statements about organisations (their own companies, brands, shops and the dealings between them) are
 stored whole by `record_owner_statement` and read back by the connector tool `read_owner_statements` (database
 reader `get_my_owner_statements`). Before answering a question about the account's organisations, read the stored
@@ -215,10 +234,10 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
    "you can only cite from the db".)
 
 ## Writes and deploys
-- **Schema, cron and SQL functions.** Write a migration file, make one commit, and push it yourself.
-  - Before pushing, check that `gh run list --workflow supabase-deploy.yml` is idle, and tell the other
-    sessions "pushing <sha>, <file>".
-  - One migration per commit per push: CI applies only the last commit's new files.
+Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
+- **Schema, cron and SQL functions.** A migration file in a PR, merged like any other change (see **Merge policy**).
+  Merges may follow each other quickly: `supabase-deploy.yml` diffs from the last run that reached its apply step
+  (`scripts/ci/deploy-base.mjs`), so a run GitHub replaced while pending rides the next one.
   - Set `statement_timeout` and `lock_timeout` in any migration that can wait on a lock (the pooler
     default is 10 s).
   - Create a simple view in `public` (one table, no aggregate) `WITH (security_invoker = true)`. The
@@ -263,8 +282,9 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
   - No `DISABLE TRIGGER`.
   - No `statement_timeout = 0`.
 - **Reads.** Use `scripts/data/q.sh "SELECT …"`.
-- **Frontend.** Open a PR to `main`. Vercel deploys on merge, which takes 8–10 min. Check the live page
-  afterwards.
+- **Frontend.** Open a PR to `main` (never as a draft) and merge it on green (Merge policy).
+  Merging starts `deploy-vercel.yml`, which deploys production and takes 8–10 min. That auto-deploy
+  is intended. Check the live page afterwards.
 - **Grants, policies and public reads.** A migration that revokes or narrows a grant or policy on a table the public
   site reads (`vehicle_images`, `vehicles`, `vehicle_events`) is not done at "tests pass". Before it merges, grep every
   consumer: PostgREST filters and computed-column functions that take the whole row (`vehicle_image_gallery_eligible`;
@@ -313,6 +333,76 @@ permanent record. Write both as `type(scope): summary`, at most 72 characters. T
   `data(vehicle_events): backfill listing_key on Gooding and RM episodes`,
   `feat(cad): engine assembly mesh at 1:1 scale`.
 
+## Merge policy
+
+Owner rule, 2026-12-01 (1:44 PM AST; extends the 1:30 PM AST no-draft and auto-merge rule from the
+same day). This applies to every agent.
+
+Owner rule, 2026-12-02 (Skylar: "id rather be working on the product than the delivery of code. we need
+to ship those prs and merge them faster than what our md files state"). It replaces the auto-merge step
+below.
+
+Do not open a draft PR. Every PR is opened ready to merge (`gh pr create`, never `--draft`). Merge your
+own PR the moment every check is green:
+
+```sh
+gh pr checks <n> --watch --fail-fast && gh pr merge <n> --squash --match-head-commit <sha>
+```
+
+Never `gh pr merge --auto`: main has no required status checks, so it merges before CI runs. A green PR
+left open is merged by the merge train (`scripts/ci/merge-train.mjs`, launchd `ag.nuke.merge-train` every
+15 minutes, log `~/nuke-logs/merge-train/train.log`; a file at `~/nuke-logs/merge-train/HALT` stops it). An
+idea not ready to merge is an issue, not a PR.
+
+The train merges, oldest first, every ready PR idle 6 h whose checks are all green. It re-runs CI on a PR whose
+checks are over 24 h old and behind main. Before merging an owner PR with a migration it runs the file's `DO` guard
+blocks that precede its first DDL against live in a READ ONLY transaction and skips the PR while one refuses (rebuild
+it on the current definition, or let its prerequisite merge first). After a merge that starts `supabase-deploy.yml` it
+waits for that deploy and the logged-out live check, and halts on a red one. It labels and skips `train:stale-object`
+(main redefined a function, policy, view or trigger the PR defines; merging would put the older body back live) and
+`train:index` (a plain `CREATE INDEX` on a table over 2M rows: pre-build it `CONCURRENTLY`); remove the label after
+the fix. A `hold` label keeps a PR out. A migration whose deploy refused is fixed in place (it never applied) and
+dispatched by name: `gh workflow run supabase-deploy.yml -f migration_file=<file>`, one at a time.
+
+The repo allows squash only for merges (`allow_merge_commit` and `allow_rebase_merge` are off).
+Opening a draft, or holding a green PR for a second yes except where this section requires Skylar,
+is a failure mode.
+
+Standing approval, 2026-12-01 (1:44 PM AST): all work discussed with Skylar on November 30 and
+December 1 2026 ships without his individual approval. That covers all UI fixes, iOS vehicle card
+consolidation (NukeVehicleCard), the iOS Explore top-area compaction, ingest pipeline changes, feed
+and filter work, and any PR tied to those conversations. Agents merge these on green under the
+auto-merge policy and do not ask Skylar. This supersedes any earlier per-job "wait for Skylar's yes"
+hold on those items, including the Explore compaction hold.
+
+Only two things still need Skylar:
+- Anything that deletes user data.
+- Production deploys that touch payments.
+
+Schema migrations do not wait for him (2026-12-02): the automatic backup runs, and the PR body names what
+the migration changes and which tables it touches; that is the heads-up. For everything else, there is no
+human approval step and no waiting for Skylar. His checkpoint is the live product, plus the two exceptions
+above.
+
+Merging to `main` auto-deploys, and that is intended. `deploy-vercel.yml` deploys production on every
+push to `main`. `supabase-deploy.yml` applies new migrations and deploys changed edge functions when
+those paths change. After a merge, verify the live surface and say which stage was reached:
+implemented, tested, merged, deployed or runtime-verified. Green means every job the workflows define
+ran and passed: "nothing pending" with jobs missing is a broken workflow, not a pass (2026-10-13,
+four PRs merged while `frontend-tests` ran zero jobs). Do not wait for deploy idle and do not merge one at
+a time: `scripts/ci/deploy-base.mjs` applies every migration in each merge commit (fixed 2026-11-25 after
+#3919).
+
+The only hard rails:
+- Before any database-touching migration is applied, `supabase-deploy.yml` takes an automatic backup
+  first (schema plus touched-table dump, encrypted and stored as a workflow artifact). Supabase's own
+  daily backups and point-in-time recovery, when enabled on the project, remain the whole-database
+  restore path; they do not replace this step.
+- Never force-push to `main`.
+
+Secrets and private data never enter the repository (see Invariants). Never hand-apply a migration or
+function deploy, and never change compute, plan or disk.
+
 ## Working alongside other agents
 
 - Preserve the owner's original outcome and later corrections in one current pickup;
@@ -338,25 +428,24 @@ permanent record. Write both as `type(scope): summary`, at most 72 characters. T
   (`validate` runs it against a freshly fetched latest main) and fails the PR. When the PR is
   merged, `git worktree remove ~/.worktrees/<task>`; the branch may stay. A worktree is about 500 MB,
   and on 2026-10-13 the laptop held 404 of them (382 GB) with 14 GB of disk left.
-- When several sessions run, one lane list says who owns what: `.claude/LANES.md` in the shared checkout
-  (local, not committed). Codex threads register there too, with the path of their pickup file. Tell the
-  others before you push. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
+- Before you change a file, see which open PRs already change it: `scripts/data/q.sh "select * from v_surface_contention
+  where surface = '<path>'"` (every file held by open PRs of more than one lineage; `v_agent_open_work` gives open PRs
+  per agent). It is reloaded from GitHub every 10 minutes by `.github/workflows/pr-surfaces.yml`, which also comments
+  on each PR the files it shares. Work that is not pushed to a branch on GitHub is invisible to every other agent:
+  push a branch and open the PR early, whatever tool you run in (Claude, Codex, Cursor, Grok, Muse).
+- `.claude/LANES.md` is retired (2026-12-02): `v_surface_contention` above is the lane list, and there is
+  no pre-push messaging. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
   `claude-log-done` (both local). Codex lanes keep their working receipts under `~/nuke-logs/<lane>/`.
-- Merge your own PR once every check is green (owner, 2026-10-12), one at a time when it carries a
-  migration or a function so the deploy run applies each; then verify the live surface and say which
-  stage was reached: implemented, tested, merged, deployed or runtime-verified. Green means every job
-  the workflows define ran and passed: "nothing pending" with jobs missing is a broken workflow, not a
-  pass (2026-10-13, four PRs merged while `frontend-tests` ran zero jobs).
-- A pull request is yours until it lands, and none waits for the owner (owner, 2026-11-13, standing until
-  he says otherwise: "i refuse to review prs... i never want to review one ever again"; "make it so agents
-  push their prs til i say otherwise"). An open PR hides whether the implementation landed. Land yours in
-  the session that opened it. Do not open one as a draft, title one `NOT APPLIED` or `do not merge`, or ask
-  the owner to read one; show him the live result instead. If it cannot land, write the blocker on the PR
-  in one line, then fix it or close it with the reason (the branch stays). Before a session ends, every PR
-  it opened is merged, closed with a reason, or listed with its blocker in `.claude/LANES.md` or the lane's
-  handoff. This does not widen any authority: the decisions that are the owner's (spending, permanent
-  deletion, messages to other people, credentials, anything signed in his name) and every deployment hold
-  in this file stay as they are. Name such a decision to him once; it is not a review request.
+- Merge policy is above: open the PR ready to merge, merge it on green, and do not open a draft or wait
+  for a yes, except for the two Skylar checkpoints in Merge policy (user-data deletion and
+  payment-touching production deploys). If it cannot land, write
+  the blocker on the PR in one line, then
+  fix it or close it with the reason (the branch stays). Before a session ends, every PR it opened is
+  merged, green and left for the merge train, closed with a reason, or carries its blocker in one line on
+  the PR. An open PR that is neither green nor blocked hides whether
+  the implementation landed. This does not widen any authority: the decisions that are the owner's
+  (spending, permanent deletion, messages to other people, credentials, anything signed in his name)
+  stay as they are in this file. Name such a decision to him once; it is not a merge gate.
 - Read a file before changing it, and keep changes surgical. A fix is a few lines, not a rewrite.
 
 ## Rules by area

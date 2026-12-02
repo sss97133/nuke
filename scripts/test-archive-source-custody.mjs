@@ -58,6 +58,7 @@ const sources = new Map([
   ['writeRules',compile('../supabase/functions/batch-extract-snapshots/writeRules.ts')],
   ['snapshotCompare',compile('../supabase/functions/batch-extract-snapshots/snapshotCompare.ts')],
   ['intake',compile('../supabase/functions/ingest-observation/index.ts')],
+  ['wireResistanceReference',compile('../supabase/functions/ingest-observation/wireResistanceReference.ts')],
   ['financialEvidence',compile('../supabase/functions/ingest-observation/financialEvidence.ts')],
   ['financialDelegation',compile('../supabase/functions/ingest-observation/financialDelegation.ts')],
   ['financialProcessing',compile('../supabase/functions/ingest-observation/financialProcessing.ts')],
@@ -91,6 +92,7 @@ const sources = new Map([
   ['retainedVinBatch',compile('../supabase/functions/ingest-observation/retainedVinBatch.ts')],
   ['retainedListingDrain',compile('../supabase/functions/ingest-observation/retainedListingDrain.ts')],
   ['titleFacets',compile('../supabase/functions/ingest-observation/titleFacets.ts')],
+  ['reportedLabor',compile('../supabase/functions/ingest-observation/reportedLaborHours.ts')],
   ['vehicleFacets',compile('../supabase/functions/_shared/vehicleFacets.ts')],
   ['hash',compile('../supabase/functions/_shared/observationContentHash.ts')],
   ['proxy',compile('../supabase/functions/ingest-observation-batch/index.ts')],
@@ -277,6 +279,7 @@ function fixture(options = {}) {
         if(specifier==='../_shared/rateLimit.ts')return {checkRateLimit:()=>assert.fail('No anonymous intake'),getClientIp:()=>assert.fail('No anonymous intake')};
         if(specifier==='./imageProperties.ts')return load('property');
         if(specifier==='./componentEvidence.ts')return load('componentEvidence');
+        if(specifier==='./wireResistanceReference.ts')return load('wireResistanceReference');
         if(specifier==='../_shared/mccormickParser.ts')return load('mccormickParser');
         if(specifier==='./htmlToText.ts')return load('htmlToText');
         if(specifier==='./retainedInterior.ts')return load('retainedInterior');
@@ -295,6 +298,7 @@ function fixture(options = {}) {
         if(specifier==='./retainedVinBatch.ts')return load('retainedVinBatch');
         if(specifier==='./retainedListingDrain.ts')return load('retainedListingDrain');
         if(specifier==='./titleFacets.ts')return load('titleFacets');
+        if(specifier==='./reportedLaborHours.ts')return load('reportedLabor');
         if(specifier==='../_shared/vehicleFacets.ts')return load('vehicleFacets');
         if(specifier==='./retainedIdentity.ts')return load('retainedIdentity');
         if(specifier==='./historicalAsks.ts')return load('historicalAsks');
