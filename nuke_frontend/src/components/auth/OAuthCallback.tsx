@@ -1,18 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 
 const OAuthCallback = () => {
   const navigate = useNavigate();
-  const [isProcessing, setIsProcessing] = useState(true);
+  const completed = useRef(false);
 
   useEffect(() => {
+    let disposed = false;
     const getReturnUrl = (): string => {
       try {
         const url = sessionStorage.getItem('login_return_url');
         if (url) {
           sessionStorage.removeItem('login_return_url');
-          return url;
+          return url.startsWith('/') && !url.startsWith('//') && !/[\\\p{Cc}]/u.test(url) ? url : '/';
         }
       } catch {
         // ignore
@@ -20,39 +21,56 @@ const OAuthCallback = () => {
       return '/';
     };
 
+    const finish = (signedIn: boolean) => {
+      if (disposed || completed.current) return;
+      completed.current = true;
+      const returnUrl = getReturnUrl();
+      let retry = new URL('/login', window.location.origin);
+      try {
+        const saved = sessionStorage.getItem('login_retry_url');
+        sessionStorage.removeItem('login_retry_url');
+        const candidate = new URL(saved || '/login', window.location.origin);
+        if (candidate.origin === window.location.origin && ['/login', '/signup'].includes(candidate.pathname)) {
+          retry = candidate;
+        }
+      } catch {
+        // The default sign-in page remains available without browser storage.
+      }
+      retry.searchParams.set('error', 'oauth_failed');
+      retry.searchParams.set('returnUrl', returnUrl);
+      retry.searchParams.delete('redirect');
+      navigate(signedIn ? returnUrl : retry.pathname + retry.search, { replace: true });
+    };
+
+    const query = new URLSearchParams(window.location.search);
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    if (query.has('error') || fragment.has('error')) {
+      finish(false);
+      return () => { disposed = true; };
+    }
+
     const handleOAuthCallback = async () => {
       try {
+        // getSession waits for Supabase's callback/session initialization.
         const { data, error } = await supabase.auth.getSession();
-
-        if (error) {
-          setIsProcessing(false);
-          navigate('/login?error=oauth_failed');
-          return;
-        }
-
-        if (data.session) {
-          setIsProcessing(false);
-          navigate(getReturnUrl());
-        }
-      } catch (err) {
-        setIsProcessing(false);
-        navigate('/login?error=oauth_failed');
+        finish(!error && !!data.session);
+      } catch {
+        finish(false);
       }
     };
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_IN' && session) {
-        setIsProcessing(false);
-        navigate(getReturnUrl());
+        finish(true);
       } else if (event === 'SIGNED_OUT') {
-        setIsProcessing(false);
-        navigate('/login');
+        finish(false);
       }
     });
 
-    setTimeout(handleOAuthCallback, 100);
+    void handleOAuthCallback();
 
     return () => {
+      disposed = true;
       subscription.unsubscribe();
     };
   }, [navigate]);

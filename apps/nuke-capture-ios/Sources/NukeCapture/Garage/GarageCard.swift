@@ -19,6 +19,7 @@ struct GarageCard: View {
     /// The day reader failed: the card says so instead of drawing an empty year.
     let timelineFailed: Bool
     let axis: GarageAxis
+    var live: LiveListing? = nil
     let onOpen: () -> Void
 
     @State private var header: GarageCardHeader?
@@ -36,6 +37,10 @@ struct GarageCard: View {
         VStack(alignment: .leading, spacing: 0) {
             photo
             VStack(alignment: .leading, spacing: 4) {
+                if let live {
+                    LiveListingCard.Strip(listing: live)
+                        .padding(.bottom, 6)
+                }
                 head
                 lane
                 grid
@@ -68,9 +73,9 @@ struct GarageCard: View {
             .aspectRatio(4.0 / 3.0, contentMode: .fit)
             .overlay {
                 if pages.isEmpty {
-                    if vehicle.image_count == 0 {
-                        Text("No photo yet").font(.caption).foregroundStyle(.secondary)
-                    }
+                    // No cover was read. The stored image_count can't say whether the car has photos, so the
+                    // card says only what it knows.
+                    Text("No cover photo").font(.caption).foregroundStyle(.secondary)
                 } else {
                     TabView(selection: $page) {
                         ForEach(Array(pages.enumerated()), id: \.element.url) { i, p in
@@ -207,7 +212,7 @@ struct GarageCard: View {
 
     @ViewBuilder private var record: some View {
         let span = GarageCardText.span(timeline)
-        let counts = GarageCardText.counts(timeline, imageCount: vehicle.image_count)
+        let counts = GarageCardText.counts(timeline)
         if span != nil || !counts.isEmpty {
             // Wraps like the web's record line instead of cutting the last count.
             let spanText = Text(span ?? "").foregroundStyle(.primary)

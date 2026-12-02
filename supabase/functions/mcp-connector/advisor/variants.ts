@@ -347,10 +347,26 @@ export function identityFromListingUrl(url: string): {
 
 /**
  * Specialty markers that must match exactly between subject and comp (T3): RS, GT2, Turbo S,
- * Weissach, Clubsport, Speedster, Cup. Read only from identity text (title / model / trim / URL),
- * never from equipment lists ("Cup II wheels" is a wheel, not a Cup car).
+ * Weissach, Clubsport, Speedster, Cup, RUF, and a swapped / non-original engine. Read only from
+ * identity text (title / model / trim / URL), never from equipment lists ("Cup II wheels" is a
+ * wheel, not a Cup car).
+ *
+ * RUF: a RUF-built or RUF-modified car ("RUF-Modified 1982 911 Turbo", "1982 Porsche RUF BTR") is
+ * not a stock car and does not comp against one, and a stock car does not comp a RUF.
+ * engine_swap: Bring a Trailer titles name a non-original engine as "<engine>-Powered"
+ * ("LS3-Powered 1997 Land Rover Defender 90", "3.2L-Powered 1971 911T") or "<engine>-Swapped";
+ * such a car comps only against other swapped cars.
  */
-export type HardVariantTag = "rs" | "gt2" | "turbo_s" | "weissach" | "clubsport" | "speedster" | "cup";
+export type HardVariantTag =
+  | "rs"
+  | "gt2"
+  | "turbo_s"
+  | "weissach"
+  | "clubsport"
+  | "speedster"
+  | "cup"
+  | "ruf"
+  | "engine_swap";
 
 const HARD_TAG_RULES: Array<{ tag: HardVariantTag; re: RegExp }> = [
   { tag: "rs", re: /(?:^|[^a-z0-9])rs(?![a-z0-9])/i },
@@ -360,12 +376,52 @@ const HARD_TAG_RULES: Array<{ tag: HardVariantTag; re: RegExp }> = [
   { tag: "clubsport", re: /club[\s\-_]?sport/i },
   { tag: "speedster", re: /speedster/i },
   { tag: "cup", re: /\bcup\b(?![\s\-_]*(?:i{1,3}\b|[123]\b|wheels?|holders?|style|design))/i },
+  { tag: "ruf", re: /(?:^|[^a-z0-9])ruf(?![a-z0-9])/i },
+  {
+    tag: "engine_swap",
+    re: /[a-z0-9.]+[\s\-_]+powered\b|\b(?:engine|motor)[\s\-_]*swap(?:ped)?\b|[a-z0-9.]+[\s\-_]+swapped\b|\b(?:ls|lt|v8|v12|coyote|hellcat|hemi|2jz|rb26|k20|k24|cummins|duramax)[a-z0-9]*[\s\-_]+swap\b/i,
+  },
 ];
 
-export function hardVariantTags(text: string | null | undefined): Set<HardVariantTag> {
+/** A replica, tribute, clone, Trans Am-style, or recreation subject. */
+export function isReplicaStyleSubject(input: { isReplica?: boolean | null; text?: string | null }): boolean {
+  if (input.isReplica === true) return true;
+  return /\breplica\b|\bclone\b|\btribute\b|trans am[-\s]?style|re-?creation/i.test(input.text || "");
+}
+
+/** Factory numbers-matching Super Duty / SD-455, not itself a replica or tribute. */
+export function isFactorySd455(input: {
+  title?: string | null;
+  model?: string | null;
+  trim?: string | null;
+  isReplica?: boolean | null;
+}): boolean {
+  const blob = `${input.title || ""} ${input.model || ""} ${input.trim || ""}`;
+  if (input.isReplica === true) return false;
+  if (/replica|clone|tribute|trans am[-\s]?style|re-?creation/i.test(blob)) return false;
+  return /\bsd[-\s]?455\b|\bsuper\s*duty\b/i.test(blob);
+}
+
+/**
+ * For replica / Trans Am-style subjects, "455-Powered" is a period-engine title, not a hard
+ * engine_swap tag. Letter-coded crate engines (LS2-Powered) and explicit swaps still tag.
+ */
+const ENGINE_SWAP_REPLICA_RE =
+  /\b(?:engine|motor)[\s\-_]*swap(?:ped)?\b|[a-z0-9.]+[\s\-_]+swapped\b|\b(?:ls\d*|lt\d*|v8|v12|coyote|hellcat|hemi|2jz|rb26|k20|k24|cummins|duramax)[a-z0-9]*[\s\-_]+(?:swap(?:ped)?|powered)\b/i;
+
+export function hardVariantTags(
+  text: string | null | undefined,
+  opts?: { replicaStyleSubject?: boolean },
+): Set<HardVariantTag> {
   const t = String(text || "").replace(/_/g, " ");
   const out = new Set<HardVariantTag>();
-  for (const r of HARD_TAG_RULES) if (r.re.test(t)) out.add(r.tag);
+  for (const r of HARD_TAG_RULES) {
+    if (r.tag === "engine_swap" && opts?.replicaStyleSubject) {
+      if (ENGINE_SWAP_REPLICA_RE.test(t)) out.add(r.tag);
+      continue;
+    }
+    if (r.re.test(t)) out.add(r.tag);
+  }
   return out;
 }
 
@@ -373,13 +429,48 @@ export function hardVariantTags(text: string | null | undefined): Set<HardVarian
 export function hardVariantMismatch(
   subjectText: string | null | undefined,
   candidateText: string | null | undefined,
+  opts?: { replicaStyleSubject?: boolean },
 ): HardVariantTag[] {
-  const a = hardVariantTags(subjectText);
-  const b = hardVariantTags(candidateText);
+  const a = hardVariantTags(subjectText, opts);
+  const b = hardVariantTags(candidateText, opts);
   const diff: HardVariantTag[] = [];
   for (const t of a) if (!b.has(t)) diff.push(t);
   for (const t of b) if (!a.has(t)) diff.push(t);
   return diff;
+}
+
+/** Additive score used only for replica / Trans Am-style subjects. */
+export function replicaStyleCompBoost(input: {
+  base?: number | null;
+  platform?: string | null;
+  title?: string | null;
+  model?: string | null;
+  trim?: string | null;
+  transmission?: string | null;
+  soldDate?: string | null;
+  salePrice?: number | null;
+  bandLo?: number | null;
+  bandHi?: number | null;
+  now?: Date;
+}): number {
+  const blob = `${input.title || ""} ${input.model || ""} ${input.trim || ""}`;
+  const trans = `${input.transmission || ""} ${blob}`;
+  const platform = (input.platform || "").toLowerCase();
+  let n = input.base ?? 0;
+  if (platform === "bat" || platform === "bringatrailer" || platform === "bring a trailer") n += 8;
+  if (/trans am/i.test(blob)) n += 12;
+  if (/455/.test(blob)) n += 8;
+  if (/4-speed|4 speed|5-speed|5 speed|manual/i.test(trans)) n += 6;
+  if (input.soldDate) {
+    const sold = Date.parse(input.soldDate);
+    const now = (input.now ?? new Date()).getTime();
+    if (Number.isFinite(sold) && now - sold <= 24 * 30 * 24 * 60 * 60 * 1000) n += 10;
+  }
+  if (
+    input.salePrice != null && input.bandLo != null && input.bandHi != null &&
+    input.salePrice >= input.bandLo && input.salePrice <= input.bandHi
+  ) n += 8;
+  return n;
 }
 
 /** Model year from a listing URL slug (".../listing/1994-porsche-911-..."), or null. */

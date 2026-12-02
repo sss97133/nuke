@@ -10,6 +10,7 @@
 
 import SwiftUI
 import Supabase
+import CoreFoundation
 
 /// One open lot, as the board returns it.
 struct LiveAuction: Decodable, Identifiable {
@@ -241,11 +242,42 @@ struct LiveBoard: Decodable {
     static func fetch(maxAge: TimeInterval = 30) async throws -> LiveBoard {
         if let c = cached, Date().timeIntervalSince(c.at) < maxAge { return c.board }
         let res = try await SupabaseService.client.rpc("market_pulse_live").execute()
+        ServerClock.observe(dateHeader: res.response.value(forHTTPHeaderField: "Date"))
         try BoardContract.check(res.data)       // a renamed or moved slot stops the read (BoardContract.swift)
         let board = try JSONDecoder().decode(LiveBoard.self, from: res.data)
         cached = (board, Date())
         return board
     }
+}
+
+/// The server's clock as the phone sees it: the offset between the HTTP Date header of the board read and the
+/// phone's clock. Countdowns tick on the phone against this, so a phone whose clock is off still counts down to
+/// the recorded end. The header is whole seconds, so an offset under 2 s is treated as none.
+enum ServerClock {
+    private(set) static var offset: TimeInterval = 0
+
+    static func now(_ device: Date = Date()) -> Date { device.addingTimeInterval(offset) }
+
+    static func observe(dateHeader: String?, at device: Date = Date()) {
+        guard let header = dateHeader, let server = parse(header) else { return }
+        offset = measured(server: server, device: device)
+    }
+
+    static func measured(server: Date, device: Date) -> TimeInterval {
+        let o = server.timeIntervalSince(device)
+        return abs(o) < 2 ? 0 : o
+    }
+
+    private static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "GMT")
+        f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return f
+    }()
+
+    /// RFC 7231 IMF-fixdate ("Mon, 23 Nov 2026 23:53:34 GMT").
+    static func parse(_ header: String) -> Date? { formatter.date(from: header) }
 }
 
 // MARK: - Model 32/33 Live Finish Estimates (useFinishEstimates.ts twin)
@@ -261,6 +293,10 @@ struct FinishEstimate: Equatable {
     let estimatedAt: Date
     let bidAtEstimate: Double?
     let compsThrough: String?
+    /// The estimating model's name or number as the board reports it (nil when the column is absent).
+    var model: String? = nil
+    /// The factor breakdown as plain "name: value" lines, in the board's own terms.
+    var factors: [String] = []
 }
 
 struct FinishAnalog: Equatable, Identifiable {
@@ -271,12 +307,36 @@ struct FinishAnalog: Equatable, Identifiable {
     let finalPrice: Double?
     let outcome: String?
     var id: String { "\(title)|\(closed ?? "")|\(url ?? "")" }
+
+    /// The model records the last bid separately from whether the lot sold.
+    var recordedResult: String? {
+        let bid = finalPrice.flatMap { $0.isFinite && $0 > 0 ? "Final bid " + AskPlacement.dollars($0) : nil }
+        let raw = outcome?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = raw.flatMap { $0.isEmpty ? nil : "Outcome: " + String($0.prefix(80)) }
+        let parts = [bid, result ?? (bid == nil ? nil : "Outcome not recorded")].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 }
 
 struct FinishBoard: Equatable {
     let fresh: Bool
     let writerAt: Date?
     let byId: [String: FinishEstimate]
+
+    /// The writer's heartbeat is global. A particular lot can still have an old
+    /// reading, or a reading made before its latest recorded bid.
+    static func isRecent(_ date: Date, now: Date) -> Bool {
+        let age = now.timeIntervalSince(date)
+        return age >= -60 && age < 2 * 60 * 60
+    }
+
+    func currentEstimate(for id: String, bid: Double?, now: Date = ServerClock.now()) -> FinishEstimate? {
+        guard fresh, let writerAt, Self.isRecent(writerAt, now: now),
+              let estimate = byId[id], Self.isRecent(estimate.estimatedAt, now: now),
+              let bid, bid.isFinite, bid > 0, let estimatedBid = estimate.bidAtEstimate,
+              estimatedBid.isFinite, estimatedBid == bid else { return nil }
+        return estimate
+    }
 
     static func decode(_ data: Data) -> FinishBoard {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -323,11 +383,48 @@ struct FinishBoard: Equatable {
                     sentence: str(get("sentence")),
                     estimatedAt: estAt,
                     bidAtEstimate: num(get("bid_at_estimate")),
-                    compsThrough: str(get("comps_through"))
+                    compsThrough: str(get("comps_through")),
+                    model: modelText(get("model")),
+                    factors: factorLines(get("factors"))
                 )
             }
         }
         return FinishBoard(fresh: fresh, writerAt: writerAt, byId: byId)
+    }
+
+    static func modelText(_ raw: Any?) -> String? {
+        if let s = raw as? String {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        }
+        if let i = raw as? Int { return String(i) }
+        return nil
+    }
+
+    /// The factor column as "name: value" lines. A dictionary of scalars is read in key order; an array holds
+    /// strings or objects with a name and a value. Anything else reads as no factors.
+    static func factorLines(_ raw: Any?) -> [String] {
+        func scalar(_ x: Any?) -> String? {
+            if let d = x as? Double, d.isFinite { return d.formatted(.number.precision(.fractionLength(0...3))) }
+            if let i = x as? Int { return String(i) }
+            if let s = x as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return s }
+            return nil
+        }
+        func pretty(_ k: String) -> String { k.replacingOccurrences(of: "_", with: " ") }
+        if let d = raw as? [String: Any] {
+            return d.keys.sorted().compactMap { k in scalar(d[k]).map { "\(pretty(k)): \($0)" } }
+        }
+        if let a = raw as? [Any] {
+            return a.compactMap { e -> String? in
+                if let s = e as? String, !s.isEmpty { return s }
+                guard let o = e as? [String: Any] else { return nil }
+                let name = (o["name"] as? String) ?? (o["factor"] as? String) ?? (o["label"] as? String)
+                let value = scalar(o["value"] ?? o["effect"] ?? o["weight"])
+                guard let name else { return nil }
+                return value.map { "\(pretty(name)): \($0)" } ?? pretty(name)
+            }
+        }
+        return []
     }
 
     static func decodeAnalogs(_ data: Data, vehicleId: String) -> [FinishAnalog] {
@@ -366,11 +463,83 @@ struct FinishBoard: Equatable {
     }
 
     private struct AnalogParams: Encodable { let p_vehicle_ids: [String] }
-    static func fetchAnalogs(vehicleId: String) async -> [FinishAnalog] {
-        guard let res = try? await SupabaseService.client
+    static func readAnalogs(vehicleId: String) async throws -> [FinishAnalog] {
+        let res = try await SupabaseService.client
             .rpc("live_finish_estimates", params: AnalogParams(p_vehicle_ids: [vehicleId]))
-            .execute() else { return [] }
+            .execute()
         return decodeAnalogs(res.data, vehicleId: vehicleId)
+    }
+
+    static func fetchAnalogs(vehicleId: String) async -> [FinishAnalog] {
+        (try? await readAnalogs(vehicleId: vehicleId)) ?? []
+    }
+}
+
+/// A projection returned for one exact, verified auction episode. The ordinary finish board is
+/// keyed by vehicle; a vehicle may have another listing, so this read also checks the source URL.
+struct EpisodeFinish: Equatable {
+    let estimate: FinishEstimate
+    let analogs: [FinishAnalog]
+
+    static func canonicalListing(_ raw: String) -> String? {
+        let value = raw.hasSuffix("/") ? String(raw.dropLast()) : raw
+        guard value.range(of: #"^https://bringatrailer\.com/listing/[A-Za-z0-9._~%-]+$"#,
+                          options: .regularExpression) != nil else { return nil }
+        return value
+    }
+
+    static func decode(_ data: Data, vehicleId: String, listingURL: String) -> EpisodeFinish? {
+        guard let id = UUID(uuidString: vehicleId)?.uuidString.lowercased(),
+              let source = canonicalListing(listingURL),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              obj["fresh"] as? Bool == true, let rows = obj["rows"] as? [[String: Any]] else { return nil }
+        let matching = rows.filter {
+            ($0["vehicle_id"] as? String)?.lowercased() == id
+                && ($0["listing_url"] as? String).flatMap(canonicalListing) == source
+        }
+        guard rows.count == 1, matching.count == 1, let row = matching.first,
+              let event = row["auction_event_id"] as? String, let eventID = UUID(uuidString: event),
+              eventID.uuidString != "00000000-0000-0000-0000-000000000000",
+              let model = row["model"] as? Int, model == 32,
+              let estimatedAt = (row["estimated_at"] as? String).flatMap(ProfileClock.date) else { return nil }
+        func number(_ name: String) -> Double? {
+            let raw = row[name]
+            if let n = raw as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite { return n.doubleValue }
+            if let s = raw as? String, let n = Double(s), n.isFinite { return n }
+            return nil
+        }
+        guard let estimate = number("estimate"), let low = number("low"), let high = number("high"),
+              low > 0, low <= estimate, estimate <= high else { return nil }
+        let grade = row["grade"] as? String
+        let value = FinishEstimate(vehicleId: id, estimate: estimate, low: low, high: high,
+                                   grade: ["A", "B", "C"].contains(grade ?? "") ? grade : nil,
+                                   coverage: number("coverage"), sentence: row["sentence"] as? String,
+                                   estimatedAt: estimatedAt, bidAtEstimate: number("bid_at_estimate"),
+                                   compsThrough: row["comps_through"] as? String, model: "32")
+        let wrapped: [String: Any] = ["analogs": [id: row["analogs"] as? [[String: Any]] ?? []]]
+        guard let analogData = try? JSONSerialization.data(withJSONObject: wrapped) else { return nil }
+        return EpisodeFinish(estimate: value, analogs: FinishBoard.decodeAnalogs(analogData, vehicleId: id))
+    }
+
+    private struct Lot: Encodable { let vehicle_id: String; let listing_url: String }
+    private struct Params: Encodable { let p_lots: [Lot] }
+    private enum ReadError: LocalizedError {
+        case invalidResponse
+        var errorDescription: String? { "The price context response could not be verified." }
+    }
+
+    static func read(vehicleId: String, listingURL: String) async throws -> EpisodeFinish? {
+        guard let id = UUID(uuidString: vehicleId)?.uuidString.lowercased(),
+              let source = canonicalListing(listingURL) else { return nil }
+        let params = Params(p_lots: [Lot(vehicle_id: id, listing_url: source)])
+        let data = try await SupabaseService.client.rpc("live_finish_episode_estimates", params: params).execute().data
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let fresh = obj["fresh"] as? Bool, let rows = obj["rows"] as? [[String: Any]] else {
+            throw ReadError.invalidResponse
+        }
+        if rows.isEmpty { return nil }
+        guard fresh, let value = decode(data, vehicleId: id, listingURL: source) else { throw ReadError.invalidResponse }
+        return value
     }
 }
 
@@ -1285,15 +1454,20 @@ struct LiveBoardView: View {
                                     .font(.caption2.monospaced())
                                     .textCase(nil)
                                 Spacer(minLength: 4)
-                                if let fb = finishBoard, fb.fresh, !fb.byId.isEmpty {
-                                    Text("\(fb.byId.count.formatted()) finish est.")
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .textCase(nil)
+                                if let fb = finishBoard {
+                                    let count = board.auctions.reduce(into: 0) { count, lot in
+                                        if fb.currentEstimate(for: lot.id, bid: lot.currentBid, now: ServerClock.now(now)) != nil { count += 1 }
+                                    }
+                                    if count > 0 {
+                                        Text("\(count.formatted()) finish est.")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .textCase(nil)
+                                    }
                                 }
                             }
                         } footer: {
-                            Text("Bring a Trailer runs every auction in US dollars; bids are as the board recorded them. Similar cars sold is the 10th–90th percentile of comparable recorded sales, shown with 20 or more; Est. is the Model 33 live finish estimate with its 80% interval (low–high). Tap the tag for the reading and comparable sales.")
+                            Text("Bring a Trailer runs every auction in US dollars; bids are as the board recorded them. Similar cars sold is the 10th–90th percentile of comparable recorded sales, shown with 20 or more; Est. is a live finish estimate with its 80% interval (low–high). Tap the tag for the reading and comparable sales.")
                         }
 
                     case .calendar:
@@ -1308,7 +1482,7 @@ struct LiveBoardView: View {
                     HeatReadingSheet(
                         lot: lot,
                         heat: LiveBoardView.showsHeatVerdict ? lot.heat(curve: board.curve, at: now) : nil,
-                        finishEstimate: finishBoard?.byId[lot.id],
+                        finishEstimate: finishBoard?.currentEstimate(for: lot.id, bid: lot.currentBid, now: ServerClock.now(now)),
                         now: now
                     )
                 }
@@ -1584,7 +1758,7 @@ struct LiveBoardView: View {
     static let heroMaxPixel: CGFloat = 1280
 
     @ViewBuilder private func row(_ lot: LiveAuction) -> some View {
-        let est = finishBoard?.byId[lot.id]
+        let est = finishBoard?.currentEstimate(for: lot.id, bid: lot.currentBid, now: ServerClock.now(now))
         VStack(alignment: .leading, spacing: 0) {
             // Edge-to-edge 4:3 hero with the price and clock over it, readable at a glance.
             Color(.secondarySystemFill)
@@ -1694,7 +1868,9 @@ struct HeatReadingSheet: View {
                         line("Current bid", "\(LiveBoardView.bidNumber(lot.currentBid)) · \(lot.endsAtDate.map { LiveBoardView.remaining($0, now: now) } ?? "close unknown")")
                     }
                     if let est = finishEstimate {
-                        line("Expected finish (Model 33)", "\(LiveBoardView.bidNumber(est.estimate)) (80% interval \(LiveBoardView.bidNumber(est.low))–\(LiveBoardView.bidNumber(est.high))\(est.grade.map { " · grade \($0)" } ?? ""))")
+                        line("Expected finish\(est.model.map { " (Model \($0))" } ?? "")", "\(LiveBoardView.bidNumber(est.estimate)) (80% interval \(LiveBoardView.bidNumber(est.low))–\(LiveBoardView.bidNumber(est.high))\(est.grade.map { " · grade \($0)" } ?? ""))")
+                        Text("Vehicle-level estimate; its match to this auction is unconfirmed.")
+                            .font(.footnote).foregroundStyle(.secondary)
                         if let sentence = est.sentence {
                             line("Calibration", sentence)
                         }
@@ -1723,8 +1899,8 @@ struct HeatReadingSheet: View {
                                             .font(.caption2.monospaced())
                                             .foregroundStyle(.secondary)
                                     }
-                                    if let fin = a.finalPrice {
-                                        Text("Final: \(LiveBoardView.bidNumber(fin))")
+                                    if let result = a.recordedResult {
+                                        Text(result)
                                             .font(.caption2.monospaced().weight(.semibold))
                                     }
                                     if let closed = a.closed {

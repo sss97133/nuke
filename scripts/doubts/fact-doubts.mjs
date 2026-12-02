@@ -85,6 +85,37 @@ export function frameEligible(x) {
     && x.is_document !== true && (x.redaction_level ?? 'none') === 'none'
     && !['product_screenshot', 'cross_reference', 'receipt_document', 'hand_drawn_diagram'].includes(x.scene_type ?? '');
 }
+// Where an existing reading of a photograph names the part it shows. A close-up names its subject in the framing line or
+// an open question as often as in the notes, so a term search over the notes alone finds no frame for a photographed part.
+export const FRAME_TERM_FIELDS = ['structured_data->>agent_notes', 'structured_data->>narrative_one_line',
+  'structured_data->camera_pose->>framing', 'structured_data->>open_questions', 'structured_data->>components_seen'];
+// PostgREST or-filter body: any term in any of those fields, case-insensitive.
+export function frameTermFilter(terms) {
+  return terms.flatMap((t) => FRAME_TERM_FIELDS.map((f) => `${f}.ilike.*${encodeURIComponent(t)}*`)).join(',');
+}
+
+// Enlargement boxes for one photograph, from where an existing reading located text (its text_regions bboxes, 0..1000 on both
+// axes). Only the positions are used, never the text read there, so the task stays blind. Each box is grown by `margin` of its
+// own size (at least `min` units), boxes that then overlap are merged, and at most `cap` are returned, largest first.
+export const CLOSEUP_CAP = 3;
+export function closeupBoxes(regions, { margin = 0.6, min = 60, cap = CLOSEUP_CAP } = {}) {
+  const clamp = (v) => Math.max(0, Math.min(1000, v));
+  let boxes = (Array.isArray(regions) ? regions : []).map((r) => r?.bbox)
+    .filter((b) => Array.isArray(b) && b.length === 4 && b.every((v) => Number.isFinite(v)) && b[2] > b[0] && b[3] > b[1] && b[0] >= 0 && b[3] <= 1000 && b[2] <= 1000)
+    .map(([x0, y0, x1, y1]) => { const mx = Math.max(min, (x1 - x0) * margin); const my = Math.max(min, (y1 - y0) * margin); return [clamp(x0 - mx), clamp(y0 - my), clamp(x1 + mx), clamp(y1 + my)]; });
+  for (let merged = true; merged;) {
+    merged = false;
+    outer: for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i]; const b = boxes[j];
+      if (a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]) {
+        boxes[i] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]; boxes.splice(j, 1); merged = true; break outer;
+      }
+    }
+  }
+  const area = (b) => (b[2] - b[0]) * (b[3] - b[1]);
+  return boxes.sort((a, b) => area(b) - area(a) || a[0] - b[0] || a[1] - b[1]).slice(0, cap);
+}
+
 export function pickFrames(candidates, cap = FRAME_CAP) {
   const tier = { witness: 0, role: 1, text: 2 };
   const seen = new Set();
@@ -194,3 +225,28 @@ export function closedAnswer(parsed) {
 }
 
 export const isUuid = (s) => typeof s === 'string' && UUID.test(s);
+
+// A readable answer as a keyed reading for ingest-observation (method fact_doubt_reread_v1). row = one row of
+// fact_doubt_readings_to_land (20261124193100): one read is one observation with ONE witness photo; every answer image id
+// rides along as witness_image_ids. The value is the marking as the reader gave it; the writer's physical-reading gate
+// admits or refuses the key and the characters. Nothing else from the request (quote, asker, earlier answers) is carried.
+export const REREAD_METHOD = 'fact_doubt_reread_v1';
+export function buildReadingObservation(row) {
+  if (!isUuid(row?.request_id) || !isUuid(row?.vehicle_id) || !isUuid(row?.image_id)) throw new Error('row needs request, vehicle and image ids');
+  const key = String(row.property_key ?? ''); const value = String(row.value ?? '').trim(); const model = String(row.model ?? '').trim();
+  if (!/^[a-z][a-z0-9_]*$/.test(key) || !value || !model) throw new Error('row needs a property key, a value and a model');
+  const ids = Array.isArray(row.image_ids) ? row.image_ids.filter(isUuid) : [];
+  const confidence = row.confidence == null ? null : Number(row.confidence);
+  return {
+    source_slug: 'photo_pipeline', kind: 'specification', vehicle_id: row.vehicle_id, property_key: key,
+    observed_at: row.taken_at ?? row.answered_at, agent_inferred: true, agent_model: model, agent_tier: 'fact_doubt_reader',
+    extraction_method: REREAD_METHOD, source_identifier: `${REREAD_METHOD}:${row.request_id}`,
+    structured_data: {
+      [key]: value, image_id: row.image_id, source_family: `image:${row.image_id}`, visual_relation: 'direct_transcription',
+      witness_image_ids: ids.length ? ids : [row.image_id], capture_at: row.taken_at ?? null,
+      observed_at_basis: row.taken_at ? 'photo_capture_time' : 'answer_time', fact_doubt_request_id: row.request_id,
+      answer_confidence: Number.isFinite(confidence) ? confidence : null,
+      limitation: 'A blind re-read of the cited photos by the doubt loop; one reader. The marking as read; its meaning comes from vehicle_decode_rules.',
+    },
+  };
+}
