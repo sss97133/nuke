@@ -1,3 +1,4 @@
+-- guardrail-allow(testimony-write): record_reported_labor_statement: the lead's ruling of 2026-11-25 makes this the one writer of reported-labor statements; admit_reported_labor_statement (BEFORE INSERT) refuses any such row not written by it in the same transaction, and ingest-observation reaches it only through the reported_labor_hours_v1 mode.
 -- reported_labor_hours_v1, writer half: the one way a reported labor statement lands.
 --
 -- WHY. Lead rulings 2026-11-25: the reported-hours statements land through ingest-observation with their source keys;
