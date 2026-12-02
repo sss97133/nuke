@@ -92,3 +92,16 @@ DO $$ BEGIN
   IF (public.owned_lot_comment_capture_tick_v1(10, true)->'lots'->0->>'auction_event_id') <> '20000000-0000-0000-0000-000000000001' THEN RAISE EXCEPTION 'tick'; END IF;
   RAISE NOTICE 'lot_comment_answers contract OK';
 END $$;
+
+-- 20261202200500: a lot bat-rep-lot-watch reads (a row of bat_rep_live_lots()) is skipped; an owned lot it does not read is kept.
+CREATE TABLE public.fixture_rep_lots (vehicle_id uuid, listing_url text);
+CREATE FUNCTION public.bat_rep_live_lots()
+RETURNS TABLE(monitor_id uuid, vehicle_id uuid, listing_url text, auction_end_time timestamptz, last_synced_at timestamptz, seller_handle text, rep_basis text[])
+LANGUAGE sql STABLE AS $$ SELECT NULL::uuid, f.vehicle_id, f.listing_url, now() + interval '1 day', NULL::timestamptz, NULL::text, ARRAY[]::text[] FROM public.fixture_rep_lots f $$;
+\ir ../migrations/20261202200500_owned_lot_capture_skip_rep_lots.sql
+DO $$ BEGIN
+  IF jsonb_array_length(public.owned_lot_comment_capture_tick_v1(10, true)->'lots') <> 1 THEN RAISE EXCEPTION 'unrep''d owned lot dropped'; END IF;
+  INSERT INTO public.fixture_rep_lots VALUES ('10000000-0000-0000-0000-000000000001', 'https://example.test/lot');
+  IF jsonb_array_length(public.owned_lot_comment_capture_tick_v1(10, true)->'lots') <> 0 THEN RAISE EXCEPTION 'rep''d lot fetched twice'; END IF;
+  RAISE NOTICE 'owned_lot_capture_skip_rep contract OK';
+END $$;
