@@ -40,7 +40,7 @@
 -- (rows, distinct photos, linked copies by source pair, unhashed and unassessed rows) for the service role.
 --
 -- Jobs: pg_cron 'image-near-duplicate-link' (every 30 min) links vehicles whose newest hash landing is newer than their
--- newest link run, bounded to 2 vehicles x 50 links a run under the role's 10 s statement timeout. Hashes come from scripts/images/perceptual-hash-images.py
+-- newest link run, bounded to 1 vehicle x 25 links a run (each mark fires the per-row image_count trigger, about 60 ms on a 960-row vehicle, 2026-12-02) under the 10 s statement timeout. Hashes come from scripts/images/perceptual-hash-images.py
 -- (.github/workflows/image-perceptual-hash.yml, hourly, bounded), which reads image_perceptual_hash_pending.
 --
 -- Service role only. Contract: supabase/sql/test_vehicle_image_near_duplicate_links.sql.
@@ -188,8 +188,10 @@ AS $function$
    LIMIT least(greatest(coalesce(p_limit, 500), 1), 1000)
 $function$;
 
--- Vehicles the hash job should visit: those on a monitored auction (live, or ended in the last 30 days) that hold both
--- an owner original and a listing copy, with rows still unhashed. Bounded by monitored_auctions, not by vehicle_images.
+-- Vehicles the hash job should visit: a vehicle with an account holder (vehicles.user_id, where owner uploads land) on a
+-- monitored auction (live, or ended in the last 30 days), with rows still unhashed. Driven from idx_vehicles_user_id and
+-- idx_monitored_auctions_vehicle: 160 candidates, 1 match, 1.3 ms on 2026-12-02. (Driving from the 7,373 monitored lots
+-- and probing vehicle_images for an owner original hit the 10 s statement timeout.)
 CREATE OR REPLACE FUNCTION public.image_near_duplicate_due_vehicles(p_limit integer DEFAULT 3)
  RETURNS TABLE (vehicle_id uuid, unhashed integer)
  LANGUAGE sql
@@ -197,24 +199,20 @@ CREATE OR REPLACE FUNCTION public.image_near_duplicate_due_vehicles(p_limit inte
  SECURITY DEFINER
  SET search_path TO 'pg_catalog', 'public'
 AS $function$
-  WITH lots AS (
-    SELECT DISTINCT ma.vehicle_id
-      FROM public.monitored_auctions ma
-     WHERE ma.vehicle_id IS NOT NULL
-       AND (ma.is_live OR ma.auction_end_time > now() - interval '30 days')
-  )
-  SELECT l.vehicle_id, u.n::int
-    FROM lots l
+  SELECT v.id, u.n::int
+    FROM public.vehicles v
     CROSS JOIN LATERAL (
-      SELECT count(*) FILTER (WHERE (vi.phash IS NULL OR vi.dhash IS NULL) AND vi.image_url ~* '^https://') AS n,
-             bool_or(coalesce(vi.is_external, false) = false) AS has_original,
-             bool_or(vi.is_external IS TRUE) AS has_copy
+      SELECT count(*) AS n
         FROM public.vehicle_images vi
-       WHERE vi.vehicle_id = l.vehicle_id
+       WHERE vi.vehicle_id = v.id
+         AND (vi.phash IS NULL OR vi.dhash IS NULL) AND vi.image_url ~* '^https://'
          AND coalesce(vi.is_superseded, false) = false AND coalesce(vi.is_duplicate, false) = false
     ) u
-   WHERE u.n > 0 AND u.has_original AND u.has_copy
-   ORDER BY u.n DESC, l.vehicle_id
+   WHERE v.user_id IS NOT NULL
+     AND EXISTS (SELECT 1 FROM public.monitored_auctions ma
+                  WHERE ma.vehicle_id = v.id AND (ma.is_live OR ma.auction_end_time > now() - interval '30 days'))
+     AND u.n > 0
+   ORDER BY u.n DESC, v.id
    LIMIT least(greatest(coalesce(p_limit, 3), 1), 20)
 $function$;
 
@@ -254,7 +252,8 @@ BEGIN
     RETURN jsonb_build_object('status', 'refused', 'reason', 'no_rule', 'rule_id', p_rule_id);
   END IF;
 
-  DROP TABLE IF EXISTS pg_temp._nd_cand;
+  -- no IF EXISTS: its NOTICE would stall the pg_cron launcher (scripts/guardrails/cron-notice-prefix.mjs)
+  IF to_regclass('pg_temp._nd_cand') IS NOT NULL THEN DROP TABLE pg_temp._nd_cand; END IF;
   CREATE TEMP TABLE _nd_cand ON COMMIT DROP AS
   SELECT vi.id, vi.source, vi.taken_at, vi.user_id, vi.is_primary,
          ('x' || vi.phash)::bit(64) AS ph,
@@ -566,7 +565,7 @@ BEGIN
   IF to_regnamespace('cron') IS NOT NULL THEN
     PERFORM cron.unschedule(jobid) FROM cron.job WHERE jobname = 'image-near-duplicate-link';
     PERFORM cron.schedule('image-near-duplicate-link', '17,47 * * * *',
-      $job$SELECT public.link_near_duplicates_due(2, 50);$job$);
+      $job$SELECT public.link_near_duplicates_due(1, 25);$job$);
   END IF;
 END $cron$;
 

@@ -25,7 +25,7 @@ DO $$ BEGIN
 END $$;
 
 -- the live shapes these writers read (2026-12-02), cut to the columns they touch
-CREATE TABLE public.vehicles(id uuid PRIMARY KEY, image_count int);
+CREATE TABLE public.vehicles(id uuid PRIMARY KEY, image_count int, user_id uuid);
 CREATE TABLE public.vehicle_images(id uuid PRIMARY KEY, vehicle_id uuid, user_id uuid, image_url text, file_hash text,
   file_size bigint, source text, is_external boolean, exif_data jsonb, taken_at timestamptz, phash text, dhash text,
   created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), gallery_ok boolean DEFAULT true,
@@ -60,7 +60,7 @@ INSERT INTO public.image_near_duplicate_rules(rule_id, hash_algo, max_phash_dist
 VALUES ('contract', 'test', 2, 4, 1, '{"by": "contract"}');
 
 -- vehicle 901: owner originals (is_external false, clocked) and listing copies (is_external true, no clock)
-INSERT INTO public.vehicles VALUES (pg_temp.i(901), 0), (pg_temp.i(902), 0);
+INSERT INTO public.vehicles VALUES (pg_temp.i(901), 0, pg_temp.i(800)), (pg_temp.i(902), 0, NULL);
 INSERT INTO public.vehicle_images(id, vehicle_id, user_id, image_url, source, is_external, taken_at, phash, file_size, is_primary, gallery_ok) VALUES
  (pg_temp.i(1),  pg_temp.i(901), pg_temp.i(800), 'https://s/o1.heic', 'capture_relay_ios', false, '2026-10-28 17:00:00+00', 'f0f0f0f0f0f0f0f0', 3000, false, true),
  -- another frame: 4 bits away (0xF00), 2 s later -> a different photo
@@ -166,10 +166,13 @@ DO $$ BEGIN
   RAISE EXCEPTION 'contract failed: a blank actor was accepted';
 EXCEPTION WHEN null_value_not_allowed THEN NULL; END $$;
 
--- the due-vehicle reader: a monitored lot with originals and copies, still unhashed
-INSERT INTO public.monitored_auctions(vehicle_id, is_live, auction_end_time) VALUES (pg_temp.i(901), true, now() + interval '5 days');
+-- the due-vehicle reader: a monitored lot with an account holder, still unhashed; a lot without one is not visited
+INSERT INTO public.monitored_auctions(vehicle_id, is_live, auction_end_time) VALUES (pg_temp.i(901), true, now() + interval '5 days'), (pg_temp.i(902), true, now() + interval '5 days');
 UPDATE public.vehicle_images SET phash = NULL WHERE id = pg_temp.i(7);
-SELECT pg_temp.assert_true((SELECT count(*) = 1 FROM public.image_near_duplicate_due_vehicles(3)), 'due reader lists the lot');
+INSERT INTO public.vehicle_images(id, vehicle_id, image_url, source, is_external) -- ALLOW_RAW_TESTIMONY_WRITE: disposable fixture
+VALUES (pg_temp.i(30), pg_temp.i(902), 'https://l/x.jpg', 'bat_import', true);
+SELECT pg_temp.assert_true((SELECT count(*) = 1 AND bool_and(vehicle_id = pg_temp.i(901)) FROM public.image_near_duplicate_due_vehicles(3)),
+  'due reader lists the account holder''s lot only');
 SELECT pg_temp.assert_true((SELECT count(*) = 1 FROM public.image_perceptual_hash_pending(pg_temp.i(901), 10)), 'pending lists the unhashed row with a picture only');
 
 \echo 'test_vehicle_image_near_duplicate_links: all assertions passed'
