@@ -1,6 +1,6 @@
 // deno test --node-modules-dir=none supabase/functions/map-vehicles/facts.test.ts
 import { assertEquals, assertThrows } from "jsr:@std/assert@1";
-import { zipSearchArgs } from "./zipSearch.ts";
+import { zipSearchArgs, zipSearchQuery, zipSearchSql, zipYearSearchSql } from "./zipSearch.ts";
 import { areaSql, areasSql, parseArea, parseAreas, shapeAreas } from "./facts.ts";
 
 const now = new Date("2026-10-20T05:00:00Z");
@@ -72,4 +72,9 @@ Deno.test("selected ZIP search preserves area, make and vehicle words", () => {
   assertEquals(zipSearchArgs({ ...params, observations: [witness] })[5], [witness]);
   assertThrows(() => zipSearchArgs({ ...params, observations: ["invalid"] }));
   assertThrows(() => zipSearchArgs({ ...params, observations: Array(37).fill(witness) }));
+  const year = zipSearchQuery(params);
+  assertEquals(year.text, zipYearSearchSql);
+  assertEquals(year.args[6], 1984);
+  assertEquals(zipSearchQuery({ ...params, query: "Chevrolet" }).text, zipSearchSql);
+  assertEquals(zipSearchQuery({ ...params, observations: [witness] }).text, zipSearchSql);
 });
