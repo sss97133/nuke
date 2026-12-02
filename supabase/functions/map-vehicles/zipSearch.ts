@@ -24,12 +24,18 @@ export function zipSearchArgs(params: Record<string, unknown>) {
   return [zip, [...new Set(counties)], words, make, after, observations] as const;
 }
 
+// The expression and partial predicate match idx_vlo_county_search_zip_vehicle.
+// A valid postal/ZCTA disagreement has no member ZIP. Photos use only the area key.
 const locationCriteria = `
-    o.county_fips = ANY($2::text[]) AND o.confidence >= 0.5 AND o.source_type <> 'sighting'
-    AND (o.source_type = 'exif' OR nullif(btrim(o.zcta),'') IS NULL
-         OR btrim(coalesce(o.postal_code,'')) !~ '^[0-9]{5}(-[0-9]{4})?$'
-         OR substring(btrim(o.postal_code),1,5) = o.zcta)
-    AND (o.zcta = $1 OR (o.source_type <> 'exif' AND btrim(o.postal_code) ~ ('^' || $1 || '(-[0-9]{4})?$')))
+    o.county_fips = ANY($2::text[]) AND o.county_fips ~ '^[0-9]{5}$'
+    AND o.confidence >= 0.5 AND o.source_type <> 'sighting'
+    AND (o.postal_code IS NOT NULL OR o.zcta IS NOT NULL)
+    AND (CASE
+      WHEN o.source_type <> 'exif' AND btrim(o.postal_code) ~ '^[0-9]{5}(-[0-9]{4})?$' THEN
+        CASE WHEN nullif(btrim(o.zcta), '') IS NULL OR o.zcta = left(btrim(o.postal_code), 5)
+             THEN left(btrim(o.postal_code), 5) END
+      WHEN o.zcta ~ '^[0-9]{5}$' THEN o.zcta
+    END) = $1::text
     AND ($6::uuid[] IS NULL OR (o.source_type = 'listing' AND o.id = ANY($6::uuid[])))`;
 
 const evidence = `
@@ -48,45 +54,28 @@ const vehicleCriteria = `
 
 const header = "v.id, v.year, v.make, v.model, v.trim, v.primary_image_url, v.city, v.state";
 const source = "CASE WHEN m.postal THEN 'postal' WHEN m.area THEN 'area' ELSE 'photo' END AS source";
-const visibleArea = "(m.postal OR m.area OR public.vehicle_location_areas(v.id) @> jsonb_build_array(jsonb_build_object('zcta', $1::text)))";
-const orderAndLimit = `ORDER BY v.id LIMIT ${zipPageSize + 1}`;
-
-// County or an explicit set of dated witnesses supplies the candidates for an unstructured term.
+// Load witnesses in the selected ZIP, then test public photo evidence only for
+// vehicles whose identity and visibility already match the search.
 export const zipSearchSql = `
   WITH members AS MATERIALIZED (
     SELECT o.vehicle_id, ${evidence}
     FROM public.vehicle_location_observations o
     WHERE ${locationCriteria} AND ($5::uuid IS NULL OR o.vehicle_id > $5)
     GROUP BY o.vehicle_id
+  ), matched AS MATERIALIZED (
+    SELECT ${header}, ${source}
+    FROM members m JOIN public.vehicles v ON v.id = m.vehicle_id
+    WHERE ($7::integer IS NULL OR v.year = $7) AND ${vehicleCriteria}
   )
-  SELECT ${header}, ${source}
-  FROM members m JOIN public.vehicles v ON v.id = m.vehicle_id
-  WHERE ($7::integer IS NULL OR v.year = $7) AND ${vehicleCriteria} AND ${visibleArea}
-  ${orderAndLimit}
-`;
-
-// An explicit model year has a different access path: resolve matching vehicles using
-// the existing Y/M/M index, then visit only their observations through the vehicle index.
-export const zipYearSearchSql = `
-  WITH candidates AS MATERIALIZED (
-    SELECT ${header} FROM public.vehicles v
-    WHERE v.year = $7::integer AND ($5::uuid IS NULL OR v.id > $5) AND ${vehicleCriteria}
-  )
-  SELECT ${header}, ${source}
-  FROM candidates v CROSS JOIN LATERAL (
-    SELECT ${evidence}
-    FROM public.vehicle_location_observations o
-    WHERE o.vehicle_id = v.id AND ${locationCriteria}
-    GROUP BY o.vehicle_id
-  ) m
-  WHERE ${visibleArea}
-  ${orderAndLimit}
+  SELECT * FROM matched v
+  WHERE v.source <> 'photo' OR public.vehicle_location_areas(v.id)
+    @> jsonb_build_array(jsonb_build_object('zcta', $1::text))
+  ORDER BY v.id LIMIT ${zipPageSize + 1}
 `;
 
 export function zipSearchQuery(params: Record<string, unknown>) {
   const args = zipSearchArgs(params);
   const firstWord = args[2][0];
   const year = /^(?:18|19|20)\d{2}$/.test(firstWord) ? Number(firstWord) : null;
-  const text = year !== null && args[5] === null ? zipYearSearchSql : zipSearchSql;
-  return { text, args: [...args, year] };
+  return { text: zipSearchSql, args: [...args, year] };
 }
