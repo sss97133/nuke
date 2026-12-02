@@ -2655,6 +2655,8 @@ Deno.serve(async (req) => {
         bid_count: essentials.bid_count,
         view_count: essentials.view_count,
         watcher_count: essentials.watcher_count,
+        // the page's Comments count (bids included, as BaT counts them); 0 is the parser's miss, never written
+        ...(essentials.comment_count > 0 ? { comment_count: essentials.comment_count } : {}),
         metadata: {
           source: "extract-bat-core",
           source_read: { at: sourceFetchedAt, basis: htmlSource === "direct" ? "direct_fetch" : "snapshot" },
