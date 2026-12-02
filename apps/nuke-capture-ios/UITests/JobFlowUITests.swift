@@ -40,7 +40,13 @@ final class JobFlowUITests: XCTestCase {
         XCTAssertTrue(failure.waitForExistence(timeout: 10), app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
         XCTAssertTrue(empty.exists)
         XCTAssertFalse(app.staticTexts["No jobs in progress"].exists)
-        revealWork(more, in: app).tap()
+        revealWork(more, in: app)
+        let retryReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: more)
+        XCTAssertEqual(XCTWaiter.wait(for: [retryReady], timeout: 10), .completed, app.debugDescription)
+        more.tap()
+        // Wait for the successful last page before scrolling away from this section.
+        let pageFinished = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: more)
+        XCTAssertEqual(XCTWaiter.wait(for: [pageFinished], timeout: 15), .completed, app.debugDescription)
         let active = text(app, contains: "Front brake service")
         revealWork(active, in: app).tap()
         XCTAssertTrue(app.navigationBars["Front brake service"].waitForExistence(timeout: 10), app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
@@ -373,6 +379,9 @@ final class JobFlowUITests: XCTestCase {
 
         reveal(text(app, contains: "Do you take K5 wiring jobs?"), in: app).tap()
         type(app, into: "Write a message", "Yes, after the 25th works.")
+        let message = app.textFields["thread.draft"].firstMatch
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Yes, after the 25th works."), object: message)
+        XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 10), .completed, "Wait for the full draft before sending")
         app.buttons["thread.send"].firstMatch.tap()
         waitForWrite(app, "post_contact_message")
         let posted = call(app, "post_contact_message")
