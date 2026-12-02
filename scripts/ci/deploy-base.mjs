@@ -115,11 +115,17 @@ async function main() {
   const token = process.env.GITHUB_TOKEN;
   const call = async (path) => {
     if (!token) throw new Error('GITHUB_TOKEN missing');
-    const res = await fetch(`https://api.github.com${path}`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
-    });
-    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-    return res.json();
+    // GitHub answers 5xx now and then (2026-12-02: compare HTTP 500 failed run 46873767340, which applied nothing
+    // and halted the merge train; its re-run passed). Retry those twice before failing the step.
+    for (let attempt = 1; ; attempt++) {
+      const res = await fetch(`https://api.github.com${path}`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+      });
+      if (res.ok) return res.json();
+      if (res.status < 500 || attempt >= 3) throw new Error(`${path}: HTTP ${res.status}`);
+      console.error(`deploy-base: ${path} answered HTTP ${res.status}; retry ${attempt} of 2`);
+      await new Promise((r) => setTimeout(r, attempt * 10e3));
+    }
   };
   const r = await resolveBase(call, process.env);
   for (const n of r.notes) console.error(`deploy-base: ${n}`);

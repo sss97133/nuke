@@ -90,10 +90,10 @@ async function fetchVehicleImagesUncached<T = any>(
   // with approved publication provenance tied to this vehicle's auction event.
   // It preserves the gate for private intake and excludes rejected/unsafe rows;
   // display eligibility does not claim that vision analysis has completed.
-  const source = await vehicleImageGallerySource();
+  const source = await vehicleImageGallerySource(selectClause);
   const viewerColumns = await vehicleImageColumnsForViewer(selectClause);
   // Signed out, the view redacts ai_scan_metadata for every photo of the car below the page's sort; the page reads its
-  // rows without it, then the readings of exactly its rows (one redaction each). Signed in, the table, as before.
+  // rows without it, then the readings of exactly its rows (one redaction each). A read naming the reading goes to the view for every viewer, signed in too.
   const scan = (source as string) === 'vehicle_images_public' ? splitScanReadingColumns(viewerColumns) : null;
   const columns = scan && scan.readings.length > 0 ? scan.page : viewerColumns;
   const fetchPage = async (from: number, withCount: boolean) => {
