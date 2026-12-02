@@ -417,3 +417,25 @@ The existing property proposal governs ratification. An intake implementation do
 7. **[kimball-2013-dw-toolkit]** Kimball & Ross (2013). *The Data Warehouse Toolkit (3rd ed.)*. Wiley.
 
 *Verification note: all seven confirmed real against primary sources. Do not add a citation here without the same verification.*
+
+### Retained reference custody
+
+A `reference_documents` row and its canonical supplied `document_pages` are retained source input, distinct from an observation about a vehicle or a technical property. `reference_document_evidence(uuid)` rechecks the content-addressed public Storage object, object version/hash/size, reviewed page fingerprint, and the admitted source metadata revision. It returns NULL for a withdrawn or changed source. An exact PDF/page identity establishes what was cited; it does not establish an installed part, electrical applicability, ampacity or build release. Technical claims must carry their own keyed applicability and witnesses. The existing assembly qualifier consumes this shared custody check.
+
+### Catalog page membership
+
+The existing `catalog_reference_documents` edge can record a catalog-relative page number and an actual `document_pages` key for an independently retained one-page source. Its composite foreign key requires that page to belong to the linked `reference_documents` row. The attributed comparison to the complete catalog PDF is client-attested: neither the complete PDF bytes nor the render or word-box comparison is re-extracted by PostgreSQL. `catalog_page_member_evidence` rechecks the retained source and receipt, and returns no membership when the source changes or competing links exist. The existing edge allows a reference document to belong to only one catalog; reuse across catalogs is held until that constraint is deliberately evolved. A page membership does not establish a supplier listing, physical component, vehicle application, fitment or installation.
+
+### Document page word geometry
+
+`document_page_word_extractions` extends the retained page owner with an attributed Poppler geometry read and the exact client geometry fingerprint already recorded by catalog-page membership. `document_page_word_regions` keys each word by extraction and ordinal, retaining its text and raw top-left-origin PDF-point rectangle, including out-of-page coordinates. Different extractor versions remain separate; an empty extraction is explicit. The service-only qualifier rechecks source membership and every word against the retained geometry. This is client-attested extraction evidence, not an identified listing, diagram callout, part, fitment or installed component; its word ordinal is not a stored-page text offset.
+
+For a retained whole catalog with `catalog_text_source_v1` custody, the same extraction owner also accepts `catalog_document_v1` evidence. It binds the existing document, its existing page key and ordinal, the whole-PDF source revision and a fingerprinted client extraction attestation. The source qualifier checks the entire retained transcript, so a changed page holds geometry on the other pages as well. This path does not create one-page source documents or independently extract the PDF. Other source types, including private manuals, need their own custody-qualified paths.
+
+### Conditioned wire resistance vocabulary
+
+`wire_dc_resistance_per_length` is proposed through `schema_proposals` as a numeric material-class property in `ohm_per_m`, with discriminator `wire_condition_key`. The condition must identify wire specification, AWG gauge, conductor temperature and maximum/nominal role. A source cell keeps its original unit, token and exact page witness; paired unit cells from one page are one source, and discrepancies remain visible. This vocabulary is distinct from ampacity, operating current and installed wire. The proposal stays open until the measured gate runs; the existing intake continues to refuse numerical claims until a separately enforced profile exists.
+
+### Wire resistance source conditions and witnesses
+
+The conditioned resistance profile keeps its numerical value in `vehicle_observations` under the registered `wire_dc_resistance_per_length` property. `wire_resistance_conditions` names a source-defined manufacturer variant, its existing wire family, gauge, conductor temperature and maximum/nominal role. Its source document and manufacturer part label prevent a product rating becoming a universal MIL-family rating. The part label is unresolved against the existing `catalog_parts` purchasing owner; applicability remains unassessed. `wire_resistance_claims` and `observation_reference_spans` retain typed document/condition/page-span edges without another value chart. No physical wire, installed gauge, ampacity or build release is asserted.
