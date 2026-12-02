@@ -92,6 +92,7 @@ const sources = new Map([
   ['retainedVinBatch',compile('../supabase/functions/ingest-observation/retainedVinBatch.ts')],
   ['retainedListingDrain',compile('../supabase/functions/ingest-observation/retainedListingDrain.ts')],
   ['titleFacets',compile('../supabase/functions/ingest-observation/titleFacets.ts')],
+  ['reportedLabor',compile('../supabase/functions/ingest-observation/reportedLaborHours.ts')],
   ['vehicleFacets',compile('../supabase/functions/_shared/vehicleFacets.ts')],
   ['hash',compile('../supabase/functions/_shared/observationContentHash.ts')],
   ['proxy',compile('../supabase/functions/ingest-observation-batch/index.ts')],
@@ -297,6 +298,7 @@ function fixture(options = {}) {
         if(specifier==='./retainedVinBatch.ts')return load('retainedVinBatch');
         if(specifier==='./retainedListingDrain.ts')return load('retainedListingDrain');
         if(specifier==='./titleFacets.ts')return load('titleFacets');
+        if(specifier==='./reportedLaborHours.ts')return load('reportedLabor');
         if(specifier==='../_shared/vehicleFacets.ts')return load('vehicleFacets');
         if(specifier==='./retainedIdentity.ts')return load('retainedIdentity');
         if(specifier==='./historicalAsks.ts')return load('historicalAsks');
