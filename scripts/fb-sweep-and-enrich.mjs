@@ -42,7 +42,7 @@ async function runSweep() {
   const beforeCount = await getVehicleCount();
   log(`Vehicles before sweep: ${beforeCount}`);
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const child = spawn('node', [
       'scripts/fb-marketplace-local-scraper.mjs',
       '--all',
@@ -54,8 +54,13 @@ async function runSweep() {
       const afterCount = await getVehicleCount();
       const newCount = afterCount - beforeCount;
       log(`Sweep complete (exit ${code}). New vehicles: ${newCount}`);
+      if (code !== 0) {
+        reject(new Error(`FB marketplace scraper exited ${code}`));
+        return;
+      }
       resolve(newCount);
     });
+    child.on('error', (err) => reject(err));
   });
 }
 
