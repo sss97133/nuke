@@ -1,3 +1,5 @@
+-- guardrail-allow(center-key-fk): receipt_items.receipt_id: synthetic fixture table in a disposable test database, not a production table
+-- guardrail-allow(center-key-fk): receipt_vehicle_links.receipt_id: synthetic fixture table in a disposable test database, not a production table
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_<name> -f supabase/sql/test_definer_readers_scan_rules.sql
 -- Proves 20261125234700_definer_readers_scan_rules.sql (on top of 20261125200000_scan_metadata_withheld_paths.sql):
 --   * get_user_day_receipt (its live 2026-11-25 body, md5 checked by the migration's guard): before, anon and a signed-in
