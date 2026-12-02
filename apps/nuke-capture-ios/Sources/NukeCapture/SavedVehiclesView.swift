@@ -50,6 +50,7 @@ struct SavedVehiclesView: View {
                         ForEach(rows) { row in
                             NavigationLink {
                                 VehicleDetailView(vehicleId: row.id.uuidString.lowercased(), embedInNavigationStack: false)
+                                    .environment(\.savedVehicleBeingViewed, row.id)
                             } label: {
                                 let car = row.vehicles
                                 NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(car.primary_image_url, width: 480),
