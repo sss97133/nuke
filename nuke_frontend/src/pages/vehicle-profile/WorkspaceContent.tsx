@@ -39,6 +39,7 @@ const AuctionReadinessPanel = React.lazy(() => import('./AuctionReadinessPanel')
 const ChannelSwitchboardCard = React.lazy(() => import('./ChannelSwitchboardCard'));
 const VenueSkinPreviewCard = React.lazy(() => import('./VenueSkinPreviewCard'));
 const ColumnDivider = React.lazy(() => import('./ColumnDivider'));
+const VehicleWorkingConcepts = React.lazy(() => import('./VehicleWorkingConcepts'));
 const BuildManifestPanel = React.lazy(() => import('./BuildManifestPanel'));
 const VehicleListingDetailsCard = React.lazy(() => import('../../components/vehicle/VehicleListingDetailsCard'));
 const ObservationTimeline = React.lazy(() => import('./ObservationTimeline'));
@@ -221,6 +222,10 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
           <React.Suspense fallback={null}>
             <VehicleDescriptionCard vehicleId={vehicle.id} initialDescription={vehicle.description}
               isEditable={canEdit} onUpdate={() => {}} />
+          </React.Suspense>
+
+          <React.Suspense fallback={null}>
+            <VehicleWorkingConcepts key={vehicle.id + ':' + (session?.user?.id ?? 'guest')} vehicleId={vehicle.id} accountId={session?.user?.id} />
           </React.Suspense>
 
           {/* Buyers: inspect before you buy, when the listing plan has checklist items */}
