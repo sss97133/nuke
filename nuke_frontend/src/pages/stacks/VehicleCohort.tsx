@@ -6,7 +6,7 @@ import { MIN_DISTRIBUTION, percentile, quantile, type BidMeasure } from './bidMe
 import { useOrderBook, type OrderBookRead } from './orderBookReader';
 import AnalyticalHeading from './AnalyticalHeading';
 import { expressionFromParams, measures, stackBackParams } from './bidExpression';
-import { cohortReadings } from './cohortMeasurements';
+import { MODEL_YEAR_BAND, cohortReadings } from './cohortMeasurements';
 import { formatMeasure, usePlotWidth } from './stackFormat';
 import './stackExplore.css';
 
@@ -25,7 +25,7 @@ export function VehiclePerformance({ vehicleId, facet }: { vehicleId: string; fa
   const orderBook = useOrderBook(vehicleId, params.get('performanceLot') ?? 'latest');
   const read = orderBook.data;
   const study = useBidStudy(Boolean(read?.lot));
-  const [scope, setScope] = useState(facet ? 'vehicleYear' : 'model');
+  const [scope, setScope] = useState(facet ? 'vehicleYear' : 'modelYears');
   const [sameYear, setSameYear] = useState(false);
   const configurations = useStudyFacets(study.data, read?.vehicle.make ?? null, Boolean(facet && read));
   const referenceIds = useMemo(() => facet && configurations.data
@@ -60,7 +60,8 @@ export function VehiclePerformance({ vehicleId, facet }: { vehicleId: string; fa
   const eligible = selected?.result.eligibleLots ?? 0;
   // Offer a wider reference only when the same attribute has measured peers there.
   // A sparse engine label must never borrow the unfiltered model's percentile.
-  const widerReferenceAvailable = facet && !measured.length && effectiveScope === 'vehicleYear' && selected?.model
+  const bandLabel = vehicleYear ? `${modelLabel} · ${vehicleYear - MODEL_YEAR_BAND}–${vehicleYear + MODEL_YEAR_BAND} model years` : modelLabel;
+  const widerReferenceAvailable = !measured.length && (facet ? effectiveScope === 'vehicleYear' : effectiveScope === 'modelYears') && selected?.model
     && performanceMeasures.some(({ measure }) => {
       const wider = cohortReadings(study.data, read, 'model', measure, period, referenceIds);
       return wider.reading !== null && wider.result.rankValues.length >= MIN_DISTRIBUTION;
@@ -79,7 +80,7 @@ export function VehiclePerformance({ vehicleId, facet }: { vehicleId: string; fa
       </select>}
     </div>
     <p className="vp-performance__scope">
-      Against {effectiveScope === 'vehicleYear' ? `${vehicleYear} ${modelLabel}` : effectiveScope === 'model' ? `${modelLabel} · all model years` : `${read.vehicle.make} · all models`}
+      Against {effectiveScope === 'vehicleYear' ? `${vehicleYear} ${modelLabel}` : effectiveScope === 'modelYears' ? bandLabel : effectiveScope === 'model' ? `${modelLabel} · all model years` : `${read.vehicle.make} · all models`}
       <span>{facet ? 'Current-label match · BaT' : 'BaT sample'} · bid years {selected?.expression.from}–{selected?.expression.to}</span>
     </p>
     {measured.length > 0 ? <dl className="vp-performance__readings">{measured.map(({ measure, label, analysis }) => {
@@ -98,6 +99,7 @@ export function VehiclePerformance({ vehicleId, facet }: { vehicleId: string; fa
     <details className="vp-performance__reference"><summary>Comparison settings & evidence</summary>
       <label>Reference <select aria-label="Performance comparison scope" value={effectiveScope} onChange={event => setScope(event.target.value)}>
         <option value="vehicleYear" disabled={!vehicleYear || !selected?.model}>{vehicleYear} {modelLabel}</option>
+        <option value="modelYears" disabled={!vehicleYear || !selected?.model}>{bandLabel}</option>
         <option value="model" disabled={!selected?.model}>{modelLabel} · all model years</option>
         <option value="make">{read.vehicle.make} · all models</option>
       </select></label>

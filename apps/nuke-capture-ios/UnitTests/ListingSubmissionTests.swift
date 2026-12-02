@@ -21,10 +21,25 @@ final class ListingSubmissionTests: XCTestCase {
         XCTAssertEqual(row.url?.absoluteString, "https://example.test/listing")
         XCTAssertEqual(page.total, 1)
     }
-    func testAnotherAccountAndCompletedAuctionsAreRefused() throws {
+    func testAnotherAccountAndEndedAuctionsAreRefused() throws {
         XCTAssertThrowsError(try ListingSubmissionPage.decode(payload(owner: other), account: account, total: 1))
-        XCTAssertThrowsError(try ListingSubmissionPage.decode(payload(status: "active"), account: account, total: 1))
+        XCTAssertThrowsError(try ListingSubmissionPage.decode(payload(status: "sold"), account: account, total: 1))
         XCTAssertThrowsError(try ListingSubmissionPage.decode(payload(), account: "", total: 1))
+    }
+
+    func testActiveAndLiveStatusesAreReadableAndLabelledLive() throws {
+        let active = try ListingSubmissionPage.decode(payload(status: "active", stage: "draft_pending_approval"), account: account, total: 1)
+        XCTAssertEqual(active.rows.first?.displayStage(isLive: false), "Live")
+        let live = try ListingSubmissionPage.decode(payload(status: "live"), account: account, total: 1)
+        XCTAssertEqual(live.rows.first?.displayStage(isLive: false), "Live")
+        XCTAssertTrue(active.coverage.contains("prepared, submitted, or live"))
+    }
+
+    func testDraftLabelStaysUntilALiveJoinOverridesIt() throws {
+        let page = try ListingSubmissionPage.decode(payload(), account: account, total: 1)
+        let row = try XCTUnwrap(page.rows.first)
+        XCTAssertEqual(row.displayStage(isLive: false), "Draft awaiting seller approval")
+        XCTAssertEqual(row.displayStage(isLive: true), "Live")
     }
     func testNoRecordIsAnEmptyReadAndMissingStageStaysUnknown() throws {
         XCTAssertTrue(try ListingSubmissionPage.decode(Data("[]".utf8), account: account, total: 0).rows.isEmpty)
