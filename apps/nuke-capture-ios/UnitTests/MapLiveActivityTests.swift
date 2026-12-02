@@ -14,6 +14,14 @@ final class MapLiveActivityTests: XCTestCase {
 
     // MARK: windows
 
+    func testZIPEntryStaysOnMapUntilThereIsAVehicleTerm() {
+        for value in ["89", "891", "8910", "89005", "89005-", "89005-1234"] {
+            XCTAssertFalse(RecordedZIPSearch.isVehicleTerm(value))
+        }
+        XCTAssertTrue(RecordedZIPSearch.isVehicleTerm("1984 K10"))
+        XCTAssertTrue(RecordedZIPSearch.isVehicleTerm("Chevrolet"))
+    }
+
     func testLastSevenDaysCoversTodayAndSixPriorUTCDays() {
         let window = MapObservationWindow.lastDays(7, now: utc(2026, 11, 1, 22))
         XCTAssertEqual(window.start, utc(2026, 10, 26))

@@ -858,7 +858,7 @@ struct CountyZIPDrill: View {
     @State private var showReport = false
     @State private var showMakePicker = false
     @State private var make: String?
-    @State private var period = MapObservationWindow.all
+    @State private var period = MapObservationWindow.lastDays(7)
     @State private var live: LiveActivity?
     @State private var pulses: [ZIPPulseAnnotation] = []
     @State private var scale = GeographicScale.state
@@ -1073,7 +1073,7 @@ struct CountyZIPDrill: View {
         .overlay {
             if searchingArea, let zip = selectedZIP, RecordedZIPSearch.isVehicleTerm(query) {
                 RecordedZIPSearch(zip: zip, counties: selectedCounties(for: zip).sorted(), term: query, make: make,
-                                  window: period, datedGroup: projectedWindow == period && projectedMake == make ? selectedGroup : nil,
+                                  window: period, observations: observations,
                                   datesComplete: projectedWindow == period && projectedMake == make && selectedZIPComplete(zip) && !projectionBusy,
                                   datesFailed: failed || geometryFailed,
                                   showAllDates: { period = .all }, clear: { query = "" }, searchAll: searchAll)
