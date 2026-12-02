@@ -235,10 +235,9 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
 
 ## Writes and deploys
 Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
-- **Schema, cron and SQL functions.** Write a migration file, make one commit, and push it yourself.
-  - Before pushing, check that `gh run list --workflow supabase-deploy.yml` is idle, and tell the other
-    sessions "pushing <sha>, <file>".
-  - One migration per commit per push: CI applies only the last commit's new files.
+- **Schema, cron and SQL functions.** A migration file in a PR, merged like any other change (see **Merge policy**).
+  Merges may follow each other quickly: `supabase-deploy.yml` diffs from the last run that reached its apply step
+  (`scripts/ci/deploy-base.mjs`), so a run GitHub replaced while pending rides the next one.
   - Set `statement_timeout` and `lock_timeout` in any migration that can wait on a lock (the pooler
     default is 10 s).
   - Create a simple view in `public` (one table, no aggregate) `WITH (security_invoker = true)`. The
@@ -355,6 +354,16 @@ left open is merged by the merge train (`scripts/ci/merge-train.mjs`, launchd `a
 15 minutes, log `~/nuke-logs/merge-train/train.log`; a file at `~/nuke-logs/merge-train/HALT` stops it). An
 idea not ready to merge is an issue, not a PR.
 
+The train merges, oldest first, every ready PR idle 6 h whose checks are all green. It re-runs CI on a PR whose
+checks are over 24 h old and behind main. Before merging an owner PR with a migration it runs the file's `DO` guard
+blocks that precede its first DDL against live in a READ ONLY transaction and skips the PR while one refuses (rebuild
+it on the current definition, or let its prerequisite merge first). After a merge that starts `supabase-deploy.yml` it
+waits for that deploy and the logged-out live check, and halts on a red one. It labels and skips `train:stale-object`
+(main redefined a function, policy, view or trigger the PR defines; merging would put the older body back live) and
+`train:index` (a plain `CREATE INDEX` on a table over 2M rows: pre-build it `CONCURRENTLY`); remove the label after
+the fix. A `hold` label keeps a PR out. A migration whose deploy refused is fixed in place (it never applied) and
+dispatched by name: `gh workflow run supabase-deploy.yml -f migration_file=<file>`, one at a time.
+
 The repo allows squash only for merges (`allow_merge_commit` and `allow_rebase_merge` are off).
 Opening a draft, or holding a green PR for a second yes except where this section requires Skylar,
 is a failure mode.
@@ -390,10 +399,6 @@ The only hard rails:
   daily backups and point-in-time recovery, when enabled on the project, remain the whole-database
   restore path; they do not replace this step.
 - Never force-push to `main`.
-
-`/workspace/bin/safe-merge.sh <pr> [repo-dir]` may squash-merge immediately once the PR is 0 commits
-behind `origin/main` and every check is success or skipped. It does not add an approval gate and does
-not replace merging on green.
 
 Secrets and private data never enter the repository (see Invariants). Never hand-apply a migration or
 function deploy, and never change compute, plan or disk.
