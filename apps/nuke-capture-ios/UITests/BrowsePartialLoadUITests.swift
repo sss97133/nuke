@@ -11,6 +11,7 @@ final class BrowsePartialLoadUITests: XCTestCase {
                                "-explore.signals.upload", "NO"]
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": scenario]
         app.launch()
+        waitForForeground(app)
         return app
     }
 
