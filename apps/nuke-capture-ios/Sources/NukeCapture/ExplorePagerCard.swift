@@ -110,6 +110,8 @@ struct ExplorePagerCard: View {
     @State private var followEpoch = 0
     @State private var tick = 0
     @State private var followTick = 0
+    /// The car's cited production tier (vehicle_card_scarcity), nil until read or when none is cited.
+    @State private var scarcity: CardScarcity?
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var session: SessionStore
@@ -201,11 +203,16 @@ struct ExplorePagerCard: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
             }
-            // Starlight while the lot is open, under the price and the clock (CardFoil.swift).
+            // Starlight while the lot is open, else the car's scarcity rung; under the price and the clock (CardFoil.swift).
             .overlay {
-                if selected.kind == .photos, item.kind == .live, let finish = CardFinish.live(endsAt: item.endsAt) {
+                if selected.kind == .photos,
+                   let finish = CardFinish.card(isLive: item.kind == .live, endsAt: item.endsAt, scarcity: scarcity) {
                     CardFoilLayer(finish: finish)
                 }
+            }
+            .task(id: item.vehicleId) {
+                guard let id = item.vehicleId else { scarcity = nil; return }
+                scarcity = await CardScarcityReads.scarcity(id)
             }
             // The price, clock and doors sit still on the card while only the photos page underneath. They show
             // on the photo pages; the map and clock pages are their own content.
@@ -226,6 +233,23 @@ struct ExplorePagerCard: View {
                 }
             }
             .animation(.easeOut(duration: 0.2), value: selected.kind)
+            // How many were built, cited: the fact the scarcity foil answers. Opens the production source.
+            .overlay(alignment: .topLeading) {
+                if selected == .photo(0), let scarcity, CardFinish.scarcity(scarcity) != nil {
+                    Button {
+                        if let s = scarcity.sourceUrl, let url = URL(string: s) { openURL(url) }
+                    } label: {
+                        Text("\(scarcity.tierLabel) · \(scarcity.builtText)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(.black.opacity(0.55), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(NukeSpace.sm)
+                    .accessibilityIdentifier("explore-card-scarcity")
+                }
+            }
             .overlay(alignment: .topLeading) {
                 if case .photo(let i) = selected, i > 0, let reel, i < photoURLs.count {
                     Text(ExplorePhotos.sourceLabel(url: photoURLs[i], reel: reel))

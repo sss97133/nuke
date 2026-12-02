@@ -1,11 +1,11 @@
-// Base Set starlight foil for a live lot's photo window.
+// The card foils: Base Set starlight for a live lot, and the scarcity ladder (refractor, cracked ice, etched gold,
+// Superfractor) for a car whose cited production count puts it in a tier (vehicle_card_scarcity).
 //
 // Ported from the Holo working group's physically based shader (Grok canvas "Holo, lifted off the card",
-// 2026-11-30): a mosaic of diffraction-grating patches lit by a point light, plus the 1999 Base Set
-// starlight sparkles. Units are card millimetres (the photo window is mapped onto a 63 mm wide card), so the
-// sparkle pitch and grating look the same on every screen size.
+// 2026-11-30): a mosaic of diffraction-grating patches lit by a point light. Units are card millimetres (the photo
+// window is mapped onto a 63 mm wide card), so pattern pitch looks the same on every screen size.
 //
-// Output is light only (diffraction colour + sparkle glints), meant for `.blendMode(.plusLighter)` over the
+// Output is light only (diffraction colour, mirror, glints), meant for `.blendMode(.plusLighter)` over the
 // photo. It never covers text: the card draws its price and clock on a layer above this one.
 
 #include <metal_stdlib>
@@ -56,15 +56,30 @@ float3 spectral(float w) {
     return c * f;
 }
 
-struct Foil { float m; float2 g; float d; float2 t; float r; float spark; };
+struct Foil { float m; float2 g; float d; float2 t; float r; float z; float gold; float sat; float spark; };
 
-// The starlight pattern: grain patches radiating from a hub, with four-point stars on a 9 mm lattice.
-Foil starlight(float2 p) {
+Foil base() {
     Foil f;
-    f.g = float2(cos(.6), sin(.6)); f.d = 1250.; f.t = float2(0.); f.r = .06; f.spark = 0.;
-    // grain: every holographic foil is a mosaic of tiny grating patches
-    // grain: the grating's direction and pitch drift smoothly across the foil (no hard patch edges at phone scale)
-    f.g = rot(f.g, (fbm(p * .35) - .5) * 1.6); f.d *= .9 + .2 * fbm(p * .5 + 11.); f.t += (float2(fbm(p * .6 + 3.), fbm(p * .6 + 7.)) - .5) * .05;
+    f.m = 1.; f.g = float2(1., 0.); f.d = 1100.; f.t = float2(0.); f.r = .06; f.z = 0.; f.gold = 0.; f.sat = 1.;
+    f.spark = 0.;
+    return f;
+}
+
+float2 dirA(float a) { return float2(cos(a), sin(a)); }
+
+// Every holographic foil is a mosaic of grating patches. At phone scale hard patch edges read as blocks, so the
+// grating's direction, pitch and facet tilt drift smoothly instead.
+void grain(thread Foil &f, float2 p, float s, float jit, float tilt) {
+    f.g = rot(f.g, (fbm(p * s) - .5) * jit);
+    f.d *= .9 + .2 * fbm(p * s + 11.);
+    f.t += (float2(fbm(p * s * 1.7 + 3.), fbm(p * s * 1.7 + 7.)) - .5) * tilt;
+}
+
+// 1999 Base Set starlight: grain radiating from a hub, four-point stars on a 9 mm lattice. Live lots.
+Foil starlight(float2 p) {
+    Foil f = base();
+    f.g = dirA(.6); f.d = 1250.; f.r = .06;
+    grain(f, p, .35, 1.6, .05);
     f.m = .5 * (.75 + .5 * fbm(p * .9));
     float2 o = p - float2(52., 4.);
     f.m *= .72 + .28 * smoothstep(-.5, .5, sin(atan2(o.y, o.x) * 9. + 1.3));
@@ -87,16 +102,65 @@ Foil starlight(float2 p) {
     return f;
 }
 
+// Refractor: one grating radiating from a point far below the card, so a rainbow band sweeps across as it tilts.
+Foil refractor(float2 p, float2 card) {
+    Foil f = base();
+    f.g = normalize(p - float2(card.x * .5, card.y * 3.2)); f.d = 1150.; f.z = .35;
+    grain(f, p, .5, .2, .01);
+    return f;
+}
+
+// Cracked ice: 7 mm shards, each its own grating and facet tilt, bright silver along the cracks.
+Foil crackedIce(float2 p) {
+    Foil f = base();
+    float2 cg = floor(p / 7.); float b1 = 1e9, b2 = 1e9; float2 id = float2(0.);
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        float2 c = cg + float2(float(i), float(j)); float2 ctr = (c + h22(c + 41.)) * 7.;
+        float dd = length(p - ctr);
+        if (dd < b1) { b2 = b1; b1 = dd; id = c; } else if (dd < b2) b2 = dd;
+    }
+    f.g = dirA(h21(id + 42.) * PI); f.d = 900. + 800. * h21(id + 43.); f.t = (h22(id + 44.) - .5) * .35; f.z = .5;
+    if (b2 - b1 < .14) { f.g = float2(0.); f.t = float2(0.); f.z = 1.2; f.r = .1; f.m = .8; }
+    return f;
+}
+
+// Etched gold: gold leaf with an engraved hatch; no rainbow, a warm mirror that catches the light.
+Foil etchedGold(float2 p) {
+    Foil f = base();
+    float hatch = sin((p.x * .7 + p.y) * 4. + 6. * fbm(p * .06));
+    f.t = (float2(vn(p * 1.4 + 81.), vn(p * 1.4 + 37.)) - .5) * .22 + hatch * .05;
+    f.g = float2(0.); f.z = 1.3; f.r = .05; f.gold = 1.;
+    f.m = .85 + .15 * hatch;
+    return f;
+}
+
+// Superfractor: a gold spiral grating around the middle of the card.
+Foil superfractor(float2 p, float2 card) {
+    Foil f = base();
+    float2 o = p - card * .5; float r = length(o) + 1e-3; float th = atan2(o.y, o.x);
+    f.g = dirA(th + 1.1); f.d = 1250.; f.gold = .75; f.z = .8;
+    f.m = .8 + .2 * cos((th + log(r) * 2.2) * 8.);
+    return f;
+}
+
+Foil pattern(int k, float2 p, float2 card) {
+    if (k == 1) return refractor(p, card);
+    if (k == 2) return crackedIce(p);
+    if (k == 3) return etchedGold(p);
+    if (k == 4) return superfractor(p, card);
+    return starlight(p);
+}
+
 } // namespace foil
 
 /// `size`: the layer's size in points. `light`: where the light sits, -1...1 on each axis (tilt or touch).
-/// `strength`: 0...1, how far the lot is toward its close.
-[[ stitchable ]] half4 nukeStarlight(float2 position, half4 color, float2 size, float2 light, float strength) {
+/// `strength`: 0...1. `kind`: 0 starlight, 1 refractor, 2 cracked ice, 3 etched gold, 4 superfractor.
+[[ stitchable ]] half4 nukeFoil(float2 position, half4 color, float2 size, float2 light, float strength, float kind) {
     using namespace foil;
     float mm = 63. / max(size.x, 1.);                       // a 63 mm wide card
     float2 cardSize = size * mm;
     float2 p = position * mm;
-    Foil f = starlight(p);
+    Foil f = pattern(int(kind + .5), p, cardSize);
     f.d *= 1.45;
 
     float2 C = cardSize * .5;
@@ -108,12 +172,23 @@ Foil starlight(float2 p) {
     float nh = max(dot(n, H), 0.), vh = max(dot(V, H), 0.);
     float F = .62 + .38 * pow(1. - vh, 5.);
 
+    // the mirror: a tight highlight off the foil (GGX), tinted gold on gold foils
+    float a2 = f.r * f.r; float dn = nh * nh * (a2 - 1.) + 1.; float D = a2 / (PI * dn * dn);
+    float spec = min(D * .02, 6.);
+    float3 metal = mix(float3(.92, .94, .97), float3(1., .76, .30), f.gold);
+    float3 col = metal * spec * f.z * .35 * F;
+    col += metal * f.gold * (.16 + .5 * pow(nh, 12.)) * F;  // gold leaf glows warm even off the highlight
+
     // first three diffraction orders off the grating
-    float2 q = S.xy - S.z * f.t;
-    float hg = dot(q, f.g), hp = dot(q, float2(-f.g.y, f.g.x));
-    float env = exp(-hp * hp / (.028 + f.r * f.r * .8));
-    float3 dc = spectral(f.d * abs(hg)) + .55 * spectral(f.d * abs(hg) / 2.) + .3 * spectral(f.d * abs(hg) / 3.);
-    float3 col = dc * env * 1.7 * F;
+    if (dot(f.g, f.g) > .5) {
+        float2 q = S.xy - S.z * f.t;
+        float hg = dot(q, f.g), hp = dot(q, float2(-f.g.y, f.g.x));
+        float env = exp(-hp * hp / (.028 + f.r * f.r * .8));
+        float3 dc = spectral(f.d * abs(hg)) + .55 * spectral(f.d * abs(hg) / 2.) + .3 * spectral(f.d * abs(hg) / 3.);
+        float lum = dot(dc, float3(.333));
+        dc = mix(float3(lum), dc, clamp(f.sat, 0., 1.4));
+        col += dc * env * 1.7 * F * mix(float3(1.), float3(1., .82, .5), f.gold);
+    }
     col += float3(1.) * pow(nh, 900.) * 3. * f.spark;        // the glint of a star facing the light
     col += float3(.9, .93, .97) * pow(nh, 18.) * .12;       // soft sheen where the light falls
     // Text never sits on foil: the light fades out over the bottom of the window, where the price and clock are.
