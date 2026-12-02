@@ -311,6 +311,16 @@ enum FixtureBackend {
             if ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_SOURCE"] == "failure" {
                 return (400, Data(#"{"message":"fixture source read failed"}"#.utf8))
             }
+            if ProcessInfo.processInfo.environment["NUKE_FIXTURE_BID_TIMELINE"] != nil {
+                return ok("""
+                [{"id":"00000000-0000-4000-8000-00000000b101","vehicle_id":"\(navigationVehicleId)",
+                  "source_url":"https://bringatrailer.com/listing/fixture/","posted_at":"2026-11-27T10:00:00Z",
+                  "author_username":"fixture_seller","comment_text":"A retained source entry.","comment_type":"comment","bid_amount":null,
+                  "auction_event_id":"00000000-0000-4000-8000-00000000a201",
+                  "canonical":{"id":"00000000-0000-4000-8000-00000000a201"},
+                  "vehicles":{"id":"\(navigationVehicleId)","status":"active","deleted_at":null}}]
+                """)
+            }
             let pageMode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_SOURCE"] ?? ""
             if pageMode.hasPrefix("pages") {
                 guard items.contains(where: { $0.name == "order" && $0.value == "posted_at.desc.nullslast,id.asc.nullslast" }) else {
@@ -464,6 +474,60 @@ enum FixtureBackend {
     private static func reader(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         let signedIn = persona != .visitor
         switch name {
+        case "lot_order_book_read" where scenario == "social-browse" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_BID_TIMELINE"] != nil:
+            guard (args["p_auction_event_id"] as? String)?.lowercased() == "00000000-0000-4000-8000-00000000a201" else {
+                return (400, Data(#"{"message":"wrong fixture episode"}"#.utf8))
+            }
+            if ProcessInfo.processInfo.environment["NUKE_FIXTURE_BID_TIMELINE"] == "many" {
+                let rows = (1...18).map { n -> String in
+                    let id = String(format: "00000000-0000-4000-8000-%012x", 0xb300 + n)
+                    let native = 1000 + n
+                    return """
+                    {"seq":\(n),"bid_comment_id":"\(id)","native_comment_id":"\(native)",
+                     "source_url":"https://bringatrailer.com/listing/fixture/#comment-\(native)",
+                     "posted_at":"2026-11-27T10:00:00Z","db_recorded_at":"2026-11-27T10:00:01Z","amount":"\(n * 100)"}
+                    """
+                }.joined(separator: ",")
+                return ok("""
+                {"state":"partial","reason":"retained_keyed_known_inputs_only","contract_version":1,
+                 "method_id":"captured_bid_path","method_version":1,"vehicle_id":"\(navigationVehicleId)",
+                 "auction_event_id":"00000000-0000-4000-8000-00000000a201",
+                 "source_url":"https://bringatrailer.com/listing/fixture/","measured_at":"2026-11-28T12:00:00Z",
+                 "snapshot_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","knowledge_mode":"current_recorded_state",
+                 "complete_external_capture":false,"historical_forecast_receipt":false,"final_sale_price_used_as_input":false,
+                 "event_cutoff":"2026-11-28T12:00:00Z","recorded_cutoff":"2026-11-28T12:00:00Z",
+                 "close_at_as_currently_recorded":"2026-12-01T12:00:00Z","window_from":"2026-11-17T12:00:00Z",
+                 "window_basis":"recorded_close_minus_14_days_not_observed_opening",
+                 "amount_context":{"basis":"current_lot_fields_not_historical_qualification","currency_state":"unknown","currency_code":null,"currency_source":null},
+                 "summary":{"bid_count":18},"coverage":{"eligible_bid_states":18},"states":[\(rows)]}
+                """)
+            }
+            let vehicle = ProcessInfo.processInfo.environment["NUKE_FIXTURE_BID_TIMELINE"] == "wrong-vehicle"
+                ? "00000000-0000-4000-8000-000000009999" : navigationVehicleId
+            let currency = ProcessInfo.processInfo.environment["NUKE_FIXTURE_BID_TIMELINE"] == "currency"
+                ? #"{"basis":"current_lot_fields_not_historical_qualification","currency_state":"recorded_claim","currency_code":"USD","currency_source":"fixture"}"#
+                : #"{"basis":"current_lot_fields_not_historical_qualification","currency_state":"unknown","currency_code":null,"currency_source":null}"#
+            return ok("""
+            {"state":"partial","reason":"retained_keyed_known_inputs_only","contract_version":1,
+             "method_id":"captured_bid_path","method_version":1,"vehicle_id":"\(vehicle)",
+             "auction_event_id":"00000000-0000-4000-8000-00000000a201",
+             "source_url":"https://bringatrailer.com/listing/fixture/","measured_at":"2026-11-28T12:00:00Z",
+             "snapshot_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","knowledge_mode":"current_recorded_state",
+             "complete_external_capture":false,"historical_forecast_receipt":false,"final_sale_price_used_as_input":false,
+             "event_cutoff":"2026-11-28T12:00:00Z","recorded_cutoff":"2026-11-28T12:00:00Z",
+             "close_at_as_currently_recorded":"2026-12-01T12:00:00Z","window_from":"2026-11-17T12:00:00Z",
+             "window_basis":"recorded_close_minus_14_days_not_observed_opening",
+             "amount_context":\(currency),
+             "summary":{"bid_count":3},"coverage":{"eligible_bid_states":3},
+             "states":[
+               {"seq":1,"bid_comment_id":"00000000-0000-4000-8000-00000000b301","native_comment_id":"123",
+                "source_url":"https://bringatrailer.com/listing/fixture/#comment-123","posted_at":"2026-11-27T10:00:00Z","db_recorded_at":"2026-11-27T10:00:01Z","amount":"2500"},
+               {"seq":2,"bid_comment_id":"00000000-0000-4000-8000-00000000b302","native_comment_id":null,
+                "source_url":"https://bringatrailer.com/listing/fixture/","posted_at":"2026-11-27T11:00:00Z","db_recorded_at":"2026-11-27T11:00:01Z","amount":"3000"},
+               {"seq":3,"bid_comment_id":"00000000-0000-4000-8000-00000000b303","native_comment_id":"456",
+                "source_url":"https://bringatrailer.com/listing/fixture/#comment-456","posted_at":"2026-11-27T12:00:00Z","db_recorded_at":"2026-11-27T12:00:01Z","amount":"3500"}]
+            }
+            """)
         case "get_vehicle_engagement" where scenario == "social-browse":
             guard (args["p_vehicle_id"] as? String)?.lowercased() == navigationVehicleId else {
                 return (400, Data(#"{"message":"wrong fixture vehicle"}"#.utf8))
