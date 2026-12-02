@@ -12,6 +12,7 @@ final class BrowsePagingUITests: XCTestCase {
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": scenario,
                                  "NUKE_FIXTURE_ANALOGS": analogs]
         app.launch()
+        waitForForeground(app)
         return app
     }
 
