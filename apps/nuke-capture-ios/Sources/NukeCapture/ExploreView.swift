@@ -262,7 +262,7 @@ struct ExploreView: View {
         NavigationStack {
             Group {
                 if landingMode == .map {
-                    marketLanding.overlay {
+                    marketLanding.accessibilityHidden(isSearching).overlay {
                         if isSearching {
                             VStack(alignment: .leading, spacing: 0) {
                                 if let mapZIP {
@@ -343,7 +343,7 @@ struct ExploreView: View {
             Group {
                 switch landingMode {
                 case .metros:  metroList
-                case .map:     MarketMapView(query: $query, selectedZIP: $mapZIP, searchAll: { allAreas = true })
+                case .map:     MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas, searchAll: { allAreas = true })
                 case .treemap: MarketTreemapView()
                 // The open board from market_pulse_live, the reader the web Market tab stands on.
                 case .feed:    ExploreFeedView().padding(.top, 52)

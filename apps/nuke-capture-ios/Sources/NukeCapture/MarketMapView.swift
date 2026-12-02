@@ -14,8 +14,9 @@ struct CountySelection: Identifiable {
 struct MarketMapView: View {
     @Binding var query: String
     @Binding var selectedZIP: String?
+    let searchingArea: Bool
     let searchAll: () -> Void
-    var body: some View { CountyZIPDrill(query: $query, selectedZIP: $selectedZIP, searchAll: searchAll) }
+    var body: some View { CountyZIPDrill(query: $query, selectedZIP: $selectedZIP, searchingArea: searchingArea, searchAll: searchAll) }
 }
 
 // County-tagged public observations are a different grain from the map snapshot.
@@ -849,6 +850,7 @@ struct CountyZIPDrill: View {
     @State private var areas: [MKOverlay] = []
     @State private var areaLabels: [ZIPAreaLabel] = []
     @Binding var selectedZIP: String?
+    let searchingArea: Bool
     let searchAll: () -> Void
     @State private var showInfo = false
     @State private var showGaps = false
@@ -930,8 +932,9 @@ struct CountyZIPDrill: View {
         return MKMapRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
     }
 
-    init(query: Binding<String>, selectedZIP: Binding<String?>, searchAll: @escaping () -> Void) {
+    init(query: Binding<String>, selectedZIP: Binding<String?>, searchingArea: Bool, searchAll: @escaping () -> Void) {
         _selectedZIP = selectedZIP
+        self.searchingArea = searchingArea
         self.searchAll = searchAll
         _query = query
         #if DEBUG
@@ -1065,7 +1068,7 @@ struct CountyZIPDrill: View {
             .background(.ultraThinMaterial)
         }
         .overlay {
-            if let zip = selectedZIP, RecordedZIPSearch.isVehicleTerm(query) {
+            if searchingArea, let zip = selectedZIP, RecordedZIPSearch.isVehicleTerm(query) {
                 RecordedZIPSearch(zip: zip, counties: selectedCounties(for: zip).sorted(), term: query, make: make,
                                   window: period, datedGroup: selectedGroup,
                                   datesComplete: selectedZIPComplete(zip) && !projectionBusy,
@@ -1074,9 +1077,9 @@ struct CountyZIPDrill: View {
                     .padding(.top, 52)
             }
         }
-        .onSubmit(of: .search) { searchZIP() }
+        .onSubmit(of: .search) { if searchingArea { searchZIP() } }
         .onChange(of: query) { _, value in
-            if CountyLocationRow.zip(value) != nil { searchZIP() }
+            if searchingArea, CountyLocationRow.zip(value) != nil { searchZIP() }
         }
         .sheet(isPresented: $showMakePicker) { MakePickerSheet(selected: $make, makes: availableMakes) }
         .sheet(isPresented: $showDates) { MapDateWindowPicker(window: $period, earliest: earliest, latest: latest, undatedRecords: observations.filter { $0.auctionClock.date == nil }.count) }
