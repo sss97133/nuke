@@ -45,3 +45,11 @@ it('does not turn an untrusted source URL into an executable link', () => {
   const html = renderToStaticMarkup(<SoldContext comps={[{...records[1], source_url:'javascript:alert(1)'}]} subject={subject} />);
   expect(html).not.toContain('javascript:');
 });
+
+it('names a known sold price basis on the comparable line and leaves unknown bases unlabeled', () => {
+  const labeled = renderToStaticMarkup(<SoldContext comps={[{...records[1], sold_basis: 'hammer'}]} subject={subject} />);
+  expect(labeled).toContain('$291,000 hammer');
+  const unlabeled = renderToStaticMarkup(<SoldContext comps={[{...records[1], sold_basis: 'status'}]} subject={subject} />);
+  expect(unlabeled).toContain('$291,000');
+  expect(unlabeled).not.toContain('$291,000 status');
+});

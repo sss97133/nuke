@@ -39,19 +39,23 @@ vi.mock('./useMarketRowDetails', async importOriginal => ({
 }));
 vi.mock('../../hooks/usePageTitle', () => ({ usePageTitle: () => {} }));
 vi.mock('./RecordedSalesComparison', () => ({
-  default: () => <section aria-label="Recorded sales comparison">Recorded sales chart</section>,
+  default: ({lens,onLensChange}: any) => <section aria-label="Recorded sales comparison" data-sales-lens={JSON.stringify(lens)}>Recorded sales chart
+    {lens?.recordedFamily?.conflictingScope&&<button onClick={()=>onLensChange({recordedFamily:{...lens.recordedFamily,conflictingScope:false},drill:null})}>Resolve sampled sales group</button>}
+    {!lens?.recordedFamily?.conflictingScope&&lens?.recordedFamily?.unsupportedFilters?.length>0&&<button onClick={()=>onLensChange({recordedFamily:{...lens.recordedFamily,unsupportedFilters:[]},drill:null})}>Clear sampled configuration</button>}
+  </section>,
   MarketScopeControls: ({ make, onMakeChange, onViewChange, children }: any) => <>
     <span>Comparison scope {make ?? 'all'}</span>
     <button onClick={() => onViewChange('sales')}>Use recorded sales view</button>
     <button onClick={() => onViewChange('inventory')}>Use inventory view</button>
     <button onClick={() => onMakeChange('FORD')}>Choose Ford cohort</button>
+    <button onClick={() => onMakeChange('FORD','descriptive:70000000-0000-4000-8000-000000000001')}>Choose Ford model year</button>
     <button onClick={() => onMakeChange(null)}>Choose all live makes</button>
     {children}
   </>,
 }));
 vi.mock('../../components/PrefetchLink', () => ({ PrefetchLink: ({ to, ...props }: any) => <a href={to} {...props} /> }));
 
-import MarketPulse, { closeGroup, matchesFamilyScope } from './MarketPulse';
+import MarketPulse, { closeGroup, lotHasThumbnail, lotStillLive, matchesFamilyScope } from './MarketPulse';
 import { currentBidDistribution, type LiveAuction } from './useMarketPulse';
 
 
@@ -59,12 +63,12 @@ let root: Root, container: HTMLDivElement;
 const HOUR = 3_600_000;
 function lot(id: string, make: string, bid: number | null, hours: number): LiveAuction {
   return { id, make, currentBid: bid, endsAt: Date.now() + hours * HOUR, year: 2000, model: 'Local fixture',
-    updatedAt: Date.now(), listedAt: Date.now() - 2 * HOUR, imageUrl: null, noReserve: false,
+    updatedAt: Date.now(), listedAt: Date.now() - 2 * HOUR, imageUrl: `https://example.com/lot/${id}.jpg`, noReserve: false,
     listingUrl: `https://bringatrailer.com/listing/local-fixture-${id}/`, title: id, band: null, house: 'bringatrailer', currency: 'USD' };
 }
 async function render(query = '') {
   await act(async () => {
-    window.history.replaceState({}, '', '/?' + query);
+    window.history.replaceState({}, '', '/?' + query.replace(/^\?/,''));
     window.dispatchEvent(new PopStateEvent('popstate'));
     root.render(<BrowserRouter><MarketPulse onUnavailable={<div>Existing feed fallback</div>} /></BrowserRouter>);
   });
@@ -299,7 +303,7 @@ describe('market answer -> supporting lots', () => {
     await click('Bid sounds on');
     expect(button('Bid sounds off').getAttribute('aria-pressed')).toBe('false');
   });
-  it('drills recorded model labels into exactly their records and replaces inventory when switching views', async () => {
+  it('keeps the selected recorded model while changing between inventory and outcomes', async () => {
     fixture.pulse.data.auctions[0].model = 'Recorded model A';
     fixture.pulse.data.auctions[1].model = 'Recorded model B';
     fixture.pulse.data.auctions[2].model = 'Recorded model B';
@@ -310,10 +314,10 @@ describe('market answer -> supporting lots', () => {
     expect(container.querySelector('[aria-label="Inventory drill path"]')?.textContent).toContain('Recorded model B');
     await click('Use recorded sales view');
     expect(window.location.search).toContain('view=sales');
-    expect(window.location.search).not.toContain('model=');
+    expect(window.location.search).toContain('model=Recorded+model+B');
     expect(container.querySelector('[aria-label="Live lots"]')).toBeNull();
     await click('Use inventory view');
-    expect(boardTitles()).toEqual(['first', 'unknown', 'later']);
+    expect(boardTitles()).toEqual(['first', 'unknown']);
   });
   it('attaches its map observer when an initially loading population becomes available', async () => {
     const data = fixture.pulse.data; fixture.pulse.data = undefined; fixture.pulse.isLoading = true;
@@ -692,7 +696,9 @@ describe('inline market row inspection', () => {
     fixture.pulse.data = { ...fixture.pulse.data, auctions: [fixture.pulse.data.auctions[1]] };
     await render(window.location.search.slice(1));
     const row = container.querySelector(`[data-vehicle-id="${id}"]`)!;
-    expect(row.textContent).toContain('Awaiting result');
+    expect(row.textContent).toContain('Ended');
+    expect(row.textContent).not.toContain('left');
+    expect(row.textContent).not.toContain('Awaiting result');
     expect(row.nextElementSibling?.id).toBe(`lot-inspection-${id}`);
     await click('Close listing evidence');
     expect(container.querySelector(`[data-vehicle-id="${id}"]`)).toBeNull();
@@ -914,8 +920,12 @@ describe('every live house on one board', () => {
     const gbp = container.querySelector('[data-vehicle-id="cc-gbp"]')!;
     expect(gbp.textContent).toContain('£44,694');
     expect(gbp.textContent).not.toContain('$44,694');
-    expect(gbp.querySelector('.market-lot-house')?.textContent).toBe('Collecting Cars');
-    expect(container.querySelector('[data-vehicle-id="bat-1"] .market-lot-house')?.textContent).toBe('BaT');
+    const gbpMark = gbp.querySelector('.market-lot-house img');
+    expect(gbpMark?.getAttribute('alt')).toBe('Collecting Cars');
+    expect(gbpMark?.getAttribute('src')).toBe('/source-logos/collecting-cars.png');
+    const batMark = container.querySelector('[data-vehicle-id="bat-1"] .market-lot-house img');
+    expect(batMark?.getAttribute('alt')).toBe('BaT');
+    expect(batMark?.getAttribute('src')).toBe('/source-logos/bat.png');
   });
   it('filters by house, counts each house, and states the scope', async () => {
     await render();
@@ -1032,5 +1042,83 @@ describe('every live house on one board', () => {
     expect(ticks.length).toBe(4);
     expect(new Set(ticks).size).toBe(4);
     expect(container.querySelector('.market-stock__tag')?.textContent).toBe('$45.60M');
+  });
+});
+
+it('keeps the descriptive scope URL and clears the previous contributor snapshot on cohort change',async()=>{
+ await render('?view=sales&make=PORSCHE&day=2026-10-03&series=selected&salesOffset=20&salesSnapshot='+('a'.repeat(32))+'&salesOutcome=sold');
+ await act(async()=>[...container.querySelectorAll('button')].find(b=>b.textContent==='Choose Ford model year')!.click());
+ const params=new URLSearchParams(window.location.search);expect(params.get('make')).toBe('FORD');expect(params.get('salesScope')).toBe('descriptive:70000000-0000-4000-8000-000000000001');
+ for(const key of ['day','series','salesOffset','salesSnapshot','salesOutcome'])expect(params.has(key)).toBe(false);
+});
+
+it('preserves the keyed family/year scope when switching to outcomes and clears the previous source receipt',async()=>{
+ const key='95000000-0000-4000-8000-000000000001';
+ await render('?make=PORSCHE&family='+key+'&family_name=911&year=2000&era=2000-2000&salesScope=descriptive:old&day=2026-10-03&series=selected&salesOffset=20&salesSnapshot='+('a'.repeat(32)));
+ await click('Use recorded sales view');
+ const params=new URLSearchParams(window.location.search);
+ expect(params.get('family')).toBe(key);expect(params.get('year')).toBe('2000');expect(params.get('era')).toBe('2000-2000');
+ for(const k of ['salesScope','day','series','salesOffset','salesSnapshot'])expect(params.has(k)).toBe(false);
+ const lens=JSON.parse(container.querySelector('[data-sales-lens]')!.getAttribute('data-sales-lens')!);
+ expect(lens.recordedFamily).toEqual({familyKey:key,familyName:'911',year:'2000',era:'2000-2000',model:null,unsupportedFilters:[],conflictingScope:false});
+});
+
+it('requires a separate action to clear configuration after choosing the vehicle family over a conflicting sales group',async()=>{
+ const family='95000000-0000-4000-8000-000000000001';
+ await render('?view=sales&make=PORSCHE&family='+family+'&family_name=911&year=2000&salesScope=descriptive:old&axis=drive&facet=2WD&truck_drive=2WD');
+ await click('Resolve sampled sales group');
+ let p=new URLSearchParams(window.location.search);expect(p.has('salesScope')).toBe(false);
+ expect(p.get('family')).toBe(family);expect(p.get('year')).toBe('2000');expect(p.get('facet')).toBe('2WD');expect(p.get('truck_drive')).toBe('2WD');
+ let lens=JSON.parse(container.querySelector('[data-sales-lens]')!.getAttribute('data-sales-lens')!);expect(lens.recordedFamily.unsupportedFilters).toEqual(['facet','truck_drive']);
+ await click('Clear sampled configuration');p=new URLSearchParams(window.location.search);
+ for(const key of ['axis','facet','truck_drive'])expect(p.has(key)).toBe(false);
+ expect(p.get('family')).toBe(family);expect(p.get('year')).toBe('2000');
+});
+it('clears dependent configuration when the user explicitly chooses another make',async()=>{
+ await render('?view=sales&make=PORSCHE&family=old&axis=drive&facet=2WD&truck_drive=2WD');
+ await click('Choose Ford cohort');const p=new URLSearchParams(window.location.search);
+ expect(p.get('make')).toBe('FORD');for(const key of ['family','axis','facet','truck_drive'])expect(p.has(key)).toBe(false);
+});
+it('treats a label-only family URL as an unkeyed scope rather than a make population',async()=>{
+ await render('view=sales&make=PORSCHE&family_name=911');
+ const lens=JSON.parse(container.querySelector('[data-sales-lens]')!.getAttribute('data-sales-lens')!);
+ expect(lens.recordedFamily.familyKey).toBeNull();expect(lens.recordedFamily.familyName).toBe('911');
+});
+
+describe('home live rows (WEB-05)', () => {
+  it('treats a missing or blank image URL as no thumbnail, and two seconds as no longer live', () => {
+    expect(lotHasThumbnail('https://example.com/car.jpg')).toBe(true);
+    expect(lotHasThumbnail('  ')).toBe(false);
+    expect(lotHasThumbnail(null)).toBe(false);
+    expect(lotHasThumbnail(undefined)).toBe(false);
+    const now = Date.parse('2026-10-03T12:00:00Z');
+    expect(lotStillLive(now + 2_000, now)).toBe(true);
+    expect(lotStillLive(now + 1_999, now)).toBe(false);
+    expect(lotStillLive(now, now)).toBe(false);
+  });
+  it('hides a lot with no thumbnail and keeps every visible row pictured', async () => {
+    fixture.pulse.data.auctions = [
+      { ...lot('with-photo', 'PORSCHE', 1000, 2) },
+      { ...lot('blank', 'PORSCHE', 2000, 1), imageUrl: null },
+      { ...lot('empty', 'PORSCHE', 3000, 3), imageUrl: '   ' },
+    ];
+    await render('make=PORSCHE');
+    expect(boardTitles()).toEqual(['with-photo']);
+    expect(container.querySelector('[data-vehicle-id="with-photo"] .market-thumb')?.getAttribute('src')).toBe('https://example.com/lot/with-photo.jpg');
+    expect(container.querySelector('[data-vehicle-id="blank"]')).toBeNull();
+    expect(container.querySelector('[data-vehicle-id="empty"]')).toBeNull();
+  });
+  it('hides a leftover one-second clock instead of showing 0m 01s left', async () => {
+    fixture.pulse.data.auctions = [
+      { ...lot('almost-over', 'PORSCHE', 66500, 1 / 3600) }, // 1 second
+      { ...lot('still-open', 'PORSCHE', 1000, 0.5) },
+    ];
+    await render('make=PORSCHE');
+    expect(container.querySelector('[data-vehicle-id="almost-over"]')).toBeNull();
+    const open = container.querySelector('[data-vehicle-id="still-open"]')!;
+    expect(open.textContent).toContain('left');
+    expect(open.textContent).not.toContain('0m 01s');
+    expect(open.textContent).not.toContain('Awaiting result');
+    expect(open.querySelector('.market-thumb')?.getAttribute('src')).toBe('https://example.com/lot/still-open.jpg');
   });
 });
