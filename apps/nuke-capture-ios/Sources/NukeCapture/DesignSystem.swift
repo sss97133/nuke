@@ -537,6 +537,8 @@ struct NukeVehicleCard<Footer: View>: View {
     var detail: String? = nil
     var price: NukeCardPrice? = nil
     var badge: NukeCardBadge? = nil
+    /// Starlight foil over the photo while the lot is open (`CardFinish.live`); light only, under every mark.
+    var finish: CardFinish? = nil
     var showsChevron = false
     /// Replaces the photo (Explore's pager, a garage reel). The caller sizes and clips it.
     var media: AnyView? = nil
@@ -611,6 +613,7 @@ struct NukeVehicleCard<Footer: View>: View {
                 .frame(maxWidth: .infinity)
                 .aspectRatio(aspect, contentMode: .fit)
                 .overlay { NukePhoto(url: photoURL, maxPixel: maxPixel ?? pixels) }
+                .cardFoil(finish)
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
     }

@@ -1764,7 +1764,8 @@ struct LiveBoardView: View {
         NukeVehicleCard(size: .board, photoURL: Self.heroURL(lot.imageUrl), maxPixel: Self.heroMaxPixel,
                         name: lot.headline,
                         price: bid.map { NukeCardPrice(label: lot.noReserve ? "Bid · no reserve" : "Bid",
-                                                       amount: Self.bidNumber($0)) }) {
+                                                       amount: Self.bidNumber($0)) },
+                        finish: CardFinish.live(endsAt: lot.endsAtDate, now: ServerClock.now(now))) {
             HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
                 if bid == nil {
                     Text(lot.noReserve ? "No bids yet · no reserve" : "No bids yet")

@@ -201,6 +201,12 @@ struct ExplorePagerCard: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
             }
+            // Starlight while the lot is open, under the price and the clock (CardFoil.swift).
+            .overlay {
+                if selected.kind == .photos, item.kind == .live, let finish = CardFinish.live(endsAt: item.endsAt) {
+                    CardFoilLayer(finish: finish)
+                }
+            }
             // The price, clock and doors sit still on the card while only the photos page underneath. They show
             // on the photo pages; the map and clock pages are their own content.
             .overlay(alignment: .bottom) {
