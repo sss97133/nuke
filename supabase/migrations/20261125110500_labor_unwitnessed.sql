@@ -21,6 +21,10 @@
 -- Dry run against live 2026-11-24 (pg_temp copy): see the PR.
 -- Test: supabase/sql/test_vehicle_labor_appraisal_unwitnessed.sql (PG17).
 --
+-- REBASED 2026-12-02 (never applied): labor_fold_v1 moved the body to vehicle_labor_appraisal_compute(uuid); the patch targets it
+-- when present (same anchors, verified against the live body md5 a366c2bc), else the reader. CREATE OR REPLACE keeps its grants.
+-- The new reader logic key changes, so stored folds re-fold once.
+--
 -- REVERT. Swap each anchor and replacement below and EXECUTE the body; set counts_in back and restore the CHECK.
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
@@ -28,6 +32,7 @@ SET statement_timeout = '60s';
 DO $patch$
 DECLARE
   d text;
+  fn regprocedure;
   n integer;
   i integer;
   lit_old text := $l$'unwitnessed_purchase'$l$;
@@ -78,10 +83,13 @@ DECLARE
   anchors text[];
   repls text[];
 BEGIN
-  d := pg_get_functiondef('public.vehicle_labor_appraisal(uuid)'::regprocedure);
+  -- After labor_fold_v1 (20261125153000) the computation lives in vehicle_labor_appraisal_compute and
+  -- vehicle_labor_appraisal is the stored-fold reader; before it, the reader holds the body. Patch whichever holds it.
+  fn := coalesce(to_regprocedure('public.vehicle_labor_appraisal_compute(uuid)'), 'public.vehicle_labor_appraisal(uuid)'::regprocedure);
+  d := pg_get_functiondef(fn);
   IF position('labor_unwitnessed_v1' IN d) > 0 THEN RETURN; END IF;
   IF position('labor_names_v1' IN d) = 0 THEN
-    RAISE EXCEPTION 'vehicle_labor_appraisal is not at 20261125073000; rebase this migration';
+    RAISE EXCEPTION '% is not at 20261125073000; rebase this migration', fn;
   END IF;
   n := (length(d) - length(replace(d, lit_old, ''))) / length(lit_old);
   IF n <> 13 THEN RAISE EXCEPTION 'labor unwitnessed: % unwitnessed_purchase literals, expected 13', n; END IF;

@@ -12,7 +12,7 @@ CREATE FUNCTION public.organization_vehicle_link_grants(p_vehicle_id uuid, p_lin
 RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = p_vehicle_id AND v.user_id = p_linker)
 $$;
-CREATE FUNCTION public.vehicle_image_gallery_eligible(i public.vehicle_images)
+CREATE OR REPLACE FUNCTION public.vehicle_image_gallery_eligible(i public.vehicle_images)
 RETURNS boolean LANGUAGE sql STABLE AS $$
   SELECT coalesce(i.is_sensitive, false) = false
      AND coalesce(i.ai_scan_metadata ->> 'fixture_withheld', 'false') <> 'true'

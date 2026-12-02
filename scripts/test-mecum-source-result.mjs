@@ -323,7 +323,7 @@ test('anonymous and signed-in callers cannot access protected preview source', a
   const payload = Buffer.from(JSON.stringify({ role: 'authenticated', sub: '00000000-0000-4000-8000-000000000001', exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');
   const token = header + '.' + payload + '.' + es256(header + '.' + payload);
   const user = previewFixture(), r = await user.run({}, token);
-  assert.equal(r.status, 403); assert.equal(r.body.reason, 'service_role_required'); assert.equal(user.requests.length, 0);
+  assert.equal(r.status, 403); assert.equal(r.body.reason, 'admins only'); assert.equal(user.requests.filter((r) => r.path !== '/rest/v1/admin_users').length, 0);
 });
 test('write/queue/URL options and invalid capture selectors refuse before source access', async () => {
   for (const body of [{ dry_run: false }, { snapshot_id: 'not-uuid' }, { force: true }, { use_queue: true }, { url: previewUrl }, { vehicle_id: previewId }]) {
