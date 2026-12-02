@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS public.comment_question_rules (
 ALTER TABLE public.comment_question_rules ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS comment_question_rules_read ON public.comment_question_rules;
 CREATE POLICY comment_question_rules_read ON public.comment_question_rules FOR SELECT USING (true);
+GRANT SELECT ON public.comment_question_rules TO anon, authenticated, service_role;
 
 INSERT INTO public.comment_question_rules (rule_key, kind, topic, pattern, note) VALUES
  ('q_mark',            'question', NULL, '\?', 'literal question mark'),
@@ -45,8 +46,8 @@ INSERT INTO public.comment_question_rules (rule_key, kind, topic, pattern, note)
  ('t_drive',  'topic', 'drivetrain',      '\m(transmission|trans|gearbox|countershaft|muncie|gear\s+ratio|gears?|rear\s*end|axle|differential|motor|engine|block|cam|carb|carburetor|exhaust|clutch|455|400)\M', NULL),
  ('t_docs',   'topic', 'documents_title', '\m(documentation|documents?|receipts?|records?|title|paperwork|invoices?|phs|build\s+sheet|mileage|miles)\M', NULL),
  ('t_int',    'topic', 'interior',        '\m(interior|seats?|seat\s+panels?|door\s+panels?|dash|carpet|headliner|dyed|died|dye|upholstery|vinyl)\M', NULL),
- ('t_prov',   'topic', 'provenance',      '\m(original|numbers|matching|clone|tribute|sd|super\s+duty|vin|history|owners?)\M', NULL),
- ('t_video',  'topic', 'video_photos',    '\m(video|videos|video''s|walk\s*around|cold\s+start|pictures?|pics?|photos?|images?)\M', NULL)
+ ('t_prov',   'topic', 'provenance',      '\m(numbers[\s-]+matching|matching\s+numbers|clone|tribute|super\s+duty|sd[\s-]?455|vin|previous\s+owners?|ownership\s+history)\M', NULL),
+ ('t_video',  'topic', 'video_photos',    '\m(video|videos|video''s|walk\s*around|walkaround|cold\s+start|running\s+footage|youtube)\M', NULL)
 ON CONFLICT (rule_key, version) DO NOTHING;
 
 -- Deterministic classifier. Returns {is_question, question_rules[], topics[], joke, rule_version}.
@@ -141,7 +142,7 @@ CREATE OR REPLACE FUNCTION public.lot_comment_answer_drafts_v1(p_auction_event_i
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'public','pg_temp' AS $f$
 DECLARE v_vehicle uuid; v_owner uuid; v_out jsonb := '[]'::jsonb; c record; v_cls jsonb; v_topic text;
   v_testimony jsonb; v_receipts jsonb; v_work jsonb; v_verdicts jsonb; v_cites jsonb; v_lines text[]; v_needs jsonb;
-  v_conf text; v_n_q int := 0; v_n_ev int := 0; v_n_tes int := 0; v_n_need int := 0; v_rx text;
+  v_codes jsonb := '[]'; v_refs jsonb; v_conf text; v_n_q int := 0; v_n_ev int := 0; v_n_tes int := 0; v_n_need int := 0; v_rx text;
 BEGIN
   SELECT e.vehicle_id INTO v_vehicle FROM public.auction_events e WHERE e.id = p_auction_event_id;
   IF v_vehicle IS NULL THEN RAISE EXCEPTION 'auction event not found'; END IF;
@@ -163,6 +164,9 @@ BEGIN
     v_n_q := v_n_q + 1;
     EXIT WHEN v_n_q > p_limit;
     v_cites := '[]'; v_lines := ARRAY[]::text[]; v_needs := '[]';
+    -- Gallery photo numbers the commenter refers to ("Pictures 470 and 471"): returned as listing-gallery refs.
+    SELECT coalesce(jsonb_agg(DISTINCT m[1]::int), '[]') INTO v_refs
+      FROM regexp_matches(coalesce(substring(lower(c.comment_text) FROM '(?:pictures?|pics?|photos?|images?|#)\s*[0-9][0-9 ,&and#]*'),''), '([0-9]{1,4})', 'g') m;
     FOR v_topic IN SELECT jsonb_array_elements_text(CASE WHEN jsonb_array_length(v_cls->'topics') = 0 THEN '["general"]'::jsonb ELSE v_cls->'topics' END)
     LOOP
       v_rx := public.lot_comment_topic_regex_v1(v_topic);
@@ -182,6 +186,17 @@ BEGIN
          WHERE w.vehicle_id = v_vehicle AND v_rx IS NOT NULL AND li.task_description ~* v_rx
          ORDER BY li.line_number LIMIT 6) s;
       v_verdicts := '[]';
+      IF v_topic = 'drivetrain' THEN
+        -- Cast / stamped numbers read off photos (not keyword hits): trans case, tail housing, block, heads, axle.
+        SELECT coalesce(jsonb_agg(jsonb_build_object('kind','code_reading','reading_kind',k.kind,'code',k.code,'reading_id',k.id,
+                 'origin_table',k.origin_table,'origin_id',k.origin_id)), '[]')
+          INTO v_codes FROM (
+            SELECT DISTINCT ON (r.kind, r.code) r.* FROM public.vehicle_code_readings r
+             WHERE r.vehicle_id = v_vehicle AND r.state = 'active'
+               AND (r.kind ~ '(_casting|_stamp|_stamp_code)$' OR r.kind IN ('axle_ratio','rear_axle_ratio'))
+             ORDER BY r.kind, r.code, r.confidence DESC NULLS LAST) k;
+      ELSE v_codes := '[]';
+      END IF;
       IF v_topic IN ('drivetrain','provenance') THEN
         SELECT coalesce(jsonb_agg(jsonb_build_object('kind','claim_verdict','id',d.id,'claim',d.claim_key,'component',d.component,'verdict',d.verdict,'note',d.note)), '[]')
           INTO v_verdicts FROM (
@@ -189,14 +204,21 @@ BEGIN
              WHERE vehicle_id = v_vehicle ORDER BY claim_key, component, created_at DESC) d
          WHERE d.verdict IN ('proven','likely','contradicts');
       END IF;
-      v_cites := v_cites || v_testimony || v_receipts || v_work || v_verdicts;
+      v_cites := v_cites || v_testimony || v_receipts || v_work || v_verdicts || v_codes;
       IF jsonb_array_length(v_testimony) > 0 THEN
         v_lines := v_lines || (SELECT array_agg('Owner states: ' || (e->>'statement')) FROM jsonb_array_elements(v_testimony) e);
       END IF;
-      IF jsonb_array_length(v_receipts) + jsonb_array_length(v_work) > 0 THEN
-        v_lines := v_lines || format('Records on file (%s): %s receipt line(s) and %s work-order line(s), e.g. "%s".', v_topic,
-          jsonb_array_length(v_receipts), jsonb_array_length(v_work),
-          coalesce(v_receipts->0->>'text', v_work->0->>'text'));
+      IF jsonb_array_length(v_work) > 0 THEN
+        v_lines := v_lines || format('Work orders on file (%s): %s line(s), e.g. "%s".', v_topic, jsonb_array_length(v_work), v_work->0->>'text');
+      END IF;
+      IF jsonb_array_length(v_receipts) > 0 THEN
+        -- A receipt shows a part was bought, not that it was installed; it never makes an answer 'evidenced' alone.
+        v_lines := v_lines || format('Parts bought (%s, receipts show purchase, not installation): %s line(s), e.g. "%s".', v_topic,
+          jsonb_array_length(v_receipts), v_receipts->0->>'text');
+      END IF;
+      IF jsonb_array_length(v_codes) > 0 THEN
+        v_lines := v_lines || ('Numbers read from photos: ' || (SELECT string_agg(replace(e->>'reading_kind','_',' ') || ' ' || (e->>'code'), ', ')
+          FROM jsonb_array_elements(v_codes) e) || '.');
       END IF;
       IF jsonb_array_length(v_verdicts) > 0 THEN
         v_lines := v_lines || (SELECT array_agg(format('Claim check %s / %s: %s.', e->>'claim', e->>'component', e->>'verdict')) FROM jsonb_array_elements(v_verdicts) e);
@@ -205,8 +227,11 @@ BEGIN
         v_needs := v_needs || jsonb_build_array(jsonb_build_object('topic', v_topic, 'prompt', public.lot_comment_topic_prompt_v1(v_topic)));
       END IF;
     END LOOP;
+    -- 'evidenced' needs documentary evidence (work order, claim verdict, numbers read from photos) for every topic
+    -- the owner has not covered; receipts are purchase records and only ever count as partial.
     v_conf := CASE
-      WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(v_cites) e WHERE e->>'kind' <> 'owner_testimony') AND jsonb_array_length(v_needs) = 0 THEN 'evidenced'
+      WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(v_cites) e WHERE e->>'kind' IN ('work_order_line','claim_verdict','code_reading'))
+           AND jsonb_array_length(v_needs) = 0 THEN 'evidenced'
       WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(v_cites) e WHERE e->>'kind' <> 'owner_testimony') THEN 'partial_needs_owner'
       WHEN jsonb_array_length(v_cites) > 0 AND jsonb_array_length(v_needs) = 0 THEN 'owner_testimony_only'
       ELSE 'needs_owner' END;
@@ -215,7 +240,7 @@ BEGIN
       'comment_id', c.id, 'bat_comment_id', c.bat_comment_id, 'author', c.author_username, 'posted_at', c.posted_at,
       'question', c.comment_text,
       'comment_url', CASE WHEN c.bat_comment_id IS NOT NULL THEN rtrim(coalesce(c.source_url,''),'/') || '/#comment-' || c.bat_comment_id END,
-      'topics', v_cls->'topics', 'joke', v_cls->'joke', 'question_rules', v_cls->'question_rules',
+      'gallery_photo_refs', v_refs, 'topics', v_cls->'topics', 'joke', v_cls->'joke', 'question_rules', v_cls->'question_rules',
       'draft', CASE WHEN array_length(v_lines,1) IS NULL THEN NULL
                     ELSE '@' || c.author_username || ' ' || array_to_string(v_lines, ' ') END,
       'confidence', v_conf, 'citations', v_cites, 'needs_owner', v_needs));

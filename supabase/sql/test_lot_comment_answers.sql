@@ -19,6 +19,7 @@ CREATE TABLE public.receipt_items (id uuid PRIMARY KEY DEFAULT gen_random_uuid()
 CREATE TABLE public.work_orders (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid);
 CREATE TABLE public.work_order_line_items (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), work_order_id uuid, line_number int, task_description text);
 CREATE TABLE public.vehicle_claim_verdicts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, claim_key text, component text, verdict text, note text, created_at timestamptz DEFAULT now());
+CREATE TABLE public.vehicle_code_readings (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, kind text, code text, state text, origin_table text, origin_id uuid, confidence numeric);
 CREATE SCHEMA net; CREATE TABLE net._http_response (id bigint, status_code int, content text, error_msg text);
 \ir ../migrations/20261202050000_lot_comment_answers.sql
 
@@ -48,7 +49,11 @@ INSERT INTO public.auction_events VALUES ('20000000-0000-0000-0000-000000000001'
 INSERT INTO public.auction_comments (auction_event_id, bat_comment_id, author_username, comment_text) VALUES
   ('20000000-0000-0000-0000-000000000001', 1, 'a', 'Please advise if the rear quarters were replaced.'),
   ('20000000-0000-0000-0000-000000000001', 2, 'b', 'were all of the interior panels died from white to black?'),
-  ('20000000-0000-0000-0000-000000000001', 3, 'c', 'Nice build.');
+  ('20000000-0000-0000-0000-000000000001', 3, 'c', 'Nice build.'),
+  ('20000000-0000-0000-0000-000000000001', 4, 'd', 'Pictures 470 and 471 worry me, please advise on the transmission.');
+INSERT INTO public.vehicle_code_readings (vehicle_id, kind, code, state, origin_table) VALUES
+  ('10000000-0000-0000-0000-000000000001', 'trans_case_casting', '3851325', 'active', 'vehicle_observations'),
+  ('10000000-0000-0000-0000-000000000001', 'trans_model', 'M22', 'active', 'vehicle_observations');
 INSERT INTO public.receipts (id, vehicle_id, vendor_name) VALUES ('30000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'v');
 INSERT INTO public.receipt_items (receipt_id, line_number, description) VALUES ('30000000-0000-0000-0000-000000000001', 1, 'Black door panel set');
 
@@ -66,7 +71,12 @@ DO $$ DECLARE d jsonb; BEGIN
      IS DISTINCT FROM public.record_owner_testimony_v1('10000000-0000-0000-0000-000000000001', 'interior', 'Original seat panels were SEM-dyed.') THEN
     RAISE EXCEPTION 'testimony not idempotent'; END IF;
   d := public.lot_comment_answer_drafts_v1('20000000-0000-0000-0000-000000000001');
-  IF (d->>'questions')::int <> 2 THEN RAISE EXCEPTION 'want 2 questions: %', d; END IF;
+  IF (SELECT e->>'confidence' FROM jsonb_array_elements(d->'items') e WHERE e->>'bat_comment_id' = '2') = 'evidenced' THEN RAISE EXCEPTION 'receipt alone made evidenced %', d; END IF;
+  IF (SELECT e->'gallery_photo_refs' FROM jsonb_array_elements(d->'items') e WHERE e->>'bat_comment_id' = '4') <> '[470, 471]'::jsonb THEN RAISE EXCEPTION 'gallery refs %', d; END IF;
+  IF position('trans case casting 3851325' IN (SELECT e->>'draft' FROM jsonb_array_elements(d->'items') e WHERE e->>'bat_comment_id' = '4')) = 0
+     OR position('M22' IN (SELECT e->>'draft' FROM jsonb_array_elements(d->'items') e WHERE e->>'bat_comment_id' = '4')) > 0 THEN RAISE EXCEPTION 'code readings %', d; END IF;
+  IF (public.classify_comment_question_v1('You have pics before primer in original paint')->'topics') ?| array['video_photos','provenance'] THEN RAISE EXCEPTION 'topic over-tag'; END IF;
+  IF (d->>'questions')::int <> 3 THEN RAISE EXCEPTION 'want 3 questions: %', d; END IF;
   IF NOT (SELECT e->'needs_owner' @> '[{"topic":"body_paint"}]' FROM jsonb_array_elements(d->'items') e WHERE e->>'bat_comment_id' = '1') THEN RAISE EXCEPTION 'q1 %', d; END IF;
   IF position('Owner states: Original seat panels were SEM-dyed.' IN (SELECT e->>'draft' FROM jsonb_array_elements(d->'items') e WHERE e->>'bat_comment_id' = '2')) = 0 THEN RAISE EXCEPTION 'testimony not in draft %', d; END IF;
 END $$;
