@@ -446,7 +446,7 @@ test('canonical service preview defaults to no writes or inference and ignores f
 test('anonymous and signed-in user cannot become protected qualification writers',async()=>{
   const noAuth=fixture();assert.equal((await noAuth.run({},null)).status,401);assert.equal(noAuth.requests.length,0);
   const token=userToken();
-  const user=fixture();assert.equal((await user.run({},token)).status,403);assert.equal(user.requests.length,0);
+  const user=fixture();assert.equal((await user.run({},token)).status,403);assert.equal(user.requests.filter(r=>r.path!=='/rest/v1/admin_users').length,0);
 });
 test('qualification source disagreement, private parents and invalid batch boundary do not mutate',async()=>{
   for(const patch of [{sold_amount:20000},{sold_on:'2025-06-14'}]){
@@ -559,7 +559,7 @@ test('generic batch cannot elevate a signed-in or service caller into protected 
   const user=userToken();
   for(const token of ['svc-test',user]){
     const f=fixture(),r=await f.proxy({observations:[{mode:'source_sale_qualification',vehicle_id:vehicleId,dry_run:false}]},token);
-    assert.equal(r.status,403);assert.equal(f.requests.length,0);assert.equal(f.writes.length,0);
+    assert.equal(r.status,403);assert.equal(f.requests.filter(r=>r.path!=='/rest/v1/admin_users').length,0);assert.equal(f.writes.length,0);
   }
 });
 
@@ -789,6 +789,6 @@ test('source queue remains service-only before claim or raw access',async()=>{
  const token=userToken();
  for(const actor of ['',token]){
   const f=fixture({sourceQueue:true});const r=await f.run(queueBody,actor);
-  assert([401,403].includes(r.status));assert.equal(f.requests.length,0);assert.equal(f.writes.length,0);
+  assert([401,403].includes(r.status));assert.equal(f.requests.filter(r=>r.path!=='/rest/v1/admin_users').length,0);assert.equal(f.writes.length,0);
  }
 });

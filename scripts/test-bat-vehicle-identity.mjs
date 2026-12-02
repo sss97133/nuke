@@ -46,7 +46,7 @@ async function exercise(conflict=false,provided=true,liveStream=false){
  };
  const writer=(name,id)=>{events.push({writer:name,vehicleId:id});};
  const stubs={
-  '../_shared/writeGuard.ts':{requireWriteAuth:async()=>null},
+  '../_shared/writeGuard.ts':{requireWriteAuth:async()=>null,requireAdminOrService:async()=>null},
   '../_shared/supabaseKeys.ts':{projectSecretKey:()=> 'fixture-secret'},
   '../_shared/batUpsertWithProvenance.ts':{batchUpsertWithProvenance:async(_db,id)=>{writer('provenance',id);return {stats:{}};},quarantineRecord:async()=>assert.fail('unexpected quarantine')},
   '../_shared/observationWriter.ts':{writeObservation:async(_db,p)=>writer('observation',p.vehicleId)},
