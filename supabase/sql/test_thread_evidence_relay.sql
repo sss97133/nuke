@@ -68,6 +68,7 @@ CREATE TABLE public.bat_rep_lot_stub (vehicle_id uuid REFERENCES public.vehicles
 CREATE FUNCTION public.bat_rep_live_lots() RETURNS TABLE (monitor_id uuid, vehicle_id uuid, listing_url text)
   LANGUAGE sql STABLE AS $$ SELECT NULL::uuid, vehicle_id, listing_url FROM public.bat_rep_lot_stub $$;
 CREATE FUNCTION public.vehicle_user_has_access(uuid, uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+CREATE TABLE public.device_attributions (image_id uuid UNIQUE REFERENCES public.vehicle_images(id), contributor_id uuid, updated_at timestamptz);
 CREATE FUNCTION public.vehicle_viewer_tied(uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$;
 CREATE TABLE public.work_sessions (vehicle_id uuid REFERENCES public.vehicles(id), session_date date);
 CREATE TABLE public.vehicle_timeline_events (vehicle_id uuid REFERENCES public.vehicles(id), event_date date);
@@ -237,3 +238,21 @@ SELECT pg_temp.ok('contribution days and work dates leave sensitive photos to ti
   AND (SELECT prosrc LIKE '%AND (is_sensitive IS NOT TRUE OR v_money)%' FROM pg_proc WHERE proname = 'get_vehicle_work_dates'));
 SELECT pg_temp.ok('a received photo is external, like a contributor upload',
   (SELECT bool_and(is_external) FROM public.vehicle_images WHERE source = 'imessage_thread'));
+
+-- 20261202233000: the witness is named only on a linked thread; device rows point at the witness ---------------------------
+UPDATE public.thread_vehicle_links SET witness_contributor_id = '00000000-0000-0000-0000-0000000000c1', witness_basis = 'sole_open_contributor_invite'
+ WHERE handle_sha256 = repeat('b', 64);
+INSERT INTO public.device_attributions (image_id) SELECT id FROM public.vehicle_images WHERE file_hash = repeat('d', 64);
+\ir ../migrations/20261202233000_thread_relay_witness_on_link.sql
+\ir ../migrations/20261202233000_thread_relay_witness_on_link.sql
+SELECT pg_temp.ok('a review or rejected link names no witness',
+  NOT EXISTS (SELECT 1 FROM public.thread_vehicle_links WHERE status <> 'linked' AND witness_contributor_id IS NOT NULL));
+SELECT pg_temp.ok('a new review proposal names no witness',
+  public.thread_relay_propose_link_v1('00000000-0000-0000-0000-00000000000f', repeat('f', 64), NULL,
+    '00000000-0000-0000-0000-0000000000a1', 'operator_named_rep_lot', '{"message_guid":"g7"}', now()) ->> 'witness_contributor_id' IS NULL);
+SELECT pg_temp.ok('upgraded to linked, it gains the witness',
+  public.thread_relay_propose_link_v1('00000000-0000-0000-0000-00000000000f', repeat('f', 64), NULL,
+    '00000000-0000-0000-0000-0000000000a1', 'operator_opened_thread_on_rep_lot', '{"message_guid":"g6"}', now()) ->> 'witness_contributor_id'
+    = '00000000-0000-0000-0000-0000000000c1');
+SELECT pg_temp.ok('a landed photo''s device row points at the witness',
+  (SELECT contributor_id = '00000000-0000-0000-0000-0000000000c1' FROM public.device_attributions));
