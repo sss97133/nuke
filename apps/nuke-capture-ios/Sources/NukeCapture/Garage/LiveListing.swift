@@ -42,6 +42,8 @@ struct LiveListing: Equatable, Identifiable {
     /// Owner-only in-market matches from in_market_buyers_v1. Empty for visitors or on RPC failure.
     let inMarketBuyers: [InMarketBuyers.Row]
     let evidence: [LiveEvidence]
+    /// Owner-only questions with evidence-cited drafts from lot_comment_answer_drafts_v1. Empty for visitors.
+    var commentAnswers: [CommentsToAnswer.Item] = []
 
     var id: String { exportId }
 
@@ -150,6 +152,8 @@ struct LiveListingSources: Equatable {
     var comments: [PossibleBuyers.Comment] = []
     /// Garage vehicle id -> in_market_buyers_v1 rows. Empty when the RPC is unavailable.
     var inMarketBuyers: [String: [InMarketBuyers.Row]] = [:]
+    /// auction_events id -> lot_comment_answer_drafts_v1 items. Empty unless the reader owns the vehicle.
+    var commentAnswers: [String: [CommentsToAnswer.Item]] = [:]
 }
 
 enum LiveListingResolve {
@@ -223,7 +227,8 @@ enum LiveListingResolve {
                 auctionEventId: event?.id,
                 sourceURLs: Set(LiveListingURL.variants(export.url) + LiveListingURL.variants(event?.sourceURL))),
             inMarketBuyers: sources.inMarketBuyers[export.vehicleId] ?? [],
-            evidence: unique(evidence)
+            evidence: unique(evidence),
+            commentAnswers: event.flatMap { sources.commentAnswers[$0.id.lowercased()] } ?? []
         )
     }
 

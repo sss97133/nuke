@@ -65,9 +65,12 @@ export async function scopedObservation(rpc: Rpc, caller: CallerContext | undefi
     kind: args.kind,
     content_text: args.content_text || null,
     structured_data: structured,
-    confidence_score: args.confidence_score || 0.5,
+    confidence_score: args.confidence_score ?? 0.5,
+    // ingest-observation rejects a body with no observed_at (400); the tool leaves it optional, so default to now.
+    observed_at: args.observed_at || new Date().toISOString(),
     source_url: args.source_url || null,
   };
+  if (args.source_identifier) body.source_identifier = args.source_identifier;
   if (isServiceCaller(caller)) {
     body.submitted_by_user_id = args.submitted_by_user_id || null;
     return { body, ownerConfirmedDropped: false };

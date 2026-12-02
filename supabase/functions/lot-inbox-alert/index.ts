@@ -2,7 +2,8 @@
  * lot-inbox-alert: one digest to the rep of a live BaT lot when an inbox item goes stale or a new one lands in the
  * final window. What is due, to whom and when is decided in SQL (lot_inbox_alert_due_v1, rule row
  * lot_inbox_alert_policy: waking hours, stale minutes, final-window hours, gap between digests); this function only
- * resolves the recipient's email, sends through the outbound gate (_shared/outbound.ts) and records the outcome
+ * resolves the recipient (policy channel 'sms': the profile phone, falling back to the account email when none is on
+ * file; 'email': the account email), sends through the outbound gate (_shared/outbound.ts) and records the outcome
  * (lot_inbox_alert_record_v1). The gate decides whether anything leaves: in internal_only mode a recipient not on
  * OUTBOUND_ALLOWLIST gets a 'held' outbox row and no message. Nothing here writes to BaT or to anyone but the rep.
  * Caller: cron lot-inbox-alert (service key). Migration 20261202201500_lot_inbox.sql.
@@ -36,6 +37,20 @@ export function digestText(items: Item[]): { subject: string; text: string } {
   return { subject, text: `${lines.join("\n\n")}\n\nThread: ${url}\nYou post the replies; nothing is posted for you.` };
 }
 
+// A text is short: a count line, the oldest few items in one line each, the thread link. Drafts stay in the inbox.
+export function smsText(items: Item[], max = 3): string {
+  const stale = items.filter((i) => i.reason === "open_over_sla").length;
+  const fresh = items.length - stale;
+  const head = `BaT thread: ${[stale ? `${stale} waiting over 2 h` : "", fresh ? `${fresh} new in the final day` : ""]
+    .filter(Boolean).join(", ")}`;
+  const lines = items.slice(0, max).map((i, n) => {
+    const c = i.comment.replace(/\s+/g, " ").trim();
+    return `${n + 1}) @${i.author ?? "?"} ${i.kind}: ${c.length > 70 ? `${c.slice(0, 67)}...` : c}`;
+  });
+  const more = items.length > max ? [`+${items.length - max} more`] : [];
+  return [head, ...lines, ...more, items[0]?.listing_url ?? ""].filter(Boolean).join("\n");
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const denied = await requireWriteAuth(req, { headers: corsHeaders });
@@ -56,18 +71,26 @@ Deno.serve(async (req) => {
   const ids = items.map((i) => i.inbox_id);
   const reasons = items.map((i) => ({ inbox_id: i.inbox_id, reason: i.reason }));
   const { data: user, error: uErr } = await db.auth.admin.getUserById(due.recipient_user_id);
-  const to = user?.user?.email ?? null;
-  if (uErr || !to) {
-    await db.rpc("lot_inbox_alert_record_v1", { p_item_ids: ids, p_reasons: reasons, p_channel: "email",
-      p_status: "failed", p_error: `no email for the rep: ${uErr?.message ?? "empty"}` });
-    return json({ sent: false, reason: "no_email" }, 200);
+  const email = user?.user?.email ?? null;
+  let phone: string | null = null;
+  if (due.channel === "sms") {
+    const { data: prof } = await db.from("profiles").select("phone, phone_number").eq("id", due.recipient_user_id)
+      .maybeSingle();
+    phone = (prof?.phone || prof?.phone_number || "").trim() || null;
   }
-  const { subject, text } = digestText(items);
-  const result = await sendOutbound({ channel: "email", to, subject, text, caller: "lot-inbox-alert",
+  const channel: "sms" | "email" = phone ? "sms" : "email";
+  const to = phone ?? email;
+  if ((uErr && !phone) || !to) {
+    await db.rpc("lot_inbox_alert_record_v1", { p_item_ids: ids, p_reasons: reasons, p_channel: channel,
+      p_status: "failed", p_error: `no phone or email for the rep: ${uErr?.message ?? "empty"}` });
+    return json({ sent: false, reason: "no_recipient" }, 200);
+  }
+  const { subject, text } = channel === "sms" ? { subject: undefined, text: smsText(items) } : digestText(items);
+  const result = await sendOutbound({ channel, to, subject, text, caller: "lot-inbox-alert",
     context: `lot_inbox items ${ids.length}` });
   const status = result.sent ? "sent" : result.held ? "held" : result.status === "suppressed" ? "suppressed" : "failed";
   const { error: rErr } = await db.rpc("lot_inbox_alert_record_v1", { p_item_ids: ids, p_reasons: reasons,
-    p_channel: "email", p_status: status, p_outbox_id: result.outboxId ?? null, p_error: result.error ?? result.reason ?? null });
+    p_channel: channel, p_status: status, p_outbox_id: result.outboxId ?? null, p_error: result.error ?? result.reason ?? null });
   if (rErr) return json({ error: `lot_inbox_alert_record_v1: ${rErr.message}`, status }, 500);
-  return json({ sent: result.sent, status, items: ids.length });
+  return json({ sent: result.sent, status, channel, items: ids.length });
 });

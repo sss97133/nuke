@@ -247,7 +247,7 @@ Provider prices and subscription limits are not established by this dated invent
 | Commission optimizer | `widget-commission-optimizer` (**not deployed**; source removed 2026-04-06) with `{"vehicle_id": "..."}` | Commission structure + margin analysis |
 | Deal readiness | `widget-deal-readiness` (**not deployed**; source removed 2026-04-06) with `{"vehicle_id": "..."}` | Checklist-based deal closing readiness |
 | Geographic arbitrage | `widget-geographic-arbitrage` (**not deployed**; source removed 2026-04-06) with `{"vehicle_id": "..."}` | Regional price differential analysis |
-| Map data (choropleth/points/histogram) | `map-vehicles` with `mode=state\|county\|points\|histogram` | Supports bbox, zoom, time_start/end, make, year/price filters. Temporal county uses VLO county_fips index. |
+| Map data (choropleth/points/histogram) | `map-vehicles` with `mode=state\|county\|points\|histogram\|zip_vehicles` | Supports bbox, zoom, time_start/end, make, year/price filters. Temporal county uses VLO county_fips index. |
 | County detail (vehicles, makes, platforms) | `get_county_detail(p_fips)` RPC | Returns JSONB: top 20 vehicles, make distribution, platform breakdown |
 | Make geographic density | `get_make_heatmap(p_make)` RPC | Returns county-level density for a specific make from mv_make_geographic_density |
 | Nearby vehicles | `find_vehicles_near(p_lat, p_lng, p_radius_miles)` RPC | Spatial search on vehicles.gps_latitude/longitude |

@@ -13,7 +13,10 @@ struct CountySelection: Identifiable {
 
 struct MarketMapView: View {
     @Binding var query: String
-    var body: some View { CountyZIPDrill(query: $query) }
+    @Binding var selectedZIP: String?
+    let searchingArea: Bool
+    let searchAll: () -> Void
+    var body: some View { CountyZIPDrill(query: $query, selectedZIP: $selectedZIP, searchingArea: searchingArea, searchAll: searchAll) }
 }
 
 // County-tagged public observations are a different grain from the map snapshot.
@@ -388,7 +391,7 @@ struct ReprojectThrottle {
     mutating func fired(at now: Date = Date()) { lastFire = now }
 }
 
-private enum ZIPLocationReader {
+enum ZIPLocationReader {
     static func fetchCounts(fips: String) async throws -> [ZIPCountRow] {
         try await SupabaseService.client.rpc("map_zip_counts", params: ["p_fips": [fips]]).execute().value
     }
@@ -441,6 +444,35 @@ private enum ZIPLocationReader {
         // made the measured complete public read take 13.267s rather than 3.947s.
         if let after { request = request.gt("id", value: after) }
         return try await request.order("id", ascending: true).limit(size).execute().value
+    }
+
+    /// Date search needs only the named vehicles' listing witnesses. The public ZIP
+    /// reader rechecks the exact observation IDs after the canonical clock resolves.
+    static func datedListingWitnesses(vehicles: [UUID], counties: [String], window: MapObservationWindow) async throws -> [UUID] {
+        let ids = vehicles.map { $0.uuidString.lowercased() }
+        var rows: [CountyLocationRow] = []
+        let pageSize = 250
+        repeat {
+            try Task.checkCancellation()
+            var select = SupabaseService.client.from("vehicle_location_observations")
+                .select("id,source_type,source_url,vehicles!inner(id,status,deleted_at)")
+                .in("vehicle_id", values: ids).in("county_fips", values: counties)
+                .eq("source_type", value: "listing").gte("confidence", value: 0.5)
+            if let last = rows.last { select = select.gt("id", value: last.id.uuidString.lowercased()) }
+            let page: [CountyLocationRow] = try await select.order("id").limit(pageSize).execute().value
+            rows.append(contentsOf: page)
+            if page.count < pageSize { break }
+        } while true
+        let parents = try await readClocks(rows: rows)
+        return try rows.compactMap { original in
+            guard original.isEligible, AuctionLocationClock.sourceKey(original.source_url) != nil else { return nil }
+            guard let parent = parents[original.vehicles.id],
+                  max(parent.auction_events.count, parent.vehicle_events.count, parent.bat_listings.count) < 1_000
+            else { throw URLError(.cannotParseResponse) }
+            var row = original
+            row.auctionClock = AuctionLocationClock.resolve(row, parent: parent)
+            return window.includes(row) ? row.id : nil
+        }
     }
 
     static func readClocks(rows: [CountyLocationRow]) async throws -> [UUID: AuctionClockParent] {
@@ -846,7 +878,9 @@ struct CountyZIPDrill: View {
     @State private var searchIssue: String?
     @State private var areas: [MKOverlay] = []
     @State private var areaLabels: [ZIPAreaLabel] = []
-    @State private var selectedZIP: String?
+    @Binding var selectedZIP: String?
+    let searchingArea: Bool
+    let searchAll: () -> Void
     @State private var showInfo = false
     @State private var showGaps = false
     @State private var showDates = false
@@ -880,6 +914,7 @@ struct CountyZIPDrill: View {
     /// unless a date window is applied or the counts RPC is not deployed.
     private var windowFast: Bool { period != .all && period.isServerEligible && reader.activityAvailable != false }
     private var rowCounties: Set<String> {
+        if searchingArea, selectedZIP != nil, RecordedZIPSearch.isVehicleTerm(query) { return [] }
         if (period == .all && reader.countsAvailable == false) || (period != .all && !windowFast) { return Set(readCounties) }
         guard let zip = selectedZIP else { return [] }
         return Set(readCounties.filter { fips in
@@ -902,11 +937,15 @@ struct CountyZIPDrill: View {
     private var geometryFailed: Bool { readCounties.contains { reader.partitions[$0]?.geometryFailed == true } }
     private var complete: Bool { !readCounties.isEmpty && !loading && !failed }
 
-    private func selectedZIPComplete(_ zip: String) -> Bool {
-        guard !geometryLoading, !geometryFailed else { return false }
-        let members = readCounties.filter { fips in
+    private func selectedCounties(for zip: String) -> [String] {
+        readCounties.filter { fips in
             reader.partitions[fips]?.areas.contains { ($0 as? MKShape)?.title == zip } == true || CountyEvidenceSummary.zipCounties[zip] == fips
         }
+    }
+
+    private func selectedZIPComplete(_ zip: String) -> Bool {
+        guard !geometryLoading, !geometryFailed else { return false }
+        let members = selectedCounties(for: zip)
         return !members.isEmpty && members.allSatisfy { reader.partitions[$0]?.complete == true }
     }
 
@@ -923,7 +962,10 @@ struct CountyZIPDrill: View {
         return MKMapRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
     }
 
-    init(query: Binding<String>) {
+    init(query: Binding<String>, selectedZIP: Binding<String?>, searchingArea: Bool, searchAll: @escaping () -> Void) {
+        _selectedZIP = selectedZIP
+        self.searchingArea = searchingArea
+        self.searchAll = searchAll
         _query = query
         #if DEBUG
         if let fips = ProcessInfo.processInfo.environment["NUKE_DEBUG_COUNTY"] {
@@ -996,7 +1038,7 @@ struct CountyZIPDrill: View {
                 if period != .all { Text("\(period.displayLabel) · auction close dates, UTC").font(.caption2).foregroundStyle(.secondary) }
                 if !scale.needsPreciseEvidence && !counts.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Vehicles per ZIP").font(.caption2).foregroundStyle(.secondary)
+                        Text("Vehicles by reported ZIP").font(.caption2).foregroundStyle(.secondary)
                         HStack(spacing: 12) {
                             ForEach(Array(ZIPMapPalette.labels.enumerated()), id: \.offset) { bin, title in
                                 HStack(spacing: 4) {
@@ -1024,7 +1066,7 @@ struct CountyZIPDrill: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("ZIP \(zip)").font(.headline)
-                            Text(selectedGroup.map { "\($0.vehicles.count.formatted()) vehicles · explore sources and vehicle mix" }
+                            Text(selectedGroup.map { "\($0.vehicles.count.formatted()) vehicles with a reported ZIP" }
                                  ?? (selectedZIPComplete(zip) ? "No matching location evidence" : "Reading this area's evidence"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -1055,9 +1097,17 @@ struct CountyZIPDrill: View {
             .padding(.horizontal, 14).padding(.vertical, readCounties.isEmpty ? 0 : 10)
             .background(.ultraThinMaterial)
         }
-        .onSubmit(of: .search) { searchZIP() }
+        .overlay {
+            if searchingArea, let zip = selectedZIP, RecordedZIPSearch.isVehicleTerm(query) {
+                RecordedZIPSearch(zip: zip, counties: selectedCounties(for: zip).sorted(), term: query, make: make,
+                                  window: period,
+                                  showAllDates: { period = .all }, clear: { query = "" }, searchAll: searchAll)
+                    .padding(.top, 52)
+            }
+        }
+        .onSubmit(of: .search) { if searchingArea { searchZIP() } }
         .onChange(of: query) { _, value in
-            if CountyLocationRow.zip(value) != nil { searchZIP() }
+            if searchingArea, CountyLocationRow.zip(value) != nil { searchZIP() }
         }
         .sheet(isPresented: $showMakePicker) { MakePickerSheet(selected: $make, makes: availableMakes) }
         .sheet(isPresented: $showDates) { MapDateWindowPicker(window: $period, earliest: earliest, latest: latest, undatedRecords: observations.filter { $0.auctionClock.date == nil }.count) }
