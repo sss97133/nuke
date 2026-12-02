@@ -7,8 +7,9 @@ Start every session with [`docs/PRODUCT_BRIEF.md`](docs/PRODUCT_BRIEF.md), and f
 ## Merge policy
 
 - Never open a draft PR. Open it ready to merge: `gh pr create` (no `--draft`).
-- Queue the squash merge as soon as the PR exists: `gh pr merge --auto --squash`.
-  The repo has auto-merge on and allows squash only.
+- Merge it the moment every check is green: `gh pr checks <n> --watch --fail-fast && gh pr merge <n> --squash`.
+  Never `--auto` (main has no required checks, so it merges before CI). The merge train takes green PRs left
+  open. See `AGENTS.md`, Merge policy.
 - Standing approval (2026-12-01, 1:44 PM AST): all work discussed with Skylar on
   November 30 and December 1 2026 ships without his individual approval. That
   covers all UI fixes, iOS vehicle card consolidation (NukeVehicleCard), the iOS
