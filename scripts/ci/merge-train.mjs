@@ -92,8 +92,21 @@ function tableRows(t) {
 // dependency "needs X first") run in a READ ONLY transaction against live before the merge, through q.sh. P0001 is the
 // guard refusing; 25006 (a write in a read-only transaction) and errors from objects the same file creates earlier are
 // not refusals. 2026-12-02: #3875 and #3877 merged and their deploys refused on exactly these guards.
+// Only blocks before the file's first DDL or DML statement are pre-apply guards; a $check$/$after$ block after the DDL
+// verifies the migration's own result and always refuses before it has run (fix-red, 2026-12-02: 7 false refusals).
+const DDL = /\b(create|alter|drop|grant|revoke|insert|update|delete|comment\s+on|truncate)\b/i;
 export function doBlocks(sql) {
-  return [...sql.matchAll(/\bdo\s+(\$[a-z_]*\$)[\s\S]*?\1\s*;/gi)].map((m) => m[0]);
+  const s = sql.replace(/--[^\n]*/g, '');
+  const out = [];
+  let rest = '';
+  let last = 0;
+  for (const m of s.matchAll(/\bdo\s+(\$[a-z_]*\$)[\s\S]*?\1\s*;/gi)) {
+    rest += s.slice(last, m.index);
+    last = m.index + m[0].length;
+    if (DDL.test(rest)) break;
+    out.push(m[0]);
+  }
+  return out;
 }
 function guardRefusals(migs) {
   const out = [];
@@ -215,10 +228,8 @@ async function main() {
       // Only the owner's own PRs run their SQL against production, even read-only (the repo is public).
       if (migs.length && p.author?.login === OWNER) {
         const refused = guardRefusals(migs);
-        if (refused.length) {
-          label(n, 'train:guard', `Merge train: this PR's migration guard refuses against live (read-only check):\n${refused.map((r) => '- ' + r).join('\n')}\nRebuild it on the current definition or merge its prerequisite first, push, and remove the \`train:guard\` label.`);
-          skip('guard refuses on live', { refused }); continue;
-        }
+        // No label: a refusal is often a prerequisite PR not yet merged (#3985 needs #3982), which clears by itself.
+        if (refused.length) { skip('guard refuses on live', { refused }); continue; }
       } else if (migs.length) { skip('migration from a non-owner author'); continue; }
       if (migs.length) {
         const mine = new Set(migs.map((m) => m.path));

@@ -357,8 +357,8 @@ idle 6 h whose checks are all green; re-runs CI on a PR whose checks are over 24
 a PR it must not merge: `train:stale-object` (main redefined a function, policy, view or trigger the PR also defines;
 merging would put the older body back live: rebuild it on the current definition) and `train:index` (a plain
 `CREATE INDEX` on a table over 2M rows: pre-build it `CONCURRENTLY`). Before merging an owner PR with a migration it runs
-the migration's `DO` guard blocks against live in a READ ONLY transaction; a guard that refuses gets `train:guard`
-(rebuild on the current definition, or merge the prerequisite first). Remove the label after the fix. A `hold`
+the migration's `DO` guard blocks that precede its first DDL against live in a READ ONLY transaction, and skips the
+PR while one refuses (rebuild it on the current definition, or let its prerequisite merge first). Remove the label after the fix. A `hold`
 label keeps it out. Its decisions are in `~/nuke-logs/merge-train/train.log`.
 
 Standing approval, 2026-12-01 (1:44 PM AST): all work discussed with Skylar on November 30 and

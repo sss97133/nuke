@@ -31,6 +31,6 @@ test('only non-concurrent index builds are held', () => {
 
 test('DO blocks are found whole, with any dollar tag', async () => {
   const { doBlocks } = await import('./merge-train.mjs');
-  const sql = `BEGIN;\nDO $guard$ BEGIN IF x THEN RAISE EXCEPTION 'a; b'; END IF; END $guard$;\ncreate table t();\ndo $$ begin perform 1; end $$;\nCOMMIT;`;
-  assert.deepEqual(doBlocks(sql).map((b) => b.slice(0, 9)), ['DO $guard', 'do $$ beg']);
+  const sql = `BEGIN;\nSET LOCAL lock_timeout = '5s';\n-- create table in a comment\nDO $guard$ BEGIN IF x THEN RAISE EXCEPTION 'a; b'; END IF; END $guard$;\nDO $g2$ BEGIN PERFORM 1; END $g2$;\ncreate table t();\ndo $check$ begin perform 1; end $check$;\nCOMMIT;`;
+  assert.deepEqual(doBlocks(sql).map((b) => b.slice(0, 9)), ['DO $guard', 'DO $g2$ B']);
 });
