@@ -243,8 +243,8 @@ Foil speckle(float2 p) {
     f.g = dirA(.4); f.d = 1150.; grain(f, p, .4, 1.2, .02); f.m = .6;
     float2 c = floor(p / .9); float2 d = p - (c + .2 + .6 * h22(c + 61.)) * .9;
     if (h21(c + 62.) > .86 && length(d) < .22) {
-        f.g = dirA(h21(c + 63.) * PI); f.d = 900. + 700. * h21(c + 64.); f.m = 1.15; f.t = (h22(c + 65.) - .5) * .4;
-        f.spark = .35;
+        f.g = dirA(h21(c + 63.) * PI); f.d = 900. + 700. * h21(c + 64.); f.m = 1.1; f.t = (h22(c + 65.) - .5) * .4;
+        f.spark = .15;
     }
     return f;
 }
@@ -278,6 +278,14 @@ static float3 foilLight(float2 position, float2 size, float2 light, float kind, 
     float2 C0 = cardSize * .5;
     float2 pc = rot(p - C0, cut.x * PI / 180.) + C0 + float2(sheet * 37., sheet * 23.) + cut.yz * 40.;
     Foil f = pattern(int(kind + .5), pc, cardSize, cut.yz);
+    // The set's geometry is a texture in the foil, not a drawing on the photo: its gratings lean toward one smooth
+    // grain, its mirror lines and brightness steps are halved, so the pattern shows as the light moves rather than
+    // as lines printed over the car.
+    Foil sm = base(); sm.g = dirA(cut.x * PI / 180. + .6); grain(sm, pc, .3, 1.2, .02);
+    f.g = normalize(mix(sm.g, f.g, .5) + 1e-4);
+    f.m = mix(1., f.m, .45);
+    f.z *= .5;
+    f.t *= .6;
     f.d *= 1.45;
     f.sat = sat;
     f.gold = max(f.gold, gold);
@@ -336,8 +344,14 @@ static float3 foilLight(float2 position, float2 size, float2 light, float kind, 
     // A real foil card prints its ink over silver foil: where the photo is light the ink is thin and the foil
     // shows, a little greyer than paper, and the rainbow rides on it. Dark ink (the car's body) keeps the photo.
     float keep = 1. - smoothstep(.55, .78, position.y / max(size.y, 1.));
-    float paper = .3 * strength * smoothstep(.35, 1., lum) * keep;
+    float paper = .22 * strength * smoothstep(.4, 1., lum) * keep;
     c = c * (1. - paper) + float3(.62, .65, .70) * paper * .35;
-    c += add * key * 1.8;
+    // Soft light, not paint: the foil's colour works through the photo's own shading, multiplying into the
+    // shadows and lifting the lights, so it reads as depth in the print. A little plain light rides on top for
+    // the glints.
+    float3 L = add * key * 1.6;
+    float3 b = clamp(.5 + L * 1.6, 0., 1.);
+    float3 soft = (1. - 2. * b) * c * c + 2. * b * c;
+    c = soft + L * .22;
     return half4(half3(clamp(c, 0., 1.) * a), color.a);
 }
