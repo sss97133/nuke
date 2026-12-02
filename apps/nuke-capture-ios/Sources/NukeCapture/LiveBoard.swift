@@ -1764,73 +1764,49 @@ struct LiveBoardView: View {
     }
     static let heroMaxPixel: CGFloat = 1280
 
+    /// An auction on the board: the bid beside its label, the countdown, comparable sales and the finish estimate.
     @ViewBuilder private func row(_ lot: LiveAuction) -> some View {
         let est = finishBoard?.currentEstimate(for: lot.id, bid: lot.currentBid, now: ServerClock.now(now))
-        VStack(alignment: .leading, spacing: 0) {
-            // Edge-to-edge 4:3 hero with the price and clock over it, readable at a glance.
-            Color(.secondarySystemFill)
-                .aspectRatio(4 / 3, contentMode: .fit)
-                .overlay {
-                    CachedAsyncImage(url: Self.heroURL(lot.imageUrl), maxPixel: Self.heroMaxPixel) { i in
-                        i.resizable().scaledToFill()
-                    } placeholder: {
-                        Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.tertiary)
+        let bid: Double? = lot.currentBid.flatMap { $0.isFinite ? $0 : nil }
+        NukeVehicleCard(size: .board, photoURL: Self.heroURL(lot.imageUrl), maxPixel: Self.heroMaxPixel,
+                        name: lot.headline,
+                        price: bid.map { NukeCardPrice(label: lot.noReserve ? "Bid · no reserve" : "Bid",
+                                                       amount: Self.bidNumber($0)) },
+                        vehicleId: lot.vehicleUUID?.uuidString,
+                        live: CardFoilLive.strength(endsAt: lot.endsAtDate, now: ServerClock.now(now))) {
+            HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
+                if bid == nil {
+                    Text(lot.noReserve ? "No bids yet · no reserve" : "No bids yet")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if let ends = lot.endsAtDate {
+                    TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                        let soon = ends.timeIntervalSince(ctx.date) < 3600
+                        Text(Self.remaining(ends, now: ctx.date))
+                            .font(.caption.weight(.semibold)).monospacedDigit()
+                            .foregroundStyle(soon ? Color.red : Color.secondary)
                     }
-                }
-                .clipped()
-                .overlay(alignment: .bottom) {
-                    LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 110)
-                        .allowsHitTesting(false)
-                }
-                .overlay(alignment: .bottomLeading) {
-                    HStack(alignment: .lastTextBaseline) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            if let bid = lot.currentBid, bid.isFinite {
-                                Text(Self.bidNumber(bid))
-                                    .font(.system(.title, design: .rounded).weight(.bold)).monospacedDigit()
-                                Text(lot.noReserve ? "current bid · no reserve" : "current bid")
-                                    .font(.caption.weight(.medium)).opacity(0.85)
-                            } else {
-                                Text("No bids yet").font(.title3.weight(.semibold))
-                            }
-                        }
-                        Spacer(minLength: 8)
-                        if let ends = lot.endsAtDate {
-                            TimelineView(.periodic(from: .now, by: 30)) { ctx in
-                                let soon = ends.timeIntervalSince(ctx.date) < 3600
-                                Text(Self.remaining(ends, now: ctx.date))
-                                    .font(.subheadline.weight(.semibold)).monospacedDigit()
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(soon ? Color.red : Color.black.opacity(0.45), in: Capsule())
-                            }
-                        }
-                    }
-                    .foregroundStyle(.white)
-                    .padding(14)
-                }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(lot.headline).font(.headline).lineLimit(2)
-                // Transparent context in place of the verdict: the bid beside what comparable
-                // cars actually sold for, with the sample size. Shown only with enough comps.
-                if let band = lot.band, band.comps >= Self.minComps, band.p10 > 0, band.p90 > 0 {
-                    Text("Similar cars sold \(Self.bidNumber(band.p10, compact: true))–\(Self.bidNumber(band.p90, compact: true)) · median \(Self.bidNumber(band.p50, compact: true)) · \(band.comps.formatted()) sales")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if let est {
-                    Button { reading = lot } label: {
-                        Text("Est. finish \(Self.bidNumber(est.estimate, compact: true)) (\(Self.bidNumber(est.low, compact: true))–\(Self.bidNumber(est.high, compact: true)))")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Finish estimate for \(lot.headline)")
-                }
-                if Self.showsHeatVerdict, let heat = lot.heat(curve: board?.curve, at: now), heat.state != .inLine {
-                    Text((heat.state == .hot ? "Running hot" : "Running cold") + " · " + Self.multiple(heat.ratio))
-                        .font(.caption2.monospaced().weight(.semibold))
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 18)
+            // Transparent context in place of the verdict: the bid beside what comparable
+            // cars actually sold for, with the sample size. Shown only with enough comps.
+            if let band = lot.band, band.comps >= Self.minComps, band.p10 > 0, band.p90 > 0 {
+                Text("Similar cars sold \(Self.bidNumber(band.p10, compact: true))–\(Self.bidNumber(band.p90, compact: true)) · median \(Self.bidNumber(band.p50, compact: true)) · \(band.comps.formatted()) sales")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let est {
+                Button { reading = lot } label: {
+                    Text("Est. finish \(Self.bidNumber(est.estimate, compact: true)) (\(Self.bidNumber(est.low, compact: true))–\(Self.bidNumber(est.high, compact: true)))")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Finish estimate for \(lot.headline)")
+            }
+            if Self.showsHeatVerdict, let heat = lot.heat(curve: board?.curve, at: now), heat.state != .inLine {
+                Text((heat.state == .hot ? "Running hot" : "Running cold") + " · " + Self.multiple(heat.ratio))
+                    .font(.caption2.monospaced().weight(.semibold))
+            }
         }
         .task(id: lot.id) { prefetch(after: lot) }
     }
@@ -2068,6 +2044,7 @@ struct SaleRosterSheet: View {
     }
 }
 
+/// One retained lot of a sale: the shared vehicle row, then the lot's schedule, estimate and earlier records.
 private struct SaleRosterLotRow: View {
     let lot: AuctionCalendar.RosterLot
     let house: String
@@ -2113,18 +2090,14 @@ private struct SaleRosterLotRow: View {
         }.padding(.vertical, 4)
     }
 
+    /// The lot's identity on the shared row: thumbnail (https only, no credentials) and title.
     private var identity: some View {
-        HStack(alignment: .top, spacing: 10) {
-            if let raw = lot.image, let url = URL(string: raw), url.scheme == "https", url.user == nil, url.password == nil {
-                CachedAsyncImage(url: NukeImage.thumb(raw, width: 200)) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: { Color(.secondarySystemFill) }
-                .frame(width: 64, height: 48).clipped()
-            }
-            Text(lot.title).font(.subheadline.weight(.semibold))
-            Spacer(minLength: 0)
-            if lot.vehicleUUID != nil { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
+        let photo: URL? = lot.image.flatMap { raw in
+            guard let url = URL(string: raw), url.scheme == "https", url.user == nil, url.password == nil else { return nil }
+            return NukeImage.thumb(raw, width: 200)
         }
+        return NukeVehicleCard(size: .row, photoURL: photo, maxPixel: 200, name: lot.title, vehicleId: lot.vehicleUUID?.uuidString,
+                               showsChevron: lot.vehicleUUID != nil)
     }
 
     private func sourceAction(_ url: URL?) -> (() -> Void)? {

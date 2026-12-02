@@ -3,6 +3,7 @@
  * Pulls all comments from a BaT auction and analyzes them
  */
 
+import { looksLikeQuestion } from './commentQuestion.ts'
 import { isBatSystemSoldComment, parseBatPageResult, plausibleBatSalePrice } from './batResult.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { DOMParser, type Element } from 'https://deno.land/x/deno_dom@v0.1.38/deno-dom-wasm.ts'
@@ -379,7 +380,7 @@ Deno.serve(async (req) => {
         const comment_type = 
           bidAmount ? 'bid' :
           isSeller ? 'seller_response' :
-          rawText.includes('?') ? 'question' :
+          looksLikeQuestion(rawText) ? 'question' :
           'observation'
         
         const hours_until_close = timestamp ? (auctionEndDate.getTime() - posted_at.getTime()) / (1000 * 60 * 60) : 0
@@ -416,7 +417,7 @@ Deno.serve(async (req) => {
           comment_type,
           comment_text: rawText,
           word_count: rawText.split(/\s+/).length,
-          has_question: rawText.includes('?'),
+          has_question: looksLikeQuestion(rawText),
           has_media: Boolean(c?.hasImage || c?.hasVideo || (c?.images && c.images.length > 0) || (c?.videos && c.videos.length > 0)),
           bid_amount: bidAmount,
           comment_likes: typeof c?.commentLikes === 'number' ? c.commentLikes : 0,
@@ -534,7 +535,7 @@ Deno.serve(async (req) => {
         isSold ? 'sold' :
         isBid ? 'bid' :
         isSeller ? 'seller_response' :
-        text.includes('?') ? 'question' :
+        looksLikeQuestion(text) ? 'question' :
         'observation'
       
       // Extract bid amount
@@ -579,7 +580,7 @@ Deno.serve(async (req) => {
         comment_type,
         comment_text: text,
         word_count: text.split(/\s+/).length,
-        has_question: text.includes('?'),
+        has_question: looksLikeQuestion(text),
         has_media: has_video || has_image,
         bid_amount,
         comment_likes: commentLikes
