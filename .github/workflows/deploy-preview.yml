@@ -17,6 +17,9 @@ concurrency:
 
 jobs:
   deploy-preview:
+    # Dependabot runs get no repository secrets (no VERCEL_TOKEN), so the CLI would stop at "No existing credentials".
+    # The Vercel GitHub integration still builds the preview for these PRs.
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     env:
       # CI has no local project link. Keep preview and production on the same project.
