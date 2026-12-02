@@ -9,11 +9,10 @@ Use the current request and existing pickup to choose a mode below. This workflo
 does not change the active model, grant access, launch other agents, or authorize
 unrelated work. Follow the selected checkout's `AGENTS.md`; its release and data
 rules take precedence over old command recipes. Merge and deployment follow its
-Merge policy: open every PR ready to merge (never `--draft`), queue
-`gh pr merge --auto --squash`, and do not wait for approval except for the three
-Skylar checkpoints in `AGENTS.md` (schema migrations need a chat heads-up before
-merge plus the automatic backup; user-data deletion; payment-touching production
-deploys). Standing approval, 2026-12-01 (1:44 PM AST): work discussed with
+Merge policy: open every PR ready to merge (never `--draft`), merge it on green
+(never `--auto`; the merge train takes green PRs left open), and do not wait for
+approval except for the two Skylar checkpoints in `AGENTS.md` (user-data deletion;
+payment-touching production deploys). Migrations name their tables in the PR body. Standing approval, 2026-12-01 (1:44 PM AST): work discussed with
 Skylar on November 30 and December 1 2026 — including UI fixes, NukeVehicleCard,
 the iOS Explore top-area compaction, ingest, and feed and filter work — ships on
 green without asking him; that supersedes earlier per-job holds, including the
