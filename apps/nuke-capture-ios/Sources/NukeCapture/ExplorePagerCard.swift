@@ -110,6 +110,9 @@ struct ExplorePagerCard: View {
     @State private var followEpoch = 0
     @State private var tick = 0
     @State private var followTick = 0
+    /// The car's foil (vehicle_card_foil: set by era, ink by make, cut by model, parallel by cited scarcity), nil
+    /// until read or when the car has no model year.
+    @State private var foil: CardFoilRecipe?
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var session: SessionStore
@@ -147,13 +150,19 @@ struct ExplorePagerCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            VStack(alignment: .leading, spacing: NukeSpace.md) {
-                pager
-                indicator
-                titleBlock
+            NukeVehicleCard(size: .feed, name: item.title, year: item.year, make: item.make,
+                            detail: item.location,
+                            media: AnyView(VStack(spacing: NukeSpace.sm) { pager; indicator }),
+                            onOpen: openProfile) {
+                feedFacts
             }
             .contextMenu { menu } preview: {
-                ExploreCardPreview(item: item) { record(.press) }
+                // What the long press lifts: the same card at tile size.
+                NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(item.image, width: 800), maxPixel: 1000,
+                                name: item.title, detail: item.subtitle)
+                    .padding(NukeSpace.md)
+                    .frame(width: 320)
+                    .onAppear { record(.press) }
             }
             actions
             if let followMessage {
@@ -202,6 +211,9 @@ struct ExplorePagerCard: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
             }
+            // The foil is printed on each photo page (photoPage), so it moves with its photo; the price and the
+            // clock below sit on the frame, above it.
+            .task(id: item.vehicleId) { foil = await CardFoilReads.recipe(item.vehicleId) }
             // The price, clock and doors sit still on the card while only the photos page underneath. They show
             // on the photo pages; the map and clock pages are their own content.
             .overlay(alignment: .bottom) {
@@ -221,6 +233,23 @@ struct ExplorePagerCard: View {
                 }
             }
             .animation(.easeOut(duration: 0.2), value: selected.kind)
+            // How many were built, cited: the fact the scarcity foil answers. Opens the production source.
+            .overlay(alignment: .topLeading) {
+                if !glassOn, selected == .photo(0), let foil, let built = foil.builtText {
+                    Button {
+                        if let s = foil.productionUrl, let url = URL(string: s) { openURL(url) }
+                    } label: {
+                        Text("\(foil.tierLabel) · \(built)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(.black.opacity(0.55), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(NukeSpace.sm)
+                    .accessibilityIdentifier("explore-card-scarcity")
+                }
+            }
             .overlay {
                 if #available(iOS 26, *), glassOn {
                     glassOverlay
@@ -292,6 +321,7 @@ struct ExplorePagerCard: View {
         let urls = photoURLs
         let url = i < urls.count ? urls[i] : item.image
         return NukePhoto(url: NukeImage.thumb(url, width: 1080), maxPixel: 1280)
+            .cardFoil(foil, live: item.kind == .live ? CardFoilLive.strength(endsAt: item.endsAt) : nil, sheet: i)
             .contentShape(Rectangle())
             .onTapGesture { openProfile() }
             .accessibilityLabel(Text(reel == nil ? "Photo" : "Photo \(i + 1) of \(urls.count)"))
@@ -413,57 +443,37 @@ struct ExplorePagerCard: View {
         .accessibilityLabel(Text("Page: \(selected.kind.rawValue)"))
     }
 
-    private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: NukeSpace.xs) {
-            identityRow
-            if let location = item.location, !location.isEmpty {
-                Text(location).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(1)
-            }
-            if let facts = NukeDisplay.joined([item.facts, item.seen]) {
-                Text(facts).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(2)
-            }
-            let traits = ExploreVehicleTraits.of(item)
-            if !traits.chips.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(traits.chips, id: \.self) { chip in
-                        Text(chip)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .glassEffect(.regular, in: .capsule)
-                    }
+    /// The feed card's footer: what the listing says (facts, when it was seen), the configuration chips and the
+    /// source door. The name, year and make wordmark, and location are the card's own (NukeVehicleCard, feed).
+    @ViewBuilder private var feedFacts: some View {
+        if let facts = NukeDisplay.joined([item.facts, item.seen]) {
+            Text(facts).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(2)
+        }
+        let traits = ExploreVehicleTraits.of(item)
+        if !traits.chips.isEmpty {
+            HStack(spacing: 6) {
+                ForEach(traits.chips, id: \.self) { chip in
+                    Text(chip)
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .glassEffect(.regular, in: .capsule)
                 }
-                .padding(.top, 2)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(traits.chips.joined(separator: ", ")))
             }
+            .padding(.top, 2)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(traits.chips.joined(separator: ", ")))
+        }
+        // The source's mark already sits on the photo, beside the price; a second one under the name is repeat data.
+        if !sourceOnPhoto {
             ExploreSourceDoor(item: item, onDrill: onDrill).padding(.top, 2)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, NukeSpace.xs)
-        .contentShape(Rectangle())
-        .onTapGesture { openProfile() }
     }
 
-    /// Year plus the bundled make wordmark (falling back to the make's name when there is no asset), then the
-    /// recorded title. The title stays a `Text` so VoiceOver and UI tests that look up `staticTexts[title]`
-    /// still find it; a container accessibilityLabel is not a static text. Never invents a logo.
-    @ViewBuilder private var identityRow: some View {
-        if item.year != nil || !(item.make ?? "").isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .center, spacing: 8) {
-                    if let year = item.year {
-                        Text(String(year)).font(.nukeCardTitle)
-                    }
-                    if let make = item.make, !make.isEmpty {
-                        MakeIdentityView(make: make, height: 20)
-                    }
-                }
-                .accessibilityHidden(true)
-                Text(item.title).font(.nukeCardTitle).lineLimit(2)
-            }
-        } else {
-            Text(item.title).font(.nukeCardTitle).lineLimit(2)
-        }
+    /// True when the price rail on the photo carries the source's mark (ExplorePriceRailView).
+    private var sourceOnPhoto: Bool {
+        guard item.sourceLogoURL != nil, item.amount != nil, !item.liveStatusUnavailable else { return false }
+        let rail = ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh)
+        return rail.hasBand || rail.rough != nil
     }
 
     // MARK: Actions under the card
@@ -727,27 +737,5 @@ private struct ExploreActionLabel: View {
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, minHeight: NukeSize.minTap)
         .contentShape(Rectangle())
-    }
-}
-
-/// What the long press lifts: the cover, the name and the line under it.
-private struct ExploreCardPreview: View {
-    let item: ExploreFeedItem
-    let onShow: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            NukePhoto(url: NukeImage.thumb(item.image, width: 800), maxPixel: 1000)
-                .aspectRatio(NukeSize.heroPhotoAspect, contentMode: .fit)
-                .clipped()
-            Text(item.title).font(.nukeCardTitle).lineLimit(2).padding(.horizontal, NukeSpace.md)
-            if let subtitle = item.subtitle {
-                Text(subtitle).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(2)
-                    .padding(.horizontal, NukeSpace.md)
-            }
-        }
-        .padding(.bottom, NukeSpace.md)
-        .frame(width: 320)
-        .onAppear(perform: onShow)
     }
 }

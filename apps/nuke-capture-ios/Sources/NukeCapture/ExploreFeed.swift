@@ -952,23 +952,3 @@ struct ExploreSourceDoor: View {
         }
     }
 }
-
-/// A large rounded photo with the price on it and the car's name beneath. No scores.
-/// Three doors sit on it, each its own tap: the source's mark, the red countdown and the bid
-/// (live lots with a bid reading). The feed now uses ExplorePagerCard; this single-photo card remains
-/// for any caller that wants one photo.
-struct ExploreHeroCard: View {
-    let item: ExploreFeedItem
-    var hasBidReading = false
-    var onDrill: ((ExploreCardDrill) -> Void)? = nil
-
-    var body: some View {
-        NukeHeroCard(imageURL: NukeImage.thumb(item.image, width: 1080), title: item.title,
-                     subtitle: item.subtitle, pills: item.sourceLogoURL == nil ? [item.source] : [],
-                     sourceLogoURL: item.sourceLogoURL, sourceName: item.source,
-                     sourceDoor: onDrill.map { AnyView(ExploreSourceDoor(item: item, onDrill: $0)) }) {
-            ExploreCardOverlay(item: item, hasBidReading: hasBidReading, onDrill: onDrill)
-        }
-        .accessibilityElement(children: onDrill == nil ? .combine : .contain)
-    }
-}
