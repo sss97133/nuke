@@ -26,6 +26,9 @@ import {
   recentSaleSanityGuard,
 } from "./variants.ts";
 import { allInCost, cohortTrend, type FeeRow, pricePosition } from "./market_position.ts";
+import { listingSourceRefusal } from "./public.ts";
+import { batLotUrl, type InstantIngestResult, instantIngestBat, type InvokeFunction } from "./instant_ingest.ts";
+import { checkStoredBid, type StoredBidCheck } from "./live_bid_refresh.ts";
 
 /** Page-observed subject facts passed to value_asset (mirrors handlers.ts SubjectOverride). */
 export interface ValueAssetOverride {
@@ -78,6 +81,15 @@ export interface EvaluateDeps {
     assetId: string,
     override?: ValueAssetOverride,
   ) => Promise<{ structuredContent: AdvisorEnvelope; isError?: boolean }>;
+  /** Public scope (advisor/public.ts): Bring a Trailer only, no photo analysis, no coverage write, public comps. */
+  publicOnly?: boolean;
+  /**
+   * T6: service-role edge invoker. When present, a BaT lot that is not in Nuke is landed through
+   * extract-bat-core inside a ~10 s budget before evaluating; absent (tests, harness) = old queue-only path.
+   */
+  invokeFunction?: InvokeFunction;
+  /** Override the instant-ingest budget (tests). */
+  instantIngestBudgetMs?: number;
 }
 
 export interface AdvisorToolResult {
@@ -90,6 +102,29 @@ const VISION_PHOTO_CAP = 8;
 const VISION_CONCURRENCY = 2;
 const VISION_BUDGET_MS = 75_000;
 
+function hostOf(u: string): string {
+  try {
+    return new URL(u).hostname;
+  } catch {
+    return "";
+  }
+}
+
+/** One markdown line describing what T6 did for a miss (null when the lot was already in Nuke). */
+function ingestLine(ingest: (InstantIngestResult & { queued?: boolean }) | null): string | null {
+  if (!ingest) return null;
+  if (ingest.status === "ingested") {
+    return `- Not in Nuke before this paste: landed now from the BaT page (${ingest.created ? "new record" : "existing record refreshed"}, ${ingest.ms} ms)`;
+  }
+  if (ingest.status === "timeout") {
+    return `- Not in Nuke yet: instant ingest passed its ${Math.round(ingest.budget_ms / 1000)} s budget; ${ingest.queued ? "queued" : "queue attempted"} for ingest — page facts only`;
+  }
+  if (ingest.status === "failed") {
+    return `- Not in Nuke yet: instant ingest failed (${ingest.error}); ${ingest.queued ? "queued" : "queue attempted"} for ingest — page facts only`;
+  }
+  return `- Not in Nuke yet: ${ingest.reason}`;
+}
+
 function ok(envelope: AdvisorEnvelope, markdown: string): AdvisorToolResult {
   const withMd = { ...envelope, markdown_summary: markdown };
   return {
@@ -98,6 +133,19 @@ function ok(envelope: AdvisorEnvelope, markdown: string): AdvisorToolResult {
       { type: "text", text: JSON.stringify(withMd, null, 2) },
     ],
     structuredContent: withMd as unknown as AdvisorEnvelope,
+  };
+}
+
+function refused(msg: string, source: string): AdvisorToolResult {
+  const envelope = makeEnvelope("evaluate_listing", "vehicle", null, [], {
+    error: msg,
+    unsupported_source: source,
+    supported_sources: ["Bring a Trailer (bringatrailer.com/listing/…)"],
+  });
+  return {
+    content: [{ type: "text", text: msg }],
+    structuredContent: envelope,
+    isError: true,
   };
 }
 
@@ -589,6 +637,10 @@ async function loadCompsForListing(
   const byId = new Map<string, Record<string, unknown>>(
     (vehRows || []).map((v: Record<string, unknown>) => [String(v.id), v]),
   );
+  // Public scope: vehRows holds public vehicles only; a comp on any other vehicle is not shown to a visitor.
+  const visibleRows = deps.publicOnly
+    ? rows.filter((r) => !r.vehicle_id || byId.has(String(r.vehicle_id)))
+    : rows;
 
   const { data: facts } = ids.length
     ? await sb.rpc("vehicle_price_facts", { p_vehicle_ids: ids })
@@ -614,7 +666,7 @@ async function loadCompsForListing(
   const comps: CompRow[] = [];
   const subjectCanon = canonicalListingUrl(listing.url);
 
-  for (const r of rows) {
+  for (const r of visibleRows) {
     const id = r.vehicle_id ? String(r.vehicle_id) : null;
     const v = id ? byId.get(id) : null;
     const fact = id ? factMap.get(id) : null;
@@ -893,8 +945,11 @@ function buildVerdict(input: {
   } else if (kind === "current_bid") {
     // A live bid is not an ask: never say "ask below fair band" days before the close.
     const ends = listing.auction_end_at ? `, ends ${listing.auction_end_at.slice(0, 10)}` : "";
-    if (price != null) {
+    if (price != null && price > 0) {
       parts.push(`auction live, ${said} — ${bandRelation(price, fairLow, fairHigh)} what similar cars sold for so far${ends}`);
+    } else if (price === 0) {
+      // A just-listed lot shows "Bidding Open" and a $0 price: no bid yet, nothing to compare.
+      parts.push(`auction live, no bids yet${ends}`);
     } else {
       parts.push(`auction live${ends}`);
     }
@@ -956,6 +1011,7 @@ function buildMarkdown(input: {
   value: Record<string, unknown>;
   verdict: string;
   latency_ms: number;
+  ingest?: string | null;
 }): string {
   const { listing, photos, claims, missing, comps, priorSales, redFlags, value, verdict, latency_ms } =
     input;
@@ -964,6 +1020,7 @@ function buildMarkdown(input: {
   lines.push("");
   lines.push(`**${listing.title || "Untitled"}**`);
   lines.push(`- URL: ${listing.url}`);
+  if (input.ingest) lines.push(input.ingest);
   if (listing.listing_kind === "auction_live") {
     lines.push(
       `- Auction live · current bid ${money(listing.current_bid ?? null)}${
@@ -1061,6 +1118,10 @@ export async function handleEvaluateListing(
   if (!url || !/^https?:\/\//i.test(url)) {
     return err("url is required (https listing URL)");
   }
+  // Bring a Trailer only for now: Cars & Bids and Mecum answers are wrong today (JS-shell page, 45-90 s reads), so
+  // they are refused for everyone; a public caller may fetch only a bringatrailer.com listing page.
+  const refusal = listingSourceRefusal(url, deps.publicOnly === true);
+  if (refusal) return refused(refusal.message, refusal.source);
 
   let listing: FetchedListing;
   try {
@@ -1076,6 +1137,14 @@ export async function handleEvaluateListing(
   }
   if (listing.http_status >= 400 && !listing.title && !listing.description) {
     return err(`Listing fetch returned HTTP ${listing.http_status}`);
+  }
+  // T6: a BaT lot page that answers 404/410 does not exist publicly (unpublished, removed, or a dead `?p=`
+  // shortlink — the Nov 5 coverage-miss row). Nothing to evaluate and nothing to queue.
+  if ((listing.http_status === 404 || listing.http_status === 410) && /(^|\.)bringatrailer\.com$/i.test(hostOf(listing.url || url))) {
+    return err(
+      `Bring a Trailer answered HTTP ${listing.http_status} for this URL: the lot is not public (unpublished or removed), ` +
+        "so there is nothing to evaluate and it was not queued for ingest.",
+    );
   }
 
   const listingCit = citeListing(listing);
@@ -1206,16 +1275,40 @@ export async function handleEvaluateListing(
       matchedRow = fuzzy[0] as Record<string, unknown>;
     }
   }
+  // T6: a BaT lot that is not in Nuke yet is landed now through the canonical writer (extract-bat-core,
+  // service role) inside a ~10 s budget, then evaluated like any matched lot. Only a timeout or a failed
+  // write falls through to the queue below. The `?p=<post id>` shortlink resolves to its lot through the
+  // page fetch's final URL, so the canonical lot URL is what gets landed or queued.
+  let ingest: (InstantIngestResult & { lot_url?: string; queued?: boolean }) | null = null;
+  const lotUrl = batLotUrl(listing.url, url);
+  if (!matchedId && lotUrl && listing.http_status < 400 && deps.invokeFunction && !deps.publicOnly) {
+    ingest = { ...(await instantIngestBat(deps.invokeFunction, lotUrl, { budgetMs: deps.instantIngestBudgetMs })), lot_url: lotUrl };
+    if (ingest.status === "ingested") {
+      const { data: landed } = await sb.from("vehicles").select(matchSelect).eq("id", ingest.vehicle_id).limit(1);
+      if (landed?.[0]?.id) {
+        matchMethod = "instant_ingest";
+        matchedId = String(landed[0].id);
+        matchedRow = landed[0] as Record<string, unknown>;
+      } else {
+        ingest = { status: "failed", ms: ingest.ms, error: "landed vehicle not readable after ingest", lot_url: lotUrl };
+      }
+    }
+  }
   // Coverage: every listing handed to the advisor should already be in Nuke. Log hit/miss; misses are queued
-  // for ingest. Best effort, never blocks the evaluation.
-  try {
-    await sb.rpc("log_listing_coverage", {
-      p_tool: "evaluate_listing",
-      p_url: url,
-      p_vehicle_id: matchedId,
-      p_match_method: matchMethod,
-    });
-  } catch (_e) { /* coverage logging must not fail the evaluation */ }
+  // for ingest (an instant ingest logs as a hit with match_method 'instant_ingest', so misses stay countable).
+  // Best effort, never blocks the evaluation.
+  // A public call writes nothing: no coverage row and no import_queue miss from an anonymous paste.
+  if (!deps.publicOnly) {
+    try {
+      const cov = await sb.rpc("log_listing_coverage", {
+        p_tool: "evaluate_listing",
+        p_url: !matchedId && lotUrl ? lotUrl : url,
+        p_vehicle_id: matchedId,
+        p_match_method: matchMethod,
+      });
+      if (ingest && ingest.status !== "ingested") ingest.queued = Boolean(cov?.data?.queued);
+    } catch (_e) { /* coverage logging must not fail the evaluation */ }
+  }
   let matchedSale: { amount: number; on: string | null; source_url: string | null } | null = null;
   const subjectCanon = canonicalListingUrl(url);
   const sameListing = (u: unknown) => !!u && canonicalListingUrl(String(u)) === subjectCanon;
@@ -1348,7 +1441,8 @@ export async function handleEvaluateListing(
     }
   }
 
-  const photos = await analyzePhotos(deps, listing.photo_urls);
+  // Photo analysis runs paid vision compute: never for a public call.
+  const photos = deps.publicOnly ? [] : await analyzePhotos(deps, listing.photo_urls);
   const { claims: textClaims, hedges, missing } = deconstructDescription(
     listing,
     photos,
@@ -1395,6 +1489,7 @@ export async function handleEvaluateListing(
       value: { fair_low: null, fair_high: null, confidence: 0.15, basis: value.basis },
       verdict,
       latency_ms,
+      ingest: ingestLine(ingest),
     });
     return ok(
       makeEnvelope("evaluate_listing", "vehicle", matchedId, claimsOut, {
@@ -1406,6 +1501,7 @@ export async function handleEvaluateListing(
         matched_asset_id: matchedId,
         listing: listingOut(listing),
         field_conflicts: fieldConflicts,
+        ingest,
         latency_ms,
         markdown_summary: markdown,
       }),
@@ -1605,6 +1701,42 @@ export async function handleEvaluateListing(
     redFlags.push(`Disclosed mods: ${detectModFlags(subjectBlob(listing)).join(", ")}`);
   }
 
+  // T7: a live BaT lot's stored bid vs the page. When the page is ahead, the lot is re-read through the
+  // existing writer (extract-bat-core) in the background; the answer itself always uses the page.
+  let storedBid: StoredBidCheck | null = null;
+  if (matchedId && lotUrl && listing.listing_kind === "auction_live" && (listing.current_bid ?? 0) > 0) {
+    const bare = lotUrl.replace(/\/$/, "");
+    const { data: aeRows, error: aeErr } = await sb
+      .from("auction_events")
+      .select("id, high_bid, updated_at, outcome")
+      .eq("vehicle_id", matchedId)
+      .in("source_url", [bare, `${bare}/`])
+      .is("duplicate_of", null)
+      .order("updated_at", { ascending: false })
+      .limit(1);
+    if (!aeErr) {
+      const row = (aeRows?.[0] ?? null) as
+        | { id: string; high_bid: number | null; updated_at: string | null; outcome: string | null }
+        | null;
+      // A public-scope call never dispatches a re-read (no writes from an anonymous paste).
+      storedBid = checkStoredBid(row, Number(listing.current_bid), lotUrl, deps.publicOnly ? undefined : deps.invokeFunction, {
+        justIngested: ingest?.status === "ingested",
+      });
+      if (storedBid.behind) {
+        const stored = storedBid.stored_high_bid != null ? money(storedBid.stored_high_bid) : "(none)";
+        const age = storedBid.stored_age_hours != null ? `, ${storedBid.stored_age_hours} h old,` : "";
+        const action = storedBid.refresh === "dispatched"
+          ? "refresh dispatched"
+          : storedBid.refresh === "throttled"
+          ? "refresh already dispatched"
+          : "not refreshed here";
+        redFlags.push(
+          `Nuke's stored bid ${stored}${age} is behind the page's ${money(storedBid.page_bid)} — ${action}; this answer uses the page`,
+        );
+      }
+    }
+  }
+
   // Prior sales / relists of the matched asset.
   let priorSales: Array<Record<string, unknown>> = [];
   if (matchedId) {
@@ -1779,6 +1911,7 @@ export async function handleEvaluateListing(
     },
     verdict,
     latency_ms,
+    ingest: ingestLine(ingest),
   });
 
   // Hero shape only — omit empty boilerplate fields.
@@ -1798,6 +1931,8 @@ export async function handleEvaluateListing(
     all_in: allIn,
     position,
     trend,
+    ingest,
+    stored_bid: storedBid,
     latency_ms,
     markdown_summary: markdown,
   });

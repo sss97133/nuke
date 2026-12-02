@@ -8,20 +8,27 @@
  * Never reads the Mac Photos library. The worklist selection skips rejected_personal and sensitive rows.
  *
  *   dotenvx run -- node scripts/photo-work-ledger/read-photos.mjs --worklist work.jsonl --out readings.jsonl \
- *     [--model claude-haiku-4-5] [--concurrency 6] [--limit N] [--batch] [--batch-id msgbatch_...]
+ *     [--model claude-sonnet-5-5] [--concurrency 6] [--limit N] [--batch] [--batch-id msgbatch_...]
  *
  * --batch submits chunks (--chunk 800) through the Message Batches API (half price, asynchronous), records the batch ids in
  * <out>.batches, polls and collects each one; --batch --collect-only resumes collection without submitting.
  * Already-read ids in --out are skipped, so a run resumes where it stopped.
  */
-import Anthropic from '@anthropic-ai/sdk';
-import sharp from 'sharp';
+import { createRequire } from 'node:module';
 import { readFileSync, appendFileSync, existsSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+// Packages load when used, from this checkout or else from the working directory: the scheduled subscription reader
+// runs these scripts from a bare main checkout with no node_modules (~/.worktrees/nuke-main), from ~/nuke, and a
+// top-level import of a package only the metered reader needs stopped fetchImage from loading there (2026-11-22).
+async function pkg(name) {
+  try { const m = await import(name); return m.default ?? m; }
+  catch { const m = createRequire(join(process.cwd(), 'noop.js'))(name); return m.default ?? m; }
+}
 
 export const PASS_VERSION = 'photo_work_v2';
 
@@ -77,21 +84,22 @@ export const SCHEMA = {
   },
 };
 
-export async function fetchImage(url) {
+export async function fetchImage(url, edge = 768) {
   const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
   if (!res.ok) throw new Error(`fetch ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
+  const sharp = await pkg('sharp');
   let out;
   try {
     out = await sharp(buf, { failOn: 'none' }).rotate()
-      .resize({ width: 768, height: 768, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 75 }).toBuffer();
+      .resize({ width: edge, height: edge, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 75 }).toBuffer();
   } catch (e) {
     // HEIC/HEVC and some truncated files: macOS sips decodes what this sharp build cannot.
     if (process.platform !== 'darwin') throw e;
     const dir = mkdtempSync(join(tmpdir(), 'pwl-'));
     try {
       writeFileSync(join(dir, 'in'), buf);
-      await execFileAsync('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '75', '-Z', '768', join(dir, 'in'), '--out', join(dir, 'out.jpg')], { timeout: 60000 });
+      await execFileAsync('sips', ['-s', 'format', 'jpeg', '-s', 'formatOptions', '75', '-Z', String(edge), join(dir, 'in'), '--out', join(dir, 'out.jpg')], { timeout: 60000 });
       out = readFileSync(join(dir, 'out.jpg'));
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
@@ -113,7 +121,7 @@ export function requestParams(model, image) {
   };
 }
 
-const PRICES = { 'claude-haiku-4-5': [1, 5], 'claude-sonnet-5-5': [2, 10], 'claude-opus-5-5': [4, 20] };
+const PRICES = { 'claude-sonnet-5-5': [2, 10], 'claude-opus-5-5': [4, 20] };
 export const costUsd = (model, u, batch = false) => {
   const [pi, po] = PRICES[model] ?? [NaN, NaN];
   return ((u.input_tokens + (u.cache_creation_input_tokens ?? 0) * 1.25 + (u.cache_read_input_tokens ?? 0) * 0.1) * pi
@@ -128,10 +136,11 @@ function parseReading(msg) {
 async function main() {
   const worklist = arg('worklist'); const out = arg('out');
   if (!worklist || !out) { console.error('usage: --worklist <jsonl> --out <jsonl>'); process.exit(2); }
-  const model = arg('model', 'claude-haiku-4-5');
+  const model = arg('model', 'claude-sonnet-5-5');
   const conc = Number(arg('concurrency', 6)); const limit = Number(arg('limit', 1e9));
   const photoKey = process.env.NUKE_PHOTO_ANTHROPIC_API_KEY;
   const workspace = photoKey ? process.env.NUKE_PHOTO_ANTHROPIC_WORKSPACE_ID : undefined;
+  const Anthropic = await pkg('@anthropic-ai/sdk');
   const client = new Anthropic({ apiKey: photoKey || process.env.ANTHROPIC_API_KEY, maxRetries: 4,
     ...(workspace ? { defaultHeaders: { 'anthropic-workspace-id': workspace } } : {}) });
   const done = new Set(existsSync(out) ? readFileSync(out, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(l => l.reading).map(l => l.id) : []);

@@ -3,6 +3,17 @@
 Rules for every coding agent here. Claude Code loads this file through `CLAUDE.md`; Cursor, Codex and
 other tools read it directly. It holds what is true everywhere and points to the rest.
 
+## Session start
+Owner rule, 2026-12-01 (call): every agent works from the same product context.
+1. Read [`docs/PRODUCT_BRIEF.md`](docs/PRODUCT_BRIEF.md) first. It says what Nuke is, what the vehicle card should
+   feel like, what the ledger model means for the app, and what "done" looks like on each surface.
+2. Before starting any job, write one sentence on how it serves the brief: in your plan, and as the
+   `Serves the brief:` line of the PR body.
+3. After finishing, write one sentence on what you learned that belongs back in the brief, as the
+   `Learned for the brief:` line of the PR body (or "none"). On merge, `.github/workflows/brief-learnings.yml`
+   copies it to `docs/brief/learnings.md` on one rolling PR. The coordinating agent promotes those lines into
+   the brief in a curation pass and merges that PR.
+
 ## What this is
 Nuke (nuke.ag) is a data machine for physical assets: every observation about an asset is kept with its
 source, its clocks and its trust, and state, baselines and predictions are computed from that log, point-in-time,
@@ -25,6 +36,24 @@ data, read `docs/ledger/theory/data-machine.md` and its case ledger `data-machin
 vocabulary, the open cases, the compass). Before you make
 a new function, table or folder, check `docs/ledger/CAPABILITY_MAP.md`
 (`node scripts/guardrails/check-capability-before-mint.mjs "<name>"`) and extend what already exists.
+
+## The working language
+
+Owner rule, 2026-11-24: "only solve code thru the languages we are writing for"; "i need keyed rows i need folds i
+need edges all working in perfect unison". The system is written in SQL, so its problems are stated and solved there.
+- State a defect, a design or a handoff as the rows involved: table and grain, keys, foreign keys into the center
+  (`vehicles`, `vehicle_images`, `vehicle_observations`, `vehicle_events`), clocks, the writer, the fold, the reader,
+  and what recomputes when a row lands. Give the SQL or the schema, then the prose.
+- A fix is a constraint, a rule row, a trigger, a fold or a scheduled job, with a test. A paragraph, a prompt, a doc
+  line or a hand run that makes one vehicle look right is not a fix.
+- A value is promoted only through its witnesses. Everything lands; a text mention lands as a claim. A fact, a set
+  membership or a priced segment is established only by keyed witness rows of the classes its rule row names (a photo
+  reading, a cited document page, shop paper, a VIN decode), and a property that can hold one value per vehicle and
+  slot shows a conflict, not two values. Readers return counts by grade.
+- Report every surface as three gauges: edges, keys and folds, each with rows per 24 hours and the newest timestamp,
+  beside the population. If they move without an agent, the pipeline behind them works; if one is flat, that is the
+  defect, whatever the upstream jobs report.
+- A link held in text or jsonb is a debt: name the existing keyed table it should point at before adding a column.
 
 ## Reading the system
 
@@ -97,6 +126,29 @@ Carry the next observed gap into code and the methodology together, preserving d
 Roles such as artist, buyer and researcher describe evidenced behavior in context; do not turn them
 into permanent identity types or mandatory arrival choices without a separate model decision.
 
+## What the owner has already told an agent
+
+For product requirements, `python3 scripts/agent-intent.py packet --scope <scope>` retrieves the
+reviewed requirements, original conversation context, declared implementation links and open outcomes
+from the existing private `~/nuke-logs/design-memory/` archive. `doctor` checks availability and frozen
+input identity; `doctor --verify-inputs` rehashes exports within a bounded budget. The code is versioned
+here; transcripts and receipts stay private. A missing scope, a
+partial archive or an unavailable source is unreviewed context, not abandonment or permission to
+invent a replacement. A retrievable packet does not establish deployment or owner acceptance.
+
+A person's statements about organisations (their own companies, brands, shops and the dealings between them) are
+stored whole by `record_owner_statement` and read back by the connector tool `read_owner_statements` (database
+reader `get_my_owner_statements`). Before answering a question about the account's organisations, read the stored
+statements through that tool when you are connected through a connector the owner authorised with his own login,
+and say what was found with its count; a session without that connector says it cannot read them and does not reach
+for `q.sh` or another service-key path instead. When the owner states such a fact to you as something to keep, and
+you hold that connector, record the message verbatim with `record_owner_statement` in the same turn and tell him in
+the same reply that it was stored, under which id, and that he can correct or withdraw it. Do not store asides,
+hypotheticals or questions. This is the Observe tier: an unsigned, private transcript that decides nothing and
+creates no organisation, ownership or value; it is not a Sign and nothing may treat it as one. Quote a stored
+statement as what he said and when, never as a verified fact. Do not copy a statement into this repository, a commit
+message or a pull request.
+
 ## Reading photos
 
 Owner direction, 2026-11-10. A photo reading is finished when it is keyed in the model's own vocabulary
@@ -117,6 +169,26 @@ questions there. A pull request that adds a photo reader or a table keyed by a p
 `scripts/guardrails/no-new-photo-reader.mjs`. The card lists the other gates and which are not built.
 Keying readings that already exist is a dedicated role: give an agent `skills/image-keys/SKILL.md` as its
 brief, with the registry snapshot and the decisions made so far.
+
+## Model access
+
+Owner rule, 2026-11-08 and again 2026-11-20 ("ai read should be fueled by my subscription"; "im asked every session
+to go fetch one"). AI reading (photos, receipts, documents, doubts) runs on the owner's Claude subscription, not on a
+metered key, and a failed key is never handed to the owner as a task.
+- On the Mac: `claude -p` under his login, with `CLAUDECODE*`, `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` removed
+  from the child's environment (`scripts/doubts/readers.mjs`, `scripts/photo-pipeline/subscription-frame-classifier.mjs`).
+- In GitHub Actions: the repo secret `CLAUDE_CODE_OAUTH_TOKEN` (`.github/workflows/photo-keys.yml`). Never set
+  `ANTHROPIC_API_KEY` beside it: the key wins and bills the API.
+- A new reader defaults to that route. A metered provider runs only when a flag names it.
+- The metered Anthropic key for work the CLI cannot do is `NUKE_ANTHROPIC_API_KEY` in the repo's encrypted `.env`
+  (read it only through `dotenvx run`). Console keys default to a 30-day expiry, which is how the earlier names
+  (`NUKE_PHOTO_ANTHROPIC_API_KEY`, `NUKE_CLAUDE_API`, `CLAUDE_API_KEY`, `ANTHROPIC_API_KEY`) all came to answer 401:
+  treat those names as dead and do not add another. This one was made on 2026-11-20 with no expiry.
+- Before saying a key is missing or dead, run `scripts/ops/model-access-check.mjs` (its header has the command) and use
+  a route it shows answering. Measured 2026-11-20: the subscription CLI and `NUKE_ANTHROPIC_API_KEY` answer; OpenAI is
+  out of quota, Gemini refuses on billing, xAI answers 403. Re-measure; do not trust this line.
+- A reading that needs agreement from a second model family waits for one. Two runs of the same model under two agent
+  names are one reader. Topping up a provider is spending, which is the owner's decision: name it once, do not block on it.
 
 ## Invariants
 ### Data-machine-first design — owner rule, 2026-11-11
@@ -162,6 +234,7 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
    "you can only cite from the db".)
 
 ## Writes and deploys
+Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
 - **Schema, cron and SQL functions.** Write a migration file, make one commit, and push it yourself.
   - Before pushing, check that `gh run list --workflow supabase-deploy.yml` is idle, and tell the other
     sessions "pushing <sha>, <file>".
@@ -188,12 +261,31 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
     `decide_evidence` is called only from the owner's own aal2 session. No job can call it (it is not granted to the
     service role and its body refuses a job caller), and a delegated Sign (`owner_delegated_sign_register`) never
     stands in for it.
+  - A person's own statement, said in conversation (from `20261117150000`): `record_owner_statement` stores the message
+    whole, uninterpreted and unsigned (it is a transcribed claim, not a Sign) as a private `vehicle_observations` row;
+    `record_owner_statement_link` stores the recording agent's resolution of a name in it to an organisation, on its
+    own row. The speaker comes only from the caller's authentication (a signed-in session, or the OAuth token the
+    connector's caller presented); no argument names a speaker and the service key alone cannot write one. A correction
+    or withdrawal is a successor row. Read back with `get_my_owner_statements`. Only the speaker reads these rows
+    through the API; do not read them through `q.sh` or another service-key path.
+  - A person's statement about a vehicle (from `20261120100000`): `record_vehicle_statement` stores what a representative,
+    seller's agent, shop, previous owner or the owner said about a car, whole and unsigned, as that person's claim, with
+    speaker_role, statement_kind (assertion, estimate, recollection), the said-on date and an optional target key (pending
+    until the key is ratified). Same speaker rules as `record_owner_statement`; the speaker must be tied to the vehicle, and
+    role `owner` only when the vehicle record names the speaker. The page reads it with `vehicle_statements(vehicle_id)`:
+    words and amounts only for tied viewers, anon sees role, kind, date and "amount private". Never copy a statement or its
+    amount into this repository.
+  - Cached image property projections (from `20261125211500`): a row names its source reading in the typed
+    `source_observation_id`, checked on insert by `validate_retained_listing_property_source`; never set in place. Rows
+    landed before that key are re-landed as keyed successors only by `supersede_untyped_cached_image_properties`
+    (service role), which `project-cached` calls after its vehicle walk.
   - No raw INSERT, UPDATE or DELETE on testimony tables.
   - No `DISABLE TRIGGER`.
   - No `statement_timeout = 0`.
 - **Reads.** Use `scripts/data/q.sh "SELECT …"`.
-- **Frontend.** Open a PR to `main`. Vercel deploys on merge, which takes 8–10 min. Check the live page
-  afterwards.
+- **Frontend.** Open a PR to `main` (never as a draft) and queue `gh pr merge --auto --squash`.
+  Merging starts `deploy-vercel.yml`, which deploys production and takes 8–10 min. That auto-deploy
+  is intended. Check the live page afterwards.
 - **Grants, policies and public reads.** A migration that revokes or narrows a grant or policy on a table the public
   site reads (`vehicle_images`, `vehicles`, `vehicle_events`) is not done at "tests pass". Before it merges, grep every
   consumer: PostgREST filters and computed-column functions that take the whole row (`vehicle_image_gallery_eligible`;
@@ -242,6 +334,61 @@ permanent record. Write both as `type(scope): summary`, at most 72 characters. T
   `data(vehicle_events): backfill listing_key on Gooding and RM episodes`,
   `feat(cad): engine assembly mesh at 1:1 scale`.
 
+## Merge policy
+
+Owner rule, 2026-12-01 (1:44 PM AST; extends the 1:30 PM AST no-draft and auto-merge rule from the
+same day). This applies to every agent.
+
+Do not open a draft PR. Every PR is opened ready to merge (`gh pr create`, never `--draft`) and is
+queued to merge automatically when its checks are green:
+
+```sh
+gh pr merge --auto --squash
+```
+
+The repo allows auto-merge and squash only (`allow_merge_commit` and `allow_rebase_merge` are off).
+Opening a draft, or holding a green PR for a second yes except where this section requires Skylar,
+is a failure mode.
+
+Standing approval, 2026-12-01 (1:44 PM AST): all work discussed with Skylar on November 30 and
+December 1 2026 ships without his individual approval. That covers all UI fixes, iOS vehicle card
+consolidation (NukeVehicleCard), the iOS Explore top-area compaction, ingest pipeline changes, feed
+and filter work, and any PR tied to those conversations. Agents merge these on green under the
+auto-merge policy and do not ask Skylar. This supersedes any earlier per-job "wait for Skylar's yes"
+hold on those items, including the Explore compaction hold.
+
+Only three things still need Skylar:
+- Database schema migrations: the automatic backup still runs, and the agent must also post a
+  heads-up in Skylar's chat before merging (what the migration changes and which tables it touches).
+- Anything that deletes user data.
+- Production deploys that touch payments.
+
+For everything else, there is no human approval step and no waiting for Skylar. His checkpoint is
+the live product, plus the three exceptions above.
+
+Merging to `main` auto-deploys, and that is intended. `deploy-vercel.yml` deploys production on every
+push to `main`. `supabase-deploy.yml` applies new migrations and deploys changed edge functions when
+those paths change. After a merge, verify the live surface and say which stage was reached:
+implemented, tested, merged, deployed or runtime-verified. Green means every job the workflows define
+ran and passed: "nothing pending" with jobs missing is a broken workflow, not a pass (2026-10-13,
+four PRs merged while `frontend-tests` ran zero jobs). When a PR carries a migration or a function,
+merge one at a time so the deploy run applies each.
+
+The only hard rails:
+- Before any database-touching migration is applied, `supabase-deploy.yml` takes an automatic backup
+  first (schema plus touched-table dump, encrypted and stored as a workflow artifact). Supabase's own
+  daily backups and point-in-time recovery, when enabled on the project, remain the whole-database
+  restore path; they do not replace this step. For a schema migration, also post the heads-up in
+  Skylar's chat before merging, as above.
+- Never force-push to `main`.
+
+`/workspace/bin/safe-merge.sh <pr> [repo-dir]` may squash-merge immediately once the PR is 0 commits
+behind `origin/main` and every check is success or skipped. It does not add an approval gate and does
+not replace `gh pr merge --auto --squash`.
+
+Secrets and private data never enter the repository (see Invariants). Never hand-apply a migration or
+function deploy, and never change compute, plan or disk.
+
 ## Working alongside other agents
 
 - Preserve the owner's original outcome and later corrections in one current pickup;
@@ -271,21 +418,16 @@ permanent record. Write both as `type(scope): summary`, at most 72 characters. T
   (local, not committed). Codex threads register there too, with the path of their pickup file. Tell the
   others before you push. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
   `claude-log-done` (both local). Codex lanes keep their working receipts under `~/nuke-logs/<lane>/`.
-- Merge your own PR once every check is green (owner, 2026-10-12), one at a time when it carries a
-  migration or a function so the deploy run applies each; then verify the live surface and say which
-  stage was reached: implemented, tested, merged, deployed or runtime-verified. Green means every job
-  the workflows define ran and passed: "nothing pending" with jobs missing is a broken workflow, not a
-  pass (2026-10-13, four PRs merged while `frontend-tests` ran zero jobs).
-- A pull request is yours until it lands, and none waits for the owner (owner, 2026-11-13, standing until
-  he says otherwise: "i refuse to review prs... i never want to review one ever again"; "make it so agents
-  push their prs til i say otherwise"). An open PR hides whether the implementation landed. Land yours in
-  the session that opened it. Do not open one as a draft, title one `NOT APPLIED` or `do not merge`, or ask
-  the owner to read one; show him the live result instead. If it cannot land, write the blocker on the PR
-  in one line, then fix it or close it with the reason (the branch stays). Before a session ends, every PR
-  it opened is merged, closed with a reason, or listed with its blocker in `.claude/LANES.md` or the lane's
-  handoff. This does not widen any authority: the decisions that are the owner's (spending, permanent
-  deletion, messages to other people, credentials, anything signed in his name) and every deployment hold
-  in this file stay as they are. Name such a decision to him once; it is not a review request.
+- Merge policy is above: open the PR ready to merge, queue `gh pr merge --auto --squash`, and do not
+  open a draft or wait for a yes, except for the three Skylar checkpoints in Merge policy (schema
+  migrations, user-data deletion, and payment-touching production deploys). If it cannot land, write
+  the blocker on the PR in one line, then
+  fix it or close it with the reason (the branch stays). Before a session ends, every PR it opened is
+  merged, queued for auto-merge, closed with a reason, or listed with its blocker in
+  `.claude/LANES.md` or the lane's handoff. An open PR that is neither green nor blocked hides whether
+  the implementation landed. This does not widen any authority: the decisions that are the owner's
+  (spending, permanent deletion, messages to other people, credentials, anything signed in his name)
+  stay as they are in this file. Name such a decision to him once; it is not a merge gate.
 - Read a file before changing it, and keep changes surgical. A fix is a few lines, not a rewrite.
 
 ## Rules by area

@@ -16,11 +16,15 @@ import { supabase } from '../../lib/supabase';
 import { useVehicleProfile } from './VehicleProfileContext';
 import { isAuctionPresentation } from './buildAuctionPulse';
 import { useProfileDocument } from './profileDocument';
+import { displayPriceLabel, type ListingDisplayContext } from './canonicalDisplayName';
 import ProfileFinancials from './ProfileFinancials';
 import ProfileActivity from './ProfileActivity';
 import { useContributionDays } from './useContributionDays';
 import { useAuctionCommentStats } from '../../hooks/useAuctionComments';
 import type { AuctionPulse } from './types';
+import { identityLead } from './identityLead';
+import { publicFact, publicIdentity, publicSourceName, publicText } from '../../lib/publicCopy';
+import { useIsPublicViewer } from '../../lib/publicCopy/useIsPublicViewer';
 
 const LISTING_VENUES: Record<string, string> = { bat: 'Bring a Trailer', ebay: 'eBay', carsandbids: 'Cars & Bids', hemmings: 'Hemmings', hagerty: 'Hagerty', carscom: 'Cars.com', autotrader: 'Autotrader', craigslist: 'Craigslist', facebook: 'Facebook Marketplace', nzero: 'Nuke' };
 
@@ -181,10 +185,21 @@ export function extractInlineLotProvenance(vehicle: Record<string, any> | null |
  * borrow an unrelated auction study or replace the vehicle route with a market page.
  */
 export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
-  const { vehicle, auctionPulse, auctionCurrency, setGalleryFilter, timelineEvents, timelineReadState } = useVehicleProfile();
+  // Public copy layer (src/lib/publicCopy): visitors read one identity string, cited numbers and no machine wording.
+  const isPublicViewer = useIsPublicViewer();
+  const { vehicle, auctionPulse, auctionCurrency, galleryFilter, setGalleryFilter, timelineEvents, timelineReadState } = useVehicleProfile();
   const contributionDays = useContributionDays(vehicle?.id);
   const priceOwnedByLiveStack = isAuctionPresentation(auctionPulse) && !!auctionPulse?.listing_url && ['active', 'live'].includes(auctionPulse.listing_status);
-  const doc = useProfileDocument(vehicle?.id, priceOwnedByLiveStack);
+  const listing = useMemo<ListingDisplayContext | undefined>(() => vehicle ? {
+    listingTitle: vehicle.listing_title,
+    batListingTitle: vehicle.bat_listing_title,
+    description: vehicle.description,
+    bodyStyle: vehicle.body_style,
+    auctionOutcome: vehicle.auction_outcome,
+    reserveStatus: vehicle.reserve_status,
+    saleStatus: vehicle.sale_status,
+  } : undefined, [vehicle]);
+  const doc = useProfileDocument(vehicle?.id, priceOwnedByLiveStack, listing);
   const hasLocationToken = doc?.sections.some(section => section.kind === 'strip'
     && (section.facets.some(facet => facet.dimension === 'location') || section.gaps?.some(gap => gap.dimension === 'location')));
   const locationRead = useQuery({
@@ -203,6 +218,14 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   // On a phone the specs scroll with the page; only identity and price stay pinned (frontend.md, owner 2026-10-10).
   const isMobile = useIsMobile();
   const [activeFacet, setActiveFacet] = useState<{ field: string; value: string; dimension: string } | null>(null);
+  // The filter a header token set while opening its popup. Closing the popup takes it back, unless the visitor has since
+  // changed the filter themselves (a different filter object): a filter the popup did not set stays.
+  const popupFilter = useRef<NonNullable<typeof galleryFilter> | null>(null);
+  useEffect(() => {
+    if (activeFacet || !popupFilter.current) return;
+    if (galleryFilter === popupFilter.current) setGalleryFilter?.(null);
+    popupFilter.current = null;
+  }, [activeFacet]); // eslint-disable-line react-hooks/exhaustive-deps
   const [liveOpen, setLiveOpen] = useState(false);
   const [listingOpen, setListingOpen] = useState(false);
   const [financialOpen, setFinancialOpen] = useState(false);
@@ -384,8 +407,10 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     const dimension = field === 'engine_type' ? 'engine' : TOKEN_DIMENSIONS.has(field) ? field : 'trim';
     setActiveFacet(current => current?.field === evidenceField ? null : { field: evidenceField, value, dimension });
     // A gap has no member to filter the gallery by.
-    setGalleryFilter?.(!gap && ['transmission', 'drivetrain', 'engine_type', 'body_style', 'mileage'].includes(evidenceField)
-      ? { field: evidenceField, label: value } : null);
+    const filter = !gap && ['transmission', 'drivetrain', 'engine_type', 'body_style', 'mileage'].includes(evidenceField)
+      ? { field: evidenceField, label: value } : null;
+    popupFilter.current = filter;
+    setGalleryFilter?.(filter);
   };
   const configuration = strip && <div className="vp-header-facets" role="group" aria-label="Explore this vehicle">
     {strip.odometer && <ClaimView label="Odometer" role="label" claim={strip.odometer} format={value => `${Number(value).toLocaleString('en-US')} mi`} />}
@@ -399,7 +424,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         onClick={() => explore(f.dimension, label)} />;
     })}
     {zipArea && <button ref={zipTrigger} type="button" className="k-facet" aria-haspopup="dialog" aria-expanded={zipOpen}
-      aria-label={`Explore ZIP ${zipArea.zip} area`} onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setListingOpen(false); setLiveOpen(false); setZipOpen(true); }}><Text role="label">{zipArea.zip}</Text></button>}
+      aria-label={`Explore ZIP ${zipArea.zip} area`} onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setListingOpen(false); setLiveOpen(false); setZipOpen(true); }}><Text role="label">ZIP {zipArea.zip}</Text></button>}
     {(strip.gaps ?? []).filter(g => g.dimension !== 'body_style' && g.dimension !== 'location').map(g => g.lead
       // The record holds nothing, but the token's lead item does: its value, marked with its status.
       ? <Facet key={`gap:${g.dimension}`} label={g.lead.value} status={g.lead.status}
@@ -412,21 +437,30 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         onClick={() => explore(g.dimension, g.label, true)} />)}
   </div>;
 
+  // One identity string per car, and the live bid cited to the one listing that states it.
+  const headerTitle = isPublicViewer && vehicle.listing_kind !== 'non_vehicle_item'
+    ? publicIdentity({ ...vehicle, listing_title: publicText((vehicle as { listing_title?: string | null }).listing_title) }) : title;
+  const liveBidFact = auctionPulse ? publicFact({ label: 'Current bid', amount: auctionPulse.current_bid, currency: auctionCurrency,
+    platform: auctionPulse.platform, sourceUrl: auctionPulse.listing_url, asOf: auctionPulse.source_observed_at ?? null }) : null;
   const market = (reduced = false) => priceOwnedByLiveStack && auctionPulse ? <React.Suspense fallback={null}><ExternalAuctionSummary
         currentBid={auctionPulse.current_bid} currencyCode={auctionCurrency} endDate={auctionPulse.end_date} listingStatus={auctionPulse.listing_status}
         sourceObservedAt={auctionPulse.source_observed_at}
+        citation={isPublicViewer ? liveBidFact?.citation ?? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
+        sourceName={isPublicViewer ? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
         hideAmount={reduced}
         onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setZipOpen(false); setLiveOpen(current => !current); }} /></React.Suspense> : !reduced && enrichedPriceClaim && <ClaimView
-        label={masthead.priceLabel ?? 'Recorded price'}
+        label={displayPriceLabel(masthead.priceLabel, listing) ?? 'Recorded price'}
         role="measure"
         claim={enrichedPriceClaim}
         format={value => classified ? Number(value).toLocaleString('en-US') : formatMeasure(Number(value), 'USD')}
         extra={<>
-          {provenanceNote && <Text role="caption">{provenanceNote}</Text>}
+          {provenanceNote && !isPublicViewer && <Text role="caption">{provenanceNote}</Text>}
           {priceLotId && <PrefetchLink className="k-body" to={`/stacks/order-book/${vehicle.id}?lot=${priceLotId}`}>Open auction stack →</PrefetchLink>}
         </>}
       />;
 
+  const trimLabel = masthead.identity?.differentiators?.find(token => token.kind === 'trim')?.value ?? null;
+  const lead = vehicle.is_replica === true ? identityLead(masthead.token_items, trimLabel) : null;
   const specs = priceOwnedByLiveStack ? <details className="vp-header-configuration"><summary>Configuration</summary>{configuration}</details> : configuration;
   return <>
     <div ref={sticky} className="vp-header-sticky">
@@ -438,10 +472,10 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
           onToggle={() => { setActivityOpen(false); setLiveOpen(false); setActiveFacet(null); setListingOpen(false); setZipOpen(false); setFinancialOpen(current => !current); }}
           onClose={() => setFinancialOpen(false)} boundaryRef={sticky} />
       </div>}>
-        <Text role="entity" as="h1" aria-label={title}>
+        <Text role="entity" as="h1" aria-label={headerTitle} title={isPublicViewer ? headerTitle : undefined}>
           {asArtwork
-            ? <ProfileIdentity vehicleId={vehicle.id} compact year={vehicle.year} make={vehicle.make ?? ''} model={masthead.model!} variants={masthead.identity.differentiators} onExplore={explore} />
-            : title}
+            ? <ProfileIdentity vehicleId={vehicle.id} compact year={masthead.year ?? vehicle.year} make={masthead.make ?? vehicle.make ?? ''} model={masthead.model!} variants={masthead.identity.differentiators} onExplore={explore} />
+            : headerTitle}
         </Text>
         {masthead.listing && (() => {
           const listing = masthead.listing;
@@ -465,8 +499,8 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
           {masthead.listing.stage_since && <Row label="Since">{day(masthead.listing.stage_since)}</Row>}
           {masthead.listing.submitted_at && <Row label="Submitted">{day(masthead.listing.submitted_at)}</Row>}
           {masthead.listing.activated_at && <Row label="Live since">{day(masthead.listing.activated_at)}</Row>}
-          {masthead.listing.external_listing_id && <Row label="Listing id">{masthead.listing.external_listing_id}</Row>}
-          <Row label="Source" role="caption">vehicle_listing_state{masthead.listing.as_of ? ` · as of ${day(masthead.listing.as_of)}` : ''}</Row>
+          {masthead.listing.external_listing_id && !isPublicViewer && <Row label="Listing id">{masthead.listing.external_listing_id}</Row>}
+          <Row label="Source" role="caption">{isPublicViewer ? publicSourceName(masthead.listing.platform, masthead.listing.url) : 'vehicle_listing_state'}{masthead.listing.as_of ? ` · as of ${day(masthead.listing.as_of)}` : ''}</Row>
         </Rows>
         {masthead.listing.url && <a className="k-body" href={masthead.listing.url} target="_blank" rel="noreferrer">Open on {LISTING_VENUES[masthead.listing.platform] ?? masthead.listing.platform} ↗</a>}
       </HeaderPopover>}
@@ -481,5 +515,6 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
       </HeaderPopover>}
     </div>
     {isMobile && specs && <div className="vp-header-specs">{specs}</div>}
+    {lead && <Text role="body" as="p" className="vp-header-lead">{lead} <button type="button" className="vp-header-lead__more" onClick={() => explore('trim', trimLabel ?? 'trim')}>See the evidence</button></Text>}
   </>;
 }

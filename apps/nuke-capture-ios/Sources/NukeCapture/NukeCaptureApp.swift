@@ -83,6 +83,8 @@ struct NukeCaptureApp: App {
                     // Explore is anon/self-contained (its own NavigationStack) — root
                     // straight on it for the market-pulse screenshot. DEBUG only.
                     ExploreView()
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "photo-load" {
+                    DebugPhotoLoadHost()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "app" {
                     DebugAppDeepLink()
                 } else if let org = ProcessInfo.processInfo.environment["NUKE_DEBUG_ACTOR_ORG"], !org.isEmpty {
@@ -96,6 +98,8 @@ struct NukeCaptureApp: App {
                     DayReceiptView(userId: dbgDayUser, date: dbgDay)
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "profile" {
                     DebugProfileDeepLink()
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "garage" {
+                    DebugGarageDeepLink()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "today" {
                     DebugTodayDeepLink()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "work" {
@@ -186,10 +190,31 @@ struct NukeCaptureApp: App {
                 rootView
                 #endif
             }
+            #if DEBUG
+            .overlay(alignment: .bottomTrailing) {
+                if FixtureBackend.isActive && ProcessInfo.processInfo.environment["NUKE_FIXTURE_SUPERSEDE_LABOR"] == "1" {
+                    Button("Supersede fixture judgment") { FixtureBackend.supersedeLaborJudgment() }
+                        .accessibilityIdentifier("fixture.supersede-labor")
+                }
+            }
+            #endif
             .environmentObject(session)
             .onOpenURL(perform: handleOpenURL)
             #if DEBUG
             .overlay(alignment: .topLeading) { if FixtureBackend.isActive { FixtureWriteLogOverlay() } }
+            .overlay(alignment: .topTrailing) {
+                if FixtureBackend.isActive && ProcessInfo.processInfo.environment["NUKE_FIXTURE_SWITCH_ACCOUNT"] == "1" {
+                    Button("Switch fixture account") {
+                        FixtureBackend.switchFixtureAccount()
+                        session.refreshViewerId()
+                        session.isSignedIn = true
+                    }
+                    .accessibilityIdentifier("fixture.switch-account")
+                    .accessibilityValue(session.viewerId ?? "visitor")
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 48).padding(.trailing, 8)
+                }
+            }
             #endif
         }
         .onChange(of: scenePhase) { _, phase in
@@ -276,6 +301,11 @@ struct NukeCaptureApp: App {
     /// personal automation "When Camera is closed → Open Nuke" opens this URL, so a frame uploads
     /// the moment the shutter is put away, with no tap in the app.
     private func handleOpenURL(_ url: URL) {
+        // The photo-work Live Activity's tap: open the per-photo list (MainTabView presents it).
+        if WorkProgressRoute.handles(url) {
+            if session.isSignedIn { WorkProgressRoute.shared.showList = true }
+            return
+        }
         guard url.scheme == Config.oauthRedirectURL.scheme, url.host == Config.syncURLHost else { return }
         guard session.isSignedIn, ignitionComplete else { return }
         Task { await SyncEngine.shared.start() }
@@ -486,6 +516,10 @@ struct NukeCaptureApp: App {
 @MainActor
 final class SessionStore: ObservableObject {
     @Published var isSignedIn: Bool = SupabaseService.currentUserId != nil
+    /// Publish identity changes even when both the old and new sessions are signed in.
+    @Published private(set) var viewerId: String? = SupabaseService.currentUserId
+
+    func refreshViewerId() { viewerId = SupabaseService.currentUserId }
 
     private var watcher: Task<Void, Never>?
 
@@ -503,10 +537,12 @@ final class SessionStore: ObservableObject {
             // Restore the Keychain session (currentUser is only populated
             // after the SDK loads/refreshes it once).
             _ = try? await SupabaseService.client.auth.session
+            self?.refreshViewerId()
             self?.isSignedIn = SupabaseService.currentUserId != nil
 
             // Then follow every subsequent auth event.
             for await _ in SupabaseService.client.auth.authStateChanges {
+                self?.refreshViewerId()
                 self?.isSignedIn = SupabaseService.currentUserId != nil
             }
         }
@@ -518,6 +554,21 @@ final class SessionStore: ObservableObject {
 }
 
 #if DEBUG
+/// Local-only image failure and replacement for the UI-test fixture.
+private struct DebugPhotoLoadHost: View {
+    private static let unavailable = URL(string: "http://127.0.0.1:1/unavailable.png")!
+    private static let working = URL(string: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII=")!
+    @State private var url = unavailable
+    var body: some View {
+        VStack(spacing: 20) {
+            NukePhoto(url: url).frame(width: 240, height: 180)
+            NukePhoto(url: url, emptyIcon: "person").frame(width: 28, height: 28).clipShape(Circle())
+            Button("Use working photo") { url = Self.working }
+            Button("Use unavailable photo") { url = Self.unavailable }
+        }
+    }
+}
+
 /// Screenshot-loop deep link. Optionally injects a real session (so owner-gated
 /// surfaces — ASSET window, investment proof, CONFIRM — render as the actual
 /// owner) BEFORE showing the vehicle. Tokens come from NUKE_DEBUG_ACCESS_TOKEN /
@@ -624,6 +675,36 @@ private struct DebugProfileDeepLink: View {
         Group {
             if ready {
                 ProfileTab(ownUserId: SupabaseService.currentUserId, onSignIn: nil)
+            } else {
+                Color(.systemBackground).overlay { ProgressView() }
+            }
+        }
+        .task {
+            let env = ProcessInfo.processInfo.environment
+            if let at = env["NUKE_DEBUG_ACCESS_TOKEN"], !at.isEmpty,
+               let rt = env["NUKE_DEBUG_REFRESH_TOKEN"], !rt.isEmpty,
+               SupabaseService.currentUserId == nil {
+                _ = try? await SupabaseService.client.auth.setSession(accessToken: at, refreshToken: rt)
+            }
+            ready = true
+        }
+    }
+}
+
+/// Screenshot-loop deep link for the garage cards.
+/// NUKE_DEBUG_SCREEN=garage → injects the session (if given), then roots on the signed-in account's GarageView.
+/// Signed out it says so instead of reading anything. DEBUG only.
+private struct DebugGarageDeepLink: View {
+    @State private var ready = false
+    var body: some View {
+        Group {
+            if ready {
+                if let userId = SupabaseService.currentUserId {
+                    NavigationStack { GarageView(userId: userId) }
+                } else {
+                    ContentUnavailableView("Signed out", systemImage: "car.side",
+                                           description: Text("The garage reads the signed-in account's vehicles."))
+                }
             } else {
                 Color(.systemBackground).overlay { ProgressView() }
             }

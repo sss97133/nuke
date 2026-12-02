@@ -3,6 +3,11 @@
   "outputDirectory": "dist",
   "installCommand": "npm ci",
   "framework": "vite",
+  "functions": {
+    "api/sitemaps/index.ts": { "maxDuration": 30 },
+    "api/sitemaps/vehicles/[chunk].ts": { "maxDuration": 120 },
+    "api/sitemaps/cohorts/[chunk].ts": { "maxDuration": 30 }
+  },
   "rewrites": [
     {
       "source": "/mcp/:path*",
@@ -23,6 +28,14 @@
     {
       "source": "/.well-known/oauth-protected-resource",
       "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/oauth-server/.well-known/oauth-protected-resource"
+    },
+    {
+      "source": "/.well-known/oauth-protected-resource/:path*",
+      "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/oauth-server/.well-known/oauth-protected-resource"
+    },
+    {
+      "source": "/.well-known/oauth-authorization-server/:path*",
+      "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/oauth-server/.well-known/oauth-authorization-server"
     },
     {
       "source": "/oauth/:path*",
@@ -71,6 +84,30 @@
     {
       "source": "/api/og/journal/:date",
       "destination": "/api/og/journal/[date]?date=:date"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemaps/index"
+    },
+    {
+      "source": "/sitemap-static.xml",
+      "destination": "/api/sitemaps/static"
+    },
+    {
+      "source": "/sitemap-vehicles/:chunk.xml",
+      "destination": "/api/sitemaps/vehicles/[chunk]?chunk=:chunk"
+    },
+    {
+      "source": "/sitemap-cohorts/:chunk.xml",
+      "destination": "/api/sitemaps/cohorts/[chunk]?chunk=:chunk"
+    },
+    {
+      "source": "/api/sitemaps",
+      "destination": "/api/sitemaps/index"
+    },
+    {
+      "source": "/api/sitemaps/:path*",
+      "destination": "/api/sitemaps/:path*"
     },
     {
       "source": "/api/:path+",

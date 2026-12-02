@@ -5,19 +5,19 @@ import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import type { ProfileRead } from './profileDocument';
 const fixture = vi.hoisted(() => ({ vehicle: {} as Record<string, unknown>, pulse: null as Record<string, unknown> | null, read: null as ProfileRead | null,
-  auctionRows: [] as any[], eventRows: [] as any[], locationRows: [] as any[], request: vi.fn(), gallery: vi.fn(), mobile: false }));
+  auctionRows: [] as any[], eventRows: [] as any[], locationRows: [] as any[], request: vi.fn(), gallery: vi.fn(), mobile: false, publicViewer: false }));
 vi.mock('../../lib/supabase', () => ({ supabase: { from: (table: string) => {
   let vehicleId: string;
   const query: any = { select: () => query, eq: (_key: string, id: string) => { vehicleId = id; return query; },
     order: () => query, limit: () => fixture.request(table, vehicleId) };
   return query;
 }, rpc: (name: string) => Promise.resolve({ data: name === 'vehicle_facet_items' ? fixture.locationRows : null, error: null }) } }));
-vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({ vehicle: fixture.vehicle, auctionPulse: fixture.pulse, setGalleryFilter: fixture.gallery }) }));
+vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({ vehicle: fixture.vehicle, auctionPulse: fixture.pulse, setGalleryFilter: fixture.gallery, galleryFilter: (fixture as any).filter ?? null }) }));
 vi.mock('./profileDocument', async (original) => {
   const real = await original<typeof import('./profileDocument')>();
   // The real document mapping over the fixture read, without a QueryClient: the fetch is the only thing mocked.
-  return { ...real, useProfileDocument: (vehicleId: string | undefined, priceOwnedByLiveStack: boolean) =>
-    vehicleId && fixture.read ? real.profileDocumentFrom(fixture.read, priceOwnedByLiveStack) : null };
+  return { ...real, useProfileDocument: (vehicleId: string | undefined, priceOwnedByLiveStack: boolean, listing?: Parameters<typeof real.profileDocumentFrom>[2]) =>
+    vehicleId && fixture.read ? real.profileDocumentFrom(fixture.read, priceOwnedByLiveStack, listing) : null };
 });
 // A header token opens its line items; the item renderer has its own suite (HeaderTokenItems.test.tsx).
 vi.mock('./HeaderTokenItems', () => ({ default: ({ dimension, items }: any) => <div data-testid="token-items" data-dimension={dimension} data-items={items ? 'carried' : 'none'}>{dimension} line items</div> }));
@@ -27,6 +27,8 @@ vi.mock('./ProfileFinancials', () => ({ default: ({ market, open, onToggle }: an
 vi.mock('../../components/auction/ExternalAuctionLiveBanner', () => ({ default: () => null,
   ExternalAuctionSummary: ({ currentBid, onClick }: any) => <button data-live-bid={currentBid} onClick={onClick}>Live episode</button> }));
 vi.mock('../../hooks/useIsMobile', () => ({ useIsMobile: () => fixture.mobile }));
+// The provenance suites below read the admin (non-public) header; the public copy layer has its own test at the end.
+vi.mock('../../lib/publicCopy/useIsPublicViewer', () => ({ useIsPublicViewer: () => fixture.publicViewer }));
 vi.mock('../../components/PrefetchLink', () => ({ PrefetchLink: ({ to, children }: any) => <a href={to}>{children}</a> }));
 import ProfileHeader, { comparableLotKey, extractInlineLotProvenance } from './ProfileHeader';
 
@@ -60,6 +62,7 @@ let root: Root, host: HTMLDivElement, client: QueryClient;
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   fixture.mobile = false;
+  fixture.publicViewer = false;
   host = document.createElement('div');
   host.className = 'vehicle-profile-page';
   document.body.appendChild(host);
@@ -347,7 +350,7 @@ it('keeps one identity, price and contextual controls in the masthead without a 
   expect(host.querySelectorAll('button.k-facet').length).toBe(4);
   expect(host.querySelector('.vp-header-facets')?.textContent).not.toContain('Coupe');
   expect(host.querySelector('.vp-header-facets')?.textContent).not.toContain('Boulder City');
-  expect(host.querySelector('[aria-label="Explore ZIP 89005 area"]')?.textContent).toBe('89005');
+  expect(host.querySelector('[aria-label="Explore ZIP 89005 area"]')?.textContent).toBe('ZIP 89005');
   expect(host.textContent).not.toContain('facts attributed');
   expect(host.querySelector('.vp-strip')).toBeNull();
   expect(host.querySelectorAll('.vehicle-identity')).toHaveLength(1);
@@ -432,6 +435,19 @@ it('a facet opens its line items and coordinates the photo topic without navigat
   expect(fixture.gallery).toHaveBeenLastCalledWith({ field: 'engine_type', label: '4.7L V8' });
   expect(host.querySelector('[data-testid="token-items"]')?.getAttribute('data-dimension')).toBe('engine');
   expect(host.textContent).not.toContain('Auction performance unavailable');
+});
+
+it('closing a facet popup takes back the photo filter that opening it set', async () => {
+  (fixture as any).filter = null;
+  fixture.gallery.mockImplementation((f: unknown) => { (fixture as any).filter = f; });
+  await render();
+  const engine = host.querySelectorAll('button.k-facet')[0] as HTMLButtonElement;
+  await act(async () => engine.click());
+  expect(fixture.gallery).toHaveBeenLastCalledWith({ field: 'engine_type', label: '4.7L V8' });
+  expect((fixture as any).filter).not.toBeNull();
+  await act(async () => engine.click());
+  expect(fixture.gallery).toHaveBeenLastCalledWith(null);
+  expect((fixture as any).filter).toBeNull();
 });
 
 it('a token the read holds no value for is a muted gap that opens its line items without filtering the photos', async () => {
@@ -592,4 +608,14 @@ it('measures the masthead when its async document arrives and keeps the sticky s
     height.mockRestore();
     globalThis.ResizeObserver = originalObserver;
   }
+});
+
+it('public viewers read one identity string and no lot-matching notes', async () => {
+  fixture.publicViewer = true;
+  fixture.vehicle = { id: 'v-1', year: 1966, make: 'FORD', model: 'Mustang', listing_kind: 'vehicle' };
+  priceSource('v-1', null);
+  await renderLoaded(); openPrice();
+  expect(host.querySelector('h1')?.getAttribute('aria-label')).toBe('1966 Ford Mustang');
+  expect(document.body.textContent).not.toContain('additional lot provenance unlinked');
+  expect(document.body.textContent).not.toMatch(/provenance|reader|extractor|queue/i);
 });

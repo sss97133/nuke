@@ -30,6 +30,7 @@ export interface LiveRow {
   status: string | null;
   source: string | null;
   sold_price: number | null;
+  asking_price?: number | null;
   primary_image_url: string | null;
   body_style: string | null;
   offer_count?: number;
@@ -74,13 +75,16 @@ export function useLiveFloor(initial: LiveParams = {}) {
       // Overlay the demand-legitimacy signal + the live-auction state
       // (vehicle_listings is the realtime mirror sync-live-auctions maintains).
       const ids = list.map((r) => r.id);
-      const [counts, liveRes] = await Promise.all([
+      const [counts, liveRes, priceRes] = await Promise.all([
         getOfferCounts(ids),
         supabase
           .from('vehicle_listings')
           .select('vehicle_id, current_high_bid_cents, auction_end_time')
           .in('vehicle_id', ids)
           .eq('status', 'active'),
+        // search_vehicles_browse only returns sold_price (the sale basis). The floor is
+        // mostly unsold inventory, so asking prices have to be read from vehicles.
+        supabase.from('vehicles').select('id, asking_price').in('id', ids),
       ]);
       const liveByVehicle = new Map(
         (liveRes.data || []).map((l: { vehicle_id: string; current_high_bid_cents: number | null; auction_end_time: string | null }) => [
@@ -88,10 +92,14 @@ export function useLiveFloor(initial: LiveParams = {}) {
           l,
         ]),
       );
+      const askingByVehicle = new Map(
+        (priceRes.data || []).map((v: { id: string; asking_price: number | null }) => [v.id, v.asking_price]),
+      );
       setRows(
         list.map((r) => ({
           ...r,
           offer_count: counts[r.id] || 0,
+          asking_price: askingByVehicle.get(r.id) ?? r.asking_price ?? null,
           live_bid_cents: liveByVehicle.get(r.id)?.current_high_bid_cents ?? null,
           live_end_time: liveByVehicle.get(r.id)?.auction_end_time ?? null,
         })),

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import GarageTab from './GarageTab';
 import type { VehiclesDashboardState, GarageVehicle } from '../../hooks/useVehiclesDashboard';
 vi.mock('../PrefetchLink', () => ({ default: ({ to, children, ...props }: any) => <a href={to} {...props}>{children}</a> }));
-vi.mock('../vehicles/GarageVehicleCard', () => ({ GarageVehicleCard: ({vehicle}: any) => <a href={`/vehicle/${vehicle.id}`}>{vehicle.id}</a> }));
+vi.mock('../vehicles/GarageVehicleCard', () => ({ garageAxis: () => ({ start: 0, end: Number.MAX_SAFE_INTEGER, weeks: 53, steps: [1, 2, 3], grid: '' }), MiniBarcode: () => <svg className="garage-barcode" />, formatCurrency: (n: number) => `$${n.toLocaleString('en-US')}`, GarageVehicleCard: ({vehicle}: any) => <a href={`/vehicle/${vehicle.id}`}>{vehicle.id}</a> }));
 const vehicle = {id:'synthetic-car',relationship_type:'OWNER'} as GarageVehicle;
 let root: Root, host: HTMLDivElement, state: VehiclesDashboardState;
 beforeEach(() => {
@@ -44,7 +44,7 @@ it('retains records beside an optional-detail failure and retries the existing r
 });
 it('explains the relationship editing boundary beside recorded vehicle links',async()=>{
   await mount();
-  expect(host.textContent).toContain('Relationship changes are not available from this page.');
+  expect(host.querySelector('select[aria-label="Relationship"]')?.getAttribute('title')).toContain('Relationship changes are not available from this page.');
   expect(host.querySelector('a[href="/vehicle/synthetic-car"]')).not.toBeNull();
   expect(host.querySelector('[draggable="true"]')).toBeNull();
 });
@@ -64,22 +64,28 @@ it('groups current inventory together independently of title and retains past bu
     {id:'unresolved-role',relationship_type:'CONSIGNED'},
   ] as GarageVehicle[];
   state={...state,vehicles:rows};await mount();
-  const current=host.querySelector('section[aria-label="Current vehicles"]')!;
-  const previous=host.querySelector('section[aria-label="Previous vehicles"]')!;
-  expect([...current.querySelectorAll('a')].map(a=>a.textContent)).toEqual(['titled','owner','disputed','pending']);
-  expect([...previous.querySelectorAll('a')].map(a=>a.textContent)).toEqual(['sold','business','represented']);
-  expect(host.querySelector('section[aria-label="Other vehicle relationships"]')?.textContent).toContain('unresolved-role');
-  expect([...host.querySelectorAll('.garage-section-heading')].map(h=>h.textContent)).toEqual([
-    'Current vehicles 4','Previous vehicles 3','Other vehicle relationships 1',
-  ]);
+  // One list in the reader's order: relationship is a card label, never a section.
+  expect([...host.querySelectorAll('.garage-sections section')].map(el=>el.getAttribute('aria-label'))).toEqual(['No dated activity']);
+  expect([...host.querySelectorAll('.garage-sections a')].map(a=>a.textContent)).toEqual(rows.map(row=>row.id));
   expect(rows[2].relationship_type).toBe('CLAIMED INTEREST');
   expect(rows[5].relationship_type).toBe('BUSINESS HANDLING');
 });
-it('honors explicit inventory status without assuming missing dates mean current ownership',async()=>{
-  state={...state,vehicles:[{...vehicle,inventory_status:'previous'},{...vehicle,id:'unknown',inventory_status:'unknown'}]};
-  await mount();expect(host.querySelector('section[aria-label="Current vehicles"]')).toBeNull();
-  expect(host.querySelector('section[aria-label="Previous vehicles"]')?.textContent).toContain('synthetic-car');
-  expect(host.querySelector('section[aria-label="Other vehicle relationships"]')?.textContent).toContain('unknown');
+it('lists cars under the year of their newest dated activity, undated cars last',async()=>{
+  const timeline=(first_day:string,last_day:string)=>({first_day,last_day,active_days:1,photos:1,work_days:0,events:0,documents:0,days:[[last_day,1,0,0,0]]});
+  state={...state,vehicles:[
+    {...vehicle,id:'this-year',timeline:timeline('2021-03-04','2026-11-02')},
+    {...vehicle,id:'also-this-year',timeline:timeline('2026-01-01','2026-02-01'),inventory_status:'previous'},
+    {...vehicle,id:'older',timeline:timeline('2019-05-01','2024-06-01')},
+    {...vehicle,id:'undated'},
+  ] as GarageVehicle[]};
+  await mount();
+  expect([...host.querySelectorAll('.garage-section-heading')].map(h=>h.textContent)).toEqual(['2026 2','2024 1','No dated activity 1']);
+  expect([...host.querySelectorAll('.garage-sections a')].map(a=>a.textContent)).toEqual(['this-year','also-this-year','older','undated']);
+  state={...state,sortMode:'FIRST'};await mount();
+  expect([...host.querySelectorAll('.garage-section-heading')].map(h=>h.textContent)[0]).toBe('2021 1');
+  state={...state,sortMode:'NAME'};await mount();
+  expect(host.querySelectorAll('.garage-section-heading')).toHaveLength(0);
+  expect(host.querySelectorAll('.garage-sections a')).toHaveLength(4);
 });
 it('finds a zero-photo profile by vehicle and VIN while retaining the loaded-record denominator',async()=>{
   state={...state,loadedVehicleCount:2,vehicles:[
@@ -106,19 +112,36 @@ it('preserves search within a viewer and resets it when the account changes',asy
   expect(host.querySelector('a[href="/vehicle/synthetic-car"]')).toBeNull();
 });
 
-it('shows recently worked cars first and groups org-held cars together', async()=>{
+it('keeps org-held and recently worked cars in the one list instead of pulling them into groups', async()=>{
   const ernie={id:'ernie',name:"Ernie's Upholstery",relationship_type:'work_location'};
   const recent=new Date(Date.now()-24*60*60*1000).toISOString();
   const rows=[
     {id:'own',relationship_type:'OWNER'},
     {id:'blue',relationship_type:'CONTRIBUTOR',custody_org:ernie},
-    {id:'green',relationship_type:'CONTRIBUTOR',custody_org:ernie},
     {id:'ghia',relationship_type:'CONTRIBUTOR',custody_org:ernie,recent_work_at:recent},
   ] as GarageVehicle[];
   state={...state,vehicles:rows};await mount();
-  const sections=[...host.querySelectorAll('.garage-sections section[aria-label]')];
-  expect(sections.map(el=>el.getAttribute('aria-label'))).toEqual(['Worked on this week',"At Ernie's Upholstery",'Current vehicles']);
-  expect([...sections[0].querySelectorAll('a')].map(a=>a.textContent)).toEqual(['ghia']);
-  expect([...sections[1].querySelectorAll('a')].map(a=>a.textContent)).toEqual(['blue','green']);
-  expect([...sections[2].querySelectorAll('a')].map(a=>a.textContent)).toEqual(['own']);
+  expect(host.querySelectorAll('.garage-sections section')).toHaveLength(1);
+  expect([...host.querySelectorAll('.garage-sections a')].map(a=>a.textContent)).toEqual(['own','blue','ghia']);
+});
+
+it('sums the loaded garage above the cards, and a total orders the cars by what it counts', async()=>{
+  const day=(d:string,photos:number):[string,number,number,number,number]=>[d,photos,1,0,2];
+  state={...state,setSortReversed:vi.fn(),sortReversed:false,vehicles:[
+    {...vehicle,id:'a',vin:'VIN0000000000001',image_count:10,class_price:{status:'priced',value:20000},timeline:{first_day:'2026-01-02',last_day:'2026-01-03',active_days:2,photos:7,work_days:2,events:0,documents:4,days:[day('2026-01-02',3),day('2026-01-03',4)]}},
+    {...vehicle,id:'b',vin:null,image_count:5,class_price:{status:'blocked',value:null},timeline:null},
+  ]};
+  await mount();
+  const summary=host.querySelector('.garage-summary')!;
+  expect(summary.textContent).toContain('2 cars');
+  expect(summary.textContent).toContain('2 active days in the last year');
+  const tile=(label:string)=>[...summary.querySelectorAll('.garage-summary-tiles > *')].find(node=>node.querySelector('dt')?.textContent===label)!;
+  expect(tile('Photos').querySelector('dd')?.textContent).toBe('15');
+  expect(tile('Work days').querySelector('dd')?.textContent).toBe('2');
+  expect(tile('Document pages').querySelector('dd')?.textContent).toBe('4');
+  expect(tile('With a VIN').querySelector('dd')?.textContent).toBe('1of 2 cars');
+  expect(tile('Class medians added up').querySelector('dd')?.textContent).toBe('$20,0001 of 2 cars priced');
+  await act(async()=>(tile('Photos') as HTMLButtonElement).click()); expect(state.setSortMode).toHaveBeenCalledWith('PHOTOS');
+  await act(async()=>(host.querySelector('button[aria-label="Reverse the order"]') as HTMLButtonElement).click()); expect(state.setSortReversed).toHaveBeenCalledWith(true);
+  expect(host.querySelectorAll('.garage-sort option').length).toBe(14);
 });

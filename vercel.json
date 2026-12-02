@@ -38,6 +38,14 @@
       "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/oauth-server/.well-known/oauth-protected-resource"
     },
     {
+      "source": "/.well-known/oauth-protected-resource/:path*",
+      "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/oauth-server/.well-known/oauth-protected-resource"
+    },
+    {
+      "source": "/.well-known/oauth-authorization-server/:path*",
+      "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/oauth-server/.well-known/oauth-authorization-server"
+    },
+    {
       "source": "/oauth/:path*",
       "destination": "/api/oauth-proxy?p=:path*"
     },
@@ -60,6 +68,30 @@
     {
       "source": "/api/journal/:date",
       "destination": "/api/journal/:date"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/sitemaps/index"
+    },
+    {
+      "source": "/sitemap-static.xml",
+      "destination": "/api/sitemaps/static"
+    },
+    {
+      "source": "/sitemap-vehicles/:chunk.xml",
+      "destination": "/api/sitemaps/vehicles/[chunk]?chunk=:chunk"
+    },
+    {
+      "source": "/sitemap-cohorts/:chunk.xml",
+      "destination": "/api/sitemaps/cohorts/[chunk]?chunk=:chunk"
+    },
+    {
+      "source": "/api/sitemaps",
+      "destination": "/api/sitemaps/index"
+    },
+    {
+      "source": "/api/sitemaps/:path*",
+      "destination": "/api/sitemaps/:path*"
     },
     {
       "source": "/api/:path+",

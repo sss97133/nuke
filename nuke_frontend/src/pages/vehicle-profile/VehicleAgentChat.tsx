@@ -20,11 +20,11 @@ interface Turn {
   wrote?: Array<{ id: string; kind: string; content_text: string | null }>;
 }
 
-const VehicleAgentChat: React.FC<{ vehicleId: string }> = ({ vehicleId }) => {
+const VehicleAgentChat: React.FC<{ vehicleId: string; defaultCollapsed?: boolean }> = ({ vehicleId, defaultCollapsed = true }) => {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [allowWrites, setAllowWrites] = useState(true);
+  const allowWrites = false;
   const [error, setError] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -43,8 +43,10 @@ const VehicleAgentChat: React.FC<{ vehicleId: string }> = ({ vehicleId }) => {
         body: { vehicle_id: vehicleId, message, history, allow_writes: allowWrites },
       });
       if (e) {
-        const msg = (e as any)?.context?.body || e.message || 'Agent error';
-        setError(typeof msg === 'string' ? msg : 'Agent error');
+        // context is the fetch Response; its body is a stream, so read the JSON the function sent.
+        let body: any = null;
+        try { body = await (e as any)?.context?.json?.(); } catch { /* not JSON, or no response */ }
+        setError(typeof body?.error === 'string' ? body.error : e.message || 'The agent did not answer.');
         setTurns((t) => [...t, { role: 'assistant', content: '(failed)' }]);
       } else {
         setTurns((t) => [...t, { role: 'assistant', content: data?.reply || '(no response)', wrote: data?.wrote }]);
@@ -61,11 +63,11 @@ const VehicleAgentChat: React.FC<{ vehicleId: string }> = ({ vehicleId }) => {
   };
 
   return (
-    <CollapsibleWidget variant="profile" title="Ask the Vehicle Agent" defaultCollapsed={true}>
+    <CollapsibleWidget variant="profile" title="Ask the Vehicle Agent" defaultCollapsed={defaultCollapsed}>
       <div style={{ fontFamily: 'Arial, sans-serif' }}>
         <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>
-          Claude with this vehicle's data as context. It can record durable new facts as
-          observations on your behalf — tracked and reversible.
+          Answers from this vehicle's own records. It writes nothing from here: a change is proposed and
+          confirmed from the car's card in your garage.
         </div>
 
         {turns.length > 0 && (
@@ -105,10 +107,8 @@ const VehicleAgentChat: React.FC<{ vehicleId: string }> = ({ vehicleId }) => {
           }}
         />
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
-          <label style={{ fontSize: 10, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-            <input type="checkbox" checked={allowWrites} onChange={(e) => setAllowWrites(e.target.checked)} />
-            Let it record observations
-          </label>
+          {/* The agent no longer writes on its own (vehicle-agent, 2026-11-20): no switch to offer here. */}
+          <span />
           <button
             onClick={send}
             disabled={busy || !input.trim()}

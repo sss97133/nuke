@@ -1,4 +1,5 @@
 import { ACCOUNTING_TOOLS, ACCOUNTING_TOOL_NAME, callAccounting } from "./accountingTools.ts";
+import { callOwnerStatement, type CallerContext, OWNER_STATEMENT_TOOLS, READ_OWNER_STATEMENTS, RECORD_OWNER_STATEMENT } from "./ownerStatements.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
@@ -14,6 +15,8 @@ import {
   type WriteTier,
 } from "../_shared/scopeGrammar.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { serviceInvoker } from "./advisor/instant_ingest.ts";
+import { callerRelayHeaders, scopedObservation, scopedPhotoIngest } from "./callerRelay.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import {
   checkAdvisorRateLimit,
@@ -30,8 +33,11 @@ import {
 // read-only Nuke Asset Advisor (7 cited tools) on /mcp/advisor — see ./ADVISOR.md.
 //
 // Protocol: MCP Streamable HTTP (2025-03-26)
-// Auth: X-API-Key (nk_live_...) or Authorization: Bearer (service role);
-//       advisor + most reads allow anonymous (advisor has best-effort IP rate limit)
+// Auth: X-API-Key (nk_live_...) or Authorization: Bearer (the service key, or a nuke_oauth_ login token).
+//       With no credential only the tools in PUBLIC_TOOLS run (see the HTTP entry point). Every other tool on /mcp
+//       reads through the service client, so it answers only the service key or an active admin until its reads are
+//       proven to return what a logged-out visitor may see. On /mcp/advisor a visitor may call the tools in
+//       ADVISOR_PUBLIC_TOOLS, which then run in the public scope (advisor/public.ts).
 // Deploy: supabase functions deploy mcp-connector --no-verify-jwt
 // =============================================================================
 
@@ -94,6 +100,8 @@ interface AuthResult {
   ok: boolean;
   userId?: string;
   scopes?: string[];
+  /** The raw opaque OAuth bearer of this request. Only the owner-statement tools use it: the database hashes it to find the speaker. */
+  oauthToken?: string;
   error?: string;
   status?: number;
 }
@@ -143,11 +151,48 @@ async function authenticate(req: Request): Promise<AuthResult> {
     const keyScopes = Array.isArray(data.scopes) && data.scopes.length
       ? data.scopes.map((s: unknown) => String(s))
       : ["read", "write:observations"];
-    return { ok: true, userId: data.user_id || `agent:${data.agent_registration_id || "anon"}`, scopes: keyScopes };
+    return { ok: true, userId: data.user_id || `agent:${data.agent_registration_id || "anon"}`, scopes: keyScopes,
+      ...(opaqueOAuth && apiKey ? { oauthToken: apiKey } : {}) };
   }
 
   // 3. No auth — reject
   return { ok: false, error: "Missing authentication. Provide X-API-Key or Authorization header.", status: 401 };
+}
+
+/**
+ * True for the service key, or for a credential whose user has an active admin_users row (the rule
+ * requireAdminOrService applies to a user JWT). An agent key with no user is never privileged. It fails closed:
+ * if admin_users cannot be read, only the service key passes.
+ */
+async function isPrivilegedCaller(auth: AuthResult): Promise<boolean> {
+  if (!auth.ok || !auth.userId) return false;
+  if (auth.userId === "service-role") return true;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(auth.userId)) return false;
+  try {
+    const { data, error } = await getSupabase()
+      .from("admin_users")
+      .select("user_id")
+      .eq("user_id", auth.userId)
+      .eq("is_active", true)
+      .limit(1);
+    return !error && Array.isArray(data) && data[0]?.user_id === auth.userId;
+  } catch {
+    return false;
+  }
+}
+
+/** The answer to a tool call the caller may not make: 401 with the login challenge, or 403 for a valid credential. */
+function toolRefused(id: string | number | undefined, status: 401 | 403, message: string): Response {
+  return new Response(JSON.stringify(rpcError(id, status === 401 ? -32000 : -32003, message)), {
+    status,
+    headers: {
+      ...CORS,
+      "Content-Type": "application/json",
+      ...(status === 401
+        ? { "WWW-Authenticate": `Bearer realm="nuke", resource_metadata="https://nuke.ag/.well-known/oauth-protected-resource"` }
+        : {}),
+    },
+  });
 }
 
 // ── Edge Function Proxy ─────────────────────────────────────────────────────
@@ -257,6 +302,7 @@ interface ToolDef {
 
 const TOOLS: ToolDef[] = [
   ...ACCOUNTING_TOOLS,
+  ...OWNER_STATEMENT_TOOLS,
   // ── Schema Discovery ──────────────────────────────────────────────────
   {
     name: "describe_platform",
@@ -544,7 +590,7 @@ const TOOLS: ToolDef[] = [
     name: "query_library",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: "Query Reference Library" },
     description:
-      "Search the vehicle reference library. Types: paint_codes (76 GM colors), condition_knowledge (1,084 entries from service manuals), condition_taxonomy (descriptors), vehicle_nomenclature (naming standards). Returns factory reference data.",
+      "Search stored paint, condition, taxonomy and vehicle-nomenclature records. Filters use recorded metadata; they do not verify source pages or vehicle applicability. Condition knowledge may be unverified.",
     inputSchema: {
       type: "object",
       properties: {
@@ -554,8 +600,9 @@ const TOOLS: ToolDef[] = [
           description: "Reference data type",
         },
         query: { type: "string", description: "Search text" },
-        make: { type: "string", description: "Filter by make" },
-        year: { type: "number", description: "Filter by year" },
+        make: { type: "string", description: "Filter by recorded make; array matches are case-sensitive" },
+        model: { type: "string", description: "Filter by recorded model where supported; array matches are case-sensitive" },
+        year: { type: "number", description: "Filter by recorded year or range where supported; paint ranges with no end year remain open" },
         limit: { type: "number", description: "Max results (default 25)" },
       },
       required: ["type"],
@@ -565,7 +612,7 @@ const TOOLS: ToolDef[] = [
     name: "search_service_manuals",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: "Search Service Manuals" },
     description:
-      "Search ingested GM service manuals (1,111 chunks). Find torque specs, procedures, part numbers, service intervals. Returns matching text chunks with page references.",
+      "Search stored manual chunks. A chunk may be a summary or span multiple pages; this reader does not verify verbatim text, page identity or vehicle applicability.",
     inputSchema: {
       type: "object",
       properties: {
@@ -691,7 +738,7 @@ const TOOLS: ToolDef[] = [
           },
           required: ["class", "ref"],
         },
-        model_slug: { type: "string", description: "Identifier for the caller's model (e.g. 'claude-opus-4-7-via-byok', 'gpt-4o-mini', 'custom-yolo-v8'). Used to attribute the projection." },
+        model_slug: { type: "string", description: "Identifier for the caller's model (e.g. 'claude-opus-5-5-via-byok', 'gpt-4o-mini', 'custom-yolo-v8'). Used to attribute the projection." },
         model_version: { type: "string", description: "Optional version string for the caller's model" },
         confidence: { type: "number", description: "Caller's confidence in their answer, 0..1" },
         observation_ids: { type: "array", items: { type: "string" }, description: "Optional UUIDs of substrate rows the caller cited as basis (e.g. specific vehicle_observations rows that informed the answer)" },
@@ -2256,10 +2303,50 @@ async function handleQueryMarketHistory(args: Record<string, unknown>): Promise<
 
 // ── Reference Library ───────────────────────────────────────────────────────
 
+// The reference library is these four tables, the ones the tool's schema lists. `type` chooses among
+// them; it is never a table name the caller supplies. Keep this list and the schema's enum the same.
+const LIBRARY_TYPES = ["paint_codes", "condition_knowledge", "condition_taxonomy", "vehicle_nomenclature"];
+const LIBRARY_MAX_LIMIT = 100;
+
+// PostgREST's array contains syntax needs a quoted/escaped element. Treat
+// ILIKE inputs as literal names, not user-provided wildcard patterns.
+function libraryArrayLiteral(value: string): string {
+  return `{"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"}`;
+}
+function libraryLiteralLike(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
 async function handleQueryLibrary(args: Record<string, unknown>): Promise<ToolResult> {
-  const supabase = sb();
   const type = String(args.type);
-  const limit = Number(args.limit) || 25;
+  if (!LIBRARY_TYPES.includes(type)) {
+    return toolErr(`Unknown library type. Use one of: ${LIBRARY_TYPES.join(", ")}`);
+  }
+  let make: string | undefined;
+  let model: string | undefined;
+  let year: number | undefined;
+  if (args.make !== undefined) {
+    if (typeof args.make !== "string" || !args.make.trim()) return toolErr("make must be a non-empty string");
+    make = args.make.trim();
+  }
+  if (args.model !== undefined) {
+    if (typeof args.model !== "string" || !args.model.trim()) return toolErr("model must be a non-empty string");
+    model = args.model.trim();
+  }
+  if (args.year !== undefined) {
+    // The condition-knowledge filter uses [year, year + 1) as an int4 range.
+    if (typeof args.year !== "number" || !Number.isInteger(args.year) || args.year < -2147483648 || args.year >= 2147483647) {
+      return toolErr("year must be an integer in the supported range");
+    }
+    year = args.year;
+  }
+  if (type === "condition_taxonomy" && (make !== undefined || model !== undefined || year !== undefined)) {
+    return toolErr("condition_taxonomy is not scoped by make, model or year");
+  }
+  if (type === "paint_codes" && model !== undefined) return toolErr("paint_codes cannot filter by model");
+
+  const limit = Math.min(Math.max(Math.trunc(Number(args.limit)) || 25, 1), LIBRARY_MAX_LIMIT);
+  const supabase = sb();
 
   let query = supabase.from(type as any).select("*").limit(limit);
 
@@ -2282,13 +2369,41 @@ async function handleQueryLibrary(args: Record<string, unknown>): Promise<ToolRe
     }
   }
 
-  if (args.make) {
-    query = query.ilike("make", String(args.make));
+  if (make !== undefined) {
+    query = type === "condition_knowledge"
+      ? query.filter("applicable_makes", "cs", libraryArrayLiteral(make))
+      : query.ilike("make", libraryLiteralLike(make));
+  }
+  if (model !== undefined) {
+    query = type === "condition_knowledge"
+      ? query.filter("applicable_models", "cs", libraryArrayLiteral(model))
+      : query.ilike("model", libraryLiteralLike(model));
+  }
+  if (year !== undefined) {
+    if (type === "condition_knowledge") query = query.filter("applicable_years", "ov", `[${year},${year + 1})`);
+    // paint_codes defines a NULL end year as still in production, not unknown.
+    else if (type === "paint_codes") query = query.lte("year_start", year).or(`year_end.is.null,year_end.gte.${year}`);
+    else if (type === "vehicle_nomenclature") query = query.eq("year", year);
   }
 
   const { data, error } = await query;
   if (error) return toolErr(error.message);
-  return toolOk({ type, count: data?.length ?? 0, results: data || [] });
+  const results = type === "condition_knowledge"
+    ? (data || []).map((row: Record<string, unknown>) => ({
+        ...row,
+        reader_qualification: {
+          source_page: "not_assessed",
+          recorded_chunk_link: row.chunk_id ? "present" : "missing",
+          vehicle_application: "not_assessed",
+        },
+      }))
+    : (data || []);
+  return toolOk({
+    type, count: results.length, results,
+    ...(make !== undefined || model !== undefined || year !== undefined ? {
+      filter_basis: "recorded_metadata_only; missing required scope excluded; paint end year null is open-ended; array matches are case-sensitive",
+    } : {}),
+  });
 }
 
 async function handleSearchServiceManuals(args: Record<string, unknown>): Promise<ToolResult> {
@@ -2311,10 +2426,12 @@ async function handleSearchServiceManuals(args: Record<string, unknown>): Promis
       .ilike("content", `%${q}%`)
       .limit(limit);
     if (e2) return toolErr(e2.message);
-    return toolOk({ query: q, count: fallback?.length ?? 0, chunks: fallback || [] });
+    return toolOk({ query: q, count: fallback?.length ?? 0, chunks: fallback || [],
+      reader_qualification: { verbatim_text: "not_assessed", source_page: "not_assessed", vehicle_application: "not_assessed" } });
   }
 
-  return toolOk({ query: q, count: data?.length ?? 0, chunks: data || [] });
+  return toolOk({ query: q, count: data?.length ?? 0, chunks: data || [],
+    reader_qualification: { verbatim_text: "not_assessed", source_page: "not_assessed", vehicle_application: "not_assessed" } });
 }
 
 // ── Vision ──────────────────────────────────────────────────────────────────
@@ -3947,18 +4064,15 @@ async function handleExtractListing(args: Record<string, unknown>): Promise<Tool
   return toolOk(data);
 }
 
-async function handleSubmitObservation(args: Record<string, unknown>): Promise<ToolResult> {
-  const data = await callEdgeFn("ingest-observation", {
-    vehicle_id: args.vehicle_id,
-    source_slug: args.source_slug,
-    kind: args.kind,
-    content_text: args.content_text || null,
-    structured_data: args.structured_data || {},
-    confidence_score: args.confidence_score || 0.5,
-    source_url: args.source_url || null,
-    submitted_by_user_id: args.submitted_by_user_id || null,
-  });
-  return toolOk(data);
+async function handleSubmitObservation(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
+  // The service key reaches ingest-observation either way; for anyone else the caller, never an argument, is the
+  // person on the row, and an owner sign-off stays only when the caller can edit the vehicle (callerRelay.ts).
+  const supabase = sb();
+  const { body, ownerConfirmedDropped } = await scopedObservation((fn, a) => supabase.rpc(fn, a), caller, args);
+  const data = await callEdgeFn("ingest-observation", body);
+  return toolOk(ownerConfirmedDropped && data && typeof data === "object"
+    ? { ...(data as Record<string, unknown>), owner_confirmed_ignored: "you cannot edit this vehicle, so the observation was kept without the owner's sign-off" }
+    : data);
 }
 
 // ── External Agent Write API (v1/events) ────────────────────────────────────
@@ -4042,7 +4156,7 @@ const EVENT_SCHEMAS_INLINE: Record<string, Record<string, unknown>> = {
 
 const EVENT_TYPE_TO_VIN_SCOPE = (vin: string) => `events:write:vehicle:${vin}`;
 
-async function handleSubmitVehicleEvent(args: Record<string, unknown>): Promise<ToolResult> {
+async function handleSubmitVehicleEvent(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
   const vin = typeof args.vin === "string" ? args.vin.trim().toUpperCase() : "";
   const eventType = typeof args.event_type === "string" ? args.event_type : "";
   const occurredAt = typeof args.occurred_at === "string" ? args.occurred_at : "";
@@ -4065,13 +4179,14 @@ async function handleSubmitVehicleEvent(args: Record<string, unknown>): Promise<
     agent_inferred: !!args.agent_inferred,
   };
 
-  // Call api-v1-events internally with service-role auth.
+  // api-v1-events checks the caller's per-VIN scope (events:write:vehicle:<VIN> or events:write:all), records the
+  // submitter and decides whether correction_of may supersede. The service key skips all three, so it goes only for
+  // the service key; anyone else's own login or API key is forwarded (callerRelay.ts, 2026-11-25).
+  const relay = callerRelayHeaders(caller, SERVICE_ROLE_KEY);
+  if (!relay) return toolErr("submit_vehicle_event needs your own Nuke login or API key; nothing was written.");
   const res = await fetch(`${SUPABASE_URL}/functions/v1/api-v1-events`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${SERVICE_ROLE_KEY}`,
-    },
+    headers: { "Content-Type": "application/json", ...relay },
     body: JSON.stringify(envelope),
   });
 
@@ -4957,7 +5072,7 @@ async function handlePrepareListing(
 
 // ── Photo Ingest Handler ────────────────────────────────────────────────────
 
-async function handleIngestPhotos(args: Record<string, unknown>): Promise<ToolResult> {
+async function handleIngestPhotos(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
   const supabase = sb();
   const images = args.images as Array<{
     url?: string; base64?: string; filename?: string;
@@ -4965,8 +5080,6 @@ async function handleIngestPhotos(args: Record<string, unknown>): Promise<ToolRe
   }>;
   const vehicleId = args.vehicle_id as string | undefined;
   const vehicleHint = args.vehicle_hint as { year?: number; make?: string; model?: string; vin?: string; color?: string } | undefined;
-  const userId = args.user_id as string | undefined;
-  const source = (args.source as string) || "ai_ingest";
 
   if (!images || !Array.isArray(images) || images.length === 0) {
     return toolErr("images array required with at least one image (url or base64)");
@@ -4994,6 +5107,13 @@ async function handleIngestPhotos(args: Record<string, unknown>): Promise<ToolRe
     }
   }
 
+  // Whose photos these are and where they may land: the service key as before; anyone else documents them as
+  // themself, links them only to a vehicle they can edit (user_can_edit_vehicle), and never replaces a stored object.
+  const scope = await scopedPhotoIngest((fn, a) => supabase.rpc(fn, a), caller, args, resolvedVehicleId);
+  resolvedVehicleId = scope.vehicleId;
+  const userId = scope.documentedBy;
+  const source = scope.source;
+
   // Upload each image: base64 → storage, or pass URL directly
   const results: Array<{ filename: string; status: string; error?: string }> = [];
   let uploaded = 0, errors = 0;
@@ -5012,11 +5132,11 @@ async function handleIngestPhotos(args: Record<string, unknown>): Promise<ToolRe
           const ext = filename.split(".").pop()?.toLowerCase() || "jpg";
           const mime = ext === "png" ? "image/png" : "image/jpeg";
           const vehicleDir = resolvedVehicleId || "unassigned";
-          const storagePath = `${vehicleDir}/${source}/${filename}`;
+          const storagePath = `${vehicleDir}/${source}/${scope.storageName(filename)}`;
 
           const { error: uploadErr } = await supabase.storage
             .from("vehicle-photos")
-            .upload(storagePath, bytes, { contentType: mime, upsert: true });
+            .upload(storagePath, bytes, { contentType: mime, upsert: scope.upsert });
 
           if (uploadErr) {
             results.push({ filename, status: "error", error: uploadErr.message });
@@ -5079,6 +5199,7 @@ async function handleIngestPhotos(args: Record<string, unknown>): Promise<ToolRe
     vehicle: vehicleInfo || (resolvedVehicleId ? { id: resolvedVehicleId } : null),
     vehicle_matched: !!resolvedVehicleId,
     vehicle_hint_used: !vehicleId && !!vehicleHint,
+    ...(scope.vehicleRefused ? { vehicle_refused: "you cannot edit that vehicle, so the photos were stored unassigned" } : {}),
     results: results.length <= 20 ? results : results.filter(r => r.status === "error").slice(0, 10),
     _note: resolvedVehicleId
       ? `${uploaded} photos linked to vehicle. AI classification will run automatically.`
@@ -5987,11 +6108,26 @@ async function handleProposeAttribute(args: Record<string, unknown>): Promise<To
   });
 }
 
+// ── Owner statements (private, unsigned, speaker from this request's OAuth token) ──
+
+const ownerStatementRpc = async (fn: string, params: Record<string, unknown>) => {
+  const { data, error } = await sb().rpc(fn, params);
+  return { data, error: error ? { code: error.code, message: error.message } : null };
+};
+function handleRecordOwnerStatement(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
+  return callOwnerStatement(RECORD_OWNER_STATEMENT, args, caller, ownerStatementRpc) as Promise<ToolResult>;
+}
+function handleReadOwnerStatements(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
+  return callOwnerStatement(READ_OWNER_STATEMENTS, args, caller, ownerStatementRpc) as Promise<ToolResult>;
+}
+
 // =============================================================================
 // TOOL DISPATCH
 // =============================================================================
 
-const TOOL_HANDLERS: Record<string, (args: Record<string, unknown>) => Promise<ToolResult>> = {
+const TOOL_HANDLERS: Record<string, (args: Record<string, unknown>, caller?: CallerContext) => Promise<ToolResult>> = {
+  record_owner_statement: handleRecordOwnerStatement,
+  read_owner_statements: handleReadOwnerStatements,
   describe_platform: handleDescribePlatform,
   describe_schema: handleDescribeSchema,
   get_pipeline_registry: handleGetPipelineRegistry,
@@ -6102,7 +6238,7 @@ function handleToolsList(req: JsonRpcRequest, chatgptSurface = false): JsonRpcRe
   return rpcResult(req.id, { tools });
 }
 
-async function handleToolsCall(req: JsonRpcRequest, chatgptSurface = false): Promise<JsonRpcResponse> {
+async function handleToolsCall(req: JsonRpcRequest, chatgptSurface = false, caller?: CallerContext): Promise<JsonRpcResponse> {
   const params = req.params as { name: string; arguments?: Record<string, unknown> } | undefined;
   if (!params?.name || typeof params.name !== "string") {
     return rpcError(req.id, -32602, "Missing tool name");
@@ -6118,7 +6254,7 @@ async function handleToolsCall(req: JsonRpcRequest, chatgptSurface = false): Pro
   }
 
   try {
-    const result = await handler(params.arguments || {});
+    const result = await handler(params.arguments || {}, caller);
     return rpcResult(req.id, result);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -6130,7 +6266,7 @@ function handlePing(req: JsonRpcRequest): JsonRpcResponse {
   return rpcResult(req.id, {});
 }
 
-async function handleJsonRpc(body: JsonRpcRequest, chatgptSurface = false): Promise<JsonRpcResponse | null> {
+async function handleJsonRpc(body: JsonRpcRequest, chatgptSurface = false, caller?: CallerContext): Promise<JsonRpcResponse | null> {
   // Notifications (no id) — return null to signal 202
   if (body.id === undefined || body.id === null) {
     if (body.method === "notifications/initialized") {
@@ -6148,7 +6284,7 @@ async function handleJsonRpc(body: JsonRpcRequest, chatgptSurface = false): Prom
     case "tools/list":
       return handleToolsList(body, chatgptSurface);
     case "tools/call":
-      return await handleToolsCall(body, chatgptSurface);
+      return await handleToolsCall(body, chatgptSurface, caller);
     case "ping":
       return handlePing(body);
     default:
@@ -6165,6 +6301,8 @@ async function handleJsonRpc(body: JsonRpcRequest, chatgptSurface = false): Prom
 initAdvisorHandlers({
   sb: () => getSupabase(),
   callEdgeApi,
+  // T6: evaluate_listing lands a missing BaT lot through extract-bat-core (service role, ~10 s budget).
+  invokeFunction: serviceInvoker(SUPABASE_URL, SERVICE_ROLE_KEY),
 });
 
 Deno.serve(async (req: Request) => {
@@ -6227,9 +6365,22 @@ Deno.serve(async (req: Request) => {
       { status: 400, headers: { ...CORS, "Content-Type": "application/json" } },
     );
   }
+  // One JSON-RPC request object per POST. A batch (an array) has no method or tool name of its own for the checks
+  // below to judge; it used to be accepted with a 202 and ignored. It is refused.
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return new Response(
+      JSON.stringify(rpcError(undefined, -32600, "Invalid Request: send one JSON-RPC request object per POST")),
+      { status: 400, headers: { ...CORS, "Content-Type": "application/json" } },
+    );
+  }
 
   // Asset Advisor: read-only curated surface. No write/admin/SQL tools are registered.
-  // Anonymous reads are allowed with a best-effort per-IP rate limit; API keys skip it.
+  // Its tools read through the service client. The service key or an active admin (isPrivilegedCaller) gets them as
+  // they are. Any other caller (no credential, or a valid credential that is not an admin's) may call a tool in
+  // ADVISOR_PUBLIC_TOOLS, and it runs in the public scope (advisor/public.ts): vehicles reads see is_public rows only,
+  // private observations are dropped, nothing is written, no edge function (vision, comps fallback) is called,
+  // evaluate_listing reads Bring a Trailer pages only, and internal flags are mapped to plain language.
+  // initialize, tools/list and ping stay open. A best-effort per-IP rate limit covers requests without a credential.
   if (advisorSurface) {
     const rate = checkAdvisorRateLimit(req);
     if (!rate.ok) {
@@ -6248,6 +6399,7 @@ Deno.serve(async (req: Request) => {
     // If a key/bearer is presented, still validate it (bad key fails fast).
     const authHeader = req.headers.get("Authorization");
     const apiKey = req.headers.get("X-API-Key");
+    let advisorAuth: AuthResult | undefined;
     if (authHeader || apiKey) {
       const auth = await authenticate(req);
       if (!auth.ok) {
@@ -6263,9 +6415,27 @@ Deno.serve(async (req: Request) => {
           },
         );
       }
+      advisorAuth = auth;
+    }
+    // Open to a visitor in the public scope. Each was audited (2026-11-21) for what it returns in that scope; a tool
+    // added to the advisor catalog is closed to visitors until it is named here and pinned in oauth_test.ts.
+    const ADVISOR_PUBLIC_TOOLS = new Set(["find_asset", "get_asset", "get_comps", "value_asset", "evaluate_listing", "budget_options"]);
+    let publicCaller = false;
+    if (body.method === "tools/call") {
+      const advisorTool = body.params?.name;
+      const openToVisitors = typeof advisorTool === "string" && ADVISOR_PUBLIC_TOOLS.has(advisorTool);
+      if (!advisorAuth) {
+        if (!openToVisitors) return toolRefused(body.id, 401, "Authentication required for this Nuke Asset Advisor tool.");
+        publicCaller = true;
+      } else if (!(await isPrivilegedCaller(advisorAuth))) {
+        if (!openToVisitors) {
+          return toolRefused(body.id, 403, "This Nuke Asset Advisor tool answers only an administrator's credential for now.");
+        }
+        publicCaller = true;
+      }
     }
 
-    const response = await handleAdvisorJsonRpc(body);
+    const response = await handleAdvisorJsonRpc(body, { publicCaller });
     if (response === null) {
       return new Response(null, { status: 202, headers: CORS });
     }
@@ -6299,8 +6469,8 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  // Auth — required for write tools, optional for read tools.
-  // When a write tool is called without valid auth, return 401 + WWW-Authenticate
+  // Auth — required for every tool that is not in PUBLIC_TOOLS.
+  // When such a tool is called without valid auth, return 401 + WWW-Authenticate
   // pointing at the OAuth resource metadata, which names https://nuke.ag (magic-link login)
   // as the authorization server. Accepted here: the service key, and API keys on X-API-Key.
   // Write tools are tiered. Governed append-only claims need write:observations (autonomous for
@@ -6312,6 +6482,7 @@ Deno.serve(async (req: Request) => {
     submit_attribute_values: "observations",
     submit_vehicle_event: "observations",
     ingest_photos: "observations",
+    record_owner_statement: "observations",
     create_profile: "canonical",
     link_account: "canonical",
     verify_account_link: "canonical",
@@ -6321,13 +6492,28 @@ Deno.serve(async (req: Request) => {
   // the JWT itself (ES256 against the project JWKS) and looks up admin_users, because the connector's own API-key auth
   // cannot judge a user JWT. Anonymous → 401, a signed-in non-admin or an API key → 403/401.
   const ADMIN_OR_SERVICE_TOOLS = new Set(["execute_sql"]);
+  // Read tools that return one person's private rows: no anonymous call, so a client without a token is sent to log in.
+  const SIGN_IN_READ_TOOLS = new Set(["read_owner_statements"]);
+  // The only tools that run with no credential. Every tool not named here or in the three groups above reads or
+  // acts through the service client, which sees every row and column, so it answers only the service key or an
+  // active admin (isPrivilegedCaller). A new tool is therefore closed until someone opens it: add a name here only
+  // with proof that the handler returns nothing a logged-out visitor may not read, and pin it in oauth_test.ts.
+  // query_library reads four reference tables (query_library_test.ts). The three schema tools read constants in
+  // this file and no database; an agent with a write scope needs them to shape a submission.
+  const PUBLIC_TOOLS = new Set(["query_library", "get_event_schema", "get_event_checklist", "get_attribute_checklist"]);
+  // Who called, for the handlers that act as the caller. Set only from a credential this request presented.
+  let caller: CallerContext | undefined;
   if (body.method === "tools/call") {
     const toolName = body?.params?.name as string | undefined;
+    const named = typeof toolName === "string";
     const authHeader = req.headers.get("Authorization");
     const apiKey = req.headers.get("X-API-Key");
-    const requiredTier: WriteTier | undefined = toolName ? WRITE_TIERS[toolName] : undefined;
-    const isWrite = Boolean(requiredTier);
-    const adminOrService = typeof toolName === "string" && ADMIN_OR_SERVICE_TOOLS.has(toolName);
+    const requiredTier: WriteTier | undefined = named && Object.hasOwn(WRITE_TIERS, toolName) ? WRITE_TIERS[toolName] : undefined;
+    const signInRead = named && SIGN_IN_READ_TOOLS.has(toolName);
+    const adminOrService = named && ADMIN_OR_SERVICE_TOOLS.has(toolName);
+    const isPublic = named && PUBLIC_TOOLS.has(toolName);
+    // Everything else, a name this server does not know included: the service key or an active admin.
+    const privilegedOnly = !isPublic && !requiredTier && !signInRead && !adminOrService;
 
     if (adminOrService) {
       // Does not go through the connector's own authenticate(): writeGuard verifies the token and the admin row.
@@ -6360,24 +6546,20 @@ Deno.serve(async (req: Request) => {
           { status: 403, headers: { ...CORS, "Content-Type": "application/json" } },
         );
       }
-    } else if (isWrite) {
-      // No auth + write tool → trigger OAuth flow via 401 + WWW-Authenticate.
-      return new Response(
-        JSON.stringify(rpcError(body.id, -32000, `Authentication required for write tool '${toolName}'.`)),
-        {
-          status: 401,
-          headers: {
-            ...CORS,
-            "Content-Type": "application/json",
-            "WWW-Authenticate": `Bearer realm="nuke", resource_metadata="https://nuke.ag/.well-known/oauth-protected-resource"`,
-          },
-        },
-      );
+      // A valid credential that is neither the service key nor an active admin's stops here for every other tool.
+      if (privilegedOnly && !(await isPrivilegedCaller(auth))) {
+        return toolRefused(body.id, 403, `Tool '${named ? toolName : "?"}' answers only an administrator's credential for now.`);
+      }
+      caller = { userId: auth.userId, scopes: auth.scopes, oauthToken: auth.oauthToken,
+        ...(apiKey && !auth.oauthToken && auth.userId !== "service-role" ? { apiKey } : {}) };
+    } else if (!isPublic) {
+      // No auth + a tool that is not public → trigger OAuth flow via 401 + WWW-Authenticate.
+      return toolRefused(body.id, 401, `Authentication required for tool '${named ? toolName : "?"}'.`);
     }
   }
 
   // Route to MCP handler (full catalog or ChatGPT allowlist — not advisor)
-  const response = await handleJsonRpc(body, isChatGptSurface(req));
+  const response = await handleJsonRpc(body, isChatGptSurface(req), caller);
 
   // Notifications get 202 (no body)
   if (response === null) {
@@ -6389,6 +6571,9 @@ Deno.serve(async (req: Request) => {
   if (body.method === "initialize") {
     baseHeaders["Mcp-Session-Id"] = crypto.randomUUID();
   }
+  // A person's private statements are never stored by an intermediary.
+  const privateResult = body.method === "tools/call" &&
+    (body.params?.name === RECORD_OWNER_STATEMENT || body.params?.name === READ_OWNER_STATEMENTS);
 
   // MCP Streamable HTTP: check Accept header to decide response format.
   // If client prefers text/event-stream (SSE), wrap response in SSE format.
@@ -6400,12 +6585,12 @@ Deno.serve(async (req: Request) => {
     const ssePayload = `event: message\ndata: ${JSON.stringify(response)}\n\n`;
     return new Response(ssePayload, {
       status: 200,
-      headers: { ...baseHeaders, "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
+      headers: { ...baseHeaders, "Content-Type": "text/event-stream", "Cache-Control": privateResult ? "no-store" : "no-cache" },
     });
   }
 
   return new Response(JSON.stringify(response), {
     status: 200,
-    headers: { ...baseHeaders, "Content-Type": "application/json" },
+    headers: { ...baseHeaders, "Content-Type": "application/json", ...(privateResult ? { "Cache-Control": "no-store" } : {}) },
   });
 });

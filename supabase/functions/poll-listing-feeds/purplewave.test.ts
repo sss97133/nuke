@@ -41,14 +41,14 @@ Deno.test("PurpleWave rejects wrong taxonomy, malformed identity and invalid bid
   equal(new URL(purplewavePageUrl(2)).searchParams.get("filters"), "industry_category_id:277");
 });
 
-function fixture(failAdmission = false) {
+function fixture(failAdmission = false, ingestAnswer: any = { status: "created", vehicle_id: "vehicle" }) {
   const calls: { name: string; body: any }[] = [], writes: { table: string; body: any }[] = [];
   const snapshots = new Map<string, any>();
   const controls = { progressConflict: false, newerEpisode: false };
   let saved: any;
   const db = { functions: { invoke: async (name: string, { body }: any) => {
     calls.push({ name, body });
-    if (name === "ingest") return { data: { status: "created", vehicle_id: "vehicle" } };
+    if (name === "ingest") return { data: ingestAnswer };
     saved = body;
     return failAdmission ? { error: { message: "refused" } } : { data: { success: true, observation_id: "observation" } };
   } }, from(table: string) {
@@ -196,4 +196,30 @@ Deno.test("a resumed older snapshot is retained without regressing a newer episo
   const result = await landPurplewaveLot(f.db, purplewaveLot(raw, clock));
   equal(result.observation_id, "observation"); equal("newer_state_preserved" in result && result.newer_state_preserved, true);
   equal(f.writes, []); equal(f.calls.map(c => c.name), ["ingest", "ingest-observation"]);
+});
+
+const gateRefusal = { status: "rejected", reason: "quality_gate_reject: vin_make_mismatch — vin_make_mismatch: VIN prefix indicates Dodge, claimed RAM" };
+Deno.test("a deterministic quality-gate refusal is kept as an unresolved snapshot, never a vehicle or episode", async () => {
+  const f = fixture(false, gateRefusal);
+  const result: any = await landPurplewaveLot(f.db, purplewaveLot(raw, clock));
+  equal(result.vehicle_id, null); equal(result.episode_id, null); equal(result.identity_refused, gateRefusal.reason);
+  equal(f.calls.map(c => c.name), ["ingest", "ingest-observation"]);
+  equal(f.calls[1].body.vehicle_id, undefined);
+  equal(f.calls[1].body.extraction_metadata.identity_refusal, gateRefusal.reason);
+  equal(f.writes, []);
+});
+Deno.test("a refused lot advances the feed cursor instead of wedging it", async () => {
+  const f = fixture(false, gateRefusal); let reservations = 0;
+  const budget = { refusal: () => null, reserve: () => (++reservations <= 2 ? { timeout_ms: 5000 } : null), record: () => {} } as any;
+  const feed = { id: "feed", enabled: true, display_name: "PurpleWave", search_criteria: { native_page: 1, native_offset: 0 } };
+  const result: any = await pollPurplewave(f.db, feed, budget, 2, async () => new Response(JSON.stringify([raw, { ...raw, item: "EX2392" }])));
+  equal(result.error, null); equal(result.identity_refused, 2); equal(result.unresolved, 2);
+  const progress = f.writes.filter(w => w.table === "listing_feeds").at(-1)!.body;
+  equal(progress.search_criteria.native_page, 1); equal(progress.search_criteria.native_offset, 0); // short page wrapped
+  equal(progress.last_error, null);
+});
+Deno.test("a transient intake failure still holds the cursor for retry", async () => {
+  const f = fixture(false, { status: "error", reason: "timeout" }); let failed = false;
+  try { await landPurplewaveLot(f.db, purplewaveLot(raw, clock)); } catch { failed = true; }
+  equal(failed, true); equal(f.calls.map(c => c.name), ["ingest"]);
 });
