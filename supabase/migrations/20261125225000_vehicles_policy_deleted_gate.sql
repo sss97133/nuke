@@ -9,7 +9,7 @@
 -- table was the last copy that did not.
 --
 -- WHAT. Two ALTER POLICY, one predicate (public.vehicle_publicly_readable, plain SQL, IMMUTABLE, inlined at plan time;
--- created by 20261125214500 and recreated here with the identical body so this applies on its own):
+-- created by 20261125214500 and kept by 20261125225500; this file no longer redefines it):
 --   vehicles_public_select:  vehicle_publicly_readable(is_public, deleted_at, merged_into_vehicle_id) OR service_role
 --                            (was is_public = true OR service_role).
 --   vehicles_private_select: NOT vehicle_publicly_readable(...) AND <the same insider test as before>
@@ -53,13 +53,8 @@ BEGIN
   END IF;
 END $guard$;
 
-CREATE OR REPLACE FUNCTION public.vehicle_publicly_readable(p_is_public boolean, p_deleted_at timestamptz, p_merged_into_vehicle_id uuid)
- RETURNS boolean
- LANGUAGE sql
- IMMUTABLE PARALLEL SAFE
-AS $function$
-  SELECT coalesce(p_is_public, false) AND (p_deleted_at IS NULL OR p_merged_into_vehicle_id IS NOT NULL)
-$function$;
+-- vehicle_publicly_readable is not redefined here: main owns it (20261125214500, 20261125225500 carry the one live body, which
+-- the guard above requires the two readers to call). Only its EXECUTE reach is asserted below, as 20261125225500 grants it.
 -- The policies apply TO public, so every role that may read vehicles must be able to execute (and so inline) the
 -- predicate: live 2026-11-25, pg_read_all_data selects vehicles without bypassing RLS and had no EXECUTE. It reads no
 -- data, so PUBLIC.
