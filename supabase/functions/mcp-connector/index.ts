@@ -1343,12 +1343,12 @@ const sb = () => getSupabase();
 async function handleDescribePlatform(): Promise<ToolResult> {
   const supabase = sb();
   const [vehicles, images, observations, sources, orgs, events] = await Promise.all([
-    supabase.from("vehicles").select("id", { count: "exact", head: true }),
-    supabase.from("vehicle_images").select("id", { count: "exact", head: true }),
-    supabase.from("vehicle_observations").select("id", { count: "exact", head: true }),
-    supabase.from("observation_sources").select("id", { count: "exact", head: true }),
-    supabase.from("organizations").select("id", { count: "exact", head: true }),
-    supabase.from("vehicle_events").select("id", { count: "exact", head: true }),
+    supabase.from("vehicles").select("id", { count: "estimated", head: true }),
+    supabase.from("vehicle_images").select("id", { count: "estimated", head: true }),
+    supabase.from("vehicle_observations").select("id", { count: "estimated", head: true }),
+    supabase.from("observation_sources").select("id", { count: "estimated", head: true }),
+    supabase.from("organizations").select("id", { count: "estimated", head: true }),
+    supabase.from("vehicle_events").select("id", { count: "estimated", head: true }),
   ]);
 
   return toolOk({
