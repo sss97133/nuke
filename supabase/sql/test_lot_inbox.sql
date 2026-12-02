@@ -28,6 +28,8 @@ CREATE SCHEMA net; CREATE TABLE net._http_response (id bigint, status_code int, 
 -- guardrail-allow(center-key-fk): vehicle_images.vehicle_id: scratch fixture stub in a throwaway test schema, not a deployed table
 -- guardrail-allow(center-key-fk): vehicle_events.vehicle_id: scratch fixture stub in a throwaway test schema, not a deployed table
 -- guardrail-allow(center-key-fk): vehicle_user_permissions.vehicle_id: scratch fixture stub in a throwaway test schema, not a deployed table
+-- guardrail-allow(center-key-fk): receipt_line_edges.receipt_item_id: scratch fixture stub in a throwaway test schema, not a deployed table
+-- guardrail-allow(center-key-fk): fixture_rep_lots.vehicle_id: scratch fixture standing in for bat_rep_live_lots(), not a deployed table
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, owner_id uuid, user_id uuid, year int, make text, model text);
 CREATE TABLE public.auction_events (id uuid PRIMARY KEY, vehicle_id uuid, source text, outcome text, auction_end_date timestamptz, source_url text);
 CREATE TABLE public.auction_comments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), auction_event_id uuid, vehicle_id uuid, bat_comment_id int,

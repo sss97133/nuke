@@ -683,7 +683,7 @@ DO $$ BEGIN
   IF to_regnamespace('cron') IS NOT NULL THEN
     IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'lot-inbox-sync') THEN
       -- one minute after each bat-rep-lot-watch slot (2-59/5), so a read's comments are in
-      PERFORM cron.schedule('lot-inbox-sync', '4-59/5 * * * *', $c$SET statement_timeout = '30s'; SELECT public.lot_inbox_sync_v1();$c$);
+      PERFORM cron.schedule('lot-inbox-sync', '4-59/5 * * * *', $c$SET client_min_messages = error; SET statement_timeout = '30s'; SELECT public.lot_inbox_sync_v1();$c$);
     END IF;
     IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'lot-inbox-alert') THEN
       PERFORM cron.schedule('lot-inbox-alert', '6-59/10 * * * *', $c$SELECT net.http_post(
