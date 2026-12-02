@@ -1,3 +1,5 @@
+-- guardrail-allow(center-key-fk): vehicle_field_provenance.vehicle_id: synthetic fixture table in a disposable test database, not a production table
+-- guardrail-allow(center-key-fk): vehicle_images.vehicle_id: synthetic fixture table in a disposable test database, not a production table
 -- Contract: trim_not_a_code_v1 (20261122005000). Empty disposable PG17 dm_refinement_* database only; no production rows.
 -- Builds the 2026-10-23 rule from its migration, replaces the rule with its live 2026-11-21 body (the ai_visual exclusion
 -- that was applied directly), checks the fingerprints the migration guards on, applies the migration twice, then checks:
