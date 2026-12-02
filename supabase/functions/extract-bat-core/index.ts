@@ -2,6 +2,7 @@
 /**
  * extract-bat-core
  *
+ * Version: 4.5.13 — a unique clash on a fill-if-empty field skips only the field its constraint names (listing_url was retried forever as discovery_url) (2026-12-01)
  * Version: 4.5.9 — read every publisher category; a Parts + Race Cars bundle remains a vehicle.
  *   Re-extraction corrects the same canonical lot and records the category decision in its fetch receipt.
  * Version: 4.5.8 — vehicles.description stores the full post body (was a 480-char summary + "…"); a stored legacy
@@ -40,6 +41,7 @@
  * Comments/bids are handled separately by extract-auction-comments and stored in auction_comments.
  */
 
+import { uniqueConflictFields } from "./uniqueConflict.ts";
 import { fullDescriptionText, shouldReplaceDescription } from "./descriptionText.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { batListingClassification, listingKindUpdate } from "./listingKind.ts";
@@ -54,7 +56,7 @@ import { readCommentsJson, readOwnAuctionEnd, summarizeAuction, vinCheckDigitOk,
 import { parseBatIdentityFromUrl, parseBatIdentityFromTitle, readBatTaxonomy } from "../_shared/batParser.ts";
 import { readBatPartyLine, type BatSellerType } from "../_shared/batSellerType.ts";
 import { chassisFromListItemText, isIdentityGradeVin } from "../_shared/batChassis.ts";
-import { authenticateWriter, requireWriteAuth } from "../_shared/writeGuard.ts";
+import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { sourceReadClock } from "./sourceReadClock.ts";
 import { staleClosedSnapshot } from "./staleSnapshot.ts";
 import { resolveBatVehicleIdentity } from "./vehicleIdentity.ts";
@@ -69,7 +71,7 @@ import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 // Extractor versioning - update on each significant change
-const EXTRACTOR_VERSION = 'extract-bat-core:4.5.12';
+const EXTRACTOR_VERSION = 'extract-bat-core:4.5.13';
 
 // Shared column list for the four vehicle-existence lookups below
 // (discovery_url / bat_auction_url / listing_url / update-existing-vehicle
@@ -1137,6 +1139,10 @@ async function tryUpsertMileageTimelineEvent(args: {
 }
 
 Deno.serve(async (req) => {
+  // Service key or an active admin only: no end user calls this, and signed in is anyone while sign-up is open
+  // (2026-11-25). First, so the auth timing below still measures requireWriteAuth alone.
+  const notAdmin = await requireAdminOrService(req);
+  if (notAdmin) return notAdmin;
   const nativeRequestStartedAt = new Date().toISOString(), nativeAuthStarted = performance.now();
   // Writes are never anonymous: service key, signed-in user, or nothing (P0.2, 2026-09-27).
   const denied = await requireWriteAuth(req);
@@ -1875,6 +1881,8 @@ Deno.serve(async (req) => {
       const extractedSalePrice = essentials.sale_price;
       const extractedHighBid = essentials.high_bid;
       const extractedEndDate = essentials.auction_end_date || null;
+      const endMsForVehicle = essentials.auction_end_at ? Date.parse(essentials.auction_end_at) : NaN;
+      const lotStillRunning = !saleNow && Number.isFinite(endMsForVehicle) && endMsForVehicle > Date.now();
 
       const hasExtractedSale = typeof extractedSalePrice === "number" && Number.isFinite(extractedSalePrice) && extractedSalePrice > 0;
       const hasExtractedBid = typeof extractedHighBid === "number" && Number.isFinite(extractedHighBid) && extractedHighBid > 0;
@@ -1980,16 +1988,34 @@ Deno.serve(async (req) => {
         }
       } else {
         if (listingIsLatestOrEqual) {
-          // Fallback: fill missing numeric fields only (latest listing only).
+          // Live / no terminal result: fill missing sale_price, advance high_bid (never backwards),
+          // and mark an existing linked row auction_live so the garage lot is not left 'upcoming'.
           if (!existingSalePrice && hasExtractedSale) updatePayload.sale_price = extractedSalePrice;
-          if (!existingHighBid && hasExtractedBid) updatePayload.high_bid = extractedHighBid;
+          if (hasExtractedBid && (!existingHighBid || extractedHighBid > existingHighBid)) {
+            updatePayload.high_bid = extractedHighBid;
+          }
+          if (lotStillRunning && existingSaleStatus !== "sold" && existingOutcome !== "sold") {
+            updatePayload.sale_status = "auction_live";
+            updatePayload.auction_status = "active";
+          }
         }
       }
 
-      if (!existing?.bat_views && essentials.view_count) updatePayload.bat_views = essentials.view_count;
-      if (!existing?.bat_watchers && essentials.watcher_count) updatePayload.bat_watchers = essentials.watcher_count;
-      if (!existing?.bat_bids && essentials.bid_count) updatePayload.bat_bids = essentials.bid_count;
-      if (!existing?.bat_comments && essentials.comment_count) updatePayload.bat_comments = essentials.comment_count;
+      const fillCount = (existingVal: unknown, extracted: unknown) => {
+        const n = typeof extracted === "number" && Number.isFinite(extracted) && extracted > 0 ? extracted : 0;
+        const cur = typeof existingVal === "number" && Number.isFinite(existingVal) ? existingVal : 0;
+        if (n <= 0) return null;
+        if (!cur || (lotStillRunning && listingIsLatestOrEqual && n >= cur) || (!cur && n)) return n;
+        return null;
+      };
+      const views = fillCount(existing?.bat_views, essentials.view_count);
+      if (views != null) updatePayload.bat_views = views;
+      const watchers = fillCount(existing?.bat_watchers, essentials.watcher_count);
+      if (watchers != null) updatePayload.bat_watchers = watchers;
+      const bids = fillCount(existing?.bat_bids, essentials.bid_count);
+      if (bids != null) updatePayload.bat_bids = bids;
+      const comments = fillCount(existing?.bat_comments, essentials.comment_count);
+      if (comments != null) updatePayload.bat_comments = comments;
 
       // Normalize fields (transmission, trim, model, body_style, colors)
       if (streamOwnsAuction && !auction.sold && !auction.reserveNotMet) {
@@ -2110,49 +2136,30 @@ Deno.serve(async (req) => {
           e?.hint ? String(e.hint) :
           JSON.stringify(e);
 
-        // Common in a long-lived vehicle-first model: we may discover a VIN that already exists on
-        // another vehicle row (duplicate profile). VIN is unique, so skip setting it and still
-        // allow the rest of the repair (title/essentials/description/images/auction_events) to proceed.
-        const code = e?.code ? String(e.code) : "";
-        const isVinUniqueConflict =
-          Boolean(updatePayload?.vin) &&
-          (code === "23505" || msg.includes("vehicles_vin_unique_index"));
-
-        // Another common case: discovery_url is unique; duplicates can exist due to long-lived ingest.
-        // Do NOT fail the whole extraction; just avoid setting discovery_url on this row.
-        const isDiscoveryUrlUniqueConflict =
-          Boolean(updatePayload?.discovery_url) &&
-          (code === "23505" || msg.includes("vehicles_discovery_url_unique"));
-
-        if (isVinUniqueConflict || isDiscoveryUrlUniqueConflict) {
-          const dropped: string[] = [];
-          try {
-            if (isVinUniqueConflict) {
-              delete updatePayload.vin;
-              dropped.push("vin");
-            }
-            if (isDiscoveryUrlUniqueConflict) {
-              delete updatePayload.discovery_url;
-              dropped.push("discovery_url");
-            }
-          } catch {
-            // ignore
-          }
-
-          console.warn(`Unique conflict for vehicle ${vehicleId}. Retrying update without: ${dropped.join(", ") || "unknown"}`);
-
+        // Common in a long-lived vehicle-first model: another live row (a duplicate profile) already owns the
+        // listing_url / discovery_url / vin this re-read would fill. Skip only the clashing fill, named by the
+        // violated constraint, and let the rest of the repair (title/essentials/description/images/auction_events)
+        // proceed. Up to three passes, since dropping one field can expose the next clash.
+        let current: any = error;
+        const dropped: string[] = [];
+        for (let pass = 0; current && pass < 3; pass++) {
+          const fields = uniqueConflictFields(current, updatePayload).filter(f => !dropped.includes(f));
+          if (!fields.length) break;
+          for (const f of fields) { delete updatePayload[f]; dropped.push(f); }
+          console.warn(`Unique conflict for vehicle ${vehicleId}. Retrying update without: ${dropped.join(", ")}`);
           const { error: retryErr } = await supabase.from("vehicles").update(updatePayload).eq("id", vehicleId);
-          if (retryErr) {
-            const re: any = retryErr;
-            const rmsg =
-              re?.message ? String(re.message) :
-              re?.details ? String(re.details) :
-              re?.hint ? String(re.hint) :
-              JSON.stringify(re);
-            throw new Error(`vehicles update failed (after removing ${dropped.join(", ") || "conflicting fields"}): ${rmsg}`);
-          }
-        } else {
-          throw new Error(`vehicles update failed: ${msg}`);
+          current = retryErr;
+        }
+        if (current) {
+          const re: any = current;
+          const rmsg =
+            re?.message ? String(re.message) :
+            re?.details ? String(re.details) :
+            re?.hint ? String(re.hint) :
+            JSON.stringify(re);
+          throw new Error(dropped.length
+            ? `vehicles update failed (after removing ${dropped.join(", ")}): ${rmsg}`
+            : `vehicles update failed: ${current === error ? msg : rmsg}`);
         }
       }
       updatedIds.push(vehicleId);
@@ -2844,6 +2851,9 @@ Deno.serve(async (req) => {
           high_bid: hasSale ? essentials.sale_price : (essentials.high_bid || null),
           winning_bid: hasSale ? essentials.sale_price : null,
           winning_bidder: hasSale ? (essentials.buyer_username || null) : null,
+          // Only stamp when the comments JSON named a live high bidder; omit otherwise so a
+          // later read without comments cannot null a name an earlier read stored.
+          ...(auction.highBidder ? { high_bidder: auction.highBidder } : {}),
           seller_name: essentials.seller_username || null,
           // BaT's own line for this lot. Left out of the payload when the page has no recognized value, so a
           // later read of a page without it cannot null a type an earlier read stored.

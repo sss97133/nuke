@@ -27,13 +27,13 @@ closed 2026-10-15, features built from prod rows and from the archive gave the s
 0.00% (90th percentile 3.4-5.2%), the parity gate this writer waited on.
 
 One hourly run, after model 32 in ag.nuke.market-live-finish (a failure here never stops model 32):
-  1. the public live board (market_pulse_live, anon key);
-  2. lots prod lists as motorcycles (vehicles.canonical_vehicle_type, anon) are skipped; then the due list: each lot's
-     latest row from live_finish_estimates() (anon); a lot is due at first sight on model 33,
-     when its bid changed, or when it crossed a horizon (120, 72, 48, 24, 12, 6, 3, 1 h, 10 min); when nothing is due the
-     lot closing soonest is written, so the reader's two-hour freshness check holds;
-  3. the due lots' listing facts and bid and comment rows: live_finish_33_inputs() with the service key, 100 lots per
-     call, split on a database statement timeout down to 25 lots (no usernames, no comment text);
+  1. the public live board (market_pulse_live, anon key), refusing duplicate or contradictory presentations;
+  2. lots prod lists as motorcycles (vehicles.canonical_vehicle_type, anon) are skipped;
+  3. each eligible lot's listing facts and partial bid/comment capture: live_finish_33_episode_inputs() with the
+     service key, 100 lots per call, split on a database statement timeout down to 25 lots (no usernames or text).
+     The reader independently matches a canonical event and withholds recognized conflicts and private records;
+     unusual cross-vehicle URL variants can remain unrecognized and the capture is explicitly partial.
+     It returns a previous model-33 row only when its exact episode receipt matches, so a changed listing is due;
   4. the estimate;
   5. the write: hammer_predictions through PostgREST with the service key and X-Nuke-Writer live-finish-33.
 
@@ -47,10 +47,11 @@ Run: dotenvx run -- python3 scripts/market/live-finish-33.py [--dry-run] [--out 
 Needs: python3 with numpy, pandas and scikit-learn, the duckdb CLI; VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY and
 SUPABASE_SERVICE_ROLE_KEY (the service key only for the inputs read and the write).
 """
-import argparse, json, math, os, pickle, re, subprocess, sys, time, urllib.error, urllib.request
+import argparse, importlib.util, json, math, os, pickle, re, subprocess, sys, time, urllib.error, urllib.request, uuid
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from io import StringIO
+from pathlib import Path
 import numpy as np
 import pandas as pd
 
@@ -60,7 +61,7 @@ H = {'120h': 120.0, '72h': 72.0, '48h': 48.0, '24h': 24.0, '12h': 12.0, '6h': 6.
 HORIZONS = sorted(H.values(), reverse=True)            # the write rule's horizon crossings
 MAX_HOURS = 168.0
 K = 50
-CHUNK = 100                                            # lots per live_finish_33_inputs call (cold read ~1 s at 100)
+CHUNK = 100                                            # lots per episode input request
 MIN_TIMEOUT_CHUNK = 25                                 # never retry a timeout by making requests smaller than this
 WRITER = 'live-finish-33'
 ART = os.path.expanduser(os.environ.get('LIVE_FINISH_33_DIR', '~/Library/Caches/nuke-finish-33'))
@@ -668,50 +669,172 @@ def board(anon):
     d = rest('rpc/market_pulse_live', anon, 'POST', {})
     cols = d.get('columns') or []
     L = pd.DataFrame([dict(zip(cols, r)) for r in d.get('auctions', [])]).rename(columns={'id': 'vehicle_id'})
-    return L, d.get('synced_at')
+    return L, d.get('synced_at'), d
 
 
-def latest_rows(anon, ids):
-    """Each lot's latest finish row as the board reads it (live_finish_estimates: model 33 when its writer is fresh,
-    else model 32). Only model 33 rows count for the write rule."""
-    out = {}
-    for s in range(0, len(ids), 500):
-        d = rest('rpc/live_finish_estimates', anon, 'POST', {'p_vehicle_ids': ids[s:s + 500]})
-        cols = d.get('columns') or []
-        for r in d.get('rows') or []:
-            x = dict(zip(cols, r))
-            if x.get('model') == MODEL_VERSION:
-                out[x['vehicle_id']] = x
-    return out
+def board_episode_requests(lots, pulse):
+    """Candidate board pairs; the service reader independently resolves the canonical event.
+
+    Explicit native evidence, when present, must agree. An absent native binding is not a
+    refusal: a canonical URL + vehicle match can still identify an episode. Duplicate
+    vehicle or URL presentations cannot safely use this vehicle-keyed scorer.
+    """
+    if not isinstance(pulse, dict):
+        return {}
+    links, native = pulse.get('identity_links', {}), pulse.get('native_state', {})
+    if not isinstance(links, dict) or not isinstance(native, dict):
+        return {}
+    spec = importlib.util.spec_from_file_location('live_finish_32_binding', Path(__file__).with_name('live-finish.py'))
+    model32 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(model32)
+    with_house = lots.copy()
+    with_house['house'] = 'bringatrailer'
+    verified = model32.verified_source_bindings(with_house, links, native)
+    verified_native = model32.verified_source_bindings(with_house, {}, native)
+
+    def canonical_id(value):
+        try:
+            parsed = uuid.UUID(str(value))
+            return str(parsed) if parsed.int else None
+        except (ValueError, TypeError, AttributeError):
+            return None
+
+    records = lots.to_dict('records')
+    vehicle_counts = Counter(canonical_id(r.get('vehicle_id')) for r in records)
+    url_counts = Counter(r.get('listing_url', '').rstrip('/') for r in records if isinstance(r.get('listing_url'), str))
+    requests = {}
+    for r in records:
+        vehicle, url = canonical_id(r.get('vehicle_id')), r.get('listing_url')
+        if not vehicle or vehicle_counts[vehicle] != 1 or not isinstance(url, str):
+            continue
+        url = url.rstrip('/')
+        if url_counts[url] != 1 or not re.fullmatch(r'https://bringatrailer\.com/listing/[a-z0-9-]+', url):
+            continue
+        # A present-but-refused link or contradictory native state must not fall
+        # through to a weaker URL match.
+        binding = verified.get(vehicle)
+        if url in links and (not binding or binding['source_identity_basis'] != 'retained_native_current_episode'):
+            continue
+        if vehicle in native:
+            native_binding = verified_native.get(vehicle)
+            if not native_binding or (binding and native_binding['source_event_id'] != binding['source_event_id']):
+                continue
+            binding = binding or native_binding
+        request = {'vehicle_id': vehicle, 'listing_url': url}
+        if binding:
+            request['auction_event_id'] = binding['source_event_id']
+        requests[vehicle] = {'request': request, 'binding': binding}
+    return requests
 
 
-def input_chunks(service, ids):
+LOT_COLUMNS = ['vehicle_id', 'mileage', 'transmission', 'vin', 'image_count', 'title']
+COMMENT_COLUMNS = ['vehicle_id', 'posted_at', 'comment_type', 'author_key', 'is_seller', 'has_question', 'bid_amount', 'word_count']
+
+
+def input_chunks(service, requests, as_of):
     """Split only a server-side statement timeout; any other failure still aborts the run."""
     t = time.monotonic()
     try:
-        d = rest('rpc/live_finish_33_inputs', service, 'POST', {'p_vehicle_ids': ids})
+        d = rest('rpc/live_finish_33_episode_inputs', service, 'POST', {'p_lots': requests, 'p_as_of': as_of})
     except RestError as e:
-        if e.status != 500 or e.pg_code != '57014' or len(ids) < 2 * MIN_TIMEOUT_CHUNK:
+        if e.status != 500 or e.pg_code != '57014' or len(requests) < 2 * MIN_TIMEOUT_CHUNK:
             raise
-        mid = len(ids) // 2
-        log(f'inputs: statement timeout on {len(ids)} lots; retrying {mid} and {len(ids) - mid}')
-        yield from input_chunks(service, ids[:mid])
-        yield from input_chunks(service, ids[mid:])
+        mid = len(requests) // 2
+        log(f'inputs: statement timeout on {len(requests)} lots; retrying {mid} and {len(requests) - mid}')
+        yield from input_chunks(service, requests[:mid], as_of)
+        yield from input_chunks(service, requests[mid:], as_of)
         return
-    log(f'inputs: {len(ids)} lots, {len(d["comments"])} rows, {time.monotonic() - t:.2f} s')
-    yield d
+    log(f'inputs: {len(requests)} lots, {time.monotonic() - t:.2f} s')
+    yield requests, d
 
 
-def read_inputs(service, ids):
-    lots, coms = {}, defaultdict(list)
-    for s in range(0, len(ids), CHUNK):
-        for d in input_chunks(service, ids[s:s + CHUNK]):
-            lc, cc = d['lot_columns'], d['comment_columns']
+def read_inputs(service, requests, as_of):
+    """Require a complete, internally consistent receipt before scoring any batch."""
+    lots, coms, accepted, prior = {}, defaultdict(list), {}, {}
+    for s in range(0, len(requests), CHUNK):
+        for batch, d in input_chunks(service, requests[s:s + CHUNK], as_of):
+            requested = {r['vehicle_id']: r for r in batch}
+            if (len(requested) != len(batch) or not isinstance(d, dict)
+                    or d.get('source_basis') != 'canonical_episode_and_recording_cutoff'
+                    or d.get('lot_columns') != LOT_COLUMNS or d.get('comment_columns') != COMMENT_COLUMNS
+                    or not isinstance(d.get('accepted'), list) or not isinstance(d.get('lots'), list)
+                    or not isinstance(d.get('comments'), list) or not isinstance(d.get('prior'), list)
+                    or type(d.get('withheld_count')) is not int):
+                raise RuntimeError('invalid episode input receipt')
+            try:
+                same_clock = epoch(d.get('as_of')) == epoch(as_of) and not math.isnan(epoch(as_of))
+            except (ValueError, TypeError, OverflowError):
+                same_clock = False
+            if not same_clock:
+                raise RuntimeError('episode input clock does not match the board')
+            found = {}
+            for x in d['accepted']:
+                if not isinstance(x, dict) or not isinstance(x.get('vehicle_id'), str) or x['vehicle_id'] not in requested:
+                    raise RuntimeError('episode input names an unexpected vehicle')
+                vehicle = x['vehicle_id']; request = requested[vehicle]
+                try:
+                    event = uuid.UUID(str(x.get('auction_event_id')))
+                    valid_event = event.int != 0 and str(event) == x.get('auction_event_id')
+                except (ValueError, TypeError, AttributeError):
+                    valid_event = False
+                if (vehicle in found or vehicle in accepted or x.get('listing_url') != request['listing_url']
+                        or not valid_event
+                        or (request.get('auction_event_id') is not None and x['auction_event_id'] != request['auction_event_id'])):
+                    raise RuntimeError('episode input names a different or repeated source')
+                found[vehicle] = x
+            if d['withheld_count'] != len(batch) - len(found):
+                raise RuntimeError('episode input withheld count is inconsistent')
+            batch_lots = {}
             for r in d['lots']:
-                x = dict(zip(lc, r)); lots[x['vehicle_id']] = x
+                if not isinstance(r, list) or len(r) != len(LOT_COLUMNS) or r[0] not in found or r[0] in batch_lots:
+                    raise RuntimeError('episode input contains an unexpected or duplicate lot')
+                batch_lots[r[0]] = dict(zip(LOT_COLUMNS, r))
+            if set(batch_lots) != set(found):
+                raise RuntimeError('episode input omitted an accepted lot')
+            batch_coms = defaultdict(list)
             for r in d['comments']:
-                x = dict(zip(cc, r)); coms[x['vehicle_id']].append(x)
-    return lots, coms
+                if not isinstance(r, list) or len(r) != len(COMMENT_COLUMNS) or r[0] not in found:
+                    raise RuntimeError('episode input contains an unexpected comment')
+                try:
+                    recorded_at = epoch(r[1])
+                except (ValueError, TypeError, OverflowError):
+                    recorded_at = np.nan
+                if math.isnan(recorded_at) or recorded_at > epoch(as_of):
+                    raise RuntimeError('episode comment is outside the board clock')
+                batch_coms[r[0]].append(dict(zip(COMMENT_COLUMNS, r)))
+            batch_prior = {}
+            for p in d['prior']:
+                if not isinstance(p, dict) or not isinstance(p.get('vehicle_id'), str) or p['vehicle_id'] not in found:
+                    raise RuntimeError('episode input contains an unexpected prior prediction')
+                vehicle = p['vehicle_id']
+                try:
+                    old_clock = epoch(p.get('estimated_at'))
+                    old_bid = float(p.get('bid_at_estimate'))
+                except (ValueError, TypeError, OverflowError):
+                    raise RuntimeError('episode prior has invalid clock or bid') from None
+                if (vehicle in batch_prior or not math.isfinite(old_clock) or old_clock > epoch(as_of)
+                        or not math.isfinite(old_bid) or old_bid < 0):
+                    raise RuntimeError('episode prior is repeated or outside the board clock')
+                batch_prior[vehicle] = p
+            lots.update(batch_lots); accepted.update(found)
+            prior.update(batch_prior)
+            for vehicle, comments in batch_coms.items():
+                coms[vehicle].extend(comments)
+    return lots, coms, accepted, prior
+
+
+def has_retained_bid(rows):
+    """The board has a bid, but missing event capture is not an empty room."""
+    for row in rows:
+        if row.get('comment_type') != 'bid' or isinstance(row.get('bid_amount'), bool):
+            continue
+        try:
+            amount = float(row.get('bid_amount'))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(amount) and amount > 0:
+            return True
+    return False
 
 
 # ------------------------------------------------------------------------------------------------- the run
@@ -887,7 +1010,8 @@ def run(args):
     a = load_artifacts()
     # The moment comes from the source, never a machine's clock: the board's synced_at is the latest read of BaT's live
     # page, so hours to close count from then and a stalled sync ages the rows out of the reader (see live-finish.mjs).
-    lots, synced_at = board(anon)
+    lots, synced_at, pulse = board(anon)
+    episode_requests = board_episode_requests(lots, pulse)
     now = epoch(synced_at)
     if not isinstance(now, float) or math.isnan(now):
         raise SystemExit('market_pulse_live has no synced_at; nothing is written without the source time')
@@ -896,15 +1020,39 @@ def run(args):
     lots['hours_left'] = (lots.ends - lots.moment) / 3600.0
     lots = lots[(lots.hours_left > 0) & (lots.hours_left <= MAX_HOURS)].copy()
     T, skipped = prepare(lots.reset_index(drop=True), a, read_kinds(anon, lots.vehicle_id.tolist()))
-    prior = latest_rows(anon, T.vehicle_id.tolist())
+    for vehicle, hours in T[~T.vehicle_id.isin(episode_requests)][['vehicle_id', 'hours_left']].values:
+        skipped.append(skip_row(vehicle, 'no unique current listing source', hours))
+    T = T[T.vehicle_id.isin(episode_requests)].reset_index(drop=True)
+    candidates = T.vehicle_id.tolist()
+    requests = [episode_requests[v]['request'] for v in candidates]
+    facts, coms, accepted, prior = read_inputs(service, requests, synced_at) if candidates else ({}, {}, {}, {})
+    keep = []
+    for row in T.itertuples():
+        if row.vehicle_id not in accepted:
+            skipped.append(skip_row(row.vehicle_id, 'current listing inputs withheld', row.hours_left))
+        elif not has_retained_bid(coms.get(row.vehicle_id, [])):
+            skipped.append(skip_row(row.vehicle_id, 'no retained bid for current listing', row.hours_left))
+        else:
+            keep.append(row.Index)
+    T = T.loc[keep].reset_index(drop=True)
     ids = due(T, prior)
     if not ids and len(T):
-        ids = [T.sort_values('hours_left').vehicle_id.iloc[0]]             # keep the reader's freshness alive
-    facts, coms = read_inputs(service, ids) if ids else ({}, {})
+        ids = [T.sort_values('hours_left').vehicle_id.iloc[0]]
     rows, skipped2 = score(T[T.vehicle_id.isin(ids)].reset_index(drop=True), facts, coms, a)
     skipped += skipped2
+    for row in rows:
+        vehicle = row['vehicle_id']
+        if vehicle not in accepted:
+            raise RuntimeError('scorer returned a lot without an accepted episode')
+        source = accepted[vehicle]; binding = episode_requests[vehicle]['binding']
+        notes = json.loads(row['notes'])
+        notes.update({'source_event_id': source['auction_event_id'], 'source_listing_url': source['listing_url'],
+                      'source_identity_basis': binding['source_identity_basis'] if binding else 'canonical_event_url_match',
+                      'room_input_basis': 'partial_keyed_episode_rows_posted_and_recorded_by_board_clock'})
+        row['notes'] = json.dumps(notes, default=str)
     if args.out:
-        json.dump({'rows': rows, 'skipped': skipped}, open(args.out, 'w'), indent=1, default=str)
+        with open(args.out, 'w') as stream:
+            json.dump({'rows': rows, 'skipped': skipped}, stream, indent=1, default=str)
     if args.dry_run:
         print(json.dumps({'dry_run': True, 'live': len(lots), 'due': len(ids), 'estimated': len(rows), 'skipped': len(skipped),
                           'skip_reasons': dict(Counter(s['reason'] for s in skipped)), 'seconds': round(time.time() - t0, 1)}))
@@ -923,8 +1071,8 @@ if __name__ == '__main__':
     ap.add_argument('--out', help='also save the rows and skips to this JSON file')
     ap.add_argument('--build-cache', action='store_true', help='rebuild the archive history (after the daily archive append) and exit')
     a = ap.parse_args()
-    os.makedirs(ART, exist_ok=True)
     if a.build_cache:
+        os.makedirs(ART, exist_ok=True)
         build_cache()
     else:
         run(a)

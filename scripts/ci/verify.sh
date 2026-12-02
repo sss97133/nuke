@@ -104,14 +104,20 @@ if node --test "$ROOT/scripts/ci/invalid-indexes.test.mjs" >"$CI_TMP_DIR/ci_inva
 else red "  ✗ invalid-index detector contract FAILED"; cat "$CI_TMP_DIR/ci_invalid_indexes_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/function-drift-check.test.mjs" >"$CI_TMP_DIR/ci_fn_drift_tests.out" 2>&1; then grn "  ✓ function drift detector contract"
 else red "  ✗ function drift detector contract FAILED"; cat "$CI_TMP_DIR/ci_fn_drift_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/brief-learning.test.mjs" >"$CI_TMP_DIR/ci_brief_learning_tests.out" 2>&1; then grn "  ✓ product-brief learning parser contract"
+else red "  ✗ product-brief learning parser contract FAILED"; cat "$CI_TMP_DIR/ci_brief_learning_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/owner-writable-views.test.mjs" >"$CI_TMP_DIR/ci_owner_writable_views_tests.out" 2>&1; then grn "  ✓ owner-writable view detector contract"
 else red "  ✗ owner-writable view detector contract FAILED"; cat "$CI_TMP_DIR/ci_owner_writable_views_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/pr-surfaces.test.mjs" >"$CI_TMP_DIR/ci_pr_surfaces_tests.out" 2>&1; then grn "  ✓ PR surface and stack detector contract"
+else red "  ✗ PR surface and stack detector contract FAILED"; cat "$CI_TMP_DIR/ci_pr_surfaces_tests.out"; fail=1; fi
 if node --test "$GD/no-pii-exposure.test.mjs" >"$CI_TMP_DIR/ci_pii_exposure_tests.out" 2>&1; then grn "  ✓ pii-exposure detector contract"
 else red "  ✗ pii-exposure detector contract FAILED"; cat "$CI_TMP_DIR/ci_pii_exposure_tests.out"; fail=1; fi
 if node "$GD/no-pii-exposure.mjs" >"$CI_TMP_DIR/ci_pii_exposure.out" 2>&1; then grn "  ✓ no new migration opens personal columns to anon/authenticated"
 else red "  ✗ a migration opens personal columns to anon/authenticated (scripts/guardrails/pii-exposure-allowlist.json)"; cat "$CI_TMP_DIR/ci_pii_exposure.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/pr-title-check.test.mjs" >"$CI_TMP_DIR/ci_pr_title_tests.out" 2>&1; then grn "  ✓ PR title check contract"
 else red "  ✗ PR title check contract FAILED"; cat "$CI_TMP_DIR/ci_pr_title_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/merge-train.test.mjs" >"$CI_TMP_DIR/ci_merge_train_tests.out" 2>&1; then grn "  ✓ merge train contract"
+else red "  ✗ merge train contract FAILED"; cat "$CI_TMP_DIR/ci_merge_train_tests.out"; fail=1; fi
 # Hint only, never fails: the branch's open PR title against the pre-deploy-check.yml gate. Skipped in Actions, which runs the gate.
 if [[ -z "${GITHUB_ACTIONS:-}" ]] && command -v gh >/dev/null 2>&1; then
   title_hint="$(cd "$ROOT" && node scripts/ci/pr-title-check.mjs --warn 2>/dev/null || true)"
@@ -154,12 +160,22 @@ ratchet "testimony-insert" "$(count_testimony)" "$(b no-raw-testimony-insert vio
 ratchet "swallowed-write-errors" "$(count_swallowed)" "$(b no-swallowed-write-errors violations)"
 design_prepare
 for rule in $DESIGN_RULES; do ratchet "design/$rule" "$(count_design $rule)" "$(b design-system $rule)"; done
+# iOS visual ratchet lives in its own baseline (scripts/ci/ios-native-first-baseline.json).
+if python3 -I "$GD/ios-native-first.py" >"$CI_TMP_DIR/ci_ios_native.out" 2>&1; then grn "  ✓ iOS native-first lint (scripts/ci/ios-native-first-baseline.json)"
+else red "  ✗ iOS native-first lint REGRESSED (Color(hex), fixed font sizes, custom shadow/blur, hand-rolled tab bars)"; cat "$CI_TMP_DIR/ci_ios_native.out"; fail=1; fi
 if secrets_ok; then grn "  ✓ secrets clean"; else red "  ✗ SECRET DETECTED"; cat "$CI_TMP_DIR/ci_sec.out"; fail=1; fi
 if bash "$ROOT/scripts/ci/migration-versions-unique.sh" >"$CI_TMP_DIR/ci_migration_versions.out" 2>&1; then grn "  ✓ migration versions unique"
 else red "  ✗ two migration files share a version"; cat "$CI_TMP_DIR/ci_migration_versions.out"; fail=1; fi
 if bash "$ROOT/scripts/ci/migration-versions-vs-main.sh" origin/main >"$CI_TMP_DIR/ci_migration_vs_main.out" 2>&1; then grn "  ✓ migration versions unique against latest origin/main"
 else red "  ✗ a migration version collides with origin/main as merged"; cat "$CI_TMP_DIR/ci_migration_vs_main.out"; fail=1; fi
 ylw "  • schema-baked-labels $(count_labels) (advisory, non-blocking)"
+# iOS UI control registry (scripts/ui-registry): the scanner contract fails like any other contract; the violations it prints
+# for the Swift files this change touches are advisory and never fail the gate.
+if [ -f "$ROOT/scripts/ui-registry/scan.mjs" ]; then
+  if node --test "$ROOT/scripts/ui-registry/scan.test.mjs" >"$CI_TMP_DIR/ci_ui_registry_tests.out" 2>&1; then grn "  ✓ ui-registry scanner and rules contract"
+  else red "  ✗ ui-registry scanner and rules contract FAILED"; cat "$CI_TMP_DIR/ci_ui_registry_tests.out"; fail=1; fi
+  ylw "  • ui-registry (advisory, non-blocking):"; bash "$ROOT/scripts/ci/ui-registry-check.sh" 2>&1 | sed 's/^/    /'
+fi
 
 echo "──"
 if [ "$fail" = 1 ]; then

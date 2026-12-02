@@ -10,6 +10,10 @@
 --   policy and the vehicle row readers, no job-loop function; test_invoice_party_reads_and_description_redaction.sql)
 --   migrations/20261121233000_receipt_quote_kind.sql (receipts lane: receipt_doc_kind 'quote' and the receipt spend
 --   readers, no job-loop function; test_receipt_quote_kind.sql)
+--   migrations/20261125090700_job_health_alarms.sql (ops lane: scheduled-job failure episodes and the issue alarm,
+--   no job-loop function; test_job_health_alarms.sql)
+--   migrations/20261125233000_listing_work_plan_shown_photos.sql (security lane: listing_work_plan_read takes image
+--   claims from shown photos only; needs the gallery fixture; test_listing_work_plan_shown_photos.sql)
 --   migrations/20261126062400_harness_component_requirements.sql (harness lane: typed component predictions,
 --   no job-loop function; test_harness_component_requirements.sql)
 --   and the non-job files of 2026-10-19: facet, truck, auction bids, org signals, lotus/honda identity, cab custody,

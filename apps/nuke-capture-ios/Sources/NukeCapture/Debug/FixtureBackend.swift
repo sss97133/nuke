@@ -67,7 +67,9 @@ enum FixtureBackend {
     private static var browseLiveAttempts = 0
     private static var browseAskAttempts = 0
     private static var browsePageFailureAttempts = 0
+    private static var discussionPageAttempts = 0
     private static var browseAnalogAttempts = 0
+    private static var browseEpisodeAttempts = 0
 
     /// A terminal first-read failure followed by a normal response lets the UI test
     /// distinguish a partial feed from an empty one and exercise its retry action.
@@ -150,13 +152,19 @@ enum FixtureBackend {
             """)
         }
         let closing = iso.string(from: Date().addingTimeInterval(attempt == 1 ? 10 : 120))
-        let clockOnly = ["browse-clock-extended", "browse-clock-missing-then-extended"].contains(scenario)
+        let clockOnly = ["browse-clock-extended", "browse-clock-missing-then-extended", "browse-episode-gap", "browse-episode-retry-switch", "browse-episode-bid-change"].contains(scenario)
         let extended = iso.string(from: Date().addingTimeInterval(attempt == 1 ? (clockOnly ? 10 : 20) : 120))
         let open = iso.string(from: Date().addingTimeInterval(3600))
         func row(_ suffix: String, _ title: String, _ end: String) -> String {
-            #"["00000000-0000-4000-8000-0000000000\#(suffix)",1973,"Fixture","Coupe",5000,"\#(end)",null,null,"http://[",false,null,"\#(title)",null,null,null,null,null]"#
+            let link: String
+            if ["browse-episode-gap", "browse-episode-bid-change"].contains(scenario) { link = #""https://bringatrailer.com/listing/fixture""# }
+            else if scenario == "browse-episode-retry-switch" {
+                link = attempt == 1 ? #""https://bringatrailer.com/listing/old-episode""# : #""https://bringatrailer.com/listing/new-episode""#
+            } else { link = "null" }
+            let bid = scenario == "browse-episode-bid-change" && attempt > 1 ? 5500 : 5000
+            return #"["00000000-0000-4000-8000-0000000000\#(suffix)",1973,"Fixture","Coupe",\#(bid),"\#(end)",null,null,"http://[",false,\#(link),"\#(title)",null,null,null,null,null]"#
         }
-        if scenario == "browse-clock-missing-then-extended", attempt == 2 {
+        if ["browse-clock-missing-then-extended", "browse-episode-gap"].contains(scenario), attempt == 2 {
             return ok(#"{"auctions":[]}"#)
         }
         if clockOnly {
@@ -260,7 +268,7 @@ enum FixtureBackend {
     /// reaches the tab bar; they must never show up as writes.
     static func isMarketRead(_ name: String) -> Bool {
         name.hasPrefix("market_") || name.hasPrefix("treemap_") || name.hasPrefix("map_zip_")
-            || ["classified_ask_board", "live_finish_estimates", "price_histogram", "vehicles_by_filters",
+            || ["classified_ask_board", "live_finish_estimates", "live_finish_episode_estimates", "price_histogram", "vehicles_by_filters",
                 "bat_listing_cohort", "bat_market_baseline", "bat_seller_profile"].contains(name)
     }
 
@@ -302,6 +310,40 @@ enum FixtureBackend {
             }
             if ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_SOURCE"] == "failure" {
                 return (400, Data(#"{"message":"fixture source read failed"}"#.utf8))
+            }
+            let pageMode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_SOURCE"] ?? ""
+            if pageMode.hasPrefix("pages") {
+                guard items.contains(where: { $0.name == "order" && $0.value == "posted_at.desc.nullslast,id.asc.nullslast" }) else {
+                    return (400, Data(#"{"message":"fixture pagination order missing"}"#.utf8))
+                }
+                let cursor = items.first { $0.name == "or" && ($0.value?.contains("posted_at.lt.") ?? false) }?.value
+                let page: ClosedRange<Int>
+                if let cursor {
+                    guard cursor.contains("posted_at.eq.2026-11-27T10:00:00Z"),
+                          cursor.contains("id.gt.00000000-0000-4000-8000-00000000001e"),
+                          cursor.contains("posted_at.is.null") else {
+                        return (400, Data(#"{"message":"invalid fixture continuation"}"#.utf8))
+                    }
+                    browseReadLock.lock(); discussionPageAttempts += 1; let attempt = discussionPageAttempts; browseReadLock.unlock()
+                    if pageMode == "pages-fail-once" && attempt == 1 {
+                        return (400, Data(#"{"message":"fixture older page failed"}"#.utf8))
+                    }
+                    page = 31...33
+                } else {
+                    page = 1...31
+                }
+                let rows = page.map { n -> String in
+                    let id = String(format: "00000000-0000-4000-8000-%012x", n)
+                    let source = n == 33 ? "https://bringatrailer.com/listing/other/" : "https://bringatrailer.com/listing/fixture/"
+                    return """
+                    {"id":"\(id)","vehicle_id":"\(navigationVehicleId)","source_url":"\(source)",
+                    "posted_at":"2026-11-27T10:00:00+00:00","author_username":"fixture_source",
+                    "comment_text":"Retained entry \(n)","comment_type":"comment","bid_amount":null,
+                    "auction_event_id":null,"canonical":null,
+                    "vehicles":{"id":"\(navigationVehicleId)","status":"active","deleted_at":null}}
+                    """
+                }
+                return ok("[\(rows.joined(separator: ","))]")
             }
             if classified {
                 return ok("""
@@ -476,6 +518,14 @@ enum FixtureBackend {
             return ok(scenario == "receipt-withdrawn" ? ReceiptDepthFixtures.withdrawn : ReceiptDepthFixtures.day)
         case "get_vehicle_receipt_work_context" where scenario.hasPrefix("receipt-"):
             return ok(ReceiptDepthFixtures.work)
+        case "get_vehicle_receipt_readings_for_session" where scenario.hasPrefix("receipt-"):
+            if scenario == "receipt-session-denied" { return ok(#"{"available":false,"readings":[]}"#) }
+            if scenario == "receipt-session-error" { return (503, Data(#"{"message":"fixture session read failed"}"#.utf8)) }
+            guard (args["p_vehicle_id"] as? String).flatMap(UUID.init(uuidString:)) == UUID(uuidString: navigationVehicleId),
+                  (args["p_session_id"] as? String).flatMap(UUID.init(uuidString:)) == UUID(uuidString: "00000000-0000-4000-8000-00000000e201") else {
+                return ok(#"{"available":false,"readings":[]}"#)
+            }
+            return ok(ReceiptDepthFixtures.sessionReadings)
         case "get_orphan_sessions" where scenario == "source-inspection":
             return ok("""
             [{"session_day":"2026-10-31","gps_cell":"fixture","photo_count":1,"image_ids":["00000000-0000-4000-8000-00000000e001"],"sample_url":null,"suggested_vehicle_id":null,"suggested_vehicle_label":null}]
@@ -503,7 +553,7 @@ enum FixtureBackend {
                              "unmatched":[{"part":{"name":"No photo returned"}}]}}]}
             """)
         case "vehicle_labor_appraisal": return ok("null")
-        case "vehicle_profile_read" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
+        case "vehicle_profile_read" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
             return ok("""
             {"vehicle_id":"\(navigationVehicleId)","viewer":"\((scenario.hasPrefix("receipt-") || scenario.hasPrefix("financial-")) ? "owner" : "anon")","read_at":"2026-10-31T12:00:00Z",
              "sections":[\(scenario == "financial-qualification" ? InvestmentEvidenceFixtures.mastheadSection : ""){"kind":"strip","coverage":{"n":1,"of":1,"grain":"source claims","as_of":"2026-10-31T12:00:00Z"},
@@ -511,13 +561,13 @@ enum FixtureBackend {
                  "source":{"kind":"listing","label":"Dealer seller listing","method":"dealer_microdata_v2","url":"https://example.com/vehicle"},
                  "trust":0.6,"qualification":{"role":"seller_claim","factory_configuration_status":"unknown","current_configuration_status":"unknown"}}}]}]}
             """)
-        case "get_user_garage" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
+        case "get_user_garage" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
             return ok("""
             [{"vehicle_id":"\(navigationVehicleId)","year":1973,"make":"Fixture","model":"Coupe",
               "trim_name":null,"image_url":null,"current_value":null,"image_count":0,"relationship":"profile_record"}]
             """)
-        case "get_my_garage_owner_corrections" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "financial-qualification", "financial-evidence-withheld"].contains(scenario): return ok("[]")
-        case "my_unorganized_photo_count" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "financial-qualification", "financial-evidence-withheld"].contains(scenario): return ok("0")
+        case "get_my_garage_owner_corrections" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario): return ok("[]")
+        case "my_unorganized_photo_count" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario): return ok("0")
         case "listing_work_plan_read": return ok(PlanFixtures.plan)
         case "my_suggested_provider_links": return ok(ParityFixtures.suggestions)
         case "work_order_publication_read":
@@ -660,7 +710,7 @@ enum FixtureBackend {
             && ["browse-paging", "browse-paging-empty", "browse-paging-deep", "browse-paging-deep-visible", "browse-paging-fail-more", "browse-paging-auction-failure", "browse-paging-live-failed-deep", "browse-paging-live-failed-more", "browse-paging-ceiling", "browse-paging-partial-ceiling", "browse-paging-live-failed-ceiling"].contains(scenario):
             return browsePagingRead(name, args)
         case let marketName where ["market_pulse_live", "classified_ask_board"].contains(marketName)
-            && ["browse-closing-refresh", "browse-clock-extended", "browse-clock-missing-then-extended", "browse-clock-freshness", "browse-clock-boundary"].contains(scenario):
+            && ["browse-closing-refresh", "browse-clock-extended", "browse-clock-missing-then-extended", "browse-clock-freshness", "browse-clock-boundary", "browse-episode-gap", "browse-episode-retry-switch", "browse-episode-bid-change"].contains(scenario):
             return closingBrowseRead(name)
         case let marketName where ["market_pulse_live", "classified_ask_board"].contains(marketName)
             && (scenario.hasPrefix("browse-partial") || scenario == "browse-both-fail"):
@@ -682,11 +732,86 @@ enum FixtureBackend {
               "https://bringatrailer.com/listing/fixture/","Fixture Coupe",null,null,null,null,null]]}
             """)
         case "live_finish_estimates" where scenario == "social-browse" && args["p_vehicle_ids"] != nil:
+            if ProcessInfo.processInfo.environment["NUKE_FIXTURE_EPISODE"] == "empty-legacy-leak" {
+                return ok("""
+                {"analogs":{"\(navigationVehicleId)":[{"title":"Wrong auction comparable","final":99000}]}}
+                """)
+            }
             browseReadLock.lock(); browseAnalogAttempts += 1; let attempt = browseAnalogAttempts; browseReadLock.unlock()
             if ProcessInfo.processInfo.environment["NUKE_FIXTURE_ANALOGS"] == "failure" && attempt == 1 {
                 return (-1, Data())
             }
             return ok(#"{"analogs":{}}"#)
+        case "live_finish_episode_estimates" where scenario == "social-browse":
+            let request = (args["p_lots"] as? [[String: Any]])?.first
+            guard (request?["vehicle_id"] as? String)?.lowercased() == navigationVehicleId,
+                  request?["listing_url"] as? String == "https://bringatrailer.com/listing/fixture" else {
+                return (400, Data(#"{"message":"wrong episode reference"}"#.utf8))
+            }
+            let mode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_EPISODE"] ?? "empty"
+            browseReadLock.lock(); browseEpisodeAttempts += 1; let attempt = browseEpisodeAttempts; browseReadLock.unlock()
+            if (mode == "failure" || (mode == "empty" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_ANALOGS"] == "failure")) && attempt == 1 {
+                return (-1, Data())
+            }
+            guard mode == "present" || mode == "failure" || mode == "mismatch" || mode == "bid-mismatch" || mode == "stale-receipt" else { return ok(#"{"fresh":true,"rows":[]}"#) }
+            let sourceBid = mode == "bid-mismatch" ? 5500 : 5000
+            let sourceTime = Date().addingTimeInterval(mode == "stale-receipt" ? -3 * 3600 : 0)
+            let listing = mode == "mismatch" ? "https://bringatrailer.com/listing/another" : "https://bringatrailer.com/listing/fixture"
+            return ok("""
+            {"fresh":true,"rows":[{"vehicle_id":"\(navigationVehicleId)","listing_url":"\(listing)",
+            "auction_event_id":"00000000-0000-4000-8000-00000000c201","estimate":7200,"low":6000,"high":9000,
+            "grade":"A","coverage":0.8,"sentence":"Fixture measured range","estimated_at":"\(ISO8601DateFormatter().string(from: sourceTime))",
+            "bid_at_estimate":\(sourceBid),"comps_through":"2026-11-20","model":32,
+            "analogs":[{"title":"Fixture comparable","url":"https://bringatrailer.com/listing/comparable","final":7000,"outcome":"reserve not met"}]}]}
+            """)
+        case "live_finish_episode_estimates" where scenario == "browse-episode-gap":
+            let request = (args["p_lots"] as? [[String: Any]])?.first
+            guard (request?["vehicle_id"] as? String)?.lowercased() == "00000000-0000-4000-8000-000000000002",
+                  request?["listing_url"] as? String == "https://bringatrailer.com/listing/fixture" else {
+                return (400, Data(#"{"message":"wrong episode reference"}"#.utf8))
+            }
+            return ok("""
+            {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
+            "listing_url":"https://bringatrailer.com/listing/fixture","auction_event_id":"00000000-0000-4000-8000-00000000c201",
+            "estimate":7200,"low":6000,"high":9000,"estimated_at":"\(ISO8601DateFormatter().string(from: Date()))","bid_at_estimate":5000,"model":32,"analogs":[]}]}
+            """)
+        case "live_finish_episode_estimates" where scenario == "browse-episode-bid-change":
+            let request = (args["p_lots"] as? [[String: Any]])?.first
+            guard (request?["vehicle_id"] as? String)?.lowercased() == "00000000-0000-4000-8000-000000000002",
+                  request?["listing_url"] as? String == "https://bringatrailer.com/listing/fixture" else {
+                return (400, Data(#"{"message":"wrong episode reference"}"#.utf8))
+            }
+            browseReadLock.lock(); browseEpisodeAttempts += 1; let attempt = browseEpisodeAttempts; browseReadLock.unlock()
+            let estimate = attempt == 1 ? 7200 : 8100
+            let bid = attempt == 1 ? 5000 : 5500
+            return ok("""
+            {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
+            "listing_url":"https://bringatrailer.com/listing/fixture","auction_event_id":"00000000-0000-4000-8000-00000000c201",
+            "estimate":\(estimate),"low":6000,"high":9000,"estimated_at":"\(ISO8601DateFormatter().string(from: Date()))",
+            "bid_at_estimate":\(bid),"model":32,"analogs":[]}]}
+            """)
+        case "live_finish_episode_estimates" where scenario == "browse-episode-retry-switch":
+            let request = (args["p_lots"] as? [[String: Any]])?.first
+            guard (request?["vehicle_id"] as? String)?.lowercased() == "00000000-0000-4000-8000-000000000002",
+                  let listing = request?["listing_url"] as? String,
+                  ["https://bringatrailer.com/listing/old-episode", "https://bringatrailer.com/listing/new-episode"].contains(listing) else {
+                return (400, Data(#"{"message":"wrong episode reference"}"#.utf8))
+            }
+            let old = listing.hasSuffix("old-episode")
+            if old {
+                browseReadLock.lock(); browseEpisodeAttempts += 1; let attempt = browseEpisodeAttempts; browseReadLock.unlock()
+                if attempt == 1 { return (-1, Data()) }
+            }
+            let estimate = old ? 7200 : 8100
+            let title = old ? "Old listing comparable" : "New listing comparable"
+            let response = ok("""
+            {"fresh":true,"rows":[{"vehicle_id":"00000000-0000-4000-8000-000000000002",
+            "listing_url":"\(listing)","auction_event_id":"00000000-0000-4000-8000-00000000c201",
+            "estimate":\(estimate),"low":6000,"high":9000,"estimated_at":"\(ISO8601DateFormatter().string(from: Date()))","bid_at_estimate":5000,"model":32,
+            "analogs":[{"title":"\(title)","final":7000}]}]}
+            """)
+            // -2 delivers asynchronously, allowing a board refresh while the old retry is in flight.
+            return old ? (-2, response.1) : response
         case "record_interaction" where scenario == "social-browse" && args["p_kind"] as? String == "comment":
             switch ProcessInfo.processInfo.environment["NUKE_FIXTURE_DISCUSSION_POST"] {
             case "refused": return ok(#"{"ok":false,"error":"not_authorized"}"#)
@@ -747,7 +872,7 @@ enum FixtureBackend {
             return ok(ReceiptDepthFixtures.links)
         case "vehicles" where scenario == "garage-cards": return ok(GarageCardFixtures.metadata)
         case "vehicle_images" where scenario == "garage-cards": return ok("[]")
-        case "vehicles" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
+        case "vehicles" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
             return ok("""
             [{"id":"\(navigationVehicleId)","year":1973,"make":"Fixture","model":"Coupe","vin":"TEST1234567",
               "trim":null,"primary_image_url":null,"image_count":0}]
@@ -755,7 +880,7 @@ enum FixtureBackend {
         case "vehicle_images" where scenario == "source-inspection":
             return ok(#"[{"id":"00000000-0000-4000-8000-00000000e001","image_url":"https://fixture.nuke.invalid/photo.png","auto_suggested_vehicle_id":null,"auto_suggestion_reasons":null}]"#)
         case "vehicle_images" where scenario == "navigation-garage": return ok("[]")
-        case "vehicle_images_public" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "financial-qualification", "financial-evidence-withheld"].contains(scenario): return ok("[]")
+        case "vehicle_images_public" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario): return ok("[]")
         case "vehicle_images": return ok(persona == .client ? PostJobFixtures.photos : "[]")
         case "profiles": return ok(ParityFixtures.ownRow)
         case "tool_requirement_key_map": return ok(ParityFixtures.toolKeys)
@@ -765,7 +890,7 @@ enum FixtureBackend {
 }
 
 /// Every request on the fixture session lands here; nothing is forwarded.
-final class FixtureURLProtocol: URLProtocol {
+final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
@@ -790,6 +915,14 @@ final class FixtureURLProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
+        if status == -2 {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 27) { [self] in deliver(status: 200, data: data) }
+            return
+        }
+        deliver(status: status, data: data)
+    }
+
+    private func deliver(status: Int, data: Data) {
         let response = HTTPURLResponse(url: request.url ?? FixtureBackend.baseURL, statusCode: status, httpVersion: "HTTP/1.1",
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

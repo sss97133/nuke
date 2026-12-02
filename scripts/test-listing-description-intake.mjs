@@ -284,7 +284,7 @@ test('explicit historical append crosses actual canonical intake with exact arch
   assert.equal(row.structured_data.source_captured_at, f.snapshot.fetched_at);
   assert.equal(row.structured_data.source_archive_ingested_at, f.snapshot.created_at);
   assert.equal(row.structured_data.source_text_field, 'listing_page_snapshots.html:batParser.extractDescription');
-  assert.equal(row.structured_data.extractor_version, 'extract-bat-core:4.5.12');
+  assert.equal(row.structured_data.extractor_version, 'extract-bat-core:4.5.13');
   assert.equal(row.structured_data.source_event_time_status, 'unknown');
   assert.equal(row.raw_source_ref, `listing_page_snapshots:${f.snapshot.id}`);
   assert.equal(row.source_identifier, row.raw_source_ref);
@@ -333,15 +333,15 @@ function userToken(role) {
 for (const role of ['authenticated','anon']) test(`${role} caller cannot read protected prose through actual core`, async () => {
   const f = canonicalIntake({ core: true });
   const result = await f.call({}, userToken(role));
-  assert.equal(result.status, role === 'authenticated' ? 403 : 401);
-  assert.equal(f.requests.length, 0, 'No protected source or private parent lookup before authorization');
+  assert.equal(result.status, 403); // requireAdminOrService runs first and refuses every non-admin the same way, anon included
+  assert.deepEqual(f.requests.filter(r => r.path !== '/rest/v1/admin_users'), [], 'No protected source or private parent lookup before authorization (the admin_users check is the authorization)');
 });
 
 for (const role of ['authenticated','anon']) test(`${role} cannot enable terminal evidence retention through actual core`, async () => {
   const f = canonicalIntake({ core: true });
   const result = await f.call({ retain_terminal_evidence: true }, userToken(role));
-  assert.equal(result.status, role === 'authenticated' ? 403 : 401);
-  assert.equal(f.requests.length, 0, 'Retention authorization precedes any source or database work');
+  assert.equal(result.status, 403); // requireAdminOrService runs first and refuses every non-admin the same way, anon included
+  assert.deepEqual(f.requests.filter(r => r.path !== '/rest/v1/admin_users'), [], 'Retention authorization precedes any source or database work (the admin_users check is the authorization)');
   assert.equal(f.intakes.length, 0);
 });
 
