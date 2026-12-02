@@ -28,26 +28,53 @@ fileprivate struct SaveVehicleRequest: Identifiable {
     let id: UUID
     let title: String
     let initiatingAccount: String?
+    var host: UUID?
 }
 
 @MainActor
 final class VehicleSaveSelection: ObservableObject {
     @Published fileprivate var request: SaveVehicleRequest?
 
-    func select(_ vehicleID: UUID, title: String, viewer: String?) {
-        request = SaveVehicleRequest(id: vehicleID, title: title, initiatingAccount: viewer)
+    func select(_ vehicleID: UUID, title: String, viewer: String?, host: UUID? = nil) {
+        request = SaveVehicleRequest(id: vehicleID, title: title, initiatingAccount: viewer, host: host)
     }
 }
 
-/// Present above the guest/account root switch so signing in keeps the exact truck.
-struct VehicleSavePresenter: ViewModifier {
-    @StateObject private var selection = VehicleSaveSelection()
+extension EnvironmentValues {
+    @Entry var vehicleSaveHost: UUID?
+    @Entry var savedVehicleBeingViewed: UUID?
+}
+
+/// A vehicle profile can itself be a sheet. Present from that sheet when it owns
+/// the visible stack. The app root retains a guest's selection through sign-in.
+struct VehicleSaveHost: ViewModifier {
+    let id: UUID?
+    @EnvironmentObject private var selection: VehicleSaveSelection
 
     func body(content: Content) -> some View {
         content
+            .environment(\.vehicleSaveHost, id)
+            .sheet(item: Binding(
+                get: { selection.request?.host == id ? selection.request : nil },
+                set: { value in
+                    if selection.request?.host == id { selection.request = value }
+                }
+            )) { request in VehicleSaveSheet(request: request) }
+    }
+}
+
+struct VehicleSavePresenter: ViewModifier {
+    @StateObject private var selection = VehicleSaveSelection()
+    @EnvironmentObject private var session: SessionStore
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(VehicleSaveHost(id: nil))
             .environmentObject(selection)
-            .sheet(item: $selection.request) { request in
-                VehicleSaveSheet(request: request)
+            .onChange(of: session.viewerId) { previous, account in
+                if previous == nil, account != nil, selection.request?.initiatingAccount == nil {
+                    selection.request?.host = nil
+                }
             }
     }
 }
