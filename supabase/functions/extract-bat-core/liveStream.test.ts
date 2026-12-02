@@ -65,7 +65,7 @@ Deno.test("actual core dry-run preserves the target manifest and idle keeps its 
 }));
 
 Deno.test("core service guard and selector validation refuse before any handoff", () => fixture(async f => {
-  assert.equal((await f.call({}, null)).status, 401);
+  assert.equal((await f.call({}, null)).status, 403); // requireAdminOrService refuses anon first
   const signer = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   Deno.env.set("SUPABASE_JWKS", JSON.stringify({ keys: [{ ...(await crypto.subtle.exportKey("jwk", signer.publicKey)), kid: "native-handoff-test", alg: "ES256", use: "sig" }] }));
   const b64 = (s: Uint8Array) => btoa(String.fromCharCode(...s)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");

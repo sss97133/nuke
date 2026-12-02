@@ -38,7 +38,7 @@ final class BrowsePagingUITests: XCTestCase {
     func testPartialPageAtCeilingIsARealEnd() {
         let app = open("browse-paging-partial-ceiling")
         XCTAssertTrue(app.staticTexts["Fixture page 0"].waitForExistence(timeout: 20), app.debugDescription)
-        let end = app.staticTexts["End of these results: open auction lots and asks from the last 72 hours. Pull down to refresh."]
+        let end = app.staticTexts["End of unseen listings, in the order they were added to Nuke. Pull down to refresh."]
         for _ in 0..<3 where !end.exists { app.swipeUp() }
         XCTAssertTrue(end.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "browsing limit for classified listings")).firstMatch.exists)
