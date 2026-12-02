@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
-import { Link, useNavigate } from 'react-router-dom';
-import { getVehicleIdentityParts } from '../utils/vehicleIdentity';
-import { formatCurrencyFromCents, resolveCurrencyCode } from '../utils/currency';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { publicFact, publicIdentity, publicSourceFavicon, publicSourceName, publicTimeLeft } from '../lib/publicCopy';
+import { useIsPublicViewer } from '../lib/publicCopy/useIsPublicViewer';
+import { resolveCurrencyCode } from '../utils/currency';
 import '../styles/unified-design-system.css';
+import '../styles/auction-card.css';
 import { AuctionFlow } from './market/AuctionFlow';
 import { useAuctionReceipts, fetchBoard, withTapeBids, type MarketPulse, type TapeBid, type LiveAuction as ReceiptAuction } from './market/useMarketPulse';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
@@ -40,19 +42,6 @@ const PLATFORM_LABELS: Record<string, string> = {
   mecum: 'MECUM',
 };
 
-const PLATFORM_NAMES: Record<string, string> = {
-  ebay_motors: 'eBay Motors', pcarmarket: 'PCarMarket', purplewave: 'Purple Wave',
-  bat: 'Bring a Trailer',
-  cars_and_bids: 'Cars & Bids',
-  collecting_cars: 'Collecting Cars',
-  broad_arrow: 'Broad Arrow',
-  rmsothebys: 'RM Sotheby\'s',
-  gooding: 'Gooding & Co',
-  sbx: 'SBX Cars',
-  barrettjackson: 'Barrett-Jackson',
-  mecum: 'Mecum',
-};
-
 const RECENT_AUCTION_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** Recent membership uses the terminal episode clock, never a future scheduled source close. */
@@ -75,6 +64,8 @@ export interface MarketplaceAuction {
   source_observed_at?: string | null;
   comment_count: number | null;
   no_reserve: boolean;
+  /** The episode's status (event_status) when the read carries one; 'sold' labels an ended lot's price "Sold for". */
+  status?: string | null;
   vehicle: {
     id: string;
     year: number;
@@ -120,6 +111,15 @@ export function mergeMarketplaceAuctions(eventAuctions: MarketplaceAuction[], bo
 export default function AuctionMarketplace() {
   const receipts = useAuctionReceipts();
   const navigate = useNavigate();
+  // The source-delivery console (AuctionFlow) is an operations view: admins open it with ?view=ops or the toggle.
+  const isPublicViewer = useIsPublicViewer();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const showOps = !isPublicViewer && searchParams.get('view') === 'ops';
+  const toggleOps = () => {
+    const next = new URLSearchParams(searchParams);
+    if (showOps) next.delete('view'); else next.set('view', 'ops');
+    setSearchParams(next, { replace: true });
+  };
   const [eventAuctions, setAuctions] = useState<MarketplaceAuction[]>([]);
   const [recentAuctions, setRecentAuctions] = useState<MarketplaceAuction[]>([]);
   const [eventsLoading, setLoading] = useState(true);
@@ -402,6 +402,8 @@ export default function AuctionMarketplace() {
               bid_count: typeof ev.bid_count === 'number' ? ev.bid_count : null,
               comment_count: typeof v.bat_comments === 'number' ? v.bat_comments : null,
               no_reserve: ev.no_reserve === true || ev.reserve_status === 'no_reserve',
+              status: ev.event_status ?? null,
+              source_observed_at: ev.source_observed_at ?? null,
               vehicle: {
                 id: v.id,
                 year: v.year,
@@ -516,16 +518,22 @@ export default function AuctionMarketplace() {
                 textTransform: 'uppercase' as const,
                 letterSpacing: '0.3px',
               }}>
-                {totalCount} ACROSS {platformCount} PLATFORM{platformCount !== 1 ? 'S' : ''}
+                {totalCount.toLocaleString('en-US')} LIVE ON {platformCount} SITE{platformCount !== 1 ? 'S' : ''}
               </span>
             )}
           </div>
 
-          <AuctionFlow bids={receipts.data?.bids ?? []} sourceStatus={receipts.data?.status ?? []} configuredSources={receipts.data?.sources ?? []}
+          {!isPublicViewer && (
+            <button type="button" onClick={toggleOps} aria-pressed={showOps} data-testid="auctions-ops-toggle" className="auctions-ops-toggle">
+              {showOps ? 'Hide source status (admin)' : 'Source status (admin)'}
+            </button>
+          )}
+          {showOps && <AuctionFlow bids={receipts.data?.bids ?? []} sourceStatus={receipts.data?.status ?? []} configuredSources={receipts.data?.sources ?? []}
             houses={board.data?.houses ?? []} auctions={receiptAuctions} now={nowTick} error={receipts.isError} updatedAt={receipts.dataUpdatedAt}
-            onInspect={a => navigate(`/vehicle/${a.id}`)} />
+            onInspect={a => navigate(`/vehicle/${a.id}`)} />}
 
-          {board.isError && <p role="status">Live board refresh unavailable. Event listings may lag behind source bids.</p>}
+          {board.isError && <p role="status" className="auctions-status-line">
+            {isPublicViewer ? 'Live prices may be a few minutes behind the auction sites.' : 'Live board refresh unavailable. Event listings may lag behind source bids.'}</p>}
           {/* Search */}
           <input
             type="text"
@@ -823,245 +831,74 @@ function ChipButton({ active, onClick, children }: {
 
 /* ─── Auction Card ─── */
 
-function AuctionCard({ auction, now }: { auction: MarketplaceAuction; now: number }) {
+/**
+ * One lot as a visitor reads it, through the public copy layer (src/lib/publicCopy): one identity string, one cited
+ * price (current bid while live, sold price or high bid once ended), the time left, and a link to the source listing.
+ */
+export function AuctionCard({ auction, now }: { auction: MarketplaceAuction; now: number }) {
   const v = auction.vehicle;
   const imageUrl = v.primary_image_url;
-  const platformLabel = PLATFORM_LABELS[auction.platform] || auction.platform.toUpperCase();
-  const platformName = PLATFORM_NAMES[auction.platform] || auction.platform;
+  const platformLabel = PLATFORM_LABELS[auction.platform] || publicSourceName(auction.platform, auction.source_url);
+  const sourceName = auction.platform === 'nuke' ? 'Nuke' : publicSourceName(auction.platform, auction.source_url);
 
-  // Time remaining
   const endMs = auction.end_time ? new Date(auction.end_time).getTime() : null;
   const diffMs = endMs !== null ? endMs - now : null;
-  const timeStr = formatTimeRemaining(diffMs);
+  const ended = diffMs !== null && diffMs <= 0;
+  const timeLeft = publicTimeLeft(auction.end_time, now) ?? 'No end time';
   const timeColor = getTimeColor(diffMs);
 
-  // Price
-  const priceStr = formatCurrencyFromCents(auction.current_price_cents, {
-    currency: auction.currency_code ?? undefined,
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-    fallback: '—',
+  const status = String(auction.status ?? '').toLowerCase();
+  const priceLabel = !ended ? 'Current bid' : status === 'sold' ? 'Sold for' : 'High bid';
+  const price = publicFact({
+    label: priceLabel,
+    amount: auction.current_price_cents == null ? null : auction.current_price_cents / 100,
+    currency: auction.currency_code,
+    platform: auction.platform,
+    sourceUrl: auction.source_url,
+    asOf: auction.source_observed_at ?? null,
   });
-
-  // Vehicle title
-  const identity = getVehicleIdentityParts(v as any);
-  const title = identity.primary.join(' ') || 'Vehicle';
-
-  // Mileage
-  const mileageStr = v.mileage ? `${v.mileage.toLocaleString()} MILES` : null;
+  const title = publicIdentity(v);
+  const favicon = publicSourceFavicon(auction.source_url);
+  const bids = (auction.bid_count ?? 0) > 0 ? `${auction.bid_count} bid${auction.bid_count !== 1 ? 's' : ''}` : null;
 
   return (
-    <Link
-      to={`/vehicle/${v.id}`}
-      style={{
-        display: 'block',
-        border: '2px solid var(--border)',
-        background: 'var(--surface)',
-        textDecoration: 'none',
-        color: 'inherit',
-        overflow: 'hidden',
-        transition: 'border-color 180ms cubic-bezier(0.16, 1, 0.3, 1)',
-      }}
-      onMouseEnter={e => { e.currentTarget.style.borderColor = 'var(--text)'; }}
-      onMouseLeave={e => { e.currentTarget.style.borderColor = 'var(--border)'; }}
-    >
-      {/* Image */}
-      <div style={{ position: 'relative', paddingBottom: '66.66%', background: 'var(--surface-hover)', overflow: 'hidden' }}>
-        {imageUrl ? (
-          <img
-            src={optimizeImageUrl(imageUrl, 'small') || imageUrl}
-            alt={title}
-            loading="lazy"
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-            }}
-          />
-        ) : (
-          <div style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontFamily: 'Arial, sans-serif',
-            fontSize: 'var(--fs-9)',
-            color: 'var(--text-secondary)',
-            textTransform: 'uppercase' as const,
-          }}>
-            NO IMAGE
+    <article data-testid="auction-card" className="auction-card">
+      <Link to={`/vehicle/${v.id}`} className="auction-card__main">
+        <div className="auction-card__media">
+          {imageUrl
+            ? <img src={optimizeImageUrl(imageUrl, 'small') || imageUrl} alt={title} loading="lazy" />
+            : <div className="auction-card__no-photo">No photo yet</div>}
+          <div className="auction-card__bar">
+            <span className="auction-card__platform">{platformLabel}</span>
+            <span data-testid="auction-time-left" className={`auction-card__clock auction-card__clock--${timeColor}`}>{timeLeft}</span>
           </div>
-        )}
+        </div>
+        <h3 data-testid="auction-identity" className="auction-card__identity" title={title}>{title}</h3>
+      </Link>
 
-        {/* Top bar: platform left, timer right */}
-        <div style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          right: 0,
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          padding: '6px 8px',
-          background: 'rgba(0,0,0,0.35)',
-        }}>
-          <span style={{
-            fontFamily: 'Arial, sans-serif',
-            fontSize: 'var(--fs-8)',
-            fontWeight: 700,
-            textTransform: 'uppercase' as const,
-            letterSpacing: '0.5px',
-            color: 'var(--surface-elevated)',
-          }}>
-            {platformLabel}
+      <div className="auction-card__facts">
+        <div className="auction-card__price-row">
+          <span data-testid="auction-price" className="auction-card__price" title={price?.citation ?? undefined}>
+            {price ? <>{price.label} <strong>{price.text}</strong></> : ended ? 'No price published' : 'No bids yet'}
           </span>
-          <span style={{
-            fontFamily: '"Courier New", monospace',
-            fontSize: 'var(--fs-9)',
-            fontWeight: 700,
-            color: timeColor === 'default' ? 'var(--surface-elevated)' : timeColor === 'red' ? 'var(--error)' : 'var(--warning)',
-            letterSpacing: '0.5px',
-          }}>
-            {timeStr}
+          <span className="auction-card__meta">
+            {bids && <span>{bids}</span>}
+            {auction.no_reserve && <span className="auction-card__no-reserve">No reserve</span>}
           </span>
         </div>
+        {auction.source_url ? (
+          <a data-testid="auction-source" className="auction-card__source" href={auction.source_url} target="_blank" rel="noopener noreferrer"
+            title={price?.citation ?? `View on ${sourceName}`}>
+            {favicon && <img src={favicon} alt="" width={14} height={14} />}
+            <span>View on {sourceName} ↗</span>
+          </a>
+        ) : <span className="auction-card__source">Listed on {sourceName}</span>}
       </div>
-
-      {/* Content */}
-      <div style={{ padding: '8px 10px' }}>
-        {/* Title */}
-        <div style={{
-          fontFamily: 'Arial, sans-serif',
-          fontSize: 'var(--fs-11)',
-          fontWeight: 700,
-          color: 'var(--text)',
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          marginBottom: 2,
-        }}>
-          {title}
-        </div>
-
-        {/* Mileage */}
-        {mileageStr && (
-          <div style={{
-            fontFamily: '"Courier New", monospace',
-            fontSize: 'var(--fs-8)',
-            textTransform: 'uppercase' as const,
-            color: 'var(--text-secondary)',
-            letterSpacing: '0.3px',
-            marginBottom: 6,
-          }}>
-            {mileageStr}
-          </div>
-        )}
-
-        {/* Price row */}
-        <div style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'baseline',
-          borderTop: '2px solid var(--border)',
-          paddingTop: 6,
-        }}>
-          <span style={{
-            fontFamily: '"Courier New", monospace',
-            fontSize: 'var(--fs-11)',
-            fontWeight: 700,
-            color: 'var(--text)',
-          }}>
-            {priceStr}
-          </span>
-
-          <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
-            {(auction.bid_count ?? 0) > 0 && (
-              <span style={{
-                fontFamily: '"Courier New", monospace',
-                fontSize: 'var(--fs-8)',
-                color: 'var(--text-secondary)',
-                textTransform: 'uppercase' as const,
-              }}>
-                {auction.bid_count} BID{auction.bid_count !== 1 ? 'S' : ''}
-              </span>
-            )}
-            {auction.comment_count !== null && auction.comment_count > 0 && (
-              <span style={{
-                fontFamily: '"Courier New", monospace',
-                fontSize: 'var(--fs-8)',
-                color: 'var(--text-secondary)',
-                textTransform: 'uppercase' as const,
-              }}>
-                {auction.comment_count} CMT{auction.comment_count !== 1 ? 'S' : ''}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Bottom row: no reserve + external link */}
-        <div style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginTop: 4,
-          minHeight: 16,
-        }}>
-          {auction.no_reserve ? (
-            <span style={{
-              fontFamily: 'Arial, sans-serif',
-              fontSize: 'var(--fs-8)',
-              fontWeight: 700,
-              textTransform: 'uppercase' as const,
-              letterSpacing: '0.3px',
-              color: 'var(--warning)',
-            }}>
-              NO RESERVE
-            </span>
-          ) : <span />}
-
-          {auction.source_url && (
-            <a
-              href={auction.source_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={e => e.stopPropagation()}
-              title={`View on ${platformName}`}
-              style={{
-                fontFamily: 'Arial, sans-serif',
-                fontSize: 'var(--fs-9)',
-                color: 'var(--text-secondary)',
-                textDecoration: 'none',
-                transition: 'color 180ms cubic-bezier(0.16, 1, 0.3, 1)',
-              }}
-              onMouseEnter={e => { e.currentTarget.style.color = 'var(--text)'; }}
-              onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-secondary)'; }}
-            >
-              ↗
-            </a>
-          )}
-        </div>
-      </div>
-    </Link>
+    </article>
   );
 }
 
 /* ─── Helpers ─── */
-
-function formatTimeRemaining(diffMs: number | null): string {
-  if (diffMs === null) return '—';
-  if (diffMs <= 0) return 'ENDED';
-
-  const minutes = Math.floor(diffMs / 60_000);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-
-  if (days > 0) return `${days}D ${hours % 24}H`;
-  if (hours > 0) return `${hours}H ${minutes % 60}M`;
-  return `${minutes}M`;
-}
 
 function getTimeColor(diffMs: number | null): 'red' | 'orange' | 'default' {
   if (diffMs === null || diffMs <= 0) return 'default';

@@ -1,6 +1,7 @@
 import { decodeVin } from "../_shared/vin-decoder.ts";
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { vinMakeCheckApplies, vinMakeConflict } from "./vinGate.ts";
+import { normalizeMake } from "../_shared/normalizeVehicle.ts";
 
 Deno.test("partial manufacturer heuristics cannot contradict actual retained makes", () => {
   // NHTSA exact VINs: DODGE Challenger and DAYTEC CENTER custom motorcycle.
@@ -96,4 +97,20 @@ Deno.test("actual retained McCormick Bentley, DMC and Jeep claims are not contra
   assertEquals(vinMakeConflict('1C4BJWDG8EL322097', 'Ford', decodeVin('1C4BJWDG8EL322097'))?.claimed, 'Ford');
   // NHTSA exact VIN is a Chrysler Prowler; preserve this source's Plymouth disagreement.
   assertEquals(vinMakeConflict('1C3EW65G92V101514', 'Plymouth', decodeVin('1C3EW65G92V101514'))?.expected, 'Chrysler');
+});
+
+Deno.test("actual PurpleWave FP3161 RAM passes a 1C6 prefix the decoder reads as Dodge", () => {
+  const vin = "1C6RR7GT4KS589574", decoded = decodeVin(vin);
+  assertEquals(vinMakeCheckApplies(vin), true);
+  assertEquals(decoded.make, "Dodge");
+  assertEquals(vinMakeConflict(vin, "RAM", decoded), null);
+  assertEquals(vinMakeConflict(vin, "Ram", decoded), null);
+  assertEquals(vinMakeConflict(vin, "Dodge", decoded), null);
+  // Dodge/RAM compatibility is not a wildcard: unrelated claims on the same VIN still fail.
+  for (const make of ["Ford", "Chevrolet", "Chrysler", "Jeep"])
+    assertEquals(vinMakeConflict(vin, make, decoded)?.claimed, normalizeMake(make));
+});
+Deno.test("Dodge/RAM compatibility never excuses a non-Chrysler VIN", () => {
+  const vin = "1HGCM82633A004352";
+  assertEquals(vinMakeConflict(vin, "RAM", decodeVin(vin))?.expected, "Honda");
 });
