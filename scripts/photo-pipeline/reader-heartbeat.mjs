@@ -24,7 +24,10 @@ import process from 'node:process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const READERS = ['subscription-document-reader', 'subscription-frame-classifier', 'fact-doubt-cycle'];
+// subscription-frame-classifier-actions: the same frame reader on GitHub Actions (photo-keys.yml, job stages), so the two
+// hosts keep two rows (20261125171000) and the watch holds each to its own rule.
+export const READERS = ['subscription-document-reader', 'subscription-frame-classifier', 'fact-doubt-cycle', 'reconcile-receipt-work', 'answer-receipt-parts',
+  'subscription-frame-classifier-actions'];
 // record_reader_heartbeat refuses a reading over 20 kB of jsonb text, which is longer than compact JSON (a space after
 // every ':' and ','); 12 kB compact stays under it.
 export const MAX_READING_BYTES = 12000;
@@ -53,7 +56,7 @@ export function readingFromSummary(summaryText) {
  * The request body. Throws an Error with code 'bad_call' for an unknown reader, and 'nothing_to_post' when the reader
  * failed (non-zero exit) or printed no JSON object.
  */
-export function buildHeartbeatBody({ name, summary, elapsedMs, readerExit }) {
+export function buildHeartbeatBody({ name, summary, elapsedMs, readerExit, host }) {
   const fail = (code, message) => Object.assign(new Error(message), { code });
   if (!READERS.includes(name)) throw fail('bad_call', 'unknown reader');
   const exit = Number.parseInt(readerExit ?? '0', 10);
@@ -61,6 +64,9 @@ export function buildHeartbeatBody({ name, summary, elapsedMs, readerExit }) {
   const reading = readingFromSummary(summary);
   if (!reading) throw fail('nothing_to_post', 'no JSON summary');
   const elapsed = Number.parseInt(elapsedMs ?? '0', 10);
+  // READER_HOST: where the fire ran (github_actions for .github/workflows/photo-keys.yml, which posts as
+  // subscription-frame-classifier-actions; unset on the Mac). Fixed words only.
+  if (typeof host === 'string' && /^[a-z_]{1,24}$/.test(host)) reading.host = host;
   return { p_jobname: name, p_reading: reading, p_elapsed_ms: Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0 };
 }
 
@@ -108,14 +114,40 @@ export async function postHeartbeat({ url, key, body, fetchImpl = fetch, timeout
   return res.status;
 }
 
+// --start: record that the batch is starting this reader (record_reader_start, 20261125003000). A start newer than the
+// reader's last heartbeat for 30 minutes makes subscription-reader-watch say "stuck" instead of "silent".
+// The batch on the Mac posts starts; the Actions job does not, and record_reader_start does not know its name.
+export const START_READERS = READERS.filter((name) => name !== 'subscription-frame-classifier-actions');
+export async function postStart({ url, key, name, fetchImpl = fetch, timeoutMs = 10000 }) {
+  const res = await fetchImpl(`${url.replace(/\/+$/, '')}/rest/v1/rpc/record_reader_start`, {
+    method: 'POST',
+    headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_jobname: name }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  return res.status;
+}
+
 async function main() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) { console.log('heartbeat: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY required'); return 2; }
+  if (process.argv.includes('--start')) {
+    const name = process.env.READER_NAME;
+    if (!START_READERS.includes(name)) { console.log('reader start: unknown reader'); return 2; }
+    try {
+      const status = await postStart({ url, key, name });
+      console.log(`reader start ${name} HTTP ${status}`);
+      return status === 200 ? 0 : 1;
+    } catch (e) {
+      console.log(`reader start ${name} not sent: ${e.name === 'TimeoutError' ? 'timeout' : 'request failed'}`);
+      return 1;
+    }
+  }
   const name = READERS.includes(process.env.READER_NAME) ? process.env.READER_NAME : 'unknown-reader';
   let body;
   try {
-    body = buildHeartbeatBody({ name: process.env.READER_NAME, summary: process.env.READER_SUMMARY, elapsedMs: process.env.READER_ELAPSED_MS, readerExit: process.env.READER_EXIT });
+    body = buildHeartbeatBody({ name: process.env.READER_NAME, summary: process.env.READER_SUMMARY, elapsedMs: process.env.READER_ELAPSED_MS, readerExit: process.env.READER_EXIT, host: process.env.READER_HOST });
   } catch (e) {
     if (e.code === 'nothing_to_post') { console.log(`heartbeat ${name} not posted: ${e.message}`); return 3; }
     console.log(`heartbeat: ${e.message}`);
