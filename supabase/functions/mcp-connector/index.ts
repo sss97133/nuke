@@ -16,6 +16,7 @@ import {
 } from "../_shared/scopeGrammar.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { serviceInvoker } from "./advisor/instant_ingest.ts";
+import { callerRelayHeaders, scopedObservation, scopedPhotoIngest } from "./callerRelay.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import {
   checkAdvisorRateLimit,
@@ -589,7 +590,7 @@ const TOOLS: ToolDef[] = [
     name: "query_library",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: "Query Reference Library" },
     description:
-      "Search the vehicle reference library. Types: paint_codes (76 GM colors), condition_knowledge (1,084 entries from service manuals), condition_taxonomy (descriptors), vehicle_nomenclature (naming standards). Returns factory reference data.",
+      "Search stored paint, condition, taxonomy and vehicle-nomenclature records. Filters use recorded metadata; they do not verify source pages or vehicle applicability. Condition knowledge may be unverified.",
     inputSchema: {
       type: "object",
       properties: {
@@ -599,8 +600,9 @@ const TOOLS: ToolDef[] = [
           description: "Reference data type",
         },
         query: { type: "string", description: "Search text" },
-        make: { type: "string", description: "Filter by make" },
-        year: { type: "number", description: "Filter by year" },
+        make: { type: "string", description: "Filter by recorded make; array matches are case-sensitive" },
+        model: { type: "string", description: "Filter by recorded model where supported; array matches are case-sensitive" },
+        year: { type: "number", description: "Filter by recorded year or range where supported; paint ranges with no end year remain open" },
         limit: { type: "number", description: "Max results (default 25)" },
       },
       required: ["type"],
@@ -610,7 +612,7 @@ const TOOLS: ToolDef[] = [
     name: "search_service_manuals",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: "Search Service Manuals" },
     description:
-      "Search ingested GM service manuals (1,111 chunks). Find torque specs, procedures, part numbers, service intervals. Returns matching text chunks with page references.",
+      "Search stored manual chunks. A chunk may be a summary or span multiple pages; this reader does not verify verbatim text, page identity or vehicle applicability.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2306,11 +2308,43 @@ async function handleQueryMarketHistory(args: Record<string, unknown>): Promise<
 const LIBRARY_TYPES = ["paint_codes", "condition_knowledge", "condition_taxonomy", "vehicle_nomenclature"];
 const LIBRARY_MAX_LIMIT = 100;
 
+// PostgREST's array contains syntax needs a quoted/escaped element. Treat
+// ILIKE inputs as literal names, not user-provided wildcard patterns.
+function libraryArrayLiteral(value: string): string {
+  return `{"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"}`;
+}
+function libraryLiteralLike(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
+
 async function handleQueryLibrary(args: Record<string, unknown>): Promise<ToolResult> {
   const type = String(args.type);
   if (!LIBRARY_TYPES.includes(type)) {
     return toolErr(`Unknown library type. Use one of: ${LIBRARY_TYPES.join(", ")}`);
   }
+  let make: string | undefined;
+  let model: string | undefined;
+  let year: number | undefined;
+  if (args.make !== undefined) {
+    if (typeof args.make !== "string" || !args.make.trim()) return toolErr("make must be a non-empty string");
+    make = args.make.trim();
+  }
+  if (args.model !== undefined) {
+    if (typeof args.model !== "string" || !args.model.trim()) return toolErr("model must be a non-empty string");
+    model = args.model.trim();
+  }
+  if (args.year !== undefined) {
+    // The condition-knowledge filter uses [year, year + 1) as an int4 range.
+    if (typeof args.year !== "number" || !Number.isInteger(args.year) || args.year < -2147483648 || args.year >= 2147483647) {
+      return toolErr("year must be an integer in the supported range");
+    }
+    year = args.year;
+  }
+  if (type === "condition_taxonomy" && (make !== undefined || model !== undefined || year !== undefined)) {
+    return toolErr("condition_taxonomy is not scoped by make, model or year");
+  }
+  if (type === "paint_codes" && model !== undefined) return toolErr("paint_codes cannot filter by model");
+
   const limit = Math.min(Math.max(Math.trunc(Number(args.limit)) || 25, 1), LIBRARY_MAX_LIMIT);
   const supabase = sb();
 
@@ -2335,13 +2369,41 @@ async function handleQueryLibrary(args: Record<string, unknown>): Promise<ToolRe
     }
   }
 
-  if (args.make) {
-    query = query.ilike("make", String(args.make));
+  if (make !== undefined) {
+    query = type === "condition_knowledge"
+      ? query.filter("applicable_makes", "cs", libraryArrayLiteral(make))
+      : query.ilike("make", libraryLiteralLike(make));
+  }
+  if (model !== undefined) {
+    query = type === "condition_knowledge"
+      ? query.filter("applicable_models", "cs", libraryArrayLiteral(model))
+      : query.ilike("model", libraryLiteralLike(model));
+  }
+  if (year !== undefined) {
+    if (type === "condition_knowledge") query = query.filter("applicable_years", "ov", `[${year},${year + 1})`);
+    // paint_codes defines a NULL end year as still in production, not unknown.
+    else if (type === "paint_codes") query = query.lte("year_start", year).or(`year_end.is.null,year_end.gte.${year}`);
+    else if (type === "vehicle_nomenclature") query = query.eq("year", year);
   }
 
   const { data, error } = await query;
   if (error) return toolErr(error.message);
-  return toolOk({ type, count: data?.length ?? 0, results: data || [] });
+  const results = type === "condition_knowledge"
+    ? (data || []).map((row: Record<string, unknown>) => ({
+        ...row,
+        reader_qualification: {
+          source_page: "not_assessed",
+          recorded_chunk_link: row.chunk_id ? "present" : "missing",
+          vehicle_application: "not_assessed",
+        },
+      }))
+    : (data || []);
+  return toolOk({
+    type, count: results.length, results,
+    ...(make !== undefined || model !== undefined || year !== undefined ? {
+      filter_basis: "recorded_metadata_only; missing required scope excluded; paint end year null is open-ended; array matches are case-sensitive",
+    } : {}),
+  });
 }
 
 async function handleSearchServiceManuals(args: Record<string, unknown>): Promise<ToolResult> {
@@ -2364,10 +2426,12 @@ async function handleSearchServiceManuals(args: Record<string, unknown>): Promis
       .ilike("content", `%${q}%`)
       .limit(limit);
     if (e2) return toolErr(e2.message);
-    return toolOk({ query: q, count: fallback?.length ?? 0, chunks: fallback || [] });
+    return toolOk({ query: q, count: fallback?.length ?? 0, chunks: fallback || [],
+      reader_qualification: { verbatim_text: "not_assessed", source_page: "not_assessed", vehicle_application: "not_assessed" } });
   }
 
-  return toolOk({ query: q, count: data?.length ?? 0, chunks: data || [] });
+  return toolOk({ query: q, count: data?.length ?? 0, chunks: data || [],
+    reader_qualification: { verbatim_text: "not_assessed", source_page: "not_assessed", vehicle_application: "not_assessed" } });
 }
 
 // ── Vision ──────────────────────────────────────────────────────────────────
@@ -4000,18 +4064,15 @@ async function handleExtractListing(args: Record<string, unknown>): Promise<Tool
   return toolOk(data);
 }
 
-async function handleSubmitObservation(args: Record<string, unknown>): Promise<ToolResult> {
-  const data = await callEdgeFn("ingest-observation", {
-    vehicle_id: args.vehicle_id,
-    source_slug: args.source_slug,
-    kind: args.kind,
-    content_text: args.content_text || null,
-    structured_data: args.structured_data || {},
-    confidence_score: args.confidence_score || 0.5,
-    source_url: args.source_url || null,
-    submitted_by_user_id: args.submitted_by_user_id || null,
-  });
-  return toolOk(data);
+async function handleSubmitObservation(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
+  // The service key reaches ingest-observation either way; for anyone else the caller, never an argument, is the
+  // person on the row, and an owner sign-off stays only when the caller can edit the vehicle (callerRelay.ts).
+  const supabase = sb();
+  const { body, ownerConfirmedDropped } = await scopedObservation((fn, a) => supabase.rpc(fn, a), caller, args);
+  const data = await callEdgeFn("ingest-observation", body);
+  return toolOk(ownerConfirmedDropped && data && typeof data === "object"
+    ? { ...(data as Record<string, unknown>), owner_confirmed_ignored: "you cannot edit this vehicle, so the observation was kept without the owner's sign-off" }
+    : data);
 }
 
 // ── External Agent Write API (v1/events) ────────────────────────────────────
@@ -4095,7 +4156,7 @@ const EVENT_SCHEMAS_INLINE: Record<string, Record<string, unknown>> = {
 
 const EVENT_TYPE_TO_VIN_SCOPE = (vin: string) => `events:write:vehicle:${vin}`;
 
-async function handleSubmitVehicleEvent(args: Record<string, unknown>): Promise<ToolResult> {
+async function handleSubmitVehicleEvent(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
   const vin = typeof args.vin === "string" ? args.vin.trim().toUpperCase() : "";
   const eventType = typeof args.event_type === "string" ? args.event_type : "";
   const occurredAt = typeof args.occurred_at === "string" ? args.occurred_at : "";
@@ -4118,13 +4179,14 @@ async function handleSubmitVehicleEvent(args: Record<string, unknown>): Promise<
     agent_inferred: !!args.agent_inferred,
   };
 
-  // Call api-v1-events internally with service-role auth.
+  // api-v1-events checks the caller's per-VIN scope (events:write:vehicle:<VIN> or events:write:all), records the
+  // submitter and decides whether correction_of may supersede. The service key skips all three, so it goes only for
+  // the service key; anyone else's own login or API key is forwarded (callerRelay.ts, 2026-11-25).
+  const relay = callerRelayHeaders(caller, SERVICE_ROLE_KEY);
+  if (!relay) return toolErr("submit_vehicle_event needs your own Nuke login or API key; nothing was written.");
   const res = await fetch(`${SUPABASE_URL}/functions/v1/api-v1-events`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${SERVICE_ROLE_KEY}`,
-    },
+    headers: { "Content-Type": "application/json", ...relay },
     body: JSON.stringify(envelope),
   });
 
@@ -5010,7 +5072,7 @@ async function handlePrepareListing(
 
 // ── Photo Ingest Handler ────────────────────────────────────────────────────
 
-async function handleIngestPhotos(args: Record<string, unknown>): Promise<ToolResult> {
+async function handleIngestPhotos(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
   const supabase = sb();
   const images = args.images as Array<{
     url?: string; base64?: string; filename?: string;
@@ -5018,8 +5080,6 @@ async function handleIngestPhotos(args: Record<string, unknown>): Promise<ToolRe
   }>;
   const vehicleId = args.vehicle_id as string | undefined;
   const vehicleHint = args.vehicle_hint as { year?: number; make?: string; model?: string; vin?: string; color?: string } | undefined;
-  const userId = args.user_id as string | undefined;
-  const source = (args.source as string) || "ai_ingest";
 
   if (!images || !Array.isArray(images) || images.length === 0) {
     return toolErr("images array required with at least one image (url or base64)");
@@ -5047,6 +5107,13 @@ async function handleIngestPhotos(args: Record<string, unknown>): Promise<ToolRe
     }
   }
 
+  // Whose photos these are and where they may land: the service key as before; anyone else documents them as
+  // themself, links them only to a vehicle they can edit (user_can_edit_vehicle), and never replaces a stored object.
+  const scope = await scopedPhotoIngest((fn, a) => supabase.rpc(fn, a), caller, args, resolvedVehicleId);
+  resolvedVehicleId = scope.vehicleId;
+  const userId = scope.documentedBy;
+  const source = scope.source;
+
   // Upload each image: base64 → storage, or pass URL directly
   const results: Array<{ filename: string; status: string; error?: string }> = [];
   let uploaded = 0, errors = 0;
@@ -5065,11 +5132,11 @@ async function handleIngestPhotos(args: Record<string, unknown>): Promise<ToolRe
           const ext = filename.split(".").pop()?.toLowerCase() || "jpg";
           const mime = ext === "png" ? "image/png" : "image/jpeg";
           const vehicleDir = resolvedVehicleId || "unassigned";
-          const storagePath = `${vehicleDir}/${source}/${filename}`;
+          const storagePath = `${vehicleDir}/${source}/${scope.storageName(filename)}`;
 
           const { error: uploadErr } = await supabase.storage
             .from("vehicle-photos")
-            .upload(storagePath, bytes, { contentType: mime, upsert: true });
+            .upload(storagePath, bytes, { contentType: mime, upsert: scope.upsert });
 
           if (uploadErr) {
             results.push({ filename, status: "error", error: uploadErr.message });
@@ -5132,6 +5199,7 @@ async function handleIngestPhotos(args: Record<string, unknown>): Promise<ToolRe
     vehicle: vehicleInfo || (resolvedVehicleId ? { id: resolvedVehicleId } : null),
     vehicle_matched: !!resolvedVehicleId,
     vehicle_hint_used: !vehicleId && !!vehicleHint,
+    ...(scope.vehicleRefused ? { vehicle_refused: "you cannot edit that vehicle, so the photos were stored unassigned" } : {}),
     results: results.length <= 20 ? results : results.filter(r => r.status === "error").slice(0, 10),
     _note: resolvedVehicleId
       ? `${uploaded} photos linked to vehicle. AI classification will run automatically.`
@@ -6482,7 +6550,8 @@ Deno.serve(async (req: Request) => {
       if (privilegedOnly && !(await isPrivilegedCaller(auth))) {
         return toolRefused(body.id, 403, `Tool '${named ? toolName : "?"}' answers only an administrator's credential for now.`);
       }
-      caller = { userId: auth.userId, scopes: auth.scopes, oauthToken: auth.oauthToken };
+      caller = { userId: auth.userId, scopes: auth.scopes, oauthToken: auth.oauthToken,
+        ...(apiKey && !auth.oauthToken && auth.userId !== "service-role" ? { apiKey } : {}) };
     } else if (!isPublic) {
       // No auth + a tool that is not public → trigger OAuth flow via 401 + WWW-Authenticate.
       return toolRefused(body.id, 401, `Authentication required for tool '${named ? toolName : "?"}'.`);

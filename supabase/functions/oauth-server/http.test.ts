@@ -98,3 +98,70 @@ Deno.test('provider and site-session sign-ins stay in the browser and bind only 
  assert(JSON.stringify(updates[0].f)===JSON.stringify([['eq','session_id','sess'],['like','email','provider:%'],['is','completed_at',null]]));
  mock.from=prevFrom;mock.auth=prevAuth;mock.rpc=prevRpc;
 });
+
+Deno.test('Facebook starts a bound login without creating a second account or approving the connection', async () => {
+ const mock = (globalThis as any).__oauthClient;
+ const previous = { from: mock.from, auth: mock.auth, rpc: mock.rpc };
+ const sessions: any[] = [];
+ const params = { client_id: 'client', redirect_uri: 'https://client.test/cb', scope: 'read write:observations',
+  state: 'muse-state', code_challenge: 'a'.repeat(43), code_challenge_method: 'S256' };
+ mock.from = (table: string) => {
+  assert(table === 'oauth_clients' || table === 'oauth_login_sessions');
+  return {
+   select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: {
+    redirect_uris: ['https://client.test/cb'], token_endpoint_auth_method: 'none', client_name: 'Muse',
+   } }) }) }),
+   insert: async (row: any) => { assert(table === 'oauth_login_sessions'); sessions.push(row); return { error: null }; },
+  };
+ };
+ mock.auth = new Proxy({}, { get: () => { throw new Error('Provider authentication belongs to Supabase Auth'); } });
+ mock.rpc = () => { throw new Error('A sign-in start cannot issue a connection credential'); };
+ try {
+  const page = await handle(new Request('https://nuke.ag/oauth/authorize?' + new URLSearchParams(params)));
+  assert((await page.text()).includes('Continue with Facebook'));
+  const start = await handle(new Request('https://nuke.ag/oauth/login', { method: 'POST',
+   headers: { 'content-type': 'application/x-www-form-urlencoded' },
+   body: new URLSearchParams({ method: 'facebook', email: 'untrusted@example.test',
+    oauth_params: encodeURIComponent(JSON.stringify(params)) }),
+  }));
+  assert(start.status === 302 && sessions.length === 1);
+  const location = new URL(start.headers.get('location')!);
+  assert(location.pathname === '/auth/v1/authorize' && location.searchParams.get('provider') === 'facebook');
+  assert(location.searchParams.get('redirect_to') === 'https://nuke.ag/oauth/callback?session=' + sessions[0].session_id);
+  assert(sessions[0].email === 'provider:facebook');
+  for (const [name, value] of Object.entries(params)) assert(sessions[0][name] === value);
+  assert(!location.searchParams.has('access_token') && !location.searchParams.has('scope'));
+ } finally { Object.assign(mock, previous); }
+});
+
+Deno.test('cancelled provider sign-in cannot reach approval or issue a credential', async () => {
+ const mock = (globalThis as any).__oauthClient;
+ const previous = { from: mock.from, rpc: mock.rpc };
+ mock.from = () => { throw new Error('A provider error must stop before loading the login'); };
+ mock.rpc = () => { throw new Error('Cancelled authentication cannot issue a credential'); };
+ try {
+  const queryError = await handle(new Request('https://nuke.ag/oauth/callback?session=session&error=access_denied&error_description=untrusted-provider-text'));
+  const message = await queryError.text();
+  assert(queryError.status === 400 && message.includes('Sign-in was not completed'));
+  assert(!message.includes('untrusted-provider-text'));
+
+  mock.from = () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: {
+   client_id: 'client', redirect_uri: 'https://client.test/cb', expires_at: new Date(Date.now() + 60000).toISOString(),
+  } }) }) }) });
+  const callback = await handle(new Request('https://nuke.ag/oauth/callback?session=session'));
+  const html = await callback.text();
+  const script = html.match(/<script>\s*([\s\S]*?)<\/script>/i)?.[1];
+  assert(script);
+  let listeners = 0, posts = 0, fragmentCleared = false;
+  const button = { disabled: false, style: {}, addEventListener: () => { listeners++; } };
+  const status = { textContent: '' };
+  new Function('location', 'history', 'document', 'fetch', script!)(
+   { hash: '#error=access_denied&error_description=untrusted-provider-text', pathname: '/oauth/callback' },
+   { replaceState: () => { fragmentCleared = true; } },
+   { getElementById: (id: string) => id === 'approve' ? button : status },
+   () => { posts++; throw new Error('Cancelled sign-in cannot finish'); },
+  );
+  assert(button.disabled && status.textContent.includes('Sign-in was not completed'));
+  assert(listeners === 0 && posts === 0 && fragmentCleared);
+ } finally { Object.assign(mock, previous); }
+});
