@@ -23,10 +23,11 @@ $function$;
 REVOKE ALL ON FUNCTION public.vehicle_publicly_readable(boolean, timestamptz, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.vehicle_publicly_readable(boolean, timestamptz, uuid) TO anon, authenticated;
 CREATE TABLE public.organizations (id uuid PRIMARY KEY);
--- The vehicles read policies verbatim (live 2026-11-25), for the registered copy's hash (vehicle_user_has_access comes
+-- The vehicles read policies verbatim (live 2026-12-02, after #3955 and the anon restrictive policy), for the registered copy's hash (vehicle_user_has_access comes
 -- from the shared fixture; the definer reader runs as the table owner, so the policies decide nothing here).
-CREATE POLICY vehicles_private_select ON public.vehicles FOR SELECT USING ((is_public = false) AND (( SELECT auth.uid() AS uid) IS NOT NULL) AND ((( SELECT auth.uid() AS uid) = user_id) OR (( SELECT auth.uid() AS uid) = owner_id) OR (( SELECT auth.uid() AS uid) = uploaded_by) OR vehicle_user_has_access(id, ( SELECT auth.uid() AS uid))));
-CREATE POLICY vehicles_public_select ON public.vehicles FOR SELECT USING ((is_public = true) OR (auth.role() = 'service_role'::text));
+CREATE POLICY vehicles_private_select ON public.vehicles FOR SELECT USING ((NOT public.vehicle_publicly_readable(is_public, deleted_at, merged_into_vehicle_id)) AND (( SELECT auth.uid() AS uid) IS NOT NULL) AND ((( SELECT auth.uid() AS uid) = user_id) OR (( SELECT auth.uid() AS uid) = owner_id) OR (( SELECT auth.uid() AS uid) = uploaded_by) OR vehicle_user_has_access(id, ( SELECT auth.uid() AS uid))));
+CREATE POLICY vehicles_public_select ON public.vehicles FOR SELECT USING (public.vehicle_publicly_readable(is_public, deleted_at, merged_into_vehicle_id) OR (auth.role() = 'service_role'::text));
+CREATE POLICY vehicles_anon_public_only ON public.vehicles AS RESTRICTIVE FOR SELECT TO anon USING (is_public = true);
 -- private_row_policy_copies and its hash function as live (20261125204500, first_recorded_at from 20261126013700).
 CREATE TABLE public.private_row_policy_copies (
   reader        text NOT NULL CHECK (reader ~ '^[a-z_][a-z0-9_]*\(([a-z_][a-z0-9_ ]*(\[\])?(, *[a-z_][a-z0-9_ ]*(\[\])?)*)?\)$'),
@@ -53,7 +54,7 @@ BEGIN
 END $f$;
 DO $$ BEGIN
   ASSERT (SELECT h.policy_hash FROM public.private_row_policy_hash('vehicles', 'p.cmd IN (''SELECT'', ''ALL'')') h)
-         = '7773d11e280e80abad0422000a1ff9cc', 'fixture vehicles read policies hash as live';
+         = 'fb3d2cb8951c330e9ce66ea96a72150c', 'fixture vehicles read policies hash as live';
 END $$;
 CREATE TABLE public.market_source_days (
   day date NOT NULL,
@@ -327,7 +328,7 @@ END $$;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.private_row_policy_copies
            WHERE reader = 'market_source_landing_read(text,timestamp with time zone)' AND relation = 'vehicles'
-             AND recorded_hash = '7773d11e280e80abad0422000a1ff9cc' AND active AND owner_lane = 'ta-provenance') = 1,
+             AND recorded_hash = 'fb3d2cb8951c330e9ce66ea96a72150c' AND active AND owner_lane = 'ta-provenance') = 1,
     '5 copy registered';
   ASSERT to_regprocedure((SELECT reader FROM public.private_row_policy_copies
                            WHERE reader LIKE 'market_source_landing_read(%')) IS NOT NULL, '5 the reader name resolves';
