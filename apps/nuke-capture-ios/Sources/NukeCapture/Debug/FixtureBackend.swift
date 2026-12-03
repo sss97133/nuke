@@ -341,9 +341,47 @@ enum FixtureBackend {
         readers.contains(name) || name.hasSuffix("_read") || name.hasPrefix("get_") || name.hasPrefix("my_")
     }
 
+    private static let zipPageLock = NSLock()
+    private static var zipPageAttempts: [String: Int] = [:]
+
+    private static func zipAreaPage(_ request: URLRequest) -> (Int, Data) {
+        guard let data = FixtureURLProtocol.body(of: request),
+              let params = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              params["mode"] as? String == "zip_vehicles", params["zip"] as? String == "89005",
+              params["query"] == nil, (params["counties"] as? [String])?.contains("32003") == true else {
+            return (400, Data())
+        }
+        let cursor = params["after"] as? String
+        let start = params["start"] as? String
+        let key = cursor ?? "first"
+        zipPageLock.lock()
+        zipPageAttempts[key, default: 0] += 1
+        let attempt = zipPageAttempts[key]
+        zipPageLock.unlock()
+        if scenario == "zip-area-calendar" {
+            let expected = MapObservationWindow.lastDays(9)
+            let day = Date.ISO8601FormatStyle().year().month().day()
+            let yesterdayEnd = expected.end?.addingTimeInterval(-86_400).formatted(day)
+            guard let start, start == expected.start?.formatted(day), params["end"] as? String == yesterdayEnd else {
+                return ok(#"{"vehicles":[],"after":null}"#)
+            }
+        }
+        if scenario == "zip-area-retry", attempt == 1 { return (503, Data()) }
+        if scenario == "zip-area-empty", start != nil { return ok(#"{"vehicles":[],"after":null}"#) }
+        if let start {
+            let row = #"{"id":"00000000-0000-4000-8000-000000000101","year":1966,"make":"Chevrolet","model":"C10","source":"postal","auction_close":"\#(start)","source_url":"https://bringatrailer.com/listing/fixture-c10"}"#
+            if params["make"] as? String == "Ford" { return ok(#"{"vehicles":[],"after":null}"#) }
+            if cursor == nil { return ok(#"{"vehicles":[\#(row)],"after":"fixture-next"}"#) }
+            guard cursor == "fixture-next" else { return (400, Data()) }
+            return ok(#"{"vehicles":[{"id":"00000000-0000-4000-8000-000000000102","year":2025,"make":"Ford","model":"Bronco","source":"area","auction_close":"\#(start)","source_url":null}],"after":null}"#)
+        }
+        return ok(#"{"vehicles":[{"id":"00000000-0000-4000-8000-000000000103","year":1984,"make":"Chevrolet","model":"K10","source":"photo"}],"after":null}"#)
+    }
+
     static func respond(_ request: URLRequest) -> (Int, Data) {
         guard let url = request.url, url.host == baseURL.host else { return (404, Data()) }
         let path = url.path
+        if scenario.hasPrefix("zip-area-"), path == "/functions/v1/map-vehicles" { return zipAreaPage(request) }
         if scenario == "zip-search-controls", path == "/functions/v1/map-vehicles" {
             guard let data = FixtureURLProtocol.body(of: request),
                   let params = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
