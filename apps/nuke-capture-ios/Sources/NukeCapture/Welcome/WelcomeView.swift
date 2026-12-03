@@ -1,7 +1,7 @@
 // WelcomeView.swift — the first-launch welcome: four swipeable full-bleed photo pages, then
 // the way in. Shown once, before sign-in (see WelcomeGate).
 //
-// The pitch is "LinkedIn plus Uber for car guys". Each page is one plain sentence and one
+// Each page is one plain sentence and one
 // supporting line over a real vehicle photo (WelcomePhotos); a gradient shows until the photo
 // loads, or for good if it never does. The last page ends in one big Sign in with Apple
 // button, a clear "Look around first" that opens Explore signed out, and a smaller email door.
@@ -20,7 +20,7 @@ struct WelcomePage: Equatable {
         WelcomePage(
             headline: "Find work near you.",
             detail: "See the jobs people near you need done on their cars, and pick the ones you want.",
-            kicker: "LinkedIn plus Uber for car guys.",
+            kicker: nil,
             gradient: [Color(red: 0.05, green: 0.16, blue: 0.30), Color(red: 0.02, green: 0.04, blue: 0.10)]),
         WelcomePage(
             headline: "Show off your work.",

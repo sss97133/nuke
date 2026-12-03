@@ -131,37 +131,102 @@ enum WorkLatestFrame {
         let mark: Mark?
     }
 
-    /// The vehicle split for drawing: year, the make's bundled wordmark, the rest as the model.
+    /// The vehicle as its row names it, plus the identity artwork Postgres binds to it.
     struct Mark: Equatable {
         var year: Int?
         var makeName: String?
-        var asset: String?
-        var aspect: Double?
-        var template: Bool?
         var model: String?
+        var art: [NukeWorkAttributes.ContentState.Mark] = []
     }
 
-    /// "1977 Chevrolet K5 Blazer" → year 1977, Chevrolet wordmark, model "K5 Blazer". Multi-word makes
-    /// match the longest catalogue prefix ("Alfa Romeo"); with no catalogue match the make stays text.
+    /// Fallback when the row is unreadable: "1977 Chevrolet K5 Blazer" (get_analysis_stream's `vehicle`)
+    /// → year 1977, make "Chevrolet", the rest as the model. No artwork.
     static func mark(_ vehicle: String?) -> Mark? {
         var words = (vehicle ?? "").split(whereSeparator: { $0.isWhitespace }).map(String.init)
         guard !words.isEmpty else { return nil }
         var m = Mark()
         if let y = Int(words[0]), (1885...2100).contains(y) { m.year = y; words.removeFirst() }
-        for n in stride(from: min(3, words.count), through: 1, by: -1) {
-            let candidate = words.prefix(n).joined(separator: " ")
-            if let entry = MakeWordmarkCatalogue.entry(for: candidate) {
-                m.makeName = entry.brand ?? candidate
-                m.asset = entry.asset
-                m.aspect = Double(entry.aspectRatio)
-                m.template = entry.rendering == "template"
-                words.removeFirst(n)
-                break
-            }
-        }
-        if m.makeName == nil, !words.isEmpty { m.makeName = words.removeFirst() }
+        if !words.isEmpty { m.makeName = words.removeFirst() }
         m.model = words.isEmpty ? nil : words.joined(separator: " ")
         return m
+    }
+
+    /// Year, make and model from the vehicle's own row (normalized model first, so "Blazer" reads as
+    /// the catalogued "K5 Blazer"), plus its bound artwork. nil when the row is not readable.
+    static func vehicle(_ id: UUID) async -> Mark? {
+        struct Row: Decodable { let year: Int?; let make: String?; let model: String?; let normalized_model: String? }
+        guard let row: Row = try? await SupabaseService.client.from("vehicles")
+            .select("year,make,model,normalized_model").eq("id", value: id).single().execute().value else { return nil }
+        let model = [row.normalized_model, row.model].compactMap { $0?.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        return Mark(year: row.year, makeName: row.make, model: model, art: await artwork(for: id))
+    }
+
+    /// One selected role from `vehicle_identity_artwork(vehicle_id)` → presentation.roles.
+    struct ArtworkRole: Decodable {
+        struct Selected: Decodable {
+            struct Asset: Decodable { let asset_path: String?; let mime_type: String?; let width: Int?; let height: Int? }
+            let asset: Asset?
+        }
+        let role: String
+        let status: String?
+        let selected: Selected?
+    }
+    struct ArtworkAnswer: Decodable {
+        struct Presentation: Decodable { let roles: [ArtworkRole]? }
+        let presentation: Presentation?
+    }
+
+    /// The vehicle's bound identity cuts as inline masks, model first, then year, then make, within
+    /// `markByteBudget`. Postgres decides which cut belongs to the vehicle; nothing here picks art.
+    /// Only raster cuts (PNG) are drawn; a vehicle with none bound gets [] (its type shows instead).
+    static func artwork(for vehicleID: UUID) async -> [NukeWorkAttributes.ContentState.Mark] {
+        struct P: Encodable { let p_vehicle_id: UUID }
+        guard let answer: ArtworkAnswer = try? await SupabaseService.client
+            .rpc("vehicle_identity_artwork", params: P(p_vehicle_id: vehicleID)).execute().value else { return [] }
+        let order = ["model", "year", "make"]
+        let roles = (answer.presentation?.roles ?? [])
+            .filter { $0.status == "selected" && $0.selected?.asset?.mime_type == "image/png" }
+            .sorted { (order.firstIndex(of: $0.role) ?? 9) < (order.firstIndex(of: $1.role) ?? 9) }
+        var out: [NukeWorkAttributes.ContentState.Mark] = []
+        var spent = 0
+        for role in roles {
+            guard let path = role.selected?.asset?.asset_path, path.hasPrefix("/stacks/makes/"),
+                  let url = URL(string: "https://nuke.ag" + path),
+                  let cut = await image(from: url)?.cgImage,
+                  let mark = maskMark(cut, role: role.role, budget: NukeWorkAttributes.ContentState.markByteBudget - spent)
+            else { continue }
+            spent += mark.mask.count
+            out.append(mark)
+        }
+        return out
+    }
+
+    /// The cut's coverage as a gray PNG (white = ink) at island height, coverage quantized to four
+    /// levels so it compresses; tried at 26, 22 then 18 px until it fits `budget` bytes.
+    static func maskMark(_ cut: CGImage, role: String, budget: Int) -> NukeWorkAttributes.ContentState.Mark? {
+        guard cut.width > 0, cut.height > 0, budget > 0 else { return nil }
+        let aspect = Double(cut.width) / Double(cut.height)
+        for h in [26, 22, 18] {
+            let w = max(1, Int((aspect * Double(h)).rounded()))
+            guard let alpha = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)
+            else { return nil }
+            alpha.interpolationQuality = .high
+            alpha.draw(cut, in: CGRect(x: 0, y: 0, width: w, height: h))
+            guard let buf = alpha.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            for i in 0..<(alpha.bytesPerRow * h) { buf[i] = UInt8((Int(buf[i]) + 42) / 85 * 85) }
+            guard let coverage = alpha.makeImage(),
+                  let gray = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { return nil }
+            gray.clip(to: CGRect(x: 0, y: 0, width: w, height: h), mask: coverage)
+            gray.setFillColor(gray: 1, alpha: 1)
+            gray.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            guard let image = gray.makeImage(), let png = UIImage(cgImage: image).pngData() else { return nil }
+            if png.count <= budget { return .init(role: role, mask: png, aspect: aspect) }
+        }
+        return nil
     }
 
     /// "engine_bay" → "Engine bay". nil for an empty word.
@@ -189,8 +254,11 @@ enum WorkLatestFrame {
             guard let newest = rows.max(by: { $0.landed_at < $1.landed_at }) else { return nil }
             if newest.image_id == known { return nil }
             let photo = await image(from: NukeImage.thumb(newest.thumbnail_url ?? newest.image_url, width: 320, quality: 75))
+            var onVehicle: Mark? = nil
+            if let id = newest.vehicle_id { onVehicle = await Self.vehicle(id) }
+            if onVehicle == nil { onVehicle = mark(newest.vehicle) }
             return Frame(imageID: newest.image_id, photo: photo, caption: caption(scene: newest.scene_type),
-                         mark: mark(newest.vehicle))
+                         mark: onVehicle)
         } catch {
             NSLog("NukeCapture live activity frame read failed: %@", String(describing: error))
             return nil
@@ -202,10 +270,10 @@ enum WorkLatestFrame {
         return UIImage(data: data)
     }
 
-    /// A square JPEG small enough to ride inside the activity state (≤ photoByteCap), or nil.
-    static func tinyJPEG(_ image: UIImage?) -> Data? {
+    /// A square JPEG small enough to ride inside the activity state (≤ `cap` bytes), or nil.
+    static func tinyJPEG(_ image: UIImage?, cap: Int = NukeWorkAttributes.ContentState.photoByteCap) -> Data? {
         guard let image else { return nil }
-        for (side, quality) in [(96.0, 0.5), (88.0, 0.42), (80.0, 0.36), (72.0, 0.32)] {
+        for (side, quality) in [(96.0, 0.5), (88.0, 0.42), (80.0, 0.36), (72.0, 0.32), (64.0, 0.3), (56.0, 0.28)] {
             let format = UIGraphicsImageRendererFormat.default()
             format.scale = 1
             let square = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
@@ -214,7 +282,7 @@ enum WorkLatestFrame {
                 image.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
             }
             if let jpeg = square.jpegData(compressionQuality: quality),
-               jpeg.count <= NukeWorkAttributes.ContentState.photoByteCap { return jpeg }
+               jpeg.count <= cap { return jpeg }
         }
         return nil
     }
@@ -262,10 +330,8 @@ final class WorkLiveActivityController {
         let m = frame?.mark
         state.year = m?.year
         state.makeName = m?.makeName
-        state.makeAsset = m?.asset
-        state.makeAspect = m?.aspect
-        state.makeTemplate = m?.template
         state.model = m?.model
+        state.marks = (m?.art.isEmpty ?? true) ? nil : m?.art
     }
 
     /// The current photo, already shrunk for the activity state.
@@ -370,7 +436,10 @@ final class WorkLiveActivityController {
 
     private func currentPhoto() -> Data? {
         if let c = photoCache, c.imageID == frame?.imageID { return c.data }
-        let data = WorkLatestFrame.tinyJPEG(frame?.photo)
+        let markBytes = frame?.mark?.art.reduce(0) { $0 + $1.mask.count } ?? 0
+        let cap = min(NukeWorkAttributes.ContentState.photoByteCap,
+                      NukeWorkAttributes.ContentState.inlineByteCap - markBytes)
+        let data = WorkLatestFrame.tinyJPEG(frame?.photo, cap: cap)
         photoCache = (frame?.imageID, data)
         return data
     }
@@ -511,12 +580,19 @@ enum WorkLiveActivitySample {
             let photo = await WorkLatestFrame.image(from: env["NUKE_DEBUG_WORK_ACTIVITY_THUMB"].flatMap(URL.init(string:)))
             var state = NukeWorkAttributes.ContentState(phase: mode == "done" ? .done : .analyzing, completed: 3, total: 17,
                                                         toUpload: 0, failed: 0, etaMinutes: nil, detail: "on 1977 Blazer K5")
-            state.photo = WorkLatestFrame.tinyJPEG(photo)
             state.caption = "Engine bay"
-            if let m = WorkLatestFrame.mark(env["NUKE_DEBUG_WORK_ACTIVITY_VEHICLE"] ?? "1977 Chevrolet K5 Blazer") {
-                state.year = m.year; state.makeName = m.makeName; state.makeAsset = m.asset
-                state.makeAspect = m.aspect; state.makeTemplate = m.template; state.model = m.model
+            // A real vehicle id: its artwork comes from Postgres exactly as in a real run.
+            var m: WorkLatestFrame.Mark? = nil
+            if let id = env["NUKE_DEBUG_WORK_ACTIVITY_VEHICLE_ID"].flatMap(UUID.init(uuidString:)) {
+                m = await WorkLatestFrame.vehicle(id)
             }
+            let art = m?.art ?? []
+            state.year = m?.year; state.makeName = m?.makeName; state.model = m?.model
+            state.marks = art.isEmpty ? nil : art
+            let markBytes = art.reduce(0) { $0 + $1.mask.count }
+            state.photo = WorkLatestFrame.tinyJPEG(photo, cap: min(NukeWorkAttributes.ContentState.photoByteCap,
+                                                                   NukeWorkAttributes.ContentState.inlineByteCap - markBytes))
+            if let encoded = try? JSONEncoder().encode(state) { NSLog("NukeCapture debug activity state %d bytes", encoded.count) }
             state.detail = nil
             state.beat = 0
             guard let activity = try? Activity.request(attributes: NukeWorkAttributes(),

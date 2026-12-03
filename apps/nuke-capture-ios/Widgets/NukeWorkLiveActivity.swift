@@ -2,9 +2,9 @@
 // Dynamic Island (compact, minimal, expanded). Pure drawing: the app decides every value
 // (NukeWorkAttributes.ContentState). A tap anywhere opens the app on the per-photo list.
 //
-// One element: a round marble holding the photo the server read last, drifting one step per update
-// (`beat`). The Lock Screen card is left untinted so the system renders it as Liquid Glass. No percent and no counts
-// in the island (owner, 2026-12-03: the 0% and jumping totals said nothing).
+// One element in the compact island: a round marble holding the photo the server read last, drifting one
+// step per update (`beat`). No percent and no counts (owner, 2026-12-03: the 0% and jumping totals said
+// nothing). The card adds the vehicle: only identity art Postgres binds to it, else its year and model as type.
 
 import ActivityKit
 import SwiftUI
@@ -26,14 +26,10 @@ struct NukeWorkLiveActivity: Widget {
                     NukeWorkCard(state: state, isStale: context.isStale, photoSide: 60)
                 }
             } compactLeading: {
-                if state.makeAsset != nil {
-                    VehicleWordmark(state: state, height: 11, maxWidth: 64)
-                        .padding(.leading, 2)
-                } else {
-                    GlassMarble(state: state, size: 22)
-                }
+                // Zones (owner, 2026-12-03): the compact island holds one marble and nothing that widens it.
+                GlassMarble(state: state, size: 22)
             } compactTrailing: {
-                if state.makeAsset != nil { GlassMarble(state: state, size: 22) }
+                EmptyView()
             } minimal: {
                 GlassMarble(state: state, size: 22)
             }
@@ -43,29 +39,19 @@ struct NukeWorkLiveActivity: Widget {
     }
 }
 
-/// The make's own wordmark from the bundled catalogue (white when it is a template mark); its name
-/// in type when the catalogue has no mark for it.
-struct VehicleWordmark: View {
-    let state: NukeWorkAttributes.ContentState
+/// One identity cut Postgres bound to the vehicle (`vehicle_identity_artwork`), drawn white from its
+/// coverage mask at a fixed height.
+struct IdentityMark: View {
+    let mark: NukeWorkAttributes.ContentState.Mark
     var height: CGFloat
-    var maxWidth: CGFloat
 
     var body: some View {
-        if let asset = state.makeAsset, UIImage(named: asset) != nil {
-            Image(asset)
-                .renderingMode(state.makeTemplate == true ? .template : .original)
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(.white)
-                .frame(maxWidth: min(maxWidth, height * CGFloat(state.makeAspect ?? 4)), alignment: .leading)
-                .frame(height: height, alignment: .leading)
-                .accessibilityLabel(state.makeName ?? "")
-        } else if let name = state.makeName {
-            Text(name.uppercased())
-                .font(.system(size: height * 0.9, weight: .heavy, design: .default))
-                .tracking(height * 0.12)
-                .foregroundStyle(.white)
-                .lineLimit(1)
+        if let image = UIImage(data: mark.mask) {
+            Rectangle().fill(.white)
+                .mask { Image(uiImage: image).resizable().interpolation(.high).luminanceToAlpha() }
+                .aspectRatio(CGFloat(mark.aspect), contentMode: .fit)
+                .frame(maxHeight: height)
+                .layoutPriority(-1)
         }
     }
 }
@@ -77,7 +63,8 @@ struct NukeWorkCard: View {
     let isStale: Bool
     var photoSide: CGFloat = 64
 
-    private var hasVehicle: Bool { state.makeName != nil || state.year != nil || state.model != nil }
+    private var hasVehicle: Bool { state.year != nil || state.model != nil || !(state.marks ?? []).isEmpty }
+    private func mark(_ role: String) -> NukeWorkAttributes.ContentState.Mark? { state.marks?.first { $0.role == role } }
     private var scene: String? {
         if isStale && state.phase != .done { return "Paused · open Nuke" }
         if state.phase == .done { return "Finished" }
@@ -89,22 +76,28 @@ struct NukeWorkCard: View {
             GlassMarble(state: state, size: photoSide)
             VStack(alignment: .leading, spacing: 3) {
                 if hasVehicle {
-                    VehicleWordmark(state: state, height: 15, maxWidth: 150)
-                    HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        if let year = state.year {
+                    // Bound cuts replace their words; a role with no bound cut stays type.
+                    HStack(alignment: .center, spacing: 7) {
+                        if let y = mark("year") { IdentityMark(mark: y, height: 18) }
+                        else if let year = state.year {
                             Text(String(year))
-                                .font(.system(size: 26, weight: .bold, design: .rounded))
+                                .font(.system(size: 22, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .fixedSize()
                         }
-                        if let model = state.model {
+                        if let make = mark("make") { IdentityMark(mark: make, height: 14) }
+                        if let model = mark("model") { IdentityMark(mark: model, height: 18) }
+                        else if let model = state.model {
                             Text(model)
-                                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                                .font(.system(size: 17, weight: .semibold, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.9))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
                         }
                     }
+                    .frame(maxWidth: 190, alignment: .leading)
                 }
                 if let scene {
                     Text(hasVehicle ? scene.uppercased() : scene)

@@ -40,21 +40,32 @@ struct NukeWorkAttributes: ActivityAttributes {
         var photo: Data? = nil
         /// What the server called that photo ("Engine bay"), from get_analysis_stream. nil = not read yet.
         var caption: String? = nil
-        /// The vehicle the photo is on, split so the widget can draw its marks: the make's bundled
-        /// wordmark (MakeWordmarks asset, white template when `makeTemplate`), the year and the model.
-        /// All nil when the photo is not on a vehicle yet.
+        /// The vehicle the photo is on, as its row says (get_analysis_stream). All nil when the photo is
+        /// not on a vehicle yet.
         var year: Int? = nil
         var makeName: String? = nil
-        var makeAsset: String? = nil
-        var makeAspect: Double? = nil
-        var makeTemplate: Bool? = nil
         var model: String? = nil
+        /// The vehicle's identity artwork as Postgres binds it (`vehicle_identity_artwork(vehicle_id)`,
+        /// presentation roles with status "selected": period-sourced cuts, never bundled or drawn here).
+        /// Each is the cut's coverage as a small gray PNG mask (white = ink), drawn white. Empty when the
+        /// vehicle has no bound artwork; then the year and model show as type.
+        var marks: [Mark]? = nil
+        struct Mark: Codable, Hashable {
+            /// "year", "make" or "model".
+            var role: String
+            var mask: Data
+            /// Width ÷ height of the cut.
+            var aspect: Double
+        }
         /// Bumped by the app while it runs; the marble's highlight drifts one step per beat (Live
         /// Activities animate only between updates). nil on activities started by older builds.
         var beat: Int? = nil
 
-        /// ActivityKit caps the whole encoded state near 4 KB; base64 inflates by 4/3.
+        /// ActivityKit caps the whole encoded state near 4 KB; base64 inflates by 4/3. Photo and marks
+        /// share `inlineByteCap` raw bytes; marks take at most `markByteBudget` and the photo the rest.
         static let photoByteCap = 2_300
+        static let markByteBudget = 1_300
+        static let inlineByteCap = 2_500
 
         var fraction: Double? {
             guard let total, total > 0 else { return nil }
