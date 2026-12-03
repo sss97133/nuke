@@ -301,22 +301,6 @@ struct ExploreView: View {
                 // PUSH the metro's make breakdown (the C10 drill on a metro number).
                 MetroDetailView(metro: m)
             }
-            .navigationDestination(for: TreemapStep.self) { step in
-                // Recursive pulse: a cell → the deeper treemap, or the cars at the leaf.
-                if let gb = step.groupBy, let dim = PulseDim(rawValue: gb) {
-                    MarketTreemapView(filters: step.filters, fixedGroupBy: dim)
-                } else {
-                    FilteredVehicleGrid(filters: step.filters)
-                }
-            }
-            .navigationDestination(for: PulseTailPage.self) { page in
-                // The folded tail: a treemap of just the makes too small to draw above,
-                // now with room to be legible. Drills onward like any other cell.
-                MarketTreemapView(filters: page.filters,
-                                  fixedGroupBy: PulseDim(rawValue: page.groupBy),
-                                  injectedNodes: page.nodes,
-                                  injectedTitle: page.title)
-            }
             .task(id: landingMode) { if landingMode == .metros { await loadMetros() } }
             .onChange(of: query) { _, value in
                 if value.isEmpty || (landingMode == .map && CountyLocationRow.zip(value) != nil) { allAreas = false }
@@ -398,7 +382,9 @@ struct ExploreView: View {
                     switch landingMode {
                     case .metros: metroList
                     case .map: MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas, searchAll: { allAreas = true })
-                    case .treemap: MarketTreemapView()
+                    // The one market treemap: confirmed-sale dollars, makes as glass groups with
+                    // their families inside, drilled in place (LedgerMap.swift + GlassTreemap.swift).
+                    case .treemap: LedgerMapView().padding(.top, top)
                     case .feed: ExploreFeedView().padding(.top, top)
                     case .live: LiveBoardView().padding(.top, top)
                     case .listings: CapturedListingsView().padding(.top, top)

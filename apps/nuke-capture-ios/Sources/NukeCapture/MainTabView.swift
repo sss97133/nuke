@@ -115,7 +115,11 @@ struct MainTabView: View {
         .onChange(of: fullAccess) { _, _ in
             tab = Self.availableTab(tab, signedIn: session.isSignedIn, fullAccess: fullAccess)
         }
-        .task(id: accountScope) { await inboxBadge.refresh() }
+        .task(id: accountScope) {
+            await inboxBadge.refresh()
+            // The Home Screen reactor follows the account's activity (ReactorIcon.swift).
+            await ReactorIcon.refresh(signedIn: session.isSignedIn)
+        }
         .onChange(of: scenePhase) { _, phase in
             // Settings round-trips can change the grant — re-read it.
             if phase == .active {
@@ -123,6 +127,7 @@ struct MainTabView: View {
                 fullAccess = (Self.currentPhotoStatus() == .authorized)
                 Task { await inboxBadge.refresh() }
                 Task { await ingest.refresh() }
+                Task { await ReactorIcon.refresh(signedIn: session.isSignedIn) }
             }
         }
     }
