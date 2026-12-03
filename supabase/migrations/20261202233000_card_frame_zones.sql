@@ -101,10 +101,10 @@ ON CONFLICT (frame_key, zone_key) DO NOTHING;
 --   card_number_state      one row: the watermark the numbering job has reached, and when it first caught up.
 --   card_number_families   per (make, model) key: how many cars are numbered.
 --   vehicle_card_numbers   per vehicle: its family key and number.
--- Job card-numbers (every minute): card_numbers_run() numbers the next 10,000 vehicles past the watermark (index scan on
--- idx_vehicles_created_at with an incremental sort: 3,000 cold rows in 1.3 s, 10,000 in 3.2 s, measured 2026-12-03).
--- ~1.52M rows → caught up in about two and a half hours; the reader prints numbers only after the first catch-up, so a
--- partial total never reaches a card.
+-- Job card-numbers (every minute): card_numbers_run() numbers the next 2,000 vehicles past the watermark (index scan on
+-- idx_vehicles_created_at with an incremental sort; the heap reads are cold, so the live job measured 25-45 s per
+-- 10,000 on 2026-12-03 and the batch is 2,000). ~1.57M rows → caught up in about 13 hours; the reader prints numbers
+-- only after the first catch-up, so a partial total never reaches a card.
 CREATE TABLE IF NOT EXISTS public.card_number_state (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),
   watermark_at timestamptz NOT NULL DEFAULT '-infinity',
@@ -216,11 +216,19 @@ GRANT EXECUTE ON FUNCTION public.card_numbers_run(integer) TO service_role;
 COMMENT ON FUNCTION public.card_numbers_run(integer) IS
   'Writer of vehicle_card_numbers / card_number_families: numbers the next batch of vehicles past the watermark, in the order Nuke recorded them. Job card-numbers.';
 
+-- 2,000 a run: on live (2026-12-03) the walk reads cold vehicles heap pages in created_at order, 25-45 s per 10,000
+-- (IO DataFileRead), and a 10,000 run hit the 45 s limit. 2,000 keeps a run near 5-9 s; 1.57M vehicles number in
+-- about 13 h. The job created by the first, partial apply is restated to the same command.
 DO $sched$
+DECLARE
+  cmd text := $c$SET client_min_messages = error; SET statement_timeout = '45s'; SELECT public.card_numbers_run(2000)$c$;
+  jid bigint;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'card-numbers') THEN
-    PERFORM cron.schedule('card-numbers', '* * * * *',
-      $c$SET client_min_messages = error; SET statement_timeout = '45s'; SELECT public.card_numbers_run(10000)$c$);
+  SELECT jobid INTO jid FROM cron.job WHERE jobname = 'card-numbers';
+  IF jid IS NULL THEN
+    PERFORM cron.schedule('card-numbers', '* * * * *', cmd);
+  ELSE
+    PERFORM cron.alter_job(jid, command := cmd);
   END IF;
 END $sched$;
 
