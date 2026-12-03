@@ -709,6 +709,7 @@ struct VehicleDetailView: View {
                             .padding(.horizontal, NukeSpace.lg)
                         }
                         mapContextSection
+                        VehicleWorkingConceptLinks(vehicleId: vehicleId, accountID: saveSession.viewerId)
                         mapSourceSection
                         photoStrip
                         NavigationLink {
@@ -729,6 +730,7 @@ struct VehicleDetailView: View {
                         priceHeadline
                         heroActionRow
                         workAndLaborShortcut
+                        VehicleWorkingConceptLinks(vehicleId: vehicleId, accountID: saveSession.viewerId)
                         profileHeaderBlock
                         // The organizations behind the vehicle (seller, owner, consigner, shop), each a door to its measures.
                         VehicleActorLinks(vehicleId: vehicleId).id("actors")

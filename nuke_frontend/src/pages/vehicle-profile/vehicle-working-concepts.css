@@ -1,0 +1,20 @@
+.vehicle-working-concepts { padding: var(--space-4, 16px); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow-wrap: anywhere; }
+.vehicle-working-concepts, .vehicle-working-concepts article { scroll-margin-top: 7rem; }
+.vehicle-working-concepts header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.vehicle-working-concepts h2, .vehicle-working-concepts h3 { margin: 0; }
+.vehicle-working-concepts form, .vehicle-working-concepts label { display: grid; gap: .5rem; }
+.vehicle-working-concepts form { gap: 1rem; margin-block: 1rem; }
+.vehicle-working-concepts input, .vehicle-working-concepts textarea { width: 100%; box-sizing: border-box; color: var(--text); background: var(--bg); padding: .6rem; border: 1px solid var(--border); border-radius: var(--radius); }
+.vehicle-working-concepts textarea { resize: vertical; }
+.vehicle-working-concepts button { min-height: 44px; padding-inline: .65rem; }
+.vehicle-working-concepts article { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); line-height: 1.5; }
+.vehicle-working-concepts summary { cursor: pointer; padding-block: .55rem; }
+.vehicle-working-concepts summary h3 { display: inline; font-size: 1rem; }
+.vehicle-working-concept-text :is(h1,h2,h3,h4) { margin: 1rem 0 .35rem; font-size: 1rem; }
+.vehicle-working-concept-text p, .vehicle-working-concept-text ul { margin: .55rem 0; }
+.vehicle-working-concept-text ul { list-style: disc; padding-inline-start: 1.3rem; }
+.vehicle-working-concept-text li + li { margin-top: .4rem; }
+.vehicle-working-concepts :is(a,summary):focus-visible { outline: 2px solid var(--accent); }
+.vehicle-working-concepts a { color: var(--accent); text-decoration: underline; }
+.vehicle-working-concepts > a { display: inline-flex; min-height: 44px; align-items: center; }
+.vehicle-working-concept-byline { color: var(--text-muted); }
