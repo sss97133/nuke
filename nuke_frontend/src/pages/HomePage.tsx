@@ -2967,12 +2967,14 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           </div>
         )}
 
+        {/* The list keeps the reader's order, largest sale dollars first, so each row prints its dollars beside its sales
+            (2026-12-03 audit: the order was by dollars while the rows showed only counts). */}
         {phoneList ? <div className="home-phone-browse-list" role="group" aria-label={`Browse ${browseKind} choices`}>
           {browseOptions.slice(0, 12).map(node => <button type="button" key={node.id ?? node.name} disabled={isLoading || (!!node.noModel && !node.familyKey)}
             aria-label={`${node.isVehicle ? 'Open' : 'Browse'} ${node.listingTitle ?? node.name}`}
             onClick={() => { focusAfterDrill.current = true; drillInto(node); }}>
             {levelType === 'brands' ? <MakeIdentity make={node.name} /> : <Text role="body">{node.listingTitle ?? node.name}</Text>}
-            <span className="home-phone-browse-count">{!node.isVehicle && <Text role="measure" dense>{node.count.toLocaleString('en-US')} sales</Text>}<span aria-hidden="true">→</span></span>
+            <span className="home-phone-browse-count">{!node.isVehicle && <Text role="measure" dense>{(node.usd ?? node.value) > 0 ? `${fmtMoneyMap((node.usd ?? node.value)!)} · ` : ''}{node.count.toLocaleString('en-US')} sales</Text>}<span aria-hidden="true">→</span></span>
           </button>)}
           {browseOptions.length > 12 && <Text role="caption" as="p">12 of {browseOptions.length.toLocaleString('en-US')} shown · choose any {browseKind} above</Text>}
         </div> : <div

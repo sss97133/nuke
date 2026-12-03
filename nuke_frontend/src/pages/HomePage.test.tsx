@@ -252,7 +252,7 @@ describe('phone vehicle browsing', () => {
     expect(container.querySelector('button[aria-pressed="true"]')?.textContent).toBe('Map');
     await click('List');
     expect(list().getAttribute('aria-label')).toBe('Browse make choices');
-    expect(list().textContent).toContain('20 sales');
+    expect(list().textContent).toContain('$2M · 20 sales');
     expect(container.querySelector('button[aria-label="Browse Porsche"]')).not.toBeNull();
     expect(container.querySelector<HTMLDetailsElement>('.home-map-refine')!.open).toBe(false);
     expect(container.querySelector<HTMLDetailsElement>('.home-family-comparisons')!.open).toBe(false);
