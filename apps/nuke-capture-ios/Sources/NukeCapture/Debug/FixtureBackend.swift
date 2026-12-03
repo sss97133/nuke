@@ -320,7 +320,7 @@ enum FixtureBackend {
         // Their _v1 suffix does not match the generic _read classifier.
         "profile_vehicle_relationships_read_v1", "profile_labor_read_v1", "profile_money_read_v1",
         // A vehicle's log book (20261120100000_vehicle_bound_statements.sql): a STABLE reader.
-        "vehicle_statements",
+        "vehicle_statements", "vehicle_working_concepts",
         // The labor appraisal by segment (VehicleLaborAppraisalSection): a STABLE reader.
         "vehicle_labor_appraisal", "vehicle_card_foil",
     ]
@@ -543,6 +543,8 @@ enum FixtureBackend {
     private static func reader(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         let signedIn = persona != .visitor
         switch name {
+        case "vehicle_working_concepts":
+            return ok(#"{"can_publish":false,"own_head":null,"proposals":[]}"#)
         case "get_make_model_terminal" where scenario == "saved-vehicles":
             return ok(#"{"resolved":true,"comps":{"populated":true,"n":1,"rows":[{"vehicle_id":"\#(comparableVehicleId)","year":1973,"make":"Fixture","model":"Coupe","trim":"Touring","sale_price":15000}]}}"#)
         case "auction_calendar_read" where scenario == "saved-vehicles":
