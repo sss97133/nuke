@@ -72,6 +72,52 @@ final class ExploreFeedTests: XCTestCase {
         XCTAssertEqual(overlap.nextOffset, 5000); XCTAssertFalse(overlap.exhausted)
     }
 
+    // MARK: Keyset paging past 5,000 (classified_ask_board 20261203051700 returns `next`)
+
+    func testABoardWithNextPagesByKeysetWithNoOffsetCeiling() throws {
+        let json = #"{"as_of":"2026-12-03T03:00:00Z","window_hours":720,"population":{"asks":40000,"by_source":{"ebay_motors":30000}},"rows":[],"matching":40000,"new_since":312,"next":{"listed_at":"2026-12-01T10:00:00+00:00","id":"6b659fbe-dd1a-4d45-a5ab-85619bf4495d"}}"#
+        let board = try JSONDecoder().decode(AskBoard.self, from: Data(json.utf8))
+        XCTAssertEqual(board.new_since, 312)
+        XCTAssertEqual(board.next?.id, "6b659fbe-dd1a-4d45-a5ab-85619bf4495d")
+        let deep = ExploreFeedPaging.AskKey(offset: 0, before: board.next)
+        let step = ExploreFeedPaging.advance(deep, read: 40, asked: 40,
+                                             next: AskCursor(listed_at: "2026-11-01T00:00:00+00:00", id: "x"))
+        XCTAssertFalse(step.exhausted); XCTAssertFalse(step.limited)
+        XCTAssertEqual(step.key, ExploreFeedPaging.AskKey(offset: 0, before: AskCursor(listed_at: "2026-11-01T00:00:00+00:00", id: "x")))
+        let end = ExploreFeedPaging.advance(step.key, read: 7, asked: 40, next: nil)
+        XCTAssertTrue(end.exhausted); XCTAssertFalse(end.limited)
+    }
+
+    func testABoardWithoutNextKeepsTheOffsetWalkAndItsCeiling() {
+        let step = ExploreFeedPaging.advance(ExploreFeedPaging.AskKey(offset: 40), read: 40, asked: 40, next: nil)
+        XCTAssertEqual(step.key, ExploreFeedPaging.AskKey(offset: 80)); XCTAssertFalse(step.exhausted)
+        let ceiling = ExploreFeedPaging.advance(ExploreFeedPaging.AskKey(offset: 5000), read: 40, asked: 40, next: nil)
+        XCTAssertTrue(ceiling.exhausted); XCTAssertTrue(ceiling.limited)
+    }
+
+    func testNewSinceLineSaysHowManyLanded() {
+        XCTAssertNil(ExploreFeedFreshness.newSinceLine(nil))
+        XCTAssertEqual(ExploreFeedFreshness.newSinceLine(0), "No new listings since your last look")
+        XCTAssertEqual(ExploreFeedFreshness.newSinceLine(1), "1 new listing since your last look")
+        XCTAssertEqual(ExploreFeedFreshness.newSinceLine(2847), "\(2847.formatted()) new listings since your last look")
+    }
+
+    func testAdmittedSourcesHaveNamesLinksAndMarks() {
+        XCTAssertEqual(CapturedListings.sourceName("ebay_motors"), "eBay Motors")
+        XCTAssertNotNil(CapturedListings.sourceLink(platform: "ebay_motors", value: "https://www.ebay.com/itm/880153249597"))
+        XCTAssertNil(CapturedListings.sourceLink(platform: "ebay_motors", value: "https://www.ebay.com/sch/i.html"))
+        XCTAssertNotNil(CapturedListings.sourceLink(platform: "www.gatewayclassiccars.com",
+                                                    value: "https://www.gatewayclassiccars.com/vehicles/chi/2835/2010-dodge-charger-rt"))
+        XCTAssertNotNil(CapturedListings.sourceLink(platform: "classiccars",
+                                                    value: "https://classiccars.com/listings/view/2130797/1965-chevrolet-chevelle-malibu-ss-for-sale-in-goodrich-michigan-48438"))
+        XCTAssertNotNil(CapturedListings.sourceLink(platform: "Streetside Classics",
+                                                    value: "https://www.streetsideclassics.com/vehicles/8670-dfw/1970-oldsmobile-cutlass-supreme"))
+        XCTAssertNotNil(CapturedListings.sourceLink(platform: "GR Auto Gallery",
+                                                    value: "https://www.grautogallery.com/vehicles/b6634-j/1953-ford-f100"))
+        XCTAssertEqual(VehicleFirstScreen.sourceMarkURL(label: "eBay Motors")?.absoluteString,
+                       "https://nuke.ag/source-logos/ebay-motors.png")
+    }
+
     func testNextPageNeverRepeatsACardAndKeepsHiddenOnesOut() {
         var prefs = ExplorePreferences()
         prefs.hide("c2")
