@@ -20,9 +20,10 @@
 --   4. cars with new vehicle_events (idx_vehicle_events_created; ~2 a minute) so "seen" counts stay exact;
 --   5. the 300 oldest fold rows (each row is rewritten about every 13 h even if no signal moved: a vehicles column edit
 --      with no listing change is that stale at worst; the card-number keys, assigned by card-numbers, ride this too).
--- A car that leaves the board leaves the fold when swept. A car that turns private, deleted or merged leaves at once:
--- trg_card_face_fold_forget on vehicles (AFTER UPDATE OF is_public, deleted_at, merged_into_vehicle_id when its public
--- readability ends; AFTER DELETE).
+-- A car that leaves the board leaves the fold when swept. A car that turns private or deleted leaves at once:
+-- trg_card_face_fold_forget on vehicles (AFTER UPDATE OF is_public, deleted_at when a public, undeleted car stops being
+-- one; AFTER DELETE of a public car), and each run re-reads is_public/deleted_at for the rows it wrote (a flip that
+-- committed while the run held its rows uncommitted).
 
 SET lock_timeout = '5s';
 SET statement_timeout = '30s';
