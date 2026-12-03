@@ -965,7 +965,7 @@ struct IdentityMarkSheet: View {
                 }
             }
             if witnessedItems.isEmpty {
-                Text(reading ? "Reading this vehicle’s evidence…" : (readFailed ? "Vehicle evidence could not be loaded." : "No photo witness is linked by this evidence reader."))
+                Text(reading ? "Reading this vehicle’s evidence…" : (readFailed ? "Vehicle evidence could not be loaded." : "No source photo is available in this view."))
                     .foregroundStyle(.secondary)
                 if readFailed { Button("Try again") { Task { await load() } }.buttonStyle(.glass) }
             }
@@ -973,7 +973,7 @@ struct IdentityMarkSheet: View {
                 Label("Identity evidence disagrees", systemImage: "exclamationmark.triangle")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.orange)
-                Text("The record and other readings disagree. Each account remains available below.")
+                Text("Some readings disagree. Open the evidence below to compare their sources.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             if !evidence.isEmpty {
@@ -1031,7 +1031,7 @@ struct IdentityMarkSheet: View {
                     Text("Reference artwork could not be loaded.").font(.footnote).foregroundStyle(.secondary)
                     Button("Reload reference") { Task { await load() } }.buttonStyle(.glass)
                 } else if hasCurrentRead && visibleAssets.isEmpty {
-                    Text("No source artwork is linked by this reference reader.").font(.footnote).foregroundStyle(.secondary)
+                    Text("No reference artwork is available in this view.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
             DisclosureGroup("Earlier catalog notes") {

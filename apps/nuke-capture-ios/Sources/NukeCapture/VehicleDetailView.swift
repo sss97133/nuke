@@ -412,6 +412,50 @@ private struct VehicleNavigationChrome: ViewModifier {
     }
 }
 
+/// On iOS 26, showing a navigation bar changes the safe area. Let the scrolling
+/// viewport extend underneath it so restoring controls cannot move the record.
+private struct VehicleStableScrollViewport: ViewModifier {
+    let enabled: Bool
+    let navigationHidden: Bool
+    @State private var topContentInset: CGFloat = 0
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let stable = GeometryReader { boundary in
+            content
+                .contentMargins(.top, topContentInset, for: .scrollContent)
+                .background {
+                    GeometryReader { viewport in
+                        // Measure the overlap from an unextended parent to the
+                        // extended viewport, outside the ignored-safe-area tree.
+                        let inset = max(0, boundary.frame(in: .global).minY - viewport.frame(in: .global).minY)
+                        Color.clear
+                            .onChange(of: inset, initial: true) { _, value in
+                                if !navigationHidden, value > 0 { topContentInset = value }
+                            }
+                            .onChange(of: navigationHidden) { _, hidden in
+                                if !hidden, inset > 0 { topContentInset = inset }
+                            }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+                .ignoresSafeArea(.container, edges: .top)
+        }
+        #if compiler(>=6.4)
+        if #available(iOS 27, *) {
+            content
+        } else if enabled {
+            stable
+        } else {
+            content
+        }
+        #else
+        if enabled { stable }
+        else { content }
+        #endif
+    }
+}
+
 /// One system glass backing, with a full-sized hit region for every distinct action.
 private struct VehicleActionRailButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -441,6 +485,7 @@ struct VehicleDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var headerScroll = VehicleHeaderScrollState()
     @State private var forceNavigationVisible = false
+    @State private var profileContentVisible = true
     @State private var scrollPhase: ScrollPhase = .idle
     private var scrollIsInteracting: Bool { scrollPhase == .interacting }
 
@@ -565,6 +610,7 @@ struct VehicleDetailView: View {
                     }
             }
         }
+        .overlay(alignment: .top) { navigationReveal.padding(.top, 4) }
         .modifier(VehicleSaveHost(id: profileSaveHost))
         .task(id: vehicleId) { await load() }
         .task(id: vehicleId) { if mapContext == nil { await loadHero() } }
@@ -857,7 +903,7 @@ struct VehicleDetailView: View {
                 scrollPhase = phase
                 if phase == .idle { headerScroll.endGesture() }
             }
-            .overlay(alignment: .top) { navigationReveal }
+            .modifier(VehicleStableScrollViewport(enabled: mapContext == nil, navigationHidden: headerScroll.isHidden))
             .onChange(of: voiceOverEnabled) { _, enabled in
                 if enabled { headerScroll.reveal() }
             }
@@ -913,6 +959,8 @@ struct VehicleDetailView: View {
             }
             #endif
         }
+        .onAppear { profileContentVisible = true }
+        .onDisappear { profileContentVisible = false }
     }
 
     #if DEBUG
@@ -1767,16 +1815,19 @@ struct VehicleDetailView: View {
     }
 
     @ViewBuilder private var navigationReveal: some View {
-        if headerScroll.isHidden && !voiceOverEnabled {
+        if profileContentVisible && headerScroll.isHidden && !voiceOverEnabled {
             Button {
                 headerScroll.reveal()
                 forceNavigationVisible = true
             } label: {
                 Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 36, height: 16)
+                    .glassEffect(.regular, in: Capsule())
                     .frame(width: 64, height: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.plain)
             .accessibilityLabel("Show vehicle controls")
             .accessibilityIdentifier("vehicle.reveal-controls")
         }
