@@ -361,7 +361,7 @@ left open is merged by the merge train (`scripts/ci/merge-train.mjs`, launchd `a
 15 minutes, log `~/nuke-logs/merge-train/train.log`; a file at `~/nuke-logs/merge-train/HALT` stops it). An
 idea not ready to merge is an issue, not a PR.
 
-The train merges, oldest first, every ready PR idle 2 h whose checks are all green. It re-runs CI on a PR whose
+The train runs every 5 minutes and merges, oldest first, every ready PR whose checks are all green (no idle wait). It re-runs CI on a PR whose
 checks are over 24 h old and behind main. Before merging an owner PR with a migration it runs its first migration file's `DO` guard
 blocks that precede its first DDL against live in a READ ONLY transaction and skips the PR while one refuses (rebuild
 it on the current definition, or let its prerequisite merge first). It merges up to 4 PRs that start
