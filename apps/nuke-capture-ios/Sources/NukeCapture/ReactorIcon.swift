@@ -6,7 +6,7 @@
 //   get_my_reaction_state()  → { state, active_days_7, last_active_day, days_since_active, as_of }
 //   reaction_state_rule      → the thresholds (goated / active / dormant / chopped), as rule rows
 //
-// ReactorActive is the primary icon (signed out, first launch, the App Store). The others are
+// ReactorActive is the primary icon (first launch, the App Store); signing out leaves the last state. The others are
 // alternates (project.yml ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES). iOS only lets a foreground
 // app change its icon and shows a one-line system notice each time, so the swap runs on
 // foreground and only when the state actually changes; a user who stops opening the app sees the
@@ -41,7 +41,9 @@ struct ReactorReading: Decodable {
 
 @MainActor
 enum ReactorIcon {
-    /// Reads the caller's state and swaps the icon if it changed. Signed out → the primary icon.
+    /// Reads the caller's state and swaps the icon if it changed. Signed out → leave the icon as it is:
+    /// on a cold launch the session can restore after the first call, and a swap to primary and back
+    /// would show the system notice twice.
     static func refresh(signedIn: Bool) async {
         guard UIApplication.shared.supportsAlternateIcons else { return }
         let target: ReactorState
@@ -51,21 +53,18 @@ enum ReactorIcon {
             return
         }
         #endif
-        if signedIn {
-            do {
-                let reading: ReactorReading? = try await SupabaseService.client
-                    .rpc("get_my_reaction_state")
-                    .execute()
-                    .value
-                guard let reading else { return }
-                target = reading.state
-            } catch {
-                // Keep whatever icon is showing; a failed read is not a state.
-                NSLog("ReactorIcon: get_my_reaction_state failed: %@", String(describing: error))
-                return
-            }
-        } else {
-            target = .active
+        guard signedIn else { return }
+        do {
+            let reading: ReactorReading? = try await SupabaseService.client
+                .rpc("get_my_reaction_state")
+                .execute()
+                .value
+            guard let reading else { return }
+            target = reading.state
+        } catch {
+            // Keep whatever icon is showing; a failed read is not a state.
+            NSLog("ReactorIcon: get_my_reaction_state failed: %@", String(describing: error))
+            return
         }
         await apply(target.iconName)
     }
