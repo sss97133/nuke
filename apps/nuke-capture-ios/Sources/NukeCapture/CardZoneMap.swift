@@ -25,6 +25,15 @@ enum CardFrameLayers {
 
     static func all() async -> [CardFrameLayer] {
         if let cached { return cached }
+        #if DEBUG
+        // Screenshot loop: NUKE_DEBUG_CARD_LAYERS_FILE=<json> reads the rows from a file (a migration not yet deployed).
+        if let path = ProcessInfo.processInfo.environment["NUKE_DEBUG_CARD_LAYERS_FILE"],
+           let data = FileManager.default.contents(atPath: path),
+           let rows = try? JSONDecoder().decode([CardFrameLayer].self, from: data) {
+            cached = rows
+            return rows
+        }
+        #endif
         if let loading { return await loading.value }
         let t = Task { () -> [CardFrameLayer] in
             (try? await SupabaseService.client.from("card_frame_layers")

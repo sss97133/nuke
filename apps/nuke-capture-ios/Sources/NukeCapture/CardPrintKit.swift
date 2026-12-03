@@ -231,30 +231,37 @@ struct CardSetMark: View {
     var size: CGFloat = 3.2   // mm
 
     var body: some View {
-        let tier = k.print.foil?.tier
+        // No foil read, no set: no mark (never a letter no row backs).
+        if let foil = k.print.foil { mark(foil) }
+    }
+
+    private func mark(_ foil: CardFoilRecipe) -> some View {
+        let tier = foil.tier
         let badge = ChamferShape(cut: k.mm(size * 0.28))
-        let dark = tier == nil || tier == "common" || tier == "unrated"
-        ZStack {
+        let dark = tier == "common"
+        return ZStack {
             badge.fill(fill(tier)).printInk(k, mottle: 0.02, tooth: 0.03, seed: 9)
             badge.strokeBorder(CardInk.black.opacity(0.85), lineWidth: max(0.5, k.mm(0.14)))
-            Text(String((k.print.foil?.setName ?? "N").prefix(1)))
+            Text(String(foil.setName.prefix(1)))
                 .font(.system(size: k.mm(size * 0.62), weight: .black, design: .serif))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                .foregroundStyle(dark ? Color.white : CardInk.black)
+                .foregroundStyle(dark ? Color.white : CardInk.black.opacity(tier == "unrated" ? 0.6 : 1))
         }
         .frame(width: k.mm(size), height: k.mm(size))
         .overlay(CardBevel(shape: badge, u: k.u, raised: true, keyline: .clear, depth: 0.16))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(k.print.foil.map { "\($0.setName) set, \($0.tierLabel)" } ?? "Set mark"))
+        .accessibilityLabel(Text("\(foil.setName) set, \(foil.tierLabel)"))
     }
 
     private func fill(_ tier: String?) -> AnyShapeStyle {
         switch tier {
+        case "common": return AnyShapeStyle(CardInk.black)
+        case "unrated": return AnyShapeStyle(CardInk.paper)  // no cited production: an unfilled mark, never a rarity
         case "uncommon": return AnyShapeStyle(CardMetal.silver.sheen)
         case "rare": return AnyShapeStyle(CardMetal.gold.sheen)
         case "ultra", "grail", "one_off":
             return AnyShapeStyle(LinearGradient(colors: [Color(red: 1, green: 0.62, blue: 0.3), Color(red: 0.78, green: 0.22, blue: 0.08)],  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-        default: return AnyShapeStyle(CardInk.black)
+        default: return AnyShapeStyle(CardInk.paper)
         }
     }
 }

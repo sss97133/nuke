@@ -1078,6 +1078,10 @@ private struct BattleFrame: View {
                             }
                         }
                     }
+                    if let note = p.note {
+                        k.zone("flavor", Text(note).font(k.font(1.5, .regular, italic: true)).foregroundStyle(.white.opacity(0.65))
+                            .lineLimit(1))
+                    }
                 }
             }
             .padding(.horizontal, k.mm(2.2)).padding(.vertical, k.mm(1.3))
@@ -1187,28 +1191,31 @@ private struct StagesFrame: View {
 
             // The text panel: parchment stock, sunk.
             VStack(alignment: .leading, spacing: k.mm(0.7)) {
-                k.price(
-                    HStack(alignment: .lastTextBaseline, spacing: k.mm(1)) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            CardPriceLabel(item: p.item).font(k.font(1.6, .bold, width: .condensed)).foregroundStyle(CardInk.black.opacity(0.6))
-                            Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2.2 : 3.2, .heavy, width: .condensed))
-                                .monospacedDigit()
+                // The price and the clock are two doors, side by side, never one inside the other.
+                HStack(alignment: .lastTextBaseline, spacing: k.mm(1)) {
+                    k.price(
+                        HStack(alignment: .lastTextBaseline, spacing: k.mm(1)) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                CardPriceLabel(item: p.item).font(k.font(1.6, .bold, width: .condensed)).foregroundStyle(CardInk.black.opacity(0.6))
+                                Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2.2 : 3.2, .heavy, width: .condensed))
+                                    .monospacedDigit()
+                            }
+                            if let phrase = p.phrase {
+                                Text(phrase).font(k.font(1.55, .medium)).foregroundStyle(CardInk.black.opacity(0.65)).lineLimit(1)
+                            }
                         }
-                        if let phrase = p.phrase {
-                            Text(phrase).font(k.font(1.55, .medium)).foregroundStyle(CardInk.black.opacity(0.65)).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        if k.hasClock {
-                            k.clock(
-                                VStack(alignment: .trailing, spacing: 0) {
-                                    Text("ENDS").font(k.font(1.4, .black, width: .expanded)).foregroundStyle(CardInk.black.opacity(0.6))
-                                    CardClockText(item: p.item).font(k.font(2.2, .heavy, width: .condensed)).monospacedDigit()
-                                        .foregroundStyle(CardInk.clockRed)
-                                }
-                            )
-                        }
+                    )
+                    Spacer(minLength: 0)
+                    if k.hasClock {
+                        k.clock(
+                            VStack(alignment: .trailing, spacing: 0) {
+                                Text("ENDS").font(k.font(1.4, .black, width: .expanded)).foregroundStyle(CardInk.black.opacity(0.6))
+                                CardClockText(item: p.item).font(k.font(2.2, .heavy, width: .condensed)).monospacedDigit()
+                                    .foregroundStyle(CardInk.clockRed)
+                            }
+                        )
                     }
-                )
+                }
                 k.doubleRule(p.ink.mix(with: .black, by: 0.4).opacity(0.7))
                 // The specs the ladder did not print, two to a line.
                 let rest = Array(p.stats.dropFirst(ladderSpecs).prefix(4))

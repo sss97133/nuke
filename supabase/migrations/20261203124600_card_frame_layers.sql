@@ -22,10 +22,10 @@ CREATE TABLE IF NOT EXISTS public.card_frame_layers (
   ord smallint NOT NULL CHECK (ord BETWEEN 0 AND 99),
   zone_key text CHECK (zone_key ~ '^[a-z0-9_]+$'),   -- a card_frame_zones zone; NULL = structure or a door
   material text NOT NULL CHECK (material IN ('board','ink','field','metal','plate','window','type','mark','foil','varnish')),
-  x_mm numeric(4,1) NOT NULL CHECK (x_mm >= 0 AND x_mm <= 63),
-  y_mm numeric(4,1) NOT NULL CHECK (y_mm >= 0 AND y_mm <= 88),
-  w_mm numeric(4,1) NOT NULL CHECK (w_mm > 0 AND x_mm + w_mm <= 63),
-  h_mm numeric(4,1) NOT NULL CHECK (h_mm > 0 AND y_mm + h_mm <= 88),
+  x_mm numeric(5,2) NOT NULL CHECK (x_mm >= 0 AND x_mm <= 63),
+  y_mm numeric(5,2) NOT NULL CHECK (y_mm >= 0 AND y_mm <= 88),
+  w_mm numeric(5,2) NOT NULL CHECK (w_mm > 0 AND x_mm + w_mm <= 63),
+  h_mm numeric(5,2) NOT NULL CHECK (h_mm > 0 AND y_mm + h_mm <= 88),
   driven_by text NOT NULL,            -- the reader, column or rule row that sets it; 'fixed' when nothing does
   reasoning text NOT NULL,
   run_id text NOT NULL,
@@ -156,8 +156,8 @@ INSERT INTO public.card_frame_layers (frame_key, layer_key, ord, zone_key, mater
  ('arcane','type_line',8,'type','plate',4.2,50.5,54.6,5,'"Vehicle — " make, year','The type line.','card-layers-20261203'),
  ('arcane','set_mark',9,'set','mark',54.6,51.4,3.2,3.2,'card_foil_sets.name; vehicle_card_foil.tier','The set symbol on the type line, coloured by rarity.','card-layers-20261203'),
  ('arcane','rules_box',10,'move','plate',5.4,56.2,52.2,23.4,'feed price, clock; ExplorePriceRail.phrase','The rules box on sunk parchment.','card-layers-20261203'),
- ('arcane','specs',11,'bar','type',7.2,62.6,48.6,8.4,'vehicle_card_face.stats (up to six)','One spec a line as rules text, two columns past three.','card-layers-20261203'),
- ('arcane','flavor',12,'flavor','type',7.2,71.6,48.6,6,'the listing''s facts; else the venue line','Flavour under a short rule.','card-layers-20261203'),
+ ('arcane','specs',11,'bar','type',7.2,63.8,48.6,8.2,'vehicle_card_face.stats (up to six)','One spec a line as rules text, two columns past three.','card-layers-20261203'),
+ ('arcane','flavor',12,'flavor','type',7.2,72.4,48.6,5.6,'the listing''s facts; else the venue line','Flavour under a short rule.','card-layers-20261203'),
  ('arcane','pt',13,'pt','plate',45.6,77.6,12.4,4.8,'vehicles.horsepower, vehicles.torque','Power / toughness, only when both are on the row.','card-layers-20261203'),
  ('arcane','set_line',14,'set','type',5.6,80.6,39,3.4,'vehicle_card_numbers; vehicle_card_scarcity; the photo source','The set line, inside the frame.','card-layers-20261203')
 ON CONFLICT (frame_key, layer_key) DO UPDATE SET

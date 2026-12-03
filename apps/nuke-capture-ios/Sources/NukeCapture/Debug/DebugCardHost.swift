@@ -44,7 +44,35 @@ struct DebugCardHost: View {
         async let f = CardFaceReads.face(pick.vehicleId)
         async let r = CardFoilReads.recipe(pick.vehicleId)
         (face, foil) = await (f, r)
+        foil = await Self.override(foil)
         item = pick
+    }
+
+    /// NUKE_DEBUG_CARD_SET=<card_foil_sets.key> and NUKE_DEBUG_CARD_TIER=<card_foil_parallels.tier> draw this car in
+    /// another set's pattern and another tier's metal and mark, from the rule rows, so every material can be judged.
+    private static func override(_ recipe: CardFoilRecipe?) async -> CardFoilRecipe? {
+        let env = ProcessInfo.processInfo.environment
+        guard var r = recipe else { return nil }
+        if let key = env["NUKE_DEBUG_CARD_SET"],
+           let sets: [CardFoilSet] = try? await SupabaseService.client.from("card_foil_sets")
+            .select("key,name,pattern,rule,year_min,year_max").eq("key", value: key).execute().value,
+           let set = sets.first {
+            r = r.with(pattern: set.pattern, setName: set.name)
+        }
+        if let tier = env["NUKE_DEBUG_CARD_TIER"],
+           let ps: [CardFoilParallel] = try? await SupabaseService.client.from("card_foil_parallels")
+            .select("tier,key,name,pattern,sat,ink_amount,gold,strength,rule").eq("tier", value: tier).execute().value,
+           let par = ps.first {
+            let w = r.with(parallel: CardFoilParallel(tier: par.tier, key: par.key, name: par.name, pattern: nil, sat: par.sat,
+                                                      inkAmount: par.inkAmount, gold: par.gold, strength: par.strength, rule: par.rule))
+            r = CardFoilRecipe(vehicleId: w.vehicleId, setKey: w.setKey, setName: w.setName, pattern: w.pattern, setRule: w.setRule,
+                               setUrl: w.setUrl, ink: w.ink, inkName: w.inkName, inkBasis: w.inkBasis, inkRule: w.inkRule,
+                               inkUrl: w.inkUrl, cutDeg: w.cutDeg, cutX: w.cutX, cutY: w.cutY, parallelKey: w.parallelKey,
+                               parallelName: w.parallelName, sat: w.sat, inkAmount: w.inkAmount, gold: w.gold,
+                               strength: w.strength, produced: w.produced, tier: tier, basis: w.basis,
+                               productionUrl: w.productionUrl)
+        }
+        return r
     }
 }
 #endif
