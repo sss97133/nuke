@@ -11,7 +11,8 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
         app.launch()
         let save = app.buttons["Save to collection"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 20))
-        for _ in 0..<4 where !save.isHittable { app.swipeUp() }
+        waitForHittable(save)
+        for _ in 0..<4 where !save.isHittable { app.swipeUp(); waitForHittable(save, timeout: 2) }
         XCTAssertTrue(save.isHittable)
         save.tap()
         return app
