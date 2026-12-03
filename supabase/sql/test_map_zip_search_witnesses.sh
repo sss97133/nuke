@@ -57,7 +57,8 @@ DO $$ BEGIN
 END $$;
 -- Disposable witness fixtures. Only models in these synthetic inputs have any clock.
 CREATE TABLE public.test_clocks (
-  model text, source_url text, ended_at timestamptz, species text, duplicate_of uuid
+  model text, source_url text, ended_at timestamptz, species text, duplicate_of uuid,
+  truth_role text, suspect text[], identity_check text, status text, sale_outcome text
 );
 INSERT INTO public.test_clocks VALUES
   ('C‑10','https://bringatrailer.com/listing/example-lot','2026-11-28 23:00-01','lot',NULL),
@@ -66,11 +67,13 @@ INSERT INTO public.test_clocks VALUES
   ('F-150','http://bringatrailer.com/listing/example-lot','2026-11-30','lot',gen_random_uuid()),
   ('Silverado','https://example.com/live?lot=5','2026-11-30','auction',NULL),
   ('hidden','https://example.com/live?lot=1','2026-11-30','auction',NULL);
-CREATE VIEW public.auction_events AS SELECT v.id vehicle_id, c.source_url, c.ended_at auction_end_date, c.duplicate_of
+CREATE VIEW public.auction_events AS SELECT v.id vehicle_id, c.source_url, c.ended_at auction_end_date, c.duplicate_of, c.status AS outcome
   FROM public.test_clocks c JOIN public.vehicles v USING (model) WHERE species='lot';
-CREATE VIEW public.bat_listings AS SELECT v.id vehicle_id, c.source_url bat_listing_url, (c.ended_at AT TIME ZONE 'UTC')::date auction_end_date
+CREATE VIEW public.bat_listings AS SELECT v.id vehicle_id, c.source_url bat_listing_url, (c.ended_at AT TIME ZONE 'UTC')::date auction_end_date, c.status AS listing_status
   FROM public.test_clocks c JOIN public.vehicles v USING (model) WHERE species='archive';
-CREATE VIEW public.vehicle_events AS SELECT v.id vehicle_id, c.source_url, c.ended_at, c.species event_type
+CREATE VIEW public.vehicle_events AS SELECT v.id vehicle_id, c.source_url, c.ended_at, c.species event_type,
+  c.duplicate_of AS duplicate_of_event_id, c.truth_role AS sale_truth_role, c.suspect AS source_suspect,
+  c.identity_check, c.status AS event_status, c.sale_outcome
   FROM public.test_clocks c JOIN public.vehicles v USING (model) WHERE species='auction';
 CREATE FUNCTION pg_temp.all_rows(text,text[],text,integer,uuid)
 RETURNS TABLE(id uuid,year integer,make text,model text,"trim" text,primary_image_url text,city text,state text,source text)
@@ -125,6 +128,39 @@ BEGIN
   IF (SELECT array_agg(concat_ws('|',auction_close,source_url)) FROM pg_temp.dated_rows('01234',counties,'Ford',NULL,NULL,lo,hi))
        IS DISTINCT FROM ARRAY['2026-11-30|https://carsandbids.com/auctions/KD60OD28/Test-Car'] THEN
     RAISE EXCEPTION 'Case-sensitive permalink or close lost'; END IF;
+
+  -- Retired, misbound and source-suspect observations must neither provide a
+  -- close by themselves nor veto a valid clock on the same listing.
+  INSERT INTO public.test_clocks(model,source_url,ended_at,species,duplicate_of,truth_role,suspect,identity_check)
+  VALUES
+    ('F-150','https://carsandbids.com/auctions/KD60OD28/Test-Car','2024-03-02','auction',gen_random_uuid(),NULL,NULL,NULL),
+    ('Silverado','https://example.com/live?lot=4','2026-11-29','auction',gen_random_uuid(),NULL,NULL,NULL),
+    ('Silverado','https://example.com/live?lot=4','2026-11-29','auction',NULL,'duplicate',NULL,NULL),
+    ('Silverado','https://example.com/live?lot=4','2026-11-29','auction',NULL,NULL,ARRAY['source_url'],NULL),
+    ('Silverado','https://example.com/live?lot=4','2026-11-29','auction',NULL,NULL,NULL,'mismatch');
+  IF (SELECT array_agg(model) FROM pg_temp.dated_rows('01234',counties,NULL,NULL,NULL,lo,hi))
+       IS DISTINCT FROM ARRAY['F-150'] THEN RAISE EXCEPTION 'Retired or untrusted event supplied or vetoed a clock'; END IF;
+  -- A price-only warning does not invalidate an otherwise independent close clock.
+  INSERT INTO public.test_clocks(model,source_url,ended_at,species,suspect)
+    VALUES ('Silverado','https://example.com/live?lot=4','2026-11-29','auction',ARRAY['final_price']);
+  IF NOT EXISTS (SELECT FROM pg_temp.dated_rows('01234',counties,'Chevrolet',NULL,NULL,lo,hi) WHERE model='Silverado')
+    THEN RAISE EXCEPTION 'Price flag discarded credible close'; END IF;
+  -- Explicit withdrawal/cancellation withholds that lot across all surviving clock sources.
+  INSERT INTO public.test_clocks(model,source_url,species,sale_outcome)
+    VALUES ('F-150','https://carsandbids.com/auctions/KD60OD28/Test-Car','auction','withdrawn');
+  INSERT INTO public.test_clocks(model,source_url,species,status)
+    VALUES ('Silverado','https://example.com/live?lot=4','lot','cancelled');
+  IF EXISTS (SELECT FROM pg_temp.dated_rows('01234',counties,NULL,NULL,NULL,lo,hi))
+    THEN RAISE EXCEPTION 'Withdrawn lot was revived by another clock'; END IF;
+  UPDATE public.test_clocks SET status=NULL WHERE model='Silverado';
+  INSERT INTO public.test_clocks(model,source_url,species,status)
+    VALUES ('Silverado','https://example.com/live?lot=4','archive','cancelled');
+  IF EXISTS (SELECT FROM pg_temp.dated_rows('01234',counties,NULL,NULL,NULL,lo,hi))
+    THEN RAISE EXCEPTION 'Cancelled archive lot supplied a close'; END IF;
+  -- The inexpensive ZCTA prefilter must keep a postal code with a blank area.
+  UPDATE public.vehicle_location_observations SET zcta='   ',postal_code='01234-1234' WHERE vehicle_id=first_id;
+  IF NOT EXISTS (SELECT FROM pg_temp.all_rows('01234',counties,'Ford',NULL,NULL) WHERE id=first_id AND source='postal')
+    THEN RAISE EXCEPTION 'Blank area hid a reported postal ZIP'; END IF;
 END $$;
 ROLLBACK;
 SQL

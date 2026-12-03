@@ -38,11 +38,15 @@ export function zipSearchArgs(params: Record<string, unknown>) {
 }
 
 // The expression and partial predicate match idx_vlo_county_search_zip_vehicle.
-// A valid postal/ZCTA disagreement has no member ZIP. Photos use only the area key.
+// The cheap ZCTA comparison lets Postgres exclude other ZIPs before per-row
+// visibility checks. A matching reported postal ZIP may also have a blank area:
+// null, empty and space-only keys all pass the superset below. The indexed CASE
+// remains authoritative for malformed keys, postal conflicts and photo areas.
 const locationCriteria = `
     o.county_fips = ANY($2::text[]) AND o.county_fips ~ '^[0-9]{5}$'
     AND o.confidence >= 0.5 AND o.source_type <> 'sighting'
     AND (o.postal_code IS NOT NULL OR o.zcta IS NOT NULL)
+    AND (o.zcta = $1 OR o.zcta IS NULL OR o.zcta COLLATE "C" < '0')
     AND (CASE
       WHEN o.source_type <> 'exif' AND btrim(o.postal_code) ~ '^[0-9]{5}(-[0-9]{4})?$' THEN
         CASE WHEN nullif(btrim(o.zcta), '') IS NULL OR o.zcta = left(btrim(o.postal_code), 5)
@@ -129,28 +133,34 @@ export const zipBrowseAllSql = `
 // Other venues retain path case and query identity.
 // Only clean, public BaT/Cars & Bids lot permalinks are returned as external links.
 export const zipBrowseDatedSql = `
-  WITH witnesses AS MATERIALIZED (
+  WITH locations AS MATERIALIZED (
     SELECT o.vehicle_id, o.source_url, bool_or(btrim(o.postal_code) ~ ('^' || $1 || '(-[0-9]{4})?$')) AS postal
     FROM public.vehicle_location_observations o
-    JOIN public.vehicles v ON v.id = o.vehicle_id
-    WHERE ${locationCriteria} AND ${browseVehicle} AND o.source_type = 'listing' AND o.source_url IS NOT NULL
+    WHERE ${locationCriteria} AND o.source_type = 'listing' AND o.source_url IS NOT NULL
     GROUP BY o.vehicle_id, o.source_url
+  ), witnesses AS MATERIALIZED (
+    SELECT l.* FROM locations l JOIN public.vehicles v ON v.id = l.vehicle_id WHERE ${browseVehicle}
   ), inputs AS (
-    SELECT vehicle_id, source_url, true AS witness, postal, NULL::date AS close FROM witnesses
+    SELECT vehicle_id, source_url, true AS witness, postal, NULL::date AS close, false AS cancelled FROM witnesses
     UNION ALL
-    SELECT m.vehicle_id, e.source_url, false, false, e.close
+    SELECT m.vehicle_id, e.source_url, false, false, e.close, e.cancelled
     FROM (SELECT DISTINCT vehicle_id FROM witnesses) m
     CROSS JOIN LATERAL (
-      SELECT a.source_url, (a.auction_end_date AT TIME ZONE 'UTC')::date AS close
+      SELECT a.source_url, (a.auction_end_date AT TIME ZONE 'UTC')::date AS close, a.outcome = 'cancelled' AS cancelled
         FROM public.auction_events a WHERE a.vehicle_id = m.vehicle_id AND a.duplicate_of IS NULL
       UNION ALL
-      SELECT e.source_url, (e.ended_at AT TIME ZONE 'UTC')::date
+      SELECT e.source_url, (e.ended_at AT TIME ZONE 'UTC')::date,
+             e.sale_outcome = 'withdrawn' OR e.event_status IN ('withdrawn','cancelled','canceled')
         FROM public.vehicle_events e WHERE e.vehicle_id = m.vehicle_id AND e.event_type = 'auction'
+          AND e.duplicate_of_event_id IS NULL AND e.sale_truth_role IS DISTINCT FROM 'duplicate'
+          AND e.identity_check IS DISTINCT FROM 'mismatch'
+          AND NOT (coalesce(e.source_suspect, '{}'::text[]) && ARRAY['vehicle_id','source_url','source_platform'])
       UNION ALL
-      SELECT b.bat_listing_url, b.auction_end_date FROM public.bat_listings b WHERE b.vehicle_id = m.vehicle_id
+      SELECT b.bat_listing_url, b.auction_end_date, b.listing_status = 'cancelled'
+        FROM public.bat_listings b WHERE b.vehicle_id = m.vehicle_id
     ) e
   ), parsed AS MATERIALIZED (
-    SELECT vehicle_id, witness, postal, close,
+    SELECT vehicle_id, witness, postal, close, cancelled,
       regexp_match(btrim(source_url), '^https?://(?:www[.])?([a-z0-9.-]+)/([^?#[:space:]]+)([?][^#[:space:]]*)?(?:#[^[:space:]]*)?$','i') AS url
     FROM inputs
   ), urls AS (
@@ -167,7 +177,8 @@ export const zipBrowseDatedSql = `
       max(lot_url) AS lot_url
     FROM keyed
     GROUP BY vehicle_id, coalesce(lot_url, 'https://' || domain || '/' || path || coalesce(url[3], ''))
-    HAVING bool_or(witness) AND min(close) = max(close) AND min(close) >= $6::date AND min(close) < $7::date
+    HAVING bool_or(witness) AND bool_or(cancelled) IS NOT TRUE
+      AND min(close) = max(close) AND min(close) >= $6::date AND min(close) < $7::date
   ), latest AS (
     SELECT DISTINCT ON (vehicle_id) vehicle_id, postal, close, lot_url
     FROM episodes ORDER BY vehicle_id, close DESC, postal DESC NULLS LAST, lot_url ASC NULLS LAST
