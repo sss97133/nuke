@@ -599,6 +599,8 @@ struct ExploreFeedView: View {
                 Task(priority: .utility) { _ = await RemoteImageCache.shared.image(u, maxPixel: 1280) }
             }
         }
+        // Card faces and foils for the next 20 cars (cached or in-flight ids are skipped).
+        CardFaceReads.prefetch(all[(idx + 1)..<min(idx + 21, all.count)].compactMap(\.vehicleId))
     }
 
     private func load(bypassCache: Bool = false) async {
