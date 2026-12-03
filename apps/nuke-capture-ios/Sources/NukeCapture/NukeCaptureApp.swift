@@ -83,6 +83,9 @@ struct NukeCaptureApp: App {
                     // Explore is anon/self-contained (its own NavigationStack) — root
                     // straight on it for the market-pulse screenshot. DEBUG only.
                     ExploreView()
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "cards" {
+                    // One live lot's printed card, pinned frame, optional zone map (DebugCardHost). DEBUG only.
+                    DebugCardHost()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "foils" {
                     // Every card finish on one car (CardFoil.swift). DEBUG only.
                     NavigationStack { FoilGalleryView() }

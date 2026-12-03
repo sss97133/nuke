@@ -47,6 +47,11 @@ targets:
       # US county polygons (FIPS-keyed GeoJSON) for the market choropleth map.
       - path: Resources
         buildPhase: resources
+      # The two auction venues with public source links in the ZIP browse reader.
+      - path: ../../nuke_frontend/public/source-logos/bat.png
+        buildPhase: resources
+      - path: ../../nuke_frontend/public/source-logos/cars-and-bids.png
+        buildPhase: resources
     dependencies:
       - package: Supabase
         product: Supabase

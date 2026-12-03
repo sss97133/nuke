@@ -135,13 +135,13 @@ struct AuctionLocationClock {
         let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !path.isEmpty else { return nil }
-        // Match the established listingUrl.ts key for these known venues.
-        // Other sources retain case and query parameters that may identify a lot.
+        // The ZIP reader folds BaT slugs and preserves Cars & Bids auction ID case.
+        // Both venues ignore tracking queries. Other sources can use a query to identify a lot.
         if domain == "bringatrailer.com", path.hasPrefix("listing/") {
             return domain + "/" + path.lowercased()
         }
         if domain == "carsandbids.com", path.hasPrefix("auctions/") {
-            return domain + "/" + path.lowercased()
+            return domain + "/" + path
         }
         return domain + "/" + path + (url.query.map { "?" + $0 } ?? "")
     }
@@ -675,6 +675,7 @@ struct ZIPMapViewport {
     private var throttle = ReprojectThrottle(interval: 1)
     private var pendingBump: Task<Void, Never>?
     private var rowCounties = Set<String>()
+    private var allowRawFallback = true
 
     private func change(_ fips: String, reproject: Bool = false, _ update: (inout Partition) -> Void) {
         var value = partitions[fips] ?? Partition()
@@ -695,8 +696,10 @@ struct ZIPMapViewport {
     }
 
     /// `rows`: counties that need raw observations (ZIP drill-down, date windows, or no RPC).
-    func read(_ counties: [String], rows: Set<String> = [], window: MapObservationWindow = .all) async {
+    func read(_ counties: [String], rows: Set<String> = [], window: MapObservationWindow = .all,
+              allowRawFallback: Bool = true) async {
         rowCounties = rows
+        self.allowRawFallback = allowRawFallback
         self.window = window
         generation += 1
         let current = generation
@@ -747,6 +750,7 @@ struct ZIPMapViewport {
         _ = await activity
         let needsRecords: Bool
         if rowCounties.contains(fips) { needsRecords = true }
+        else if !allowRawFallback { needsRecords = false }
         else if window != .all {
             // A window is answered by map_zip_activity; raw reads only when it could not answer.
             needsRecords = !windowed || partitions[fips]?.activityKey != window.cacheKey || partitions[fips]?.activityRows == nil
@@ -886,6 +890,8 @@ private struct MapAreaPresentation<Report: View>: ViewModifier {
 struct CountyZIPDrill: View {
     @State private var county: CountySelection?
     @StateObject private var reader = ZIPViewportReader()
+    @StateObject private var zipResults = ZIPBrowseResults()
+    @EnvironmentObject private var session: SessionStore
     @State private var viewport: ZIPMapViewport?
     @State private var retryRevision = 0
     @State private var observations: [CountyLocationRow] = []
@@ -902,6 +908,12 @@ struct CountyZIPDrill: View {
     @State private var showGaps = false
     @State private var showDates = false
     @State private var showReport = false
+    @State private var reportPath = NavigationPath()
+    @State private var reportDetent = PresentationDetent.medium
+    @State private var fittedDetent = PresentationDetent.medium
+    @State private var returnDetent: PresentationDetent?
+    @State private var followsContent = true
+    @State private var showAreaActivity = false
     @State private var showMakePicker = false
     @State private var make: String?
     @State private var period = MapObservationWindow.lastDays(7)
@@ -931,16 +943,15 @@ struct CountyZIPDrill: View {
     /// unless a date window is applied or the counts RPC is not deployed.
     private var windowFast: Bool { period != .all && period.isServerEligible && reader.activityAvailable != false }
     private var rowCounties: Set<String> {
+        if showReport {
+            guard showAreaActivity, let zip = selectedZIP else { return [] }
+            return Set(selectedCounties(for: zip))
+        }
         if hasAreaSearch && !inspectingSearchMap { return [] }
-        if (period == .all && reader.countsAvailable == false) || (period != .all && !windowFast) { return Set(readCounties) }
-        // Map selection and filters use the ZIP aggregates. Only an open evidence
-        // destination needs every individual listing and its matched auction clock.
-        if showGaps { return Set(readCounties) }
-        guard showReport, let zip = selectedZIP else { return [] }
-        return Set(readCounties.filter { fips in
-            CountyEvidenceSummary.zipCounties[zip] == fips
-                || reader.partitions[fips]?.areas.contains { ($0 as? MKShape)?.title == zip } == true
-        })
+        if showGaps || (period == .all && reader.countsAvailable == false) || (period != .all && !windowFast) {
+            return Set(readCounties)
+        }
+        return []
     }
     private var readKey: String { readCounties.sorted().joined(separator: ",") + "|" + rowCounties.sorted().joined(separator: ",") }
     private func colorReady(_ fips: String) -> Bool {
@@ -976,6 +987,11 @@ struct CountyZIPDrill: View {
         readCounties.filter { fips in
             reader.partitions[fips]?.areas.contains { ($0 as? MKShape)?.title == zip } == true || CountyEvidenceSummary.zipCounties[zip] == fips
         }
+    }
+
+    private var browseScope: ZIPBrowsePage.Scope? {
+        guard let zip = selectedZIP else { return nil }
+        return .init(zip: zip, counties: selectedCounties(for: zip).sorted(), make: make, window: period, viewer: session.viewerId)
     }
 
     private func selectedZIPComplete(_ zip: String) -> Bool {
@@ -1015,6 +1031,7 @@ struct CountyZIPDrill: View {
 
     var body: some View {
         let showingResults = hasAreaSearch && !inspectingSearchMap
+        let browseRequest = zipResults.request(for: browseScope)
         ZStack(alignment: .topLeading) {
             mapCanvas
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
@@ -1036,7 +1053,7 @@ struct CountyZIPDrill: View {
                 ToolbarItem(placement: .topBarTrailing) { mapTools }
                 if let zip = selectedZIP {
                     ToolbarItem(placement: .principal) {
-                        Button { showReport = true } label: {
+                        Button { openReport() } label: {
                             VStack(spacing: 0) {
                                 HStack(spacing: 4) {
                                     Text("ZIP \(zip)")
@@ -1045,14 +1062,14 @@ struct CountyZIPDrill: View {
                                         .accessibilityHidden(true)
                                 }
                                 .font(.subheadline.weight(.semibold))
-                                Text(zipCount(zip)).font(.caption)
+                                Text(zipCount).font(.caption)
                             }
                             .monospacedDigit()
                             .frame(minHeight: 44)
                             .contentShape(.rect)
                         }
                         .accessibilityLabel([scopeTitle, scopeSubtitle].joined(separator: ", "))
-                        .accessibilityHint("Opens area activity")
+                        .accessibilityHint("Shows matching vehicles and area activity")
                         .accessibilityIdentifier("explore.map.scope")
                     }
                 }
@@ -1092,6 +1109,7 @@ struct CountyZIPDrill: View {
         .sheet(isPresented: $showDates) { MapDateWindowPicker(window: $period, earliest: allRowsProjected ? earliest : nil, latest: allRowsProjected ? latest : nil,
                                                      undatedRecords: allRowsProjected ? observations.filter { $0.auctionClock.date == nil }.count : nil) }
         .modifier(MapAreaPresentation(isPresented: $showReport) { areaReport })
+        .onChange(of: showReport) { _, open in if !open { showAreaActivity = false } }
         .sheet(isPresented: $showInfo) {
             NavigationStack {
                 List {
@@ -1147,16 +1165,17 @@ struct CountyZIPDrill: View {
             }
             #endif
         }
-        .task(id: "\(readKey):\(retryRevision):\(period.cacheKey)") {
+        .task(id: "\(readKey):\(retryRevision):\(period.cacheKey):\(showReport)") {
             do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-            await reader.read(readCounties, rows: rowCounties, window: period)
+            await reader.read(readCounties, rows: rowCounties, window: period, allowRawFallback: !showReport)
             #if DEBUG
             if !Task.isCancelled, ProcessInfo.processInfo.environment["NUKE_DEBUG_MAP_REPORT"] == "1" {
                 await project()
-                if selectedZIP != nil { showReport = true }
+                if selectedZIP != nil, !showReport { openReport() }
             }
             #endif
         }
+        .task(id: browseRequest) { await zipResults.read(browseRequest) }
         .task(id: projectionKey) {
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             await project()
@@ -1164,46 +1183,82 @@ struct CountyZIPDrill: View {
     }
 
     @ViewBuilder private var areaReport: some View {
-        let selectedGroup = displayedProjection?.window == period && displayedProjection?.make == make ? summary.groups.first { $0.id == selectedZIP } : nil
-        if let zip = selectedZIP {
-            NavigationStack {
-                if let group = selectedGroup {
-                    ZIPActivityView(group: group, window: period, complete: selectedZIPComplete(zip), selectedMake: make,
-                                    outline: areas.filter { ($0 as? MKShape)?.title == zip })
-                } else {
-                    List {
-                        Section {
-                            LabeledContent("Make", value: make ?? "All makes")
-                            if period == .all {
-                                LabeledContent("Dates", value: "All recorded dates")
-                            } else {
-                                LabeledContent("Auction closes · UTC", value: period.displayLabel)
-                            }
-                            if hasAreaTotal {
-                                LabeledContent("Mapped matches", value: (counts[zip] ?? 0).formatted())
-                            }
-                        }
-                        Section {
-                            if failed || geometryFailed {
-                                Text("Couldn’t finish reading this ZIP.")
-                                Button("Retry") { retryRevision += 1 }
-                            } else if selectedZIPComplete(zip) && displayedProjection == projectionKey {
-                                Text("No matching location evidence for these filters.")
-                            } else {
-                                HStack {
-                                    ProgressView()
-                                    Text("Reading area evidence…")
-                                }
-                                .accessibilityElement(children: .combine)
-                            }
+        if let scope = browseScope {
+            let zip = scope.zip
+            NavigationStack(path: $reportPath) {
+                ZIPAreaVehicles(scope: scope, results: zipResults,
+                                make: $make, window: $period, makes: availableMakes,
+                                showActivity: { showAreaActivity = true }, fit: fitReport)
+                    .navigationTitle("ZIP \(zip)")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showReport = false }
                         }
                     }
-                    .navigationTitle("ZIP \(zip)").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showReport = false } } }
+                    .navigationDestination(for: VehicleHeaderRow.self) { vehicle in
+                        VehicleDetailView(vehicleId: vehicle.id.uuidString.lowercased(), embedInNavigationStack: false)
+                            .environment(\.vehicleListingContext, true)
+                    }
+                    .navigationDestination(isPresented: $showAreaActivity) { areaActivity(zip) }
+            }
+            .onChange(of: reportPath.isEmpty && !showAreaActivity) { _, atRoot in
+                if atRoot {
+                    if let returnDetent { reportDetent = returnDetent }
+                    returnDetent = nil
+                } else {
+                    returnDetent = reportDetent
+                    reportDetent = .large
                 }
             }
-            .presentationDetents([.medium, .large])
+            .presentationDetents([fittedDetent, .large], selection: Binding(get: { reportDetent }, set: { selected in
+                guard selected != reportDetent else { return }
+                followsContent = false
+                returnDetent = nil
+                reportDetent = selected
+            }))
             .presentationDragIndicator(.automatic)
+        }
+    }
+
+    private func openReport() {
+        reportPath = NavigationPath()
+        fittedDetent = .medium
+        reportDetent = .medium
+        followsContent = true
+        returnDetent = nil
+        showReport = true
+    }
+
+    private func fitReport(_ height: CGFloat?) {
+        guard followsContent, reportPath.isEmpty, !showAreaActivity, showReport else { return }
+        if let height {
+            // SwiftUI's fixed detent adds the bottom safe area. The navigation
+            // bar and drag indicator sit above the measured scroll content.
+            fittedDetent = .height(ceil(height) + 64)
+            reportDetent = fittedDetent
+        } else {
+            reportDetent = .large
+        }
+    }
+
+    @ViewBuilder private func areaActivity(_ zip: String) -> some View {
+        if displayedProjection?.window == period, displayedProjection?.make == make,
+           let group = summary.groups.first(where: { $0.id == zip }) {
+            ZIPActivityView(group: group, window: period, complete: selectedZIPComplete(zip), selectedMake: make,
+                            outline: areas.filter { ($0 as? MKShape)?.title == zip })
+        } else {
+            List {
+                if failed || geometryFailed {
+                    Text("Couldn’t finish reading area activity.")
+                    Button("Try again") { retryRevision += 1 }
+                } else if selectedZIPComplete(zip) && displayedProjection == projectionKey {
+                    Text("No matching location evidence for these filters.")
+                } else {
+                    ProgressView("Reading area activity…")
+                }
+            }
+            .navigationTitle("Area activity").navigationBarTitleDisplayMode(.inline)
         }
     }
 
@@ -1259,14 +1314,10 @@ struct CountyZIPDrill: View {
         .accessibilityIdentifier("explore.map.filters")
     }
 
-    private func zipCount(_ zip: String) -> String {
-        if hasAreaTotal { return NukeDisplay.count(counts[zip] ?? 0, "mapped match", "mapped matches") }
-        if failed || geometryFailed { return "Count unavailable" }
-        return clockLoading ? "Matching auction dates…" : "Reading ZIP count…"
-    }
+    private var zipCount: String { zipResults.countLabel(for: browseScope) }
 
     private var scopeTitle: String {
-        if let zip = selectedZIP { return "ZIP \(zip) · \(zipCount(zip))" }
+        if let zip = selectedZIP { return "ZIP \(zip) · \(zipCount)" }
         if scale.needsPreciseEvidence { return "\(scale.rawValue) · current presence unknown" }
         if readCounties.isEmpty { return "Select a ZIP on the map" }
         if hasAreaTotal { return "\(NukeDisplay.count(visibleVehicles, "ZIP match", "ZIP matches")) in view" }
@@ -1435,8 +1486,24 @@ struct MapDateWindowPicker: View {
     let latest: Date?
     let undatedRecords: Int?
     @Environment(\.dismiss) private var dismiss
-    @State private var start = Date()
-    @State private var end = Date()
+    @State private var start: Date
+    @State private var end: Date
+    @State private var editing: Bound?
+
+    private enum Bound: String { case from = "From", through = "Through" }
+
+    init(window: Binding<MapObservationWindow>, earliest: Date?, latest: Date?, undatedRecords: Int?) {
+        _window = window
+        self.earliest = earliest
+        self.latest = latest
+        self.undatedRecords = undatedRecords
+        let current = window.wrappedValue
+        let now = Date()
+        let calendar = AuctionLocationClock.calendar
+        _start = State(initialValue: calendar.startOfDay(for: current.start ?? earliest ?? now))
+        _end = State(initialValue: calendar.startOfDay(for: current.end?.addingTimeInterval(-1) ?? latest ?? now))
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -1444,8 +1511,18 @@ struct MapDateWindowPicker: View {
                     Button("Last 7 days") { window = .lastDays(7); dismiss() }
                     Button("Last 30 days") { window = .lastDays(30); dismiss() }
                     Button("All time") { window = .all; dismiss() }
-                    DatePicker("From", selection: $start, displayedComponents: .date)
-                    DatePicker("Through", selection: $end, in: start..., displayedComponents: .date)
+                    dateRow(.from, date: start)
+                    dateRow(.through, date: end)
+                    if let editing {
+                        Group {
+                            switch editing {
+                            case .from: DatePicker("From", selection: $start, displayedComponents: .date)
+                            case .through: DatePicker("Through", selection: $end, in: start..., displayedComponents: .date)
+                            }
+                        }
+                        .datePickerStyle(.graphical)
+                        .labelsHidden()
+                    }
                     Button("Apply date range") {
                         let calendar = AuctionLocationClock.calendar
                         window = MapObservationWindow(start: calendar.startOfDay(for: start),
@@ -1470,12 +1547,27 @@ struct MapDateWindowPicker: View {
             .environment(\.calendar, AuctionLocationClock.calendar)
             .navigationTitle("Auction dates").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .onAppear {
-                start = AuctionLocationClock.calendar.startOfDay(for: window.start ?? earliest ?? Date())
-                end = AuctionLocationClock.calendar.startOfDay(for: window.end?.addingTimeInterval(-1) ?? latest ?? Date())
-            }
             .onChange(of: start) { _, value in if end < value { end = value } }
         }
+    }
+
+    private func dateRow(_ bound: Bound, date: Date) -> some View {
+        let displayedDate = AuctionLocationClock.label(date)
+        return Button {
+            editing = editing == bound ? nil : bound
+        } label: {
+            HStack {
+                Text(bound.rawValue).foregroundStyle(.primary)
+                Spacer()
+                Text(displayedDate)
+                Image(systemName: editing == bound ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold))
+            }
+        }
+        .accessibilityLabel(bound.rawValue)
+        .accessibilityValue(displayedDate)
+        .accessibilityHint(editing == bound ? "Closes the calendar" : "Opens the calendar")
+        .accessibilityIdentifier("map.dates.\(bound.rawValue.lowercased())")
     }
 }
 
@@ -2663,11 +2755,25 @@ struct MakePickerSheet: View {
     @Binding var selected: String?
     @Environment(\.dismiss) private var dismiss
     let makes: [ZIPActivityFold.Count]
+    var additionalMakes = Set<String>()
+    var showsCounts = true
     @State private var query = ""
 
-    private var filtered: [ZIPActivityFold.Count] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return q.isEmpty ? makes : makes.filter { $0.label.lowercased().contains(q) }
+    private struct Choice: Identifiable {
+        let label: String
+        let count: Int?
+        var id: String { label.lowercased() }
+    }
+
+    private var filtered: [Choice] {
+        let query = query.trimmingCharacters(in: .whitespaces).lowercased()
+        var choices = makes.map { Choice(label: $0.label, count: $0.count) }
+        var known = Set(choices.map(\.id))
+        for name in additionalMakes.sorted() where known.insert(name.lowercased()).inserted {
+            choices.append(Choice(label: name, count: nil))
+        }
+        if !showsCounts { choices.sort { $0.id < $1.id } }
+        return query.isEmpty ? choices : choices.filter { $0.id.contains(query) }
     }
 
     var body: some View {
@@ -2689,8 +2795,10 @@ struct MakePickerSheet: View {
                         HStack {
                             Text(m.label).foregroundStyle(.primary)
                             Spacer()
-                            Text(m.count.formatted())
-                                .font(.system(.footnote, design: .monospaced)).foregroundStyle(.secondary)
+                            if showsCounts, let count = m.count {
+                                Text(count.formatted())
+                                    .font(.system(.footnote, design: .monospaced)).foregroundStyle(.secondary)
+                            }
                             if selected?.caseInsensitiveCompare(m.label) == .orderedSame { Image(systemName: "checkmark").foregroundStyle(.tint) }
                         }
                     }

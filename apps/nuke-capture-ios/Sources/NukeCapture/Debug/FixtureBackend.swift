@@ -320,7 +320,7 @@ enum FixtureBackend {
         // Their _v1 suffix does not match the generic _read classifier.
         "profile_vehicle_relationships_read_v1", "profile_labor_read_v1", "profile_money_read_v1",
         // A vehicle's log book (20261120100000_vehicle_bound_statements.sql): a STABLE reader.
-        "vehicle_statements", "vehicle_working_concepts",
+        "vehicle_statements", "vehicle_working_concepts", "vehicle_working_concept_media",
         // The labor appraisal by segment (VehicleLaborAppraisalSection): a STABLE reader.
         "vehicle_labor_appraisal", "vehicle_card_foil",
         // The sources behind a labor segment (LaborSegmentSourcesBlock): a STABLE reader.
@@ -341,16 +341,57 @@ enum FixtureBackend {
         readers.contains(name) || name.hasSuffix("_read") || name.hasPrefix("get_") || name.hasPrefix("my_")
     }
 
+    private static let zipPageLock = NSLock()
+    private static var zipPageAttempts: [String: Int] = [:]
+
+    private static func zipAreaPage(_ request: URLRequest) -> (Int, Data) {
+        guard let data = FixtureURLProtocol.body(of: request),
+              let params = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              params["mode"] as? String == "zip_vehicles", params["zip"] as? String == "89005",
+              params["query"] == nil, (params["counties"] as? [String])?.contains("32003") == true else {
+            return (400, Data())
+        }
+        let cursor = params["after"] as? String
+        let start = params["start"] as? String
+        let key = cursor ?? "first"
+        zipPageLock.lock()
+        zipPageAttempts[key, default: 0] += 1
+        let attempt = zipPageAttempts[key]
+        zipPageLock.unlock()
+        if scenario == "zip-area-calendar" {
+            let expected = MapObservationWindow.lastDays(9)
+            let day = Date.ISO8601FormatStyle().year().month().day()
+            let yesterdayEnd = expected.end?.addingTimeInterval(-86_400).formatted(day)
+            guard let start, start == expected.start?.formatted(day), params["end"] as? String == yesterdayEnd else {
+                return ok(#"{"vehicles":[],"after":null}"#)
+            }
+        }
+        if scenario == "zip-area-retry", attempt == 1 { return (503, Data()) }
+        if scenario == "zip-area-empty", start != nil { return ok(#"{"vehicles":[],"after":null}"#) }
+        if let start {
+            let row = #"{"id":"00000000-0000-4000-8000-000000000101","year":1966,"make":"Chevrolet","model":"C10","source":"postal","auction_close":"\#(start)","source_url":"https://bringatrailer.com/listing/fixture-c10"}"#
+            if params["make"] as? String == "Ford" { return ok(#"{"vehicles":[],"after":null}"#) }
+            if cursor == nil { return ok(#"{"vehicles":[\#(row)],"after":"fixture-next"}"#) }
+            guard cursor == "fixture-next" else { return (400, Data()) }
+            return ok(#"{"vehicles":[{"id":"00000000-0000-4000-8000-000000000102","year":2025,"make":"Ford","model":"Bronco","source":"area","auction_close":"\#(start)","source_url":null}],"after":null}"#)
+        }
+        if scenario == "zip-area-empty" {
+            return ok(#"{"vehicles":[{"id":"00000000-0000-4000-8000-000000000103","year":1984,"make":"Chevrolet","model":"K10","source":"photo","working_concepts":[{"id":"00000000-0000-4000-8000-00000000e157","title":"Fixture grille study"}]}],"after":null}"#)
+        }
+        return ok(#"{"vehicles":[{"id":"00000000-0000-4000-8000-000000000103","year":1984,"make":"Chevrolet","model":"K10","source":"photo"}],"after":null}"#)
+    }
+
     static func respond(_ request: URLRequest) -> (Int, Data) {
         guard let url = request.url, url.host == baseURL.host else { return (404, Data()) }
         let path = url.path
+        if scenario.hasPrefix("zip-area-"), path == "/functions/v1/map-vehicles" { return zipAreaPage(request) }
         if scenario == "zip-search-controls", path == "/functions/v1/map-vehicles" {
             guard let data = FixtureURLProtocol.body(of: request),
                   let params = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   params["mode"] as? String == "zip_vehicles", params["zip"] as? String == "89005" else {
                 return ok(#"{"vehicles":[],"after":null}"#)
             }
-            return ok(#"{"vehicles":[{"id":"00000000-0000-4000-8000-000000001984","year":1984,"make":"Chevrolet","model":"K10","trim":"Scottsdale","city":"Boulder City","state":"NV","source":"photo"}],"after":null}"#)
+            return ok(#"{"vehicles":[{"id":"00000000-0000-4000-8000-000000001984","year":1984,"make":"Chevrolet","model":"K10","trim":"Scottsdale","city":"Boulder City","state":"NV","source":"photo","working_concepts":[{"id":"00000000-0000-4000-8000-00000000e157","title":"Fixture grille study"}]}],"after":null}"#)
         }
         if scenario == "social-browse", ProcessInfo.processInfo.environment["NUKE_FIXTURE_REEL_ACCOUNT"] == "1",
            ["/rest/v1/vehicle_images", "/rest/v1/vehicle_images_public"].contains(path) {
@@ -555,7 +596,22 @@ enum FixtureBackend {
     private static func reader(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         let signedIn = persona != .visitor
         switch name {
+        case "vehicle_working_concept_media": return (200, WorkingConceptFixtures.manifest(args))
         case "vehicle_working_concepts":
+            let conceptVehicle = (args["p_vehicle_id"] as? String)?.lowercased()
+            let profileConcept = ["working-concept-published", "working-concept-withdrawn", "working-concept-text"].contains(scenario)
+                && conceptVehicle == navigationVehicleId
+            let searchConcept = scenario == "zip-search-controls" && conceptVehicle == "00000000-0000-4000-8000-000000001984"
+            let browseConcept = scenario == "zip-area-empty" && conceptVehicle == "00000000-0000-4000-8000-000000000103"
+            if profileConcept || searchConcept || browseConcept {
+                let summary = args["p_summary_only"] as? Bool == true
+                if summary {
+                    return ok(#"{"can_publish":false,"proposals":[{"id":"00000000-0000-4000-8000-00000000e157","title":"Fixture grille study"}]}"#)
+                }
+                if scenario != "working-concept-withdrawn" {
+                    return ok(##"{"can_publish":false,"proposals":[{"id":"00000000-0000-4000-8000-00000000e157","title":"Fixture grille study","brief":"# Fixture grille study\n\n## Front panel\n\nCompare the two grille profiles.\n\nRetain the original mounting points.","published_at":"2026-12-03T12:00:00.000000+00:00","public_author_name":null}]}"##)
+                }
+            }
             return ok(#"{"can_publish":false,"own_head":null,"proposals":[]}"#)
         case "get_make_model_terminal" where scenario == "saved-vehicles":
             return ok(#"{"resolved":true,"comps":{"populated":true,"n":1,"rows":[{"vehicle_id":"\#(comparableVehicleId)","year":1973,"make":"Fixture","model":"Coupe","trim":"Touring","sale_price":15000}]}}"#)
@@ -1033,7 +1089,7 @@ enum FixtureBackend {
             return ok(ReceiptDepthFixtures.links)
         case "vehicles" where scenario == "garage-cards": return ok(GarageCardFixtures.metadata)
         case "vehicle_images" where scenario == "garage-cards": return ok("[]")
-        case "vehicles" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
+        case "vehicles" where ["working-concept-published", "working-concept-withdrawn", "working-concept-text", "navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
             return ok("""
             [{"id":"\(navigationVehicleId)","year":1973,"make":"Fixture","model":"Coupe","vin":"TEST1234567",
               "trim":null,"primary_image_url":null,"image_count":0}]
@@ -1071,6 +1127,10 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func startLoading() {
+        if let (bytes, mime) = WorkingConceptFixtures.asset(request.url) {
+            deliver(status: 200, data: bytes, contentType: mime)
+            return
+        }
         let (status, data) = FixtureBackend.respond(request)
         if status == -1 {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
@@ -1083,9 +1143,9 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
         deliver(status: status, data: data)
     }
 
-    private func deliver(status: Int, data: Data) {
+    private func deliver(status: Int, data: Data, contentType: String = "application/json") {
         let response = HTTPURLResponse(url: request.url ?? FixtureBackend.baseURL, statusCode: status, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": "application/json"])!
+                                       headerFields: ["Content-Type": contentType])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)

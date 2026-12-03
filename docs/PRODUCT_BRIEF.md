@@ -90,6 +90,14 @@ Not yet decided:
   itself, and never shows `current_value` as a fact. A missing value is shown as missing.
 - A fix is SQL: a constraint, a rule row, a trigger, a fold or a scheduled job, with a test. A doc line or a
   hand edit that makes one car look right is not a fix.
+- UI is designed and built in SwiftUI, in Xcode, first (Skylar, 2026-12-03: "we develop ui specifically in xcode /
+  swift ui"). The iOS app (`apps/nuke-capture-ios`) is the reference renderer: a new card, sheet, zone layout or
+  interaction lands there and is judged on his phone through TestFlight (main is carried to the Xcode Cloud ref
+  `fable5/ignition-ios`; see the app's README). HTML prototypes and design books are not the design surface. What a
+  card shows is still SQL (readers and rule rows such as `card_frame_zones`): a change of content is a database
+  change, a change of look is a SwiftUI change. The web (`nuke_frontend`) is the second renderer: it reads the same
+  readers in the same words and copies the iOS layout; it does not start its own designs. Web-only pages are the
+  exception: signed-out public pages (/check, /auctions, vehicle pages for search engines) and sitemaps.
 
 ## 4. What "done" looks like, surface by surface
 

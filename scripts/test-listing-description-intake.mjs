@@ -28,15 +28,19 @@ const input = { vehicleId: '00000000-0000-4000-8000-000000000001', sourceUrl: 'h
   text: 'Original parsed seller prose. '.repeat(110)+'Full text tail: trunk floor needs replacement.',
   capturedAt: '2020-01-01T00:00:00.000Z', captureBasis: 'direct', captureSha256: 'a'.repeat(64) };
 function sdk(options={}) {
-  const requests=[];
+  const requests=[],reads=[];
   const client = createClient('https://fixture.invalid','synthetic-service', { auth: { persistSession:false }, global: { fetch: async (url,init) => {
-    assert.equal(new URL(url).pathname, '/functions/v1/ingest-observation', 'No raw table, external page or paid model calls');
+    // The one read allowed: the newest active capture of this listing, so unchanged prose lands nothing new.
+    if (new URL(url).pathname === '/rest/v1/vehicle_observations' && (init?.method ?? 'GET') === 'GET') {
+      reads.push(String(url)); return Response.json(options.prior ? [options.prior] : []);
+    }
+    assert.equal(new URL(url).pathname, '/functions/v1/ingest-observation', 'No raw table write, external page or paid model calls');
     const body=JSON.parse(init.body);requests.push(body);
     if(options.wait) await options.wait;
     return Response.json(options.refusal ? { success:false,error:'Synthetic intake refusal' } : options.noReceipt ? {success:true} :
       { success:true,observation_id:'00000000-0000-4000-8000-000000000002',duplicate:options.duplicate===true }, {status:options.status??200});
   }}});
-  return {client,requests};
+  return {client,requests,reads};
 }
 test('full prose is awaited through actual canonical SDK with no vehicle gap-fill',async()=>{
   let release;const wait=new Promise(resolve=>release=resolve);const f=sdk({wait});let finished=false;
@@ -48,6 +52,17 @@ test('full prose is awaited through actual canonical SDK with no vehicle gap-fil
   assert.equal(body.structured_data.source_event_time_status,'unknown');assert.equal(body.structured_data.observation_time_basis,'source_capture');
   assert.equal(body.structured_data.source_captured_at,input.capturedAt);assert.equal(body.observed_at,input.capturedAt);
   assert.equal(body.structured_data.source_completeness,'unknown');assert.equal(body.structured_data.extractor_input_truncated,false);
+});
+test('unchanged prose of the newest active capture lands nothing and returns that capture',async()=>{
+  const f=sdk({prior:{id:'00000000-0000-4000-8000-000000000009',content_text:input.text}});
+  const r=await recordListingDescription(f.client,input);
+  assert.equal(r.status,'recorded');assert.equal(r.duplicate,true);assert.equal(r.unchanged,true);
+  assert.equal(r.observation_id,'00000000-0000-4000-8000-000000000009');assert.equal(f.requests.length,0);
+  assert.equal(f.reads.length,1);const q=new URL(f.reads[0]).searchParams;
+  assert.equal(q.get('vehicle_id'),'eq.'+input.vehicleId);assert.equal(q.get('is_superseded'),'eq.false');
+  assert.equal(q.get('extraction_method'),'eq.html_description_capture');assert.equal(q.get('source_url'),'eq.'+input.sourceUrl);
+  const changed=sdk({prior:{id:'00000000-0000-4000-8000-000000000009',content_text:'Older prose.'}});
+  assert.equal((await recordListingDescription(changed.client,input)).status,'recorded');assert.equal(changed.requests.length,1);
 });
 test('same cached receipt is deterministic and SDK duplicate remains successful',async()=>{
   const f=sdk({duplicate:true});const snap={...input,captureBasis:'snapshot',snapshotId:'capture-1',snapshotCustody:{vehicleId:input.vehicleId,matched:true,sha256:input.captureSha256}};

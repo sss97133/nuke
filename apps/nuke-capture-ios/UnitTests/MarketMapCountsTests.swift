@@ -42,6 +42,38 @@ final class MarketMapCountsTests: XCTestCase {
         XCTAssertEqual(rows, [ZIPCountRow(county_fips: "32031", zip: "89501", make: nil, vehicles: 12)])
     }
 
+    func testDatedZIPPageCanContainLinkedAndUnlinkedAuctionCloses() throws {
+        let json = #"""
+        {"vehicles":[
+            {"id":"10000000-0000-4000-8000-000000000001","source":"postal","auction_close":"2026-11-28",
+             "source_url":"https://bringatrailer.com/listing/example"},
+            {"id":"10000000-0000-4000-8000-000000000002","source":"area","auction_close":"2026-11-28","source_url":null}
+        ],"after":null}
+        """#
+        let page = try JSONDecoder().decode(ZIPBrowsePage.self, from: Data(json.utf8))
+        let window = MapObservationWindow(start: AuctionLocationClock.day("2026-11-27"), end: AuctionLocationClock.day("2026-12-04"))
+        XCTAssertNoThrow(try page.validate(window: window, requestedAfter: nil))
+        XCTAssertNotNil(page.vehicles[0].listing)
+        XCTAssertNil(page.vehicles[1].listing)
+        let exclusiveEnd = MapObservationWindow(start: window.start, end: AuctionLocationClock.day("2026-11-28"))
+        XCTAssertThrowsError(try page.validate(window: exclusiveEnd, requestedAfter: nil))
+        let photo = try JSONDecoder().decode(ZIPBrowsePage.self, from: Data(json.replacingOccurrences(of: "postal", with: "photo").utf8))
+        XCTAssertThrowsError(try photo.validate(window: window, requestedAfter: nil))
+    }
+
+    func testCarsAndBidsClockKeepsTheCaseOfTheAuctionID() {
+        let lot = "carsandbids.com/auctions/3qNLl7P5/1975-porsche-911-carrera-coupe"
+        XCTAssertEqual(AuctionLocationClock.sourceKey("https://www." + lot + "/?ref=map"), lot)
+        XCTAssertNotEqual(AuctionLocationClock.sourceKey("https://" + lot.lowercased()), lot)
+    }
+
+    func testLinkedAuctionVenueMarksShipWithTheApp() throws {
+        for label in ["Bring a Trailer", "Cars & Bids"] {
+            let canonical = try XCTUnwrap(VehicleFirstScreen.sourceMarkURL(label: label))
+            XCTAssertNotNil(Bundle.main.url(forResource: canonical.deletingPathExtension().lastPathComponent, withExtension: "png"))
+        }
+    }
+
     func testMissingFunctionDetection() {
         struct Fake: Error, CustomStringConvertible { let description: String }
         XCTAssertTrue(ZIPCountFold.isMissingFunction(Fake(description: "PostgrestError(code: PGRST202, message: Could not find the function public.map_zip_counts)")))

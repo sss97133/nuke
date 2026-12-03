@@ -16,8 +16,9 @@ final class ListingBidTimelineUITests: XCTestCase {
                                  "NUKE_FIXTURE_BID_TIMELINE": mode]
         app.launch()
         let comments = app.buttons["Comments"].firstMatch
-        XCTAssertTrue(comments.waitForExistence(timeout: 20), app.debugDescription); comments.tap()
-        XCTAssertTrue(app.navigationBars["Discussion"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(comments.waitForExistence(timeout: 20), app.debugDescription)
+        waitForHittable(comments); comments.tap()
+        waitForForegroundAndElement(app, app.navigationBars["Discussion"], retap: comments)
         return app
     }
 

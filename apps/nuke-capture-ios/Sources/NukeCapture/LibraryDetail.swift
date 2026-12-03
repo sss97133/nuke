@@ -111,7 +111,7 @@ private struct LibraryDetailPage: View {
                 .foregroundStyle(.white)
                 .padding(32)
             } else if let image {
-                ZoomableImage(image: image)
+                FittedZoomableImage(image: image)
             } else if loaded {
                 Text("Original unavailable on this device")
                     .foregroundStyle(.secondary)
@@ -133,7 +133,7 @@ private struct LibraryDetailPage: View {
 /// Pinch-zoom / pan / double-tap image — UIScrollView-backed, the Photos pattern.
 /// Scrolling is DISABLED at min zoom so the page-swipe (TabView) takes over; once
 /// you zoom in, panning moves within the photo. Double-tap toggles 1× ↔ 2.5×.
-private struct ZoomableImage: UIViewRepresentable {
+struct FittedZoomableImage: UIViewRepresentable {
     let image: UIImage
 
     func makeUIView(context: Context) -> UIScrollView {

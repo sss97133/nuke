@@ -101,6 +101,19 @@ export async function recordListingDescription(supabase: any, input: {
       .or("listing_kind.is.null,listing_kind.neq.non_vehicle_item").maybeSingle();
     if (parent.error || !parent.data) return { status: "refused", reason: "Public vehicle unavailable at native intake" };
   }
+  if (!input.strictReceipt) {
+    // A live lot is recaptured every ~10 minutes and its prose rarely changes. Each identical copy landed as a new
+    // observation (2026-12-02: 4,801 captures, 1,150 distinct texts on 1,143 cars) and re-dirtied the car's model fold,
+    // which decodes every copy again (one car: 120 copies, a 6.8 s decode, the model-fold tick cancelled at 10 s).
+    // A copy is not new evidence: when the newest active capture of this listing holds the same prose, keep it.
+    const prior = await supabase.from("vehicle_observations").select("id,content_text")
+      .eq("vehicle_id", input.vehicleId).eq("kind", "listing").eq("is_superseded", false)
+      .eq("extraction_method", "html_description_capture").eq("source_url", input.sourceUrl)
+      .order("ingested_at", { ascending: false }).limit(1).maybeSingle();
+    if (!prior.error && prior.data?.id && prior.data.content_text === input.text) {
+      return { status: "recorded", observation_id: prior.data.id, duplicate: true, unchanged: true };
+    }
+  }
   const { data, error } = await supabase.functions.invoke("ingest-observation", { body });
   if (error || !data?.success || !data?.observation_id) {
     return { status: "failed", reason: error?.message || data?.error || "Description intake returned no receipt" };

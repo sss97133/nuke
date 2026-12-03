@@ -309,3 +309,150 @@ DO $$ BEGIN
 EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS board: half a keyset is refused';
 END $$;
 RESET ROLE;
+
+-- Canonical slug on page rows (20261203094300); the raw platform stays in 'source' for link rules.
+\ir ../migrations/20261203094300_classified_ask_board_canonical_slug.sql
+SET ROLE anon;
+SELECT pg_temp.ok('board: a page row carries source (raw) and source_slug (canonical)',
+  (SELECT bool_and(CASE r->>'source' WHEN 'ebay_motors' THEN r->>'source_slug' = 'ebay' ELSE r->>'source_slug' = r->>'source' END)
+          AND bool_or(r->>'source' = 'ebay_motors')
+   FROM jsonb_array_elements(public.classified_ask_board(p_hours => 720, p_limit => 200)->'rows') r));
+RESET ROLE;
+
+-- 20261203123700: unpriced dealer asks with a photo, source sweeps, places from vehicle_place_search (same listing URL),
+-- the place drain, and the board population table.
+-- guardrail-allow(center-key-fk): vehicle_place_search.vehicle_id: disposable test fixture with only the columns read
+CREATE TABLE public.vehicle_place_search (
+  vehicle_id uuid PRIMARY KEY, listing_url text, city text, state_code text, lat double precision, lng double precision,
+  place_basis text, place_spread_mi integer, is_public boolean, folded_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO public.vehicle_place_search VALUES
+  (pg_temp.v(14), 'https://www.ebay.com/itm/14', NULL, 'NC', 36.02, -79.91, 'zip3_mean', 40, true, now() - interval '3 hours'),
+  (pg_temp.v(4), 'https://www.ebay.com/itm/4', 'Raleigh', 'NC', 35.78, -78.64, 'stated_point', NULL, true, now() - interval '3 hours'),
+  -- another listing's place for vehicle 6 (not its craigslist URL): never this ask's point
+  (pg_temp.v(6), 'https://www.ebay.com/itm/66', 'Sparks', 'NV', 39.53, -119.75, 'zcta_point', NULL, true, now() - interval '3 days');
+-- Vehicle 13's unpriced GR Auto Gallery ask: its car has a photo. Its event's updated_at is behind the change cursor.
+UPDATE public.vehicles SET primary_image_url = 'https://img.example/13.jpg' WHERE id = pg_temp.v(13);
+SELECT pg_temp.ok('before: the unpriced dealer ask is not in the fold',
+  NOT EXISTS (SELECT 1 FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(13)));
+\ir ../migrations/20261203123700_classified_asks_live_more_sources_places.sql
+\ir ../migrations/20261203123700_classified_asks_live_more_sources_places.sql
+SELECT pg_temp.ok('rules: dealer rows take the photo rule and a 6 h sweep and are due; change-stream sources are swept',
+  (SELECT bool_and(admit_unpriced_with_photo AND sweep_every_hours = 6 AND swept_at IS NULL)
+   FROM public.classified_ask_sources WHERE source_platform IN ('GR Auto Gallery', 'Streetside Classics', 'classiccars'))
+  AND (SELECT bool_and(swept_at IS NOT NULL AND NOT admit_unpriced_with_photo)
+       FROM public.classified_ask_sources WHERE source_platform IN ('ebay_motors', 'craigslist')));
+SELECT pg_temp.ok('population table filled by the migration, one row per window',
+  (SELECT count(*) FROM public.classified_ask_board_population) = 6);
+UPDATE public.platform_config SET config_value = config_value || jsonb_build_object('place_cursor_at', now() - interval '1 day')
+ WHERE config_key = 'classified_asks_live_fold_state';
+UPDATE public.platform_config SET config_value = config_value || '{"reverify_vehicles": 0}' WHERE config_key = 'classified_asks_live_fold';
+SELECT public.classified_asks_live_refold();
+SELECT pg_temp.ok('place: a changed place re-folds through its own cursor, only for vehicles in the fold',
+  (SELECT (config_value->>'last_placed')::int = 2 AND (config_value->>'place_cursor_at')::timestamptz > now() - interval '4 hours'
+   FROM public.platform_config WHERE config_key = 'classified_asks_live_fold_state'));
+SELECT pg_temp.ok('place: an ask whose listing row states no point takes the place fold''s, labelled zip3_mean with its spread',
+  (SELECT latitude = 36.02 AND region_code = 'NC' AND card->>'place_basis' = 'zip3_mean' AND (card->>'place_spread_mi')::int = 40
+   FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(14)));
+SELECT pg_temp.ok('place: the listing''s own point still wins over the place fold',
+  (SELECT latitude = 36.17 AND card->>'place_basis' = 'listing_point' FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(4)));
+-- Every dealer source is swept, one a run.
+SELECT public.classified_asks_live_refold();
+SELECT public.classified_asks_live_refold();
+SELECT public.classified_asks_live_refold();
+SELECT public.classified_asks_live_refold();
+SELECT pg_temp.ok('sweep: the unpriced dealer ask with a photo is folded by its source''s sweep, unpriced',
+  (SELECT current_price IS NULL AND tier IS NULL AND card->>'image' = 'https://img.example/13.jpg'
+   FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(13)));
+SELECT pg_temp.ok('sweep: every admitted source is swept and no sweep cursor is left',
+  (SELECT bool_and(swept_at IS NOT NULL) FROM public.classified_ask_sources WHERE admitted)
+  AND (SELECT NOT config_value ? 'sweep_platform' FROM public.platform_config WHERE config_key = 'classified_asks_live_fold_state'));
+UPDATE public.vehicles SET primary_image_url = NULL WHERE id = pg_temp.v(13);
+SELECT pg_temp.ok('photo rule: without the photo the compute yields no row for it',
+  NOT EXISTS (SELECT 1 FROM public.classified_asks_live_compute(ARRAY[pg_temp.v(13)])));
+UPDATE public.vehicles SET primary_image_url = 'https://img.example/13.jpg' WHERE id = pg_temp.v(13);
+UPDATE public.classified_ask_sources SET requires_price = true WHERE source_platform = 'craigslist';
+SELECT pg_temp.ok('trigger: narrowing a rule keeps swept_at',
+  (SELECT swept_at IS NOT NULL FROM public.classified_ask_sources WHERE source_platform = 'craigslist'));
+UPDATE public.classified_ask_sources SET requires_price = false WHERE source_platform = 'craigslist';
+SELECT pg_temp.ok('trigger: widening a rule clears swept_at (the next run walks the source)',
+  (SELECT swept_at IS NULL FROM public.classified_ask_sources WHERE source_platform = 'craigslist'));
+UPDATE public.classified_ask_sources SET swept_at = now() WHERE source_platform = 'craigslist';
+SELECT pg_temp.ok('place: another listing''s place is not this ask''s point',
+  (SELECT latitude IS NULL FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(6)));
+-- The drain: vehicle 6's place fold now names its own craigslist URL, stamped before the place cursor.
+UPDATE public.vehicle_place_search SET listing_url = 'https://x.craigslist.org/6', folded_at = now() - interval '3 days'
+ WHERE vehicle_id = pg_temp.v(6);
+SELECT public.classified_asks_live_refold();
+SELECT pg_temp.ok('drain: a fold row without a point takes its listing''s place on the next run',
+  (SELECT latitude = 39.53 AND card->>'place_basis' = 'zcta_point' FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(6))
+  AND (SELECT (config_value->>'last_drained')::int = 1 FROM public.platform_config WHERE config_key = 'classified_asks_live_fold_state'));
+SELECT public.classified_asks_live_refold();
+SELECT pg_temp.ok('drain: nothing left to drain re-folds nothing; an unchanged place re-folds nothing',
+  (SELECT (config_value->>'last_drained')::int = 0 AND (config_value->>'last_placed')::int = 0
+   FROM public.platform_config WHERE config_key = 'classified_asks_live_fold_state'));
+SELECT pg_temp.ok('population: each run restates every window as the live aggregate',
+  (SELECT bool_and(p.as_of > now() - interval '1 minute'
+                   AND p.population = public.classified_ask_board_population_of(p.window_hours)->'population')
+   FROM public.classified_ask_board_population p));
+
+-- 20261203123900: the board reads the stored population; unfiltered newest pages from the index; filters stay exact.
+\ir ../migrations/20261203123900_classified_ask_board_population_fast_path.sql
+\ir ../migrations/20261203123900_classified_ask_board_population_fast_path.sql
+SET ROLE anon;
+SELECT pg_temp.ok('board: stored population and its as_of; matching is the stored asks',
+  (SELECT b->'population' = p.population AND (b->>'population_as_of')::timestamptz = p.as_of
+          AND (b->>'matching')::int = (p.population->>'asks')::int
+          AND (b->>'matching')::int = (SELECT count(*) FROM public.classified_asks_live)
+          AND (b->>'newest_seen_at')::timestamptz = p.newest_seen_at
+   FROM (SELECT public.classified_ask_board(p_hours => 720, p_limit => 5) b) x
+   JOIN public.classified_ask_board_population p ON p.window_hours = 720));
+SELECT pg_temp.ok('board: a window not stored is aggregated live',
+  (SELECT (b->>'population_as_of')::timestamptz = now() AND (b->>'matching')::int = (b->'population'->>'asks')::int
+   FROM (SELECT public.classified_ask_board(p_hours => 700, p_limit => 5) b) x));
+SELECT pg_temp.ok('board: keyset still walks every row once on the fast path',
+  (WITH RECURSIVE walk(n, b) AS (
+     SELECT 1, public.classified_ask_board(p_hours => 720, p_limit => 7)
+     UNION ALL
+     SELECT n + 1, public.classified_ask_board(p_hours => 720, p_limit => 7,
+       p_before_listed_at => (b->'next'->>'listed_at')::timestamptz, p_before_id => (b->'next'->>'id')::uuid)
+     FROM walk WHERE jsonb_typeof(b->'next') = 'object' AND n < 20)
+   SELECT count(DISTINCT r->>'event_id') = count(*) AND count(*) = (SELECT count(*) FROM public.classified_asks_live)
+   FROM walk, jsonb_array_elements(walk.b->'rows') r));
+SELECT pg_temp.ok('board: rows come newest first on the fast path',
+  (SELECT bool_and(a >= b) FROM (
+     SELECT (r->>'listed_at')::timestamptz a, lead((r->>'listed_at')::timestamptz) OVER (ORDER BY o) b
+     FROM jsonb_array_elements(public.classified_ask_board(p_hours => 720, p_limit => 200)->'rows') WITH ORDINALITY t(r, o)) z
+   WHERE b IS NOT NULL));
+SELECT pg_temp.ok('board: new_since on the fast path',
+  (SELECT (public.classified_ask_board(p_hours => 720, p_new_since => now() - interval '90 minutes')->>'new_since')::int
+          = (SELECT count(*) FROM public.classified_asks_live WHERE seen_at > now() - interval '90 minutes')));
+SELECT pg_temp.ok('board: radius search is exact and counts only rows inside it (zip3 point labelled)',
+  (SELECT (b->>'matching')::int = 1 AND b->'rows'->0->>'vehicle_id' = pg_temp.v(14)::text
+          AND b->'rows'->0->>'place_basis' = 'zip3_mean' AND (b->'rows'->0->>'distance_mi')::numeric <= 100
+          AND (b->'population'->>'asks')::int = (SELECT count(*) FROM public.classified_asks_live)
+   FROM (SELECT public.classified_ask_board(p_hours => 720, p_lat => 36.07, p_lng => -79.79, p_radius_mi => 100) b) x));
+SELECT pg_temp.ok('board: nearest sort with a point orders by distance',
+  (SELECT bool_and(a <= b) FROM (
+     SELECT (r->>'distance_mi')::numeric a, lead((r->>'distance_mi')::numeric) OVER (ORDER BY o) b
+     FROM jsonb_array_elements(public.classified_ask_board(p_hours => 720, p_lat => 36.1, p_lng => -115.1, p_sort => 'nearest',
+            p_limit => 200)->'rows') WITH ORDINALITY t(r, o)) z
+   WHERE b IS NOT NULL));
+SELECT pg_temp.ok('board: sources filter by slug, exact matching',
+  (SELECT (b->>'matching')::int = (SELECT count(*) FROM public.classified_asks_live WHERE source_platform = 'ebay_motors')
+          AND (SELECT bool_and(r->>'source' = 'ebay_motors') FROM jsonb_array_elements(b->'rows') r)
+   FROM (SELECT public.classified_ask_board(p_hours => 720, p_limit => 200, p_sources => ARRAY['ebay']) b) x));
+SELECT pg_temp.ok('board: page rows keep what the listing says and the canonical slug',
+  (SELECT bool_and(r->>'listing_mileage' = '65000' AND r->>'title_status' = 'clean' AND r->>'source_slug' = 'ebay')
+   FROM jsonb_array_elements(public.classified_ask_board(p_hours => 720, p_regions => ARRAY['NV'])->'rows') r
+   WHERE r->>'vehicle_id' = pg_temp.v(4)::text));
+DO $$ BEGIN
+  PERFORM public.classified_ask_board_population_refresh();
+  RAISE EXCEPTION 'anon refreshed the population';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS anon cannot refresh the population';
+END $$;
+RESET ROLE;
+UPDATE public.classified_ask_board_population SET as_of = now() - interval '1 hour' WHERE window_hours = 72;
+SET ROLE anon;
+SELECT pg_temp.ok('board: a stale stored window falls back to the live aggregate',
+  (SELECT (b->>'population_as_of')::timestamptz = now() FROM (SELECT public.classified_ask_board(p_hours => 72) b) x));
+RESET ROLE;

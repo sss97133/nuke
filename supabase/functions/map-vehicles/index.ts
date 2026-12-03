@@ -9,7 +9,7 @@ import {
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { cellsAsOf, cellsCanAnswer, cellsClusterSql, cellsHistogramSql, readWithin } from "./cells.ts";
-import { zipPageSize, zipSearchQuery } from "./zipSearch.ts";
+import { zipBrowseQuery, zipPageSize, zipSearchQuery } from "./zipSearch.ts";
 import { areaSql, areasSql, bySourceSql, parseArea, parseAreas, shapeAreas, type AreaRow } from "./facts.ts";
 
 const STATE_BY_FIPS: Record<string, string> = {
@@ -103,16 +103,20 @@ Deno.serve(async (req) => {
     const mode = params.mode ?? (params.bbox ? "points" : "state");
 
     if (mode === "zip_vehicles") {
-      let query: ReturnType<typeof zipSearchQuery>;
-      try { query = zipSearchQuery(params); }
+      const browse = params.query === undefined;
+      let query: ReturnType<typeof zipSearchQuery | typeof zipBrowseQuery>;
+      try { query = browse ? zipBrowseQuery(params) : zipSearchQuery(params); }
       catch (e) { return json({ error: (e as Error).message }, rlHdrs, 400); }
       const pool = new Pool((Deno.env.get("NUKE_DB_POOL_URL") || Deno.env.get("SUPABASE_DB_URL"))!, 1, true);
       try {
         const conn = await pool.connect();
         try {
-          const { rows } = await readWithin<{ id: string }>(conn, query.text, query.args, "5s");
+          const { rows } = await readWithin<{ id: string; year?: number; auction_close?: string }>(conn, query.text, query.args, "5s");
           const page = rows.slice(0, zipPageSize);
-          return json({ vehicles: page, after: rows.length > page.length ? page[page.length - 1].id : null }, rlHdrs);
+          const last = page[page.length - 1];
+          const after = rows.length <= page.length ? null :
+            browse ? `${last.auction_close ?? last.year ?? -2147483648}:${last.id}` : last.id;
+          return json({ vehicles: page, after }, rlHdrs);
         } finally { conn.release(); }
       } finally { await pool.end(); }
     }

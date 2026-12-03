@@ -13,7 +13,8 @@ final class BrowseFollowUITests: XCTestCase {
         app.launch()
         let follow = app.buttons["Follow"].firstMatch
         waitForForegroundAndElement(app, follow)
-        for _ in 0..<4 where !follow.isHittable { app.swipeUp() }
+        waitForHittable(follow)
+        for _ in 0..<4 where !follow.isHittable { app.swipeUp(); waitForHittable(follow, timeout: 2) }
         XCTAssertTrue(follow.isHittable)
         return app
     }

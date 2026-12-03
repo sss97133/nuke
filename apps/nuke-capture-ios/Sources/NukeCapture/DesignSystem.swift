@@ -545,6 +545,8 @@ struct NukeVehicleCard<Footer: View>: View {
     /// Starlight over the foil while the lot is open (`CardFoilLive.strength`).
     var live: Double? = nil
     var showsChevron = false
+    /// Discovery tiles keep the full recorded model readable at larger type.
+    var expandsIdentity = false
     /// Replaces the photo (Explore's pager, a garage reel). The caller sizes and clips it.
     var media: AnyView? = nil
     /// A tap on the name block; the media keeps its own taps.
@@ -663,7 +665,7 @@ struct NukeVehicleCard<Footer: View>: View {
         VStack(alignment: .leading, spacing: size == .tile || size == .searchRecord ? 2 : NukeSpace.xs) {
             if showsIdentity {
                 Group {
-                    if size == .searchResult || size == .searchRecord {
+                    if expandsIdentity || size == .searchResult || size == .searchRecord {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: NukeSpace.sm) { identityParts }.fixedSize()
                             VStack(alignment: .leading, spacing: 2) { identityParts }
@@ -680,7 +682,8 @@ struct NukeVehicleCard<Footer: View>: View {
             Text(shownName)
                 .font(nameFont)
                 .foregroundStyle(.primary)
-                .lineLimit(size == .searchResult || size == .searchRecord ? nil : 2)
+                .lineLimit(expandsIdentity || size == .searchResult || size == .searchRecord ? nil : 2)
+                .fixedSize(horizontal: false, vertical: expandsIdentity)
                 .multilineTextAlignment(.leading)
                 .accessibilityLabel(Text(name))
             if let detail = NukeDisplay.text(detail) {

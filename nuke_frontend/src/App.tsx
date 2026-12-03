@@ -23,6 +23,9 @@ import { useAuth } from './hooks/useAuth';
 const HomePage = React.lazy(() => import('./pages/HomePage'));
 const LandingPage = React.lazy(() => import('./pages/landing/LandingPage'));
 const ProductPage = React.lazy(() => import('./pages/landing/ProductPage'));
+const WorkingConceptFolio = React.lazy(() => import('./pages/vehicle-profile/WorkingConceptFolio'));
+const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
+const conceptAddress = new RegExp('^/vehicle/(' + uuid + ')/?#working-concept-(' + uuid + ')$', 'i');
 const OneMap = React.lazy(() => import('./components/map/OneMap'));
 const VehicleShowcase = React.lazy(() => import('./pages/showcase/VehicleShowcase'));
 const DeckPage = React.lazy(() => import('./pages/DeckPage'));
@@ -70,11 +73,18 @@ function HomeGate() {
  */
 function RoutedApp() {
   const location = useLocation();
+  const concept = (location.pathname + location.hash).match(conceptAddress);
 
   // First-party funnel analytics: one page_view per route change (app_events)
   React.useEffect(() => {
     track('page_view');
   }, [location.pathname]);
+
+  if (concept) return <ErrorBoundary resetKeys={[concept[0]]}><AuthErrorBoundary>
+    <Suspense fallback={<p role="status">Opening the concept…</p>}>
+      <WorkingConceptFolio key={concept[0]} vehicleId={concept[1].toLowerCase()} revisionId={concept[2].toLowerCase()} />
+    </Suspense>
+  </AuthErrorBoundary></ErrorBoundary>;
 
   return (
     <>

@@ -14,7 +14,8 @@ final class BrowseDiscussionUITests: XCTestCase {
         app.launch()
         let comments = app.buttons["Comments"].firstMatch
         waitForForegroundAndElement(app, comments)
-        for _ in 0..<4 where !comments.isHittable { app.swipeUp() }
+        waitForHittable(comments)
+        for _ in 0..<4 where !comments.isHittable { app.swipeUp(); waitForHittable(comments, timeout: 2) }
         XCTAssertTrue(comments.isHittable); comments.tap()
         waitForForegroundAndElement(app, app.navigationBars["Discussion"], retap: comments)
         return app
