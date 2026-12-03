@@ -57,6 +57,7 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
 \i supabase/migrations/20261203040000_vehicle_place_search_words_trgm.sql
 \i supabase/migrations/20261203040500_search_vehicles_region_word_key.sql
 \i supabase/migrations/20261203061000_vehicle_place_search_folded_at_index.sql
+\i supabase/migrations/20261203064500_vehicle_place_search_unplaced_index.sql
 
 -- vehicles: a1 Bronco in Austin TX (point), a2 Bronco stated only "TX" (eBay ZIP3-like, no point), a3 Bronco in Las Vegas
 -- (point), a4 F-250 pickup near Las Vegas (Henderson), a5 1950 Chevrolet 3100 Truck no body style in Pahrump (~60 mi),
@@ -192,3 +193,6 @@ SELECT pg_temp.ok('a refold with no change writes no row, so folded_at is a chan
 SELECT pg_temp.ok('downstream folds walk (folded_at, vehicle_id)',
   EXISTS (SELECT FROM pg_indexes WHERE indexname = 'vehicle_place_search_folded_at'
           AND indexdef LIKE '%(folded_at, vehicle_id)%'));
+SELECT pg_temp.ok('the state-only rows a radius reports as unplaced have their own partial index',
+  EXISTS (SELECT FROM pg_indexes WHERE indexname = 'vehicle_place_search_state_unplaced'
+          AND indexdef LIKE '%(state_code)%' AND indexdef LIKE '%lat IS NULL%'));
