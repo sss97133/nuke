@@ -2,7 +2,7 @@
 //   node --test scripts/ci/merge-train.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { definedObjects, plainIndexes, isMergeFromMain } from './merge-train.mjs';
+import { definedObjects, plainIndexes, isMergeFromMain, lockHeld } from './merge-train.mjs';
 
 test('functions, views, policies and triggers are named the same way across files', () => {
   const sql = `-- create function public.ignored()
@@ -52,4 +52,15 @@ test('bringing main in never restarts the idle clock; real commits do', () => {
   assert.ok(!isMergeFromMain('fix(frontend): type the refused-car upload fallback'));
   assert.ok(!isMergeFromMain('feat: maintain the domain list'));
   assert.ok(!isMergeFromMain(undefined));
+});
+
+test('a lock holds only while its tick is alive and young', () => {
+  const now = 1_800_000_000_000;
+  assert.equal(lockHeld(`${now - 60e3} 123`, now, () => true).held, true);
+  assert.equal(lockHeld(`${now - 60e3} 123`, now, () => false).held, false);
+  assert.equal(lockHeld(`${now - 50 * 60e3} 123`, now, () => true).held, true);
+  assert.equal(lockHeld(`${now - 200 * 60e3} 123`, now, () => true).held, false);
+  assert.equal(lockHeld(`${now - 50 * 60e3}`, now, () => false).held, false);
+  assert.equal(lockHeld(`${now - 60e3}`, now, () => false).held, true);
+  assert.equal(lockHeld('garbage', now).held, false);
 });

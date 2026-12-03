@@ -78,6 +78,21 @@ const HOLD_TITLE = /do not merge|not applied|^concept\(/i;
 // "merge origin/main; keep both ...") is upkeep, not new work: it never restarts the idle clock. 2026-12-02: a fixer
 // agent's merge-from-main pushes at 06:00Z restarted the 6 h clock on 21 of 55 open PRs, so none could land until noon.
 const MERGE_FROM_MAIN = /^merge\b.*\b(origin\/)?main\b/i;
+// LOCK is "<ms> <pid>". A tick killed from outside (launchd, a sleeping Mac, SIGKILL) never reaches its finally, and the
+// old 5 h age rule then froze the train: 2026-12-03 01:07Z a tick died holding LOCK and every tick until 01:40Z skipped.
+// The lock holds while its process is alive (a tick can wait on deploy runs, so up to LOCK_LIVE_MIN) and is released at
+// once when that process is gone; a lock without a pid (the old format) holds for LOCK_NOPID_MIN.
+const LOCK_LIVE_MIN = 180, LOCK_NOPID_MIN = 45;
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+export function lockHeld(text, now = Date.now(), isAlive = alive) {
+  const [msText, pidText] = String(text ?? '').trim().split(/\s+/);
+  const ms = Number(msText), pid = pidText ? Number(pidText) : null;
+  if (!Number.isFinite(ms)) return { held: false, pid, reason: 'unreadable' };
+  const min = (now - ms) / 6e4, max = pid ? LOCK_LIVE_MIN : LOCK_NOPID_MIN;
+  if (min >= max) return { held: false, pid, reason: `older than ${max} min` };
+  if (pid && !isAlive(pid)) return { held: false, pid, reason: 'process gone' };
+  return { held: true, pid };
+}
 export const isMergeFromMain = (headline) => MERGE_FROM_MAIN.test(headline ?? '');
 
 // SQL objects a migration defines: a later file that defines the same one replaces it.
@@ -207,8 +222,12 @@ function label(n, name, comment) {
 
 async function main() {
   if (existsSync(HALT)) { log({ halted: readFileSync(HALT, 'utf8').trim() }); return; }
-  if (existsSync(LOCK) && hoursAgo(new Date(Number(readFileSync(LOCK, 'utf8'))).toISOString()) < 5) { log({ skip: 'another tick holds the lock' }); return; }
-  writeFileSync(LOCK, String(Date.now()));
+  if (existsSync(LOCK)) {
+    const held = lockHeld(readFileSync(LOCK, 'utf8'));
+    if (held.held) { log({ skip: 'another tick holds the lock', pid: held.pid }); return; }
+    log({ stale_lock: held.reason, pid: held.pid });
+  }
+  writeFileSync(LOCK, `${Date.now()} ${process.pid}`);
   try {
     if (!existsSync(REPO_DIR)) sh('git', ['-C', join(homedir(), 'nuke'), 'worktree', 'add', '--detach', REPO_DIR, 'origin/main'], { cwd: homedir() });
     git('fetch', '-q', 'origin', 'main');
