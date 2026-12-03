@@ -10,10 +10,10 @@ END $$;
 DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF; END $$;
 DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF; END $$;
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, vin text, is_public boolean DEFAULT true, deleted_at timestamptz);
-CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid, observed_at timestamptz,
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), observed_at timestamptz,
   ingested_at timestamptz DEFAULT now(), extraction_method text, structured_data jsonb,
   is_superseded boolean DEFAULT false, superseded_by uuid, is_public boolean DEFAULT true);
-CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, vehicle_id uuid, image_url text DEFAULT 'https://example.invalid/photo.jpg',
+CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), image_url text DEFAULT 'https://example.invalid/photo.jpg',
   thumbnail_url text, medium_url text, is_sensitive boolean DEFAULT false, is_document boolean DEFAULT false,
   is_duplicate boolean DEFAULT false, is_superseded boolean DEFAULT false, superseded_by uuid,
   eligible boolean DEFAULT true, is_public boolean DEFAULT true);
