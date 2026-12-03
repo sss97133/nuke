@@ -33,13 +33,13 @@ function handler(pages: any[][]) {
   const request = (body: any) => serve(new Request('https://fixture.test/feed-query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
   return { request, reads };
 }
-const row = (i: number, org: string | null) => ({
+const row = (i: number, org: string | null) => ({ display_price: 1000,
   vehicle_id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, origin_organization_id: org,
   feed_rank_score: 100 - i, created_at: '2026-12-01T00:00:00+00:00', event_at: '2026-12-01T00:00:00+00:00',
 });
 
-it('excludes dealers from fetched rows and keeps reading past a dealer run', async () => {
-  const first = [row(1, OTHER), row(2, DEALER), row(3, DEALER)];
+it('excludes dealers, not rows without an organization, and keeps reading past a dealer run', async () => {
+  const first = [row(1, null), row(2, DEALER), row(3, DEALER)];
   const second = [row(4, OTHER), row(5, OTHER)];
   const h = handler([first, second]);
   const response = await h.request({ sort: 'feed_rank', limit: 2 });
@@ -47,7 +47,8 @@ it('excludes dealers from fetched rows and keeps reading past a dealer run', asy
   const feed = h.reads.filter(r => r.table === 'vehicle_valuation_feed');
   expect(feed).toHaveLength(2);
   for (const r of feed) {
-    expect(r.clauses).toContainEqual(['not', 'origin_organization_id', 'is', null]);
+    expect(r.clauses.some(c => c[1] === 'origin_organization_id')).toBe(false);
+    expect(r.clauses).toContainEqual(['or', 'has_photos.eq.true,primary_image_url.not.is.null,display_price.not.is.null']);
     expect(r.clauses.some(c => c[0] === 'not' && c[2] === 'in')).toBe(false);
   }
   expect(feed[0].clauses).toContainEqual(['limit', 3]);

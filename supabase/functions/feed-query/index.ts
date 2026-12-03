@@ -305,11 +305,13 @@ Deno.serve(async (req) => {
     // (see page()), not in SQL. PostgREST's not.in becomes NOT origin_organization_id = ANY(<156 ids>), which the
     // planner estimated at 1 row of 805,000, so each "newest" stream seq-scanned the whole view: 54,364 buffers
     // (425 MB) per stream per call, 5.4 s mean, 44 GB of reads 2026-12-02 20:05Z to 2026-12-03 07:40Z. Without it
-    // the same reads walk idx_vvf_event_at / idx_vvf_created: 155 and 1,226 buffers. NOT ... = ANY also dropped
-    // rows with no origin organization (21% of the view); the null check keeps exactly that behaviour.
-    if (!showDealers && dealerIds.length > 0) {
-      query = query.not("origin_organization_id", "is", null);
-    }
+    // the same reads walk idx_vvf_event_at / idx_vvf_created. A row with no origin organization is not a dealer row:
+    // NOT ... = ANY dropped those 170,553 rows (21% of the view) only through SQL NULL semantics, so they are shown.
+
+    // A card needs a photo or a price. Rows with neither are left out whatever their origin (2026-12-03: 50,230 of
+    // the no-organization rows and 32,211 of the rest). A 50-row spread sample of no-organization rows read as anon
+    // was all public, undeleted listing_kind 'vehicle', and 18 of 50 had neither a photo nor a price.
+    query = query.or("has_photos.eq.true,primary_image_url.not.is.null,display_price.not.is.null");
 
     // Quality floor
     const qualityMinPrice = body.min_price ?? 500;
