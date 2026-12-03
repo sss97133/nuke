@@ -493,3 +493,8 @@ SELECT pg_temp.ok('cards: a stated end still cuts a sighting',
 SELECT pg_temp.ok('fold: vacuumed at 2% of rows, analyzed at 5%',
   (SELECT reloptions @> ARRAY['autovacuum_vacuum_scale_factor=0.02', 'autovacuum_analyze_scale_factor=0.05']
    FROM pg_class WHERE oid = 'public.classified_asks_live'::regclass));
+
+-- 20261203195100: the card run walks 12 pages, landings stay at 3.
+\ir ../migrations/20261203195100_craigslist_cards_canary_pages.sql
+SELECT pg_temp.ok('cards: 12 pages, 3 landings a run',
+  (SELECT config_value->>'max_pages' = '12' AND config_value->>'max_land' = '3' FROM public.platform_config WHERE config_key = 'craigslist_cards'));
