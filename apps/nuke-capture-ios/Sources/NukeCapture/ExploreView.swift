@@ -279,12 +279,23 @@ struct ExploreView: View {
                         .searchPresentationToolbarBehavior(.avoidHidingContent)
                         .toolbarBackgroundVisibility(.hidden, for: .navigationBar, .tabBar)
                 } else {
-                    Group {
-                        if isSearching { searchResults } else { marketLanding }
+                    // Every section has the same one bar: the section menu leading, search trailing (a glass
+                    // circle until tapped). No title row, no segmented row, nothing floating over the content.
+                    GeometryReader { geometry in
+                        Group {
+                            if isSearching { searchResults } else { marketLanding }
+                        }
+                        .toolbar {
+                            if !usesSideRail(geometry) || isSearching {
+                                ToolbarItem(placement: .topBarLeading) { sectionMenu }
+                            }
+                            DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
+                        }
                     }
-                    .navigationTitle("Explore")
+                    .navigationTitle("")
                     .navigationBarTitleDisplayMode(.inline)
-                    .searchable(text: $query, prompt: "Search cars: year, make or model")
+                    .searchable(text: $query, placement: .toolbar, prompt: "Search cars: year, make or model")
+                    .searchToolbarBehavior(.minimize)
                 }
             }
             .navigationDestination(for: VehicleHeaderRow.self) { v in
@@ -318,7 +329,7 @@ struct ExploreView: View {
 
     private var mapLanding: some View {
         GeometryReader { geometry in
-            let rail = usesSideRail(geometry.size)
+            let rail = usesSideRail(geometry)
             ZStack(alignment: .topLeading) {
                 marketLanding.accessibilityHidden(isSearching)
                 if isSearching {
@@ -337,27 +348,32 @@ struct ExploreView: View {
             }
             .toolbar {
                 if !rail || isSearching {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Menu {
-                            Picker("Explore section", selection: Binding(get: { landingMode }, set: selectSection)) {
-                                ForEach(Self.sections, id: \.mode) { section in
-                                    Label(section.title, systemImage: section.symbol).tag(section.mode)
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("Map")
-                                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-                            }
-                        }
-                        .menuIndicator(.hidden)
-                        .accessibilityLabel("Explore section, Map")
-                        .accessibilityIdentifier("explore.map.sections")
-                    }
+                    ToolbarItem(placement: .topBarLeading) { sectionMenu }
                 }
                 DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
             }
         }
+    }
+
+    /// The section switcher, the same control in every section: the section's name with a chevron, opening the
+    /// five sections. Where the device gives a trailing column (iPhone landscape, iPhone Duo) the rail holds them.
+    private var sectionMenu: some View {
+        let title = Self.sections.first { $0.mode == landingMode }?.title ?? "Explore"
+        return Menu {
+            Picker("Explore section", selection: Binding(get: { landingMode }, set: selectSection)) {
+                ForEach(Self.sections, id: \.mode) { section in
+                    Label(section.title, systemImage: section.symbol).tag(section.mode)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(title).fontWeight(.semibold)
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+            }
+        }
+        .menuIndicator(.hidden)
+        .accessibilityLabel("Explore section, \(title)")
+        .accessibilityIdentifier("explore.sections")
     }
 
     private func selectSection(_ mode: LandingMode) {
@@ -369,29 +385,35 @@ struct ExploreView: View {
         landingMode = mode
     }
 
-    private func usesSideRail(_ size: CGSize) -> Bool {
-        size.width >= 600 && size.width > size.height && !resultTypeSize.isAccessibilitySize
+    /// The rail replaces the menu on a wide landscape screen, and wherever the system leaves a trailing column
+    /// (iPhone landscape, the iPhone Duo's status column) that would otherwise stay empty.
+    private func usesSideRail(_ geometry: GeometryProxy) -> Bool {
+        guard !resultTypeSize.isAccessibilitySize else { return false }
+        let size = geometry.size
+        return (size.width >= 600 && size.width > size.height) || geometry.safeAreaInsets.trailing >= 54
     }
 
     private var marketLanding: some View {
         GeometryReader { geometry in
-            let rail = usesSideRail(geometry.size)
-            let top: CGFloat = rail ? 4 : 52
-            ZStack(alignment: rail ? .trailing : .top) {
+            let rail = usesSideRail(geometry)
+            // In the system's trailing column the rail costs the content nothing; elsewhere it reserves 58 pt.
+            let column = geometry.safeAreaInsets.trailing
+            let inColumn = rail && column >= 54
+            ZStack(alignment: inColumn ? .bottomTrailing : .trailing) {
                 Group {
                     switch landingMode {
                     case .metros: metroList
                     case .map: MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas, searchAll: { allAreas = true })
                     // The one market treemap: confirmed-sale dollars, makes as glass groups with
                     // their families inside, drilled in place (LedgerMap.swift + GlassTreemap.swift).
-                    case .treemap: LedgerMapView().padding(.top, top)
-                    case .feed: ExploreFeedView().padding(.top, top)
-                    case .live: LiveBoardView().padding(.top, top)
-                    case .listings: CapturedListingsView().padding(.top, top)
+                    case .treemap: LedgerMapView()
+                    case .feed: ExploreFeedView()
+                    case .live: LiveBoardView()
+                    case .listings: CapturedListingsView()
                     }
                 }
                 .environment(\.exploreHasSideRail, rail)
-                .padding(.trailing, rail ? 58 : 0)
+                .padding(.trailing, rail && !inColumn ? 58 : 0)
 
                 if rail {
                     ScrollView(.vertical) {
@@ -419,14 +441,9 @@ struct ExploreView: View {
                     .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
                     .frame(width: 50, height: min(geometry.size.height, 226))
                     .glassEffect(.regular, in: .capsule)
-                    .padding(.trailing, 4)
-                } else if landingMode != .map {
-                    Picker("View", selection: $landingMode) {
-                        ForEach(Self.sections, id: \.mode) { section in Text(section.title).tag(section.mode) }
-                    }
-                    .pickerStyle(.segmented)
-                    .glassEffect(.regular, in: .capsule)
-                    .padding(.horizontal, 12).padding(.top, 4)
+                    // Centred in the column, at its foot (the status items sit at its head).
+                    .offset(x: inColumn ? (column + 50) / 2 : 0)
+                    .padding(.trailing, inColumn ? 0 : 4)
                 }
             }
         }
