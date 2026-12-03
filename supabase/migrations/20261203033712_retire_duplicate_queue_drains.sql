@@ -1,4 +1,4 @@
--- Retire the last two per-minute duplicate drains of the metric and completion queues (20261203033000).
+-- Retire the last two per-minute duplicate drains of the metric and completion queues (20261203033712).
 -- drain-vehicle-derived-queues is the survivor. Two cron.job rows paused; no function changes; nothing dropped.
 --
 -- WHY. Each queue has two drainers. drain-vehicle-derived-queues (*/2, 30 s budget) drains metric, stats and completion
