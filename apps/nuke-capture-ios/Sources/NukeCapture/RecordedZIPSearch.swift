@@ -123,8 +123,18 @@ struct RecordedZIPSearch: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             ViewThatFits(in: .horizontal) {
-                HStack { scopeLinks }
-                VStack(alignment: .leading, spacing: 0) { scopeLinks }
+                HStack {
+                    mapLink
+                    if wide { scopeDates }
+                    Spacer(minLength: 0)
+                    allAreasLink
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    mapLink
+                    if wide { scopeDates }
+                    allAreasLink
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, NukeSpace.lg)
             .background(Color(.systemGroupedBackground))
@@ -161,7 +171,7 @@ struct RecordedZIPSearch: View {
         }
     }
 
-    @ViewBuilder private var scopeLinks: some View {
+    private var mapLink: some View {
         Button(action: showMap) {
             Label("ZIP \(zip)", systemImage: "map")
                 .fontWeight(.semibold)
@@ -170,8 +180,9 @@ struct RecordedZIPSearch: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("explore.search.zipMap")
         .accessibilityHint("Show the selected area on the map")
-        if wide { scopeDates }
-        Spacer(minLength: 0)
+    }
+
+    private var allAreasLink: some View {
         Button(action: searchAll) {
             Text("Search all areas").frame(minHeight: NukeSize.minTap)
         }
