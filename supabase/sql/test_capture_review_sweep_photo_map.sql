@@ -21,6 +21,11 @@ DO $$ BEGIN
   IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role; END IF;
 END $$;
 
+-- guardrail-allow(center-key-fk): vehicle_images.vehicle_id: disposable PG17 stand-in of a live table; only the columns the sweep reads
+-- guardrail-allow(center-key-fk): capture_set_review.to_vehicle_id: disposable PG17 stand-in of a live table; only the columns the sweep reads
+-- guardrail-allow(center-key-fk): capture_set_links.image_id: disposable PG17 stand-in of a live table; only the columns the sweep reads
+-- guardrail-allow(center-key-fk): capture_set_links.vehicle_id: disposable PG17 stand-in of a live table; only the columns the sweep reads
+-- guardrail-allow(center-key-fk): capture_document_pages.image_id: disposable PG17 stand-in of a live table; only the columns the sweep reads
 CREATE TABLE public.vehicle_images(id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid, taken_at timestamptz);
 CREATE INDEX ON public.vehicle_images (user_id, taken_at);
 CREATE TABLE public.capture_set_review(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid, user_id uuid, set_key text,
