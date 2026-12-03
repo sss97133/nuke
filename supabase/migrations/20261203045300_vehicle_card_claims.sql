@@ -15,9 +15,11 @@
 --                        those two claims, and its citation (observation id, URL, observed_at, the observation's trust).
 --                        Claims stay claims: the card labels them the seller's.
 --   card_claim_state     the walk's watermark over vehicle_observations (kind listing, by ingested_at, id).
--- Job card-claims (every minute): card_claims_run(10000) walks the next 10,000 listing observations past the watermark
--- (idx_observations_kind_time; 10,000 rows in 3.2 s, about 5% html_parse, measured 2026-12-03) and folds the html_parse
--- ones. The walk starts 14 days back (~420k listing observations, about 45 minutes of runs), which covers the 72-hour board.
+-- Job card-claims (every 2 minutes): card_claims_run(5000) walks the next 5,000 listing observations past the watermark
+-- (idx_observations_kind_time; 2,000 cold rows read in 1.2 s, about 5% html_parse, measured 2026-12-03) and folds the
+-- html_parse ones. The walk starts 4 days back (~120k listing observations, about 50 minutes of runs), which covers the
+-- 72-hour board; steady state is ~30k listing observations a day, ~40 a run. The cadence is gentle on purpose: a
+-- per-minute catch-up fold on card-numbers competed with the feed for disk on 2026-12-03 (#4358).
 -- Observations matching an active private shape (vehicle_observation_private_shapes) or superseded are skipped.
 --
 -- vehicle_card_face reads the fold and gains: the headline falls back to the cylinder count before the year; stats carry
@@ -56,7 +58,7 @@ CREATE TABLE IF NOT EXISTS public.card_claim_state (
 );
 COMMENT ON TABLE public.card_claim_state IS
   'The card-claims job''s watermark over listing observations (ingested_at, id) and its first catch-up. Writer: card_claims_run().';
-INSERT INTO public.card_claim_state (id, watermark_at) VALUES (true, now() - interval '14 days') ON CONFLICT DO NOTHING;
+INSERT INTO public.card_claim_state (id, watermark_at) VALUES (true, now() - interval '4 days') ON CONFLICT DO NOTHING;
 
 -- The engine phrase a listing's text names, as written, with its displacement in litres; NULL when the text names none
 -- or names two different displacements.
@@ -213,8 +215,8 @@ COMMENT ON FUNCTION public.card_claims_run(integer) IS
 DO $sched$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'card-claims') THEN
-    PERFORM cron.schedule('card-claims', '* * * * *',
-      $c$SET client_min_messages = error; SET statement_timeout = '45s'; SELECT public.card_claims_run(10000)$c$);
+    PERFORM cron.schedule('card-claims', '*/2 * * * *',
+      $c$SET client_min_messages = error; SET statement_timeout = '45s'; SELECT public.card_claims_run(5000)$c$);
   END IF;
 END $sched$;
 
