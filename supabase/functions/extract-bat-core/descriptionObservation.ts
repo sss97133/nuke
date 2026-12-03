@@ -111,7 +111,7 @@ export async function recordListingDescription(supabase: any, input: {
       .eq("extraction_method", "html_description_capture").eq("source_url", input.sourceUrl)
       .order("ingested_at", { ascending: false }).limit(1).maybeSingle();
     if (!prior.error && prior.data?.id && prior.data.content_text === input.text) {
-      return { status: "unchanged", observation_id: prior.data.id, duplicate: true };
+      return { status: "recorded", observation_id: prior.data.id, duplicate: true, unchanged: true };
     }
   }
   const { data, error } = await supabase.functions.invoke("ingest-observation", { body });

@@ -37,7 +37,9 @@ function equal(actual: unknown, expected: unknown, label: string) {
 Deno.test("an unchanged recapture keeps the newest capture and lands nothing", async () => {
   const c = client({ id: "prior-observation", content_text: "Same prose." });
   const r: any = await recordListingDescription(c, input("Same prose."));
-  equal(r.status, "unchanged", "status");
+  equal(r.status, "recorded", "status");
+  equal(r.duplicate, true, "duplicate");
+  equal(r.unchanged, true, "unchanged");
   equal(r.observation_id, "prior-observation", "observation id");
   equal(c.invoked.length, 0, "ingest calls");
   equal(c.filters.vehicle_id, VEHICLE, "lookup vehicle");
