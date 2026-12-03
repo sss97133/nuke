@@ -18,7 +18,7 @@ import { writeObservation } from "../_shared/observationWriter.ts";
 import { isGarbageMake } from "../_shared/normalizeVehicle.ts";
 import { handleDirect as landDirect, type DirectInput } from "./direct.ts";
 import { handleBrowserCapture } from "./capture.ts";
-import { integrateListings, type IntegrationDeps, type IntegrationReceipt, type LandedResult } from "./integrate.ts";
+import { batchIntegrationArgs, integrateListings, type DirectLandingOutcome, type IntegrationDeps, type IntegrationReceipt, type LandedResult } from "./integrate.ts";
 import { landClassifiedListing } from "../ingest/classifiedEvent.ts";
 import { vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-facebook-marketplace");
@@ -558,6 +558,7 @@ async function handleBatch(body: BatchInput) {
 
   const source = body.source || "facebook_saved";
   const results = { total: items.length, created: 0, updated: 0, skipped: 0, errors: 0 };
+  const outcomes: DirectLandingOutcome[] = [];
 
   for (const item of items) {
     try {
@@ -587,6 +588,7 @@ async function handleBatch(body: BatchInput) {
 
       const resp = await handleDirect(directInput);
       const respBody = await resp.json();
+      outcomes.push({ item: directInput, ok: resp.ok && !!respBody.success, result: respBody });
 
       if (!resp.ok || !respBody.success) {
         results.errors++;
@@ -601,10 +603,18 @@ async function handleBatch(body: BatchInput) {
     }
   }
 
+  // Custody is acknowledged per item above; integration now connects the batch's landed
+  // listings to the graph (promotion, classified event, place, seller identity), the same
+  // pass browser captures get. It never undoes custody: integrate() isolates its failures,
+  // and the source_intake ceiling inside integrateListings still bounds promotion.
+  const args = batchIntegrationArgs(outcomes);
+  const integration = await integrate(args.items, args.landed);
+
   return jsonResponse({
     success: results.errors === 0,
     source,
     ...results,
+    integration,
     message: `Synced ${results.created} new, ${results.updated} existing, ${results.skipped} skipped, ${results.errors} errors`,
   });
 }

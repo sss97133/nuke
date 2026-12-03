@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { integrateListings, placeRow, sellerKey, type IntegrationDeps } from "./integrate.ts";
+import { batchIntegrationArgs, integrateListings, placeRow, sellerKey, type IntegrationDeps } from "./integrate.ts";
 
 // A minimal PostgREST stand-in: select/eq/is/maybeSingle/insert/update over in-memory rows.
 class Db {
@@ -201,4 +201,39 @@ Deno.test("the owner's intake ceiling bounds promotion; switched off, nothing is
   const off = await integrateListings(items.slice(2), landed.slice(2), deps, at);
   assert.equal(calls.ingest.length, 1, "no ingest call while intake is off");
   assert.equal(off.deferred, 1);
+});
+
+Deno.test("batchIntegrationArgs keeps only landings that took custody, in order, keyed by facebook_id", () => {
+  const mk = (fb: string) => ({ mode: "direct", facebook_id: fb, title: "1970 Chevrolet chevelle" }) as any;
+  const { items, landed } = batchIntegrationArgs([
+    { item: mk("101"), ok: true, result: { listing_id: "LA", vehicle_id: null, listing_landed: true, observation_landing: { observation_id: null } } },
+    { item: mk("102"), ok: false, result: { listing_id: "LB", vehicle_id: null, listing_landed: true } },
+    { item: mk("103"), ok: true, result: null },
+    { item: mk("104"), ok: true, result: { listing_id: "LD", vehicle_id: "veh-d", listing_landed: true } },
+    { item: mk("105"), ok: true, result: { vehicle_id: null, listing_landed: true } },
+  ]);
+  assert.deepEqual(items.map((i) => i.facebook_id), ["101", "104"]);
+  assert.deepEqual(landed.map((l) => [l.facebook_id, l.listing_id]), [["101", "LA"], ["104", "LD"]]);
+  assert.equal(landed[1].vehicle_id, "veh-d");
+});
+
+Deno.test("a saved-items batch integrates like a capture packet: promotion for the titled, an event for the linked, nothing for the failed landing", async () => {
+  const { db, calls, deps } = harness(async (batch) => batch.map(() => ({ status: "created", vehicle_id: "veh-new" })));
+  listing(db, "L10", "201"); listing(db, "L11", "202", "veh-old");
+  const mk = (fb: string, title: string) => ({ mode: "direct", facebook_id: fb, title,
+    parsed_year: 1973, parsed_make: "Volkswagen", parsed_model: "super beetle",
+    agent_context: { agent_id: "fb-saved-sync", session_type: "facebook_saved" } }) as any;
+  const { items, landed } = batchIntegrationArgs([
+    { item: mk("201", "1973 Volkswagen super beetle"), ok: true, result: { listing_id: "L10", vehicle_id: null, listing_landed: true } },
+    { item: mk("202", "1972 Dodge charger"), ok: true, result: { listing_id: "L11", vehicle_id: "veh-old", listing_landed: true } },
+    { item: mk("203", "1970 Chevrolet chevelle"), ok: false, result: null },
+  ]);
+  const r = await integrateListings(items, landed, deps, () => "2026-10-19T05:00:00Z");
+  assert.equal(r.listings, 2);
+  assert.equal(r.vehicles_created, 1);
+  assert.equal(r.already_linked, 1);
+  assert.equal(calls.ingest.length, 1, "only the titled, unlinked listing is offered to ingest");
+  assert.equal(calls.events.length, 1);
+  assert.equal(calls.events[0].listingId, "202");
+  assert.equal(db.t.marketplace_listings[0].vehicle_id, "veh-new");
 });
