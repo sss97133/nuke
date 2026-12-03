@@ -63,7 +63,8 @@ CREATE TABLE public.card_number_families (make_key text, model_key text, total i
   PRIMARY KEY (make_key, model_key));
 CREATE TABLE public.card_number_state (id boolean PRIMARY KEY, caught_up_at timestamptz);
 CREATE TABLE public.card_frames (key text PRIMARY KEY, name text, rule text, weight smallint, retired_at timestamptz);
-CREATE TABLE public.classified_asks_live (vehicle_id uuid PRIMARY KEY, seen_at timestamptz, folded_at timestamptz);
+CREATE TABLE public.classified_asks_live (vehicle_id uuid PRIMARY KEY, seen_at timestamptz, folded_at timestamptz,
+  source_platform text NOT NULL DEFAULT 'ebay_motors');
 CREATE FUNCTION public.vehicle_publicly_readable(p_is_public boolean, p_deleted_at timestamptz, p_merged uuid)
 RETURNS boolean LANGUAGE sql IMMUTABLE AS
 $$ SELECT coalesce(p_is_public, false) AND (p_deleted_at IS NULL OR p_merged IS NOT NULL) $$;
@@ -116,13 +117,13 @@ INSERT INTO public.card_frame_zones (frame_key, zone_key) VALUES ('*', 'bar'), (
 SELECT public.card_face_fold_run(1000, 0);
 \ir ../migrations/20261203124500_card_claims_ebay_specifics.sql
 
-SELECT pg_temp.ok('the claims walk is rewound 4 days',
-  (SELECT watermark_at <= now() - interval '4 days' AND caught_up_at IS NULL FROM public.card_claim_state));
 SELECT pg_temp.ok('the bar zone row names the listing title',
   (SELECT count(*) FROM public.card_frame_zones WHERE run_id = 'card-claims-ebay-specifics-20261203') = 1);
 
 -- Car 4: eBay getItem capture stating title, cylinders and seller. Car 6: UNSPECIFIED title, "-" cylinders, private.
 -- Car 8: row already has a title; the listing says salvage. Car 10: a Craigslist claim (html_parse), unchanged.
+-- The eBay captures were ingested a day ago, behind the walk's watermark: only the targeted refold reads them; the
+-- Craigslist row is past the watermark and arrives through the walk.
 UPDATE public.vehicles SET title_status = 'clean' WHERE id = '00000000-0000-0000-0000-000000000008';
 INSERT INTO public.vehicle_observations (id, vehicle_id, kind, ingested_at, observed_at, source_url, confidence_score,
                                          extraction_method, is_superseded, structured_data, content_text, extraction_metadata)
@@ -138,11 +139,14 @@ VALUES
  ('10000000-0000-0000-0000-000000000008', '00000000-0000-0000-0000-000000000008', 'listing', now() - interval '1 day',
   now() - interval '1 day', 'https://www.ebay.com/itm/8', 0.7, 'ebay_browse_api_v1', false, '{"make":"Ford"}',
   'Nice truck.', '{"raw":{"condition":"Used","specifics":[{"name":"Vehicle Title","value":"Salvage"}]}}'),
- ('10000000-0000-0000-0000-000000000010', '00000000-0000-0000-0000-000000000010', 'listing', now() - interval '1 day',
+ ('10000000-0000-0000-0000-000000000010', '00000000-0000-0000-0000-000000000010', 'listing', now() - interval '30 minutes',
   now() - interval '1 day', 'https://example.org/cl/10', 0.6, 'html_parse', false,
   '{"cylinders":6,"condition":"good","title_status":"clean"}', 'Clean truck.', '{}');
 
 SELECT public.card_claims_run(100);
+SELECT pg_temp.ok('the eBay refold walked the board once and read the 3 getItem captures, the watermark walk read 1',
+  (SELECT ebay_refold_done_at IS NOT NULL AND ebay_refolded = 3 AND walked = 1
+     FROM public.card_claim_state));
 SELECT pg_temp.ok('eBay specifics fold with their observation',
   (SELECT title_status = 'clean' AND cylinders = 8 AND seller_type = 'dealer' AND condition IS NULL
           AND observation_id = '10000000-0000-0000-0000-000000000004' AND source_url = 'https://www.ebay.com/itm/4'

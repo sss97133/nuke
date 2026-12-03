@@ -17,11 +17,14 @@
 --                        the row has none; a new seller_type column (additive; iOS decodes by name and does not print it
 --                        yet, so no zone rule claims it). Its fold (vehicle_card_face_fold) gains seller_type and
 --                        card_face_fold_run writes it (otherwise unchanged).
--- The claims walk is rewound 4 days once (as 20261203081900 did) so the getItem rows already passed are read; all 196
--- of the newest 200 eBay asks' captures are inside that window. Same job, same cadence.
+-- No rewind: card_claims_run refolds, once, only the board's eBay asks (classified_asks_live, source ebay_motors, ~34k),
+-- newest seen first, 500 asks a run (keyset on seen_at, vehicle_id; card_claim_state.ebay_cursor_*), reading the
+-- getItem observations they hold through idx_vo_vehicle_source_kind (about 1 in 5 asks has one). At the job's 2-minute
+-- cadence the newest 500 are read in the first run and the board in about 70 runs. getItem rows that land later fold
+-- through the existing walk. Same job, same cadence.
 --
 -- Tables touched: vehicle_card_claims (2 columns, its one-claim CHECK widened), vehicle_card_face_fold (1 column),
--- card_claim_state (watermark rewound), card_frame_zones (bar row restated); functions card_claims_run,
+-- card_claim_state (eBay refold cursor: 4 columns), card_frame_zones (bar row restated); functions card_claims_run,
 -- vehicle_card_face_live, vehicle_card_face (dropped and recreated with one more column), card_face_fold_run.
 
 SET lock_timeout = '5s';
@@ -50,6 +53,11 @@ BEGIN
         CHECK (cylinders IS NOT NULL OR condition IS NOT NULL OR engine_text IS NOT NULL
                OR title_status IS NOT NULL OR seller_type IS NOT NULL);
       ALTER TABLE public.vehicle_card_face_fold ADD COLUMN IF NOT EXISTS seller_type text;
+      ALTER TABLE public.card_claim_state
+        ADD COLUMN IF NOT EXISTS ebay_cursor_seen_at timestamptz NOT NULL DEFAULT 'infinity',
+        ADD COLUMN IF NOT EXISTS ebay_cursor_id uuid NOT NULL DEFAULT 'ffffffff-ffff-ffff-ffff-ffffffffffff',
+        ADD COLUMN IF NOT EXISTS ebay_refolded bigint NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS ebay_refold_done_at timestamptz;
       EXIT;
     EXCEPTION WHEN lock_not_available THEN
       IF i = 20 THEN RAISE; END IF;
@@ -232,6 +240,10 @@ DECLARE
   last_at timestamptz;
   last_id uuid;
   shapes jsonb[];
+  n_asks integer := 0;
+  n_ref integer := 0;
+  cur_at timestamptz;
+  cur_id uuid;
 BEGIN
   IF NOT pg_try_advisory_xact_lock(hashtext('card_claims_run')) THEN RETURN 0; END IF;
   SELECT * INTO st FROM public.card_claim_state WHERE id FOR UPDATE;
@@ -240,7 +252,8 @@ BEGIN
 
   CREATE TEMP TABLE IF NOT EXISTS _claim_batch (
     id uuid, ingested_at timestamptz, vehicle_id uuid, source_url text, observed_at timestamptz, trust numeric,
-    extraction_method text, is_superseded boolean, sd jsonb, txt text, cond text, spec jsonb) ON COMMIT DROP;
+    extraction_method text, is_superseded boolean, sd jsonb, txt text, cond text, spec jsonb,
+    refold boolean NOT NULL DEFAULT false) ON COMMIT DROP;
   TRUNCATE _claim_batch;
   INSERT INTO _claim_batch
   SELECT o.id, o.ingested_at, o.vehicle_id, o.source_url, o.observed_at, o.confidence_score,
@@ -261,6 +274,40 @@ BEGIN
    ORDER BY o.ingested_at, o.id
    LIMIT greatest(1, least(p_batch, 20000));
   GET DIAGNOSTICS got = ROW_COUNT;
+
+  -- The eBay refold, once: the board's eBay asks newest seen first, 500 a run (keyset on seen_at, vehicle_id), and the
+  -- getItem observations they hold (idx_vo_vehicle_source_kind), so specifics captured before this fold read them
+  -- reach the card. getItem rows that land later arrive through the walk above.
+  IF st.ebay_refold_done_at IS NULL THEN
+    CREATE TEMP TABLE IF NOT EXISTS _ebay_asks (vehicle_id uuid, seen_at timestamptz) ON COMMIT DROP;
+    TRUNCATE _ebay_asks;
+    INSERT INTO _ebay_asks
+    SELECT a.vehicle_id, a.seen_at FROM public.classified_asks_live a
+     WHERE a.source_platform = 'ebay_motors'
+       AND a.seen_at <= st.ebay_cursor_seen_at
+       AND (a.seen_at, a.vehicle_id) < (st.ebay_cursor_seen_at, st.ebay_cursor_id)
+     ORDER BY a.seen_at DESC, a.vehicle_id DESC
+     LIMIT 500;
+    GET DIAGNOSTICS n_asks = ROW_COUNT;
+    SELECT e.seen_at, e.vehicle_id INTO cur_at, cur_id FROM _ebay_asks e ORDER BY e.seen_at, e.vehicle_id LIMIT 1;
+    INSERT INTO _claim_batch
+    SELECT o.id, o.ingested_at, o.vehicle_id, o.source_url, o.observed_at, o.confidence_score,
+           o.extraction_method, o.is_superseded, o.structured_data, o.content_text,
+           o.extraction_metadata->'raw'->>'condition',
+           CASE WHEN jsonb_typeof(o.extraction_metadata->'raw'->'specifics') = 'array'
+                THEN o.extraction_metadata->'raw'->'specifics' END,
+           true
+      FROM _ebay_asks e
+      JOIN public.vehicle_observations o ON o.vehicle_id = e.vehicle_id
+     WHERE o.kind = 'listing' AND o.extraction_method = 'ebay_browse_api_v1' AND o.is_superseded IS NOT TRUE;
+    GET DIAGNOSTICS n_ref = ROW_COUNT;
+    UPDATE public.card_claim_state
+       SET ebay_cursor_seen_at = coalesce(cur_at, ebay_cursor_seen_at),
+           ebay_cursor_id = coalesce(cur_id, ebay_cursor_id),
+           ebay_refolded = ebay_refolded + n_ref,
+           ebay_refold_done_at = CASE WHEN n_asks < 500 THEN now() END
+     WHERE id;
+  END IF;
 
   -- Recheck: a folded claim whose observation was superseded or moved to another vehicle (a merge or unmerge) leaves
   -- the fold; 100 rows a run (each claim about once an hour), oldest check first (the fold is derived, not testimony).
@@ -284,7 +331,7 @@ BEGIN
   UPDATE public.vehicle_card_claims k SET condition = NULL, folded_at = now()
    WHERE k.condition = 'used';
 
-  IF got = 0 THEN
+  IF got = 0 AND n_ref = 0 THEN
     UPDATE public.card_claim_state SET caught_up_at = coalesce(caught_up_at, now()), last_run_at = now() WHERE id;
     RETURN 0;
   END IF;
@@ -369,9 +416,10 @@ BEGIN
   )
   SELECT count(*) INTO n_folded FROM up;
 
-  SELECT ingested_at, id INTO last_at, last_id FROM _claim_batch ORDER BY ingested_at DESC, id DESC LIMIT 1;
+  SELECT ingested_at, id INTO last_at, last_id FROM _claim_batch WHERE NOT refold ORDER BY ingested_at DESC, id DESC LIMIT 1;
   UPDATE public.card_claim_state
-     SET watermark_at = last_at, watermark_id = last_id, walked = walked + got, folded = folded + n_folded,
+     SET watermark_at = coalesce(last_at, watermark_at), watermark_id = CASE WHEN last_at IS NULL THEN watermark_id ELSE last_id END,
+         walked = walked + got, folded = folded + n_folded,
          last_run_at = now(),
          caught_up_at = CASE WHEN got < p_batch THEN coalesce(caught_up_at, now()) ELSE caught_up_at END
    WHERE id;
@@ -553,11 +601,6 @@ $function$;
 
 REVOKE ALL ON FUNCTION public.card_face_fold_run(integer, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.card_face_fold_run(integer, integer) TO service_role;
-
--- The rewind: read the getItem captures the walk already passed (4 days back, about 50 minutes of runs).
-UPDATE public.card_claim_state SET watermark_at = least(watermark_at, now() - interval '4 days'),
-       watermark_id = '00000000-0000-0000-0000-000000000000', caught_up_at = NULL
- WHERE id AND watermark_at > now() - interval '4 days';
 
 UPDATE public.card_frame_zones
    SET conversion = 'Up to eight specs, each under its own name and with its basis: engine (the row''s, else the engine the listing''s text names, else its cylinder count), transmission, drive, miles, title (the row''s, else the listing''s), colour, condition (the listing''s), interior, fuel, body, weight. Each frame prints as many as it has room for, in that order.',
