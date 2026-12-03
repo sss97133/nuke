@@ -124,8 +124,9 @@ export const zipBrowseAllSql = `
   ORDER BY year_order DESC, id LIMIT ${zipPageSize + 1}
 `;
 
-// Use the same source key as the native auction clock: venue lot URLs ignore
-// scheme, www, query and case. Other venues retain path case and query identity.
+// Venue lot URLs ignore scheme, www and query. BaT slugs are case-folded;
+// Cars & Bids auction IDs retain their case (as in its source extractor).
+// Other venues retain path case and query identity.
 // Only clean, public BaT/Cars & Bids lot permalinks are returned as external links.
 export const zipBrowseDatedSql = `
   WITH witnesses AS MATERIALIZED (
@@ -156,9 +157,10 @@ export const zipBrowseDatedSql = `
     SELECT *, lower(url[1]) AS domain, btrim(url[2], '/') AS path
     FROM parsed WHERE url IS NOT NULL
   ), keyed AS (
-    SELECT *, CASE WHEN (domain = 'bringatrailer.com' AND path LIKE 'listing/%')
-                     OR (domain = 'carsandbids.com' AND path LIKE 'auctions/%')
-                   THEN 'https://' || domain || '/' || lower(path) END AS lot_url
+    SELECT *, CASE
+      WHEN domain = 'bringatrailer.com' AND path LIKE 'listing/%' THEN 'https://' || domain || '/' || lower(path)
+      WHEN domain = 'carsandbids.com' AND path LIKE 'auctions/%' THEN 'https://' || domain || '/' || path
+    END AS lot_url
     FROM urls WHERE path <> ''
   ), episodes AS (
     SELECT vehicle_id, bool_or(postal) FILTER (WHERE witness) AS postal, min(close) AS close,
@@ -172,7 +174,7 @@ export const zipBrowseDatedSql = `
   )
   SELECT ${header}, CASE WHEN m.postal THEN 'postal' ELSE 'area' END AS source,
          to_char(m.close,'YYYY-MM-DD') AS auction_close,
-         CASE WHEN m.lot_url ~ '^https://(bringatrailer[.]com/listing/|carsandbids[.]com/auctions/)[a-z0-9_-]+(/[a-z0-9_-]+)?$'
+         CASE WHEN m.lot_url ~ '^https://(bringatrailer[.]com/listing/|carsandbids[.]com/auctions/)[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)?$'
               THEN m.lot_url END AS source_url
   FROM latest m JOIN public.vehicles v ON v.id = m.vehicle_id
   WHERE $4::date IS NULL OR m.close < $4 OR (m.close = $4 AND v.id > $5::uuid)

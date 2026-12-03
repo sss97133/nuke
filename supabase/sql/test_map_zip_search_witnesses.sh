@@ -114,6 +114,17 @@ BEGIN
   INSERT INTO public.test_clocks VALUES ('C‑10','https://bringatrailer.com/listing/example-lot','2024-01-01','auction',NULL);
   IF EXISTS (SELECT FROM pg_temp.dated_rows('01234',counties,NULL,NULL,NULL,lo,hi))
        THEN RAISE EXCEPTION 'Conflicting same-lot clock outside the window was ignored'; END IF;
+
+  -- Cars & Bids lot IDs are case-sensitive. Preserve the ID and permalink as published.
+  UPDATE public.vehicle_location_observations SET source_url='http://www.carsandbids.com/auctions/KD60OD28/Test-Car/?utm=x'
+    WHERE vehicle_id=first_id;
+  INSERT INTO public.test_clocks VALUES ('F-150','https://carsandbids.com/auctions/kd60od28/Test-Car','2026-11-28','lot',NULL);
+  IF EXISTS (SELECT FROM pg_temp.dated_rows('01234',counties,'Ford',NULL,NULL,lo,hi)) THEN
+    RAISE EXCEPTION 'Different Cars & Bids ID supplied the close'; END IF;
+  INSERT INTO public.test_clocks VALUES ('F-150','https://carsandbids.com/auctions/KD60OD28/Test-Car','2026-11-30','lot',NULL);
+  IF (SELECT array_agg(concat_ws('|',auction_close,source_url)) FROM pg_temp.dated_rows('01234',counties,'Ford',NULL,NULL,lo,hi))
+       IS DISTINCT FROM ARRAY['2026-11-30|https://carsandbids.com/auctions/KD60OD28/Test-Car'] THEN
+    RAISE EXCEPTION 'Case-sensitive permalink or close lost'; END IF;
 END $$;
 ROLLBACK;
 SQL
