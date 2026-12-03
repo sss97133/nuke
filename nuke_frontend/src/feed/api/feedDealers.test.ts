@@ -1,0 +1,68 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
+import { expect, it } from 'vitest';
+
+// Dealer exclusion in feed-query runs on fetched rows, never as SQL not.in (NOT x = ANY(156 ids) made the planner
+// seq-scan the whole vehicle_valuation_feed view for every page; 2026-12-03).
+const DEALER = '00000000-0000-4000-8000-00000000d0d0';
+const OTHER = '00000000-0000-4000-8000-00000000a0a0';
+function handler(pages: any[][]) {
+  const reads: Array<{ table: string; clauses: any[] }> = [];
+  let serve!: (request: Request) => Promise<Response>;
+  let feedRead = 0;
+  const db = { from(table: string) {
+    const read = { table, clauses: [] as any[] };
+    const result = () => {
+      reads.push(read);
+      if (table === 'organizations') return { data: [{ id: DEALER }], error: null };
+      if (table === 'vehicle_valuation_feed') return { data: pages[feedRead++] ?? [], error: null };
+      return { data: table === 'portfolio_stats_cache' ? null : [], count: 0, error: null };
+    };
+    const q: any = { then: (yes: any, no: any) => Promise.resolve(result()).then(yes, no) };
+    for (const method of ['select','eq','in','gte','lte','gt','lt','not','or','order','limit','single','maybeSingle']) {
+      q[method] = (...args: any[]) => { read.clauses.push([method,...args]); return q; };
+    }
+    return q;
+  } };
+  const source = readFileSync(resolve(process.cwd(), '../supabase/functions/feed-query/index.ts'), 'utf8').replace(/^import .*$/gm, '');
+  const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
+  runInNewContext(code, { Deno: { env: { get: () => '' }, serve: (fn: any) => { serve = fn; } },
+    createClient: () => db, corsHeaders: {}, projectSecretKey: () => '', Request, Response, console: { warn() {}, error() {} } });
+  const request = (body: any) => serve(new Request('https://fixture.test/feed-query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+  return { request, reads };
+}
+const row = (i: number, org: string | null) => ({
+  vehicle_id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, origin_organization_id: org,
+  feed_rank_score: 100 - i, created_at: '2026-12-01T00:00:00+00:00', event_at: '2026-12-01T00:00:00+00:00',
+});
+
+it('excludes dealers from fetched rows and keeps reading past a dealer run', async () => {
+  const first = [row(1, OTHER), row(2, DEALER), row(3, DEALER)];
+  const second = [row(4, OTHER), row(5, OTHER)];
+  const h = handler([first, second]);
+  const response = await h.request({ sort: 'feed_rank', limit: 2 });
+  expect(response.status).toBe(200);
+  const feed = h.reads.filter(r => r.table === 'vehicle_valuation_feed');
+  expect(feed).toHaveLength(2);
+  for (const r of feed) {
+    expect(r.clauses).toContainEqual(['not', 'origin_organization_id', 'is', null]);
+    expect(r.clauses.some(c => c[0] === 'not' && c[2] === 'in')).toBe(false);
+  }
+  expect(feed[0].clauses).toContainEqual(['limit', 3]);
+  expect(feed[1].clauses).toContainEqual(['limit', 2]);
+  const body = await response.json();
+  expect(body.items.map((i: any) => i.id)).toEqual([row(1, null).vehicle_id, row(4, null).vehicle_id]);
+  expect(body.next_cursor).not.toBeNull();
+});
+
+it('reads once and adds no organization clause when dealers are shown', async () => {
+  const h = handler([[row(1, DEALER), row(2, OTHER)]]);
+  const response = await h.request({ sort: 'feed_rank', limit: 5, include_dealers: true });
+  const body = await response.json();
+  expect(body.items).toHaveLength(2);
+  const feed = h.reads.filter(r => r.table === 'vehicle_valuation_feed');
+  expect(feed).toHaveLength(1);
+  expect(feed[0].clauses.some(c => c[1] === 'origin_organization_id')).toBe(false);
+});
