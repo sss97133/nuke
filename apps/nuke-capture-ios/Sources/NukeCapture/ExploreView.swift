@@ -444,48 +444,50 @@ struct ExploreView: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    // COHORT entry leads the results — pushes CohortTerminalView.
-                    if let c = cohort {
-                        NavigationLink(value: c) { cohortRow(c) }
-                            .buttonStyle(.plain)
-                            .padding(.horizontal, NukeSpace.lg).padding(.top, NukeSpace.sm)
-                    }
-                    if !actorHits.isEmpty { actorRows }
-                    ExploreSearchResultGrid {
-                        ForEach(results) { v in
-                            NavigationLink(value: v) { ExploreSearchResultCard(vehicle: v) }
+                    VStack(alignment: .leading, spacing: NukeSpace.sm) {
+                        // COHORT entry leads the results — pushes CohortTerminalView.
+                        if let c = cohort {
+                            NavigationLink(value: c) { cohortRow(c) }
                                 .buttonStyle(.plain)
+                                .padding(.horizontal, NukeSpace.lg).padding(.top, NukeSpace.sm)
                         }
-                    }
-                    .padding(.horizontal, NukeSpace.lg)
-                    // The foot of the walk, as the web's search page ends it: the door's next page
-                    // when it says one exists, the refine line when the door capped the walk, and
-                    // the web's own failure sentence when a page did not come (never a silent stop;
-                    // the button stays as the retry).
-                    if let m = searchMeta {
-                        VStack(spacing: 8) {
-                            if m.nextOffset != nil {
-                                Button {
-                                    Task { await loadMoreResults() }
-                                } label: {
-                                    if loadingMore { ProgressView() } else { Text("Show more cars") }
+                        if !actorHits.isEmpty { actorRows }
+                        ExploreSearchResultGrid {
+                            ForEach(results) { v in
+                                NavigationLink(value: v) { ExploreSearchResultCard(vehicle: v) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, NukeSpace.lg)
+                        // The foot of the walk, as the web's search page ends it: the door's next page
+                        // when it says one exists, the refine line when the door capped the walk, and
+                        // the web's own failure sentence when a page did not come (never a silent stop;
+                        // the button stays as the retry).
+                        if let m = searchMeta {
+                            VStack(spacing: 8) {
+                                if m.nextOffset != nil {
+                                    Button {
+                                        Task { await loadMoreResults() }
+                                    } label: {
+                                        if loadingMore { ProgressView() } else { Text("Show more cars") }
+                                    }
+                                    .buttonStyle(NukeSecondaryButtonStyle())
+                                    .disabled(loadingMore)
+                                } else if m.limited {
+                                    Text("Narrow your search to see more cars.")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
                                 }
-                                .buttonStyle(NukeSecondaryButtonStyle())
-                                .disabled(loadingMore)
-                            } else if m.limited {
-                                Text("Narrow your search to see more cars.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                                if let e = loadMoreError {
+                                    Text(e)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
-                            if let e = loadMoreError {
-                                Text(e)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .id("more")
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .id("more")
                     }
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
@@ -722,12 +724,12 @@ struct ExploreView: View {
         /// (reader, door timing, paging internals) stays in `sentence`, for logs and tests.
         var plainSentence: String {
             var line = NukeDisplay.count(returned, "car") + " shown"
-            if withoutPhoto > 0 { line += " · \(withoutPhoto) without a photo, shown last" }
+            if withoutPhoto > 0 { line += " · \(withoutPhoto) without a photo" }
             return line
         }
 
         var sentence: String {
-            var parts: [String] = ["\(returned) public records" + (withoutPhoto > 0 ? " · \(withoutPhoto) without a photo, shown last" : "")]
+            var parts: [String] = ["\(returned) public records" + (withoutPhoto > 0 ? " · \(withoutPhoto) without a photo" : "")]
             if nextOffset != nil { parts.append("more pages · total not counted") }
             else if limited { parts.append("walk capped by the door · total not counted") }
             else { parts.append("end of results") }
