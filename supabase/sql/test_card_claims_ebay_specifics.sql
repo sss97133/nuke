@@ -118,8 +118,8 @@ SELECT public.card_face_fold_run(1000, 0);
 
 SELECT pg_temp.ok('the claims walk is rewound 4 days',
   (SELECT watermark_at <= now() - interval '4 days' AND caught_up_at IS NULL FROM public.card_claim_state));
-SELECT pg_temp.ok('the zone rows name the listing title and the seller',
-  (SELECT count(*) FROM public.card_frame_zones WHERE run_id = 'card-claims-ebay-specifics-20261203') = 2);
+SELECT pg_temp.ok('the bar zone row names the listing title',
+  (SELECT count(*) FROM public.card_frame_zones WHERE run_id = 'card-claims-ebay-specifics-20261203') = 1);
 
 -- Car 4: eBay getItem capture stating title, cylinders and seller. Car 6: UNSPECIFIED title, "-" cylinders, private.
 -- Car 8: row already has a title; the listing says salvage. Car 10: a Craigslist claim (html_parse), unchanged.

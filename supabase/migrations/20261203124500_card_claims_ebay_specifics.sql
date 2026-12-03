@@ -14,15 +14,14 @@
 --                        also reads "Number of Cylinders" (1-16, digits only). One observation per card: the fold's
 --                        "states the most" score counts the two new claims, so a capture that states them wins.
 --   vehicle_card_face    the Title stat and title_status column fall back to the listing's claim (basis listing) when
---                        the row has none; a new seller_type column (additive; iOS decodes by name). Its fold
---                        (vehicle_card_face_fold) gains seller_type; card_face_fold_run now stops every chunk at its
---                        25 s budget (a claims re-walk refolds thousands of cars; signals were unbounded before) and
---                        keeps its watermarks until every signal is done.
+--                        the row has none; a new seller_type column (additive; iOS decodes by name and does not print it
+--                        yet, so no zone rule claims it). Its fold (vehicle_card_face_fold) gains seller_type and
+--                        card_face_fold_run writes it (otherwise unchanged).
 -- The claims walk is rewound 4 days once (as 20261203081900 did) so the getItem rows already passed are read; all 196
 -- of the newest 200 eBay asks' captures are inside that window. Same job, same cadence.
 --
 -- Tables touched: vehicle_card_claims (2 columns, its one-claim CHECK widened), vehicle_card_face_fold (1 column),
--- card_claim_state (watermark rewound), card_frame_zones (bar and state rows restated); functions card_claims_run,
+-- card_claim_state (watermark rewound), card_frame_zones (bar row restated); functions card_claims_run,
 -- vehicle_card_face_live, vehicle_card_face (dropped and recreated with one more column), card_face_fold_run.
 
 SET lock_timeout = '5s';
@@ -297,9 +296,11 @@ BEGIN
                  AND (b.sd->>'cylinders')::int BETWEEN 1 AND 16
                 THEN (b.sd->>'cylinders')::smallint
                 -- eBay's "Number of Cylinders" item specific, as the seller set it
-                ELSE (SELECT btrim(x->>'value')::smallint FROM jsonb_array_elements(b.spec) x
-                       WHERE x->>'name' = 'Number of Cylinders' AND btrim(x->>'value') ~ '^[0-9]{1,2}$'
-                         AND btrim(x->>'value')::int BETWEEN 1 AND 16
+                ELSE (SELECT CASE WHEN btrim(x->>'value') ~ '^[0-9]{1,2}$' THEN btrim(x->>'value')::smallint END
+                        FROM jsonb_array_elements(b.spec) x
+                       WHERE x->>'name' = 'Number of Cylinders'
+                         AND CASE WHEN btrim(x->>'value') ~ '^[0-9]{1,2}$'
+                                  THEN btrim(x->>'value')::int BETWEEN 1 AND 16 ELSE false END
                        LIMIT 1) END AS cylinders,
            -- eBay's "Vehicle Title" (clean, salvage, rebuilt...) and "For Sale By" (dealer, private seller), the
            -- seller's words lower-cased; UNSPECIFIED states nothing and stays blank
@@ -526,6 +527,15 @@ BEGIN
     SELECT least(fill_min, min(seen_at)) INTO fill_min FROM _face_due WHERE vehicle_id = ANY (chunk) AND pri = 2;
   END LOOP;
 
+  -- A car that turned private or was deleted while this run read it: the trigger's delete could not see a row this run
+  -- had not committed, so re-read what the run wrote.
+  DELETE FROM public.vehicle_card_face_fold d
+   WHERE d.vehicle_id = ANY (done)
+     AND NOT EXISTS (SELECT 1 FROM public.vehicles v
+                      WHERE v.id = d.vehicle_id AND v.is_public IS TRUE AND v.deleted_at IS NULL);
+  GET DIAGNOSTICS k = ROW_COUNT;
+  n_drop := n_drop + k;
+
   UPDATE public.card_face_fold_state
      SET asks_at = CASE WHEN sig_done THEN coalesce(asks_max, t0) ELSE asks_at END,
          events_at = CASE WHEN sig_done THEN t0 ELSE events_at END,
@@ -554,9 +564,3 @@ UPDATE public.card_frame_zones
        reader = 'vehicle_card_face.stats (field, basis); vehicle_card_claims (cylinders, condition, engine_text, title_status)',
        run_id = 'card-claims-ebay-specifics-20261203'
  WHERE frame_key = '*' AND zone_key = 'bar';
-UPDATE public.card_frame_zones
-   SET conversion = 'Trim and body, then the price state: Live · high bid, For sale · asking, Sold · date; who sells it when the listing says (dealer, private seller).',
-       reader = 'vehicles.trim, vehicles.canonical_body_style; the feed row''s state; vehicle_card_face.seller_type (vehicle_card_claims)',
-       run_id = 'card-claims-ebay-specifics-20261203'
- WHERE frame_key = '*' AND zone_key = 'state';
-
