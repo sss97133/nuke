@@ -456,3 +456,10 @@ SET ROLE anon;
 SELECT pg_temp.ok('board: a stale stored window falls back to the live aggregate',
   (SELECT (b->>'population_as_of')::timestamptz = now() FROM (SELECT public.classified_ask_board(p_hours => 72) b) x));
 RESET ROLE;
+
+-- 20261203194300: the fold is vacuumed at 2% so index-only board scans stay index-only.
+\ir ../migrations/20261203194300_classified_asks_live_autovacuum.sql
+\ir ../migrations/20261203194300_classified_asks_live_autovacuum.sql
+SELECT pg_temp.ok('fold: vacuumed at 2% of rows, analyzed at 5%',
+  (SELECT reloptions @> ARRAY['autovacuum_vacuum_scale_factor=0.02', 'autovacuum_analyze_scale_factor=0.05']
+   FROM pg_class WHERE oid = 'public.classified_asks_live'::regclass));
