@@ -39,7 +39,7 @@ const MAX = Number(opt('--max', 8));
 const BATCH = Number(process.env.TRAIN_BATCH ?? 4);
 const ONLY = opt('--only', '') ? new Set(opt('--only', '').split(',').map(Number)) : null;
 // CI finishes in ~10 min (iOS ~45); 6 h left green PRs from dead sessions sitting a working day (2026-12-02).
-const IDLE_HOURS = Number(process.env.TRAIN_IDLE_HOURS ?? 2);
+const IDLE_HOURS = Number(process.env.TRAIN_IDLE_HOURS ?? 0);
 const STALE_HOURS = Number(process.env.TRAIN_STALE_HOURS ?? 24);
 const REPO_DIR = process.env.TRAIN_REPO_DIR ?? join(homedir(), '.worktrees', 'merge-train-runner');
 const LOG_DIR = process.env.TRAIN_LOG_DIR ?? join(homedir(), 'nuke-logs', 'merge-train');
