@@ -45,6 +45,8 @@ CREATE TABLE public.vehicle_place_search (
   lat             double precision CHECK (lat BETWEEN -90 AND 90),
   lng             double precision CHECK (lng BETWEEN -180 AND 180),
   place_precision text,
+  place_basis     text CHECK (place_basis IN ('stated_point', 'zcta_point', 'zip3_mean')),
+  place_spread_mi integer,
   year            integer,
   words           text NOT NULL,
   body            text,
@@ -58,6 +60,8 @@ COMMENT ON COLUMN public.vehicle_place_search.observed_at IS 'When that listing 
 COMMENT ON COLUMN public.vehicle_place_search.state_code IS 'USPS state: the row''s stated region_code when it is a US state, else the state of its county_fips. NULL outside the US.';
 COMMENT ON COLUMN public.vehicle_place_search.lat IS 'Latitude rounded to 0.01 degree, only when the row''s precision is finer than region. A region search returns distances, never this value.';
 COMMENT ON COLUMN public.vehicle_place_search.lng IS 'Longitude rounded to 0.01 degree; see lat.';
+COMMENT ON COLUMN public.vehicle_place_search.place_basis IS 'Where the point comes from: stated_point (the row''s own point), zcta_point (the row''s five-digit ZIP, us_zctas internal point) or zip3_mean (the three-digit prefix the listing states, as eBay search pages do: "274**", us_zip3_points within the stated state, only when its spread_mi is 75 or less). NULL: no point.';
+COMMENT ON COLUMN public.vehicle_place_search.place_spread_mi IS 'For zip3_mean, the prefix''s spread_mi (farthest member ZCTA from the mean): how far the point can be from the car.';
 COMMENT ON COLUMN public.vehicle_place_search.words IS 'lower(year make model trim) with dashes removed: the text a search word must appear in (the map ZIP search''s rule).';
 COMMENT ON COLUMN public.vehicle_place_search.body IS 'vehicles.canonical_body_style, upper case.';
 COMMENT ON COLUMN public.vehicle_place_search.is_public IS 'The public test at fold time: is_public, not deleted or merged, status not deleted/merged/rejected/duplicate, not a non-vehicle item. The reader re-checks vehicles for the rows it returns.';
@@ -92,13 +96,15 @@ STABLE
 SET search_path = pg_catalog, public
 AS $$
   SELECT v.id, o.id, o.source_platform, o.observed_at, nullif(btrim(o.source_url), ''),
-         coalesce(rs.usps, cs.usps),
+         st.usps,
          CASE WHEN o.county_fips ~ '^[0-9]{5}$' THEN o.county_fips END,
          CASE WHEN o.zcta ~ '^[0-9]{5}$' THEN o.zcta END,
          nullif(btrim(o.city), ''),
-         CASE WHEN o.pt THEN round(o.latitude::numeric, 2)::double precision END,
-         CASE WHEN o.pt THEN round(o.longitude::numeric, 2)::double precision END,
-         o."precision",
+         round((CASE WHEN o.pt THEN o.latitude WHEN zp.zcta IS NOT NULL THEN zp.latitude ELSE z3.latitude END)::numeric, 2)::double precision,
+         round((CASE WHEN o.pt THEN o.longitude WHEN zp.zcta IS NOT NULL THEN zp.longitude ELSE z3.longitude END)::numeric, 2)::double precision,
+         CASE WHEN o.pt THEN o."precision" WHEN zp.zcta IS NOT NULL THEN 'zcta' WHEN z3.zip3 IS NOT NULL THEN 'zip3' ELSE o."precision" END,
+         CASE WHEN o.pt THEN 'stated_point' WHEN zp.zcta IS NOT NULL THEN 'zcta_point' WHEN z3.zip3 IS NOT NULL THEN 'zip3_mean' END,
+         CASE WHEN NOT o.pt AND zp.zcta IS NULL THEN z3.spread_mi END,
          v.year,
          translate(lower(concat_ws(' ', v.year, v.make, v.model, v."trim")), '-‐‑‒–—―−', ''),
          upper(nullif(btrim(v.canonical_body_style), '')),
@@ -121,6 +127,17 @@ AS $$
   LEFT JOIN public.us_states rs ON rs.usps = upper(btrim(o.region_code))
     AND coalesce(upper(o.country_code), 'US') IN ('US', 'USA')
   LEFT JOIN public.us_states cs ON o.county_fips ~ '^[0-9]{5}$' AND cs.fips = left(o.county_fips, 2)
+  CROSS JOIN LATERAL (SELECT coalesce(rs.usps, cs.usps) AS usps, coalesce(rs.fips, cs.fips) AS fips) st
+  -- No point of its own: the row's five-digit ZIP (us_zctas), else the three-digit prefix the listing states, within its
+  -- state, when the prefix is compact. A disputed place (metadata.place.dispute) is never placed this way.
+  LEFT JOIN public.us_zctas zp ON NOT o.pt AND zp.latitude IS NOT NULL
+    AND zp.zcta = coalesce(CASE WHEN o.zcta ~ '^[0-9]{5}$' THEN o.zcta END,
+                           CASE WHEN btrim(o.postal_code) ~ '^[0-9]{5}(-[0-9]{4})?$' THEN left(btrim(o.postal_code), 5) END)
+    AND (st.fips IS NULL OR zp.state_fips = st.fips)
+  LEFT JOIN public.us_zip3_points z3 ON NOT o.pt AND z3.state_fips = st.fips AND z3.spread_mi <= 75
+    AND jsonb_typeof(o.metadata -> 'place' -> 'dispute') IS DISTINCT FROM 'object'
+    AND z3.zip3 = coalesce(substring(o.metadata -> 'place' ->> 'prefix' FROM '^([0-9]{3})$'),
+                           substring(o.metadata -> 'stated' ->> 'postalCode' FROM '^([0-9]{3})'))
 $$;
 COMMENT ON FUNCTION public.vehicle_place_search_rows(uuid[]) IS
 'The vehicle_place_search rule: for each vehicle, its newest listing location row (source_type listing, confidence >= 0.5, with a point, county or region; newest observed_at, a row with a point first on a tie, then newest landing) and its identity words and public test. Read by trg_fold_vehicle_place_search and walk_vehicle_place_search.';
@@ -141,7 +158,8 @@ BEGIN
     observation_id = EXCLUDED.observation_id, source_platform = EXCLUDED.source_platform,
     observed_at = EXCLUDED.observed_at, listing_url = EXCLUDED.listing_url, state_code = EXCLUDED.state_code,
     county_fips = EXCLUDED.county_fips, zcta = EXCLUDED.zcta, city = EXCLUDED.city, lat = EXCLUDED.lat,
-    lng = EXCLUDED.lng, place_precision = EXCLUDED.place_precision, year = EXCLUDED.year, words = EXCLUDED.words,
+    lng = EXCLUDED.lng, place_precision = EXCLUDED.place_precision, place_basis = EXCLUDED.place_basis,
+    place_spread_mi = EXCLUDED.place_spread_mi, year = EXCLUDED.year, words = EXCLUDED.words,
     body = EXCLUDED.body, is_public = EXCLUDED.is_public, folded_at = EXCLUDED.folded_at
   WHERE (f.observation_id, f.state_code, f.lat, f.lng, f.words, f.body, f.is_public, f.year)
         IS DISTINCT FROM
@@ -344,12 +362,12 @@ BEGIN
   -- Two arms so each uses its own index: vehicle_place_search_state, vehicle_place_search_point.
   WITH cand AS MATERIALIZED (
     SELECT f.vehicle_id, f.source_platform, f.observed_at, f.listing_url, f.state_code, f.city, f.lat, f.lng,
-           f.place_precision, f.words, f.body
+           f.place_precision, f.place_basis, f.place_spread_mi, f.words, f.body
     FROM public.vehicle_place_search f
     WHERE v_kind = 'state' AND f.is_public AND f.state_code = v_state
     UNION ALL
     SELECT f.vehicle_id, f.source_platform, f.observed_at, f.listing_url, f.state_code, f.city, f.lat, f.lng,
-           f.place_precision, f.words, f.body
+           f.place_precision, f.place_basis, f.place_spread_mi, f.words, f.body
     FROM public.vehicle_place_search f
     WHERE v_kind = 'radius' AND f.is_public AND f.lat IS NOT NULL
       AND f.lat BETWEEN v_lat - v_dlat AND v_lat + v_dlat AND f.lng BETWEEN v_lng - v_dlng AND v_lng + v_dlng
@@ -405,7 +423,8 @@ BEGIN
         'id', p.vehicle_id, 'year', p.year, 'make', p.make, 'model', p.model, 'trim', p."trim",
         'primary_image_url', p.primary_image_url, 'asking_price', p.asking_price, 'sale_price', p.sale_price,
         'city', p.city, 'state', p.state_code, 'source', p.source_platform, 'listed_at', p.observed_at,
-        'listing_url', p.listing_url, 'place_precision', p.place_precision,
+        'listing_url', p.listing_url, 'place_precision', p.place_precision, 'place_basis', p.place_basis,
+        'place_spread_mi', p.place_spread_mi,
         'distance_mi', CASE WHEN p.dist IS NOT NULL THEN round(p.dist::numeric) END)
       ORDER BY p.dist NULLS LAST, p.observed_at DESC NULLS LAST, p.vehicle_id) FROM page p), '[]'::jsonb),
     'limit', v_limit, 'offset', v_offset,

@@ -106,6 +106,28 @@ CREATE TEMP TABLE w2 AS SELECT public.walk_vehicle_place_search(100) AS j;
 SELECT pg_temp.ok('walk wraps to the next pass at the end',
   (SELECT (j->>'vehicles')::int = 0 FROM w2)
   AND (SELECT pass FROM public.vehicle_place_search_walk) = 2 AND (SELECT after_vehicle FROM public.vehicle_place_search_walk) IS NULL);
+-- No point of its own: a stated ZIP3 (eBay search pages) places at the prefix mean; a five-digit ZIP at its ZCTA point;
+-- a disputed place stays unplaced.
+INSERT INTO public.vehicles (id, year, make, model, canonical_body_style, is_public, status) VALUES
+  ('00000000-0000-4000-a000-000000000009', 1985, 'Chevrolet', 'K5 Blazer', 'SUV', true, 'active'),
+  ('00000000-0000-4000-a000-000000000010', 1971, 'Ford', 'Bronco', 'SUV', true, 'active'),
+  ('00000000-0000-4000-a000-000000000011', 1979, 'Ford', 'Bronco', 'SUV', true, 'active');
+INSERT INTO public.vehicle_location_observations (vehicle_id, source_type, source_platform, source_url, observed_at,
+  region_code, postal_code, "precision", confidence, metadata) VALUES
+  ('00000000-0000-4000-a000-000000000009', 'listing', 'ebay_motors', 'https://eb/9', now(), 'NV', NULL, 'region', 0.6,
+   '{"place":{"grain":"region","prefix":"891","dispute":null},"stated":{"postalCode":"891**"}}'),
+  ('00000000-0000-4000-a000-000000000010', 'listing', 'craigslist', 'https://cl/10', now(), 'NV', '89101', 'region', 0.6, '{}'),
+  ('00000000-0000-4000-a000-000000000011', 'listing', 'ebay_motors', 'https://eb/11', now(), 'NV', NULL, 'region', 0.6,
+   '{"place":{"grain":"region","prefix":"891","dispute":{"zip":"75001"}}}');
+SELECT pg_temp.ok('a stated ZIP3 places at the prefix mean, with its spread',
+  (SELECT lat = 36.15 AND place_basis = 'zip3_mean' AND place_spread_mi = 30 AND place_precision = 'zip3'
+   FROM public.vehicle_place_search WHERE vehicle_id = '00000000-0000-4000-a000-000000000009'));
+SELECT pg_temp.ok('a five-digit ZIP places at its ZCTA point',
+  (SELECT lat = 36.17 AND place_basis = 'zcta_point' FROM public.vehicle_place_search WHERE vehicle_id = '00000000-0000-4000-a000-000000000010'));
+SELECT pg_temp.ok('a disputed place is not placed',
+  (SELECT lat IS NULL AND place_basis IS NULL FROM public.vehicle_place_search WHERE vehicle_id = '00000000-0000-4000-a000-000000000011'));
+SELECT pg_temp.ok('a stated point is stated_point',
+  (SELECT place_basis = 'stated_point' FROM public.vehicle_place_search WHERE vehicle_id = '00000000-0000-4000-a000-000000000003'));
 SELECT pg_temp.ok('photo rows never move the fold',
   (SELECT state_code FROM public.vehicle_place_search WHERE vehicle_id = '00000000-0000-4000-a000-000000000007') = 'CA');
 SELECT pg_temp.ok('observed_at tie keeps the row with a point',
@@ -139,9 +161,9 @@ SELECT pg_temp.ok('trucks within 25 mi of 89101 drops Pahrump',
   (public.search_vehicles_region(p_query => 'truck', p_zip => '89101', p_radius_mi => 25)->>'total')::int = 1);
 SELECT pg_temp.ok('a ZIP that is not a ZCTA falls back to its ZIP3 mean',
   public.search_vehicles_region(p_zip => '89199')->'region'->>'center_basis' = 'zip3_mean');
-SELECT pg_temp.ok('city radius', (public.search_vehicles_region(p_query => 'bronco', p_city => 'las vegas')->>'total')::int = 1);
+SELECT pg_temp.ok('city radius', (public.search_vehicles_region(p_query => 'bronco', p_city => 'las vegas')->>'total')::int = 2);
 SELECT pg_temp.ok('listed_days filters old listings',
-  (public.search_vehicles_region(p_query => 'bronco', p_city => 'Las Vegas', p_listed_days => 30)->>'total')::int = 0);
+  (public.search_vehicles_region(p_query => 'bronco', p_city => 'Las Vegas', p_listed_days => 30)->>'total')::int = 1);
 SELECT pg_temp.ok('Porsche in California', (public.search_vehicles_region(p_query => 'porsche', p_state => 'CA')->>'total')::int = 1);
 
 DO $$ BEGIN
