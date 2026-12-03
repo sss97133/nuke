@@ -23,7 +23,10 @@
  * A pass walks the plan (one chunk per Model Year, a vintage year's Private Seller chunk before it, in the owner's order:
  * 1964-1973, 1974-1991, 1930-1963, older, 1992-2005, newer), newest-listed first, 200 a page, and resumes across runs from
  * system_state 'ebay_browse_bulk'. Listings with no Model Year (147 of 35,625 on 2026-10-20) no filter reaches. Per page: what we hold is read by URL (episodes) and listing id (unresolved observations);
- * a held listing whose price and bid count match is skipped with no write; a changed one is updated (episode price, bid
+ * a held listing whose price and bid count match writes nothing, except that an open episode last checked over restamp_hours
+ * (24) ago is stamped as seen (metadata.last_checked_at, last_seen_snapshot_id, listing_ends_at; at most max_stamps a run), so the
+ * live asks fold keeps it live from one search call per 200 listings instead of a getItem each (2026-12-03: 74.5K open eBay
+ * episodes were last checked over 234 h ago and had left the board); a changed one is updated (episode price, bid
  * count, the asking-price log for fixed prices; a new observation for a blip); a new one lands through landItem (the deleted
  * member redacted first, ingest, observation, episode, place). A page that lands or changes anything is stored once (gzip in
  * Storage, one listing_page_snapshots row, fetch_method ebay_browse_search_page) and every item it lands names that row.
@@ -214,7 +217,7 @@ export function systemStateStore(supabase: any): StateStore {
 /** The seller's own price as we last recorded it (metadata.price_original), for listings eBay converts to USD. */
 interface Orig { orig: number | null; origCur: string | null }
 export type Held =
-  | ({ kind: "episode"; vehicle_id: string; price: number | null; bids: number | null; status: string | null; observationId?: string | null } & Orig)
+  | ({ kind: "episode"; vehicle_id: string; price: number | null; bids: number | null; status: string | null; observationId?: string | null; checked?: string | null } & Orig)
   | ({ kind: "blip"; price: number | null; observed_at: string; method: string | null } & Orig)
   | { kind: "other"; why: string };
 const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -237,7 +240,7 @@ export async function heldListings(supabase: any, keys: string[], sourceId: stri
   const held = new Map<string, Held>();
   if (!keys.length) return held;
   const ev = mustWrite("held episodes read", await supabase.from("vehicle_events")
-    .select("source_url,vehicle_id,current_price,event_status,observation_id:metadata->>auction_observation_id,bids:metadata->>bid_count,po:metadata->price_original->>amount,pc:metadata->price_original->>currency,ppo:metadata->page->price_original->>amount,ppc:metadata->page->price_original->>currency")
+    .select("source_url,vehicle_id,current_price,event_status,checked:metadata->>last_checked_at,observation_id:metadata->>auction_observation_id,bids:metadata->>bid_count,po:metadata->price_original->>amount,pc:metadata->price_original->>currency,ppo:metadata->page->price_original->>amount,ppc:metadata->page->price_original->>currency")
     .in("source_url", keys.map(itemUrl)).eq("source_platform", PLATFORM).eq("event_type", "listing").limit(1000));
   const byKey = new Map<string, any[]>();
   for (const r of ev.data ?? []) {
@@ -248,7 +251,7 @@ export async function heldListings(supabase: any, keys: string[], sourceId: stri
     const linked = rows.filter((r) => r.vehicle_id);
     const r = linked[0];
     held.set(k, linked.length === 1
-      ? { kind: "episode", vehicle_id: r.vehicle_id, price: num(r.current_price), bids: num(r.bids), status: r.event_status ?? null, observationId: r.observation_id ?? null,
+      ? { kind: "episode", vehicle_id: r.vehicle_id, price: num(r.current_price), bids: num(r.bids), status: r.event_status ?? null, observationId: r.observation_id ?? null, checked: r.checked ?? null,
           orig: num(r.po ?? r.ppo), origCur: (r.po != null ? r.pc : r.ppc) ?? null }   // an update's record is newer than the landing's
       : { kind: "other", why: `${rows.length} episodes` });
   }
@@ -351,6 +354,8 @@ export interface BulkOptions {
   blindCap?: number;       // calls allowed when eBay does not report what is left
   maxLand?: number;        // new listings landed this run
   maxUpdates?: number;     // held listings updated this run (price, bid count)
+  maxStamps?: number;      // held, unchanged listings re-stamped as seen this run (metadata.last_checked_at)
+  restampHours?: number;   // an unchanged listing is re-stamped only when its last check is older than this
   budgetMs?: number;       // wall time for the run
   concurrency?: number;    // landings at once
   photos?: number;         // photos per listing sent to ingest (the observation lists all)
@@ -365,7 +370,7 @@ export interface PageRow { chunk: string; offset: number; total: number; items: 
   landed: number; blips: number; rejected: number; skipped: number; updated: number; stored: boolean; complete: boolean; ignored?: boolean; ms: Record<string, number> }
 export interface BulkReport extends Report {
   bulk: { pass_id: string | null; pass_started_at: string | null; chunk: string | null; position: string | null; planned: number | null; ebay_total: number | null;
-    pages: PageRow[]; browse_calls: number; landed_new: number; updated: number; pass_done: boolean; pass_counts: PassCounts | null; gate: unknown; ms: number;
+    pages: PageRow[]; browse_calls: number; landed_new: number; updated: number; seen_stamped: number; pass_done: boolean; pass_counts: PassCounts | null; gate: unknown; ms: number;
     trace_waits: number; snapshots_admitted: number; snapshots_deferred: number };
 }
 
@@ -392,6 +397,8 @@ export async function ioGate(supabase: any): Promise<{ open: boolean; [k: string
 export async function bulk(supabase: any, client: BrowseClient, o: BulkOptions = {}): Promise<BulkReport> {
   const now = o.now ?? Date.now, t0 = now();
   const maxCalls = o.maxCalls ?? 8, floor = o.floor ?? 1000, maxLand = o.maxLand ?? 60, maxUpdates = o.maxUpdates ?? 300;
+  const maxStamps = o.maxStamps ?? 400, restampMs = Math.max(1, o.restampHours ?? 24) * 3_600_000;
+  let stampedRun = 0;
   const budgetMs = o.budgetMs ?? 100_000, conc = o.concurrency ?? 3;
   const ledger = o.ledger ?? auctionLedger(supabase, o.dailyCap ?? 1200, new Date(now()), "ebay-bulk");
   const store = o.store ?? systemStateStore(supabase);
@@ -399,7 +406,7 @@ export async function bulk(supabase: any, client: BrowseClient, o: BulkOptions =
   const land = o.land ?? landItem;
   const snapshotWriter = o.snapshotWriter ?? admitAuctionSnapshot;
   const b: BulkReport["bulk"] = { pass_id: null, pass_started_at: null, chunk: null, position: null, planned: null, ebay_total: null, pages: [],
-    browse_calls: 0, landed_new: 0, updated: 0, pass_done: false, pass_counts: null, gate: null, ms: 0, trace_waits: 0, snapshots_admitted: 0, snapshots_deferred: 0 };
+    browse_calls: 0, landed_new: 0, updated: 0, seen_stamped: 0, pass_done: false, pass_counts: null, gate: null, ms: 0, trace_waits: 0, snapshots_admitted: 0, snapshots_deferred: 0 };
   const rep: BulkReport = { ...emptyReport(o.dryRun ? "bulk_dry_run" : "bulk"), bulk: b };
   let snapshotAttempts = 0, admissionStopped = false;
   const admissionDeadline = Date.now() + 45_000;
@@ -472,14 +479,21 @@ export async function bulk(supabase: any, client: BrowseClient, o: BulkOptions =
       const held = await heldListings(supabase, items.map((s) => listingKey(s)!), src.data.id);
       row.ms.held = now() - th;
       const work: { s: SearchSummary; kind: "new" | "changed"; h?: Held }[] = [];
+      // Held, unchanged, open listings this page shows still listed, last checked over restampHours ago: re-stamped as seen
+      // (metadata.last_checked_at, the page as witness), so the live asks fold keeps them live without a getItem each.
+      const stamps: { s: SearchSummary; h: Extract<Held, { kind: "episode" }> }[] = [];
       for (const s of items) {
         const k = compare(s, held.get(listingKey(s)!));
+        const h = held.get(listingKey(s)!);
+        if (k === "current" && h?.kind === "episode" && h.status !== "ended" && h.status !== "sold"
+            && !(h.checked && Date.parse(h.checked) > now() - restampMs)) stamps.push({ s, h });
         if (k === "current") row.current++; else if (k === "skip") row.skip++;
         else { work.push({ s, kind: k, h: held.get(listingKey(s)!) }); if (k === "new") row.new++; else row.changed++; }
       }
       pass.counts.seen += items.length; pass.counts.current += row.current; pass.counts.changed += row.changed;
 
-      if (!o.dryRun && work.length) {
+      const stampTodo = stamps.slice(0, Math.max(0, maxStamps - stampedRun));
+      if (!o.dryRun && (work.length || stampTodo.length)) {
         // 2. the page, stored once; every write below names it
         const ts = now();
         const snapshotId = await storePage(supabase, { filter, offset, raw: page.raw, items, fetchedAt, passId: pass.id, chunk });
@@ -537,6 +551,22 @@ export async function bulk(supabase: any, client: BrowseClient, o: BulkOptions =
         // 4. new listings (and blips whose price moved) through the sweep's landing path
         const tl = now();
         const lands = work.filter((w) => w.kind === "new" || w.h?.kind === "blip");
+        // 3b. held, unchanged listings still on the page: seen now (no price moved, so no price log)
+        const tsd = now();
+        await pool(stampTodo, 4, async (w) => {
+          if (late()) return;
+          const key = listingKey(w.s)!;
+          const ev = await writeVehicleEventByKey(supabase, {
+            vehicle_id: w.h.vehicle_id, source_platform: PLATFORM, source_listing_id: key, source_url: itemUrl(key), event_type: "listing",
+            updated_at: fetchedAt,
+            metadata: { last_checked_at: fetchedAt, last_checked_via: FETCH_METHOD, last_seen_snapshot_id: snapshotId,
+              ...(w.s.itemEndDate ? { listing_ends_at: w.s.itemEndDate } : {}) },
+          }, { preserveEventStatus: true, sourceObservedAt: fetchedAt });
+          if (ev.action === "error") { rep.errors.push(`seen ${key}: ${ev.error}`.slice(0, 300)); return; }
+          stampedRun++;
+          if (ev.action !== "skipped") b.seen_stamped++;
+        });
+        row.ms.stamp = now() - tsd;
         const room = Math.max(0, maxLand - landedRun);
         const todo = lands.slice(0, room);
         let done = 0;
