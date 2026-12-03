@@ -8,9 +8,9 @@
 -- vehicle_card_face gains the zone facts that have a reader today: trim and body (Z1), photo count, times seen on the
 -- market and VIN identity (Z8). The bid count (Z6 move two) waits: anon cannot read external_auction_bids, and the
 -- reader runs as its caller. Grouped reads over the requested ids, never per-row subqueries. The photo count is
--- vehicles.image_count (kept by the vehicle_images row trigger; equal to the public, non-duplicate, non-superseded count
--- on 200 of 200 feed cars, 1,938 photos, 2026-12-02): counting vehicle_images_public as anon took 290-630 ms warm and
--- timed out cold.
+-- vehicles.image_count: photos on Nuke, not duplicate or superseded, kept by the vehicle_images row trigger. It can exceed
+-- the logged-out gallery where photos are sensitive or vision-gated (equal on 200 of 200 feed cars and 60 of 60 older
+-- cars, 2026-12-03). Counting vehicle_images_public as anon took 290-630 ms warm and timed out cold.
 -- The set number "n / N" (Z10) needs a fold: an inline count over make+model timed out at 10 s for 200 cars.
 
 SET lock_timeout = '5s';
@@ -101,9 +101,10 @@ ON CONFLICT (frame_key, zone_key) DO NOTHING;
 --   card_number_state      one row: the watermark the numbering job has reached, and when it first caught up.
 --   card_number_families   per (make, model) key: how many cars are numbered.
 --   vehicle_card_numbers   per vehicle: its family key and number.
--- Job card-numbers (every minute): card_numbers_run() numbers the next 3,000 vehicles past the watermark (index scan on
--- idx_vehicles_created_at: 1,000 cold rows in 195 ms, measured 2026-12-02). ~1.52M rows → caught up in about nine hours; the
--- reader prints numbers only after the first catch-up, so a partial total never reaches a card.
+-- Job card-numbers (every minute): card_numbers_run() numbers the next 10,000 vehicles past the watermark (index scan on
+-- idx_vehicles_created_at with an incremental sort: 3,000 cold rows in 1.3 s, 10,000 in 3.2 s, measured 2026-12-03).
+-- ~1.52M rows → caught up in about two and a half hours; the reader prints numbers only after the first catch-up, so a
+-- partial total never reaches a card.
 CREATE TABLE IF NOT EXISTS public.card_number_state (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),
   watermark_at timestamptz NOT NULL DEFAULT '-infinity',
@@ -219,7 +220,7 @@ DO $sched$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'card-numbers') THEN
     PERFORM cron.schedule('card-numbers', '* * * * *',
-      $c$SET client_min_messages = error; SET statement_timeout = '45s'; SELECT public.card_numbers_run(3000)$c$);
+      $c$SET client_min_messages = error; SET statement_timeout = '45s'; SELECT public.card_numbers_run(10000)$c$);
   END IF;
 END $sched$;
 
@@ -306,6 +307,6 @@ AS $function$
 $function$;
 
 COMMENT ON FUNCTION public.vehicle_card_face(uuid[]) IS
-  'The printed face of each car''s card: its frame (card_frames), the headline number and basis, up to four stats, and the zone facts (card_frame_zones): trim and body, public photos, times seen on the market, VIN identity. At most 200 ids.';
+  'The printed face of each car''s card: its frame (card_frames), the headline number and basis, up to four stats, and the zone facts (card_frame_zones): trim and body, photos on Nuke (vehicles.image_count), times seen on the market, VIN identity, card number n / N. At most 200 ids.';
 
 GRANT EXECUTE ON FUNCTION public.vehicle_card_face(uuid[]) TO anon, authenticated, service_role;
