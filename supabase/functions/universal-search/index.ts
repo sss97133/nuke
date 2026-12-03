@@ -9,6 +9,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { candidatePage, preservePrimaryPage, MAX_SEARCH_OFFSET, type VehicleSource } from './pagination.ts';
 import { parseRegionQuery, stateCode, type RegionQuery } from './regionQuery.ts';
+
+// search_vehicles_region clamps p_offset to 2000; a later page would repeat the last one.
+const REGION_MAX_OFFSET = 2000;
 import {
   checkRateLimit,
   getClientIp,
@@ -461,11 +464,15 @@ Deno.serve(async (req) => {
       const { data: rr, error: rErr } = await supabase.rpc('search_vehicles_region', {
         p_query: region.words || null, p_state: region.state ?? null, p_zip: region.zip ?? null,
         p_city: region.city ?? null, p_radius_mi: region.radiusMi ?? null,
-        p_limit: regionLimit + 1, p_offset: offset,
+        p_limit: regionLimit, p_offset: offset,
       });
       if (!rErr && rr && Array.isArray(rr.vehicles)) {
-        const rows = rr.vehicles.slice(0, regionLimit);
-        const hasMore = rr.vehicles.length > regionLimit;
+        // The reader pages its own ordered set: it caps a page at 100 (rr.limit) and an offset at 2000, and drops a row
+        // whose vehicle is no longer public after paging. So the next page starts a full window on, and its total says
+        // whether more exist.
+        const served = Math.min(regionLimit, typeof rr.limit === 'number' ? rr.limit : regionLimit);
+        const rows = rr.vehicles.slice(0, served);
+        const hasMore = typeof rr.total === 'number' ? offset + served < rr.total : rr.vehicles.length >= served;
         const regionResults: SearchResult[] = rows.map((v: any, i: number) => {
           const where = [v.city, v.state].filter(Boolean).join(', ');
           const dist = v.distance_mi != null ? `${v.distance_mi} mi` : null;
@@ -485,7 +492,7 @@ Deno.serve(async (req) => {
             },
           };
         });
-        const nextOffset = hasMore && offset + rows.length <= MAX_SEARCH_OFFSET ? offset + rows.length : null;
+        const nextOffset = hasMore && offset + served <= REGION_MAX_OFFSET ? offset + served : null;
         return new Response(JSON.stringify({
           success: true,
           results: regionResults,

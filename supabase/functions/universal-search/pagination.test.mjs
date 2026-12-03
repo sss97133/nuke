@@ -453,12 +453,17 @@ test('failed, malformed or over-bound VIN locators are unavailable, never guesse
   }
 });
 
-const regionAnswer = (args, n = 3) => ({ data: {
-  region: { kind: args.p_state ? 'state' : 'radius', state: args.p_state ?? 'NV', zip: args.p_zip ?? null, radius_mi: args.p_radius_mi },
-  total: n, by_source: [{ source: 'craigslist', vehicles: n, listed_30d: n }], unplaced_in_state: null, as_of: 'now',
-  vehicles: Array.from({ length: Math.min(n - args.p_offset, args.p_limit) }, (_, i) => ({ id: `region_${args.p_offset + i}`,
-    year: 1972, make: 'Ford', model: 'Bronco', city: 'Austin', state: 'TX', source: 'craigslist', distance_mi: null })),
-} });
+// Mirrors the reader's caps: a page holds at most 100 rows, and `hidden` rows are dropped after paging (no longer public).
+const regionAnswer = (args, n = 3, hidden = new Set()) => {
+  const limit = Math.min(args.p_limit, 100);
+  return { data: {
+    region: { kind: args.p_state ? 'state' : 'radius', state: args.p_state ?? 'NV', zip: args.p_zip ?? null, radius_mi: args.p_radius_mi },
+    total: n, by_source: [{ source: 'craigslist', vehicles: n, listed_30d: n }], unplaced_in_state: null, as_of: 'now', limit,
+    vehicles: Array.from({ length: Math.max(0, Math.min(n - args.p_offset, limit)) }, (_, i) => args.p_offset + i)
+      .filter(k => !hidden.has(k)).map(k => ({ id: `region_${k}`,
+        year: 1972, make: 'Ford', model: 'Bronco', city: 'Austin', state: 'TX', source: 'craigslist', distance_mi: null })),
+  } };
+};
 
 test('a region phrase goes to search_vehicles_region with the remaining words, and pages on its own source', async () => {
   const f = edgeFixture({ region: args => regionAnswer(args, 3) });
@@ -475,6 +480,24 @@ test('a region phrase goes to search_vehicles_region with the remaining words, a
   const zcall = f.calls.filter(c => c.rpc === 'search_vehicles_region').at(-1);
   assert.equal(zip.status, 200); assert.equal(zcall.args.p_zip, '89101'); assert.equal(zcall.args.p_radius_mi, 100);
   assert.equal(zcall.args.p_query, 'trucks');
+});
+
+test('a full region page of 100 still pages on: the reader caps a page at 100 and the total says more exist', async () => {
+  const f = edgeFixture({ region: args => regionAnswer(args, 250) });
+  const r = await f.search({ query: 'Porsche in California', limit: 100 });
+  assert.equal(r.results.length, 100); assert.equal(r.meta.has_more, true); assert.equal(r.meta.next_offset, 100);
+  const last = await f.search({ query: 'Porsche in California', limit: 100, offset: 200, vehicle_source: 'region' });
+  assert.equal(last.results.length, 50); assert.equal(last.meta.has_more, false); assert.equal(last.meta.next_offset, null);
+});
+
+test('a region page with rows dropped for visibility moves a full window on, and stops at the reader offset cap', async () => {
+  const f = edgeFixture({ region: args => regionAnswer(args, 10, new Set([1])) });
+  const r = await f.search({ query: 'Ford Bronco in Texas', limit: 3 });
+  assert.deepEqual(r.results.map(v => v.id), ['region_0', 'region_2']);
+  assert.equal(r.meta.next_offset, 3);
+  const g = edgeFixture({ region: args => regionAnswer(args, 5000) });
+  const deep = await g.search({ query: 'Ford Bronco in Texas', limit: 100, offset: 1950, vehicle_source: 'region' });
+  assert.equal(deep.meta.has_more, true); assert.equal(deep.meta.next_offset, null); assert.equal(deep.meta.pagination_limited, true);
 });
 
 test('a place the reader cannot resolve falls back to the ordinary search', async () => {
