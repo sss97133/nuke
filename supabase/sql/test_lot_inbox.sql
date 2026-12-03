@@ -325,3 +325,72 @@ END $$;
 \ir ../migrations/20261202204000_lot_inbox_media_reply_topics.sql
 \ir ../migrations/20261202211000_lot_inbox_postable_drafts.sql
 DO $$ BEGIN IF (SELECT count(*) FROM cron.job) <> 3 THEN RAISE EXCEPTION 're-apply changed jobs'; END IF; RAISE NOTICE 'lot_inbox re-apply OK'; END $$;
+
+-- 20261203042700: an identity-tag doubt opens an objection item, and every open item shows in the rep's app -------------
+CREATE TABLE public.user_notifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, type text NOT NULL,
+  title text NOT NULL, message text NOT NULL, metadata jsonb DEFAULT '{}'::jsonb, is_read boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(), notification_type text, vehicle_id uuid, action_url text, read_at timestamptz);
+\ir ../migrations/20261203042700_lot_inbox_identity_rule_and_notifications.sql
+DO $$
+DECLARE k jsonb; v uuid; n public.user_notifications; ev jsonb; c0 int;
+BEGIN
+  -- BaT comment 23473691, verbatim: no "?", no concern word; it classified kind null / topics [] before this rule
+  k := public.classify_lot_comment_v1('Just weird to see a trim tag held in with rivets when screws were being used at that point in time.  I think someone will get a good car if bid is high enough.', 'comment', false);
+  IF k->>'kind' IS DISTINCT FROM 'objection' OR NOT (k->'topics') ? 'provenance' OR NOT (k->'rules') ? 'o_identity_altered' THEN
+    RAISE EXCEPTION 'identity doubt: %', k; END IF;
+  IF public.classify_lot_comment_v1('Is the VIN plate attached with pop rivets?', 'comment', false)->'kinds' <> '["question","objection"]'::jsonb THEN
+    RAISE EXCEPTION 'vin plate rivets: %', public.classify_lot_comment_v1('Is the VIN plate attached with pop rivets?', 'comment', false); END IF;
+  FOR k IN SELECT public.classify_lot_comment_v1(t, 'comment', false) FROM unnest(ARRAY[
+      'Love the trim tag decode, great color combo.',
+      'What an absolutely wonderful build, screws and all.',
+      'The build sheet is a great find.']) t LOOP
+    IF k->>'kind' IS NOT NULL THEN RAISE EXCEPTION 'false objection: %', k; END IF;
+  END LOOP;
+
+  -- lands as an open item with one unread notification for the rep (user aa), opening the vehicle
+  SELECT count(*) INTO c0 FROM public.user_notifications WHERE type = 'lot_inbox';
+  INSERT INTO public.auction_comments (id, auction_event_id, vehicle_id, bat_comment_id, author_username, comment_text, posted_at, source_url, comment_type, is_seller)
+  VALUES ('50000000-0000-0000-0000-000000000031', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 31, 'HeldForRansom',
+          'Just weird to see a trim tag held in with rivets when screws were being used at that point in time.', now() - interval '10 minutes',
+          'https://example.test/lot/', 'comment', false);
+  PERFORM public.lot_inbox_sync_v1();
+  SELECT id INTO v FROM public.lot_inbox WHERE bat_comment_id = 31 AND status = 'open' AND kind = 'objection';
+  IF v IS NULL THEN RAISE EXCEPTION 'no open objection item for comment 31'; END IF;
+  SELECT * INTO n FROM public.user_notifications WHERE type = 'lot_inbox' AND metadata->>'lot_inbox_id' = v::text;
+  IF n.id IS NULL OR n.user_id <> '00000000-0000-0000-0000-0000000000aa' OR n.is_read
+     OR n.action_url <> '/vehicle/10000000-0000-0000-0000-000000000001' OR n.vehicle_id <> '10000000-0000-0000-0000-000000000001'
+     OR n.metadata->>'bat_comment_url' <> 'https://example.test/lot/#comment-31' OR n.title <> 'BaT objection from @HeldForRansom'
+     OR n.message NOT LIKE '"Just weird to see a trim tag%' OR n.message NOT LIKE '%Draft: being written%' THEN
+    RAISE EXCEPTION 'open notification: %', row_to_json(n); END IF;
+
+  -- a draft rewrites the same row and marks it unread again
+  UPDATE public.user_notifications SET is_read = true, read_at = now() WHERE id = n.id;
+  ev := public.lot_inbox_evidence_v1(v);
+  IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(ev->'items') e WHERE e->>'ref' = 'receipt_item:31000000-0000-0000-0000-000000000001') THEN
+    RAISE EXCEPTION 'provenance bundle lacks the sheetmetal line: %', ev; END IF;
+  PERFORM public.lot_inbox_draft_record_v1(v, ev->>'hash', '@HeldForRansom Good eye, the tag moved to a new cowl panel.',
+    ARRAY['receipt_item:31000000-0000-0000-0000-000000000001'], '[]', 'fixture-model', 'test');
+  SELECT * INTO n FROM public.user_notifications WHERE id = n.id;
+  IF n.is_read OR n.message NOT LIKE '%Draft: @HeldForRansom Good eye%' OR n.metadata->>'draft_text' IS NULL
+     OR (SELECT count(*) FROM public.user_notifications WHERE type = 'lot_inbox' AND metadata->>'lot_inbox_id' = v::text) <> 1 THEN
+    RAISE EXCEPTION 'draft notification: %', row_to_json(n); END IF;
+
+  -- the seller's reply closes the item and marks the notification read
+  INSERT INTO public.auction_comments (id, auction_event_id, vehicle_id, bat_comment_id, author_username, comment_text, posted_at, source_url, comment_type, is_seller)
+  VALUES ('50000000-0000-0000-0000-000000000032', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 32, 'seller1',
+          '@HeldForRansom good eye, the tag moved to the new cowl panel.', now(), 'https://example.test/lot', 'seller_response', true);
+  PERFORM public.lot_inbox_sync_v1();
+  SELECT * INTO n FROM public.user_notifications WHERE id = n.id;
+  IF (SELECT status FROM public.lot_inbox WHERE id = v) <> 'answered' OR NOT n.is_read OR n.metadata->>'status' <> 'answered' THEN
+    RAISE EXCEPTION 'close notification: %', row_to_json(n); END IF;
+
+  -- nothing readable or callable by anon/authenticated
+  IF has_function_privilege('authenticated', 'public.lot_inbox_notify_v1(uuid, boolean)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.lot_inbox_rep_user_v1(uuid)', 'EXECUTE') THEN RAISE EXCEPTION 'grants'; END IF;
+  RAISE NOTICE 'lot_inbox identity rule + notifications OK (% open-item notifications backfilled)', c0;
+END $$;
+\ir ../migrations/20261203042700_lot_inbox_identity_rule_and_notifications.sql
+DO $$ BEGIN
+  IF (SELECT count(*) FROM public.user_notifications WHERE type = 'lot_inbox' AND metadata->>'bat_comment_id' = '31') <> 1 THEN RAISE EXCEPTION 're-apply duplicated'; END IF;
+  RAISE NOTICE 'lot_inbox notifications re-apply OK';
+END $$;
