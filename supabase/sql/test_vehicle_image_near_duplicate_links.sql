@@ -55,6 +55,8 @@ $$ SELECT lpad(to_hex((('x' || h)::bit(64)::bigint) # mask), 16, '0') $$;
 
 \i supabase/migrations/20261203004700_vehicle_image_near_duplicate_links.sql
 \i supabase/migrations/20261203004700_vehicle_image_near_duplicate_links.sql
+\i supabase/migrations/20261203012500_near_duplicate_linker_pair_join.sql
+\i supabase/migrations/20261203012500_near_duplicate_linker_pair_join.sql
 SELECT pg_temp.assert_true((SELECT count(*) = 1 FROM public.image_near_duplicate_rules WHERE active), 'one active rule; re-apply is a no-op');
 INSERT INTO public.image_near_duplicate_rules(rule_id, hash_algo, max_phash_distance, max_dhash_distance, max_clock_gap_seconds, verified)
 VALUES ('contract', 'test', 2, 4, 1, '{"by": "contract"}');
