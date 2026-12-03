@@ -292,6 +292,8 @@ struct ProfileHeaderBlock: View {
     @State private var tokenDrill: TokenDrill?
     @State private var descriptionExpanded = false
     @State private var identityMarks: [VehicleIdentityMark] = []
+    @State private var identityArtwork: IdentityArtworkRead?
+    @State private var identityVehicleId: String?
     @State private var selectedIdentityMark: VehicleIdentityMark?
 
     /// Builds the ordered HUD chips (`identityMarks` up to 4 + orthogonal `SERIES`, `TRIM`, `BODY` facets)
@@ -314,7 +316,7 @@ struct ProfileHeaderBlock: View {
     }
 
     private var headerHUDChips: [ProfileHeaderHUDChip] {
-        Self.hudChips(read: read, runtimeMarks: identityMarks)
+        Self.hudChips(read: read, runtimeMarks: identityVehicleId == vehicleId ? identityMarks : [])
     }
 
     /// The strip's dimensions map onto record fields the spec table also knows; the
@@ -372,6 +374,9 @@ struct ProfileHeaderBlock: View {
     /// The row's value for an identity token: the reader's headline item, else the masthead's own word.
     static func identityValue(_ token: String, read: ProfileRead) -> (value: String, item: FacetItem?) {
         let items = read.masthead?.tokenItems[token] ?? []
+        if let conflict = items.first(where: { $0.status == "conflict" }) {
+            return ("Conflicting evidence", conflict)
+        }
         if let head = ItemText.headline(items), let v = ItemText.valueText(head.value, unit: head.unit) {
             return (v, head)
         }
@@ -409,6 +414,10 @@ struct ProfileHeaderBlock: View {
             }
         }
         .task(id: vehicleId) {
+            identityMarks = []
+            identityArtwork = nil
+            identityVehicleId = nil
+            selectedIdentityMark = nil
             #if DEBUG
             // Screenshot loop: NUKE_DEBUG_TOKEN=<token> opens that token's line items (DEBUG only).
             if let token = ProcessInfo.processInfo.environment["NUKE_DEBUG_TOKEN"], !token.isEmpty, tokenDrill == nil {
@@ -416,11 +425,24 @@ struct ProfileHeaderBlock: View {
                 openToken(token, title: label)
             }
             #endif
+            async let art: IdentityArtworkRead? = try? SupabaseService.client
+                .rpc("vehicle_identity_artwork", params: ["p_vehicle_id": vehicleId]).execute().value
             await loadIdentityMarks()
+            let newArtwork = await art
+            guard !Task.isCancelled else { return }
+            identityArtwork = newArtwork
+            identityVehicleId = vehicleId
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["NUKE_DEBUG_IDENTITY_MARK"] == "1" {
+                selectedIdentityMark = identityMarks.first(where: { $0.markKind == "trim_badge" }) ?? identityMarks.first
+            }
+            #endif
         }
         // The sheet rides this subview, not the page: the page already hosts provenance + comments.
         .sheet(item: $drill) { d in ClaimSourceSheet(vehicleId: vehicleId, drill: d) }
-        .sheet(item: $selectedIdentityMark) { mark in IdentityMarkSheet(mark: mark) }
+        .sheet(item: $selectedIdentityMark) { mark in
+            IdentityMarkSheet(mark: mark, vehicleId: vehicleId)
+        }
         .sheet(item: $tokenDrill) { d in
             TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: read.masthead?.tokenItems[d.dimension] ?? [])
         }
@@ -442,7 +464,7 @@ struct ProfileHeaderBlock: View {
         let series = m.identity_source.series ?? facets.series
         let trim = m.identity_source.trim ?? facets.trim_facet
         let body = read.strip?.facets.first(where: { $0.dimension == "body_style" })?.label ?? facets.body_facet
-        identityMarks = await VehicleIdentityMark.resolve(
+        let resolved = await VehicleIdentityMark.resolve(
             brand: brand,
             family: family,
             year: year,
@@ -450,73 +472,60 @@ struct ProfileHeaderBlock: View {
             trim: trim,
             body: body
         )
+        guard !Task.isCancelled else { return }
+        identityMarks = resolved
     }
 
     @ViewBuilder private var vehicleBadgeStrip: some View {
-        let chips = headerHUDChips
-        VStack(alignment: .leading, spacing: 6) {
-            Text("IDENTITY MARKS & FACETS")
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Identity").font(.headline)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(chips) { chip in
+                HStack(alignment: .center, spacing: 12) {
+                    ForEach(headerHUDChips) { chip in
                         if let mark = chip.mark {
-                            Button {
-                                selectedIdentityMark = mark
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Text(chip.label)
-                                        .font(.system(.caption2, design: .monospaced, weight: .bold))
-                                        .foregroundStyle(.primary)
-                                    if let sub = chip.subLabel, !sub.isEmpty {
-                                        Text(sub)
-                                            .font(.system(.caption2, design: .monospaced))
-                                            .foregroundStyle(.secondary)
+                            Button { selectedIdentityMark = mark } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    let sourceAssets = identityArtwork?.marks.first(where: { $0.identity_mark_id == mark.id })?.assets ?? []
+                                    if let asset = IdentityArtworkAsset.preferredVisual(in: sourceAssets), let url = asset.imageURL {
+                                        CachedAsyncImage(url: url, maxPixel: 400) { image in image.resizable().scaledToFit() }
+                                        placeholder: { Color.clear }
+                                        .frame(width: 160, height: 64)
                                     }
-                                    if let rpo = chip.rpoCode, !rpo.isEmpty {
-                                        Text(rpo)
-                                            .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                                            .foregroundStyle(.tertiary)
+                                    HStack(spacing: 8) {
+                                        Text(chip.label).font(.subheadline.weight(.semibold))
+                                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                                     }
+                                    Text("Reference & evidence").font(.caption).foregroundStyle(.secondary)
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 6))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .strokeBorder(Color.secondary.opacity(0.3), lineWidth: 0.75)
-                                )
+                                .padding(8)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.glass)
                             .accessibilityIdentifier("vehicle-identity-mark-\(mark.id)")
                         } else {
-                            HStack(spacing: 4) {
-                                if let prefix = chip.prefix, !prefix.isEmpty {
-                                    Text("\(prefix) ·")
-                                        .font(.system(.caption2, design: .monospaced, weight: .bold))
-                                        .foregroundStyle(.secondary)
+                            Button {
+                                if chip.kind == .trimFacet,
+                                   let mark = identityMarks.first(where: { $0.trimPackage?.localizedCaseInsensitiveCompare(chip.label) == .orderedSame }) {
+                                    selectedIdentityMark = mark
+                                } else {
+                                    let dimension = chip.kind == .bodyFacet ? "body_style" : "trim"
+                                    openToken(dimension, title: chip.label)
                                 }
-                                Text(chip.label)
-                                    .font(.system(.caption2, design: .monospaced, weight: .bold))
-                                    .foregroundStyle(.primary)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if let prefix = chip.prefix { Text("Recorded \(prefix.lowercased())").font(.caption).foregroundStyle(.secondary) }
+                                    Text(chip.label).font(.subheadline.weight(.medium))
+                                }.padding(4)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 6))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.5)
-                            )
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel(chip.displayText)
+                            .buttonStyle(.glass)
                             .accessibilityIdentifier("vehicle-facet-\(chip.kind.rawValue)")
                         }
                     }
                 }
+                .padding(.vertical, 4)
             }
         }
-        .nukeCard()
+        .padding(.horizontal, NukeSpace.lg)
+        .padding(.vertical, NukeSpace.md)
     }
 
     @ViewBuilder private func descriptionCard(_ desc: ProfileDescription) -> some View {
@@ -596,8 +605,10 @@ struct ProfileHeaderBlock: View {
                 // Gaps: tokens with no established member, muted, opening what would establish them.
                 ForEach(strip.gaps, id: \.dimension) { g in
                     // A gap with a lead shows it ("RWD · reading"); the row still opens the token's items.
-                    RootedValueView(label: g.label, value: g.leadText ?? "Not established",
-                                    status: g.leadText != nil ? ItemText.rootStatus(g.lead?.status ?? "") : .pending,
+                    let conflict = read.masthead?.tokenItems[Self.tokenDimension(for: g.dimension)]
+                        .first(where: { $0.status == "conflict" })
+                    RootedValueView(label: g.label, value: conflict != nil ? "Conflicting evidence" : (g.leadText ?? "Not established"),
+                                    status: conflict != nil ? .conflicting : (g.leadText != nil ? ItemText.rootStatus(g.lead?.status ?? "") : .pending),
                                     onDrill: { openToken(g.dimension, title: g.label) })
                         .accessibilityIdentifier("header-gap-\(g.dimension)")
                     Divider()
@@ -811,60 +822,271 @@ struct ClaimSourceSheet: View {
     }
 }
 
-/// Detail sheet for a vetted period-correct factory emblem or fender badge (`VehicleIdentityMark`).
+/// Source-backed catalog art is separate from evidence about this vehicle's equipment.
+/// Only the existing reader's assets reach the visual; legacy hand-drawn SVG is not a source.
+struct IdentityArtworkRead: Decodable {
+    struct Mark: Decodable {
+        let identity_mark_id: String
+        let assets: [IdentityArtworkAsset]
+    }
+    let marks: [Mark]
+}
+
+struct IdentityArtworkAsset: Decodable, Identifiable {
+    let id: String
+    let asset_kind: String
+    let label: String
+    let asset_path: String?
+    let mime_type: String?
+    let source_url: String?
+    let source_context: String?
+    let method_parameters: [String: ItemJSON]?
+
+    var imageURL: URL? {
+        guard mime_type?.hasPrefix("image/") == true, let path = asset_path else { return nil }
+        return WebLink.url(path.hasPrefix("/") ? "https://nuke.ag" + path : path)
+    }
+    var sourceURL: URL? { WebLink.url(source_url) }
+    var isReplacement: Bool { method_parameters?["purpose"]?.string == "replacement_product" }
+
+    static func preferredVisual(in assets: [IdentityArtworkAsset]) -> IdentityArtworkAsset? {
+        assets.first { $0.isReplacement && $0.imageURL != nil }
+            ?? assets.first { $0.asset_kind == "raster" && $0.imageURL != nil }
+            ?? assets.first { $0.imageURL != nil && $0.mime_type != "image/svg+xml" }
+    }
+}
+
+/// A mark opens its visual reference, the vehicle's witnesses, and the original sources.
+/// Catalog applicability never establishes a fitted badge or a vehicle's factory configuration.
 struct IdentityMarkSheet: View {
     let mark: VehicleIdentityMark
+    var vehicleId: String? = nil
+    @EnvironmentObject private var session: SessionStore
     @Environment(\.dismiss) private var dismiss
+    @State private var items: [FacetItem] = []
+    @State private var assets: [IdentityArtworkAsset] = []
+    @State private var loadedReadKey: String?
+    @State private var loadedAccount: String?
+    @State private var artworkFailed = false
+    @State private var readFailed = false
+    @State private var reading = false
+    @State private var zoomURL: String?
+    @State private var zoomOpen = false
+    @State private var showAllEvidence = false
+    @State private var selectedDetent: PresentationDetent = .large
+
+    private var hasCurrentRead: Bool { loadedReadKey == readKey && loadedAccount == SupabaseService.currentUserId }
+    private var evidence: [FacetItem] { hasCurrentRead ? items : [] }
+    private var visibleAssets: [IdentityArtworkAsset] { hasCurrentRead ? assets : [] }
+    private var readKey: String { (vehicleId ?? "catalog") + "|" + mark.id + "|" + (session.viewerId ?? "visitor") }
+    private var evidenceDimension: String {
+        switch mark.markKind {
+        case "marque_emblem": return "make"
+        case "year_wordmark": return "year"
+        case "model_wordmark": return "model"
+        case "body_silhouette": return "body_style"
+        default: return "trim"
+        }
+    }
+    private var witnessedItems: [FacetItem] {
+        evidence.filter { $0.sources.contains { $0.witness?.kind == "image" && $0.witness?.thumb != nil } }
+    }
+    private var factoryReference: IdentityArtworkAsset? {
+        visibleAssets.first { $0.method_parameters?["purpose"]?.string == "factory_reference" }
+    }
+
+    private var visual: IdentityArtworkAsset? {
+        IdentityArtworkAsset.preferredVisual(in: visibleAssets)
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    LabeledContent("Mark") {
-                        Text(mark.displayLabel)
-                            .font(.system(.footnote, design: .monospaced).weight(.semibold))
-                    }
-                    LabeledContent("Kind") {
-                        Text(mark.kindLabel)
-                            .font(.system(.footnote, design: .monospaced))
-                    }
-                    LabeledContent("Era") {
-                        Text(mark.yearRangeLabel)
-                            .font(.system(.footnote, design: .monospaced))
-                    }
-                    if let sub = mark.subLabel, !sub.isEmpty {
-                        LabeledContent("Variant") {
-                            Text(sub)
-                                .font(.system(.footnote, design: .monospaced))
-                                .multilineTextAlignment(.trailing)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    identityHeader
+                    if let visual, let url = visual.imageURL {
+                        Button { zoomURL = url.absoluteString; zoomOpen = true } label: {
+                            CachedAsyncImage(url: url, maxPixel: 1000) { image in
+                                image.resizable().scaledToFit()
+                            } placeholder: { Color(.secondarySystemBackground).frame(height: 160) }
+                            .frame(maxWidth: .infinity).frame(minHeight: 120, maxHeight: 220)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Inspect \(visual.label)")
+                        .accessibilityIdentifier("identity-mark-artwork")
+                        Text(visual.label).font(.caption).foregroundStyle(.secondary)
                     }
-                    if let rpo = mark.rpoCode, !rpo.isEmpty {
-                        LabeledContent("RPO / Code") {
-                            Text(rpo)
-                                .font(.system(.footnote, design: .monospaced))
-                        }
-                    }
-                    if let placement = mark.fenderPlacement, !placement.isEmpty {
-                        LabeledContent("Placement") {
-                            Text(placement)
-                                .font(.system(.footnote, design: .monospaced))
-                                .multilineTextAlignment(.trailing)
-                        }
-                    }
+                    if vehicleId != nil { vehicleEvidence }
+                    referenceSection
                 }
-                if !mark.provenanceNote.isEmpty {
-                    Section("Factory Provenance") {
-                        Text(mark.provenanceNote)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                .padding(20)
+            }
+            .navigationTitle("Identity")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large], selection: $selectedDetent)
+        .presentationDragIndicator(.visible)
+        .task(id: readKey) { await load() }
+        .fullScreenCover(isPresented: $zoomOpen) {
+            FullScreenGalleryView(images: hasCurrentRead ? (zoomURL.map { [$0] } ?? []) : [])
+        }
+    }
+
+    private var identityHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(mark.brand.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(mark.displayLabel).font(.largeTitle.weight(.semibold)).textSelection(.enabled)
+            Text(mark.kindLabel).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var vehicleEvidence: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("On this vehicle").font(.title2.weight(.semibold))
+            ForEach(Array(witnessedItems.enumerated()), id: \.offset) { _, item in
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text(ItemText.facetTitle(item.facet)).font(.subheadline.weight(.semibold))
+                        Spacer()
+                        ItemStatusChip(status: item.status)
+                    }
+                    if let value = ItemText.valueText(item.value, unit: item.unit) {
+                        Text(value).font(.title3.weight(.medium)).textSelection(.enabled)
+                    }
+                    ForEach(Array(item.sources.enumerated()), id: \.offset) { _, source in
+                        if source.witness?.kind == "image", let raw = source.witness?.thumb {
+                            evidencePhoto(raw, source: source)
+                        } else {
+                            ItemSourceLine(source: source)
+                        }
                     }
                 }
             }
-            .navigationTitle(mark.displayLabel)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            if witnessedItems.isEmpty {
+                Text(reading ? "Reading this vehicle’s evidence…" : (readFailed ? "Vehicle evidence could not be loaded." : "No photo witness is linked by this evidence reader."))
+                    .foregroundStyle(.secondary)
+                if readFailed { Button("Try again") { Task { await load() } }.buttonStyle(.glass) }
+            }
+            if evidence.contains(where: { $0.status == "conflict" }) {
+                Label("Identity evidence disagrees", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text("The record and other readings disagree. Each account remains available below.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            if !evidence.isEmpty {
+                DisclosureGroup("All \(evidenceDimension.replacingOccurrences(of: "_", with: " ")) evidence", isExpanded: $showAllEvidence) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        ForEach(Array(ItemText.groups(evidence).enumerated()), id: \.offset) { _, group in
+                            Text(ItemText.facetTitle(group.facet)).font(.headline).padding(.top, 12)
+                            ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in TokenItemRow(item: item) }
+                        }
+                    }
+                }
+                .accessibilityIdentifier("identity-mark-evidence")
+            }
         }
-        .presentationDetents([.medium, .large])
+    }
+
+    private func evidencePhoto(_ raw: String, source: FacetItemSource) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { zoomURL = raw; zoomOpen = true } label: {
+                CachedAsyncImage(url: NukeImage.thumb(raw, width: 900), maxPixel: 1000) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: { Color(.secondarySystemBackground).frame(height: 180) }
+                .frame(maxWidth: .infinity)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .padding(10).glassEffect().padding(8)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open source photo: \(ItemText.sourceName(source))")
+            .accessibilityIdentifier("identity-mark-witness")
+            Text(ItemText.sourceName(source)).font(.subheadline.weight(.semibold))
+            if let said = ItemText.said(source) { Text(said).font(.body).textSelection(.enabled) }
+            Text(ItemText.day(source.observed_at)).font(.caption.monospaced()).foregroundStyle(.secondary)
+            if let limitation = source.limitation {
+                Text(limitation).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var referenceSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Divider()
+            Text("Reference").font(.title2.weight(.semibold))
+            if let reference = factoryReference {
+                if let code = reference.method_parameters?["rpo_code"]?.string {
+                    Text("RPO \(code)").font(.title3.monospaced().weight(.semibold))
+                }
+                if let context = reference.source_context { Text(context).font(.body).textSelection(.enabled) }
+            }
+            Text("The reference describes the emblem and equipment. It does not establish that a badge is fitted to this vehicle today.")
+                .font(.footnote).foregroundStyle(.secondary)
+            if vehicleId != nil && !reading {
+                if artworkFailed {
+                    Text("Reference artwork could not be loaded.").font(.footnote).foregroundStyle(.secondary)
+                    Button("Reload reference") { Task { await load() } }.buttonStyle(.glass)
+                } else if hasCurrentRead && visibleAssets.isEmpty {
+                    Text("No source artwork is linked by this reference reader.").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            DisclosureGroup("Earlier catalog notes") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("These catalog notes have no linked source document. They are not this vehicle’s equipment record.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if !mark.provenanceNote.isEmpty { Text(mark.provenanceNote).textSelection(.enabled) }
+                    Text(mark.yearRangeLabel + (mark.fenderPlacement.map { " · " + $0 } ?? ""))
+                    if let sub = mark.subLabel, !sub.isEmpty { Text(sub) }
+                }
+                .font(.subheadline).padding(.top, 8)
+            }
+            ForEach(visibleAssets.filter { $0.sourceURL != nil }) { asset in
+                VStack(alignment: .leading, spacing: 8) {
+                    if let context = asset.source_context, !context.isEmpty {
+                        DisclosureGroup(asset.label) {
+                            Text(context).font(.body).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                        }
+                    }
+                    if let url = asset.sourceURL {
+                        Link(destination: url) {
+                            Label(asset.isReplacement ? "View replacement" : "Open reference", systemImage: asset.isReplacement ? "cart" : "arrow.up.right")
+                        }
+                        .buttonStyle(.glass)
+                        .accessibilityIdentifier(asset.isReplacement ? "identity-mark-replacement" : "identity-mark-reference")
+                    }
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        guard let vehicleId else { return }
+        let key = readKey
+        let account = SupabaseService.currentUserId
+        loadedReadKey = nil
+        reading = true
+        artworkFailed = false
+        readFailed = false
+        items = []
+        assets = []
+        zoomOpen = false
+        zoomURL = nil
+        async let read: LossyList<FacetItem>? = try? SupabaseService.client
+            .rpc("vehicle_facet_items", params: ["p_vehicle_id": vehicleId, "p_dimension": evidenceDimension]).execute().value
+        async let artwork: IdentityArtworkRead? = try? SupabaseService.client
+            .rpc("vehicle_identity_artwork", params: ["p_vehicle_id": vehicleId]).execute().value
+        let (newItems, newArt) = await (read, artwork)
+        guard !Task.isCancelled, key == readKey, account == SupabaseService.currentUserId else { return }
+        loadedReadKey = key
+        loadedAccount = account
+        items = newItems?.items ?? []
+        assets = newArt?.marks.first { $0.identity_mark_id == mark.id }?.assets ?? []
+        readFailed = newItems == nil
+        artworkFailed = newArt == nil
+        reading = false
     }
 }

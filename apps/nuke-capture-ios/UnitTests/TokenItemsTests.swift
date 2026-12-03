@@ -242,6 +242,21 @@ final class TokenItemsTests: XCTestCase {
         XCTAssertEqual(ItemText.rootStatus("established"), .attributed)
     }
 
+    func testTrimConflictRemainsVisibleBesideAsBuiltLabelEvidence() throws {
+        let read = try decode(ProfileRead.self, """
+        {"vehicle_id":"00000000-0000-4000-8000-000000000001","viewer":"anon","read_at":"2026-01-01T00:00:00Z",
+         "sections":[{"kind":"masthead","identity_source":{},"token_items":{"trim":[
+          {"key":"trim.as_built.equipment_label","facet":"as_built","value":"EXAMPLE EQUIPMENT","status":"reading","sources":[]},
+          {"key":"trim.recorded","facet":"current","value":null,"status":"conflict","sources":[],
+           "sides":[{"value":"Example A","sources":[]},{"value":"Example B","sources":[]}]}
+         ]}}]}
+        """)
+        let shown = ProfileHeaderBlock.identityValue("trim", read: read)
+        XCTAssertEqual(shown.value, "Conflicting evidence")
+        XCTAssertEqual(shown.item?.status, "conflict")
+        XCTAssertEqual(read.masthead?.tokenItems["trim"].first?.value, .string("EXAMPLE EQUIPMENT"))
+    }
+
     func testLocationItemsDecodeAndReadAsAreas() throws {
         let json = """
         [{"key":"location.current.area","facet":"current","status":"reading","unit":null,"rule":null,"equation":null,"needed":null,
