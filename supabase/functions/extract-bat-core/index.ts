@@ -2389,9 +2389,10 @@ Deno.serve(async (req) => {
               .from("vehicle_images")
               .select("id, image_url, source_url, exif_data, is_primary, is_document, is_duplicate, file_hash")
               .eq("vehicle_id", vehicleId)
-              // Keep parity with gallery filters
+              // Rows marked is_duplicate are read too: a link already held as a copy of another photo is held, not
+              // missing. Skipping them re-inserted every marked link on the next read (395 rows on 2026-12-03, one
+              // run after the near-duplicate linker marked 395 listing copies of the owner's originals).
               .not("is_document", "is", true)
-              .not("is_duplicate", "is", true)
               .order("id", { ascending: true })
               .range(from, from + 999);
             if (existingErr) throw existingErr;
@@ -2419,7 +2420,8 @@ Deno.serve(async (req) => {
           for (const r of existing) {
             const k = keyFromRow(r);
             if (!k) continue;
-            if (!byKey.has(k)) byKey.set(k, r);
+            // a live row wins the key over a row marked as a copy, so provenance updates land on the live one
+            if (!byKey.has(k) || (byKey.get(k)?.is_duplicate && !r?.is_duplicate)) byKey.set(k, r);
             // Only BaT link rows carry hashes made by the recipe below (sha256 of the text-decoded download). An
             // owner's uploaded photo carries the app's byte hash, which that recipe never reproduces, so hashing
             // every gallery photo against them matched nothing and spent the worker's CPU: on the owner's 1966
@@ -2438,6 +2440,8 @@ Deno.serve(async (req) => {
             if (!/^https?:\/\//i.test(imgUrl)) continue;
             const k = imgUrl.toLowerCase();
             const row = byKey.get(k);
+
+            if (row?.id && row?.is_duplicate) continue; // held as a copy of another photo: neither re-inserted nor touched
 
             if (row?.id) {
               const exifRaw = (row?.exif_data && typeof row.exif_data === "object") ? row.exif_data : {};
