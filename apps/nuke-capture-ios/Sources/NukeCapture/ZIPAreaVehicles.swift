@@ -236,7 +236,7 @@ private struct ZIPMatchList: View {
                             name: name, year: vehicle.year, make: vehicle.make, expandsIdentity: true) {
                 Text(evidence).font(.caption).foregroundStyle(.secondary)
                 if let sourceName {
-                    VehicleSourceMark(label: sourceName)
+                    VehicleSourceMark(label: sourceName, prefersBundledMark: true)
                 }
             }
             .accessibilityElement(children: .ignore)

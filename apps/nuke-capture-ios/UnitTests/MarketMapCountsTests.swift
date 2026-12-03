@@ -61,6 +61,13 @@ final class MarketMapCountsTests: XCTestCase {
         XCTAssertThrowsError(try photo.validate(window: window, requestedAfter: nil))
     }
 
+    func testLinkedAuctionVenueMarksShipWithTheApp() throws {
+        for label in ["Bring a Trailer", "Cars & Bids"] {
+            let canonical = try XCTUnwrap(VehicleFirstScreen.sourceMarkURL(label: label))
+            XCTAssertNotNil(Bundle.main.url(forResource: canonical.deletingPathExtension().lastPathComponent, withExtension: "png"))
+        }
+    }
+
     func testMissingFunctionDetection() {
         struct Fake: Error, CustomStringConvertible { let description: String }
         XCTAssertTrue(ZIPCountFold.isMissingFunction(Fake(description: "PostgrestError(code: PGRST202, message: Could not find the function public.map_zip_counts)")))

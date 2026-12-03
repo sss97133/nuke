@@ -136,9 +136,24 @@ struct VehicleIdentityTitle: View {
 struct VehicleSourceMark: View {
     let label: String?
     var logoUrl: String? = nil
+    var prefersBundledMark = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if let url = VehicleFirstScreen.sourceMarkURL(label: label, logoUrl: logoUrl) {
+        if prefersBundledMark {
+            if let asset = VehicleFirstScreen.sourceMarkURL(label: label)?.deletingPathExtension().lastPathComponent,
+               let image = UIImage(named: asset) {
+                // Both canonical PNGs use dark ink on transparency. Keep the
+                // original source colors legible against the dark system surface.
+                Image(uiImage: image).renderingMode(.original).resizable().scaledToFit()
+                    .frame(height: 32)
+                    .background(colorScheme == .dark ? Color.white : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 3))
+                    .accessibilityLabel(Text(label ?? "Source"))
+            } else if let label {
+                Text(label).font(.caption.weight(.medium))
+            }
+        } else if let url = VehicleFirstScreen.sourceMarkURL(label: label, logoUrl: logoUrl) {
             CachedAsyncImage(url: url, maxPixel: 160) { image in
                 image.resizable().scaledToFit()
                     .frame(height: 28)
