@@ -157,7 +157,6 @@ struct ZIPAreaVehicles: View {
                 if height != 0 { fit(height) }
             }
         }
-        .background(Color(.systemGroupedBackground))
         .sheet(item: $editing) { [choices = results.makes] filter in
             switch filter {
             case .make:
