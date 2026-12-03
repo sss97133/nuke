@@ -1996,6 +1996,9 @@ enum LedgerMap {
             if let p_exact { try values.encode(p_exact, forKey: .p_exact) }
         }
     }
+    /// The whole family (migration 20261203193000: p_limit clamps at 3000; the largest family, Porsche 911,
+    /// had 1,859 models on 2026-12-03), so every model is a cell and none is a remainder.
+    private struct FamilyModelsParams: Encodable { let p_brand: String; let p_family_key: String; let p_limit = 3000 }
     private struct SalesParams: Encodable { let p_make: String; let p_model: String; let p_year: Int? }
     /// treemap_sales with p_exact (migration 20261203183000): the model alone, the rows behind its year cell.
     private struct ExactSalesParams: Encodable { let p_make: String; let p_model: String; let p_year: Int?; let p_exact = true }
@@ -2078,7 +2081,7 @@ enum LedgerMap {
 
     static func familyModels(brand: String, familyKey: String) async throws -> [LedgerNode] {
         let rows: [FamilyModelRow] = try await SupabaseService.client
-            .rpc("treemap_family_models", params: FamilyParams(p_brand: brand, p_family_key: familyKey))
+            .rpc("treemap_family_models", params: FamilyModelsParams(p_brand: brand, p_family_key: familyKey))
             .execute().value
         return rows.map { $0.toLedgerNode() }
     }
@@ -2498,7 +2501,7 @@ struct LedgerMapView: View {
             let listed = level == .brands ? rootGroups : treemapChildren
             let children = listed.isEmpty && loading && level == .families ? seedChildren : listed
             GlassTreemapView(nodes: children, scope: scopeDatum, root: level == .brands,
-                             loading: loading, onOpen: openDatum)
+                             loading: loading, market: level == .brands ? nil : marketDatum, onOpen: openDatum)
                 .overlay {
                     if loading && children.isEmpty && level == .brands { ProgressView() }
                 }
@@ -2523,7 +2526,12 @@ struct LedgerMapView: View {
                     .accessibilityHint("Returns one step in the current market selection")
                 }
                 breadcrumbsBar
-                Spacer(minLength: 0)
+                if verticalSizeClass == .compact {
+                    // Landscape: the measure rides in the bar, so the map gets the row back.
+                    measureText.frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Spacer(minLength: 0)
+                }
                 Menu {
                     Picker("Show as", selection: $presentation) {
                         Label("Map", systemImage: "square.grid.2x2").tag(LedgerBrowsePresentation.map)
@@ -2548,13 +2556,17 @@ struct LedgerMapView: View {
                 .buttonBorderShape(.circle)
                 .accessibilityLabel("Refine, compare and sources")
             }
-            Text(headerMeasureLine)
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(verticalSizeClass == .compact ? 1 : 2)
-                .minimumScaleFactor(0.85)
-                .padding(.horizontal, 6)
+            if verticalSizeClass != .compact { measureText }
         }
+    }
+
+    private var measureText: some View {
+        Text(headerMeasureLine)
+            .font(.system(.caption2, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .lineLimit(verticalSizeClass == .compact ? 1 : 2)
+            .minimumScaleFactor(0.85)
+            .padding(.horizontal, 6)
     }
 
     /// Refine, compare, movers, venue mix and the legend: everything that is not the map.
@@ -3362,6 +3374,15 @@ struct LedgerMapView: View {
 
     /// What the map divides: the market, or the make, family or model that was opened. Its value comes
     /// from that row's own reader (the parent level), so the cells' shares are shares of a stated total.
+    /// Every make's confirmed-sale dollars (treemap_by_brand rows), when the map has read them and the
+    /// cells are measured the same way (all-sales ledger, no era filter).
+    private var marketDatum: TreemapDatum? {
+        guard mapBasis == .ledger, selectedEra == nil, !brandNodesCache.isEmpty else { return nil }
+        let v = brandNodesCache.reduce(0) { $0 + dollars($1, brandOrFamily: true) }
+        return v > 0 ? TreemapDatum(id: "market", label: "the market", value: v,
+                                    count: brandNodesCache.reduce(0) { $0 + $1.count }) : nil
+    }
+
     private var scopeDatum: TreemapDatum {
         let make = selectedMake ?? ""
         func sum() -> (Double, Int) {
