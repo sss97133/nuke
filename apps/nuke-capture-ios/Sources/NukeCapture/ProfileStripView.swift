@@ -870,8 +870,12 @@ struct IdentityMarkSheet: View {
     @State private var artworkFailed = false
     @State private var readFailed = false
     @State private var reading = false
-    @State private var zoomURL: String?
-    @State private var zoomOpen = false
+    private struct ImageSelection: Identifiable {
+        let id = UUID()
+        let url: String
+        let readKey: String
+    }
+    @State private var zoomSelection: ImageSelection?
     @State private var showAllEvidence = false
     @State private var selectedDetent: PresentationDetent = .large
 
@@ -905,7 +909,7 @@ struct IdentityMarkSheet: View {
                 VStack(alignment: .leading, spacing: 24) {
                     identityHeader
                     if let visual, let url = visual.imageURL {
-                        Button { zoomURL = url.absoluteString; zoomOpen = true } label: {
+                        Button { zoomSelection = ImageSelection(url: url.absoluteString, readKey: readKey) } label: {
                             CachedAsyncImage(url: url, maxPixel: 1000) { image in
                                 image.resizable().scaledToFit()
                             } placeholder: { Color(.secondarySystemBackground).frame(height: 160) }
@@ -928,8 +932,12 @@ struct IdentityMarkSheet: View {
         .presentationDetents([.medium, .large], selection: $selectedDetent)
         .presentationDragIndicator(.visible)
         .task(id: readKey) { await load() }
-        .fullScreenCover(isPresented: $zoomOpen) {
-            FullScreenGalleryView(images: hasCurrentRead ? (zoomURL.map { [$0] } ?? []) : [])
+        .fullScreenCover(item: $zoomSelection) { selection in
+            // Carry the image into presentation atomically, and remove the
+            // viewer immediately if this read's account or mark changes.
+            if hasCurrentRead, selection.readKey == readKey {
+                FullScreenGalleryView(images: [selection.url])
+            }
         }
     }
 
@@ -937,6 +945,7 @@ struct IdentityMarkSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(mark.brand.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Text(mark.displayLabel).font(.largeTitle.weight(.semibold)).textSelection(.enabled)
+                .accessibilityIdentifier("identity-mark-title")
             Text(mark.kindLabel).font(.subheadline).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -992,7 +1001,7 @@ struct IdentityMarkSheet: View {
 
     private func evidencePhoto(_ raw: String, source: FacetItemSource) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { zoomURL = raw; zoomOpen = true } label: {
+            Button { zoomSelection = ImageSelection(url: raw, readKey: readKey) } label: {
                 CachedAsyncImage(url: NukeImage.thumb(raw, width: 900), maxPixel: 1000) { image in
                     image.resizable().scaledToFit()
                 } placeholder: { Color(.secondarySystemBackground).frame(height: 180) }
@@ -1022,6 +1031,26 @@ struct IdentityMarkSheet: View {
                 if let code = reference.method_parameters?["rpo_code"]?.string {
                     Text("RPO \(code)").font(.title3.monospaced().weight(.semibold))
                 }
+                if let url = reference.imageURL {
+                    Button { zoomSelection = ImageSelection(url: url.absoluteString, readKey: readKey) } label: {
+                        HStack(spacing: 16) {
+                            CachedAsyncImage(url: url, maxPixel: 400) { image in
+                                image.resizable().scaledToFit()
+                            } placeholder: { Color(.secondarySystemBackground) }
+                            .frame(width: 58, height: 80)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Read factory reference").font(.headline)
+                                Text(reference.label).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("identity-mark-factory-page")
+                }
                 if let context = reference.source_context { Text(context).font(.body).textSelection(.enabled) }
             }
             Text("The reference describes the emblem and equipment. It does not establish that a badge is fitted to this vehicle today.")
@@ -1046,14 +1075,14 @@ struct IdentityMarkSheet: View {
             }
             ForEach(visibleAssets.filter { $0.sourceURL != nil }) { asset in
                 VStack(alignment: .leading, spacing: 8) {
-                    if let context = asset.source_context, !context.isEmpty {
+                    if asset.id != factoryReference?.id, let context = asset.source_context, !context.isEmpty {
                         DisclosureGroup(asset.label) {
                             Text(context).font(.body).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                         }
                     }
                     if let url = asset.sourceURL {
                         Link(destination: url) {
-                            Label(asset.isReplacement ? "View replacement" : "Open reference", systemImage: asset.isReplacement ? "cart" : "arrow.up.right")
+                            Label(asset.isReplacement ? "View replacement" : "Original document", systemImage: asset.isReplacement ? "cart" : "arrow.up.right")
                         }
                         .buttonStyle(.glass)
                         .accessibilityIdentifier(asset.isReplacement ? "identity-mark-replacement" : "identity-mark-reference")
@@ -1073,8 +1102,7 @@ struct IdentityMarkSheet: View {
         readFailed = false
         items = []
         assets = []
-        zoomOpen = false
-        zoomURL = nil
+        zoomSelection = nil
         async let read: LossyList<FacetItem>? = try? SupabaseService.client
             .rpc("vehicle_facet_items", params: ["p_vehicle_id": vehicleId, "p_dimension": evidenceDimension]).execute().value
         async let artwork: IdentityArtworkRead? = try? SupabaseService.client

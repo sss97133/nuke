@@ -134,7 +134,7 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
 final class VehicleProfileNativeInteractionUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    private func openRealProfile(at section: String? = nil) throws -> XCUIApplication {
+    private func openRealProfile(at section: String? = nil, identityMark: Bool = false) throws -> XCUIApplication {
         let env = ProcessInfo.processInfo.environment
         guard let vehicleID = env["NUKE_UI_REAL_VEHICLE_ID"], UUID(uuidString: vehicleID) != nil else {
             throw XCTSkip("Supply NUKE_UI_REAL_VEHICLE_ID through the local test-runner environment to verify a real profile")
@@ -142,12 +142,14 @@ final class VehicleProfileNativeInteractionUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment = ["NUKE_DEBUG_VEHICLE_ID": vehicleID, "NUKE_DEBUG_PRESENT_VEHICLE": "1"]
         if let section { app.launchEnvironment["NUKE_DEBUG_SCROLL_TO"] = section }
+        if identityMark { app.launchEnvironment["NUKE_DEBUG_IDENTITY_MARK"] = "1" }
         // Optional existing account context; never log or persist these tokens.
         for key in ["NUKE_DEBUG_ACCESS_TOKEN", "NUKE_DEBUG_REFRESH_TOKEN"] {
             if let value = env[key] { app.launchEnvironment[key] = value }
         }
         app.launch()
-        XCTAssertTrue(app.buttons["vehicle.done"].waitForExistence(timeout: 45), "The actual profile must be presented before navigation is tested")
+        let ready = app.buttons[identityMark ? "identity-mark-artwork" : "vehicle.done"]
+        XCTAssertTrue(ready.waitForExistence(timeout: 45), "The actual profile must load its requested surface before navigation is tested")
         return app
     }
 
@@ -277,5 +279,65 @@ final class VehicleProfileNativeInteractionUITests: XCTestCase {
         attach(app, "profile-distinct-native-actions")
         app.buttons["vehicle.done"].tap()
         XCTAssertTrue(wait { app.buttons["debug.open-vehicle"].isHittable })
+    }
+
+    func testIdentityArtworkAndCitedLinksRemainReachable() throws {
+        let app = try openRealProfile(identityMark: true)
+        let artwork = app.buttons["identity-mark-artwork"]
+        XCTAssertTrue(wait { artwork.isHittable })
+        let markTitle = app.staticTexts["identity-mark-title"].label
+        XCTAssertFalse(markTitle.isEmpty)
+        attach(app, "identity-real-reference-artwork")
+        artwork.tap()
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "Reference artwork must open the full-screen evidence viewer")
+        XCTAssertFalse(app.navigationBars["Identity"].isHittable)
+        XCTAssertTrue(app.images["gallery.loaded-image"].firstMatch.waitForExistence(timeout: 30), "The full-screen viewer must receive and load the reference image, not present an empty gallery")
+        attach(app, "identity-artwork-fullscreen")
+        close.tap()
+        XCTAssertTrue(app.navigationBars["Identity"].waitForExistence(timeout: 10))
+
+        let factoryPage = app.buttons["identity-mark-factory-page"]
+        for _ in 0..<12 {
+            if factoryPage.exists, factoryPage.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(factoryPage.exists && factoryPage.isHittable, "The cited factory page must be available directly in the identity record")
+        factoryPage.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.images["gallery.loaded-image"].firstMatch.waitForExistence(timeout: 30), "The factory reference must open its actual document page")
+        attach(app, "identity-factory-page-fullscreen")
+        close.tap()
+        XCTAssertTrue(app.navigationBars["Identity"].waitForExistence(timeout: 10))
+
+        func openCitation(_ identifier: String, captureName: String, replacement: Bool = false) {
+            let link = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+            for _ in 0..<12 {
+                if link.exists, link.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(link.exists && link.isHittable, "The cited reference or supplier must be reachable from this identity sheet")
+            attach(app, captureName + "-link")
+            link.tap()
+            let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+            XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20), "The source link must hand off to the browser")
+            XCTAssertTrue(safari.webViews.firstMatch.waitForExistence(timeout: 30), "The cited document or supplier page must replace Safari's start page")
+            if replacement {
+                let product = safari.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", markTitle)).firstMatch
+                XCTAssertTrue(product.waitForExistence(timeout: 30), "The supplier must render the selected mark's product, not a previous page")
+            }
+            attach(safari, captureName + "-browser")
+            app.activate()
+            XCTAssertTrue(app.navigationBars["Identity"].waitForExistence(timeout: 10), "Returning from a source must preserve the identity sheet")
+        }
+
+        // These are read-only source/product links. No cart, ordering or payment
+        // action is exercised, and no private vehicle identifier is embedded.
+        // The native image above verifies the cited page itself. Opening the
+        // original PDF here verifies its browser handoff, not PDF rendering.
+        openCitation("identity-mark-reference", captureName: "identity-original-document-handoff")
+        openCitation("identity-mark-replacement", captureName: "identity-replacement-source", replacement: true)
+        app.navigationBars["Identity"].buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["vehicle.done"].waitForExistence(timeout: 10))
     }
 }
