@@ -99,7 +99,7 @@ Deno.test("a chunk eBay answers unfiltered is skipped with an error, and the pas
 // ---- the run, against a recorded world ------------------------------------------------------------------------------------
 
 interface World {
-  episodes: { source_url: string; vehicle_id: string; current_price: number | null; event_status: string; bids: number | null; ppo?: string; ppc?: string }[];
+  episodes: { source_url: string; vehicle_id: string; current_price: number | null; event_status: string; bids: number | null; ppo?: string; ppc?: string; checked?: string }[];
   blips: { source_identifier: string; vehicle_id: null; observed_at: string; amount: string | null; extraction_method?: string; po?: string; pc?: string }[];
   gone: Set<string>; lookups: number; snapshots: { sha: string; row: any }[]; uploads: { path: string; bytes: Uint8Array }[];
   updates: any[]; priceLog: any[];
@@ -187,7 +187,7 @@ const memStore = () => { let s: any = { pass: null }; return { read: async () =>
 const open = { take: async () => null };
 const gateOpen = async () => ({ open: true });
 
-Deno.test("new listings land once, the page is stored once and every landing names it; the same page again writes nothing", async () => {
+Deno.test("new listings land once, the page is stored once and every landing names it; the same page again only re-stamps what it shows", async () => {
   const w = world(), sb = fakeSb(w), store = memStore(), rec = recorder(w);
   const pages = { [FILTER]: [sum("2001"), sum("2002", { title: "1967 Porsche 912", make: "Ford" }), sum("2003", { auction: true, price: "100.00" })] };
   const run = (restart = false) => bulk(sb, fakeClient(pages), { snapshotWriter: admitted, ledger: open, store, gate: gateOpen, land: rec.land as any, restart });
@@ -201,7 +201,23 @@ Deno.test("new listings land once, the page is stored once and every landing nam
   assertEquals(store.get().pass.i, 1);
   const r2 = await run(true);
   assertEquals([r2.bulk.pages[0].current, r2.bulk.pages[0].new, r2.bulk.pages[0].changed], [3, 0, 0]);
-  assertEquals([rec.landed.length, w.snapshots.length, w.uploads.length, w.updates.length, w.priceLog.length], [3, 1, 1, 0, 0]);
+  // the two held episodes, never checked, are stamped as seen on this page (the blip is not an episode); no landing, no price
+  assertEquals([rec.landed.length, w.snapshots.length, w.updates.length, w.priceLog.length, r2.bulk.seen_stamped], [3, 1, 2, 0, 2]);
+  assert(w.updates.every((u) => u.metadata.last_checked_via === "ebay_browse_search_page" && u.metadata.last_seen_snapshot_id === "snap-1"
+    && u.metadata.last_checked_at === u.updated_at && u.current_price === undefined));
+  // checked within restamp_hours: the same page again writes nothing
+  for (const e of w.episodes) e.checked = new Date().toISOString();
+  const r3 = await run(true);
+  assertEquals([r3.bulk.seen_stamped, w.updates.length, w.snapshots.length], [0, 2, 1]);
+});
+
+Deno.test("re-stamps are capped per run and skip ended episodes", async () => {
+  const w = world(), sb = fakeSb(w), store = memStore(), rec = recorder(w);
+  for (const k of ["4001", "4002", "4003"]) w.episodes.push({ source_url: `https://www.ebay.com/itm/${k}`, vehicle_id: `veh-${k}`, current_price: 20000, event_status: "active", bids: null, checked: "2026-01-01T00:00:00Z" });
+  w.episodes.push({ source_url: "https://www.ebay.com/itm/4004", vehicle_id: "veh-4004", current_price: 20000, event_status: "ended", bids: null });
+  const pages = { [FILTER]: ["4001", "4002", "4003", "4004"].map((k) => sum(k, { price: "20000.00" })) };
+  const r = await bulk(sb, fakeClient(pages), { snapshotWriter: admitted, ledger: open, store, gate: gateOpen, land: rec.land as any, maxStamps: 2 });
+  assertEquals([r.bulk.seen_stamped, w.updates.length, rec.landed.length, store.get().pass.i], [2, 2, 0, 1]);
 });
 
 Deno.test("a held listing whose price or bid count moved is updated, not landed again; a blip's new price is a new observation", async () => {

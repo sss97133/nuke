@@ -79,7 +79,7 @@ export async function handleBrowse(supabase: any, body: any): Promise<Response> 
       case "bulk": {             // every open listing from search pages, 200 a call (browseBulk.ts); cron ebay-motors-bulk
         const rep = await bulk(supabase, client, {
           maxCalls: body.max_calls, dailyCap: body.daily_cap, floor: body.floor, blindCap: body.blind_cap, maxLand: body.max_land,
-          maxUpdates: body.max_updates, budgetMs: body.budget_ms, concurrency: body.concurrency, photos: body.photos,
+          maxUpdates: body.max_updates, maxStamps: body.max_stamps, restampHours: body.restamp_hours, budgetMs: body.budget_ms, concurrency: body.concurrency, photos: body.photos,
           dryRun: body.dry_run === true, restart: body.restart === true,
         });
         return json(rep, rep.ok ? 200 : 500);
