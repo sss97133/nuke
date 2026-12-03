@@ -45,7 +45,7 @@ it('frames each brand with its families inside; a family drills to it, a brand o
   expect(onPickFamily).toHaveBeenCalledWith('Porsche', 'f911', '911', true);
   await act(async () => tiles.find((t) => t.title.startsWith('Porsche more families'))!.click());
   expect(onPickBrand).toHaveBeenCalledWith('Porsche', true);
-  expect(tiles.find((t) => t.title.startsWith('Porsche 911'))!.title).toContain('(sales ▲50%)');
+  expect(tiles.find((t) => t.title.startsWith('Porsche 911'))!.title).toContain('sales ▲50% (40 → 60)');
   expect(tiles.find((t) => t.title.startsWith('Porsche more families'))!.className).toContain('market-tile--none');
   // 60 and 40 BaT sales clear the gate; without a baseline the move is the family's own.
   expect(tiles.find((t) => t.title.startsWith('Porsche 911'))!.className).toContain('market-tile--move');

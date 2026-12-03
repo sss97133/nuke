@@ -170,7 +170,7 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
           <MarketTile node={node} move={move} basis={basis} x={t.x} y={t.y} w={t.w} h={t.h}
             ariaLabel={`${r.brand} ${label(r)}`} describedBy={tooltip?.row === r ? tooltipId : undefined}
             onClick={(e) => { setTooltip(null); if (coarse) setSheet(r); else pick(r, e.detail === 0); }}
-            title={`${r.brand} ${label(r)}: ${money(r.usd ?? 0)} · ${(r.sold ?? 0).toLocaleString('en-US')} sold${move.kind === 'move' ? ` · ${horizonShortLabel}: ${signedPct(move.rel)} against the market (sales ${signedPct(move.raw)})` : ''}`} />
+            title={`${r.brand} ${label(r)}: ${money(r.usd ?? 0)} · ${(r.sold ?? 0).toLocaleString('en-US')} sold${move.kind === 'move' ? ` · ${horizonShortLabel}: sales ${signedPct(move.raw)} (${move.prior.toLocaleString('en-US')} → ${move.sold.toLocaleString('en-US')}), ${signedPct(move.rel)} vs market` : ''}`} />
         </div>;
       })}
     </div>)}
