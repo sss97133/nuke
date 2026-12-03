@@ -9,7 +9,7 @@ const SOURCE_NAMES: Record<string, string> = { craigslist: 'Craigslist', faceboo
   bat: 'Bring a Trailer', bring_a_trailer: 'Bring a Trailer', cars_and_bids: 'Cars & Bids', mecum: 'Mecum',
   barrett_jackson: 'Barrett-Jackson', barrettjackson: 'Barrett-Jackson',
   barnfinds: 'Barn Finds', bonhams: 'Bonhams', 'rm-sothebys': 'RM Sotheby\'s', rmsothebys: 'RM Sotheby\'s', gooding: 'Gooding & Co', pcarmarket: 'PCarMarket',
-  // The board's other admitted asks, by raw platform and by canonical slug (population.by_source, 20261203021200).
+  // The board's other admitted asks, by raw platform and by canonical slug (population.by_source, 20261203051700).
   'facebook-marketplace': 'Facebook Marketplace', ebay_motors: 'eBay Motors', ebay: 'eBay Motors',
   classiccars: 'ClassicCars.com', 'classiccars-com': 'ClassicCars.com', 'GR Auto Gallery': 'GR Auto Gallery',
   'gr-auto-gallery': 'GR Auto Gallery', 'Streetside Classics': 'Streetside Classics', 'streetside-classics': 'Streetside Classics',

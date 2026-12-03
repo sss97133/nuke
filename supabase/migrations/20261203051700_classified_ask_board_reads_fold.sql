@@ -3,7 +3,7 @@
 --
 -- WHY. The 20261201125100 body admitted craigslist, facebook_marketplace and ksl by literal and reshaped every windowed
 -- event on each call (17.7 s cold, 1.1 s warm per 200-row page over 3,937 asks as anon, 2026-12-03 01:55Z). The fold
--- (20261203021100) holds each vehicle's live ask from every source classified_ask_sources admits, already shaped.
+-- (20261203051500) holds each vehicle's live ask from every source classified_ask_sources admits, already shaped.
 --
 -- WHAT. Same arguments first, same response keys, same row keys; added:
 --   p_regions text[]        rows whose listing region_code is one of these (case-insensitive), e.g. {NV,AZ}.
@@ -28,7 +28,7 @@ SET LOCAL lock_timeout = '5s';
 DO $guard$
 BEGIN
   IF to_regclass('public.classified_asks_live') IS NULL THEN
-    RAISE EXCEPTION '20261203021100 (classified_asks_live) is not live';
+    RAISE EXCEPTION '20261203051500 (classified_asks_live) is not live';
   END IF;
   IF to_regprocedure('public.resolve_platform_slug(text)') IS NULL THEN
     RAISE EXCEPTION 'resolve_platform_slug(text) is not live';
@@ -198,7 +198,7 @@ END
 $function$;
 
 COMMENT ON FUNCTION public.classified_ask_board(integer, double precision, double precision, integer, integer, text, text, integer, integer, text[], text[], timestamptz, uuid, timestamptz) IS
-'Live classified asks (20261203021200) from the classified_asks_live fold: every source classified_ask_sources admits (craigslist, Facebook Marketplace, KSL, eBay Motors, dealer feeds), one row per vehicle, live by each source''s rule, first seen within p_hours (1..2160). Filters: tier, band (p_min_taste), radius from a point, p_regions (region codes), p_sources. Sorts: newest (listed_at = least(posted_at, first seen); keyset with p_before_listed_at + p_before_id, response next), nearest, band, price, position, merit. Returns the window population (by source, tier, region), matching, new_since (asks first seen after p_new_since), newest_at, newest_seen_at and one page of rows; what a page row''s listing says (miles, odometer, title, condition) is read under the caller''s row security. SECURITY INVOKER.';
+'Live classified asks (20261203051700) from the classified_asks_live fold: every source classified_ask_sources admits (craigslist, Facebook Marketplace, KSL, eBay Motors, dealer feeds), one row per vehicle, live by each source''s rule, first seen within p_hours (1..2160). Filters: tier, band (p_min_taste), radius from a point, p_regions (region codes), p_sources. Sorts: newest (listed_at = least(posted_at, first seen); keyset with p_before_listed_at + p_before_id, response next), nearest, band, price, position, merit. Returns the window population (by source, tier, region), matching, new_since (asks first seen after p_new_since), newest_at, newest_seen_at and one page of rows; what a page row''s listing says (miles, odometer, title, condition) is read under the caller''s row security. SECURITY INVOKER.';
 REVOKE ALL ON FUNCTION public.classified_ask_board(integer, double precision, double precision, integer, integer, text, text, integer, integer, text[], text[], timestamptz, uuid, timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.classified_ask_board(integer, double precision, double precision, integer, integer, text, text, integer, integer, text[], text[], timestamptz, uuid, timestamptz) TO anon, authenticated, service_role;
 

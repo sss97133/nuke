@@ -255,9 +255,9 @@ END $$;
 RESET ROLE;
 SELECT pg_temp.ok('gauge reports rows by source', (public.classified_asks_live_gauge()->'by_source') ? 'craigslist');
 
--- The board on the fold (20261203021200).
-\ir ../migrations/20261203021200_classified_ask_board_reads_fold.sql
-\ir ../migrations/20261203021200_classified_ask_board_reads_fold.sql
+-- The board on the fold (20261203051700).
+\ir ../migrations/20261203051700_classified_ask_board_reads_fold.sql
+\ir ../migrations/20261203051700_classified_ask_board_reads_fold.sql
 SET ROLE anon;
 SELECT pg_temp.ok('board: every fold row in a 720 h window, by source and by region',
   (SELECT (b->>'matching')::int = (SELECT count(*) FROM public.classified_asks_live)
