@@ -1488,6 +1488,9 @@ struct MapDateWindowPicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var start: Date
     @State private var end: Date
+    @State private var editing: Bound?
+
+    private enum Bound: String { case from = "From", through = "Through" }
 
     init(window: Binding<MapObservationWindow>, earliest: Date?, latest: Date?, undatedRecords: Int?) {
         _window = window
@@ -1508,8 +1511,18 @@ struct MapDateWindowPicker: View {
                     Button("Last 7 days") { window = .lastDays(7); dismiss() }
                     Button("Last 30 days") { window = .lastDays(30); dismiss() }
                     Button("All time") { window = .all; dismiss() }
-                    DatePicker("From", selection: $start, displayedComponents: .date)
-                    DatePicker("Through", selection: $end, in: start..., displayedComponents: .date)
+                    dateRow(.from, date: start)
+                    dateRow(.through, date: end)
+                    if let editing {
+                        Group {
+                            switch editing {
+                            case .from: DatePicker("From", selection: $start, displayedComponents: .date)
+                            case .through: DatePicker("Through", selection: $end, in: start..., displayedComponents: .date)
+                            }
+                        }
+                        .datePickerStyle(.graphical)
+                        .labelsHidden()
+                    }
                     Button("Apply date range") {
                         let calendar = AuctionLocationClock.calendar
                         window = MapObservationWindow(start: calendar.startOfDay(for: start),
@@ -1536,6 +1549,25 @@ struct MapDateWindowPicker: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onChange(of: start) { _, value in if end < value { end = value } }
         }
+    }
+
+    private func dateRow(_ bound: Bound, date: Date) -> some View {
+        let displayedDate = AuctionLocationClock.label(date)
+        return Button {
+            editing = editing == bound ? nil : bound
+        } label: {
+            HStack {
+                Text(bound.rawValue).foregroundStyle(.primary)
+                Spacer()
+                Text(displayedDate)
+                Image(systemName: editing == bound ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold))
+            }
+        }
+        .accessibilityLabel(bound.rawValue)
+        .accessibilityValue(displayedDate)
+        .accessibilityHint(editing == bound ? "Closes the calendar" : "Opens the calendar")
+        .accessibilityIdentifier("map.dates.\(bound.rawValue.lowercased())")
     }
 }
 
