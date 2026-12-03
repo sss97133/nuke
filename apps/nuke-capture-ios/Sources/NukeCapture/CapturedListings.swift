@@ -56,7 +56,7 @@ enum CapturedListings {
         "craigslist": "Craigslist", "facebook_marketplace": "Facebook Marketplace", "ksl": "KSL",
         "bat": "Bring a Trailer", "bring_a_trailer": "Bring a Trailer", "cars_and_bids": "Cars & Bids",
         "mecum": "Mecum", "barrett_jackson": "Barrett-Jackson", "barrettjackson": "Barrett-Jackson",
-        // The other platforms classified_ask_sources admits (20261203021100).
+        // The other platforms classified_ask_sources admits (20261203051500).
         "ebay_motors": "eBay Motors", "classiccars": "ClassicCars.com", "GR Auto Gallery": "GR Auto Gallery",
         "Streetside Classics": "Streetside Classics", "www.gatewayclassiccars.com": "Gateway Classic Cars",
         "gatewayclassiccars": "Gateway Classic Cars",
@@ -523,7 +523,7 @@ struct AskBoard: Decodable, Equatable {
     let population: AskPopulation
     let price_population: AskPricePopulation?
     let rows: [AskRow]
-    /// The keyset for the following newest-first page (classified_ask_board 20261203021200); nil at the end, or from
+    /// The keyset for the following newest-first page (classified_ask_board 20261203051700); nil at the end, or from
     /// a board that pages by offset only.
     var next: AskCursor? = nil
     /// Matching asks first seen after `p_new_since`, when it was sent.

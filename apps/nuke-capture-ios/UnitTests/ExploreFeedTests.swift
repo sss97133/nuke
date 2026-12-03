@@ -72,7 +72,7 @@ final class ExploreFeedTests: XCTestCase {
         XCTAssertEqual(overlap.nextOffset, 5000); XCTAssertFalse(overlap.exhausted)
     }
 
-    // MARK: Keyset paging past 5,000 (classified_ask_board 20261203021200 returns `next`)
+    // MARK: Keyset paging past 5,000 (classified_ask_board 20261203051700 returns `next`)
 
     func testABoardWithNextPagesByKeysetWithNoOffsetCeiling() throws {
         let json = #"{"as_of":"2026-12-03T03:00:00Z","window_hours":720,"population":{"asks":40000,"by_source":{"ebay_motors":30000}},"rows":[],"matching":40000,"new_since":312,"next":{"listed_at":"2026-12-01T10:00:00+00:00","id":"6b659fbe-dd1a-4d45-a5ab-85619bf4495d"}}"#
