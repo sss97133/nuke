@@ -56,6 +56,7 @@ INSERT INTO public.city_geocode_lookup VALUES ('Las Vegas', 'NV', 36.17, -115.14
 CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
 \i supabase/migrations/20261203040000_vehicle_place_search_words_trgm.sql
 \i supabase/migrations/20261203040500_search_vehicles_region_word_key.sql
+\i supabase/migrations/20261203061000_vehicle_place_search_folded_at_index.sql
 
 -- vehicles: a1 Bronco in Austin TX (point), a2 Bronco stated only "TX" (eBay ZIP3-like, no point), a3 Bronco in Las Vegas
 -- (point), a4 F-250 pickup near Las Vegas (Henderson), a5 1950 Chevrolet 3100 Truck no body style in Pahrump (~60 mi),
@@ -186,3 +187,8 @@ SELECT pg_temp.ok('anon executes the reader only',
   AND NOT has_function_privilege('anon', 'public.upsert_vehicle_place_search(uuid[])', 'EXECUTE')
   AND NOT has_table_privilege('anon', 'public.vehicle_place_search', 'SELECT'));
 SELECT pg_temp.ok('walk job scheduled', EXISTS (SELECT FROM cron.job WHERE jobname = 'vehicle-place-search-walk'));
+SELECT pg_temp.ok('a refold with no change writes no row, so folded_at is a change clock',
+  public.upsert_vehicle_place_search(ARRAY(SELECT vehicle_id FROM public.vehicle_place_search)) = 0);
+SELECT pg_temp.ok('downstream folds walk (folded_at, vehicle_id)',
+  EXISTS (SELECT FROM pg_indexes WHERE indexname = 'vehicle_place_search_folded_at'
+          AND indexdef LIKE '%(folded_at, vehicle_id)%'));
