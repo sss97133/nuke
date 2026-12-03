@@ -480,26 +480,30 @@ struct ProfileHeaderBlock: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Identity").font(.headline)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
                     ForEach(headerHUDChips) { chip in
                         if let mark = chip.mark {
                             Button { selectedIdentityMark = mark } label: {
-                                VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 12) {
                                     let sourceAssets = identityArtwork?.marks.first(where: { $0.identity_mark_id == mark.id })?.assets ?? []
                                     if let asset = IdentityArtworkAsset.preferredVisual(in: sourceAssets), let url = asset.imageURL {
                                         CachedAsyncImage(url: url, maxPixel: 400) { image in image.resizable().scaledToFit() }
                                         placeholder: { Color.clear }
-                                        .frame(width: 160, height: 64)
+                                        .frame(width: 88, height: 66)
                                     }
-                                    HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 4) {
                                         Text(chip.label).font(.subheadline.weight(.semibold))
-                                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                                        Text("Reference & evidence").font(.caption).foregroundStyle(.secondary)
                                     }
-                                    Text("Reference & evidence").font(.caption).foregroundStyle(.secondary)
+                                    .frame(maxWidth: 180, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                                 }
-                                .padding(8)
+                                .frame(minHeight: 66)
+                                .padding(12)
                             }
                             .buttonStyle(.glass)
+                            .buttonBorderShape(.roundedRectangle(radius: 16))
                             .accessibilityIdentifier("vehicle-identity-mark-\(mark.id)")
                         } else {
                             Button {
@@ -517,12 +521,14 @@ struct ProfileHeaderBlock: View {
                                 }.padding(4)
                             }
                             .buttonStyle(.glass)
+                            .buttonBorderShape(.roundedRectangle(radius: 16))
                             .accessibilityIdentifier("vehicle-facet-\(chip.kind.rawValue)")
                         }
                     }
                 }
                 .padding(.vertical, 4)
             }
+            .scrollClipDisabled()
         }
         .padding(.horizontal, NukeSpace.lg)
         .padding(.vertical, NukeSpace.md)
