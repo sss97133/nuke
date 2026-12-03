@@ -20,6 +20,10 @@ enum InstagramConnect {
 
     /// One call to /start?mode=json. `.refused` carries the server's message (or a transport line).
     static func start() async -> Start {
+        #if DEBUG
+        // The UI tests' fixture backend never reaches production: no row, no call.
+        if FixtureBackend.isActive { return .refused("Not available in the fixture backend.") }
+        #endif
         guard let token = await SupabaseService.accessToken() else { return .refused("Sign in to connect Instagram.") }
         var c = URLComponents(url: Config.supabaseURL.appendingPathComponent("functions/v1/instagram-connect/start"),
                               resolvingAgainstBaseURL: false)!
@@ -74,42 +78,35 @@ struct InstagramGlyph: View {
     }
 }
 
-/// Section for ConnectedAccountsView. Renders nothing until the server says this account can connect.
+/// Section for ConnectedAccountsView, which shows it only after `InstagramConnect.start()` answered
+/// `.ready` for this account (the probe lives in the parent: an absent view runs no `.task`).
 struct InstagramConnectSection: View {
     @Environment(\.webAuthenticationSession) private var webAuth
-    @State private var available = false
     @State private var working = false
     @State private var error: String?
     @State private var outcome: InstagramConnect.Outcome?
 
     var body: some View {
-        Group {
-            if available {
-                Section {
-                    Button { Task { await connect() } } label: {
-                        HStack(spacing: 12) {
-                            InstagramGlyph().foregroundStyle(.primary)
-                            Text("Instagram").foregroundStyle(.primary)
-                            Spacer()
-                            if working { ProgressView() } else { Text("Connect").foregroundStyle(.tint) }
-                        }
-                    }
-                    .disabled(working)
-                } header: {
-                    Text("Social")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(InstagramConnect.preTap)
-                        if let error { Text(error).foregroundStyle(.red) }
-                    }
+        Section {
+            Button { Task { await connect() } } label: {
+                HStack(spacing: 12) {
+                    InstagramGlyph().foregroundStyle(.primary)
+                    Text("Instagram").foregroundStyle(.primary)
+                    Spacer()
+                    if working { ProgressView() } else { Text("Connect").foregroundStyle(.tint) }
                 }
             }
-        }
-        .task {
-            if case .ready = await InstagramConnect.start() { available = true }
-        }
-        .sheet(item: $outcome) { o in
-            InstagramConnectedSheet(outcome: o)
+            .disabled(working)
+            .sheet(item: $outcome) { o in
+                InstagramConnectedSheet(outcome: o)
+            }
+        } header: {
+            Text("Social")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(InstagramConnect.preTap)
+                if let error { Text(error).foregroundStyle(.red) }
+            }
         }
     }
 

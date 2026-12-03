@@ -39,6 +39,14 @@ struct ConnectedAccountsView: View {
     @State private var loadError = false
     @State private var showAdd = false
     @State private var balanceCents: Int? = nil
+    /// The server answered /instagram-connect/start for this account (InstagramConnect.swift).
+    @State private var instagramAvailable = false
+    #if DEBUG
+    /// Screenshot hook: show the Social row without the server probe (NUKE_DEBUG_SCREEN=instagram-row).
+    private let forceInstagramRow = ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "instagram-row"
+    #else
+    private let forceInstagramRow = false
+    #endif
 
     private func label(for key: String) -> String {
         providerOptions.first { $0.key == key }?.label ?? key.capitalized
@@ -128,11 +136,14 @@ struct ConnectedAccountsView: View {
 
             // ── Social ─────────────────────────────────────────────────────────
             // Instagram: the server picks the organization and says whether this account may connect.
-            InstagramConnectSection()
+            if instagramAvailable || forceInstagramRow { InstagramConnectSection() }
         }
         .navigationTitle("Connected accounts")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .task {
+            if case .ready = await InstagramConnect.start() { instagramAvailable = true }
+        }
         .sheet(isPresented: $showAdd) {
             AddProviderSheet { await load() }
         }
