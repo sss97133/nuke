@@ -805,9 +805,10 @@ private struct CreatureFrame: View {
                     ForEach(Array(bar.enumerated()), id: \.offset) { i, s in
                         if i > 0 { Rectangle().fill(CardInk.black.opacity(0.22)).frame(width: max(0.5, k.mm(0.12))).padding(.vertical, k.mm(0.8)) }
                         k.zone(s.field == nil ? "counts" : "bar", stat: s, VStack(spacing: 0) {
-                            Text(s.label.lowercased()).font(k.font(1.4, .heavy))
+                            Text(s.label.lowercased()).font(k.font(1.25, .heavy))
                                 .foregroundStyle(CardInk.black.opacity(0.55))
-                            Text(s.value).font(k.font(1.6, .bold)).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.center)
+                            Text(s.value).font(k.font(1.55, .bold)).lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .foregroundStyle(CardInk.black)
                         }
                         .padding(.horizontal, k.mm(0.6))
@@ -1071,6 +1072,7 @@ private struct BattleFrame: View {
                                             Text(s.value).font(k.font(1.55, .semibold, width: .condensed))
                                                 .foregroundStyle(.white.opacity(0.9))
                                                 .lineLimit(2).minimumScaleFactor(0.85)
+                                                .fixedSize(horizontal: false, vertical: true)
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading))
                                     }
@@ -1231,6 +1233,7 @@ private struct StagesFrame: View {
                                                 .foregroundStyle(p.ink.mix(with: .black, by: 0.35))
                                             Text(s.value).font(k.font(1.55, .semibold, width: .condensed))
                                                 .lineLimit(2).minimumScaleFactor(0.85)
+                                                .fixedSize(horizontal: false, vertical: true)
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading))
                                     }
@@ -1685,6 +1688,7 @@ private struct ArcaneFrame: View {
                                     k.zone("bar", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.8)) {
                                         Text(s.label).font(k.font(1.65, .semibold, .serif))
                                         Text(s.value).font(k.font(1.65, .regular, .serif)).lineLimit(2).minimumScaleFactor(0.85)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                     .foregroundStyle(CardInk.black.opacity(0.82))
                                     .frame(maxWidth: .infinity, alignment: .leading))
