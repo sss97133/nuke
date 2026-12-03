@@ -375,6 +375,9 @@ enum FixtureBackend {
             guard cursor == "fixture-next" else { return (400, Data()) }
             return ok(#"{"vehicles":[{"id":"00000000-0000-4000-8000-000000000102","year":2025,"make":"Ford","model":"Bronco","source":"area","auction_close":"\#(start)","source_url":null}],"after":null}"#)
         }
+        if scenario == "zip-area-empty" {
+            return ok(#"{"vehicles":[{"id":"00000000-0000-4000-8000-000000000103","year":1984,"make":"Chevrolet","model":"K10","source":"photo","working_concepts":[{"id":"00000000-0000-4000-8000-00000000e157","title":"Fixture grille study"}]}],"after":null}"#)
+        }
         return ok(#"{"vehicles":[{"id":"00000000-0000-4000-8000-000000000103","year":1984,"make":"Chevrolet","model":"K10","source":"photo"}],"after":null}"#)
     }
 
@@ -599,7 +602,8 @@ enum FixtureBackend {
             let profileConcept = ["working-concept-published", "working-concept-withdrawn"].contains(scenario)
                 && conceptVehicle == navigationVehicleId
             let searchConcept = scenario == "zip-search-controls" && conceptVehicle == "00000000-0000-4000-8000-000000001984"
-            if profileConcept || searchConcept {
+            let browseConcept = scenario == "zip-area-empty" && conceptVehicle == "00000000-0000-4000-8000-000000000103"
+            if profileConcept || searchConcept || browseConcept {
                 let summary = args["p_summary_only"] as? Bool == true
                 if summary {
                     return ok(#"{"can_publish":false,"proposals":[{"id":"00000000-0000-4000-8000-00000000e157","title":"Fixture grille study"}]}"#)

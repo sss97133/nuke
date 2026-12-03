@@ -157,6 +157,7 @@ struct ZIPAreaVehicles: View {
                 if height != 0 { fit(height) }
             }
         }
+        .navigationDestination(for: WorkingConceptRoute.self) { $0.destination }
         .sheet(item: $editing) { [choices = results.makes] filter in
             switch filter {
             case .make:
@@ -241,22 +242,25 @@ private struct ZIPMatchList: View {
         let evidence = match.close.map { "Auction close · " + AuctionLocationClock.label($0) + " UTC" } ?? match.hit.evidenceLabel
         let source = match.listing?.host?.replacingOccurrences(of: "www.", with: "", options: .anchored)
         let sourceName = source == "bringatrailer.com" ? "Bring a Trailer" : source == "carsandbids.com" ? "Cars & Bids" : source
-        return NavigationLink(value: vehicle) {
-            NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640),
-                            name: name, year: vehicle.year, make: vehicle.make, expandsIdentity: true) {
-                Text(evidence).font(.caption).foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let sourceName {
-                    VehicleSourceMark(label: sourceName, prefersBundledMark: true)
+        return VStack(alignment: .leading, spacing: 0) {
+            NavigationLink(value: vehicle) {
+                NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640),
+                                name: name, year: vehicle.year, make: vehicle.make, expandsIdentity: true) {
+                    Text(evidence).font(.caption).foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let sourceName {
+                        VehicleSourceMark(label: sourceName, prefersBundledMark: true)
+                    }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel([name, evidence, sourceName].compactMap { $0 }.joined(separator: ", "))
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel([name, evidence, sourceName].compactMap { $0 }.joined(separator: ", "))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("map.report.vehicle.\(match.id.uuidString.lowercased())")
-        .contextMenu {
-            if let listing = match.listing { Link("Open auction listing", destination: listing) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("map.report.vehicle.\(match.id.uuidString.lowercased())")
+            .contextMenu {
+                if let listing = match.listing { Link("Open auction listing", destination: listing) }
+            }
+            WorkingConceptCardLink(hit: match.hit)
         }
     }
 }

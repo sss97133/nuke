@@ -11,6 +11,7 @@ enum WorkingConceptFixtures {
         switch FixtureBackend.scenario {
         case "working-concept-published": return vehicle?.lowercased() == FixtureBackend.navigationVehicleId
         case "zip-search-controls": return vehicle?.lowercased() == zipVehicle
+        case "zip-area-empty": return vehicle?.lowercased() == "00000000-0000-4000-8000-000000000103"
         default: return false
         }
     }
