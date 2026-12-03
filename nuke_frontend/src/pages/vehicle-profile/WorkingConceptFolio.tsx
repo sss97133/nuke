@@ -74,20 +74,21 @@ export default function WorkingConceptFolio({ vehicleId, revisionId }: { vehicle
     void read().catch(() => { if (!abort.signal.aborted) setReadFailed(true); });
     return () => abort.abort();
   }, [vehicleId, revisionId, user?.id, refresh]);
+  const publishedTitle = reading?.proposal?.title;
   useEffect(() => {
-    if (reading?.proposal) {
+    if (publishedTitle) {
       const previous = document.title;
-      document.title = reading.proposal.title + ' · Nuke';
+      document.title = publishedTitle + ' · Nuke';
       return () => { document.title = previous; };
     }
-  }, [reading?.proposal?.title]);
+  }, [publishedTitle]);
   useEffect(() => { window.scrollTo(0, 0); heading.current?.focus({ preventScroll: true }); }, [vehicleId, revisionId]);
   const proposal = reading?.proposal;
   const primary = reading?.roles.has('exterior') ? 'exterior' : reading?.roles.has('diagram') ? 'diagram' : null;
   const booklet = reading?.roles.has('booklet');
   const parts = proposal?.title.split(/\s+[—–]\s+/);
   const subject = parts && parts.length > 1 ? parts[0] : null;
-  const title = subject ? parts!.slice(1).join(' — ') : proposal?.title;
+  const title = parts && parts.length > 1 ? parts.slice(1).join(' — ') : proposal?.title;
   const url = (role: Role) => mediaURL(vehicleId, revisionId, role);
   return <main className="concept-folio">
     <nav aria-label="Concept navigation"><PrefetchLink to={returnLink}>← Vehicle profile</PrefetchLink>
