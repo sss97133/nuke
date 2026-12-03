@@ -2262,6 +2262,14 @@ struct LedgerMapView: View {
     /// A make's family cells from the root map, shown while its own families load, so each family glides
     /// from its place in the make's group into the frame instead of the frame opening empty.
     @State private var seedChildren: [TreemapDatum] = []
+    /// The rolled-out market (ZoomTreemap.swift): where the canvas is, the path it is at, and a fly-to request.
+    @State private var zoomViewport = ZoomViewport()
+    @State private var zoomPath: [TreemapDatum] = []
+    @State private var zoomTarget: String?
+    /// The path a cell on the canvas opened; back from it returns to the canvas where you were, not the stepped make.
+    @State private var canvasOpenedKey: String?
+    /// 1 = the market fits on one screen; 1.6 = it rolls out taller and scrolls at rest. Skylar is choosing (12-03).
+    @AppStorage("ledger.treemap.roll") private var treemapRoll: Double = 1
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @State private var vehicles: [LedgerVehicle] = []
@@ -2504,6 +2512,15 @@ struct LedgerMapView: View {
         } else {
             let listed = level == .brands ? rootGroups : treemapChildren
             let children = listed.isEmpty && loading && level == .families ? seedChildren : listed
+            if usesZoomCanvas {
+                ZoomTreemapView(groups: listed, viewport: $zoomViewport, roll: CGFloat(treemapRoll), target: $zoomTarget,
+                                onPath: { zoomPath = $0 }, onOpen: { d, p in
+                                    openDatum(d, p)
+                                    canvasOpenedKey = pathKey
+                                })
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("ledger.treemap")
+            } else {
             GlassTreemapView(nodes: children, scope: scopeDatum, root: level == .brands,
                              loading: loading, onOpen: openDatum, onZoomOut: { withAnimation(ExploreGlassMotion.curve) { goBack() } })
                 .accessibilityElement(children: .contain)
@@ -2511,7 +2528,15 @@ struct LedgerMapView: View {
                 .overlay {
                     if loading && children.isEmpty && level == .brands { ProgressView() }
                 }
+            }
         }
+    }
+
+    /// The market's root draws as one canvas you pinch and roll once the make × family map is in; below the root
+    /// (a family's models, years) the stepped map stays until those readers are folded into the canvas too.
+    private var usesZoomCanvas: Bool {
+        level == .brands && presentation == .map && brandViewMode == .families && !brandFamilyRows.isEmpty
+            && (!mapComparisonEnabled || basis == .ledger)
     }
 
     // MARK: - Header & Controls
@@ -2524,7 +2549,7 @@ struct LedgerMapView: View {
             let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 HStack(spacing: 0) {
-                    if selectedMake != nil || presentation == .chart {
+                    if selectedMake != nil || presentation == .chart || (usesZoomCanvas && !zoomPath.isEmpty) {
                         Button { goBack() } label: {
                             Image(systemName: "chevron.left").font(.subheadline.weight(.semibold))
                                 .frame(width: 26, height: 28)
@@ -2557,6 +2582,12 @@ struct LedgerMapView: View {
                     Label("List", systemImage: "list.bullet").tag(LedgerBrowsePresentation.list)
                     if selectedFamilyKey != nil, selectedFamilyKey != "other" {
                         Label("Chart", systemImage: "chart.dots.scatter").tag(LedgerBrowsePresentation.chart)
+                    }
+                }
+                if usesZoomCanvas {
+                    Picker("Map size", selection: $treemapRoll) {
+                        Label("Fit the screen", systemImage: "rectangle.compress.vertical").tag(1.0)
+                        Label("Roll out taller", systemImage: "rectangle.expand.vertical").tag(1.6)
                     }
                 }
                 Divider()
@@ -2729,9 +2760,14 @@ struct LedgerMapView: View {
     private struct Crumb { let label: String; let active: Bool; let action: () -> Void }
 
     private var crumbs: [Crumb] {
-        var out = [Crumb(label: "Market", active: selectedMake == nil) {
+        let zoomed = selectedMake == nil && usesZoomCanvas ? zoomPath : []
+        var out = [Crumb(label: "Market", active: selectedMake == nil && zoomed.isEmpty) {
+            if selectedMake == nil && usesZoomCanvas { zoomTarget = "" }
             applyBrowsePath(LedgerBrowsePath()); facetAxis = .raw
         }]
+        for (i, d) in zoomed.enumerated() {
+            out.append(Crumb(label: d.label, active: i == zoomed.count - 1) { zoomTarget = d.id })
+        }
         if let make = selectedMake {
             out.append(Crumb(label: make, active: selectedFamilyKey == nil && selectedModel == nil && selectedYear == nil) {
                 applyBrowsePath(LedgerBrowsePath(make: make)); facetAxis = .raw
@@ -3465,6 +3501,20 @@ struct LedgerMapView: View {
     }
 
     private func goBack() {
+        // On the rolled-out market, back is zoom out: to the place that holds where you are, then the whole market.
+        if let k = canvasOpenedKey, k == pathKey, presentation != .chart {
+            canvasOpenedKey = nil
+            withAnimation(ExploreGlassMotion.curve) {
+                seedChildren = []
+                applyBrowsePath(LedgerBrowsePath()); facetAxis = .raw
+                nodes = []; vehicles = []; loading = true
+            }
+            return
+        }
+        if selectedMake == nil, usesZoomCanvas, !zoomPath.isEmpty {
+            zoomTarget = zoomPath.dropLast().last?.id ?? ""
+            return
+        }
         withAnimation(ExploreGlassMotion.curve) {
             let before = pathKey
             seedChildren = []

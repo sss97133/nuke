@@ -50,17 +50,28 @@ Nothing floats over the map.
 - Corners are concentric (`ConcentricRectangle`) with the container: the screen at the root, the frame below it.
 - A cell under 2 pt a side is not drawn.
 
-**Gestures**, mapped to what a person means:
+**Gestures**, mapped to what a person means. Skylar, 2026-12-03: "i wanna pinch and see stuff i dont like the
+snapping ... should a user be able to scroll i kind of think so. and it would be like using a dough roller on the
+data". The market's root is one canvas (`ZoomTreemap.swift`), not a stack of screens:
 
 | Gesture | Means |
 |---|---|
-| Tap a cell or a group's header | Open it |
-| Pinch out over a cell | Zoom into it: the same target a tap there would open |
-| Pinch in | Zoom out one level (an opened remainder first) |
-| Swipe from the leading edge, the bar's chevron, a crumb | Back, or jump up the path |
-| Long press | Inspect (value, count, shares), with an open button |
+| Pinch | Zoom continuously about the point between the fingers. Nothing snaps; on release the canvas only eases back inside its edges. |
+| One-finger drag | Roll the canvas, with momentum. |
+| Tap | One step deeper: the first cell under the finger that is not already where you are. A make flies to fill the screen; a family that is readable opens its models (the stepped map, until models and years join the canvas). |
+| Tap the header of the place you are in | Open it (the make's full family list, chart, refine). |
+| The bar's chevron, a crumb | Zoom out to the place that holds where you are; Market flies to the whole map. |
+| Swipe from the leading edge | Back, below the root (the canvas has no edge swipe: a drag there rolls the map). |
 
-The edge swipe is a drag that must start in the first 24 pt. It is not an overlay, so taps on the leftmost cells still open them.
+- The layout is computed once per data set and screen size. Zoom is an affine map of those rects, so a cell never
+  moves relative to its neighbours while you zoom. Each container lays out its own cells at the scale where it fills
+  the screen, so they are readable when you get there; on the way, fills and labels fade in with on-screen size.
+- The path in the bar is derived: the deepest cells that hold the screen's centre and cover 40% of it.
+- Back from a family opened on the canvas lands on the canvas where you left it.
+- **Scroll at rest** is Skylar's call, so both ship: the view menu's "Map size" picks "Fit the screen" (default:
+  the whole market on one screen) or "Roll out taller" (the canvas is 1.6 screens tall and scrolls at rest).
+- Long press (the inspector) is not on the canvas yet; VoiceOver's activate flies to a make or opens a family.
+- Frame rate on hundreds of cells is not measured on a simulator; his phone is the check.
 
 **Remainders.**
 - A make names every family worth at least 0.2% of it (`p_min_share`, migration `20261203200000`). Its "+N smaller families" cell is then at most 4.9% of any make (BMW), and 0.44% on average.
