@@ -358,6 +358,14 @@ enum FixtureBackend {
         zipPageAttempts[key, default: 0] += 1
         let attempt = zipPageAttempts[key]
         zipPageLock.unlock()
+        if scenario == "zip-area-calendar" {
+            let expected = MapObservationWindow.lastDays(9)
+            let day = Date.ISO8601FormatStyle().year().month().day()
+            let yesterdayEnd = expected.end?.addingTimeInterval(-86_400).formatted(day)
+            guard let start, start == expected.start?.formatted(day), params["end"] as? String == yesterdayEnd else {
+                return ok(#"{"vehicles":[],"after":null}"#)
+            }
+        }
         if scenario == "zip-area-retry", attempt == 1 { return (503, Data()) }
         if scenario == "zip-area-empty", start != nil { return ok(#"{"vehicles":[],"after":null}"#) }
         if let start {

@@ -105,6 +105,46 @@ final class MapSearchControlsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No matching auction closes in this window."].waitForExistence(timeout: 10))
     }
 
+    func testCustomAuctionDatesPersistAfterClosingEachCalendarAndReachTheReader() {
+        let app = openAreaReport("zip-area-calendar")
+        XCTAssertTrue(app.staticTexts["No matching auction closes in this window."].waitForExistence(timeout: 10))
+        app.buttons["map.report.dates"].tap()
+        moveCalendar(in: app, index: 0, earlierBy: 2)
+        moveCalendar(in: app, index: 1, earlierBy: 1)
+        app.buttons["Apply date range"].tap()
+        let match = app.buttons["map.report.vehicle.00000000-0000-4000-8000-000000000101"]
+        XCTAssertTrue(match.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    private func moveCalendar(in app: XCUIApplication, index: Int, earlierBy days: Int) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "MMM d, yyyy"
+        let button = app.datePickers.element(boundBy: index).buttons.firstMatch
+        guard let value = button.value as? String, let current = formatter.date(from: value),
+              let target = calendar.date(byAdding: .day, value: -days, to: current) else {
+            return XCTFail("Could not read the native auction date")
+        }
+        let targetLabel = formatter.string(from: target)
+        button.tap()
+        if !calendar.isDate(current, equalTo: target, toGranularity: .month) {
+            app.buttons["DatePicker.PreviousMonth"].tap()
+        }
+        formatter.dateFormat = "EEEE, MMMM d"
+        app.buttons[formatter.string(from: target)].tap()
+        let fieldValue = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ AND value == %@", "Date Picker", targetLabel)).firstMatch
+        XCTAssertTrue(fieldValue.waitForExistence(timeout: 8), app.debugDescription)
+        if app.buttons["DatePicker.PreviousMonth"].exists {
+            app.coordinate(withNormalizedOffset: .init(dx: 0.48, dy: 0.10)).tap()
+        }
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", targetLabel), object: button)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 8), .completed, app.debugDescription)
+    }
+
     private func openAreaReport(_ scenario: String) -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
