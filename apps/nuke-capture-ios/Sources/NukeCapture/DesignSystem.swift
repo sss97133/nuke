@@ -683,6 +683,7 @@ struct NukeVehicleCard<Footer: View>: View {
                 .font(nameFont)
                 .foregroundStyle(.primary)
                 .lineLimit(expandsIdentity || size == .searchResult || size == .searchRecord ? nil : 2)
+                .fixedSize(horizontal: false, vertical: expandsIdentity)
                 .multilineTextAlignment(.leading)
                 .accessibilityLabel(Text(name))
             if let detail = NukeDisplay.text(detail) {
