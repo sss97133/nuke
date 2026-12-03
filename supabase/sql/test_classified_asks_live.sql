@@ -309,3 +309,30 @@ DO $$ BEGIN
 EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS board: half a keyset is refused';
 END $$;
 RESET ROLE;
+
+-- Places from vehicle_place_search (20261203065300): the URL's own listing row first, then the vehicle's place fold;
+-- a changed place re-folds through its own cursor.
+-- guardrail-allow(center-key-fk): vehicle_place_search.vehicle_id: disposable test fixture with only the columns read
+CREATE TABLE public.vehicle_place_search (
+  vehicle_id uuid PRIMARY KEY, city text, state_code text, lat double precision, lng double precision,
+  place_basis text, is_public boolean, folded_at timestamptz NOT NULL DEFAULT now());
+INSERT INTO public.vehicle_place_search VALUES
+  (pg_temp.v(14), NULL, 'NC', 36.02, -79.91, 'zip3_mean', true, now() - interval '3 hours'),
+  (pg_temp.v(4), 'Raleigh', 'NC', 35.78, -78.64, 'stated_point', true, now() - interval '3 hours');
+\ir ../migrations/20261203065300_classified_asks_live_place_search.sql
+\ir ../migrations/20261203065300_classified_asks_live_place_search.sql
+UPDATE public.platform_config SET config_value = config_value || jsonb_build_object('place_cursor_at', now() - interval '1 day')
+ WHERE config_key = 'classified_asks_live_fold_state';
+UPDATE public.platform_config SET config_value = config_value || '{"reverify_vehicles": 0}' WHERE config_key = 'classified_asks_live_fold';
+SELECT public.classified_asks_live_refold();
+SELECT pg_temp.ok('place: a changed place re-folds through its own cursor, only for vehicles in the fold',
+  (SELECT (config_value->>'last_placed')::int = 2 AND (config_value->>'place_cursor_at')::timestamptz > now() - interval '4 hours'
+   FROM public.platform_config WHERE config_key = 'classified_asks_live_fold_state'));
+SELECT pg_temp.ok('place: an ask whose listing row states no point takes the place fold''s, with its basis',
+  (SELECT latitude = 36.02 AND region_code = 'NC' AND card->>'place_basis' = 'zip3_mean'
+   FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(14)));
+SELECT pg_temp.ok('place: the listing''s own point still wins over the place fold',
+  (SELECT latitude = 36.17 AND card->>'place_basis' = 'listing_point' FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(4)));
+SELECT public.classified_asks_live_refold();
+SELECT pg_temp.ok('place: an unchanged place fold re-folds nothing on the next run',
+  (SELECT (config_value->>'last_placed')::int = 0 FROM public.platform_config WHERE config_key = 'classified_asks_live_fold_state'));
