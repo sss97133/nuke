@@ -39,7 +39,7 @@
 -- RATE. The compute over 400 eBay vehicles (4-5 days old) ran in 857 ms on production (2026-12-03 02:20Z, read-only probe of
 --   this body). A run folds up to 1,500 vehicles from up to 8,000 scanned events plus 500 reverified rows. The first pass
 --   starts 45 days back (about 300K listing events, about 60K candidate vehicles): roughly 40 runs of one minute.
--- The board is unchanged by this migration; 20261203051700 points it at the fold once the fold has caught up.
+-- The board is unchanged by this migration; 20261203021200 points it at the fold once the fold has caught up.
 -- Tables touched: new classified_ask_sources, classified_asks_live; platform_config (two rows); cron.job (one job).
 -- Reads: vehicle_events, vehicles, vehicle_location_observations, observation_sources, mv_model_family_names,
 -- mv_family_year_prices, listing_exit_models, monitored_auctions. No testimony table is written.
