@@ -1,8 +1,13 @@
 -- The card prints what the listing says. A classified listing (Craigslist, extraction html_parse) states keyed attributes
 -- the vehicle row has no column for: the cylinder count (seller's pick, 1-16) and the condition (new, like new, excellent,
--- good, fair, salvage). They are already testimony: keys of the listing observation's structured_data. This fold copies
--- them, with the observation that states them, so the card can print each one cited without reading vehicle_observations
--- (an RLS read of 200 cars' listings as anon took 2-6.6 s cold, 33-49 ms warm, measured 2026-12-03).
+-- good, fair, salvage). They are already testimony: keys of the listing observation's structured_data. Its text often
+-- names the engine ("4.3 L V6", "350 V8", "5.9L"): card_listing_engine_phrase() quotes that phrase when the text names
+-- one displacement only (every phrase within 0.15 L; a swap story naming two engines quotes none), with a unit or a
+-- configuration beside the number, so "5.0 rating", "8.5 out of 10" and "2.1 cu ft" are never read as engines. On 80
+-- board listings (2026-12-03) it quoted 18, refused 1 (390 V8 / 302 V8) and read no rating or axle as an engine.
+-- This fold copies the claims, with the observation that states them, so the card can print each one cited without
+-- reading vehicle_observations (an RLS read of 200 cars' listings as anon took 2-6.6 s cold, 33-49 ms warm, measured
+-- 2026-12-03). A quote is the seller's words, printed as such; it never reaches vehicles.engine_size.
 --
 --   vehicle_card_claims  one row per vehicle: the newest listing observation that states a cylinder count or a condition,
 --                        those two claims, and its citation (observation id, URL, observed_at, the observation's trust).
@@ -28,8 +33,11 @@ CREATE TABLE IF NOT EXISTS public.vehicle_card_claims (
   trust numeric,
   cylinders smallint CHECK (cylinders BETWEEN 1 AND 16),
   condition text CHECK (condition IN ('new', 'like new', 'excellent', 'good', 'fair', 'salvage')),
+  engine_text text CHECK (length(engine_text) BETWEEN 2 AND 40),
+  engine_text_liters numeric(3,1) CHECK (engine_text_liters BETWEEN 0.5 AND 9.9),
   folded_at timestamptz NOT NULL DEFAULT now(),
-  CHECK (cylinders IS NOT NULL OR condition IS NOT NULL)
+  CHECK (cylinders IS NOT NULL OR condition IS NOT NULL OR engine_text IS NOT NULL),
+  CHECK ((engine_text IS NULL) = (engine_text_liters IS NULL))
 );
 COMMENT ON TABLE public.vehicle_card_claims IS
   'Fold: the newest classified listing observation (html_parse) that states a cylinder count or condition for a vehicle, those claims (the seller''s), and its citation. Writer: card_claims_run() (job card-claims). Read by vehicle_card_face.';
@@ -46,6 +54,33 @@ CREATE TABLE IF NOT EXISTS public.card_claim_state (
 COMMENT ON TABLE public.card_claim_state IS
   'The card-claims job''s watermark over listing observations (ingested_at, id) and its first catch-up. Writer: card_claims_run().';
 INSERT INTO public.card_claim_state (id, watermark_at) VALUES (true, now() - interval '14 days') ON CONFLICT DO NOTHING;
+
+-- The engine phrase a listing's text names, as written, with its displacement in litres; NULL when the text names none
+-- or names two different displacements.
+CREATE OR REPLACE FUNCTION public.card_listing_engine_phrase(p_text text)
+ RETURNS jsonb
+ LANGUAGE sql
+ IMMUTABLE PARALLEL SAFE
+ SET search_path TO 'pg_catalog'
+AS $function$
+  WITH m AS (
+    SELECT n, btrim(regexp_replace(x[1], '\s+', ' ', 'g')) AS phrase
+      FROM regexp_matches(left(p_text, 32000),
+             '(?:^|[^0-9.$])((?:[1-9]\.[0-9])\s?(?:l|liter|litre|ltr)\y(?:\s?v-?(?:6|8|10|12)\y|\s?i-?[46]\y)?|(?:[1-9]\.[0-9])\s?v-?(?:6|8|10|12)\y|[2-4][0-9]{2}\s?(?:ci|cid)\y|[2-4][0-9]{2}\s?v-?8\y)',
+             'gi') WITH ORDINALITY AS r(x, n)
+  ), l AS (
+    SELECT n, phrase,
+           CASE WHEN phrase ~ '^[1-9]\.[0-9]' THEN substring(phrase FROM '^([1-9]\.[0-9])')::numeric
+                ELSE round(substring(phrase FROM '^([2-4][0-9]{2})')::numeric * 0.016387, 1) END AS liters
+      FROM m
+  )
+  SELECT CASE WHEN count(*) > 0 AND max(liters) - min(liters) <= 0.15
+              THEN jsonb_build_object('phrase', (array_agg(phrase ORDER BY n))[1],
+                                      'liters', (array_agg(liters ORDER BY n))[1]) END
+    FROM l;
+$function$;
+COMMENT ON FUNCTION public.card_listing_engine_phrase(text) IS
+  'The engine phrase a listing text names ("4.3 L V6", "350 V8"), as written, and its litres; NULL when none or two different displacements. Read by card_claims_run().';
 
 ALTER TABLE public.vehicle_card_claims ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.card_claim_state ENABLE ROW LEVEL SECURITY;
@@ -81,11 +116,12 @@ BEGIN
 
   CREATE TEMP TABLE IF NOT EXISTS _claim_batch (
     id uuid, ingested_at timestamptz, vehicle_id uuid, source_url text, observed_at timestamptz, trust numeric,
-    extraction_method text, is_superseded boolean, sd jsonb) ON COMMIT DROP;
+    extraction_method text, is_superseded boolean, sd jsonb, txt text) ON COMMIT DROP;
   TRUNCATE _claim_batch;
   INSERT INTO _claim_batch
   SELECT o.id, o.ingested_at, o.vehicle_id, o.source_url, o.observed_at, o.confidence_score,
-         o.extraction_method, o.is_superseded, o.structured_data
+         o.extraction_method, o.is_superseded, o.structured_data,
+         CASE WHEN o.extraction_method = 'html_parse' THEN o.content_text END
     FROM public.vehicle_observations o
    WHERE o.kind = 'listing'
      AND o.ingested_at >= st.watermark_at
@@ -106,7 +142,8 @@ BEGIN
                  AND (b.sd->>'cylinders')::int BETWEEN 1 AND 16
                 THEN (b.sd->>'cylinders')::smallint END AS cylinders,
            CASE WHEN lower(btrim(b.sd->>'condition')) IN ('new', 'like new', 'excellent', 'good', 'fair', 'salvage')
-                THEN lower(btrim(b.sd->>'condition')) END AS condition
+                THEN lower(btrim(b.sd->>'condition')) END AS condition,
+           public.card_listing_engine_phrase(b.txt) AS eng
       FROM _claim_batch b
      WHERE b.extraction_method = 'html_parse'
        AND b.vehicle_id IS NOT NULL
@@ -116,18 +153,21 @@ BEGIN
   ), newest AS (
     SELECT DISTINCT ON (vehicle_id) *
       FROM c
-     WHERE cylinders IS NOT NULL OR condition IS NOT NULL
+     WHERE cylinders IS NOT NULL OR condition IS NOT NULL OR eng IS NOT NULL
      ORDER BY vehicle_id, observed_at DESC, id DESC
   ), up AS (
     INSERT INTO public.vehicle_card_claims AS k
-           (vehicle_id, observation_id, source_url, observed_at, trust, cylinders, condition, folded_at)
-    SELECT n.vehicle_id, n.id, n.source_url, n.observed_at, n.trust, n.cylinders, n.condition, now()
+           (vehicle_id, observation_id, source_url, observed_at, trust, cylinders, condition, engine_text,
+            engine_text_liters, folded_at)
+    SELECT n.vehicle_id, n.id, n.source_url, n.observed_at, n.trust, n.cylinders, n.condition, n.eng->>'phrase',
+           (n.eng->>'liters')::numeric, now()
       FROM newest n
       JOIN public.vehicles v ON v.id = n.vehicle_id
     ON CONFLICT (vehicle_id) DO UPDATE
        SET observation_id = excluded.observation_id, source_url = excluded.source_url,
            observed_at = excluded.observed_at, trust = excluded.trust,
-           cylinders = excluded.cylinders, condition = excluded.condition, folded_at = now()
+           cylinders = excluded.cylinders, condition = excluded.condition, engine_text = excluded.engine_text,
+           engine_text_liters = excluded.engine_text_liters, folded_at = now()
      WHERE excluded.observed_at >= k.observed_at
     RETURNING 1
   )
@@ -167,7 +207,7 @@ CREATE FUNCTION public.vehicle_card_face(p_vehicle_ids uuid[])
    photos integer, seen integer,
    vin_present boolean, vin_confidence integer,
    card_no integer, card_total integer,
-   cylinders integer, condition text, title_status text, fuel text, interior text,
+   cylinders integer, condition text, engine_text text, title_status text, fuel text, interior text,
    claim_observation_id uuid, claim_url text, claim_at timestamptz, claim_trust numeric)
  LANGUAGE sql
  STABLE
@@ -200,14 +240,17 @@ AS $function$
          fr.key, fr.name, fr.rule,
          CASE WHEN v.horsepower > 0 THEN v.horsepower::text
               WHEN v.engine_liters > 0 THEN to_char(v.engine_liters, 'FM90.0')
+              WHEN k.engine_text_liters > 0 THEN to_char(k.engine_text_liters, 'FM90.0')
               WHEN k.cylinders > 0 THEN k.cylinders::text
               ELSE v.year::text END,
          CASE WHEN v.horsepower > 0 THEN 'HP'
               WHEN v.engine_liters > 0 THEN 'L'
+              WHEN k.engine_text_liters > 0 THEN 'L'
               WHEN k.cylinders > 0 THEN 'CYL'
               WHEN v.year IS NOT NULL THEN 'YR' END,
          CASE WHEN v.horsepower > 0 THEN 'vehicles.horsepower'
               WHEN v.engine_liters > 0 THEN 'vehicles.engine_liters'
+              WHEN k.engine_text_liters > 0 THEN 'listing.engine_text'
               WHEN k.cylinders > 0 THEN 'listing.cylinders'
               WHEN v.year IS NOT NULL THEN 'vehicles.year' END,
          nullif(v.horsepower, 0), nullif(v.torque, 0),
@@ -217,9 +260,10 @@ AS $function$
              FROM (
                SELECT ord, label, value, field, basis
                  FROM (VALUES
-                   (1, 'Engine', coalesce(nullif(btrim(v.engine_size), ''),
+                   (1, 'Engine', coalesce(nullif(btrim(v.engine_size), ''), k.engine_text,
                                           CASE WHEN k.cylinders > 0 THEN k.cylinders || ' cyl' END),
-                       CASE WHEN nullif(btrim(v.engine_size), '') IS NOT NULL THEN 'engine_size' ELSE 'cylinders' END,
+                       CASE WHEN nullif(btrim(v.engine_size), '') IS NOT NULL THEN 'engine_size'
+                            WHEN k.engine_text IS NOT NULL THEN 'engine_text' ELSE 'cylinders' END,
                        CASE WHEN nullif(btrim(v.engine_size), '') IS NOT NULL THEN 'record' ELSE 'listing' END),
                    (2, 'Trans',  nullif(btrim(v.transmission), ''), 'transmission', 'record'),
                    (3, 'Drive',  nullif(btrim(v.drivetrain), ''), 'drivetrain', 'record'),
@@ -242,7 +286,7 @@ AS $function$
          nullif(btrim(v.vin), '') IS NOT NULL, v.vin_confidence,
          CASE WHEN (SELECT ok FROM caught) THEN cn.n END,
          CASE WHEN (SELECT ok FROM caught) THEN cf.total END,
-         k.cylinders::int, k.condition, nullif(btrim(v.title_status), ''), nullif(btrim(v.fuel_type), ''),
+         k.cylinders::int, k.condition, k.engine_text, nullif(btrim(v.title_status), ''), nullif(btrim(v.fuel_type), ''),
          nullif(btrim(v.interior_color), ''),
          k.observation_id, k.source_url, k.observed_at, k.trust
     FROM v
@@ -263,13 +307,13 @@ GRANT EXECUTE ON FUNCTION public.vehicle_card_face(uuid[]) TO anon, authenticate
 -- The zone rules that changed: the figure gains the cylinder count; the bar prints up to eight specs with their basis;
 -- every zone is a tap target that opens its value, this rule and its source.
 UPDATE public.card_frame_zones
-   SET conversion = 'Horsepower; else engine litres; else the cylinder count the listing states (the seller''s claim); else the model year. Labelled with what it is.',
-       reader = 'vehicle_card_face.headline_*; vehicle_card_claims.cylinders',
+   SET conversion = 'Horsepower; else engine litres; else the displacement the listing''s text names, then the cylinder count it states (the seller''s claims); else the model year. Labelled with what it is.',
+       reader = 'vehicle_card_face.headline_*; vehicle_card_claims.engine_text_liters, cylinders',
        reasoning = 'HP is the creature''s capacity; horsepower is the car''s. A car without a recorded output shows its displacement, then the cylinders its seller states, then its year, never an invented number.',
        run_id = 'card-claims-20261203'
  WHERE frame_key = '*' AND zone_key = 'figure';
 UPDATE public.card_frame_zones
-   SET conversion = 'Up to eight specs, each under its own name and with its basis: engine (the row''s, else the listing''s cylinder count), transmission, drive, miles, colour, title, condition (the listing''s), interior, fuel, body, weight. Each frame prints as many as it has room for, in that order.',
+   SET conversion = 'Up to eight specs, each under its own name and with its basis: engine (the row''s, else the engine the listing''s text names, else its cylinder count), transmission, drive, miles, colour, title, condition (the listing''s), interior, fuel, body, weight. Each frame prints as many as it has room for, in that order.',
        reader = 'vehicle_card_face.stats (field, basis); vehicle_card_claims',
        reasoning = 'No vehicle fact means weakness or resistance, so the bar prints specs under their own names rather than inventing a matchup; a spec the seller states is printed as the seller''s.',
        run_id = 'card-claims-20261203'

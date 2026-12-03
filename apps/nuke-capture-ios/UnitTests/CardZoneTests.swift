@@ -12,7 +12,7 @@ final class CardZoneTests: XCTestCase {
                   {"label":"Trans","value":"automatic","field":"transmission","basis":"record"},
                   {"label":"Cond","value":"good","field":"condition","basis":"listing"}],
          "trim":null,"body":"minivan","photos":9,"seen":2,"vin_present":false,"vin_confidence":null,
-         "card_no":null,"card_total":null,"cylinders":6,"condition":"good","title_status":"clean","fuel":"gas",
+         "card_no":null,"card_total":null,"cylinders":6,"condition":"good","engine_text":"4.3 l v6","title_status":"clean","fuel":"gas",
          "interior":null,"claim_observation_id":"975fd752-20c2-42dd-a005-ca7c2cb0823b",
          "claim_url":"https://www.craigslist.org/view/d/x/y","claim_at":"2026-12-02T23:06:56.992+00:00",
          "claim_trust":0.45\(extra)}
@@ -23,6 +23,7 @@ final class CardZoneTests: XCTestCase {
         let f = face()
         XCTAssertEqual(f.cylinders, 6)
         XCTAssertEqual(f.condition, "good")
+        XCTAssertEqual(f.engineText, "4.3 l v6")
         XCTAssertEqual(f.titleStatus, "clean")
         XCTAssertEqual(f.claimTrust, 0.45)
         XCTAssertEqual(f.stats.first?.basis, "listing")
@@ -45,6 +46,8 @@ final class CardZoneTests: XCTestCase {
         XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "bar", stat: f.stats[0]), face: f), .listing(field: "cylinders"))
         XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "bar", stat: f.stats[1]), face: f), .record(field: "transmission"))
         XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "figure"), face: f), .listing(field: "cylinders"))
+        XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "figure"), face: face("listing.engine_text")),
+                       .listing(field: "engine_text"))
         XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "figure"), face: face("vehicles.horsepower")),
                        .record(field: "horsepower"))
         XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "state"), face: f), .record(field: "canonical_body_style"))

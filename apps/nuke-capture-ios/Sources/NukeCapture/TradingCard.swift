@@ -53,6 +53,8 @@ struct CardFace: Decodable, Equatable, Sendable {
     /// The listing's own claims (vehicle_card_claims): what the seller states, with the observation that states it.
     let cylinders: Int?
     let condition: String?
+    /// The engine phrase the listing's text names, as written ("4.3 L V6"); the seller's words, never the row's.
+    let engineText: String?
     let titleStatus: String?
     let fuel: String?
     let interior: String?
@@ -68,6 +70,7 @@ struct CardFace: Decodable, Equatable, Sendable {
         case vinPresent = "vin_present", vinConfidence = "vin_confidence"
         case cardNo = "card_no", cardTotal = "card_total"
         case cylinders, condition, fuel, interior
+        case engineText = "engine_text"
         case titleStatus = "title_status", claimObservationId = "claim_observation_id", claimURL = "claim_url"
         case claimAt = "claim_at", claimTrust = "claim_trust"
     }
@@ -94,6 +97,7 @@ struct CardFace: Decodable, Equatable, Sendable {
         cardTotal = try? c.decodeIfPresent(Int.self, forKey: .cardTotal)
         cylinders = try? c.decodeIfPresent(Int.self, forKey: .cylinders)
         condition = try? c.decodeIfPresent(String.self, forKey: .condition)
+        engineText = try? c.decodeIfPresent(String.self, forKey: .engineText)
         titleStatus = try? c.decodeIfPresent(String.self, forKey: .titleStatus)
         fuel = try? c.decodeIfPresent(String.self, forKey: .fuel)
         interior = try? c.decodeIfPresent(String.self, forKey: .interior)
@@ -1718,7 +1722,7 @@ enum CardZoneSource: Equatable {
         switch tap.zone {
         case "figure", "level":
             switch face?.headlineBasis {
-            case "listing.cylinders"?: return .listing(field: "cylinders")
+            case let b? where b.hasPrefix("listing."): return .listing(field: String(b.dropFirst("listing.".count)))
             case let b? where b.hasPrefix("vehicles."): return .record(field: String(b.dropFirst("vehicles.".count)))
             default: return .record(field: "year")
             }
