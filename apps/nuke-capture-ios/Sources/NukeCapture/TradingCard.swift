@@ -805,9 +805,9 @@ private struct CreatureFrame: View {
                     ForEach(Array(bar.enumerated()), id: \.offset) { i, s in
                         if i > 0 { Rectangle().fill(CardInk.black.opacity(0.22)).frame(width: max(0.5, k.mm(0.12))).padding(.vertical, k.mm(0.8)) }
                         k.zone(s.field == nil ? "counts" : "bar", stat: s, VStack(spacing: 0) {
-                            Text(s.label.lowercased()).font(k.font(1.25, .heavy))
+                            Text(s.label.lowercased()).font(k.font(1.1, .heavy))
                                 .foregroundStyle(CardInk.black.opacity(0.55))
-                            Text(s.value).font(k.font(1.55, .bold)).lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
+                            Text(s.value).font(k.font(1.35, .bold)).lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .foregroundStyle(CardInk.black)
                         }
@@ -816,7 +816,7 @@ private struct CreatureFrame: View {
                     }
                 }
             }
-            .box(k, 5.6, 64.2, 51.8, 5.6)
+            .box(k, 5.6, 64.2, 51.8, 7.2)
 
             // Flavour: what the listing says, in a sunk parchment box.
             k.zone("flavor", Text(p.note ?? p.item.location ?? "\(p.phase) on \(p.item.source).")
@@ -827,7 +827,7 @@ private struct CreatureFrame: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .background(k.plate(Rectangle(), CardInk.parchment.mix(with: p.ink, by: 0.06), raised: false,
                                     keyline: p.ink.mix(with: .black, by: 0.45).opacity(0.75))))
-                .box(k, 6, 70.6, 51, 9.4)
+                .box(k, 6, 72.2, 51, 7.8)
 
             // Footer: the photo credit, the set line, the number and the set mark.
             HStack(spacing: k.mm(0.8)) {

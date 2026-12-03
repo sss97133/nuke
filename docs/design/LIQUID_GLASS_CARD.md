@@ -97,3 +97,26 @@ Explore card lands, the Garage card should get the same treatment in its own PR.
 1. Page-kind lens tappable, or keep it display-only like the old segments?
 2. Rail band shown inside the price button (current), or only in the evidence sheet so the button stays a capsule?
 3. Ship as the default once it has been on device for a few days?
+
+## The trading card in glass (2026-12-03)
+
+Skylar, 2026-12-03: "the cards should be redesigned in xcode.... i envision them as the liquid glass versions of
+trading card classic design as well as the vector assets being refined in xcode. like a vector file of an emblem in
+liquid glass."
+
+What that sets:
+- **Where the design happens.** In Xcode's canvas, on real rows. `TradingCardPreviews.swift` holds eight live lots
+  copied read-only from `market_pulse_live`, `vehicle_card_face` and `vehicle_card_foil`, plus the `card_foil_sets`
+  and `card_foil_parallels` rule rows. Its "Card workbench" preview has controls for car, frame, era set, tier, glass
+  emblem, zone map and layer list. The same workbench runs in the simulator with `NUKE_DEBUG_SCREEN=workbench`.
+- **The classic card stays the skeleton.** The six printed frames (`TradingCard.swift`, `CardPrintKit.swift`,
+  `CardPrint.metal`) and their zone map (`card_frame_layers`) are the trading-card layout. Glass is laid on that
+  skeleton; it does not replace the zone map.
+- **Emblems are vector files rendered in Liquid Glass.** Each emblem is an SVG in
+  `Sources/NukeCapture/Emblems/` with a `glass` group (the silhouette, filled with `glassEffect` in the emblem's
+  own shape, so the glass bends what is under it and keeps its edge light on the outline) and a `detail` group
+  (the engraving on the glass). `CardEmblem.swift` reads them; edit a file in any vector tool, save, and the canvas
+  redraws. The first eight are the era sets (`card_foil_sets.key`), drawn by `Emblems/make_emblems.py`.
+  The "Glass emblems" preview (`NUKE_DEBUG_SCREEN=emblems`) shows them over a real photo.
+- **Next.** Move one printed part at a time to glass in the workbench, starting with the set mark (the emblem on
+  the photo) and the name and price plates, and keep a part printed where the glass has nothing behind it to bend.
