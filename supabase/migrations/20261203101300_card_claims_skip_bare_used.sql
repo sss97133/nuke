@@ -5,11 +5,15 @@
 -- condition zone with noise where the card should show the honest blank (lead's call, 2026-12-03 09:27Z).
 --   1. card_claims_run takes from eBay only conditions that state something: new, certified pre-owned, for parts or not
 --      working. The CHECK keeps admitting 'used' (no constraint churn); the fold just never writes it.
---   2. The fold's own retire step, every run: a folded "used" is cleared, and a claim row that held nothing else leaves the
+--   2. getItem rows (ebay_browse_api_v1) give their condition too: eBay's answer is already kept on the observation,
+--      extraction_metadata->'raw'->>'condition' ("Used" 957, "New" 2 of 959 in the 20 h to 10:03Z), so no lander change is
+--      needed; the same rule applies (new, certified pre-owned, for parts or not working; never bare "used"). The walk
+--      is rewound 24 hours once so the getItem rows already passed are read.
+--   3. The fold's own retire step, every run: a folded "used" is cleared, and a claim row that held nothing else leaves the
 --      fold (vehicle_card_claims is a derived fold, not testimony; its source observations are untouched). After the first
 --      run it finds nothing.
 --
--- Tables touched: vehicle_card_claims (rows retired by the fold); function card_claims_run.
+-- Tables touched: vehicle_card_claims (rows retired by the fold), card_claim_state (watermark rewound); function card_claims_run.
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
 
@@ -34,12 +38,14 @@ BEGIN
 
   CREATE TEMP TABLE IF NOT EXISTS _claim_batch (
     id uuid, ingested_at timestamptz, vehicle_id uuid, source_url text, observed_at timestamptz, trust numeric,
-    extraction_method text, is_superseded boolean, sd jsonb, txt text) ON COMMIT DROP;
+    extraction_method text, is_superseded boolean, sd jsonb, txt text, cond text) ON COMMIT DROP;
   TRUNCATE _claim_batch;
   INSERT INTO _claim_batch
   SELECT o.id, o.ingested_at, o.vehicle_id, o.source_url, o.observed_at, o.confidence_score,
          o.extraction_method, o.is_superseded, o.structured_data,
-         CASE WHEN o.extraction_method IN ('html_parse', 'ebay_browse_api_v1', 'ebay_browse_search_v1') THEN o.content_text END
+         CASE WHEN o.extraction_method IN ('html_parse', 'ebay_browse_api_v1', 'ebay_browse_search_v1') THEN o.content_text END,
+         -- getItem's condition, as eBay returned it, kept on the observation (extraction_metadata.raw.condition)
+         CASE WHEN o.extraction_method = 'ebay_browse_api_v1' THEN o.extraction_metadata->'raw'->>'condition' END
     FROM public.vehicle_observations o
    WHERE o.kind = 'listing'
      AND o.ingested_at >= st.watermark_at
@@ -90,6 +96,11 @@ BEGIN
                      AND lower(btrim(e.metadata->'page'->>'condition')) IN ('new', 'certified pre-owned', 'for parts or not working')
                    ORDER BY (e.metadata->>'observation_id' = b.id::text) DESC NULLS LAST, e.created_at DESC
                    LIMIT 1)
+                WHEN b.extraction_method = 'ebay_browse_api_v1' THEN
+                  CASE regexp_replace(lower(btrim(b.cond)), '[^a-z]+', ' ', 'g')
+                    WHEN 'new' THEN 'new'
+                    WHEN 'certified pre owned' THEN 'certified pre-owned'
+                    WHEN 'for parts or not working' THEN 'for parts or not working' END
                 WHEN lower(btrim(b.sd->>'condition')) IN ('new', 'like new', 'excellent', 'good', 'fair', 'salvage')
                 THEN lower(btrim(b.sd->>'condition')) END AS condition,
            public.card_listing_engine_phrase(b.txt, v.model) AS eng
@@ -138,3 +149,7 @@ BEGIN
   RETURN got;
 END;
 $function$;
+
+UPDATE public.card_claim_state SET watermark_at = least(watermark_at, now() - interval '24 hours'),
+       watermark_id = '00000000-0000-0000-0000-000000000000', caught_up_at = NULL
+ WHERE id AND watermark_at > now() - interval '24 hours';
