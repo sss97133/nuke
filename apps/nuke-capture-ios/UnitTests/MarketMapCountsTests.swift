@@ -61,6 +61,12 @@ final class MarketMapCountsTests: XCTestCase {
         XCTAssertThrowsError(try photo.validate(window: window, requestedAfter: nil))
     }
 
+    func testCarsAndBidsClockKeepsTheCaseOfTheAuctionID() {
+        let lot = "carsandbids.com/auctions/3qNLl7P5/1975-porsche-911-carrera-coupe"
+        XCTAssertEqual(AuctionLocationClock.sourceKey("https://www." + lot + "/?ref=map"), lot)
+        XCTAssertNotEqual(AuctionLocationClock.sourceKey("https://" + lot.lowercased()), lot)
+    }
+
     func testLinkedAuctionVenueMarksShipWithTheApp() throws {
         for label in ["Bring a Trailer", "Cars & Bids"] {
             let canonical = try XCTUnwrap(VehicleFirstScreen.sourceMarkURL(label: label))

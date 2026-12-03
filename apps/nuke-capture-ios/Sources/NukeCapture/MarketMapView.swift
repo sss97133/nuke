@@ -135,13 +135,13 @@ struct AuctionLocationClock {
         let domain = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !path.isEmpty else { return nil }
-        // Match the established listingUrl.ts key for these known venues.
-        // Other sources retain case and query parameters that may identify a lot.
+        // The ZIP reader folds BaT slugs and preserves Cars & Bids auction ID case.
+        // Both venues ignore tracking queries. Other sources can use a query to identify a lot.
         if domain == "bringatrailer.com", path.hasPrefix("listing/") {
             return domain + "/" + path.lowercased()
         }
         if domain == "carsandbids.com", path.hasPrefix("auctions/") {
-            return domain + "/" + path.lowercased()
+            return domain + "/" + path
         }
         return domain + "/" + path + (url.query.map { "?" + $0 } ?? "")
     }
