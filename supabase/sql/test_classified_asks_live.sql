@@ -62,7 +62,7 @@ CREATE TABLE public.vehicle_events (
 CREATE TABLE public.vehicle_location_observations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid NOT NULL, source_type text NOT NULL,
   source_url text, observed_at timestamptz NOT NULL DEFAULT now(), city text, region_code text,
-  latitude double precision, longitude double precision, confidence real);
+  latitude double precision, longitude double precision, confidence real, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE public.mv_model_family_names (make_l text, model_l text, vehicles bigint, make text, family_id uuid,
   family text, matched text, year_start integer, year_end integer, PRIMARY KEY (make_l, model_l));
 CREATE TABLE public.mv_family_year_prices (family_id uuid, year integer, basis text, year_from integer, year_to integer,
@@ -146,6 +146,10 @@ INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_url, curr
 INSERT INTO public.vehicle_location_observations (vehicle_id, source_type, source_url, city, region_code, latitude, longitude, confidence) VALUES
   (pg_temp.v(1), 'listing', 'https://www.ebay.com/itm/1', 'Memphis', 'TN', 35.14, -90.05, 0.8),
   (pg_temp.v(6), 'listing', 'https://x.craigslist.org/6', 'Reno', 'NV', 39.5, -119.8, 0.4);
+-- vehicle 4: a ZIP3-only listing row and its placed successor share the listing's observed_at; the newer landing wins.
+INSERT INTO public.vehicle_location_observations (vehicle_id, source_type, source_url, observed_at, city, region_code, latitude, longitude, confidence, created_at) VALUES
+  (pg_temp.v(4), 'listing', 'https://www.ebay.com/itm/4', '2026-11-29T00:00:00Z', NULL, 'NC', NULL, NULL, 0.6, now() - interval '1 day'),
+  (pg_temp.v(4), 'listing', 'https://www.ebay.com/itm/4', '2026-11-29T00:00:00Z', 'Greensboro', 'NC', 36.07, -79.79, 0.7, now() - interval '1 hour');
 
 -- craigslist needs 30 endings in this fixture (the live default is 200).
 UPDATE public.classified_ask_sources SET min_endings = 30 WHERE source_platform = 'craigslist';
@@ -172,6 +176,8 @@ SELECT pg_temp.ok('eBay row 1: posted_at is listed_at, a future scheduled end bo
           AND live_until = witnessed_at + interval '168 hours' AND card->>'price_kind' = 'buy_it_now'
           AND (card->>'lat')::numeric = 35.14 AND card->>'source' = 'ebay_motors'
    FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(1)));
+SELECT pg_temp.ok('a placed successor with the same observed_at beats the ZIP3-only row by its newer landing',
+  (SELECT region_code = 'NC' AND latitude = 36.07 FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(4)));
 SELECT pg_temp.ok('a place under 0.50 confidence is not folded',
   (SELECT region_code IS NULL AND latitude IS NULL FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(6)));
 SELECT pg_temp.ok('craigslist row lives 39 h from its witness; renewed eBay row lives from its later read',

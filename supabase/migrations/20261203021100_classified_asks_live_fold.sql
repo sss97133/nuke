@@ -232,7 +232,8 @@ AS $fn$
       FROM public.vehicle_location_observations o
       WHERE o.vehicle_id = ev.vehicle_id AND o.source_type = 'listing' AND o.source_url = ev.source_url
         AND o.confidence >= 0.50
-      ORDER BY o.observed_at DESC
+      -- A successor placement keeps the listing's observed_at; the newer landing wins the tie.
+      ORDER BY o.observed_at DESC, o.created_at DESC
       LIMIT 1
     ) loc ON true
   ), model AS (
