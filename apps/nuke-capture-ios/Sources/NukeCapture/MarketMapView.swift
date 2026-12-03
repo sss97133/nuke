@@ -908,7 +908,11 @@ struct CountyZIPDrill: View {
     @State private var showGaps = false
     @State private var showDates = false
     @State private var showReport = false
-    @State private var reportDetent = PresentationDetent.large
+    @State private var reportPath = NavigationPath()
+    @State private var reportDetent = PresentationDetent.medium
+    @State private var fittedDetent = PresentationDetent.medium
+    @State private var returnDetent: PresentationDetent?
+    @State private var followsContent = true
     @State private var showAreaActivity = false
     @State private var showMakePicker = false
     @State private var make: String?
@@ -1049,7 +1053,7 @@ struct CountyZIPDrill: View {
                 ToolbarItem(placement: .topBarTrailing) { mapTools }
                 if let zip = selectedZIP {
                     ToolbarItem(placement: .principal) {
-                        Button { showReport = true } label: {
+                        Button { openReport() } label: {
                             VStack(spacing: 0) {
                                 HStack(spacing: 4) {
                                     Text("ZIP \(zip)")
@@ -1167,7 +1171,7 @@ struct CountyZIPDrill: View {
             #if DEBUG
             if !Task.isCancelled, ProcessInfo.processInfo.environment["NUKE_DEBUG_MAP_REPORT"] == "1" {
                 await project()
-                if selectedZIP != nil { showReport = true }
+                if selectedZIP != nil, !showReport { openReport() }
             }
             #endif
         }
@@ -1181,10 +1185,10 @@ struct CountyZIPDrill: View {
     @ViewBuilder private var areaReport: some View {
         if let scope = browseScope {
             let zip = scope.zip
-            NavigationStack {
+            NavigationStack(path: $reportPath) {
                 ZIPAreaVehicles(scope: scope, results: zipResults,
                                 make: $make, window: $period, makes: availableMakes,
-                                showActivity: { showAreaActivity = true })
+                                showActivity: { showAreaActivity = true }, fit: fitReport)
                     .navigationTitle("ZIP \(zip)")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -1198,8 +1202,43 @@ struct CountyZIPDrill: View {
                     }
                     .navigationDestination(isPresented: $showAreaActivity) { areaActivity(zip) }
             }
-            .presentationDetents([.medium, .large], selection: $reportDetent)
+            .onChange(of: reportPath.isEmpty && !showAreaActivity) { _, atRoot in
+                if atRoot {
+                    if let returnDetent { reportDetent = returnDetent }
+                    returnDetent = nil
+                } else {
+                    returnDetent = reportDetent
+                    reportDetent = .large
+                }
+            }
+            .presentationDetents([fittedDetent, .large], selection: Binding(get: { reportDetent }, set: { selected in
+                guard selected != reportDetent else { return }
+                followsContent = false
+                returnDetent = nil
+                reportDetent = selected
+            }))
             .presentationDragIndicator(.automatic)
+        }
+    }
+
+    private func openReport() {
+        reportPath = NavigationPath()
+        fittedDetent = .medium
+        reportDetent = .medium
+        followsContent = true
+        returnDetent = nil
+        showReport = true
+    }
+
+    private func fitReport(_ height: CGFloat?) {
+        guard followsContent, reportPath.isEmpty, !showAreaActivity, showReport else { return }
+        if let height {
+            // SwiftUI's fixed detent adds the bottom safe area. The navigation
+            // bar and drag indicator sit above the measured scroll content.
+            fittedDetent = .height(ceil(height) + 64)
+            reportDetent = fittedDetent
+        } else {
+            reportDetent = .large
         }
     }
 

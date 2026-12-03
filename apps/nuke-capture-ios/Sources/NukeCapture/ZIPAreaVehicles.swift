@@ -130,6 +130,8 @@ struct ZIPAreaVehicles: View {
     @Binding var window: MapObservationWindow
     let makes: [ZIPActivityFold.Count]
     let showActivity: () -> Void
+    let fit: (CGFloat?) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var editing: Filter?
     private enum Filter: Int, Identifiable { case make, dates; var id: Int { rawValue } }
 
@@ -145,6 +147,13 @@ struct ZIPAreaVehicles: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal)
             .padding(.vertical, NukeSpace.sm)
+            .onGeometryChange(for: CGFloat?.self) { proxy in
+                guard results.scope == scope, results.completed != nil else { return 0 }
+                guard results.next == nil, results.rows.count <= 2, typeSize < .xxLarge else { return nil }
+                return proxy.size.height
+            } action: { height in
+                if height != 0 { fit(height) }
+            }
         }
         .background(Color(.systemGroupedBackground))
         .sheet(item: $editing) { [choices = results.makes] filter in
