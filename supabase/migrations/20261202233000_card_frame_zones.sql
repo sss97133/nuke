@@ -7,8 +7,10 @@
 --
 -- vehicle_card_face gains the zone facts that have a reader today: trim and body (Z1), photo count, times seen on the
 -- market and VIN identity (Z8). The bid count (Z6 move two) waits: anon cannot read external_auction_bids, and the
--- reader runs as its caller. Grouped reads over the requested ids, never per-row
--- subqueries (measured 2026-12-02 on 199 feed cars as anon: public photos on 140 cars in 1.6 s, events 174 rows).
+-- reader runs as its caller. Grouped reads over the requested ids, never per-row subqueries. The photo count is
+-- vehicles.image_count (kept by the vehicle_images row trigger; equal to the public, non-duplicate, non-superseded count
+-- on 200 of 200 feed cars, 1,938 photos, 2026-12-02): counting vehicle_images_public as anon took 290-630 ms warm and
+-- timed out cold.
 -- The set number "n / N" (Z10) needs a fold: an inline count over make+model timed out at 10 s for 200 cars.
 
 SET lock_timeout = '5s';
@@ -248,21 +250,13 @@ AS $function$
   ), v AS (
     SELECT v.id, v.year, v.horsepower, v.torque, v.engine_liters, v.engine_size, v.transmission, v.drivetrain,
            v.mileage, v.color, v.body_style, v.weight_lbs, v.trim, v.canonical_body_style,
-           v.vin, v.vin_confidence,
+           v.vin, v.vin_confidence, v.image_count,
            (hashtext(v.id::text)::bigint & 2147483647) AS h
       FROM public.vehicles v
       JOIN ids ON ids.id = v.id
      WHERE v.deleted_at IS NULL
   ), caught AS (
     SELECT caught_up_at IS NOT NULL AS ok FROM public.card_number_state WHERE id
-  ), ph AS (
-    -- The public photo view (what a logged-out visitor's gallery reads), without documents, duplicates or superseded.
-    SELECT i.vehicle_id, count(*)::int AS n
-      FROM public.vehicle_images_public i JOIN ids ON ids.id = i.vehicle_id
-     WHERE coalesce(i.is_document, false) = false
-       AND coalesce(i.is_duplicate, false) = false
-       AND coalesce(i.is_superseded, false) = false
-     GROUP BY 1
   ), ev AS (
     SELECT e.vehicle_id, count(*)::int AS n
       FROM public.vehicle_events e JOIN ids ON ids.id = e.vehicle_id
@@ -298,14 +292,13 @@ AS $function$
                 LIMIT 4
              ) s), '[]'::jsonb),
          nullif(btrim(v.trim), ''), nullif(btrim(v.canonical_body_style), ''),
-         coalesce(ph.n, 0), coalesce(ev.n, 0),
+         coalesce(v.image_count, 0), coalesce(ev.n, 0),
          nullif(btrim(v.vin), '') IS NOT NULL, v.vin_confidence,
          CASE WHEN (SELECT ok FROM caught) THEN cn.n END,
          CASE WHEN (SELECT ok FROM caught) THEN cf.total END
     FROM v
     LEFT JOIN public.vehicle_card_numbers cn ON cn.vehicle_id = v.id
     LEFT JOIN public.card_number_families cf ON cf.make_key = cn.make_key AND cf.model_key = cn.model_key
-    LEFT JOIN ph ON ph.vehicle_id = v.id
     LEFT JOIN ev ON ev.vehicle_id = v.id
     LEFT JOIN LATERAL (
       SELECT f.key, f.name, f.rule FROM f WHERE f.upto > v.h % f.total ORDER BY f.upto LIMIT 1
