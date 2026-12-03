@@ -34,12 +34,13 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
   const [loadError, setLoadError] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState(false);
+  const [draftBase, setDraftBase] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [brief, setBrief] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
-  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  const [withdrawalFor, setWithdrawalFor] = useState<string | null>(null);
   const writing = useRef(false);
   const upload = useRef(0);
   const focus = useRef<HTMLElement>(null);
@@ -80,7 +81,10 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
   }, [hash, targeted, data]);
 
   const own = data?.proposals.find(row => row.id === data?.own_head?.id);
+  const currentRevision = data?.own_head?.id ?? null;
+  const draftChanged = editing && data !== null && draftBase !== currentRevision;
   const begin = () => {
+    setDraftBase(currentRevision);
     setTitle(own?.title ?? '');
     setBrief(own?.brief ?? '');
     setNotice('');
@@ -109,26 +113,28 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
   }
 
   async function publish(withdraw: boolean) {
-    if (writing.current || !accountId || !data) return;
+    const expected = withdraw ? withdrawalFor : draftBase;
+    if (writing.current || !accountId || !data || expected !== currentRevision || (withdraw && !expected)) return;
     writing.current = true;
     setBusy(true);
     setError('');
     setNotice('');
     try {
       const { error: problem } = await supabase.rpc('publish_vehicle_working_concept', {
-        p_vehicle_id: vehicleId, p_expected_author: accountId, p_expected_revision: data.own_head?.id ?? null,
+        p_vehicle_id: vehicleId, p_expected_author: accountId, p_expected_revision: expected,
         p_title: withdraw ? null : title.trim(), p_brief: withdraw ? null : brief, p_withdraw: withdraw,
       });
       if (problem) {
         if (problem.code === '40001') {
           // Retain the draft while showing the newly current revision for comparison.
           setRefresh(n => n + 1);
-          throw Error('Another change was published. Review the latest revision below before trying again.');
+          setWithdrawalFor(null);
+          throw Error('The publication changed. Review its current state before trying again.');
         }
         throw Error(problem.message || 'The publication could not be confirmed. Try again.');
       }
       setEditing(false);
-      setConfirmWithdraw(false);
+      setWithdrawalFor(null);
       setNotice(withdraw ? 'Working concept withdrawn.' : 'Working concept published.');
       setRefresh(n => n + 1);
     } catch (e) {
@@ -157,11 +163,15 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
       <div><label htmlFor={id + '-title'}>Concept title</label><input id={id + '-title'} value={title} maxLength={160} required disabled={busy} onChange={e => setTitle(e.target.value)} /></div>
       <div><label htmlFor={id + '-brief'}>Working brief</label><textarea id={id + '-brief'} value={brief} rows={9} required disabled={busy} onChange={e => { ++upload.current; setBrief(e.target.value); }} /></div>
       <small>Everyone can read the text and links you publish on this vehicle’s profile.</small>
-      <div><button type="submit" className="button button-primary" disabled={!data?.can_publish || busy || !title.trim() || !brief.trim() || new TextEncoder().encode(brief).length > maxBriefBytes}>Publish working concept</button>
+      {draftChanged && <div role="alert">
+        <p>{own ? 'A newer revision appears below.' : 'The previous publication was withdrawn.'} Your edits are still here.</p>
+        <button type="button" onClick={() => { setDraftBase(currentRevision); setError(''); }}>Keep my draft and use the current revision as its base</button>
+      </div>}
+      <div><button type="submit" className="button button-primary" disabled={!data?.can_publish || draftChanged || busy || !title.trim() || !brief.trim() || new TextEncoder().encode(brief).length > maxBriefBytes}>Publish working concept</button>
         <button type="button" disabled={busy} onClick={() => { ++upload.current; setEditing(false); setError(''); }}>Cancel</button></div>
     </form>}
     {data?.proposals.map(row => <article key={row.id} id={'working-concept-' + row.id}>
-      <details open={targeted && (!hash.startsWith('#working-concept-') || hash === '#working-concept-' + row.id) ? true : undefined}>
+      <details open={(draftChanged && row.id === currentRevision) || (targeted && (!hash.startsWith('#working-concept-') || hash === '#working-concept-' + row.id)) ? true : undefined}>
         <summary><h3>{row.title}</h3></summary>
         <p className="vehicle-working-concept-byline">
           {row.public_author_id && row.public_author_name && <><Link to={'/profile/' + row.public_author_id}>{row.public_author_name}</Link> · </>}
@@ -171,8 +181,8 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
       </details>
     </article>)}
     {targeted && !accountId && data && <Link to={'/login?returnUrl=' + encodeURIComponent('/vehicle/' + vehicleId + '#working-concepts')}>Builder sign-in</Link>}
-    {accountId && data?.own_head?.published && !editing && (confirmWithdraw
-      ? <div><p>Withdraw this concept from the public profile?</p><button disabled={busy} onClick={() => void publish(true)}>Confirm withdrawal</button><button disabled={busy} onClick={() => setConfirmWithdraw(false)}>Keep published</button></div>
-      : <button onClick={() => setConfirmWithdraw(true)}>Withdraw concept</button>)}
+    {accountId && data?.own_head?.published && !editing && (withdrawalFor && withdrawalFor === currentRevision
+      ? <div><p>Withdraw this concept from the public profile?</p><button disabled={busy} onClick={() => void publish(true)}>Confirm withdrawal</button><button disabled={busy} onClick={() => setWithdrawalFor(null)}>Keep published</button></div>
+      : <button onClick={() => setWithdrawalFor(currentRevision)}>Withdraw concept</button>)}
   </section>;
 }

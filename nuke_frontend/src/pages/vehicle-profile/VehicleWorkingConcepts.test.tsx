@@ -73,6 +73,34 @@ describe('Working concept on the vehicle profile', () => {
     expect(host.textContent).not.toContain('Keep original proportions.');
   });
 
+  it('keeps the edited and confirmed revisions pinned across a foreground refresh', async () => {
+    const first = { id: 'A', title: 'Grille', brief: 'Original layout', published_at: '2026-12-02T10:00:00Z', public_author_id: builder, public_author_name: 'Builder' };
+    const second = { ...first, id: 'B', brief: 'Newer layout' };
+    const third = { ...second, id: 'C', brief: 'Third layout' };
+    const read = (proposal: typeof first) => ({ ...initial, own_head: { id: proposal.id, published: true }, proposals: [proposal] });
+    const foreground = async (proposal: typeof first) => {
+      rpc.mockResolvedValueOnce({ data: read(proposal) });
+      await act(async () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+    };
+    rpc.mockResolvedValueOnce({ data: read(first) });
+    await render(builder);
+    await click('Revise concept');
+    await importFile('My local draft');
+    await foreground(second);
+    expect(host.querySelector('textarea')?.value).toBe('My local draft');
+    expect(button('Publish working concept').disabled).toBe(true);
+    await click('Keep my draft and use the current revision as its base');
+    expect(button('Publish working concept').disabled).toBe(false);
+    rpc.mockResolvedValueOnce({ data: third.id }).mockResolvedValueOnce({ data: read(third) });
+    await click('Publish working concept');
+    expect(rpc).toHaveBeenCalledWith('publish_vehicle_working_concept', expect.objectContaining({ p_expected_revision: 'B', p_brief: 'My local draft' }));
+    await click('Withdraw concept');
+    await foreground({ ...third, id: 'D' });
+    expect(host.textContent).not.toContain('Confirm withdrawal');
+    expect(button('Withdraw concept')).toBeDefined();
+    expect(rpc.mock.calls.filter(([name]) => name === 'publish_vehicle_working_concept')).toHaveLength(1);
+  });
+
   it('withholds an old revision permalink and offers sign-in back to the exact truck', async () => {
     rpc.mockResolvedValueOnce({ data: { ...initial, can_publish: false } });
     await render(undefined, '#working-concept-withdrawn');
