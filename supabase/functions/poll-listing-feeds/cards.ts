@@ -166,6 +166,8 @@ export interface CardReport {
   no_price_no_photo: number;
   /** The title states no year, make and model (ingest's own title reader): left for the detail ingest. */
   no_identity: number;
+  /** The title's make is no name or alias in canonical_makes ("Fj40", "Yukon", "BLACK"): left for the detail ingest. */
+  make_unknown: number;
   /** Refused by ingest on an earlier run (kept in state, newest 2,000): not sent again. */
   refused_before: number;
   stamped: number;
@@ -201,7 +203,7 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
   const cfg = { ...cardConfig(rawConfig), ...override };
   const rep: CardReport = {
     action: "cards", status: "ok", pages: 0, pages_unreadable: 0, cards: 0, held_detail: 0, held_card: 0, ledger_skipped: 0,
-    no_price_no_photo: 0, no_identity: 0, refused_before: 0, stamped: 0, landed: 0, created: 0, matched: 0, rejected: 0, errors: [],
+    no_price_no_photo: 0, no_identity: 0, make_unknown: 0, refused_before: 0, stamped: 0, landed: 0, created: 0, matched: 0, rejected: 0, errors: [],
     cursor: { at: null, id: null, lag_minutes: null }, ms: { pages: 0, lookup: 0, land: 0, stamp: 0, total: 0 },
   };
   const done = () => { rep.ms.total = now() - t0; return rep; };
@@ -232,6 +234,13 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
   let landBudget = cfg.max_land, stampBudget = cfg.max_stamps;
   const refused: string[] = Array.isArray(state.refused) ? state.refused.filter((t: unknown) => typeof t === "string").slice(-2000) : [];
   const refusedSet = new Set(refused);
+  // Makes a title may mint: every name, display name, short name and alias in canonical_makes (measured 2026-12-03 on
+  // 3,450 identified cards: 3,259 named one; the other 191 parsed a model or a word as the make).
+  const makeRows = must("canonical makes", await sb.from("canonical_makes").select("canonical_name, display_name, short_name, aliases")) as any[];
+  const knownMakes = new Set<string>();
+  for (const m of makeRows ?? []) for (const n of [m.canonical_name, m.display_name, m.short_name, ...(Array.isArray(m.aliases) ? m.aliases : [])]) {
+    if (typeof n === "string" && n.trim()) knownMakes.add(n.trim().toLowerCase());
+  }
 
   for (const page of pages) {
     if (now() - t0 > cfg.budget_ms - 15_000) break;
@@ -278,6 +287,7 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
       if (refusedSet.has(c.token)) { rep.refused_before++; continue; }
       const id = parseVehicleTitle(c.title);
       if (!id.year || !id.make || !id.model) { rep.no_identity++; continue; }
+      if (!knownMakes.has(id.make.trim().toLowerCase())) { rep.make_unknown++; continue; }
       toLand.push(c);
     }
 
