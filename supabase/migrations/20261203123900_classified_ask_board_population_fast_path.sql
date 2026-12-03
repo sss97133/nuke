@@ -1,11 +1,11 @@
--- 20261203121600_classified_ask_board_population_fast_path.sql
+-- 20261203123900_classified_ask_board_population_fast_path.sql
 -- WHY: classified_ask_board aggregated the window's population (by source, tier, region, 9 counts) over every fold row
 --   on each call and materialised the whole window before taking a page: 280-830 ms server side at 72 h and 307 ms at
 --   720 h (anon, EXPLAIN ANALYZE, 2026-12-03 11:40Z); 2.1 s for the first HTTP call. classified_asks_live rows are
 --   about 1.5 KB with the card inline (91 MB heap for 47K rows: a 1.3 KB compressed card stays under the 2 KB toast
 --   threshold), so each full scan reads the whole card heap.
 -- WHAT (same signature, same keys; adds 'population_as_of'):
---   population, newest_at, newest_seen_at: from classified_ask_board_population (20261203121500, refreshed every fold run)
+--   population, newest_at, newest_seen_at: from classified_ask_board_population (20261203123700, refreshed every fold run)
 --     when the window is stored and as_of is under 15 minutes old; else classified_ask_board_population_of(window), live.
 --   The unfiltered newest page (no tier, taste, place, region or source filter): taken straight from the listed_at index;
 --     matching is the stored asks count (live count when not stored).
@@ -24,7 +24,7 @@ SET LOCAL lock_timeout = '5s';
 DO $guard$
 BEGIN
   IF to_regclass('public.classified_ask_board_population') IS NULL THEN
-    RAISE EXCEPTION '20261203121500 (classified_ask_board_population) is not live';
+    RAISE EXCEPTION '20261203123700 (classified_ask_board_population) is not live';
   END IF;
 END $guard$;
 

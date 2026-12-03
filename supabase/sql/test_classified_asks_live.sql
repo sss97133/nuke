@@ -319,7 +319,7 @@ SELECT pg_temp.ok('board: a page row carries source (raw) and source_slug (canon
    FROM jsonb_array_elements(public.classified_ask_board(p_hours => 720, p_limit => 200)->'rows') r));
 RESET ROLE;
 
--- 20261203121500: unpriced dealer asks with a photo, source sweeps, places from vehicle_place_search (same listing URL),
+-- 20261203123700: unpriced dealer asks with a photo, source sweeps, places from vehicle_place_search (same listing URL),
 -- the place drain, and the board population table.
 -- guardrail-allow(center-key-fk): vehicle_place_search.vehicle_id: disposable test fixture with only the columns read
 CREATE TABLE public.vehicle_place_search (
@@ -334,8 +334,8 @@ INSERT INTO public.vehicle_place_search VALUES
 UPDATE public.vehicles SET primary_image_url = 'https://img.example/13.jpg' WHERE id = pg_temp.v(13);
 SELECT pg_temp.ok('before: the unpriced dealer ask is not in the fold',
   NOT EXISTS (SELECT 1 FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(13)));
-\ir ../migrations/20261203121500_classified_asks_live_more_sources_places.sql
-\ir ../migrations/20261203121500_classified_asks_live_more_sources_places.sql
+\ir ../migrations/20261203123700_classified_asks_live_more_sources_places.sql
+\ir ../migrations/20261203123700_classified_asks_live_more_sources_places.sql
 SELECT pg_temp.ok('rules: dealer rows take the photo rule and a 6 h sweep and are due; change-stream sources are swept',
   (SELECT bool_and(admit_unpriced_with_photo AND sweep_every_hours = 6 AND swept_at IS NULL)
    FROM public.classified_ask_sources WHERE source_platform IN ('GR Auto Gallery', 'Streetside Classics', 'classiccars'))
@@ -395,9 +395,9 @@ SELECT pg_temp.ok('population: each run restates every window as the live aggreg
                    AND p.population = public.classified_ask_board_population_of(p.window_hours)->'population')
    FROM public.classified_ask_board_population p));
 
--- 20261203121600: the board reads the stored population; unfiltered newest pages from the index; filters stay exact.
-\ir ../migrations/20261203121600_classified_ask_board_population_fast_path.sql
-\ir ../migrations/20261203121600_classified_ask_board_population_fast_path.sql
+-- 20261203123900: the board reads the stored population; unfiltered newest pages from the index; filters stay exact.
+\ir ../migrations/20261203123900_classified_ask_board_population_fast_path.sql
+\ir ../migrations/20261203123900_classified_ask_board_population_fast_path.sql
 SET ROLE anon;
 SELECT pg_temp.ok('board: stored population and its as_of; matching is the stored asks',
   (SELECT b->'population' = p.population AND (b->>'population_as_of')::timestamptz = p.as_of

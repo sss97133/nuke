@@ -1,4 +1,4 @@
--- 20261203121500_classified_asks_live_more_sources_places.sql
+-- 20261203123700_classified_asks_live_more_sources_places.sql
 -- The live asks fold admits unpriced dealer asks that carry a photo, re-walks sources whose writers re-read a listing
 -- without moving updated_at, takes its point from vehicle_place_search (redoes the unmerged feat/asks-fold-place-search,
 -- f3db996bc, on today's main), and keeps the board's population counts in a small table it refreshes every run.
@@ -33,7 +33,7 @@
 --     + the place cursor (f3db996bc); + a place drain (fold rows with no point whose listing has one, place_drain_vehicles
 --     a run); then classified_ask_board_population_refresh() on every run, the measure run and the pause included.
 --   classified_ask_board_population: one row per window (platform_config population_windows, default 24, 72, 168, 336,
---     720, 2160 h) with as_of and the board's population object. The board reads it (20261203121600).
+--     720, 2160 h) with as_of and the board's population object. The board reads it (20261203123900).
 -- RATE. The job stays at 3-59/5 with its budget (scan 10,000, fold 1,000, reverify 200); the drain adds up to 1,000
 --   vehicles a run until the 26.8K rows without a point are placed (about 27 runs, 2.3 h); the dealer sweep reads about
 --   2,300 events every 6 h.
@@ -61,11 +61,11 @@ ALTER TABLE public.classified_ask_sources
   ADD COLUMN IF NOT EXISTS sweep_every_hours integer CHECK (sweep_every_hours BETWEEN 1 AND 168),
   ADD COLUMN IF NOT EXISTS swept_at timestamptz;
 COMMENT ON COLUMN public.classified_ask_sources.admit_unpriced_with_photo IS
-'20261203121500: where requires_price, an unpriced ask is still admitted when its car (vehicles.primary_image_url) has a photo.';
+'20261203123700: where requires_price, an unpriced ask is still admitted when its car (vehicles.primary_image_url) has a photo.';
 COMMENT ON COLUMN public.classified_ask_sources.sweep_every_hours IS
-'20261203121500: the fold re-walks this source''s listing events on this period (its writers re-read a listing without moving updated_at). NULL: the change stream covers it.';
+'20261203123700: the fold re-walks this source''s listing events on this period (its writers re-read a listing without moving updated_at). NULL: the change stream covers it.';
 COMMENT ON COLUMN public.classified_ask_sources.swept_at IS
-'20261203121500: when the fold last finished a walk of this source. Cleared by classified_ask_sources_rule_widened when admission widens; NULL means the next run walks it.';
+'20261203123700: when the fold last finished a walk of this source. Cleared by classified_ask_sources_rule_widened when admission widens; NULL means the next run walks it.';
 
 CREATE OR REPLACE FUNCTION public.classified_ask_sources_rule_widened()
 RETURNS trigger
@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS public.classified_ask_board_population (
   population jsonb NOT NULL
 );
 COMMENT ON TABLE public.classified_ask_board_population IS
-'Fold (20261203121500): per window, the classified ask board''s population object (asks, priced, with_point, in_band, keyed, positioned, with_merit, by_source canonical slug, by_tier, by_region) over classified_asks_live rows first seen inside the window and live at as_of. Written only by classified_ask_board_population_refresh() (every run of classified-asks-live-fold); read by classified_ask_board.';
+'Fold (20261203123700): per window, the classified ask board''s population object (asks, priced, with_point, in_band, keyed, positioned, with_merit, by_source canonical slug, by_tier, by_region) over classified_asks_live rows first seen inside the window and live at as_of. Written only by classified_ask_board_population_refresh() (every run of classified-asks-live-fold); read by classified_ask_board.';
 ALTER TABLE public.classified_ask_board_population ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS classified_ask_board_population_read ON public.classified_ask_board_population;
 CREATE POLICY classified_ask_board_population_read ON public.classified_ask_board_population
@@ -160,7 +160,7 @@ AS $fn$
 $fn$;
 GRANT EXECUTE ON FUNCTION public.classified_ask_board_population_of(integer) TO anon, authenticated, service_role;
 COMMENT ON FUNCTION public.classified_ask_board_population_of(integer) IS
-'20261203121500: classified_ask_board''s population object (and newest_at, newest_seen_at) for a window of p_hours, over classified_asks_live rows first seen inside it and live now. Stored per window by classified_ask_board_population_refresh(); the board computes it live only for a window not stored or stale.';
+'20261203123700: classified_ask_board''s population object (and newest_at, newest_seen_at) for a window of p_hours, over classified_asks_live rows first seen inside it and live now. Stored per window by classified_ask_board_population_refresh(); the board computes it live only for a window not stored or stale.';
 
 CREATE OR REPLACE FUNCTION public.classified_ask_board_population_refresh()
 RETURNS integer
@@ -191,7 +191,7 @@ END
 $fn$;
 REVOKE ALL ON FUNCTION public.classified_ask_board_population_refresh() FROM PUBLIC, anon, authenticated;
 COMMENT ON FUNCTION public.classified_ask_board_population_refresh() IS
-'20261203121500: restates classified_ask_board_population for each window in platform_config classified_asks_live_fold.population_windows from classified_asks_live (rows first seen inside the window, live now), as classified_ask_board aggregates its base. Called by classified_asks_live_refold() every run.';
+'20261203123700: restates classified_ask_board_population for each window in platform_config classified_asks_live_fold.population_windows from classified_asks_live (rows first seen inside the window, live now), as classified_ask_board aggregates its base. Called by classified_asks_live_refold() every run.';
 
 CREATE OR REPLACE FUNCTION public.classified_asks_live_compute(p_vehicle_ids uuid[])
 RETURNS SETOF public.classified_asks_live
@@ -593,9 +593,9 @@ $fn$;
 REVOKE ALL ON FUNCTION public.classified_asks_live_refold() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.classified_asks_live_compute(uuid[]) FROM PUBLIC, anon, authenticated;
 COMMENT ON FUNCTION public.classified_asks_live_compute(uuid[]) IS
-'20261203121500: fold rows for the given vehicles: each vehicle''s newest live ask under classified_ask_sources (priced, or unpriced with a photo where admit_unpriced_with_photo), shaped as classified_ask_board shapes it; place from the listing''s own row, else vehicle_place_search for the same listing URL, with place_basis and place_spread_mi on the card. Read-only; called by classified_asks_live_refold().';
+'20261203123700: fold rows for the given vehicles: each vehicle''s newest live ask under classified_ask_sources (priced, or unpriced with a photo where admit_unpriced_with_photo), shaped as classified_ask_board shapes it; place from the listing''s own row, else vehicle_place_search for the same listing URL, with place_basis and place_spread_mi on the card. Read-only; called by classified_asks_live_refold().';
 COMMENT ON FUNCTION public.classified_asks_live_refold() IS
-'20261203121500 (v3): one run of the job classified-asks-live-fold: expire; walk the listing change stream; sweep one due source (swept_at NULL or sweep_every_hours elapsed); walk the vehicle_place_search change stream; drain fold rows without a point; reverify the longest-unfolded; measure one stale source; refresh classified_ask_board_population. Config/state in platform_config classified_asks_live_fold[_state].';
+'20261203123700 (v3): one run of the job classified-asks-live-fold: expire; walk the listing change stream; sweep one due source (swept_at NULL or sweep_every_hours elapsed); walk the vehicle_place_search change stream; drain fold rows without a point; reverify the longest-unfolded; measure one stale source; refresh classified_ask_board_population. Config/state in platform_config classified_asks_live_fold[_state].';
 
 SELECT public.classified_ask_board_population_refresh();
 
