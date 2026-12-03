@@ -113,6 +113,11 @@ struct ExplorePagerCard: View {
     /// The car's foil (vehicle_card_foil: set by era, ink by make, cut by model, parallel by cited scarcity), nil
     /// until read or when the car has no model year.
     @State private var foil: CardFoilRecipe?
+    /// The printed face (vehicle_card_face: the frame the rule picked, the headline number, the stats).
+    @State private var face: CardFace?
+    /// "rule" (the frame card_frames picks), a frame's key pinned for every car, or "classic" (the 4:3 card).
+    @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.rule
+    @State private var showFrames = false
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var session: SessionStore
@@ -150,12 +155,7 @@ struct ExplorePagerCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            NukeVehicleCard(size: .feed, name: item.title, year: item.year, make: item.make,
-                            detail: item.location,
-                            media: AnyView(VStack(spacing: NukeSpace.sm) { pager; indicator }),
-                            onOpen: openProfile) {
-                feedFacts
-            }
+            cardFace
             .contextMenu { menu } preview: {
                 // What the long press lifts: the same card at tile size.
                 NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(item.image, width: 800), maxPixel: 1000,
@@ -197,6 +197,82 @@ struct ExplorePagerCard: View {
         }
         .sensoryFeedback(.selection, trigger: tick)
         .sensoryFeedback(.success, trigger: followTick)
+        // The foil and the face are read once per car (batched across the feed), for every card shape.
+        .task(id: item.vehicleId) { foil = await CardFoilReads.recipe(item.vehicleId) }
+        .task(id: item.vehicleId) { face = await CardFaceReads.face(item.vehicleId) }
+        .sheet(isPresented: $showFrames) {
+            NavigationStack {
+                TradingCardGallery(print: cardPrint, photoURL: NukeImage.thumb(item.image, width: 1080))
+            }
+            .presentationDetents([.large])
+        }
+    }
+
+    private var cardPrint: TradingCardPrint {
+        TradingCardPrint(item: item, face: face, foil: foil,
+                         rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh))
+    }
+
+    /// The printed trading card (the frame the rule picked, or the one pinned), or the 4:3 card when "classic" is pinned.
+    @ViewBuilder private var cardFace: some View {
+        if let frame = TradingCardChoice.frame(pinned: pinnedFrame, face: face) {
+            VStack(spacing: NukeSpace.xs) {
+                TradingCard(frame: frame, print: cardPrint, onOpen: openProfile, onPrice: whyAction ?? bidAction,
+                            onDrill: onDrill) { framedPager }
+                    .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+                indicator
+            }
+        } else {
+            NukeVehicleCard(size: .feed, name: item.title, year: item.year, make: item.make,
+                            detail: item.location,
+                            media: AnyView(VStack(spacing: NukeSpace.sm) { pager; indicator }),
+                            onOpen: openProfile) {
+                feedFacts
+            }
+        }
+    }
+
+    /// A live lot without the price stack opens its bid reading, as the classic card's price chip does.
+    private var bidAction: (() -> Void)? {
+        guard hasBidReading, item.kind == .live else { return nil }
+        return { onDrill(ExploreCardDrill(kind: .bid, item: item)) }
+    }
+
+    /// The pages inside the frame's art window: the photos (each with its foil), the map, the clock and the listing.
+    /// The price, clock and source are printed on the frame, so only the counter and a photo's source sit here.
+    private var framedPager: some View {
+        TabView(selection: $selected) {
+            ForEach(pageIDs, id: \.self) { id in
+                page(id).tag(id)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .background(Color(.secondarySystemFill))
+        .accessibilityIdentifier("explore-card-pager")
+        .overlay(alignment: .topLeading) {
+            if case .photo(let i) = selected, i > 0, let reel, i < photoURLs.count {
+                Text(ExplorePhotos.sourceLabel(url: photoURLs[i], reel: reel))
+                    .font(.caption2)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(.black.opacity(0.6), in: Capsule())
+                    .padding(6)
+                    .accessibilityIdentifier("explore-photo-source")
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if case .photo(let i) = selected,
+               let text = ExplorePhotos.counter(index: i, total: photoURLs.count, reelKnown: reel != nil) {
+                Text(text)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 
     private var pager: some View {
@@ -213,7 +289,6 @@ struct ExplorePagerCard: View {
             }
             // The foil is printed on each photo page (photoPage), so it moves with its photo; the price and the
             // clock below sit on the frame, above it.
-            .task(id: item.vehicleId) { foil = await CardFoilReads.recipe(item.vehicleId) }
             // The price, clock and doors sit still on the card while only the photos page underneath. They show
             // on the photo pages; the map and clock pages are their own content.
             .overlay(alignment: .bottom) {
@@ -284,6 +359,7 @@ struct ExplorePagerCard: View {
             .clipShape(RoundedRectangle(cornerRadius: NukeRadius.hero, style: .continuous))
             .shadow(color: .black.opacity(glassOn ? 0 : 0.12), radius: 10, y: 4)
             .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("explore-card-pager")
     }
 
     /// The glass layer: fixed over the pager, so only the photos page underneath (the #3740 rule). It stays
@@ -552,6 +628,16 @@ struct ExplorePagerCard: View {
             Button { UIPasteboard.general.string = link.absoluteString } label: { Label("Copy link", systemImage: "doc.on.doc") }
             ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
         }
+        Divider()
+        Button { showFrames = true } label: { Label("Every card frame", systemImage: "rectangle.portrait.on.rectangle.portrait") }
+        Picker(selection: $pinnedFrame) {
+            Text("By rule").tag(TradingCardChoice.rule)
+            ForEach(TradingCardFrame.allCases) { f in Text(f.name).tag(f.rawValue) }
+            Text("Classic 4:3").tag(TradingCardChoice.classic)
+        } label: {
+            Label("Card frame", systemImage: "rectangle.portrait")
+        }
+        .pickerStyle(.menu)
     }
 
     private func choose(_ choice: ExploreSignalEvent.Choice) {

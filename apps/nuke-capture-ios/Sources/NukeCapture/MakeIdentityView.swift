@@ -20,7 +20,8 @@ struct MakeIdentityView: View {
                     .renderingMode(entry.rendering == "template" ? .template : .original)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: min(maxWidth, height * entry.aspectRatio), height: height, alignment: .leading)
+                    .frame(maxWidth: min(maxWidth, height * entry.aspectRatio), alignment: .leading)
+                    .frame(height: height, alignment: .leading)
             } else {
                 Text(label)
             }
