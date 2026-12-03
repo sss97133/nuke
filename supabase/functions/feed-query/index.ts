@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { fetchActivitySegment, parseActivityRequest } from "./activity.ts";
 
 /**
  * feed-query — Server-side feed endpoint.
@@ -104,6 +105,8 @@ function json(data: unknown, status = 200, extraHeaders: Record<string, string> 
 // ---------------------------------------------------------------------------
 
 interface FeedRequest {
+  segment?: string;
+  item_types?: string[];
   segment_id?: string;
   q?: string;
   year_min?: number;
@@ -183,6 +186,50 @@ Deno.serve(async (req) => {
 
     const body: FeedRequest =
       req.method === "POST" ? await req.json().catch(() => ({})) : {};
+
+    // ----- Activity segment (feed consolidation step 2) -----
+    // { segment: "activity" } pages feed_event_items (step 1's view over
+    // vehicle_events) in the same response shape. The vehicle-grain path below
+    // is untouched when segment is absent; an unknown segment is a 400, never
+    // a silent fall-through to the vehicle feed.
+    if (body.segment !== undefined) {
+      if (body.segment !== "activity") {
+        return json({ error: `Unknown segment: ${body.segment}` }, 400);
+      }
+      const parsed = parseActivityRequest(body);
+      if ("error" in parsed) return json({ error: parsed.error }, 400);
+      const result = await fetchActivitySegment(supabase, parsed.request);
+      if ("error" in result) {
+        const isTimeout = result.error.message?.includes("timeout") ||
+          result.error.message?.includes("canceling statement") ||
+          result.error.code === "57014";
+        if (isTimeout) {
+          console.warn("[feed-query] Activity query timed out; scope preserved");
+          return json({ error: "The selected records could not be read in time. Try again; the requested scope has not been changed." }, 503);
+        }
+        console.error("[feed-query] Activity query error:", result.error);
+        return json({ error: result.error.message }, 500);
+      }
+      let stats;
+      try {
+        stats = await getPortfolioStats(supabase);
+      } catch {
+        stats = {
+          total_vehicles: result.items.length, total_value: 0, for_sale_count: 0,
+          active_auctions: 0, avg_price: 0, vehicles_added_today: 0,
+          sales_count_today: 0, sales_volume_today: 0,
+        };
+      }
+      const isFiltered = !!(body.cursor || body.item_types?.length ||
+        body.included_sources?.length || body.excluded_sources?.length);
+      return json({
+        items: result.items,
+        next_cursor: result.next_cursor,
+        total_estimate: stats.total_vehicles,
+        stats,
+        segment: "activity",
+      }, 200, { "Cache-Control": isFiltered ? "private, max-age=30" : "public, max-age=60, s-maxage=300" });
+    }
 
     const limit = Math.min(Math.max(body.limit ?? 50, 1), 200);
     const sortKey = body.sort && SORT_MAP[body.sort] ? body.sort : "feed_rank";
