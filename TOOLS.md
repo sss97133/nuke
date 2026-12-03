@@ -321,6 +321,7 @@ pending_review → [sonnet-supervisor] → complete (approved or corrected)
 | Get org due diligence | `generate-org-due-diligence` | AI analysis report |
 | Merge duplicate orgs | `auto-merge-duplicate-orgs` | Deduplication |
 | Adjudicate an organization's stored coordinate against Apple and Google | `geo-cross-check` (service key only) | POST `{mode: "conflicts" \| "nomatch", limit?, dry?}`. Each run spends Google lookups and, unless `dry` is true, writes `organizations` coordinates and `metadata.geocode` (the prior value is kept under `superseded`). Nothing schedules it. |
+| Serve an org's products as a Meta Commerce Manager catalog | `catalog-feed` (public GET, read-only) | `GET ?org=<uuid>` returns catalog CSV (id,title,description,availability,condition,price,link,image_link,brand,additional_image_link,custom_label_0-4) from `v_feed_products`; `&format=rejects` returns JSON of every excluded row with its reason (`v_feed_product_candidates.reject_reason` plus format checks: availability_unknown, link_not_product_page, bad_price, no_title). Images are the stored merchant URLs (not mirrored yet). Spec: lofficiel-concierge `docs/FB_MARKETPLACE_PLACEMENT.md`. |
 
 ---
 
