@@ -72,6 +72,7 @@ struct ExploreView: View {
         return ""
     }()
     @State private var mapZIP: String?
+    @State private var mapSearchPresented = false
     @State private var allAreas = false
     @State private var metros: [MarketMetro] = []
     @State private var results: [VehicleHeaderRow] = []
@@ -96,7 +97,6 @@ struct ExploreView: View {
         if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "live" { return .live }
         if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "feed" { return .feed }
         if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "listings" { return .listings }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "map" { return .map }
         if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "map" { return .map }
         #endif
         // Land where the web Market tab lands: the open board, the one population with a
@@ -266,37 +266,27 @@ struct ExploreView: View {
         NavigationStack {
             Group {
                 if landingMode == .map {
-                    marketLanding.accessibilityHidden(isSearching).overlay {
-                        if isSearching {
-                            VStack(alignment: .leading, spacing: 0) {
-                                if let mapZIP {
-                                    Button { allAreas = false } label: {
-                                        Label("Back to ZIP \(mapZIP)", systemImage: "chevron.backward")
-                                    }
-                                    .buttonStyle(.glass).padding(.horizontal, NukeSpace.lg)
-                                }
-                                searchResults
-                            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .background(.background)
-                        }
-                    }
-                } else if isSearching {
-                    searchResults
+                    mapLanding
+                        .navigationTitle("")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .searchable(text: Binding(get: { query }, set: { text in
+                            // Dismissing system search also clears its field. Keep the term
+                            // driving the selected ZIP and results until the next edit.
+                            if mapSearchPresented { query = text }
+                        }), isPresented: $mapSearchPresented, placement: .toolbar, prompt: "ZIP code or car")
+                        .onSubmit(of: .search) { mapSearchPresented = false }
+                        .searchToolbarBehavior(.minimize)
+                        .searchPresentationToolbarBehavior(.avoidHidingContent)
+                        .toolbarBackgroundVisibility(.hidden, for: .navigationBar, .tabBar)
                 } else {
-                    marketLanding
+                    Group {
+                        if isSearching { searchResults } else { marketLanding }
+                    }
+                    .navigationTitle("Explore")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .searchable(text: $query, prompt: "Search cars: year, make or model")
                 }
             }
-            .navigationTitle("Explore")
-            .navigationBarTitleDisplayMode(.inline)
-            // The search field lives in the navigation bar, so the bar stays visible:
-            // hiding it on the landing hid search entirely.
-            // Reclaim the title bar on the landing — the tab already says "Explore",
-            // and the Map/Pulse toggle is the real header. (Restored while searching so
-            // the search field keeps its chrome.)
-            // The navigation bar stays visible: .searchable lives in it, so hiding it on the
-            // landing hid the ONLY search field (the Map's "search a ZIP" prompt and vehicle
-            // search were unreachable until something else set the query).
-            .searchable(text: $query, prompt: landingMode == .map ? "ZIP code or car" : "Search cars: year, make or model")
             .navigationDestination(for: VehicleHeaderRow.self) { v in
                 // PUSH (back chevron) — kills the Done-only dead-end.
                 VehicleDetailView(vehicleId: v.id.uuidString.lowercased(),
@@ -342,9 +332,66 @@ struct ExploreView: View {
         }
     }
 
+    private var mapLanding: some View {
+        GeometryReader { geometry in
+            let rail = usesSideRail(geometry.size)
+            ZStack(alignment: .topLeading) {
+                marketLanding.accessibilityHidden(isSearching)
+                if isSearching {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let mapZIP {
+                            Button { allAreas = false } label: {
+                                Label("Back to ZIP \(mapZIP)", systemImage: "chevron.backward")
+                            }
+                            .buttonStyle(.glass).padding(.horizontal, NukeSpace.lg)
+                        }
+                        searchResults
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.background)
+                }
+            }
+            .toolbar {
+                if !rail || isSearching {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu {
+                            Picker("Explore section", selection: Binding(get: { landingMode }, set: selectSection)) {
+                                ForEach(Self.sections, id: \.mode) { section in
+                                    Label(section.title, systemImage: section.symbol).tag(section.mode)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("Map")
+                                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                            }
+                        }
+                        .menuIndicator(.hidden)
+                        .accessibilityLabel("Explore section, Map")
+                        .accessibilityIdentifier("explore.map.sections")
+                    }
+                }
+                DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
+            }
+        }
+    }
+
+    private func selectSection(_ mode: LandingMode) {
+        guard mode != landingMode else { return }
+        if landingMode == .map {
+            query = ""
+            allAreas = false
+        }
+        landingMode = mode
+    }
+
+    private func usesSideRail(_ size: CGSize) -> Bool {
+        size.width >= 600 && size.width > size.height && !resultTypeSize.isAccessibilitySize
+    }
+
     private var marketLanding: some View {
         GeometryReader { geometry in
-            let rail = geometry.size.width >= 600 && geometry.size.width > geometry.size.height && !resultTypeSize.isAccessibilitySize
+            let rail = usesSideRail(geometry.size)
             let top: CGFloat = rail ? 4 : 52
             ZStack(alignment: rail ? .trailing : .top) {
                 Group {
@@ -365,7 +412,7 @@ struct ExploreView: View {
                         VStack(spacing: 0) {
                             ForEach(Self.sections, id: \.mode) { section in
                                 Button {
-                                    landingMode = section.mode
+                                    selectSection(section.mode)
                                 } label: {
                                     Image(systemName: section.symbol)
                                         .font(.body.weight(.semibold))
@@ -387,7 +434,7 @@ struct ExploreView: View {
                     .frame(width: 50, height: min(geometry.size.height, 226))
                     .glassEffect(.regular, in: .capsule)
                     .padding(.trailing, 4)
-                } else {
+                } else if landingMode != .map {
                     Picker("View", selection: $landingMode) {
                         ForEach(Self.sections, id: \.mode) { section in Text(section.title).tag(section.mode) }
                     }
