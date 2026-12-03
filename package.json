@@ -270,7 +270,7 @@
     "better-sqlite3": "^12.6.2",
     "canvas": "^3.2.0",
     "cheerio": "^1.1.2",
-    "chrome-cookies-secure": "^3.0.1",
+    "chrome-cookies-secure": "^4.0.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "exifr": "^7.1.3",
@@ -293,10 +293,10 @@
     "tar": "^7.5.11"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^0.71.2",
+    "@anthropic-ai/sdk": "^0.72.0",
     "@playwright/test": "^1.58.0",
-    "glob": "^14.0.6",
+    "glob": "^15.0.0",
     "ts-node": "^10.9.2",
-    "tsx": "^4.7.0"
+    "tsx": "^4.23.15"
   }
 }
