@@ -538,14 +538,14 @@ struct CardKit {
         }
     }
 
-    /// The production line: opens its source.
+    /// The production line: opens its source; without a cited production, the set zone's panel.
     @ViewBuilder func built<L: View>(_ label: L) -> some View {
         if let url = print.productionURL {
             Button { openURL(url) } label: { label.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("explore-card-scarcity")
         } else {
-            label
+            zone("set", label)
         }
     }
 
@@ -862,7 +862,7 @@ private struct CreatureFrame: View {
     }
 
     private func barStats(_ p: TradingCardPrint) -> [CardFace.Stat] {
-        let shown = p.stats.filter { ["Engine", "Trans", "Drive", "Miles", "Color", "Title", "Cond"].contains($0.label) }
+        let shown = p.stats.filter { ["Engine", "Trans", "Drive", "Miles", "Title", "Color", "Cond"].contains($0.label) }
         if !shown.isEmpty { return Array(shown.prefix(3)) }
         // No specs on the row: the bar prints how much of the car Nuke has seen (Photos · Seen · VIN).
         return Array((p.face?.counts ?? []).prefix(3))
@@ -913,7 +913,7 @@ private struct BattleFrame: View {
             // Power: the headline.
             if let h = p.headline {
                 k.zone("figure", VStack(alignment: .trailing, spacing: -k.mm(0.6)) {
-                    Text(h.label == "YR" ? "YEAR" : h.label == "L" ? "LITRES" : h.label == "CYL" ? "CYLINDERS" : "POWER")
+                    Text(h.label == "YR" ? "YEAR" : h.label == "L" ? "LITRES" : h.label == "CYL" ? "CYLINDERS" : h.label == "CI" ? "CUBIC IN" : "POWER")
                         .font(k.font(1.5, .heavy, width: .expanded)).foregroundStyle(p.ink.mix(with: .white, by: 0.5))
                     OutlinedText(text: h.value, font: k.font(5.2, .black, width: .condensed, italic: true),
                                  fill: .white, stroke: p.ink.mix(with: .black, by: 0.5), width: 1.4)
@@ -1512,13 +1512,14 @@ private struct ArcaneFrame: View {
                         CardClockText(item: p.item).font(k.font(1.8, .regular, .serif)).monospacedDigit()
                     })
                 }
-                if !p.stats.isEmpty {
-                    HStack(spacing: k.mm(1.4)) {
-                        ForEach(Array(p.stats.prefix(3).enumerated()), id: \.offset) { _, s in
-                            k.zone("bar", stat: s, Text("\(s.label) \(s.value)").lineLimit(1))
-                        }
-                    }
-                    .font(k.font(1.6, .semibold, .serif)).foregroundStyle(.black.opacity(0.75)).minimumScaleFactor(0.6)
+                // The rules text: one spec a line, each its own zone, under its own name.
+                ForEach(Array(p.stats.prefix(4).enumerated()), id: \.offset) { _, s in
+                    k.zone("bar", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
+                        Text(s.label).font(k.font(1.6, .semibold, .serif))
+                        Text(s.value).font(k.font(1.6, .regular, .serif)).lineLimit(1).minimumScaleFactor(0.6)
+                        Spacer(minLength: 0)
+                    })
+                    .foregroundStyle(.black.opacity(0.78))
                 }
                 if let note = p.note {
                     k.zone("flavor", Text(note).font(k.font(1.7, .regular, .serif, italic: true)).foregroundStyle(.black.opacity(0.7))
