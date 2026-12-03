@@ -110,6 +110,8 @@ targets:
         UILaunchScreen: {}                    # empty dict = system launch screen, full-size rendering
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
         # ── Photo library (read) ── the ONLY sensitive permission this app asks for.
         # This exact string also goes in the App Privacy questionnaire answers
         # (see apps/APP_STORE_LAUNCH.md) — keep them in sync. Register: report,

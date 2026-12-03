@@ -113,6 +113,7 @@ private struct PulseFilterParams: Encodable {
 }
 
 struct MarketTreemapView: View {
+    @Environment(\.exploreHasSideRail) private var exploreHasSideRail
     /// Accumulated pins (empty at the top of the pulse) and the dimension to group by
     /// when we're drilled (nil at top → the segmented picker chooses).
     var filters: [String: String] = [:]
@@ -423,7 +424,7 @@ struct MarketTreemapView: View {
         }
         // Clear the floating Map/Pulse toggle that rides above (ExploreView), so the
         // header + pivot row sit just beneath it as one continuous glass stack.
-        .padding(.top, 44).padding(.bottom, 8)
+        .padding(.top, exploreHasSideRail ? 4 : 44).padding(.bottom, 8)
         // UNIFORM frosted material (not a translucent color wash) so the header reads as
         // one consistent piece of chrome regardless of the cell hue beneath it — no
         // two-tone bleed, no seam showing through. Fades into the live market at its edge.

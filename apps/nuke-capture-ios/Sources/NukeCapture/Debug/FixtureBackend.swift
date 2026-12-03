@@ -342,6 +342,14 @@ enum FixtureBackend {
     static func respond(_ request: URLRequest) -> (Int, Data) {
         guard let url = request.url, url.host == baseURL.host else { return (404, Data()) }
         let path = url.path
+        if scenario == "zip-search-controls", path == "/functions/v1/map-vehicles" {
+            guard let data = FixtureURLProtocol.body(of: request),
+                  let params = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  params["mode"] as? String == "zip_vehicles", params["zip"] as? String == "89005" else {
+                return ok(#"{"vehicles":[],"after":null}"#)
+            }
+            return ok(#"{"vehicles":[{"id":"00000000-0000-4000-8000-000000001984","year":1984,"make":"Chevrolet","model":"K10","trim":"Scottsdale","city":"Boulder City","state":"NV","source":"photo"}],"after":null}"#)
+        }
         if scenario == "social-browse", ProcessInfo.processInfo.environment["NUKE_FIXTURE_REEL_ACCOUNT"] == "1",
            ["/rest/v1/vehicle_images", "/rest/v1/vehicle_images_public"].contains(path) {
             let switched = userId == "00000000-0000-4000-8000-0000000000d3"
