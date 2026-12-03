@@ -34,7 +34,7 @@ const ConnectedInstagram = () => {
         role="status"
         style={{
           width: '100%', maxWidth: 360, padding: '28px 24px 20px', textAlign: 'center',
-          background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-lg)',
+          background: 'var(--surface)', border: '1px solid var(--border)',
         }}
       >
         <div style={{ color: 'var(--text)', display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
@@ -49,12 +49,9 @@ const ConnectedInstagram = () => {
         )}
         <button
           type="button"
+          className="btn-base btn-primary btn-lg"
           onClick={() => navigate('/settings', { replace: true })}
-          style={{
-            marginTop: 22, width: '100%', minHeight: 'var(--control-height, 44px)', border: 0,
-            borderRadius: 'var(--radius)', background: 'var(--action)', color: 'var(--on-action)',
-            font: 'inherit', fontSize: 'var(--text-body, 15px)', fontWeight: 600, cursor: 'pointer',
-          }}
+          style={{ marginTop: 22, width: '100%', fontWeight: 600 }}
         >
           OK
         </button>

@@ -162,10 +162,9 @@ struct InstagramConnectedSheet: View {
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             }
             Button { dismiss() } label: {
-                Text("OK").font(.body.weight(.semibold)).frame(maxWidth: .infinity)
+                Text("OK").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
+            .buttonStyle(NukePrimaryButtonStyle())
             .padding(.top, 12)
         }
         .padding(24)
