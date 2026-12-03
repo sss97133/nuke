@@ -2090,10 +2090,11 @@ enum LedgerMap {
     /// Years of one model. `exact` asks for that model alone (its years then add up to it); a server
     /// without the p_exact argument answers the three-argument call instead.
     static func years(make: String, model: String, exact: Bool = false) async throws -> [LedgerNode] {
-        if exact, let rows: [LedgerNode] = try? await SupabaseService.client
-            .rpc("treemap_years", params: YearParams(p_source: nil, p_make: make, p_model: model, p_exact: true))
-            .execute().value {
-            return rows
+        if exact {
+            // No fallback to the widened call: it would put the family's years under one model.
+            return try await SupabaseService.client
+                .rpc("treemap_years", params: YearParams(p_source: nil, p_make: make, p_model: model, p_exact: true))
+                .execute().value
         }
         return try await SupabaseService.client.rpc("treemap_years", params: YearParams(p_source: nil, p_make: make, p_model: model)).execute().value
     }
@@ -2251,6 +2252,7 @@ struct LedgerMapView: View {
     /// A make's family cells from the root map, shown while its own families load, so each family glides
     /// from its place in the make's group into the frame instead of the frame opening empty.
     @State private var seedChildren: [TreemapDatum] = []
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @State private var vehicles: [LedgerVehicle] = []
     @State private var receipt: LedgerRefreshReceipt?
@@ -2548,7 +2550,7 @@ struct LedgerMapView: View {
             Text(headerMeasureLine)
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundStyle(.secondary)
-                .lineLimit(2)
+                .lineLimit(verticalSizeClass == .compact ? 1 : 2)
                 .minimumScaleFactor(0.85)
                 .padding(.horizontal, 6)
         }
@@ -3348,10 +3350,11 @@ struct LedgerMapView: View {
         let mapped = Set(grouped.keys)
         let rest = brandCells.filter { !mapped.contains($0.label) }
         if !rest.isEmpty {
-            groups.append(TreemapDatum(id: "rest", label: "\(rest.count) other makes",
+            groups.append(TreemapDatum(id: "rest", label: "Other makes",
                                        value: rest.reduce(0) { $0 + $1.value },
                                        count: rest.reduce(0) { $0 + ($1.count ?? 0) },
-                                       children: rest, kind: .folded))
+                                       children: rest, kind: .folded,
+                                       note: "\(rest.count.formatted()) makes outside the family map"))
         }
         return groups.sorted { $0.value > $1.value }
     }

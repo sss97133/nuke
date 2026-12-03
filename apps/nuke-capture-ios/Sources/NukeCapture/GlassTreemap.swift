@@ -299,10 +299,13 @@ struct GlassTreemapView: View {
             }
             Spacer(minLength: 0)
             if large, let p = parent, width >= 260 {
-                Text("\(TreemapLayout.share(node.value, of: p.value)) of \(p.label)")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+                let pct = TreemapLayout.share(node.value, of: p.value)
+                ViewThatFits(in: .horizontal) {
+                    Text("\(pct) of \(p.label)").fixedSize()
+                    Text(pct).fixedSize()
+                }
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.tertiary)
             }
         }
         .padding(.horizontal, large ? 12 : 8)
