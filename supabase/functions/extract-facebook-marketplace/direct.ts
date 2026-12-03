@@ -7,6 +7,7 @@ import {
   facebookObservationSourceIdentifier,
   FB_LISTING_EXTRACTION_METHOD,
 } from "./observationEnvelope.ts";
+import { landFacebookAskingPrice } from "./priceLanding.ts";
 
 export interface DirectDeps {
   supabase: any;
@@ -253,7 +254,10 @@ export async function writeListingObservation(body: DirectInput, deps: Pick<Dire
   const t = body.listing_facts?.title;
   const fields: Record<string, unknown> = {};
   for (const [key, value] of Object.entries({ year: body.parsed_year, make: body.parsed_make,
-    model: body.parsed_model, asking_price: body.current_price ?? body.price, mileage: body.mileage,
+    model: body.parsed_model, asking_price: body.current_price ?? body.price,
+    // The key the price readers claim on (Craigslist's capture writes it; the price readers read it).
+    // asking_price stays beside it: it is the vehicles column the writer gap-fills.
+    listing_asking_price: body.current_price ?? body.price, mileage: body.mileage,
     color: body.exterior_color, interior_color: body.interior_color, transmission: body.transmission,
     fuel_type: body.fuel_type, title_status: v?.title_status, body_style: t?.body_style, doors: t?.doors,
     owner_count: v?.owners?.count, condition_stated: v?.condition })) {
@@ -289,6 +293,19 @@ async function finishLanding(body: DirectInput, deps: DirectDeps, listing: any) 
     observation = await writeListingObservation(body, deps, listing.vehicle_id);
     errors.push(...observation.errors);
   }
+  // The asking-price landing (priceLanding.ts): Craigslist's capture logs the first reading and
+  // applies later ones; this path wrote neither. Only on an acknowledged observation, like the
+  // Craigslist capture's gate. Its outcome rides in price_landing, not in errors: a projection
+  // failure never undoes custody (the posture integrate.ts states for its own steps).
+  let priceLanding: string = "skipped";
+  const price = body.current_price ?? body.price;
+  if (listing.vehicle_id && observation.observation_id && price != null && price > 0) {
+    priceLanding = await landFacebookAskingPrice(supabase, {
+      vehicleId: listing.vehicle_id, listingUrl: normalizeUrl(body.facebook_id!), price, observedAt,
+      facebookId: body.facebook_id ?? null, isNewVehicle: !!listing.is_new,
+    });
+    if (priceLanding === "error") console.error(`[extract-facebook-marketplace] asking price not applied for item ${body.facebook_id}`);
+  }
   let sightingLanded = false;
   let sightingId: string | null = null;
   if (body.capture) {
@@ -308,5 +325,5 @@ async function finishLanding(body: DirectInput, deps: DirectDeps, listing: any) 
   return { ...listing, success: errors.length === 0, listing_landed: true,
     ...(body.capture ? { capture_id: body.capture.capture_id, observed_at: observedAt,
       sighting_id: sightingId, sighting_landed: sightingLanded } : {}),
-    observation_landing: observation, errors };
+    observation_landing: observation, price_landing: priceLanding, errors };
 }

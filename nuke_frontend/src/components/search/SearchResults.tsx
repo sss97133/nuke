@@ -32,6 +32,8 @@ interface SearchResultsProps {
   activeFilter?: SearchFilter;
   onFilterChange?: (next: SearchFilter) => void;
   totalCount?: number | null;
+  /** The place a region search matched ("in Texas"), shown after the count. */
+  regionLabel?: string | null;
   hasMore?: boolean;
   paginationLimited?: boolean;
   onLoadMore?: () => void;
@@ -41,7 +43,7 @@ interface SearchResultsProps {
   filterPanel?: ReactNode;
 }
 
-const SearchResults = ({ results, searchSummary, loading = false, activeFilter, onFilterChange, totalCount, hasMore, paginationLimited, onLoadMore, loadingMore, loadMoreError, filterControls, filterPanel }: SearchResultsProps) => {
+const SearchResults = ({ results, searchSummary, loading = false, activeFilter, onFilterChange, totalCount, regionLabel, hasMore, paginationLimited, onLoadMore, loadingMore, loadMoreError, filterControls, filterPanel }: SearchResultsProps) => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { recordView } = useViewHistory();
@@ -419,6 +421,7 @@ const SearchResults = ({ results, searchSummary, loading = false, activeFilter, 
             <strong>{filteredAndSortedResults.length.toLocaleString()}</strong>
             {totalCount != null && totalCount > results.length && filterBy === 'all' ? ` of ${totalCount.toLocaleString()}` : ''}
             {' '}{(filterBy === 'vehicle' || (filterBy === 'all' && Object.keys(typeCounts).length === 1 && typeCounts.vehicle) ? 'vehicle' : 'result') + (filteredAndSortedResults.length === 1 ? '' : 's')}
+            {regionLabel ? ` ${regionLabel}` : ''}
           </div>
           {filterControls}
           <div className="search-view-toggle" role="group" aria-label="Result view">

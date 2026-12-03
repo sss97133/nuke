@@ -226,23 +226,60 @@ export function vehicleBucketCount(total: number): number {
   return Number.isFinite(total) && total > 0 ? VEHICLE_SITEMAP_BUCKETS : 0;
 }
 
-function bucketBound(i: number): string {
-  return `${(i * (256 / VEHICLE_SITEMAP_BUCKETS)).toString(16).padStart(2, '0')}000000-0000-0000-0000-000000000000`;
+/** A bucket is VEHICLE_SLICES_PER_BUCKET of the 256 slices (the uuid's first byte) vehicle_sitemap_slices holds. */
+export const VEHICLE_SLICES_PER_BUCKET = 256 / VEHICLE_SITEMAP_BUCKETS;
+
+function sliceBound(slice: number): string {
+  return `${slice.toString(16).padStart(2, '0')}000000-0000-0000-0000-000000000000`;
 }
 
-// Reads one bucket of public vehicles by keyset (id > last id), never by Range offset. The old read
-// issued 50 pages per 50,000-row chunk, each with OFFSET up to the chunk start, so one crawl held
-// 7+ PostgREST backends for 25-58 s walking the vehicles index (a single offset of 600k alone
-// exceeds 9 s). A bucket is an id range, so its first page and every later page start at an index
-// seek and cost about SITEMAP_PAGE rows. 64 buckets keep each under 50,000 URLs up to ~3M vehicles.
+type SliceRow = { slice?: unknown; ids?: unknown; lastmods?: unknown };
+
+// Reads one bucket of public vehicles from vehicle_sitemap_slices: one row per slice, rebuilt about once a day by
+// the vehicle-sitemap-slices job (20261203081347). The live keyset walk below cost a heap read per vehicle, and every
+// production deploy empties the CDN cache, so crawlers re-ran it after each of 60 deploys: 7,200 walk pages and
+// 38 GB of disk reads between 2026-12-02 20:05Z and 2026-12-03 07:40Z. A slice the job has not built yet (or a
+// failed read of the table) is walked live, as before.
 export async function publicVehicleUrls(env: RestEnv, bucket: number): Promise<Read<SitemapUrl[]>> {
   if (!Number.isInteger(bucket) || bucket < 0 || bucket >= VEHICLE_SITEMAP_BUCKETS) return { ok: true, value: [] };
-  const upper = bucket + 1 < VEHICLE_SITEMAP_BUCKETS ? `&id=lt.${bucketBound(bucket + 1)}` : '';
-  const filter = `vehicles?is_public=eq.true&deleted_at=is.null&select=id,updated_at&order=id.asc${upper}`;
-  let cursor = `&id=gte.${bucketBound(bucket)}`;
+  const first = bucket * VEHICLE_SLICES_PER_BUCKET;
+  const stored = await restRange<SliceRow>(
+    env,
+    `vehicle_sitemap_slices?slice=gte.${first}&slice=lt.${first + VEHICLE_SLICES_PER_BUCKET}&select=slice,ids,lastmods&order=slice.asc`,
+    0,
+    VEHICLE_SLICES_PER_BUCKET - 1,
+  );
+  const bySlice = new Map<number, SliceRow>();
+  if (stored.ok) for (const row of stored.value) if (typeof row.slice === 'number') bySlice.set(row.slice, row);
   const urls: SitemapUrl[] = [];
-  while (urls.length < SITEMAP_CHUNK) {
-    const room = Math.min(SITEMAP_PAGE, SITEMAP_CHUNK - urls.length);
+  for (let slice = first; slice < first + VEHICLE_SLICES_PER_BUCKET && urls.length < SITEMAP_CHUNK; slice++) {
+    const row = bySlice.get(slice);
+    if (row && Array.isArray(row.ids) && Array.isArray(row.lastmods) && row.ids.length === row.lastmods.length) {
+      row.ids.forEach((id, i) => {
+        if (urls.length >= SITEMAP_CHUNK || typeof id !== 'string' || !UUID_RE.test(id)) return;
+        const day = row.lastmods && Array.isArray(row.lastmods) ? row.lastmods[i] : null;
+        urls.push({ loc: `${SITE}/vehicle/${id}`, lastmod: dayOf(typeof day === 'string' ? day : null) });
+      });
+      continue;
+    }
+    const upper = slice + 1 < 256 ? sliceBound(slice + 1) : null;
+    const walked = await walkPublicVehicles(env, sliceBound(slice), upper, SITEMAP_CHUNK - urls.length);
+    if (walked.ok === false) return walked;
+    urls.push(...walked.value);
+  }
+  return { ok: true, value: urls };
+}
+
+// Walks public vehicles in [lower, upper) by keyset (id > last id), never by Range offset. The old read issued 50
+// pages per 50,000-row chunk, each with OFFSET up to the chunk start, so one crawl held 7+ PostgREST backends for
+// 25-58 s walking the vehicles index (a single offset of 600k alone exceeds 9 s). Every page starts at an index
+// seek and costs about SITEMAP_PAGE rows.
+async function walkPublicVehicles(env: RestEnv, lower: string, upper: string | null, cap: number): Promise<Read<SitemapUrl[]>> {
+  const filter = `vehicles?is_public=eq.true&deleted_at=is.null&select=id,updated_at&order=id.asc${upper ? `&id=lt.${upper}` : ''}`;
+  let cursor = `&id=gte.${lower}`;
+  const urls: SitemapUrl[] = [];
+  while (urls.length < cap) {
+    const room = Math.min(SITEMAP_PAGE, cap - urls.length);
     const got = await restRange<VehicleRow>(env, `${filter}${cursor}`, 0, room - 1);
     if (got.ok === false) return got;
     let last: string | null = null;

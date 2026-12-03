@@ -28,7 +28,7 @@ vi.mock('../lib/supabase', () => ({ supabase: {
       has_more: !request.body.offset, next_offset: request.body.offset ? null : 94, vehicle_source: 'ranked' } } };
   } },
 } }));
-import { useSearchPage } from './useSearchPage';
+import { useSearchPage, regionMatchLabel } from './useSearchPage';
 import { ingestVehicle } from '../services/aiDataIngestion';
 let state: ReturnType<typeof useSearchPage>; let root: Root; let container: HTMLDivElement;
 function Harness() { state = useSearchPage(); return <div>{state.displayResults.map(r => <span key={r.id}>{r.id}</span>)}</div>; }
@@ -295,4 +295,12 @@ it('retains an import error for an explicit retry through the same helper', asyn
   expect(fixture.navigate).not.toHaveBeenCalled();
   await act(async()=>state.startUrlImport()); expect(ingestVehicle).toHaveBeenCalledTimes(2);
   expect(fixture.navigate).toHaveBeenCalledWith('/vehicle/existing',{replace:true});
+});
+
+it('labels the place a region search matched from the reader meta, and nothing without one', () => {
+  expect(regionMatchLabel({ kind: 'state', label: 'Texas', state: 'TX', zip: null, radius_mi: null })).toBe('in Texas');
+  expect(regionMatchLabel({ kind: 'radius', label: '89101', state: 'NV', zip: '89101', radius_mi: 100 })).toBe('within 100 mi of 89101');
+  expect(regionMatchLabel({ kind: 'radius', label: 'Los Angeles, CA', state: 'CA', zip: null, radius_mi: 25 })).toBe('within 25 mi of Los Angeles, CA');
+  expect(regionMatchLabel(null)).toBeNull();
+  expect(regionMatchLabel(undefined)).toBeNull();
 });

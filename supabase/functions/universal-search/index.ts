@@ -10,6 +10,20 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { candidatePage, preservePrimaryPage, MAX_SEARCH_OFFSET, type VehicleSource } from './pagination.ts';
 import { parseRegionQuery, stateCode, type RegionQuery } from './regionQuery.ts';
 
+// Only a user's session JWT can name a user. A signed-out visitor sends the publishable key (not a JWT) or the legacy
+// anon JWT; asking Auth about those always fails and costs a round trip on every signed-out search. The payload is read
+// unverified, and only to skip that lookup: a forged role can only lose the owned-vehicle boost, never gain one.
+export function mayBeUserSession(token: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return payload?.role !== 'anon' && payload?.role !== 'service_role';
+  } catch {
+    return false;
+  }
+}
+
 // search_vehicles_region clamps p_offset to 2000; a later page would repeat the last one.
 const REGION_MAX_OFFSET = 2000;
 import {
@@ -239,7 +253,7 @@ Deno.serve(async (req) => {
     // ── Extract authenticated user's vehicle IDs for boosting ────────────────
     let userVehicleIds: Set<string> = new Set();
     const authHeader = req.headers.get('authorization') || '';
-    if (authHeader.startsWith('Bearer ')) {
+    if (authHeader.startsWith('Bearer ') && mayBeUserSession(authHeader.replace('Bearer ', ''))) {
       const token = authHeader.replace('Bearer ', '');
       try {
         // This public function runs without gateway JWT verification. Only the
