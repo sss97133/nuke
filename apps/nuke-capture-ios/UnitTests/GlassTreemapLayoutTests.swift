@@ -96,6 +96,20 @@ final class GlassTreemapLayoutTests: XCTestCase {
         }
     }
 
+    func testCornersAreConcentric() {
+        // Every glass piece shares one radius; the cells inside step in by the pad and their curve steps in by the
+        // same amount; siblings stand as far apart as the pad; a piece smaller than the radius becomes a capsule.
+        for wide in [false, true] {
+            let k = TreemapCorners(wide: wide)
+            XCTAssertEqual(k.gap, k.pad)
+            XCTAssertEqual(k.radius(for: CGSize(width: 300, height: 200)), k.outer)
+            XCTAssertEqual(k.radius(for: CGSize(width: 80, height: 70)), k.outer)
+            XCTAssertEqual(k.outer - k.innerRadius(outer: k.outer), k.pad)
+            XCTAssertEqual(k.radius(for: CGSize(width: 120, height: 24)), 12)
+            XCTAssertGreaterThanOrEqual(k.innerRadius(outer: 2), 0)
+        }
+    }
+
     func testShareAndStableHue() {
         XCTAssertEqual(TreemapLayout.share(258.5, of: 722.5), "36%")
         XCTAssertEqual(TreemapLayout.share(0.17, of: 72), "0.2%")

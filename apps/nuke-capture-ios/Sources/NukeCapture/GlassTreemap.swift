@@ -184,13 +184,14 @@ struct GlassTreemapView: View {
 
     @Namespace private var ns
     @State private var openedFold: TreemapDatum?
+    private func corners(_ wide: Bool) -> TreemapCorners { TreemapCorners(wide: wide) }
     @Environment(\.horizontalSizeClass) private var hClass
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
             let wide = size.width >= 600
-            GlassEffectContainer(spacing: wide ? 10 : 6) {
+            GlassEffectContainer(spacing: corners(wide).gap / 2) {
                 ZStack(alignment: .topLeading) {
                     if let fold = openedFold {
                         frame(fold, parent: scope, in: CGRect(origin: .zero, size: size), wide: wide, back: true)
@@ -210,7 +211,7 @@ struct GlassTreemapView: View {
     // MARK: Root: glass groups side by side
 
     @ViewBuilder private func rootLayer(size: CGSize, wide: Bool) -> some View {
-        let gap: CGFloat = wide ? 8 : 5
+        let gap = corners(wide).gap
         let canvas = CGRect(origin: .zero, size: size)
         let laid = TreemapLayout.foldAndLay(nodes, in: canvas, minCellArea: wide ? 54 * 36 : 40 * 28,
                                             minSide: wide ? 22 : 16, noun: "more", id: "\(scope.id)#fold")
@@ -219,7 +220,7 @@ struct GlassTreemapView: View {
             if !cell.item.children.isEmpty, r.width >= 66, r.height >= 58 {
                 group(cell.item, in: r, wide: wide)
             } else {
-                glassTile(cell.item, parent: scope, in: r)
+                glassTile(cell.item, parent: scope, in: r, wide: wide)
             }
         }
     }
@@ -227,26 +228,26 @@ struct GlassTreemapView: View {
     /// A group: a glass panel, its header (name, value, share) opens it; its cells open themselves.
     @ViewBuilder private func group(_ node: TreemapDatum, in r: CGRect, wide: Bool) -> some View {
         let hue = node.tint ?? TreemapLayout.hue(for: node.wordmark ?? node.label)
+        let k = corners(wide)
+        let outerR = k.radius(for: r.size)
         let headH: CGFloat = r.width >= 150 ? 26 : 22
-        let pad: CGFloat = 4
+        let pad = k.pad
         let inner = CGRect(x: pad, y: headH, width: max(0, r.width - pad * 2), height: max(0, r.height - headH - pad))
         let laid = TreemapLayout.foldAndLay(node.children, in: inner, minCellArea: wide ? 30 * 20 : 22 * 16,
                                             minSide: 8, noun: "more", id: "\(node.id)#fold")
         ZStack(alignment: .topLeading) {
             Button { open(node, parent: nil) } label: {
-                header(node, parent: scope, width: r.width, height: headH)
+                header(node, parent: scope, width: r.width, height: headH, inset: pad + TreemapCorners.labelInset)
             }
             .buttonStyle(.plain)
             .contextMenu { openButton(node, parent: nil) } preview: { inspector(node, parent: scope) }
             .accessibilityLabel(accessibility(node, parent: scope))
-            ForEach(laid, id: \.item.id) { c in
-                leaf(c.item, parent: node, hue: hue, in: c.rect.insetBy(dx: 0.5, dy: 0.5))
-            }
+            mosaic(laid, parent: node, hue: hue, frame: r.size, inner: inner, radius: k.innerRadius(outer: outerR), hairline: 0.5)
         }
         .frame(width: r.width, height: r.height, alignment: .topLeading)
-        .clipShape(.rect(cornerRadius: 14))
+        .clipShape(.rect(cornerRadius: outerR))
         // The glass is the group itself, so its header and cells ride on top of it.
-        .glassEffect(.regular.tint(hue.opacity(0.14)).interactive(), in: .rect(cornerRadius: 14))
+        .glassEffect(.regular.tint(hue.opacity(0.14)).interactive(), in: .rect(cornerRadius: outerR))
         .glassEffectID(node.id, in: ns)
         .matchedGeometryEffect(id: node.id, in: ns)
         .padding(.leading, r.minX).padding(.top, r.minY)
@@ -256,8 +257,10 @@ struct GlassTreemapView: View {
 
     @ViewBuilder private func frame(_ node: TreemapDatum, parent: TreemapDatum?, in r: CGRect, wide: Bool, back: Bool) -> some View {
         let hue = node.tint ?? TreemapLayout.hue(for: node.wordmark ?? node.label)
+        let k = corners(wide)
+        let outerR = k.radius(for: r.size)
         let headH: CGFloat = wide ? 40 : 34
-        let pad: CGFloat = wide ? 6 : 4
+        let pad = k.pad
         let inner = CGRect(x: pad, y: headH, width: max(0, r.width - pad * 2), height: max(0, r.height - headH - pad))
         let source = back ? node.children : nodes
         let laid = TreemapLayout.foldAndLay(source, in: inner, minCellArea: wide ? 34 * 22 : 26 * 18,
@@ -273,20 +276,19 @@ struct GlassTreemapView: View {
                     .buttonBorderShape(.circle)
                     .accessibilityLabel("Back to \(scope.label)")
                 }
-                header(node, parent: parent, width: r.width - (back ? 44 : 0), height: headH, large: true)
+                header(node, parent: parent, width: r.width - (back ? 44 : 0), height: headH, large: true,
+                       inset: back ? 6 : pad + TreemapCorners.largeLabelInset)
             }
             .padding(.leading, back ? 6 : 0)
             if loading && source.isEmpty {
                 ProgressView().frame(width: r.width, height: r.height)
             } else {
-                ForEach(laid, id: \.item.id) { c in
-                    leaf(c.item, parent: node, hue: hue, in: c.rect.insetBy(dx: 0.75, dy: 0.75))
-                }
+                mosaic(laid, parent: node, hue: hue, frame: r.size, inner: inner, radius: k.innerRadius(outer: outerR), hairline: 0.75)
             }
         }
         .frame(width: r.width, height: r.height, alignment: .topLeading)
-        .clipShape(.rect(cornerRadius: wide ? 22 : 18))
-        .glassEffect(.regular.tint(hue.opacity(0.12)), in: .rect(cornerRadius: wide ? 22 : 18))
+        .clipShape(.rect(cornerRadius: outerR))
+        .glassEffect(.regular.tint(hue.opacity(0.12)), in: .rect(cornerRadius: outerR))
         .glassEffectID(node.id, in: ns)
         .matchedGeometryEffect(id: node.id, in: ns)
         .transition(.opacity)
@@ -294,7 +296,8 @@ struct GlassTreemapView: View {
 
     // MARK: Cells
 
-    @ViewBuilder private func header(_ node: TreemapDatum, parent: TreemapDatum?, width: CGFloat, height: CGFloat, large: Bool = false) -> some View {
+    @ViewBuilder private func header(_ node: TreemapDatum, parent: TreemapDatum?, width: CGFloat, height: CGFloat, large: Bool = false,
+                                     inset: CGFloat = 8) -> some View {
         HStack(spacing: 6) {
             if let make = node.wordmark, width >= 110 {
                 MakeIdentityView(make: make, height: large ? 18 : 13, maxWidth: max(40, width * 0.5))
@@ -323,13 +326,13 @@ struct GlassTreemapView: View {
                 .foregroundStyle(.tertiary)
             }
         }
-        .padding(.horizontal, large ? 12 : 8)
+        .padding(.leading, inset).padding(.trailing, large ? 12 : 8)
         .frame(width: max(0, width), height: height, alignment: .leading)
         .contentShape(Rectangle())
     }
 
     /// A glass cell standing alone at the root (a group too small to show its own cells, or a fold).
-    @ViewBuilder private func glassTile(_ node: TreemapDatum, parent: TreemapDatum, in r: CGRect) -> some View {
+    @ViewBuilder private func glassTile(_ node: TreemapDatum, parent: TreemapDatum, in r: CGRect, wide: Bool) -> some View {
         let hue = node.tint ?? TreemapLayout.hue(for: node.wordmark ?? node.label)
         Button { open(node, parent: nil) } label: {
             Color.clear
@@ -339,12 +342,25 @@ struct GlassTreemapView: View {
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.tint(hue.opacity(node.kind == .folded ? 0.06 : 0.16)).interactive(),
-                     in: .rect(cornerRadius: min(12, min(r.width, r.height) / 3)))
+                     in: .rect(cornerRadius: corners(wide).radius(for: r.size)))
         .glassEffectID(node.id, in: ns)
         .contextMenu { openButton(node, parent: nil) } preview: { inspector(node, parent: parent) }
         .accessibilityLabel(accessibility(node, parent: parent))
         .matchedGeometryEffect(id: node.id, in: ns)
         .padding(.leading, r.minX).padding(.top, r.minY)
+    }
+
+    /// The cells of a group or frame: square tiles of one surface, clipped as a whole to a curve concentric with the
+    /// glass around it (radius = outer radius − pad), so every corner on screen steps in by the same amount.
+    @ViewBuilder private func mosaic(_ laid: [TreemapLayout.Cell<TreemapDatum>], parent: TreemapDatum, hue: Color, frame: CGSize,
+                                     inner: CGRect, radius: CGFloat, hairline: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(laid, id: \.item.id) { c in
+                leaf(c.item, parent: parent, hue: hue, in: c.rect.insetBy(dx: hairline, dy: hairline))
+            }
+        }
+        .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+        .clipShape(InsetRoundedRect(rect: inner, radius: radius))
     }
 
     /// A flat cell inside a glass group or frame: the colour the glass sits over.
@@ -472,4 +488,34 @@ struct GlassTreemapView: View {
         guard node.opens else { return }
         onOpen(node, parent)
     }
+}
+
+
+/// One corner ladder for the map, so the screen, the glass and the cells read as nested shapes.
+/// Every glass piece (a drilled frame, a root group, a root tile) has the same radius; the cells inside sit `pad` in
+/// and are clipped to `radius − pad`, concentric with the glass; siblings stand `gap` apart, equal to `pad`, so the
+/// spacing between pieces matches the spacing inside them. A piece too small for the radius becomes a capsule, the
+/// shape of the chrome around the map.
+struct TreemapCorners: Equatable {
+    let outer: CGFloat
+    let pad: CGFloat
+    var gap: CGFloat { pad }
+    /// Where a cell's label starts inside its tile; a group header starts at pad + this, so the two line up.
+    static let labelInset: CGFloat = 5
+    static let largeLabelInset: CGFloat = 9
+
+    init(wide: Bool) {
+        outer = wide ? 24 : 20
+        pad = wide ? 6 : 4
+    }
+
+    func radius(for size: CGSize) -> CGFloat { min(outer, max(0, min(size.width, size.height) / 2)) }
+    func innerRadius(outer r: CGFloat) -> CGFloat { max(0, r - pad) }
+}
+
+/// A rounded rectangle at a fixed rect inside the view's bounds (the cell area of a group, below its header).
+struct InsetRoundedRect: Shape {
+    var rect: CGRect
+    var radius: CGFloat
+    func path(in _: CGRect) -> Path { Path(roundedRect: rect, cornerRadius: radius, style: .continuous) }
 }
