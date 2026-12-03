@@ -132,6 +132,8 @@ COMMENT ON FUNCTION public.vehicle_card_face_live(uuid[]) IS
   'The card face computed from the vehicle row, its events and the claim and number folds (the one definition of the face). vehicle_card_face serves it for ids the face fold does not hold; card_face_fold_run folds its output. At most 200 ids.';
 GRANT EXECUTE ON FUNCTION public.vehicle_card_face_live(uuid[]) TO anon, authenticated, service_role;
 
+-- guardrail-allow(center-key-fk): vehicle_card_face_fold.vehicle_id: a derived cache of the face; an FK to vehicles would take a FOR KEY SHARE lock on a vehicles row per fold write (dirtying hot vehicles pages); trg_card_face_fold_forget_delete removes the row when the car is deleted
+-- guardrail-allow(center-key-fk): vehicle_card_face_fold.claim_observation_id: a copy of vehicle_card_claims.observation_id (that fold holds the FK); the writer's recheck drops it when the claim leaves
 CREATE TABLE IF NOT EXISTS public.vehicle_card_face_fold (
   vehicle_id uuid PRIMARY KEY,
   headline_value text,

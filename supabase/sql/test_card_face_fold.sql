@@ -28,6 +28,11 @@ CREATE FUNCTION cron.schedule(p_name text, p_schedule text, p_command text) RETU
 $$ INSERT INTO cron.job VALUES (p_name, p_schedule, p_command); SELECT 1::bigint $$;
 
 -- The shapes the face reads, as production holds them (the columns it touches).
+-- guardrail-allow(center-key-fk): vehicles: disposable fixture with the live columns the face reads
+-- guardrail-allow(center-key-fk): vehicle_events: disposable fixture with the live columns the face reads
+-- guardrail-allow(center-key-fk): vehicle_card_claims: disposable fixture with the live columns the face reads
+-- guardrail-allow(center-key-fk): vehicle_card_numbers: disposable fixture with the live columns the face reads
+-- guardrail-allow(center-key-fk): classified_asks_live: disposable fixture with the live columns the face reads
 CREATE TABLE public.vehicles (
   id uuid PRIMARY KEY, year integer, make text, model text, horsepower integer, torque integer, engine_liters numeric,
   engine_size text, transmission text, drivetrain text, mileage integer, color text, interior_color text,
