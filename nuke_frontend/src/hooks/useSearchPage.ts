@@ -62,8 +62,18 @@ export interface SearchMeta {
   has_more: boolean;
   pagination_limited: boolean;
   next_offset: number | null;
-  vehicle_source: 'ranked' | 'direct' | 'ilike' | 'year' | null;
+  vehicle_source: 'ranked' | 'direct' | 'ilike' | 'year' | 'region' | null;
+  /** Set when universal-search routed a place phrase to search_vehicles_region: the place it matched. */
+  region?: { kind: 'state' | 'radius'; label: string | null; state: string | null; zip: string | null; radius_mi: number | null } | null;
 }
+
+/** "in Texas", "within 100 mi of 89101": the place the reader matched, as it reported it. */
+export const regionMatchLabel = (region: SearchMeta['region']): string | null => {
+  if (!region?.label) return null;
+  if (region.kind === 'state') return `in ${region.label}`;
+  if (region.kind === 'radius' && region.radius_mi != null) return `within ${region.radius_mi.toLocaleString()} mi of ${region.label}`;
+  return null;
+};
 
 const loadedSummary = (count: number, query: string, limited = false) =>
   `Loaded ${count.toLocaleString()} results for "${query}".${limited ? ' Refine your search to see more results.' : ''}`;
@@ -554,6 +564,7 @@ export function useSearchPage() {
     });
   }, [results, filters]);
 
+  const regionLabel = regionMatchLabel(searchMeta?.region ?? null);
   const vehicleCount = results.filter(r => r.type === 'vehicle').length;
   const displayVehicleCount = displayResults.filter(r => r.type === 'vehicle').length;
 
@@ -574,6 +585,7 @@ export function useSearchPage() {
     resultFilter,
     setResultFilter,
     searchMeta,
+    regionLabel,
     handleLoadMore,
     loadingMore,
     loadMoreError,
