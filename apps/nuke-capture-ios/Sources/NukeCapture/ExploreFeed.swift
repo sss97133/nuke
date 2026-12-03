@@ -1,7 +1,7 @@
 // ExploreFeed.swift — Explore's passive landing: one scrolling full-bleed feed of real
 // records, no scores. Two existing reads, fetched together:
 //   • market_pulse_live      → open auction lots (current bid, time left)
-//   • classified_ask_board   → classified listings seen in the last 72 h (asking price)
+//   • classified_ask_board   → live classified asks from every admitted source, first seen in the last 720 h (asking price)
 // Every card is facts the record carries: photo, identity, the recorded amount and what
 // kind of amount it is, the clock, the source. A read that fails or comes back empty
 // hides its cards; a failed source is named and can be retried.
@@ -171,6 +171,24 @@ enum ExploreFeedPaging {
         return AskProgress(nextOffset: start + advance, exhausted: false, limited: false)
     }
 
+    /// How far back the feed reads asks by first sighting. Liveness is the board's rule per source
+    /// (classified_ask_sources); this only bounds age. Was 72 h.
+    static let askHours = 720
+
+    /// Where the next ask page starts. A board that returns `next` pages by keyset to the end of the population, with no
+    /// offset ceiling; one that does not (older board, fixtures) keeps the offset walk and its 5,000 ceiling.
+    struct AskKey: Equatable {
+        var offset = 0
+        var before: AskCursor? = nil
+    }
+
+    static func advance(_ key: AskKey, read: Int, asked: Int, next: AskCursor?) -> (key: AskKey, exhausted: Bool, limited: Bool) {
+        if exhausted(read: read, asked: asked) { return (key, true, false) }
+        if let next { return (AskKey(offset: 0, before: next), false, false) }
+        let p = askProgress(offset: key.offset, read: read, asked: asked)
+        return (AskKey(offset: p.nextOffset, before: nil), p.exhausted, p.limited)
+    }
+
     static func nextCards(live: [ExploreFeedItem], classified: [ExploreFeedItem], existing: Set<String>,
                           prefs: ExplorePreferences) -> [ExploreFeedItem] {
         ExplorePreferences.apply(ExploreFeedItem.interleave(live: live, classified: classified), prefs)
@@ -230,7 +248,9 @@ struct ExploreFeedView: View {
     @State private var liveShown = 0
     @State private var askAll: [ExploreFeedItem] = []
     @State private var askShown = 0
-    @State private var askOffset = 0
+    @State private var askKey = ExploreFeedPaging.AskKey()
+    /// Asks first seen since this person's last look, counted by the board on a pull-to-refresh.
+    @State private var newSince: Int?
     @State private var askExhausted = true
     @State private var askLimited = false
     @State private var impressions = ExploreFeedImpressions.load(userId: SupabaseService.currentUserId)
@@ -360,6 +380,11 @@ struct ExploreFeedView: View {
                             .padding(NukeSpace.md)
                             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: NukeRadius.card))
                             .padding(.horizontal, NukeSpace.lg)
+                        }
+                        if let line = ExploreFeedFreshness.newSinceLine(newSince) {
+                            Text(line)
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("browse-new-since")
                         }
                         ForEach(Array(feed.enumerated()), id: \.element.id) { idx, item in
                             ExplorePagerCard(item: item, position: idx,
@@ -574,6 +599,8 @@ struct ExploreFeedView: View {
                 Task(priority: .utility) { _ = await RemoteImageCache.shared.image(u, maxPixel: 1280) }
             }
         }
+        // Card faces and foils for the next 20 cars (cached or in-flight ids are skipped).
+        CardFaceReads.prefetch(all[(idx + 1)..<min(idx + 21, all.count)].compactMap(\.vehicleId))
     }
 
     private func load(bypassCache: Bool = false) async {
@@ -592,8 +619,10 @@ struct ExploreFeedView: View {
         let askTarget = bypassCache ? ExploreFeedPaging.refreshAskPage : ExploreFeedPaging.askPage
         let askFillPages = bypassCache ? ExploreFeedFreshness.refreshAskFillPages : 1
         async let l = Self.readLive(bypassCache: bypassCache)
+        // A pull-to-refresh asks the board how many asks landed since the newest one this person was shown.
         async let a = Self.readUnseenClassified(tune, shown: shown, cursor: cursor,
-                                                target: askTarget, startOffset: 0, fillPages: askFillPages)
+                                                target: askTarget, start: ExploreFeedPaging.AskKey(), fillPages: askFillPages,
+                                                newSince: bypassCache ? cursor : nil)
         let (lr, ar) = await (l, a)
         guard !Task.isCancelled, gen == generation else { return }
         let liveRows: [(item: ExploreFeedItem, lot: LiveAuction)]
@@ -604,13 +633,15 @@ struct ExploreFeedView: View {
         switch ar {
         case .success(let filled):
             askAll = filled.items
-            askOffset = filled.nextOffset
+            askKey = filled.next
             askExhausted = filled.exhausted
             askLimited = filled.limited
             askFailure = nil
+            newSince = bypassCache ? filled.newSince : nil
         case .failure(let error):
-            askAll = []; askOffset = 0; askExhausted = true; askLimited = false
+            askAll = []; askKey = ExploreFeedPaging.AskKey(); askExhausted = true; askLimited = false
             askFailure = ReadFailure.text(error)
+            newSince = nil
         }
         lots = Dictionary(liveRows.map { ($0.item.id, $0.lot) }, uniquingKeysWith: { first, _ in first })
         let rawLive = liveRows.map { $0.item }
@@ -627,7 +658,7 @@ struct ExploreFeedView: View {
         #if DEBUG
         // Exercise the real end-of-range UI without making 125 fixture page requests.
         if FixtureBackend.isActive && FixtureBackend.scenario.hasSuffix("-ceiling") && !askExhausted {
-            askOffset = 4_960
+            askKey = ExploreFeedPaging.AskKey(offset: 4_960)
         }
         #endif
         moreFailure = nil
@@ -669,14 +700,14 @@ struct ExploreFeedView: View {
             if askShown < askAll.count {
                 nextAsks = Array(askAll.dropFirst(askShown).prefix(ExploreFeedPaging.askPage))
             } else if !askExhausted && !moreFailed {
-                switch await Self.readClassified(tune, offset: askOffset, pageSize: ExploreFeedPaging.askPage) {
+                switch await Self.readClassified(tune, key: askKey, pageSize: ExploreFeedPaging.askPage) {
                 case .failure(let error):
                     guard !Task.isCancelled, gen == generation else { return }
                     moreFailure = ReadFailure.text(error)
                 case .success(let page):
                     appendRaw(page.items)
-                    let progress = ExploreFeedPaging.askProgress(offset: askOffset, read: page.read, asked: page.asked)
-                    askOffset = progress.nextOffset
+                    let progress = ExploreFeedPaging.advance(askKey, read: page.read, asked: page.asked, next: page.next)
+                    askKey = progress.key
                     askExhausted = progress.exhausted
                     askLimited = progress.limited
                     askAll = ExploreFeedFreshness.appendPage(existing: askAll, shownCount: askShown,
@@ -723,23 +754,26 @@ struct ExploreFeedView: View {
     /// Walk classified_ask_board pages until at least `target` unseen cards are in hand, or the
     /// board / fill cap is reached. Server paging is still by listed_at; freshness order is applied here.
     private static func readUnseenClassified(_ tune: ExploreTuning, shown: Set<String>, cursor: Date?,
-                                             target: Int, startOffset: Int, fillPages: Int) async
-        -> Result<(items: [ExploreFeedItem], nextOffset: Int, exhausted: Bool, limited: Bool), Error> {
+                                             target: Int, start: ExploreFeedPaging.AskKey, fillPages: Int,
+                                             newSince since: Date? = nil) async
+        -> Result<(items: [ExploreFeedItem], next: ExploreFeedPaging.AskKey, exhausted: Bool, limited: Bool, newSince: Int?), Error> {
         var collected: [ExploreFeedItem] = []
-        var offset = startOffset
+        var key = start
         var exhausted = false
         var limited = false
+        var newCount: Int?
         var lastError: Error?
         // Always page the board 40 at a time (or the tuned size inside readClassified). The
         // larger refresh batch is built by walking more pages, not by asking the board for 80.
-        pageLoop: for _ in 0..<max(fillPages, 1) {
-            switch await readClassified(tune, offset: offset, pageSize: ExploreFeedPaging.askPage) {
+        pageLoop: for i in 0..<max(fillPages, 1) {
+            switch await readClassified(tune, key: key, pageSize: ExploreFeedPaging.askPage, newSince: i == 0 ? since : nil) {
             case .failure(let error):
                 lastError = error
                 break pageLoop
             case .success(let page):
-                let progress = ExploreFeedPaging.askProgress(offset: offset, read: page.read, asked: page.asked)
-                offset = progress.nextOffset
+                if i == 0 { newCount = page.newSince }
+                let progress = ExploreFeedPaging.advance(key, read: page.read, asked: page.asked, next: page.next)
+                key = progress.key
                 exhausted = progress.exhausted
                 limited = progress.limited
                 collected.append(contentsOf: tune.apply(page.items))
@@ -748,26 +782,30 @@ struct ExploreFeedView: View {
             }
         }
         if collected.isEmpty, let lastError { return .failure(lastError) }
-        return .success((ExploreFeedFreshness.ordered(collected, shown: shown, cursor: cursor), offset, exhausted, limited))
+        return .success((ExploreFeedFreshness.ordered(collected, shown: shown, cursor: cursor), key, exhausted, limited, newCount))
     }
 
-    /// One page of asks from `offset`: the cards, how many rows the board returned and how many were asked for
-    /// (fewer returned than asked means the board has no more).
-    private static func readClassified(_ tune: ExploreTuning, offset: Int, pageSize: Int) async
-        -> Result<(items: [ExploreFeedItem], read: Int, asked: Int), Error> {
+    /// One page of asks from `key`: the cards, how many rows the board returned and how many were asked for
+    /// (fewer returned than asked means the board has no more), the keyset for the next page, and the count of asks
+    /// first seen after `newSince` when it was sent.
+    private static func readClassified(_ tune: ExploreTuning, key: ExploreFeedPaging.AskKey, pageSize: Int,
+                                       newSince: Date? = nil) async
+        -> Result<(items: [ExploreFeedItem], read: Int, asked: Int, next: AskCursor?, newSince: Int?), Error> {
         let place = tune.place
         // A filter applied here to rows already read needs more rows to land on.
         let limit = tune.hasLocalFilters ? ExploreFeedPaging.tunedAskPage : pageSize
         do {
-            let board = try await AskBoard.fetch(hours: 72, sort: .newest, limit: limit, offset: offset,
-                                                 lat: place?.lat, lng: place?.lng, radiusMiles: place?.radius)
+            let board = try await AskBoard.fetch(hours: ExploreFeedPaging.askHours, sort: .newest, limit: limit,
+                                                 offset: key.offset,
+                                                 lat: place?.lat, lng: place?.lng, radiusMiles: place?.radius,
+                                                 before: key.before, newSince: newSince)
             let asOf = ProfileClock.date(board.as_of)
             let items = board.rows.map { row -> ExploreFeedItem in
                 var card = ExploreFeedItem.from(row)
                 card.asOf = asOf
                 return card
             }
-            return .success((items, board.rows.count, limit))
+            return .success((items, board.rows.count, limit, board.next, board.new_since))
         } catch { return .failure(error) }
     }
 }
