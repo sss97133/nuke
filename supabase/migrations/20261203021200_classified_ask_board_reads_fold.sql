@@ -7,13 +7,13 @@
 --
 -- WHAT. Same arguments first, same response keys, same row keys; added:
 --   p_regions text[]        rows whose listing region_code is one of these (case-insensitive), e.g. {NV,AZ}.
---   p_sources text[]        rows from these source platforms (vehicle_events.source_platform values).
+--   p_sources text[]        rows from these sources: raw source_platform values or canonical slugs (resolve_platform_slug).
 --   p_before_listed_at, p_before_id  keyset for the newest sort: rows strictly after this (listed_at, event_id) in
 --                           newest-first order. The response's 'next' carries the pair for the following page.
 --   p_new_since timestamptz 'new_since' counts the matching asks first seen after it (pull-to-refresh: "N new").
 --   Window: p_hours clamps to 1..2160 (was 168); liveness is the fold's rule, the window only bounds first-seen age.
 --   Offset clamps to 0..100000 (was 5,000).
---   population adds by_region; rows add price_kind, witnessed_at, ends_at, live_until.
+--   population.by_source is keyed by canonical slug (resolve_platform_slug); population adds by_region; rows add price_kind, witnessed_at, ends_at, live_until.
 -- Unchanged: what a page row says from its listing observation (miles, odometer, title, condition) is read for the page's
 -- rows only, under the caller's row security (SECURITY INVOKER), and the miles position is placed from it as before.
 -- Every row the fold holds is public (vehicles is_public, not deleted, not merged; anon-readable place), so the fold is
@@ -29,6 +29,9 @@ DO $guard$
 BEGIN
   IF to_regclass('public.classified_asks_live') IS NULL THEN
     RAISE EXCEPTION '20261203021100 (classified_asks_live) is not live';
+  END IF;
+  IF to_regprocedure('public.resolve_platform_slug(text)') IS NULL THEN
+    RAISE EXCEPTION 'resolve_platform_slug(text) is not live';
   END IF;
 END $guard$;
 
@@ -90,7 +93,10 @@ BEGIN
       AND (p_min_taste IS NULL OR b.taste >= p_min_taste)
       AND (p_radius_mi IS NULL OR b.distance_mi <= p_radius_mi)
       AND (v_regions IS NULL OR upper(b.region_code) = ANY (v_regions))
-      AND (p_sources IS NULL OR b.source_platform = ANY (p_sources))
+      -- A source names either a raw platform or its canonical slug (resolve_platform_slug, source_alias_mapping).
+      AND (p_sources IS NULL OR b.source_platform IN (
+        SELECT r.source_platform FROM public.classified_ask_sources r
+        WHERE r.source_platform = ANY (p_sources) OR public.resolve_platform_slug(r.source_platform) = ANY (p_sources)))
   ), page AS MATERIALIZED (
     SELECT p.* FROM picked p
     WHERE p_before_listed_at IS NULL OR (p.listed_at, p.event_id) < (p_before_listed_at, p_before_id)
@@ -165,8 +171,10 @@ BEGIN
         'positioned_sold', count(*) FILTER (WHERE sold_positioned),
         'positioned_asked', count(*) FILTER (WHERE asked_positioned),
         'with_merit', count(exit7),
-        'by_source', coalesce((SELECT jsonb_object_agg(source_platform, n) FROM (
-          SELECT source_platform, count(*) AS n FROM base GROUP BY 1) x), '{}'::jsonb),
+        -- Canonical slugs, so both Gateway spellings count as one dealer and eBay is 'ebay'.
+        'by_source', coalesce((SELECT jsonb_object_agg(slug, n) FROM (
+          SELECT coalesce(public.resolve_platform_slug(raw), raw) AS slug, sum(n) AS n
+          FROM (SELECT source_platform AS raw, count(*) AS n FROM base GROUP BY 1) r GROUP BY 1) x), '{}'::jsonb),
         'by_tier', coalesce((SELECT jsonb_object_agg(coalesce(tier, 'unpriced'), n) FROM (
           SELECT tier, count(*) AS n FROM base GROUP BY 1) x), '{}'::jsonb),
         'by_region', coalesce((SELECT jsonb_object_agg(coalesce(region_code, 'unplaced'), n) FROM (

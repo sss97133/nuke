@@ -8,7 +8,13 @@ const PLATFORM_ALIASES: Record<string, string[]> = { bat: ['bat', 'bring_a_trail
 const SOURCE_NAMES: Record<string, string> = { craigslist: 'Craigslist', facebook_marketplace: 'Facebook Marketplace', ksl: 'KSL',
   bat: 'Bring a Trailer', bring_a_trailer: 'Bring a Trailer', cars_and_bids: 'Cars & Bids', mecum: 'Mecum',
   barrett_jackson: 'Barrett-Jackson', barrettjackson: 'Barrett-Jackson',
-  barnfinds: 'Barn Finds', bonhams: 'Bonhams', 'rm-sothebys': 'RM Sotheby\'s', rmsothebys: 'RM Sotheby\'s', gooding: 'Gooding & Co', pcarmarket: 'PCarMarket' };
+  barnfinds: 'Barn Finds', bonhams: 'Bonhams', 'rm-sothebys': 'RM Sotheby\'s', rmsothebys: 'RM Sotheby\'s', gooding: 'Gooding & Co', pcarmarket: 'PCarMarket',
+  // The board's other admitted asks, by raw platform and by canonical slug (population.by_source, 20261203021200).
+  'facebook-marketplace': 'Facebook Marketplace', ebay_motors: 'eBay Motors', ebay: 'eBay Motors',
+  classiccars: 'ClassicCars.com', 'classiccars-com': 'ClassicCars.com', 'GR Auto Gallery': 'GR Auto Gallery',
+  'gr-auto-gallery': 'GR Auto Gallery', 'Streetside Classics': 'Streetside Classics', 'streetside-classics': 'Streetside Classics',
+  'www.gatewayclassiccars.com': 'Gateway Classic Cars', gatewayclassiccars: 'Gateway Classic Cars',
+  'gateway-classic-cars': 'Gateway Classic Cars' };
 export const sourceName = (platform: string) => SOURCE_NAMES[platform] ?? platform;
 const PAGE_SIZE = 50;
 type Cursor = { at: string | null; id: string };

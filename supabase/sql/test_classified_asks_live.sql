@@ -91,6 +91,12 @@ INSERT INTO public.mv_family_year_prices (family_id, year, basis, year_from, yea
 VALUES ('00000000-0000-4000-a000-000000000001', 1974, 'sold', 1973, 1975, 20, 25, 0, false, 8000, 10000, 14000,
   ARRAY[5000,6000,7000,8000,9000,10000,11000,12000,14000,20000], '{"bat": 20}', now(), 10,
   ARRAY[10000,20000,30000,40000,50000,60000,70000,80000,90000,100000], 55000);
+-- resolve_platform_slug as source_alias_mapping answers live (20261203 #4342) for the admitted platforms.
+CREATE FUNCTION public.resolve_platform_slug(p text) RETURNS text LANGUAGE sql STABLE AS $f$
+  SELECT CASE p WHEN 'ebay_motors' THEN 'ebay' WHEN 'gatewayclassiccars' THEN 'gateway-classic-cars'
+    WHEN 'www.gatewayclassiccars.com' THEN 'gateway-classic-cars' WHEN 'facebook_marketplace' THEN 'facebook-marketplace'
+    ELSE p END $f$;
+GRANT EXECUTE ON FUNCTION public.resolve_platform_slug(text) TO anon, authenticated;
 CREATE FUNCTION public.compute_taste_score(p_title text, p_parsed_year integer, p_parsed_make text, p_parsed_model text,
   p_location text DEFAULT NULL) RETURNS smallint LANGUAGE sql IMMUTABLE
 AS $$ SELECT CASE WHEN lower(p_parsed_make) = 'chevrolet' THEN 70 ELSE 10 END::smallint $$;
@@ -255,7 +261,8 @@ SELECT pg_temp.ok('gauge reports rows by source', (public.classified_asks_live_g
 SET ROLE anon;
 SELECT pg_temp.ok('board: every fold row in a 720 h window, by source and by region',
   (SELECT (b->>'matching')::int = (SELECT count(*) FROM public.classified_asks_live)
-          AND (b->'population'->'by_source') ? 'ebay_motors' AND (b->'population'->'by_source') ? 'craigslist'
+          AND (b->'population'->'by_source') ? 'ebay' AND NOT (b->'population'->'by_source') ? 'ebay_motors'
+          AND (b->'population'->'by_source') ? 'craigslist'
           AND (b->>'window_hours')::int = 720 AND jsonb_array_length(b->'rows') = 5
           AND (b->'population'->'by_region') ? 'unplaced'
    FROM (SELECT public.classified_ask_board(p_hours => 720, p_limit => 5) b) x));
@@ -266,6 +273,9 @@ SELECT pg_temp.ok('board: window clamps at 2160 h',
 SELECT pg_temp.ok('board: sources filter',
   (SELECT bool_and(r->>'source' = 'craigslist') AND count(*) > 0
    FROM jsonb_array_elements(public.classified_ask_board(p_hours => 720, p_limit => 200, p_sources => ARRAY['craigslist'])->'rows') r));
+SELECT pg_temp.ok('board: sources filter takes a canonical slug',
+  (SELECT bool_and(r->>'source' = 'ebay_motors') AND count(*) > 0
+   FROM jsonb_array_elements(public.classified_ask_board(p_hours => 720, p_limit => 200, p_sources => ARRAY['ebay'])->'rows') r));
 SELECT pg_temp.ok('board: keyset walks every row once, newest first, and next is null at the end',
   (WITH RECURSIVE walk(n, b) AS (
      SELECT 1, public.classified_ask_board(p_hours => 720, p_limit => 7)
