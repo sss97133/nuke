@@ -482,7 +482,7 @@ struct GlassTreemapView: View {
     /// The root: a cell's shorter side must clear the gap with room for a label, or it folds.
     private func rootLaid(size: CGSize, wide: Bool) -> [TreemapLayout.Cell<TreemapDatum>] {
         TreemapLayout.foldAndLay(nodes, in: CGRect(origin: .zero, size: size), minCellArea: wide ? 54 * 36 : 40 * 28,
-                                 minSide: wide ? 30 : 24, noun: "more", id: "\(scope.id)#fold")
+                                 minSide: wide ? 40 : 32, noun: "more", id: "\(scope.id)#fold")
     }
 
     private func groupLaid(_ node: TreemapDatum, size: CGSize, wide: Bool) -> [TreemapLayout.Cell<TreemapDatum>] {

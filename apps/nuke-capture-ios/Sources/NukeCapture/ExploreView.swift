@@ -289,10 +289,17 @@ struct ExploreView: View {
                             if !usesSideRail(geometry) || isSearching {
                                 ToolbarItem(placement: .topBarLeading) { sectionMenu }
                             }
+                            // The title stays "Explore" so a pushed page's back button says where it returns; the
+                            // slot itself shows nothing (the treemap puts its path there instead).
+                            if landingMode != .treemap || isSearching {
+                                ToolbarItem(placement: .principal) {
+                                    Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+                                }
+                            }
                             DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
                         }
                     }
-                    .navigationTitle("")
+                    .navigationTitle("Explore")
                     .navigationBarTitleDisplayMode(.inline)
                     .searchable(text: $query, placement: .toolbar, prompt: "Search cars: year, make or model")
                     .searchToolbarBehavior(.minimize)
