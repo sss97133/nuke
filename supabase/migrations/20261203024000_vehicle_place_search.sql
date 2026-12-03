@@ -34,7 +34,7 @@ SET LOCAL lock_timeout = '5s';
 
 CREATE TABLE public.vehicle_place_search (
   vehicle_id      uuid PRIMARY KEY REFERENCES public.vehicles(id) ON DELETE CASCADE,
-  observation_id  uuid NOT NULL,
+  observation_id  uuid NOT NULL REFERENCES public.vehicle_location_observations(id) ON DELETE CASCADE,
   source_platform text NOT NULL,
   observed_at     timestamptz,
   listing_url     text,
@@ -68,6 +68,7 @@ COMMENT ON COLUMN public.vehicle_place_search.is_public IS 'The public test at f
 
 CREATE INDEX vehicle_place_search_state ON public.vehicle_place_search (state_code, observed_at DESC) WHERE is_public;
 CREATE INDEX vehicle_place_search_point ON public.vehicle_place_search (lat, lng) WHERE is_public AND lat IS NOT NULL;
+CREATE INDEX vehicle_place_search_observation ON public.vehicle_place_search (observation_id);
 
 ALTER TABLE public.vehicle_place_search ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.vehicle_place_search FROM PUBLIC, anon, authenticated;
