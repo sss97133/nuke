@@ -21,4 +21,12 @@ extension XCTestCase {
         }
         waitForForegroundAndElement(app, element, timeout: timeout)
     }
+
+    /// Wait until `element` is hittable. A feed that is still laying out its first card reports a present button as
+    /// not hittable for a moment; swiping then pages past it.
+    @discardableResult
+    func waitForHittable(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: element)
+        return XCTWaiter().wait(for: [hittable], timeout: timeout) == .completed
+    }
 }
