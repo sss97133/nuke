@@ -199,14 +199,33 @@ describe('withBudget', () => {
   });
 });
 
-describe('publicVehicleUrls keyset paging', () => {
+describe('publicVehicleUrls', () => {
   const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-  it('reads a bucket by id cursor with no offset', async () => {
+  const sliceRow = (slice: number, n: number) => ({
+    slice,
+    ids: Array.from({ length: n }, (_, i) => `${slice.toString(16).padStart(2, '0')}000000-0000-4000-8000-${String(i).padStart(12, '0')}`),
+    lastmods: Array.from({ length: n }, () => '2026-12-02'),
+  });
+  it('serves a bucket from its four stored slices in one read', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      return { ok: true, status: 200, json: async () => [4, 5, 6, 7].map((s) => sliceRow(s, 3)) };
+    });
+    const got = await publicVehicleUrls({ url: 'http://x', key: 'k' } as never, 1);
+    vi.unstubAllGlobals();
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain('vehicle_sitemap_slices?slice=gte.4&slice=lt.8');
+    expect(got.ok && got.value).toHaveLength(12);
+    expect(got.ok && got.value[0]).toEqual({ loc: 'https://nuke.ag/vehicle/04000000-0000-4000-8000-000000000000', lastmod: '2026-12-02' });
+  });
+  it('walks a slice the job has not built by id cursor with no offset', async () => {
     const calls: { url: string; range: string }[] = [];
     const all = Array.from({ length: 2_500 }, (_, i) => ({ id: uuid(i + 1), updated_at: '2026-12-01T00:00:00Z' }));
     vi.stubGlobal('fetch', async (url: string, init: { headers: Record<string, string> }) => {
       const range = init.headers.Range;
       calls.push({ url, range });
+      if (url.includes('vehicle_sitemap_slices')) return { ok: true, status: 200, json: async () => [1, 2, 3].map((s) => sliceRow(s, 1)) };
       const [from, to] = range.split('-').map(Number);
       const m = /id=gt\.([0-9a-f-]+)/.exec(url);
       const rows = m ? all.filter((r) => r.id > m[1]) : all;
@@ -214,20 +233,29 @@ describe('publicVehicleUrls keyset paging', () => {
     });
     const got = await publicVehicleUrls({ url: 'http://x', key: 'k' } as never, 0);
     vi.unstubAllGlobals();
-    expect(got.ok && got.value).toHaveLength(2_500);
-    expect(calls.map((c) => c.range)).toEqual(['0-999', '0-999', '0-999']);
-    expect(calls[0].url).toContain('id=gte.00000000-0000-0000-0000-000000000000');
-    expect(calls[0].url).toContain('id=lt.04000000-0000-0000-0000-000000000000');
-    expect(calls[1].url).toContain(`id=gt.${uuid(1000)}`);
+    expect(got.ok && got.value).toHaveLength(2_503);
+    const walk = calls.filter((c) => c.url.includes('/vehicles?'));
+    expect(walk.map((c) => c.range)).toEqual(['0-999', '0-999', '0-999']);
+    expect(walk[0].url).toContain('id=gte.00000000-0000-0000-0000-000000000000');
+    expect(walk[0].url).toContain('id=lt.01000000-0000-0000-0000-000000000000');
+    expect(walk[1].url).toContain(`id=gt.${uuid(1000)}`);
   });
-  it('lists 64 buckets, none for an empty table, and the last has no upper bound', async () => {
+  it('walks every slice when the stored read fails, and the last slice has no upper bound', async () => {
     expect(vehicleBucketCount(0)).toBe(0);
     expect(vehicleBucketCount(1)).toBe(64);
     const urls: string[] = [];
-    vi.stubGlobal('fetch', async (url: string) => { urls.push(url); return { ok: true, status: 200, json: async () => [] }; });
-    await publicVehicleUrls({ url: 'http://x', key: 'k' } as never, 63);
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      if (url.includes('vehicle_sitemap_slices')) return { ok: false, status: 404, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => [] };
+    });
+    const got = await publicVehicleUrls({ url: 'http://x', key: 'k' } as never, 63);
     vi.unstubAllGlobals();
-    expect(urls[0]).toContain('id=gte.fc000000-');
-    expect(urls[0]).not.toContain('id=lt.');
+    expect(got.ok).toBe(true);
+    const walk = urls.filter((u) => u.includes('/vehicles?'));
+    expect(walk).toHaveLength(4);
+    expect(walk[0]).toContain('id=gte.fc000000-');
+    expect(walk[3]).toContain('id=gte.ff000000-');
+    expect(walk[3]).not.toContain('id=lt.');
   });
 });
