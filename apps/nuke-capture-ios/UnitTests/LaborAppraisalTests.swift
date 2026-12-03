@@ -184,6 +184,67 @@ final class LaborAppraisalTests: XCTestCase {
         XCTAssertFalse(LaborPhotoAccess.allows(openedAs: nil, current: "a", signedIn: true))
     }
 
+    // labor_sources_v1: a receipt line the reader says this account may open becomes a link; the rest is counted.
+    private let carId = "00000000-0000-4000-8000-0000000000a1"
+    private func sources(_ body: String) throws -> LaborSegmentSources {
+        try JSONDecoder().decode(LaborSegmentSources.self, from: Data(body.utf8))
+    }
+
+    func testReceiptsOpenOnlyWhereTheReaderSaysTheyDo() throws {
+        let read = try sources("""
+        {"vehicle_id":"\(carId)","segment":"gearbox","tied":true,"openable_count":3,"unopenable_count":2,
+         "sources":[
+          {"kind":"receipt_line","openable":true,"id":"00000000-0000-4000-8000-000000000011","receipt_id":"00000000-0000-4000-8000-000000000021","line_number":2,"page_date":"2025-01-29"},
+          {"kind":"receipt_line","openable":true,"id":"00000000-0000-4000-8000-000000000012","receipt_id":"00000000-0000-4000-8000-000000000021","line_number":1,"page_date":"2025-01-29"},
+          {"kind":"receipt_line","openable":true,"id":"00000000-0000-4000-8000-000000000013","receipt_id":"00000000-0000-4000-8000-000000000022","line_number":1,"page_date":"2025-02-05"},
+          {"kind":"photo","openable":false},
+          {"kind":"receipt_line","openable":false}]}
+        """)
+        let receipts = LaborSourceWords.receipts(read, vehicleId: carId, segment: "gearbox")
+        XCTAssertEqual(receipts.count, 2, "one link per receipt, in the reader's order")
+        XCTAssertEqual(receipts[0].receiptId.uuidString.lowercased(), "00000000-0000-4000-8000-000000000021")
+        XCTAssertEqual(receipts[0].label, "Receipt 2025-01-29 · line 1, 2")
+        XCTAssertEqual(receipts[1].label, "Receipt 2025-02-05 · line 1")
+        XCTAssertEqual(LaborSourceWords.unavailable(read, vehicleId: carId, segment: "gearbox"),
+                       "2 of 5 sources for this segment cannot be opened here yet.")
+    }
+
+    func testNothingOpensOnAnotherCarSegmentOrAnEmptyAnswer() throws {
+        let body = """
+        {"vehicle_id":"\(carId)","segment":"gearbox","tied":true,"unopenable_count":0,
+         "sources":[{"kind":"receipt_line","openable":true,"receipt_id":"00000000-0000-4000-8000-000000000021","line_number":1,"page_date":"2025-01-29"}]}
+        """
+        let read = try sources(body)
+        XCTAssertEqual(LaborSourceWords.receipts(read, vehicleId: carId, segment: "gearbox").count, 1)
+        XCTAssertTrue(LaborSourceWords.receipts(read, vehicleId: "00000000-0000-4000-8000-0000000000a2", segment: "gearbox").isEmpty)
+        XCTAssertTrue(LaborSourceWords.receipts(read, vehicleId: carId, segment: "engine").isEmpty)
+        XCTAssertTrue(LaborSourceWords.receipts(read, vehicleId: "not-a-vehicle", segment: "gearbox").isEmpty)
+        XCTAssertNil(LaborSourceWords.unavailable(read, vehicleId: carId, segment: "gearbox"), "everything opens: no sentence")
+        // A foreign, empty or missing answer keeps the old sentence and opens nothing.
+        for foreign in [try sources("{}"), try sources(#"{"vehicle_id":"00000000-0000-4000-8000-0000000000a2","segment":"gearbox","sources":[]}"#)] {
+            XCTAssertEqual(LaborSourceWords.unavailable(foreign, vehicleId: carId, segment: "gearbox"), LaborSourceWords.generic)
+            XCTAssertTrue(LaborSourceWords.receipts(foreign, vehicleId: carId, segment: "gearbox").isEmpty)
+        }
+        XCTAssertEqual(LaborSourceWords.unavailable(nil, vehicleId: carId, segment: "gearbox"), LaborSourceWords.generic)
+        // A source with a receipt id but openable false (or not a uuid) is never a link.
+        let closed = try sources("""
+        {"vehicle_id":"\(carId)","segment":"gearbox","sources":[
+          {"kind":"receipt_line","openable":false,"receipt_id":"00000000-0000-4000-8000-000000000021"},
+          {"kind":"receipt_line","openable":true,"receipt_id":"not-a-uuid"}]}
+        """)
+        XCTAssertTrue(LaborSourceWords.receipts(closed, vehicleId: carId, segment: "gearbox").isEmpty)
+    }
+
+    func testAnUntiedViewerIsToldWhyReceiptsStayClosed() throws {
+        let read = try sources("""
+        {"vehicle_id":"\(carId)","segment":"gearbox","tied":false,"openable_count":0,"unopenable_count":2,
+         "sources":[{"kind":"receipt_line","openable":false},{"kind":"receipt_line","openable":false}]}
+        """)
+        XCTAssertTrue(LaborSourceWords.receipts(read, vehicleId: carId, segment: "gearbox").isEmpty)
+        XCTAssertEqual(LaborSourceWords.unavailable(read, vehicleId: carId, segment: "gearbox"),
+                       "2 of 2 sources for this segment cannot be opened here. Receipts open only for accounts tied to this vehicle.")
+    }
+
     func testBasisInTheReadersWordsElseTheKey() {
         let names = LaborNames(bases: ["uncited_seed": .init(label: "book estimate, no cited source")])
         XCTAssertEqual(LaborWords.basisWords("uncited_seed", names), "book estimate, no cited source")

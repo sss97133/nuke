@@ -323,6 +323,8 @@ enum FixtureBackend {
         "vehicle_statements", "vehicle_working_concepts",
         // The labor appraisal by segment (VehicleLaborAppraisalSection): a STABLE reader.
         "vehicle_labor_appraisal", "vehicle_card_foil",
+        // The sources behind a labor segment (LaborSegmentSourcesBlock): a STABLE reader.
+        "vehicle_labor_segment_sources",
         // The card face (20261202214000_card_frames.sql): a STABLE reader.
         "vehicle_card_face",
     ]
@@ -711,6 +713,7 @@ enum FixtureBackend {
                              "unmatched":[{"part":{"name":"No photo returned"}}]}}]}
             """)
         case "vehicle_labor_appraisal": return ok("null")
+        case "vehicle_labor_segment_sources": return ok("null")
         case "vehicle_profile_read" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
             return ok("""
             {"vehicle_id":"\(navigationVehicleId)","viewer":"\((scenario.hasPrefix("receipt-") || scenario.hasPrefix("financial-")) ? "owner" : "anon")","read_at":"2026-10-31T12:00:00Z",
