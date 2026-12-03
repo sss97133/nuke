@@ -547,6 +547,9 @@ struct NukeVehicleCard<Footer: View>: View {
     var showsChevron = false
     /// Discovery tiles keep the full recorded model readable at larger type.
     var expandsIdentity = false
+    /// Feed and board: print the listing's claims under the price (seller, title, cylinders; NukeCardClaims), each
+    /// opening its zone panel. Needs `vehicleId`.
+    var showsClaims = false
     /// Replaces the photo (Explore's pager, a garage reel). The caller sizes and clips it.
     var media: AnyView? = nil
     /// A tap on the name block; the media keeps its own taps.
@@ -693,6 +696,7 @@ struct NukeVehicleCard<Footer: View>: View {
                     .lineLimit(size == .tile ? 1 : 2)
             }
             if let price { NukeCardPriceLine(price: price) }
+            if showsClaims, size == .feed || size == .board, let vehicleId { NukeCardClaims(vehicleId: vehicleId) }
             footer()
         }
         .frame(maxWidth: .infinity, alignment: .leading)

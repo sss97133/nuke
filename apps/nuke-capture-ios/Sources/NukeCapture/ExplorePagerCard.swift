@@ -224,7 +224,7 @@ struct ExplorePagerCard: View {
             }
         } else {
             NukeVehicleCard(size: .feed, name: item.title, year: item.year, make: item.make,
-                            detail: item.location,
+                            detail: item.location, vehicleId: item.vehicleId?.uuidString, showsClaims: true,
                             media: AnyView(VStack(spacing: NukeSpace.sm) { pager; indicator }),
                             onOpen: openProfile) {
                 feedFacts
