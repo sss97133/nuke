@@ -1,6 +1,6 @@
 // deno test --node-modules-dir=none supabase/functions/map-vehicles/facts.test.ts
 import { assertEquals, assertThrows } from "jsr:@std/assert@1";
-import { zipSearchArgs, zipSearchQuery, zipSearchSql } from "./zipSearch.ts";
+import { zipBrowseAllSql, zipBrowseDatedSql, zipBrowseQuery, zipSearchArgs, zipSearchQuery, zipSearchSql } from "./zipSearch.ts";
 import { areaSql, areasSql, parseArea, parseAreas, shapeAreas } from "./facts.ts";
 
 const now = new Date("2026-10-20T05:00:00Z");
@@ -81,4 +81,22 @@ Deno.test("selected ZIP search preserves area, make and vehicle words", () => {
   assertEquals(year.args[6], 1984);
   assertEquals(zipSearchQuery({ ...params, query: "Chevrolet" }).text, zipSearchSql);
   assertEquals(zipSearchQuery({ ...params, observations: [witness] }).text, zipSearchSql);
+});
+
+
+Deno.test("ZIP browse preserves the make, UTC close window and rank of the last returned record", () => {
+  const scope = { zip: "01234", counties: ["25003", "25003"], make: "Ford" };
+  const id = "00000000-0000-4000-8000-000000000001";
+  const dated = { ...scope, start: "2020-01-01", end: "2026-12-04" };
+  assertEquals(zipBrowseQuery(scope), { text: zipBrowseAllSql, args: ["01234", ["25003"], "Ford", null, null] });
+  assertEquals(zipBrowseQuery({ ...scope, after: "-2147483648:" + id }).args[3], -2147483648);
+  assertEquals(zipBrowseQuery({ ...dated, after: "2026-11-28:" + id }), {
+    text: zipBrowseDatedSql, args: ["01234", ["25003"], "Ford", "2026-11-28", id, dated.start, dated.end],
+  });
+  for (const invalid of [{ counties: [] }, { start: dated.start }, { end: dated.end },
+    { start: "2025-02-29", end: dated.end }, { start: dated.end, end: dated.end },
+    { after: "2021:" + id + ":discard" }, { after: id }, { after: "2147483648:" + id },
+    { ...dated, after: "2024:" + id }, { observations: [] }]) {
+    assertThrows(() => zipBrowseQuery({ ...scope, ...invalid }));
+  }
 });
