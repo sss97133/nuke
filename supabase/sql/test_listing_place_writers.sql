@@ -40,12 +40,13 @@ CREATE TABLE public.vehicle_location_observations (id uuid PRIMARY KEY DEFAULT g
   source_type text, source_platform text, source_url text, observed_at timestamptz, location_text_raw text,
   location_text_clean text, country_code text, region_code text, city text, postal_code text, latitude double precision,
   longitude double precision, "precision" text, confidence real, metadata jsonb, created_at timestamptz DEFAULT now());
+CREATE TABLE public.listing_page_snapshots (id uuid PRIMARY KEY, platform text, listing_url text, fetched_at timestamptz, html text);
 CREATE TABLE public.city_geocode_lookup (city text, state text, latitude numeric, longitude numeric, sample_size integer, source text);
 CREATE TABLE public.us_states (fips text PRIMARY KEY, usps text, name text);
 CREATE TABLE public.write_receipts (id bigserial PRIMARY KEY, tbl text, op text, rows integer, writer text, db_role text,
   app_name text, txid bigint);
 
-INSERT INTO public.us_states VALUES ('26', 'MI', 'Michigan'), ('48', 'TX', 'Texas'), ('54', 'WV', 'West Virginia'),
+INSERT INTO public.us_states VALUES ('17', 'IL', 'Illinois'), ('26', 'MI', 'Michigan'), ('48', 'TX', 'Texas'), ('54', 'WV', 'West Virginia'),
   ('51', 'VA', 'Virginia');
 INSERT INTO public.city_geocode_lookup VALUES ('Dallas', 'TX', 32.78, -96.80, 900, 'fb_marketplace_gps');
 INSERT INTO public.vehicles VALUES ('00000000-0000-4000-a000-000000000001'), ('00000000-0000-4000-a000-000000000002'),
@@ -114,4 +115,37 @@ SELECT pg_temp.ok('service role only',
   AND NOT has_function_privilege('authenticated', 'public.land_classiccars_url_places(integer)', 'EXECUTE')
   AND has_function_privilege('service_role', 'public.land_classiccars_url_places(integer)', 'EXECUTE'));
 SELECT pg_temp.ok('jobs scheduled',
-  (SELECT count(*) FROM cron.job WHERE jobname IN ('listing-place-facebook', 'listing-place-classiccars')) = 2);
+  (SELECT count(*) FROM cron.job WHERE jobname IN ('listing-place-facebook', 'listing-place-classiccars', 'listing-place-dealers')) = 3);
+
+-- Dealer pages: the stored page states the showroom; one ZIP places the car, two ZIPs or none place nothing.
+INSERT INTO public.vehicle_events (id, vehicle_id, source_platform, source_url) VALUES
+  ('30000000-0000-4000-a000-000000000001', '00000000-0000-4000-a000-000000000001', 'www.gatewayclassiccars.com',
+   'https://www.gatewayclassiccars.com/vehicles/chi/1/1970-ford-torino'),
+  ('30000000-0000-4000-a000-000000000002', '00000000-0000-4000-a000-000000000002', 'GR Auto Gallery',
+   'https://www.grautogallery.com/vehicles/b1-j/1953-ford-f100'),
+  ('30000000-0000-4000-a000-000000000003', '00000000-0000-4000-a000-000000000003', 'Streetside Classics',
+   'https://www.streetsideclassics.com/vehicles/1-dfw/1972-dodge-charger'),
+  ('30000000-0000-4000-a000-000000000004', '00000000-0000-4000-a000-000000000004', 'Streetside Classics',
+   'https://www.streetsideclassics.com/vehicles/2-phx/1939-chevrolet-master');
+INSERT INTO public.listing_page_snapshots VALUES
+  (gen_random_uuid(), 'gateway_classics', 'https://www.gatewayclassiccars.com/vehicles/chi/1/1970-ford-torino', '2026-11-01',
+   '<p>Visit us in Crete IL, 60417</p><footer>Crete, IL 60417</footer>'),
+  (gen_random_uuid(), 'gateway_classics', 'https://www.gatewayclassiccars.com/vehicles/chi/1/1970-ford-torino', '2026-12-01',
+   '<p>Ave Crete, IL 60417</p><footer>Crete, IL 60417</footer>'),
+  (gen_random_uuid(), 'gr_auto_gallery', 'https://www.grautogallery.com/vehicles/b1-j/1953-ford-f100', '2026-12-01',
+   '<p>located at our Grand Rapids facility.</p>'),
+  (gen_random_uuid(), 'streetside_classics', 'https://www.streetsideclassics.com/vehicles/1-dfw/1972-dodge-charger', '2026-12-01',
+   '<p>Fort Worth, TX, 76137</p><p>Mesa, AZ, 85204</p>');
+CREATE TEMP TABLE d1 AS SELECT public.land_dealer_page_places(100) AS j;
+SELECT pg_temp.ok('dealers: four events read, one placed (one ZIP); no address, two ZIPs or no page place nothing',
+  (SELECT (j->>'events')::int = 4 AND (j->>'place_rows')::int = 1 FROM d1));
+SELECT pg_temp.ok('dealer row: newest page, its ZIP and state, shortest city, the snapshot cited',
+  EXISTS (SELECT FROM public.vehicle_location_observations
+          WHERE vehicle_id = '00000000-0000-4000-a000-000000000001' AND source_platform = 'www.gatewayclassiccars.com'
+            AND postal_code = '60417' AND region_code = 'IL' AND city = 'Crete' AND observed_at = '2026-12-01'
+            AND "precision" = 'zip' AND metadata ? 'listing_page_snapshot_id'));
+CREATE TEMP TABLE d2 AS SELECT public.land_dealer_page_places(100) AS j;
+CREATE TEMP TABLE d3 AS SELECT public.land_dealer_page_places(100) AS j;
+SELECT pg_temp.ok('dealers: the next pass writes nothing twice',
+  (SELECT (j->>'place_rows')::int = 0 FROM d3)
+  AND (SELECT count(*) FROM public.vehicle_location_observations WHERE source_platform = 'www.gatewayclassiccars.com') = 1);
