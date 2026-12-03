@@ -94,3 +94,8 @@ it('keeps one count and no duplicate type/facet strip for a vehicle-only result 
   expect(container.querySelector('[data-testid="header-search-facets"]')).toBeNull();
   expect(container.querySelector('[role="group"][aria-label="Result view"]')).not.toBeNull();
 });
+
+it('names the place a region search matched after its count', async () => {
+  await act(async () => root.render(<SearchResults results={results} searchSummary="Loaded 1 result." totalCount={486} regionLabel="in Texas" hasMore onLoadMore={() => {}} />));
+  expect(container.querySelector('.search-result-count')?.textContent).toBe('1 of 486 vehicle in Texas');
+});

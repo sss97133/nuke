@@ -83,6 +83,7 @@ export default function Search() {
     resultFilter,
     setResultFilter,
     searchMeta,
+    regionLabel,
     handleLoadMore,
     loadingMore,
     loadMoreError,
@@ -133,6 +134,7 @@ export default function Search() {
               activeFilter={resultFilter}
               onFilterChange={setResultFilter}
               totalCount={activeFilters ? null : searchMeta?.total_count}
+              regionLabel={regionLabel}
               hasMore={searchMeta?.has_more && !searchMeta.pagination_limited}
               paginationLimited={searchMeta?.pagination_limited}
               onLoadMore={handleLoadMore}
