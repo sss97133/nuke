@@ -496,7 +496,7 @@ struct ExploreView: View {
                             Text(allAreas ? "All areas · " + meta.plainSentence : meta.plainSentence)
                                 .font(.subheadline).foregroundStyle(.secondary)
                             Spacer()
-                            ExploreSearchDensityControl()
+                            if results.count > 1 { ExploreSearchDensityControl() }
                         }
                         .padding(.horizontal, NukeSpace.lg).padding(.vertical, 2)
                         .background(.background)

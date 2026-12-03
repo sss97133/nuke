@@ -481,8 +481,9 @@ struct NukePhoto: View {
 ///   • tile  — two- or three-up grids: a 4:3 photo with an optional status badge, the name under it.
 ///   • row   — lists: a 4:3 thumbnail with the name and detail beside it.
 ///   • searchResult — compact result with a still thumbnail, recorded identity and match evidence.
+///   • searchRecord — the full-size identity within a single search match.
 enum NukeVehicleCardSize: Equatable {
-    case feed, board, tile, row, searchResult
+    case feed, board, tile, row, searchResult, searchRecord
 }
 
 /// A price and the word that says what it is ("Asking", "Sold", "Bid"). A price is never shown on its own and
@@ -558,6 +559,7 @@ struct NukeVehicleCard<Footer: View>: View {
         case .row: rowBody
         case .searchResult:
             NukeSearchResultFrame(photoURL: photoURL, maxPixel: maxPixel ?? 300) { nameBlock }
+        case .searchRecord: nameBlock
         }
     }
 
@@ -631,6 +633,7 @@ struct NukeVehicleCard<Footer: View>: View {
         case .feed: return .nukeCardTitle
         case .board, .row, .searchResult: return .headline
         case .tile: return .subheadline.weight(.semibold)
+        case .searchRecord: return .largeTitle.weight(.heavy)
         }
     }
 
@@ -646,20 +649,21 @@ struct NukeVehicleCard<Footer: View>: View {
 
     @ViewBuilder private var identityParts: some View {
         if let year {
-            Text(String(year)).font(size == .feed ? .nukeCardTitle : nameFont)
+            Text(String(year)).font(size == .searchRecord ? .headline.monospacedDigit() :
+                                    size == .feed ? .nukeCardTitle : nameFont)
                 .lineLimit(1).fixedSize(horizontal: true, vertical: false)
         }
         if let make = NukeDisplay.text(make) {
-            MakeIdentityView(make: make, height: size == .feed || size == .board ? 20 : 16,
+            MakeIdentityView(make: make, height: size == .feed || size == .board || size == .searchRecord ? 20 : 16,
                              maxWidth: size == .searchResult ? 96 : 140)
         }
     }
 
     private var nameBlock: some View {
-        VStack(alignment: .leading, spacing: size == .tile ? 2 : NukeSpace.xs) {
+        VStack(alignment: .leading, spacing: size == .tile || size == .searchRecord ? 2 : NukeSpace.xs) {
             if showsIdentity {
                 Group {
-                    if size == .searchResult {
+                    if size == .searchResult || size == .searchRecord {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: NukeSpace.sm) { identityParts }.fixedSize()
                             VStack(alignment: .leading, spacing: 2) { identityParts }
@@ -676,7 +680,7 @@ struct NukeVehicleCard<Footer: View>: View {
             Text(shownName)
                 .font(nameFont)
                 .foregroundStyle(.primary)
-                .lineLimit(size == .searchResult ? nil : 2)
+                .lineLimit(size == .searchResult || size == .searchRecord ? nil : 2)
                 .multilineTextAlignment(.leading)
                 .accessibilityLabel(Text(name))
             if let detail = NukeDisplay.text(detail) {

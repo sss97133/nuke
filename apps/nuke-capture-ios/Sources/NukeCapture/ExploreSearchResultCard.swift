@@ -57,21 +57,86 @@ struct ExploreSearchResultGrid<Content: View>: View {
 struct ExploreSearchResultCard: View {
     let vehicle: VehicleHeaderRow
     var evidence: String? = nil
+    var featured = false
 
     var body: some View {
         let name = NukeDisplay.joined([NukeDisplay.vehicleName(year: vehicle.year, make: vehicle.make, model: vehicle.model),
                                        vehicle.trim], separator: " ") ?? "Vehicle record"
         let place = NukeDisplay.joined([vehicle.city, vehicle.state], separator: ", ")
-        NukeVehicleCard(size: .searchResult, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 300),
-                        name: name, year: vehicle.year, make: vehicle.make, detail: place) {
-            if let evidence = NukeDisplay.text(evidence) {
-                Label(evidence, systemImage: "scope")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+        let model = NukeDisplay.vehicleName(year: vehicle.year, make: vehicle.make, model: vehicle.model)
+        NukeVehicleCard(size: featured ? .searchRecord : .searchResult,
+                        photoURL: featured ? nil : NukeImage.thumb(vehicle.primary_image_url, width: 300),
+                        name: featured ? model ?? name : name, year: vehicle.year, make: vehicle.make,
+                        detail: featured ? vehicle.trim : place) {
+            if featured {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: NukeSpace.sm) { location(place) }.fixedSize()
+                    VStack(alignment: .leading, spacing: 2) { location(place) }
+                }
+                .padding(.top, NukeSpace.xs)
+                Label("Open vehicle record", systemImage: "arrow.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.top, NukeSpace.xs)
+            } else {
+                location(nil)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(NukeDisplay.joined([name, place, evidence], separator: ", ") ?? name)
+        .accessibilityHint(featured ? "Opens the vehicle record" : "")
+    }
+
+    @ViewBuilder private func location(_ place: String?) -> some View {
+        if let place {
+            Label(place, systemImage: "mappin")
+                .font(.subheadline)
+        }
+        if let evidence = NukeDisplay.text(evidence) {
+            Label(evidence, systemImage: "scope")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct NukeSearchRecordFrame<Content: View>: View {
+    let vehicle: VehicleHeaderRow
+    @ViewBuilder var content: () -> Content
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var heightClass
+
+    var body: some View {
+        let wide = heightClass == .compact && !typeSize.isAccessibilitySize
+        if let photoURL = NukeImage.thumb(vehicle.primary_image_url, width: 1100) {
+            if wide {
+                let photoWidth: CGFloat = 272
+                content()
+                    .padding(.leading, photoWidth)
+                    .overlay(alignment: .leading) {
+                        photoLink(photoURL)
+                            .frame(width: photoWidth)
+                    }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    Color(.secondarySystemFill)
+                        .aspectRatio(1.5, contentMode: .fit)
+                        .overlay { photoLink(photoURL) }
+                        .clipped()
+                    content()
+                }
+            }
+        } else {
+            content()
+        }
+    }
+
+    private func photoLink(_ url: URL) -> some View {
+        NavigationLink(value: vehicle) {
+            NukePhoto(url: url, maxPixel: 1100).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHidden(true) // The identity link opens the same record.
     }
 }
 
