@@ -30,7 +30,7 @@ const FN_DIR = process.env.CHECK_WRITE_GUARD_FN_DIR || path.join(REPO, "supabase
 // Functions that write but are allowed to skip requireWriteAuth, with the reason.
 // Adding a name here is a decision, not a convenience: say what refuses the anonymous caller.
 const ALLOWLIST = {
-  "instagram-connect": "every write is behind its own auth: /start needs a user JWT or service key, /callback an HMAC-signed 10-min state, /deauth and /data-deletion a Meta signed_request, /sync and /revoke the service key",
+  "instagram-connect": "every write is behind its own auth: /start needs a user JWT (connects only an org it manages in organization_contributors) or the service key, /callback an HMAC-signed 10-min state, /deauth and /data-deletion a Meta signed_request, /sync and /revoke the service key",
   "api-v1-agent-metrics": "apiKeyAuth.authenticateRequest refuses anonymous callers (401)",
   "api-v1-analysis": "apiKeyAuth.authenticateRequest refuses anonymous callers (401)",
   "api-v1-batch": "apiKeyAuth.authenticateRequest refuses anonymous callers (401)",
