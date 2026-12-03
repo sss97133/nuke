@@ -268,7 +268,19 @@ test('forged, malformed, anonymous and unverifiable tokens never authorize owned
     assert(!f.calls.some(c => c.table === 'user_vehicle_links'));
     assert(!f.calls.some(c => c.table === 'vehicles' && c.ops.some(op => op[0] === 'in' && op[2].includes(row(999).id))));
     assert(!r.results.some(v => v.id === row(999).id));
-    assert.equal(f.calls.filter(c => c.auth === 'getUser').length, token ? 1 : 0);
+    // Only a JWT-shaped token is worth asking Auth about; 'malformed' never reaches it.
+    assert.equal(f.calls.filter(c => c.auth === 'getUser').length, token === true ? 1 : 0);
+  }
+});
+
+test('a signed-out visitor key (publishable key or anon JWT) skips the Auth round trip', async () => {
+  const anonJwt = `h.${Buffer.from(JSON.stringify({ role: 'anon', iss: 'supabase' })).toString('base64url')}.s`;
+  for (const token of ['sb_publishable_fixture', anonJwt]) {
+    const f = edgeFixture({ verifiedUser: 'would_be_owner', owned: [{ ...row(999), is_public: false }] });
+    const r = await f.search({}, token);
+    assert.equal(r.status, 200);
+    assert.equal(f.calls.filter(c => c.auth === 'getUser').length, 0);
+    assert(!f.calls.some(c => c.table === 'user_vehicle_links'));
   }
 });
 
