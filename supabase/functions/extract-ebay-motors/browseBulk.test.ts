@@ -5,7 +5,7 @@
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { buildPlan, bulk, categoryOf, compare, type Chunk, filterIgnored, pageLookup, storedBody, summaryIdentity, traceRetryMs, yearRank } from "./browseBulk.ts";
 import { currentEpisodePrice, toLanding } from "./browseMap.ts";
-import { byDetailPriority, type Cand } from "./browseSweep.ts";
+import { byDetailPriority, byLiveThenDetail, type Cand } from "./browseSweep.ts";
 import { handleHash } from "./deletedMembers.ts";
 
 const admitted = async (_sb: any, input: any) => ({ observationId: "obs-auction", snapshotId: "snap-auction", observedAt: input.observedAt });
@@ -331,6 +331,12 @@ Deno.test("full reads go vintage first, then auctions ending soonest, private se
   const ranked = [c("dealer-t2", 2, null, "likely_dealer", 0), c("lv-t1", 1, null, "unknown", 0), c("auc-late", 1, 2000, "likely_dealer", 5),
     c("auc-soon", 1, 1000, "likely_dealer", 5), c("priv-t1", 1, null, "likely_private", 9), c("far-t1", 1, null, "unknown", 9)].sort(byDetailPriority);
   assertEquals(ranked.map((x) => x.key), ["auc-soon", "auc-late", "priv-t1", "lv-t1", "far-t1", "dealer-t2"]);
+});
+
+Deno.test("full reads go newest live first: fresh search finds, then held summaries by feed seen_at, then the rest", () => {
+  const c = (key: string, tier: number, live?: number): Cand => ({ key, id: key, tier, endsAt: null, cls: "unknown", area: 9, ...(live == null ? {} : { live }) });
+  const ranked = [c("old-t1", 1), c("live-2", 3, 2), c("fresh-t2", 2, -1), c("live-0", 9, 0), c("fresh-t1", 1, -1)].sort(byLiveThenDetail);
+  assertEquals(ranked.map((x) => x.key), ["fresh-t1", "fresh-t2", "live-0", "live-2", "old-t1"]);
 });
 
 Deno.test("legacy unaligned cursor replays its containing page then advances even with one call per run", async () => {
