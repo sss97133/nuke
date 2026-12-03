@@ -2366,24 +2366,22 @@ struct LedgerMapView: View {
             .toolbar { ledgerToolbar }
         .offset(x: min(backSwipeTranslation, 100) * 0.3)
         .animation(.easeOut(duration: 0.15), value: backSwipeTranslation == 0)
-        .overlay(alignment: .leading) {
-            if selectedMake != nil || presentation == .chart {
-                Color.clear.frame(width: 24).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 14)
-                        .updating($backSwipeTranslation) { value, state, _ in
-                            if value.translation.width > 0 && abs(value.translation.height) < value.translation.width * 0.6 {
-                                state = value.translation.width
-                            }
-                        }
-                        .onEnded { value in
-                            let width = value.translation.width
-                            guard width > 24, abs(value.translation.height) < width * 0.6,
-                                  width > 72 || value.predictedEndTranslation.width > 150 else { return }
-                            goBack()
-                        })
-                    .accessibilityHidden(true)
+        // Back by a swipe from the leading edge. A drag, not an overlay strip: a strip took the taps meant for the
+        // leftmost cells (356 and 550 in Porsche did nothing), so only a drag that starts in the first 24 pt counts.
+        .simultaneousGesture(DragGesture(minimumDistance: 14)
+            .updating($backSwipeTranslation) { value, state, _ in
+                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24 else { return }
+                if value.translation.width > 0 && abs(value.translation.height) < value.translation.width * 0.6 {
+                    state = value.translation.width
+                }
             }
-        }
+            .onEnded { value in
+                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24 else { return }
+                let width = value.translation.width
+                guard width > 24, abs(value.translation.height) < width * 0.6,
+                      width > 72 || value.predictedEndTranslation.width > 150 else { return }
+                goBack()
+            })
         .task(id: pathKey) { await load() }
         .task(id: pathKey) {
             let requestedPath = pathKey
@@ -2535,6 +2533,7 @@ struct LedgerMapView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Back")
                         .accessibilityHint("Returns one step in the current market selection")
+                        .accessibilityIdentifier("ledger.back")
                     }
                     breadcrumbsBar
                 }
@@ -3365,10 +3364,11 @@ struct LedgerMapView: View {
                 case "other": label = "No family recorded"
                 default: label = r.family ?? r.family_key
                 }
-                // A remainder is drawn as one (last, bottom-right, muted), never as if it were a family.
+                // A remainder is drawn as one (last, bottom-right, muted), never as if it were a family. Tapping it
+                // opens the make, where every family is listed.
                 let rest = r.family_key == "more" || r.family_key == "other"
                 var d = TreemapDatum(id: "f:\(brand)|\(r.family_key)", label: label, value: v, count: r.sold,
-                                     kind: rest ? .unitemized : .item, opens: !rest)
+                                     kind: rest ? .unitemized : .item)
                 comparisonStyle(&d, r.toLedgerNode())
                 return d
             }

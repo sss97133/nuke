@@ -131,3 +131,24 @@ final class GlassTreemapDrawableTests: XCTestCase {
         XCTAssertEqual(laid.suffix(2).map(\.item.id), ["more", "other"])
     }
 }
+
+final class GlassTreemapRootFormTests: XCTestCase {
+    private let view = GlassTreemapView(nodes: [], scope: TreemapDatum(id: "market", label: "Market", value: 1), root: true)
+
+    /// "Other makes": 590 makes, none big enough to read in a 120×100 cell, is one tile, never a box holding one
+    /// "+590 more" box (Skylar's screenshot, 2026-12-03).
+    func testRemainderOfTinyMakesIsATile() {
+        let kids = (0..<590).map { TreemapDatum(id: "m\($0)", label: "Make \($0)", value: 1) }
+        let rest = TreemapDatum(id: "rest", label: "Other makes", value: 590, children: kids, kind: .folded)
+        XCTAssertEqual(view.rootForm(rest, CGRect(x: 0, y: 0, width: 120, height: 100), wide: false), .tile)
+    }
+
+    func testRemainderWithReadableMakesIsABucketAndAMakeIsAGroup() {
+        let kids = [40.0, 30, 20, 10, 5].enumerated().map { TreemapDatum(id: "m\($0.offset)", label: "M\($0.offset)", value: $0.element) }
+        let fold = TreemapDatum(id: "fold", label: "+5 more", value: 105, children: kids, kind: .folded)
+        XCTAssertEqual(view.rootForm(fold, CGRect(x: 0, y: 0, width: 300, height: 240), wide: false), .bucket)
+        let make = TreemapDatum(id: "b:BMW", label: "BMW", value: 105, children: kids)
+        XCTAssertEqual(view.rootForm(make, CGRect(x: 0, y: 0, width: 107, height: 72), wide: false), .group)
+        XCTAssertEqual(view.rootForm(make, CGRect(x: 0, y: 0, width: 60, height: 72), wide: false), .tile)
+    }
+}

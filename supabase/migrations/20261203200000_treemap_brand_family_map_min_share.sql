@@ -2,9 +2,10 @@
 --
 -- Measured 2026-12-03 on mv_family_market, top 60 makes: with the top 12 families named, the 'more' row held 36% of
 -- Ferrari's dollars ("+68 families", larger than any named family), 39% of BMW's, 13% of Ford's. Naming every family
--- at or above 0.2% of its make as well returns 875 rows (from about 780) and leaves at most 4.9% of any make in
--- 'more' (BMW; 0.8% on average). The iOS market map asks p_min_share => 0.002; a caller that omits it (the web
--- market page) reads exactly what it read before. A make never names more than 200 families.
+-- at or above 0.2% of its make as well returns 985 rows (641 with two arguments: (60, 12) read live as anon) and
+-- leaves at most 4.9% of any make in 'more' (BMW; 0.44% on average, make totals including 'other'). The iOS market
+-- map asks p_min_share => 0.002; a caller that omits it (the web market page) reads exactly what it read before
+-- (supabase/sql/test_brand_family_map.sql). A make never names more than 200 families.
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
 

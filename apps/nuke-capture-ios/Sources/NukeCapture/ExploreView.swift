@@ -412,7 +412,9 @@ struct ExploreView: View {
                     case .listings: CapturedListingsView()
                     }
                 }
-                .environment(\.exploreHasSideRail, rail)
+                // Means "a wide landscape screen" to the map's controls (RecordedZIPSearch), not "the rail is shown":
+                // the rail now also sits in a narrow screen's trailing column (iPhone Duo, 466 pt).
+                .environment(\.exploreHasSideRail, rail && geometry.size.width >= 600)
                 .padding(.trailing, rail && !inColumn ? 58 : 0)
 
                 if rail {

@@ -220,9 +220,9 @@ struct GlassTreemapView: View {
             // Only a real make is a group; a remainder ("Other makes", "+N more") is one tile that opens in place.
             if !Self.drawable(r) {
                 EmptyView()
-            } else if cell.item.kind == .item, !cell.item.children.isEmpty, r.width >= 66, r.height >= 58 {
+            } else if rootForm(cell.item, r, wide: wide) == .group {
                 group(cell.item, in: r, wide: wide)
-            } else if cell.item.kind == .folded, !cell.item.children.isEmpty, r.width >= 66, r.height >= 58 {
+            } else if rootForm(cell.item, r, wide: wide) == .bucket {
                 // A remainder big enough to read: clear glass (no make's colour), its makes inside in their own.
                 group(cell.item, in: r, wide: wide, bucket: true)
             } else {
@@ -235,10 +235,7 @@ struct GlassTreemapView: View {
     @ViewBuilder private func group(_ node: TreemapDatum, in r: CGRect, wide: Bool, bucket: Bool = false) -> some View {
         let hue = bucket ? Color.secondary : (node.tint ?? TreemapLayout.hue(for: node.wordmark ?? node.label))
         let headH: CGFloat = r.width >= 150 ? 26 : 22
-        let pad: CGFloat = 4
-        let inner = CGRect(x: pad, y: headH, width: max(0, r.width - pad * 2), height: max(0, r.height - headH - pad))
-        let laid = TreemapLayout.foldAndLay(node.children, in: inner, minCellArea: wide ? 30 * 20 : 22 * 16,
-                                            minSide: 8, noun: "more", id: "\(node.id)#fold")
+        let laid = groupLaid(node, size: r.size, wide: wide)
         ZStack(alignment: .topLeading) {
             Button { open(node, parent: nil) } label: {
                 header(node, parent: scope, width: r.width, height: headH)
@@ -447,7 +444,8 @@ struct GlassTreemapView: View {
             }
             if let note = node.note { Text(note).font(.footnote).foregroundStyle(.secondary) }
             if node.kind == .unitemized {
-                Text("The part of \(parent.label) its listed rows do not reach.")
+                Text(node.opens ? "The rest of \(parent.label), together. Open \(parent.label) to see each one."
+                                : "The part of \(parent.label) its listed rows do not reach.")
                     .font(.footnote).foregroundStyle(.secondary)
             } else if node.kind == .folded {
                 Text("\(node.children.count) cells too small to read here. Open to see them.")
@@ -487,6 +485,26 @@ struct GlassTreemapView: View {
                                  minSide: wide ? 30 : 24, noun: "more", id: "\(scope.id)#fold")
     }
 
+    private func groupLaid(_ node: TreemapDatum, size: CGSize, wide: Bool) -> [TreemapLayout.Cell<TreemapDatum>] {
+        let headH: CGFloat = size.width >= 150 ? 26 : 22
+        let pad: CGFloat = 4
+        let inner = CGRect(x: pad, y: headH, width: max(0, size.width - pad * 2), height: max(0, size.height - headH - pad))
+        return TreemapLayout.foldAndLay(node.children, in: inner, minCellArea: wide ? 30 * 20 : 22 * 16,
+                                        minSide: 8, noun: "more", id: "\(node.id)#fold")
+    }
+
+    enum RootForm { case group, bucket, tile }
+
+    /// How a root cell draws. A make with room is a group of its families. A remainder is a bucket only when its own
+    /// layout keeps at least three real cells; otherwise a box would hold one "+N more" box, which says nothing.
+    func rootForm(_ node: TreemapDatum, _ r: CGRect, wide: Bool) -> RootForm {
+        guard !node.children.isEmpty, r.width >= 66, r.height >= 58 else { return .tile }
+        if node.kind == .item { return .group }
+        guard node.kind == .folded else { return .tile }
+        let real = groupLaid(node, size: r.size, wide: wide).filter { $0.item.kind == .item }.count
+        return real >= 3 ? .bucket : .tile
+    }
+
     private func frameLaid(_ node: TreemapDatum, source: [TreemapDatum], size: CGSize, wide: Bool) -> [TreemapLayout.Cell<TreemapDatum>] {
         let headH: CGFloat = wide ? 40 : 34
         let pad: CGFloat = wide ? 6 : 4
@@ -515,7 +533,17 @@ struct GlassTreemapView: View {
             guard let c = frameLaid(fold, source: source, size: size, wide: wide).first(where: { $0.rect.contains(p) }) else { return }
             open(c.item, parent: fold)
         } else if let c = rootLaid(size: size, wide: wide).first(where: { $0.rect.contains(p) }) {
-            open(c.item, parent: nil)
+            // Same target a tap would hit: a family inside a make's group, else the cell itself.
+            let gap: CGFloat = wide ? 8 : 5
+            let r = c.rect.insetBy(dx: gap / 2, dy: gap / 2)
+            let local = CGPoint(x: p.x - r.minX, y: p.y - r.minY)
+            if rootForm(c.item, r, wide: wide) != .tile,
+               let inner = groupLaid(c.item, size: r.size, wide: wide).first(where: { $0.rect.contains(local) }),
+               inner.item.opens || inner.item.kind == .folded {
+                open(inner.item, parent: c.item)
+            } else {
+                open(c.item, parent: nil)
+            }
         }
     }
 
