@@ -29,7 +29,7 @@ SET statement_timeout = '60s';
 
 CREATE TABLE IF NOT EXISTS public.vehicle_card_claims (
   vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id) ON DELETE CASCADE,
-  observation_id uuid NOT NULL,
+  observation_id uuid NOT NULL REFERENCES public.vehicle_observations(id) ON DELETE CASCADE,
   source_url text,
   observed_at timestamptz NOT NULL,
   trust numeric,
