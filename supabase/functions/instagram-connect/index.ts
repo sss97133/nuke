@@ -2,8 +2,12 @@
  * instagram-connect — Instagram Connect for org profiles (Meta app "Nuke Connect", app id 1025281197031266)
  *
  * ONE function, path-routed (50-fn cap):
- *   GET  /start?org_id&return_to   org admin kicks off OAuth (Instagram API with Instagram Login)
- *   GET  /callback                 Meta redirect: code -> long-lived token -> Vault -> connection row
+ *   GET  /start?return_to[&mode=json]  signed-in user kicks off OAuth (Instagram API with Instagram Login)
+ *                                  for the one organization they manage (or ?org_id with the service key);
+ *                                  mode=json answers {authorize_url} for callers that cannot follow a 302
+ *                                  with an Authorization header (the web and iOS Connect rows)
+ *   GET  /callback                 Meta redirect: code -> long-lived token -> Vault -> connection row, then
+ *                                  302 to return_to?instagram=connected|denied|error[&handle&posts]
  *   POST /deauth                   Meta deauthorize webhook (signed_request) -> revoke + purge
  *   POST /data-deletion            Meta data-deletion webhook -> revoke + purge + confirmation code
  *   POST /sync                     cron/service: refresh due feeds into org_instagram_media + mirror binaries
@@ -27,12 +31,50 @@ const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 const FN_BASE = `${SUPABASE_URL}/functions/v1/instagram-connect`;
 const REDIRECT_URI = `${FN_BASE}/callback`;
 
-const RETURN_TO_ALLOWLIST = [
+// return_to is compared by exact origin (a prefix test let https://nuke.ag.evil.com through), plus the
+// iOS app's own return URL; its scheme is registered in apps/nuke-capture-ios/project.yml.
+const RETURN_TO_ORIGINS = [
   'https://nuke.ag',
   'https://lofficiel-concierge.vercel.app',
   'http://localhost:3000',
   'http://localhost:5173',
 ];
+const APP_RETURN_TO = 'ag.nuke.capture://instagram-connected';
+const DEFAULT_RETURN_TO = 'https://nuke.ag/connected/instagram';
+
+function returnToAllowed(returnTo: string): boolean {
+  if (returnTo === APP_RETURN_TO || returnTo.startsWith(`${APP_RETURN_TO}?`)) return true;
+  try {
+    const u = new URL(returnTo);
+    return (u.protocol === 'https:' || u.protocol === 'http:') && RETURN_TO_ORIGINS.includes(u.origin);
+  } catch { return false; }
+}
+
+// Same roles as SQL caller_manages_organization (organization_contributors, status active), in the order
+// a user's one connection org is chosen: the owner tier first. No choice is put to the user.
+const MANAGER_ROLES = ['owner', 'manager', 'board_member'] as const;
+
+async function managedOrgFor(
+  db: ReturnType<typeof svc>, userId: string, requested: string | null,
+): Promise<{ org_id: string } | { error: string; message: string; status: number }> {
+  const { data, error } = await db.from('organization_contributors')
+    .select('organization_id, role').eq('user_id', userId).eq('status', 'active').in('role', [...MANAGER_ROLES]);
+  if (error) throw new Error(`organization_contributors read: ${error.message}`);
+  const rows = (data ?? []) as { organization_id: string; role: string }[];
+  if (requested) {
+    return rows.some((r) => r.organization_id === requested)
+      ? { org_id: requested }
+      : { error: 'not_org_manager', message: 'You do not manage this organization on Nuke.', status: 403 };
+  }
+  for (const role of MANAGER_ROLES) {
+    const orgs = [...new Set(rows.filter((r) => r.role === role).map((r) => r.organization_id))];
+    if (orgs.length === 1) return { org_id: orgs[0] };
+    if (orgs.length > 1) {
+      return { error: 'org_ambiguous', message: `Your account is ${role} of ${orgs.length} organizations.`, status: 409 };
+    }
+  }
+  return { error: 'no_org', message: 'Instagram connects to an organization you manage on Nuke.', status: 409 };
+}
 
 const svc = () =>
   createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
@@ -63,7 +105,8 @@ async function verifyState(state: string): Promise<Record<string, unknown> | nul
   if (!body || !sig) return null;
   const expect = b64url(await hmacSha256(IG_APP_SECRET, body));
   if (expect !== sig) return null;
-  const payload = JSON.parse(b64urlDecode(body));
+  let payload: Record<string, unknown>;
+  try { payload = JSON.parse(b64urlDecode(body)); } catch { return null; }
   if (typeof payload.ts !== 'number' || Date.now() - payload.ts > 10 * 60 * 1000) return null; // 10-min expiry
   return payload;
 }
@@ -123,17 +166,27 @@ Deno.serve(async (req) => {
   try {
     // ---- GET /start ----
     if (route === '/start' && req.method === 'GET') {
-      const orgId = url.searchParams.get('org_id') ?? '';
-      const returnTo = url.searchParams.get('return_to') ?? RETURN_TO_ALLOWLIST[0];
-      if (!/^[0-9a-f-]{36}$/.test(orgId)) return json({ error: 'org_id required' }, 400);
-      if (!RETURN_TO_ALLOWLIST.some((p) => returnTo.startsWith(p))) return json({ error: 'return_to not allowed' }, 400);
+      const requestedOrg = url.searchParams.get('org_id') ?? '';
+      const returnTo = url.searchParams.get('return_to') ?? DEFAULT_RETURN_TO;
 
-      // caller must be an authenticated platform user; org-admin enforcement tightens at surface-ship time
+      // caller is a signed-in user (connects the org they manage) or the service key (names org_id)
       const jwt = (req.headers.get('authorization') ?? '').replace(/^Bearer /i, '');
       const anon = createClient(SUPABASE_URL, Deno.env.get('SUPABASE_ANON_KEY') ?? '');
-      const { data: userData } = await anon.auth.getUser(jwt);
+      const { data: userData } = jwt ? await anon.auth.getUser(jwt) : { data: null };
       const userId = userData?.user?.id ?? null;
       if (!userId && !(await isServiceCaller(jwt))) return json({ error: 'auth required' }, 401);
+      if (!returnToAllowed(returnTo)) return json({ error: 'return_to not allowed' }, 400);
+      if (requestedOrg && !/^[0-9a-f-]{36}$/.test(requestedOrg)) return json({ error: 'org_id must be a uuid' }, 400);
+
+      let orgId: string;
+      if (userId) {
+        const resolved = await managedOrgFor(db, userId, requestedOrg || null);
+        if ('error' in resolved) return json({ error: resolved.error, message: resolved.message }, resolved.status);
+        orgId = resolved.org_id;
+      } else {
+        if (!requestedOrg) return json({ error: 'org_id required' }, 400);
+        orgId = requestedOrg;
+      }
 
       const state = await signState({ org_id: orgId, return_to: returnTo, user_id: userId, ts: Date.now() });
       const authorize = 'https://www.instagram.com/oauth/authorize?' + new URLSearchParams({
@@ -143,71 +196,87 @@ Deno.serve(async (req) => {
         scope: 'instagram_business_basic',
         state,
       });
+      if (url.searchParams.get('mode') === 'json') return json({ authorize_url: authorize, org_id: orgId });
       return Response.redirect(authorize, 302);
     }
 
     // ---- GET /callback ----
+    // Every outcome goes back to the caller's screen: return_to is trusted only from the signed state;
+    // without one (expired, forged, or a denial that dropped it) the fixed nuke.ag screen says so.
     if (route === '/callback' && req.method === 'GET') {
+      const payload = await verifyState(url.searchParams.get('state') ?? '');
+      const back = (outcome: 'connected' | 'denied' | 'error', extra: Record<string, string> = {}) => {
+        const rt = payload && returnToAllowed(String(payload.return_to)) ? String(payload.return_to) : DEFAULT_RETURN_TO;
+        const dest = new URL(rt);
+        dest.searchParams.set('instagram', outcome);
+        for (const [k, v] of Object.entries(extra)) dest.searchParams.set(k, v);
+        return Response.redirect(dest.toString(), 302);
+      };
       if (url.searchParams.get('error')) {
-        return json({ error: 'user denied', detail: url.searchParams.get('error_description') }, 400);
+        console.warn('instagram authorize refused', url.searchParams.get('error'), url.searchParams.get('error_reason'));
+        return back('denied');
       }
       const code = url.searchParams.get('code') ?? '';
-      const payload = await verifyState(url.searchParams.get('state') ?? '');
-      if (!code || !payload) return json({ error: 'bad code/state' }, 400);
-      const orgId = payload.org_id as string;
+      if (!code || !payload) return back('error');
+      try {
+        const orgId = payload.org_id as string;
 
-      // code -> short-lived token
-      const form = new URLSearchParams({
-        client_id: IG_APP_ID, client_secret: IG_APP_SECRET,
-        grant_type: 'authorization_code', redirect_uri: REDIRECT_URI, code,
-      });
-      const short = await igJson('https://api.instagram.com/oauth/access_token', { method: 'POST', body: form });
-      // short -> long-lived (60d)
-      const long = await igJson(
-        `https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=${IG_APP_SECRET}&access_token=${short.access_token}`,
-      );
-      const token = long.access_token as string;
-      const me = await igJson(`https://graph.instagram.com/me?fields=user_id,username,account_type&access_token=${token}`);
+        // code -> short-lived token
+        const form = new URLSearchParams({
+          client_id: IG_APP_ID, client_secret: IG_APP_SECRET,
+          grant_type: 'authorization_code', redirect_uri: REDIRECT_URI, code,
+        });
+        const short = await igJson('https://api.instagram.com/oauth/access_token', { method: 'POST', body: form });
+        // short -> long-lived (60d)
+        const long = await igJson(
+          `https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=${IG_APP_SECRET}&access_token=${short.access_token}`,
+        );
+        const token = long.access_token as string;
+        const me = await igJson(`https://graph.instagram.com/me?fields=user_id,username,account_type&access_token=${token}`);
 
-      // rotate any prior secret for this org
-      const { data: existing } = await db.from('concierge_partner_connections')
-        .select('id, credential_secret_id').eq('org_id', orgId).eq('channel', 'instagram').maybeSingle();
-      if (existing?.credential_secret_id) await vaultDelete(existing.credential_secret_id);
+        // rotate any prior secret for this org
+        const { data: existing } = await db.from('concierge_partner_connections')
+          .select('id, credential_secret_id').eq('org_id', orgId).eq('channel', 'instagram').maybeSingle();
+        if (existing?.credential_secret_id) await vaultDelete(existing.credential_secret_id);
 
-      const secretId = await vaultStore(`instagram:${orgId}`, token);
-      const consent = {
-        ig_user_id: String(me.user_id ?? short.user_id),
-        username: me.username,
-        account_type: me.account_type,
-        scopes: ['instagram_business_basic'],
-        granted_by_user_id: payload.user_id,
-        granted_at: new Date().toISOString(),
-        token_created_at: new Date().toISOString(),
-        token_expires_in: long.expires_in,
-      };
-      const { data: conn, error: connErr } = await db.from('concierge_partner_connections').upsert({
-        org_id: orgId, channel: 'instagram', endpoint: 'https://graph.instagram.com',
-        credential_secret_id: secretId, mandate: 'display', access_tier_default: 'public',
-        consent, status: 'connected', sync_interval_minutes: 360,
-        next_sync_at: new Date().toISOString(), last_error: null, updated_at: new Date().toISOString(),
-      }, { onConflict: 'org_id,channel' }).select('id').single();
-      if (connErr) throw new Error(`connection upsert: ${connErr.message}`);
+        const secretId = await vaultStore(`instagram:${orgId}`, token);
+        const consent = {
+          ig_user_id: String(me.user_id ?? short.user_id),
+          username: me.username,
+          account_type: me.account_type,
+          scopes: ['instagram_business_basic'],
+          granted_by_user_id: payload.user_id,
+          granted_at: new Date().toISOString(),
+          token_created_at: new Date().toISOString(),
+          token_expires_in: long.expires_in,
+        };
+        const { data: conn, error: connErr } = await db.from('concierge_partner_connections').upsert({
+          org_id: orgId, channel: 'instagram', endpoint: 'https://graph.instagram.com',
+          credential_secret_id: secretId, mandate: 'display', access_tier_default: 'public',
+          consent, status: 'connected', sync_interval_minutes: 360,
+          next_sync_at: new Date().toISOString(), last_error: null, updated_at: new Date().toISOString(),
+        }, { onConflict: 'org_id,channel' }).select('id').single();
+        if (connErr) throw new Error(`connection upsert: ${connErr.message}`);
 
-      // OAuth is the strongest identity claim (external_identities anticipated proof_type='oauth')
-      mustWrite('external_identities upsert', await db.from('external_identities').upsert({
-        platform: 'instagram', handle: String(me.username ?? ''), profile_url: `https://instagram.com/${me.username}`,
-        claimed_by_user_id: payload.user_id ?? null, claimed_at: new Date().toISOString(), claim_confidence: 95,
-        last_seen_at: new Date().toISOString(),
-        metadata: { org_id: orgId, ig_user_id: consent.ig_user_id, via: 'instagram-connect oauth' },
-      }, { onConflict: 'platform,handle' }));
+        // OAuth is the strongest identity claim (external_identities anticipated proof_type='oauth')
+        mustWrite('external_identities upsert', await db.from('external_identities').upsert({
+          platform: 'instagram', handle: String(me.username ?? ''), profile_url: `https://instagram.com/${me.username}`,
+          claimed_by_user_id: payload.user_id ?? null, claimed_at: new Date().toISOString(), claim_confidence: 95,
+          last_seen_at: new Date().toISOString(),
+          metadata: { org_id: orgId, ig_user_id: consent.ig_user_id, via: 'instagram-connect oauth' },
+        }, { onConflict: 'platform,handle' }));
 
-      // best-effort immediate first sync (small)
-      try { await syncConnection(db, conn.id, { maxPages: 1 }); } catch (e) { console.error('first sync', e); }
-
-      const dest = new URL(payload.return_to as string);
-      dest.searchParams.set('instagram', 'connected');
-      dest.searchParams.set('handle', String(me.username ?? ''));
-      return Response.redirect(dest.toString(), 302);
+        // best-effort immediate first sync (small); its landed count rides back only when it ran
+        const extra: Record<string, string> = { handle: String(me.username ?? '') };
+        try {
+          const first = await syncConnection(db, conn.id, { maxPages: 1 });
+          extra.posts = String(first.items_landed);
+        } catch (e) { console.error('first sync', e); }
+        return back('connected', extra);
+      } catch (e) {
+        console.error('instagram callback', e);
+        return back('error');
+      }
     }
 
     // ---- POST /deauth  |  POST /data-deletion ----
@@ -363,7 +432,7 @@ async function syncConnection(db: ReturnType<typeof svc>, connectionId: string, 
         }
       }
     }
-    next = (page.paging as Record<string, Record<string, string>>)?.next ?? '';
+    next = (page.paging as { next?: string } | undefined)?.next ?? '';
     pages++;
   }
   if (next) complete = false; // more pages exist than we walked — do NOT mark absents deleted
