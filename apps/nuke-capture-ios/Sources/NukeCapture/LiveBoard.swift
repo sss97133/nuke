@@ -1348,13 +1348,7 @@ struct LiveBoardView: View {
         Group {
             if let board {
                 List {
-                    // The Market tab's first section on the web: the ledger as a map (every record
-                    // with a recorded price), the open board below it.
-                    Section {
-                        LedgerMapView()
-                            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 4, trailing: 12))
-                            .listRowBackground(Color.clear)
-                    }
+                    // The confirmed-sales map lives once, full screen, in Explore → Trends (GlassTreemap.swift).
                     Section {
                         Text("Live auctions, calendar and sources across all makes.")
                             .font(.subheadline).foregroundStyle(.secondary)
