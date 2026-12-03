@@ -44,6 +44,9 @@ Deno.test("config: defaults off, bounds enforced", () => {
   assertEquals([c.enabled, c.max_land, c.live_hours, c.max_pages], [true, 30, 72, 3]);
 });
 
+const MAKES = [{ canonical_name: "chevrolet", display_name: "Chevrolet", short_name: "Chevy", aliases: ["chevy"] },
+  { canonical_name: "ford", display_name: "Ford", short_name: null, aliases: [] }, { canonical_name: "honda", display_name: "Honda", short_name: null, aliases: [] }];
+
 // ---- a fake PostgREST client: just enough of the builder for cards.ts ----
 type Rows = Record<string, any[]>;
 function fakeClient(rows: Rows, writes: any[]) {
@@ -60,7 +63,8 @@ function fakeClient(rows: Rows, writes: any[]) {
         upsert: (v: any) => { upsert = v; writes.push({ table, upsert: v }); return b; },
         then: (res: any, rej: any) => {
           if (upsert) return Promise.resolve({ data: null, error: null }).then(res, rej);
-          const data = (rows[table] ?? []).filter((r) => f.every((p) => p(r))).slice(0, lim);
+          const src = table === "canonical_makes" && !rows[table] ? MAKES : rows[table] ?? [];
+          const data = src.filter((r) => f.every((p) => p(r))).slice(0, lim);
           return Promise.resolve({ data: single ? data[0] ?? null : data, error: null }).then(res, rej);
         },
       };
@@ -148,4 +152,17 @@ Deno.test("run: a title with no identity is left for the detail ingest; a refusa
   rows.system_state = [{ key: "craigslist_cards", value: { ...state, cursor_at: undefined, cursor_id: undefined } }];
   const second = await runCraigslistCards(deps, { enabled: true });
   assertEquals([second.refused_before, calls], [1, 1]);
+});
+
+Deno.test("run: a make that is no canonical make is left for the detail ingest", async () => {
+  const P = "44444444-4444-4444-4444-444444444444";
+  const html = page([li(T1, "1972 FJ40 Land Cruiser", "$29,500", null), li(T2, "1966 Chevy C10", "$6,500", null)], []);
+  const sent: any[] = [];
+  const rep = await runCraigslistCards({
+    supabase: fakeClient({ system_state: [], vehicle_events: [], import_queue: [],
+      listing_page_snapshots: [{ id: P, listing_url: "https://x.craigslist.org/search/cta", fetched_at: new Date(Date.now() - 60_000).toISOString(), html }] }, []),
+    gate: async () => ({ open: true }),
+    ingest: async (i) => { sent.push(i.text); return { status: "created", vehicle_id: "v", card_landing: { event: "inserted", place: "none" } }; },
+  }, { enabled: true });
+  assertEquals([rep.make_unknown, rep.landed, sent], [1, 1, ["1966 Chevy C10"]]);
 });

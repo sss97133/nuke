@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- deco: era-set emblem. glass = silhouette (Liquid Glass), detail = engraving. -->
+  <g id="glass">
+    <path d="M4 90 L4 84 L6 84 L6.06 81.7 L6.24 79.4 L6.54 77.12 L6.96 74.85 L7.5 72.61 L8.15 70.4 L8.92 68.23 L9.8 66.1 L10.8 64.02 L11.89 62 L13.1 60.04 L14.4 58.14 L15.81 56.31 L17.3 54.56 L18.89 52.89 L20.56 51.3 L22.31 49.81 L24.14 48.4 L26.04 47.1 L28 45.89 L30.02 44.8 L32.1 43.8 L34.23 42.92 L36.4 42.15 L38.61 41.5 L40.85 40.96 L43.12 40.54 L45.4 40.24 L47.7 40.06 L50 40 L52.3 40.06 L54.6 40.24 L56.88 40.54 L59.15 40.96 L61.39 41.5 L63.6 42.15 L65.77 42.92 L67.9 43.8 L69.98 44.8 L72 45.89 L73.96 47.1 L75.86 48.4 L77.69 49.81 L79.44 51.3 L81.11 52.89 L82.7 54.56 L84.19 56.31 L85.6 58.14 L86.9 60.04 L88.11 62 L89.2 64.02 L90.2 66.1 L91.08 68.23 L91.85 70.4 L92.5 72.61 L93.04 74.85 L93.46 77.12 L93.76 79.4 L93.94 81.7 L94 84 L94 84 L96 84 L96 90 Z"/>
+  </g>
+  <g id="detail">
+    <path d="M50 84 L11.96 71.64" fill="none" stroke="#000" stroke-width="1.6"/>
+    <path d="M50 84 L17.64 60.49" fill="none" stroke="#000" stroke-width="1.6"/>
+    <path d="M50 84 L26.49 51.64" fill="none" stroke="#000" stroke-width="1.6"/>
+    <path d="M50 84 L37.64 45.96" fill="none" stroke="#000" stroke-width="1.6"/>
+    <path d="M50 84 L50 44" fill="none" stroke="#000" stroke-width="1.6"/>
+    <path d="M50 84 L62.36 45.96" fill="none" stroke="#000" stroke-width="1.6"/>
+    <path d="M50 84 L73.51 51.64" fill="none" stroke="#000" stroke-width="1.6"/>
+    <path d="M50 84 L82.36 60.49" fill="none" stroke="#000" stroke-width="1.6"/>
+    <path d="M50 84 L88.04 71.64" fill="none" stroke="#000" stroke-width="1.6"/>
+    <path d="M4 87 L96 87" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M57 84 C57 87.87 53.87 91 50 91 C46.13 91 43 87.87 43 84 C43 80.13 46.13 77 50 77 C53.87 77 57 80.13 57 84 Z"/>
+  </g>
+</svg>

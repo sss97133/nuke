@@ -63,14 +63,7 @@ struct DebugCardHost: View {
            let ps: [CardFoilParallel] = try? await SupabaseService.client.from("card_foil_parallels")
             .select("tier,key,name,pattern,sat,ink_amount,gold,strength,rule").eq("tier", value: tier).execute().value,
            let par = ps.first {
-            let w = r.with(parallel: CardFoilParallel(tier: par.tier, key: par.key, name: par.name, pattern: nil, sat: par.sat,
-                                                      inkAmount: par.inkAmount, gold: par.gold, strength: par.strength, rule: par.rule))
-            r = CardFoilRecipe(vehicleId: w.vehicleId, setKey: w.setKey, setName: w.setName, pattern: w.pattern, setRule: w.setRule,
-                               setUrl: w.setUrl, ink: w.ink, inkName: w.inkName, inkBasis: w.inkBasis, inkRule: w.inkRule,
-                               inkUrl: w.inkUrl, cutDeg: w.cutDeg, cutX: w.cutX, cutY: w.cutY, parallelKey: w.parallelKey,
-                               parallelName: w.parallelName, sat: w.sat, inkAmount: w.inkAmount, gold: w.gold,
-                               strength: w.strength, produced: w.produced, tier: tier, basis: w.basis,
-                               productionUrl: w.productionUrl)
+            r = r.retiered(par)
         }
         return r
     }

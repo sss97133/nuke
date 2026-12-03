@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- stripe: era-set emblem. glass = silhouette (Liquid Glass), detail = engraving. -->
+  <g id="glass">
+    <path d="M22 8 L92 8 L78 92 L8 92 Z"/>
+  </g>
+  <g id="detail">
+    <path d="M40 8 L52 8 L38 92 L26 92 Z"/>
+    <path d="M58 8 L66 8 L52 92 L44 92 Z"/>
+    <path d="M73 8 L59 92" fill="none" stroke="#000" stroke-width="1.0"/>
+  </g>
+</svg>
