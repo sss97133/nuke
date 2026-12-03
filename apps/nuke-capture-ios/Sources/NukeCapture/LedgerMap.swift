@@ -2100,10 +2100,11 @@ enum LedgerMap {
     }
 
     static func sales(make: String, model: String, year: Int?, exact: Bool = false) async throws -> [LedgerVehicle] {
-        if exact, let rows: [LedgerVehicle] = try? await SupabaseService.client
-            .rpc("treemap_sales", params: ExactSalesParams(p_make: make, p_model: model, p_year: year))
-            .execute().value {
-            return rows
+        if exact {
+            // No fallback to the widened call: it would list other models' sales under this one.
+            return try await SupabaseService.client
+                .rpc("treemap_sales", params: ExactSalesParams(p_make: make, p_model: model, p_year: year))
+                .execute().value
         }
         return try await SupabaseService.client
             .rpc("treemap_sales", params: SalesParams(p_make: make, p_model: model, p_year: year))
