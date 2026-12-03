@@ -2080,9 +2080,19 @@ enum LedgerMap {
     }
 
     static func familyModels(brand: String, familyKey: String) async throws -> [LedgerNode] {
-        let rows: [FamilyModelRow] = try await SupabaseService.client
-            .rpc("treemap_family_models", params: FamilyModelsParams(p_brand: brand, p_family_key: familyKey))
-            .execute().value
+        // PostgREST answers at most 1,000 rows, so read the family in pages (offset/limit; the reader orders
+        // by usd desc, model_key, so pages do not overlap). Porsche 911, 2026-12-03: 1,000 + 859 rows =
+        // $2,184,403,625 / 18,733 sold, the family row.
+        let page = 1000
+        var rows: [FamilyModelRow] = []
+        while rows.count < 3000 {
+            let next: [FamilyModelRow] = try await SupabaseService.client
+                .rpc("treemap_family_models", params: FamilyModelsParams(p_brand: brand, p_family_key: familyKey))
+                .range(from: rows.count, to: rows.count + page - 1)
+                .execute().value
+            rows += next
+            if next.count < page { break }
+        }
         return rows.map { $0.toLedgerNode() }
     }
 
