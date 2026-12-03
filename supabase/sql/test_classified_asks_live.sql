@@ -309,3 +309,12 @@ DO $$ BEGIN
 EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS board: half a keyset is refused';
 END $$;
 RESET ROLE;
+
+-- Canonical slug on page rows (20261203094300); the raw platform stays in 'source' for link rules.
+\ir ../migrations/20261203094300_classified_ask_board_canonical_slug.sql
+SET ROLE anon;
+SELECT pg_temp.ok('board: a page row carries source (raw) and source_slug (canonical)',
+  (SELECT bool_and(CASE r->>'source' WHEN 'ebay_motors' THEN r->>'source_slug' = 'ebay' ELSE r->>'source_slug' = r->>'source' END)
+          AND bool_or(r->>'source' = 'ebay_motors')
+   FROM jsonb_array_elements(public.classified_ask_board(p_hours => 720, p_limit => 200)->'rows') r));
+RESET ROLE;
