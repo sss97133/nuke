@@ -30,9 +30,9 @@ struct WorkingConceptSummary: Decodable {
     }
 }
 
-private struct WorkingConceptSummaryParams: Encodable {
+struct WorkingConceptReadParams: Encodable {
     let p_vehicle_id: UUID
-    let p_summary_only = true
+    let p_summary_only: Bool
 }
 
 struct VehicleWorkingConceptLinks: View {
@@ -53,13 +53,21 @@ struct VehicleWorkingConceptLinks: View {
         VStack(spacing: 0) {
             if readFor == request, let id = UUID(uuidString: vehicleId),
                let link = result?.destination(for: id, signedIn: accountID != nil) {
-                Link(destination: link.url) {
-                    Label(link.title, systemImage: "doc.text")
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                if let proposals = result?.proposals, !proposals.isEmpty {
+                    NavigationLink {
+                        VehicleWorkingConceptView(vehicle: id, revision: proposals.count == 1 ? proposals.first?.id : nil)
+                    } label: {
+                        Label(link.title, systemImage: "doc.text").frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .nukeCard()
+                    .accessibilityIdentifier("vehicleWorkingConceptLink")
+                } else {
+                    Link(destination: link.url) {
+                        Label(link.title, systemImage: "doc.text").frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .nukeCard()
+                    .accessibilityIdentifier("vehicleWorkingConceptLink")
                 }
-                .nukeCard()
-                .accessibilityHint("Opens the working concept on this vehicle’s Nuke profile.")
-                .accessibilityIdentifier("vehicleWorkingConceptLink")
             }
         }
         .task(id: request) {
@@ -68,7 +76,7 @@ struct VehicleWorkingConceptLinks: View {
             guard request.active, let id = UUID(uuidString: request.vehicle) else { return }
             do {
                 let summary: WorkingConceptSummary = try await SupabaseService.client
-                    .rpc("vehicle_working_concepts", params: WorkingConceptSummaryParams(p_vehicle_id: id))
+                    .rpc("vehicle_working_concepts", params: WorkingConceptReadParams(p_vehicle_id: id, p_summary_only: true))
                     .execute().value
                 guard !Task.isCancelled else { return }
                 result = summary

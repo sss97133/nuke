@@ -33,4 +33,25 @@ final class WorkingConceptSummaryTests: XCTestCase {
         let others = WorkingConceptSummary(can_publish: false, proposals: [study, .init(id: UUID(), title: "Second proposal")])
         XCTAssertEqual(others.destination(for: vehicle, signedIn: false)?.url.fragment, "working-concepts")
     }
+    func testOlderZIPResponsesDoNotAdvertiseAnUnpublishedConcept() throws {
+        let row = #"{"id":"00000000-0000-4000-8000-000000001984","year":1984,"model":"K10","source":"photo"}"#
+        let hit = try JSONDecoder().decode(RecordedZIPSearch.Hit.self, from: Data(row.utf8))
+        XCTAssertTrue(hit.workingConcepts.isEmpty)
+    }
+
+    func testOnlyMediaWithTheAdvertisedLengthAndDigestIsDisplayed() {
+        let media = WorkingConceptMedia(role: "exterior",
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", byte_count: 3, content_type: "image/png")
+        XCTAssertTrue(media.matches(Data("abc".utf8)))
+        XCTAssertFalse(media.matches(Data("abd".utf8)))
+        XCTAssertFalse(media.matches(Data("ab".utf8)))
+    }
+
+    func testBriefKeepsTheAuthorHeadingAndBulletsWhenThereIsNoBlankLineBetweenThem() {
+        let document = WorkingConceptBrief(text: "# Study\n\n## Design direction\n- Original trim\n- Retain the grille", title: "Study")
+        XCTAssertEqual(document.blocks.map { String($0.text.characters) }, ["Design direction", "Original trim", "Retain the grille"])
+        XCTAssertTrue(document.blocks[0].heading)
+        XCTAssertEqual(document.blocks[1].marker, "•")
+    }
+
 }
