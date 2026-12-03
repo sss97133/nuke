@@ -228,7 +228,11 @@ export async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>
 
 // ---- which listings get a full read first ---------------------------------------------------------------------------
 
-export type Cand = { key: string; id: string; cls: SellerClass; tier: number; endsAt: number | null; area: number };
+export type Cand = { key: string; id: string; cls: SellerClass; tier: number; endsAt: number | null; area: number; live?: number };
+/** Newest live first (2026-12-03): a fresh search find (-1) before held summaries in classified_asks_live seen_at order, then the rest. */
+export function byLiveThenDetail(a: Cand, b: Cand): number {
+  return (a.live ?? Number.MAX_SAFE_INTEGER) - (b.live ?? Number.MAX_SAFE_INTEGER) || byDetailPriority(a, b);
+}
 /** The census anchors' 3-digit ZIP prefixes, Las Vegas (the owner's) first: a listing there ranks before the rest of its tier. */
 const ANCHOR_ZIP3 = ANCHORS.map(([zip]) => zip.slice(0, 3));
 export const areaRank = (postal: unknown): number => {
@@ -249,31 +253,43 @@ export function byDetailPriority(a: Cand, b: Cand): number {
 
 /**
  * Listings landed from a search page (episode metadata.source 'ebay-browse-search', browseBulk.ts) that no getItem has read yet,
- * still open at least an hour: up to `max` vintage auctions ending soonest and up to `max` by tier. A fixed-price listing with no
+ * still open at least an hour: up to `max` vintage auctions ending soonest, and up to `max` asks live on the feed
+ * (classified_asks_live), newest seen first (2026-12-03: 82% of 33,827 live eBay asks held only a search summary, so their
+ * cards had no specs; an ended listing never spends quota). A fixed-price listing with no
  * end date (good 'til cancelled: 58 of the first 60 bulk landings, 2026-10-21) counts as open. A seller-declared For Sale By
  * (the bulk pass's aspect filter) decides the class; otherwise the heuristic claim the landing kept.
  */
 export async function summaryOnlyCandidates(supabase: any, max: number, now: number): Promise<Cand[]> {
   const soon = new Date(now + 3_600_000).toISOString();
-  const base = () => supabase.from("vehicle_events")
-    .select("source_listing_id,item_id:metadata->>item_id,tier:metadata->>tier,ends:metadata->>listing_ends_at,opts:metadata->buying_options,loc:metadata->>location,cls:metadata->seller_class_claim->>value,fsb:metadata->page->for_sale_by->>value")
-    .eq("source_platform", PLATFORM).eq("event_type", "listing").eq("metadata->>source", "ebay-browse-search").neq("event_status", "ended")
-    .not("metadata->>tier", "is", null);
-  const [auc, tier] = await Promise.all([
+  const cols = "id,source_listing_id,item_id:metadata->>item_id,tier:metadata->>tier,ends:metadata->>listing_ends_at,opts:metadata->buying_options,loc:metadata->>location,cls:metadata->seller_class_claim->>value,fsb:metadata->page->for_sale_by->>value";
+  const open = () => supabase.from("vehicle_events").select(cols)
+    .eq("source_platform", PLATFORM).eq("event_type", "listing").eq("metadata->>source", "ebay-browse-search").neq("event_status", "ended");
+  const base = () => open().not("metadata->>tier", "is", null);
+  const [auc, live] = await Promise.all([
     base().contains("metadata", { buying_options: ["AUCTION"] }).gt("metadata->>listing_ends_at", soon)
       .order("metadata->>listing_ends_at", { ascending: true }).limit(max),
-    base().or(`metadata->>listing_ends_at.is.null,metadata->>listing_ends_at.gt."${soon}"`)   // quoted: '.' and ':' are reserved in or()
-      .order("metadata->>tier", { ascending: true }).order("metadata->>listing_ends_at", { ascending: true, nullsFirst: false }).limit(max),
+    supabase.from("classified_asks_live").select("event_id").eq("source_platform", PLATFORM)
+      .order("seen_at", { ascending: false }).limit(max),
   ]);
-  for (const r of [auc, tier]) if (r.error) throw new Error(`summary-only listings read failed: ${r.error.message}`);
+  for (const r of [auc, live]) if (r.error) throw new Error(`summary-only listings read failed: ${r.error.message}`);
+  const liveIds: string[] = (live.data ?? []).map((r: any) => String(r.event_id ?? "")).filter((id: string) => /^[0-9a-f-]{36}$/.test(id));
+  const rank = new Map(liveIds.map((id, i) => [id, i]));
+  const liveRows: any[] = [];
+  for (let i = 0; i < liveIds.length; i += 100) {
+    const r = await open().in("id", liveIds.slice(i, i + 100));   // a live ask with no tier still counts
+    if (r.error) throw new Error(`summary-only listings read failed: ${r.error.message}`);
+    liveRows.push(...(r.data ?? []));
+  }
+  liveRows.sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
   const out = new Map<string, Cand>();
-  for (const r of [...(auc.data ?? []), ...(tier.data ?? [])]) {
+  for (const r of [...liveRows, ...(auc.data ?? [])]) {
     const key = String(r.source_listing_id ?? "");
     if (!/^\d+$/.test(key) || out.has(key)) continue;
     const cls: SellerClass = r.fsb === "Private Seller" ? "likely_private" : r.fsb === "Dealer" ? "likely_dealer"
       : (["likely_private", "unknown", "likely_dealer"].includes(r.cls) ? r.cls : "unknown");
     out.set(key, { key, id: r.item_id || `v1|${key}|0`, cls, tier: Number(r.tier) || 9,
-      ...rankOf({ buyingOptions: r.opts, itemEndDate: r.ends, itemLocation: { postalCode: r.loc } }) });
+      ...rankOf({ buyingOptions: r.opts, itemEndDate: r.ends, itemLocation: { postalCode: r.loc } }),
+      ...(r.id && rank.has(r.id) ? { live: rank.get(r.id)! } : {}) });
   }
   return [...out.values()];
 }
@@ -306,7 +322,7 @@ export async function sweep(supabase: any, client: BrowseClient, o: SweepOptions
         t.held += sums.length - fresh.length; t.new += fresh.length;
         for (const s of fresh) {
           const cls = classifySeller(s).class; rep.by_class[cls] = (rep.by_class[cls] ?? 0) + 1;
-          if (!cands.some((c) => c.key === listingKey(s))) cands.push({ key: listingKey(s)!, id: s.itemId!, cls, tier: tier.id, ...rankOf(s) });
+          if (!cands.some((c) => c.key === listingKey(s))) cands.push({ key: listingKey(s)!, id: s.itemId!, cls, tier: tier.id, ...rankOf(s), live: -1 });
         }
         if (fresh.length === 0 || !res.next || (page + 1) * 200 >= 9800) break;   // reached what we already hold
       }
@@ -321,9 +337,10 @@ export async function sweep(supabase: any, client: BrowseClient, o: SweepOptions
     }
     if (o.dryRun) { rep.stopped = "dry run"; return rep; }
 
-    // tier first (the owner's order), then auctions ending soonest (a full read after the end may never come), private-first,
-    // then the anchor areas (Las Vegas first), newest-first last (search order is kept by the stable sort)
-    cands.sort(byDetailPriority);
+    // newest first: listings this run's search found unheld, then held summaries live on the feed by seen_at (2026-12-03);
+    // within each, and for the rest: tier (the owner's order), auctions ending soonest (a full read after the end may never
+    // come), private-first, then the anchor areas (Las Vegas first)
+    cands.sort(byLiveThenDetail);
     const todo = cands.slice(0, Math.min(maxItems, Math.max(0, spend())));
     await pool(todo, conc, async (c) => {
       if (client.calls >= budget + 2) return;
