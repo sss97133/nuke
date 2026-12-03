@@ -518,9 +518,11 @@ enum LedgerMapScale {
         return "\(v > 0 ? "▲" : "▼")\(abs(r))%"
     }
 
+    /// A tile prints the plain change of the counts beside it (old → new); the market-relative figure lives in the
+    /// details sheet as "vs market". Same words as the web map (nuke.ag, #4436), so one tile reads the same on both.
     static func moveText(_ m: Move) -> String {
         switch m {
-        case .move(let rel, _, _, _): return pct(rel)
+        case .move(_, let raw, _, _): return pct(raw)
         case .few(_, _, let why): return why == .share ? "mostly unmeasured houses" : "too few sales"
         case .none: return ""
         }
@@ -528,11 +530,14 @@ enum LedgerMapScale {
 
     static func moveTextShort(_ m: Move) -> String {
         switch m {
-        case .move(let rel, _, _, _): return pct(rel)
+        case .move(_, let raw, _, _): return pct(raw)
         case .few(_, _, let why): return why == .share ? "unmeasured" : "few sales"
         case .none: return ""
         }
     }
+
+    static let calloutFloor = 100
+    static var calloutFloorText: String { "among makes with \(calloutFloor)+ sales in both windows" }
 
     static func callouts(_ nodes: [LedgerNode], base: Baseline?) -> [Callout] {
         struct Scored {
@@ -541,18 +546,17 @@ enum LedgerMapScale {
             let sold: Int
             let prior: Int
         }
+        // Ranked by the number the tile prints (the plain change), among makes with enough sales in both windows
+        // that the change means something; the floor is printed with the callouts (calloutFloorText).
         let moved: [Scored] = nodes.compactMap { n in
-            guard case .move(let rel, _, let sold, let prior) = relativeMove(n, base: base) else { return nil }
-            return Scored(node: n, rel: rel, sold: sold, prior: prior)
+            guard case .move(_, let raw, let sold, let prior) = relativeMove(n, base: base) else { return nil }
+            return Scored(node: n, rel: raw, sold: sold, prior: prior)
         }
-        let clear = moved.filter { s in
-            guard s.rel > -1.0, s.sold > 0, s.prior > 0 else { return false }
-            let se = sqrt(1.0 / Double(s.sold) + 1.0 / Double(s.prior))
-            return abs(log(1.0 + s.rel)) >= 2.0 * se
-        }
+        let clear = moved.filter { $0.sold >= calloutFloor && $0.prior >= calloutFloor }
         var out: [Callout] = []
-        let gain = clear.filter { $0.rel > 0 }.max(by: { $0.rel < $1.rel })
-        let loss = clear.filter { $0.rel < 0 }.min(by: { $0.rel < $1.rel })
+        // A gain rounds above 0% and a drop below it; otherwise that callout is left out.
+        let gain = clear.filter { Int(($0.rel * 100).rounded()) > 0 }.max(by: { $0.rel < $1.rel })
+        let loss = clear.filter { Int(($0.rel * 100).rounded()) < 0 }.min(by: { $0.rel < $1.rel })
         let largest = moved.max(by: { ($0.node.usd_12m ?? 0) < ($1.node.usd_12m ?? 0) })
         if let g = gain {
             out.append(Callout(kind: .gain, name: g.node.name, rel: g.rel, sold: g.sold, prior: g.prior))
@@ -572,8 +576,8 @@ enum LedgerMapScale {
             return Color(.tertiarySystemFill)
         case .few:
             return Color(.secondarySystemFill)
-        case .move(let rel, _, _, _):
-            let clamped = max(-0.5, min(0.5, rel))
+        case .move(_, let raw, _, _):
+            let clamped = max(-0.5, min(0.5, raw))
             let t = abs(clamped) / 0.5
             if abs(clamped) < 0.03 {
                 return Color(.secondarySystemBackground)
@@ -3060,6 +3064,9 @@ struct LedgerMapView: View {
         if !items.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    Text(LedgerMapScale.calloutFloorText)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.tertiary)
                     ForEach(items) { c in
                         Button {
                             selectedMake = c.name
@@ -3958,8 +3965,8 @@ struct LedgerMapView: View {
             List {
                 Section(node.name) {
                     if case .move(let rel, let raw, let sold, let prior) = move {
-                        LabeledContent("Activity share vs measured cohort", value: LedgerMapScale.pct(rel))
-                        LabeledContent(moverHorizon.windowText, value: "\(prior.formatted()) → \(sold.formatted()) (\(LedgerMapScale.pct(raw)))")
+                        LabeledContent("Sales, \(moverHorizon.windowText)", value: "\(LedgerMapScale.pct(raw)) (\(prior.formatted()) → \(sold.formatted()))")
+                        LabeledContent("vs market", value: LedgerMapScale.pct(rel))
                     }
                     if let u = node.usd, u > 0 {
                         LabeledContent("Confirmed Sales", value: "\(node.count.formatted()) · \(LedgerMap.money(u))")
