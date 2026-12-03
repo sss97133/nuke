@@ -457,6 +457,36 @@ SELECT pg_temp.ok('board: a stale stored window falls back to the live aggregate
   (SELECT (b->>'population_as_of')::timestamptz = now() FROM (SELECT public.classified_ask_board(p_hours => 72) b) x));
 RESET ROLE;
 
+-- 20261203194100: Craigslist search cards. A sighting clock caps a card episode; rows without it are unchanged.
+\ir ../migrations/20261203194100_craigslist_search_card_asks.sql
+\ir ../migrations/20261203194100_craigslist_search_card_asks.sql
+SELECT pg_temp.ok('cards: one config row, one job',
+  (SELECT count(*) FROM public.platform_config WHERE config_key = 'craigslist_cards') = 1
+  AND (SELECT count(*) FROM cron.job WHERE jobname = 'craigslist-search-cards' AND schedule = '1-59/5 * * * *') = 1);
+SELECT pg_temp.ok('cards: a sighting holds its stated hours from the newest witness',
+  public.classified_ask_live_until(now() - interval '100 hours',
+    jsonb_build_object('last_checked_at', (now() - interval '10 hours')::text, 'sighting_live_hours', 72), 745)
+  = (SELECT least(now() - interval '10 hours', now()) + interval '72 hours'));
+SELECT pg_temp.ok('cards: a sighting not re-stamped expires',
+  public.classified_ask_live_until(now() - interval '80 hours',
+    jsonb_build_object('last_checked_at', (now() - interval '80 hours')::text, 'sighting_live_hours', 72), 745) < now());
+SELECT pg_temp.ok('cards: a row without the key keeps the rule hours',
+  public.classified_ask_live_until(now() - interval '80 hours', '{}'::jsonb, 745)
+  = now() - interval '80 hours' + interval '745 hours');
+SELECT pg_temp.ok('cards: a sighting longer than the rule is cut to the rule',
+  public.classified_ask_live_until(now() - interval '1 hour', '{"sighting_live_hours": 500}'::jsonb, 168)
+  = now() - interval '1 hour' + interval '168 hours');
+SELECT pg_temp.ok('cards: junk sighting values are ignored',
+  public.classified_ask_live_until(now() - interval '1 hour', '{"sighting_live_hours": "0"}'::jsonb, 168)
+    = now() - interval '1 hour' + interval '168 hours'
+  AND public.classified_ask_live_until(now() - interval '1 hour', '{"sighting_live_hours": "9999"}'::jsonb, 168)
+    = now() - interval '1 hour' + interval '168 hours'
+  AND public.classified_ask_live_until(now() - interval '1 hour', '{"sighting_live_hours": "x"}'::jsonb, 168)
+    = now() - interval '1 hour' + interval '168 hours');
+SELECT pg_temp.ok('cards: a stated end still cuts a sighting',
+  public.classified_ask_live_until(now() - interval '1 hour',
+    jsonb_build_object('sighting_live_hours', 72, 'listing_ends_at', (now() + interval '5 hours')::text), 745)
+  = now() + interval '5 hours');
 -- 20261203194300: the fold is vacuumed at 2% so index-only board scans stay index-only.
 \ir ../migrations/20261203194300_classified_asks_live_autovacuum.sql
 \ir ../migrations/20261203194300_classified_asks_live_autovacuum.sql

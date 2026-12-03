@@ -27,6 +27,7 @@
  *     (last_error / error_count) -- a silent 0 is a lie.
  */
 
+import { runCraigslistCards } from "./cards.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
@@ -1267,9 +1268,10 @@ Deno.serve(async (req) => {
     let feedId: string | null = null;
     let batchSize = 10;
     let force = false;
+    let body: Record<string, any> = {};
 
     try {
-      const body = await req.json();
+      body = await req.json();
       source = body.source || null;
       feedId = body.feed_id || null;
       batchSize = body.batch_size ?? 10;
@@ -1277,6 +1279,28 @@ Deno.serve(async (req) => {
       excludeSource = typeof body.exclude_source === "string" ? body.exclude_source : null;
     } catch (_) {
       /* no body is fine */
+    }
+
+    // Craigslist asks from the stored search cards (./cards.ts): no Craigslist request, its own config and cursor.
+    if (body?.action === "cards") {
+      const { data: cfgRow, error: cfgError } = await supabase.from("platform_config")
+        .select("config_value").eq("config_key", "craigslist_cards").maybeSingle();
+      if (cfgError) throw new Error("craigslist_cards config unavailable");
+      const report = await runCraigslistCards({
+        supabase,
+        gate: async () => {
+          const r = await supabase.rpc("firecrawl_io_gate");
+          return r.error || !r.data ? { open: false, error: r.error?.message ?? "no answer" } : r.data;
+        },
+        ingest: async (input) => {
+          const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/ingest`, { // guardrail-allow: raw-fetch (our own function)
+            method: "POST", headers: { Authorization: `Bearer ${projectSecretKey()}`, apikey: projectSecretKey()!, "Content-Type": "application/json" },
+            body: JSON.stringify(input), signal: AbortSignal.timeout(40_000),
+          });
+          return await r.json().catch(() => ({ status: "error", error: `ingest HTTP ${r.status} (non-JSON body)` }));
+        },
+      }, cfgRow?.config_value ?? {});
+      return new Response(JSON.stringify(report), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
     const { data: control, error: controlError } = await supabase.from("platform_config")

@@ -33,6 +33,7 @@ import { type CraigslistCapture, pickCapture } from "../_shared/craigslistAttrib
 import { type CaptureLanding, landCraigslistCapture, ledgerFields } from "./craigslistCapture.ts";
 import { vinMakeConflict } from "./vinGate.ts";
 import { classifiedListingId, classifiedPlatform, landClassifiedListing } from "./classifiedEvent.ts";
+import { type CardLanding, landCraigslistCard, validCard } from "./craigslistCard.ts";
 import { findCraigslistRepost } from "./repostMatch.ts";
 import { slugStubRejection } from "./slugStub.ts";
 import { parseVehicleTitle, type ParsedVehicle } from "./vehicleTitle.ts";
@@ -460,7 +461,7 @@ async function recordConditionObservation(
 async function matchOrCreateVehicle(
   parsed: ParsedVehicle & VehicleEnrichment,
   platform?: string | null,
-  opts?: { identityUncertain?: boolean; extractorVehicleId?: string; ccReplay?: boolean },
+  opts?: { identityUncertain?: boolean; extractorVehicleId?: string; ccReplay?: boolean; withoutListingUrl?: boolean },
 ): Promise<MatchResult> {
   // Only tryAutoEnrich's successful database read-back supplies this id. The
   // source writer has already resolved and written the entity; do not create
@@ -710,8 +711,10 @@ async function matchOrCreateVehicle(
       vehicleData.state = state;
     }
   }
+  // A Craigslist card leaves listing_url empty: the poller reads a URL on vehicles.listing_url as already read, and the
+  // detail ingest must still reach the post (it matches this vehicle by the card episode's URL, Tier 2b).
+  if (canonicalUrl && !opts?.withoutListingUrl) vehicleData.listing_url = canonicalUrl;
   if (canonicalUrl) {
-    vehicleData.listing_url = canonicalUrl;
     if (platform && platform !== "unknown" && platform !== "manual") {
       vehicleData.listing_source = platform;
     }
@@ -1178,6 +1181,8 @@ async function tryAutoEnrich(url: string, platform: string, ccPin?: CcSnapshotPi
 
 interface IngestInput {
   cc_snapshot?: CcSnapshotPin;
+  /** A Craigslist search card (poll-listing-feeds/cards.ts): land from the card alone, no share resolution, no detail fetch. */
+  craigslist_card?: unknown;
   url?: string;
   text?: string;
   year?: number;
@@ -1209,6 +1214,8 @@ interface IngestInput {
 }
 
 interface IngestResult {
+  /** Craigslist search card only: how its listing episode and place landed. */
+  card_landing?: { event: string; place: string };
   dealer_receipt?: Record<string, unknown>;
   gateway_receipt?: Record<string, unknown>;
   mccormick_receipt?: Record<string, unknown>;
@@ -1275,6 +1282,11 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Strict boolean: a JSON string "false" must not silently turn a real ingest
     // into a preview (refuter finding, 2026-07-12).
     const isPreview = input.preview === true;
+    const craigslistCard = input.craigslist_card != null ? validCard(input.url, input.craigslist_card) : null;
+    if (input.craigslist_card != null) {
+      if (!craigslistCard || isPreview) return { status: "rejected", reason: "craigslist_card_invalid", source: "craigslist" };
+      input.enrich = false;
+    }
 
     // Callers post arbitrary JSON — normalize before anything reads it.
     input.location = normalizeLocation(input.location) ?? undefined;
@@ -1300,7 +1312,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       // Resolve a Craigslist share link once. Failure returns to the intake
       // ledger/backoff before detail enrichment; it must not retry the same
       // denied page through another extractor. Preview stays zero-fetch/write.
-      if (platform === "craigslist" && CRAIGSLIST_SHARE_RE.test(input.url) && !isPreview) {
+      if (platform === "craigslist" && CRAIGSLIST_SHARE_RE.test(input.url) && !isPreview && !craigslistCard) {
         const resolution = await resolveCraigslistShareUrl(input.url);
         if (!resolution.url) {
           return { status: "rejected", reason: `enrichment_failed: ${resolution.error}`,
@@ -1744,7 +1756,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       bodyStyle: input.body_style,
       titleStatus: input.title_status,
       sellerName: input.seller_name,
-    }, platform, { identityUncertain, extractorVehicleId, ccReplay: !!ccPin });
+    }, platform, { identityUncertain, extractorVehicleId, ccReplay: !!ccPin, withoutListingUrl: !!craigslistCard });
 
     if (ccCapture) ccReceipt = await landCollectingCarsCapture(supabaseAdmin, ccCapture, match.vehicleId);
     if (dealerCapture) dealerReceipt = await landDealerCapture(supabaseAdmin, dealerCapture, match.vehicleId);
@@ -1781,6 +1793,16 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
           },
         },
       );
+    }
+
+    // A Craigslist search card: its own listing episode (keyed by the share token) and its place.
+    let cardLanding: CardLanding | null = null;
+    if (craigslistCard && platform === "craigslist" && match.vehicleId) {
+      cardLanding = await landCraigslistCard(supabaseAdmin, {
+        vehicleId: match.vehicleId, listingUrl: listingUrl ?? input.url ?? "", card: craigslistCard,
+        price: typeof input.price === "number" ? input.price : null,
+      });
+      if (cardLanding.listing_event.action === "error") console.error(`[ingest] craigslist card event ${match.vehicleId}: ${(cardLanding.listing_event as any).error}`);
     }
 
     // ClassicCars and KSL: the same listing projection Craigslist lands, so the classified board can read them.
@@ -2015,6 +2037,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       ...(dealerReceipt ? { dealer_receipt: dealerReceipt } : {}),
       ...(ccReceipt ? { collecting_cars_receipt: ccReceipt } : {}),
       ...(capture ? { listing_capture: ledgerFields(capture, landing) } : {}),
+      ...(cardLanding ? { card_landing: { event: cardLanding.listing_event.action, place: cardLanding.place } } : {}),
     };
   } catch (err: any) {
     return {
