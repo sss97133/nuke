@@ -144,6 +144,17 @@ enum ExploreFeedFreshness {
     /// How many classified_ask_board pages to walk to fill an unseen refresh batch.
     static let refreshAskFillPages = 5
 
+    /// The line a pull-to-refresh shows: the board's count of asks first seen after the newest card this person was
+    /// shown (`ingestCursor`, sent as p_new_since). Nil when the board gave no count (first look, older board).
+    static func newSinceLine(_ count: Int?) -> String? {
+        guard let count, count >= 0 else { return nil }
+        switch count {
+        case 0: return "No new listings since your last look"
+        case 1: return "1 new listing since your last look"
+        default: return "\(count.formatted()) new listings since your last look"
+        }
+    }
+
     /// Newest ingest first; cards with no ingest stamp go last; id breaks ties so the order is stable.
     static func sortByIngest(_ items: [ExploreFeedItem]) -> [ExploreFeedItem] {
         items.sorted { a, b in

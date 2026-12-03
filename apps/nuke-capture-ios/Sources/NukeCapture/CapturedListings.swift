@@ -56,6 +56,10 @@ enum CapturedListings {
         "craigslist": "Craigslist", "facebook_marketplace": "Facebook Marketplace", "ksl": "KSL",
         "bat": "Bring a Trailer", "bring_a_trailer": "Bring a Trailer", "cars_and_bids": "Cars & Bids",
         "mecum": "Mecum", "barrett_jackson": "Barrett-Jackson", "barrettjackson": "Barrett-Jackson",
+        // The other platforms classified_ask_sources admits (20261203021100).
+        "ebay_motors": "eBay Motors", "classiccars": "ClassicCars.com", "GR Auto Gallery": "GR Auto Gallery",
+        "Streetside Classics": "Streetside Classics", "www.gatewayclassiccars.com": "Gateway Classic Cars",
+        "gatewayclassiccars": "Gateway Classic Cars",
     ]
     static func sourceName(_ platform: String) -> String { names[platform] ?? platform }
 
@@ -63,6 +67,9 @@ enum CapturedListings {
         "craigslist": "craigslist.org", "facebook_marketplace": "facebook.com", "ksl": "ksl.com",
         "bat": "bringatrailer.com", "bring_a_trailer": "bringatrailer.com", "cars_and_bids": "carsandbids.com",
         "mecum": "mecum.com", "barrettjackson": "barrett-jackson.com", "barrett_jackson": "barrett-jackson.com",
+        "ebay_motors": "ebay.com", "classiccars": "classiccars.com", "GR Auto Gallery": "grautogallery.com",
+        "Streetside Classics": "streetsideclassics.com", "www.gatewayclassiccars.com": "gatewayclassiccars.com",
+        "gatewayclassiccars": "gatewayclassiccars.com",
     ]
     private static let paths: [String: String] = [
         "craigslist": #"^(?:/view/d/[\w-]+/[a-zA-Z0-9]+|/\w+/d/[\w-]+/\d+\.html)/?$"#,
@@ -72,6 +79,12 @@ enum CapturedListings {
         "cars_and_bids": #"^/auctions/[\w-]+(?:/[\w-]+)?/?$"#,
         "mecum": #"^/lots/\d+/[\w-]+/?$"#,
         "barrettjackson": #"^/[\w-]+/docket/vehicle/[\w-]+/?$"#, "barrett_jackson": #"^/[\w-]+/docket/vehicle/[\w-]+/?$"#,
+        "ebay_motors": #"^/itm/\d+/?$"#,
+        "classiccars": #"^/listings/view/\d+(?:/[\w-]+)?/?$"#,
+        "GR Auto Gallery": #"^/vehicles/[\w-]+/[\w-]+/?$"#,
+        "Streetside Classics": #"^/vehicles/[\w-]+/[\w-]+/?$"#,
+        "www.gatewayclassiccars.com": #"^/vehicles/[\w-]+/\d+/[\w-]+/?$"#,
+        "gatewayclassiccars": #"^/vehicles/[\w-]+/\d+/[\w-]+/?$"#,
     ]
 
     /// A host alone cannot qualify an unresolved row; the path must be a listing path too.
@@ -506,10 +519,15 @@ struct AskBoard: Decodable, Equatable {
     let population: AskPopulation
     let price_population: AskPricePopulation?
     let rows: [AskRow]
+    /// The keyset for the following newest-first page (classified_ask_board 20261203021200); nil at the end, or from
+    /// a board that pages by offset only.
+    var next: AskCursor? = nil
+    /// Matching asks first seen after `p_new_since`, when it was sent.
+    var new_since: Int? = nil
 
     private enum CodingKeys: String, CodingKey {
         case as_of, since, window_hours, matching, newest_at, newest_seen_at
-        case tier, sort, population, price_population, rows, asks
+        case tier, sort, population, price_population, rows, asks, next, new_since
     }
 
     init(from decoder: Decoder) throws {
@@ -527,8 +545,11 @@ struct AskBoard: Decodable, Equatable {
         self.rows = (try? c.decode([AskRow].self, forKey: .rows))
             ?? (try? c.decode([AskRow].self, forKey: .asks))
             ?? []
+        self.next = try? c.decodeIfPresent(AskCursor.self, forKey: .next)
+        self.new_since = try? c.decodeIfPresent(Int.self, forKey: .new_since)
     }
 
+    /// Optional keys are left out of the request when nil, so a board without the newer arguments still answers.
     private struct Params: Encodable {
         let p_hours: Int
         let p_lat: Double?
@@ -539,12 +560,18 @@ struct AskBoard: Decodable, Equatable {
         let p_sort: String
         let p_limit: Int
         let p_offset: Int
+        let p_regions: [String]?
+        let p_before_listed_at: String?
+        let p_before_id: String?
+        let p_new_since: String?
     }
 
     /// `lat`, `lng` and `radiusMiles` narrow the read to a place (the RPC's p_lat / p_lng / p_radius_mi); all
-    /// three nil is the whole market, as before.
+    /// three nil is the whole market, as before. `before` pages newest-first by keyset (offset is then 0);
+    /// `regions` keeps asks listed in those region codes; `newSince` asks the board to count asks first seen after it.
     static func fetch(hours: Int = 72, tier: AskTier? = nil, band: Bool = false, sort: AskSort = .newest, limit: Int = 60, offset: Int = 0,
-                      lat: Double? = nil, lng: Double? = nil, radiusMiles: Int? = nil) async throws -> AskBoard {
+                      lat: Double? = nil, lng: Double? = nil, radiusMiles: Int? = nil,
+                      regions: [String]? = nil, before: AskCursor? = nil, newSince: Date? = nil) async throws -> AskBoard {
         try await SupabaseService.client
             .rpc("classified_ask_board", params: Params(
                 p_hours: hours,
@@ -555,11 +582,21 @@ struct AskBoard: Decodable, Equatable {
                 p_tier: tier?.rawValue,
                 p_sort: sort.rawValue,
                 p_limit: limit,
-                p_offset: offset
+                p_offset: before == nil ? offset : 0,
+                p_regions: regions.flatMap { $0.isEmpty ? nil : $0 },
+                p_before_listed_at: before?.listed_at,
+                p_before_id: before?.id,
+                p_new_since: newSince.map { ISO8601DateFormatter().string(from: $0) }
             ))
             .execute()
             .value
     }
+}
+
+/// Where the next newest-first page of classified_ask_board starts: after this (listed_at, event id).
+struct AskCursor: Decodable, Equatable {
+    let listed_at: String
+    let id: String
 }
 
 struct AskPlacement: Equatable {

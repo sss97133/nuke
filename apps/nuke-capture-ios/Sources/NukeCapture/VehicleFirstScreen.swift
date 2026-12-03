@@ -79,6 +79,10 @@ enum VehicleFirstScreen {
         "ksl": "ksl", "kslcars": "ksl",
         "mecum": "mecum",
         "barrettjackson": "barrett-jackson",
+        "ebaymotors": "ebay-motors", "ebay": "ebay-motors",
+        "classiccarscom": "classiccars-com",
+        "gatewayclassiccars": "gateway-classic-cars",
+        "streetsideclassics": "streetside-classics",
     ]
 }
 
