@@ -1,6 +1,6 @@
 -- idx_vehicle_events_listing_updated: the change stream of listing events, keyed (updated_at, id).
 --
--- WHY. classified_asks_live (20261203021100) is a fold of the asks that are live now, one row per vehicle. Its job walks
+-- WHY. classified_asks_live (20261203051500) is a fold of the asks that are live now, one row per vehicle. Its job walks
 -- listing events in (updated_at, id) order from a cursor, so a new listing (updated_at defaults to now()), a re-read
 -- (eBay revisit, Craigslist re-check and the Marketplace lander all stamp updated_at) and an ending reach the fold within a
 -- minute. vehicle_events has no index on updated_at; without one each run would scan the ~400K listing rows of a 4.4 GB heap.
@@ -25,7 +25,7 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_vehicle_events_listing_updated
   WHERE event_type = 'listing';
 
 COMMENT ON INDEX public.idx_vehicle_events_listing_updated IS
-'Listing events in change order (20261203021000): the classified_asks_live fold job walks (updated_at, id) from its cursor.';
+'Listing events in change order (20261203051300): the classified_asks_live fold job walks (updated_at, id) from its cursor.';
 
 RESET statement_timeout;
 RESET lock_timeout;

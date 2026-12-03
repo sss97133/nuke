@@ -1,5 +1,5 @@
--- Isolated PostgreSQL 17 contract for 20261203021000_vehicle_events_listing_updated_index.sql and
--- 20261203021100_classified_asks_live_fold.sql (the classified_ask_sources rule rows, the classified_asks_live fold and its
+-- Isolated PostgreSQL 17 contract for 20261203051300_vehicle_events_listing_updated_index.sql and
+-- 20261203051500_classified_asks_live_fold.sql (the classified_ask_sources rule rows, the classified_asks_live fold and its
 -- job). Synthetic rows only; never production. Run from the repo root in an empty disposable dm_asks_live_* database:
 --   createdb dm_asks_live_ci
 --   psql -X -v ON_ERROR_STOP=1 -d dm_asks_live_ci -f supabase/sql/test_classified_asks_live.sql
@@ -78,10 +78,10 @@ CREATE FUNCTION public.compute_taste_score(p_title text, p_parsed_year integer, 
 AS $$ SELECT CASE WHEN lower(p_parsed_make) = 'chevrolet' THEN 70 ELSE 10 END::smallint $$;
 
 \ir ../migrations/20261201125000_classified_listing_seen_at_index.sql
-\ir ../migrations/20261203021000_vehicle_events_listing_updated_index.sql
-\ir ../migrations/20261203021000_vehicle_events_listing_updated_index.sql
-\ir ../migrations/20261203021100_classified_asks_live_fold.sql
-\ir ../migrations/20261203021100_classified_asks_live_fold.sql
+\ir ../migrations/20261203051300_vehicle_events_listing_updated_index.sql
+\ir ../migrations/20261203051300_vehicle_events_listing_updated_index.sql
+\ir ../migrations/20261203051500_classified_asks_live_fold.sql
+\ir ../migrations/20261203051500_classified_asks_live_fold.sql
 
 SELECT pg_temp.ok('rule rows: nine platforms, eBay and dealers need a price, craigslist does not',
   (SELECT count(*) FROM public.classified_ask_sources) = 9

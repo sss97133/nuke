@@ -29,7 +29,7 @@
 --     row anon can read (confidence >= 0.50). What the listing observation itself says (miles, odometer, title, condition)
 --     is NOT folded: the board reads it for its page rows under the caller's own row security, as before.
 --   classified_asks_live_refold() (job 'classified-asks-live-fold', every minute, 50 s): walks listing events in
---     (updated_at, id) order from its cursor (idx_vehicle_events_listing_updated, 20261203021000), two minutes behind now
+--     (updated_at, id) order from its cursor (idx_vehicle_events_listing_updated, 20261203051300), two minutes behind now
 --     so late commits are not skipped; re-folds the vehicles whose event could be live or is in the fold; re-folds the
 --     longest-unfolded fold rows (reverify); drops rows whose live_until passed; measures one stale source a run.
 --     Config in platform_config 'classified_asks_live_fold' (an admin may edit it; the job clamps what it reads), state in
@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS public.classified_ask_sources (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE public.classified_ask_sources IS
-'Rule rows (20261203021100): which vehicle_events.source_platform values are asks on the classified board, and how long an ask stays live without a re-read (live_hours: the source''s observed listing lifetime at lifetime_quantile once it has min_endings ended listings, else fallback_live_hours). Measured by classified_ask_sources_measure(); applied by classified_asks_live_refold().';
+'Rule rows (20261203051500): which vehicle_events.source_platform values are asks on the classified board, and how long an ask stays live without a re-read (live_hours: the source''s observed listing lifetime at lifetime_quantile once it has min_endings ended listings, else fallback_live_hours). Measured by classified_ask_sources_measure(); applied by classified_asks_live_refold().';
 ALTER TABLE public.classified_ask_sources ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS classified_ask_sources_read ON public.classified_ask_sources;
 CREATE POLICY classified_ask_sources_read ON public.classified_ask_sources FOR SELECT TO anon, authenticated USING (true);
@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS public.classified_asks_live (
   folded_at timestamptz NOT NULL DEFAULT now()
 ) WITH (toast_tuple_target = 128);
 COMMENT ON TABLE public.classified_asks_live IS
-'Fold (20261203021100): per vehicle, its newest live classified ask under classified_ask_sources, with the board''s shaped values and card. Public rows only. Written only by classified_asks_live_refold() (job classified-asks-live-fold); read by classified_ask_board. card is toasted out of line so the population scan reads a narrow heap.';
+'Fold (20261203051500): per vehicle, its newest live classified ask under classified_ask_sources, with the board''s shaped values and card. Public rows only. Written only by classified_asks_live_refold() (job classified-asks-live-fold); read by classified_ask_board. card is toasted out of line so the population scan reads a narrow heap.';
 CREATE INDEX IF NOT EXISTS classified_asks_live_listed ON public.classified_asks_live (listed_at DESC, event_id DESC);
 CREATE INDEX IF NOT EXISTS classified_asks_live_seen ON public.classified_asks_live (seen_at DESC);
 CREATE INDEX IF NOT EXISTS classified_asks_live_region ON public.classified_asks_live (region_code, listed_at DESC);
@@ -168,7 +168,7 @@ AS $fn$
                THEN (p_metadata->>'listing_ends_at')::timestamptz END AS ends) t) w
 $fn$;
 COMMENT ON FUNCTION public.classified_ask_live_until(timestamptz, jsonb, integer) IS
-'20261203021100: the newest witness of a listing event (seen-at, metadata.last_checked_at, metadata.source_observed_at; never after now) plus the source''s live_hours, cut at metadata.listing_ends_at unless the source was read again after that end.';
+'20261203051500: the newest witness of a listing event (seen-at, metadata.last_checked_at, metadata.source_observed_at; never after now) plus the source''s live_hours, cut at metadata.listing_ends_at unless the source was read again after that end.';
 
 -- The board's shaping pipeline (20261201125100: shaped, known, placed, scored) over the given vehicles' live asks, as fold rows.
 CREATE OR REPLACE FUNCTION public.classified_asks_live_compute(p_vehicle_ids uuid[])
@@ -324,7 +324,7 @@ AS $fn$
   FROM scored s
 $fn$;
 COMMENT ON FUNCTION public.classified_asks_live_compute(uuid[]) IS
-'20261203021100: fold rows for the given vehicles: each vehicle''s newest live ask under classified_ask_sources, shaped as classified_ask_board shapes it (public rows and anon-readable places only). Read-only; called by classified_asks_live_refold().';
+'20261203051500: fold rows for the given vehicles: each vehicle''s newest live ask under classified_ask_sources, shaped as classified_ask_board shapes it (public rows and anon-readable places only). Read-only; called by classified_asks_live_refold().';
 
 -- Observed listing lifetime per source: ended_at - created_at of its ended listing events created in the last 90 days.
 CREATE OR REPLACE FUNCTION public.classified_ask_sources_measure(p_platform text)
@@ -356,7 +356,7 @@ REVOKE ALL ON FUNCTION public.classified_ask_sources_measure(text) FROM PUBLIC, 
 INSERT INTO public.platform_config (config_key, config_value, description)
 VALUES ('classified_asks_live_fold',
         '{"enabled": true, "scan_events": 8000, "fold_vehicles": 1500, "reverify_vehicles": 500, "lag_seconds": 120, "start_days": 45, "pause_minutes_before_close": 5}'::jsonb,
-        'classified_asks_live_fold_v1: rules for the job classified-asks-live-fold (20261203021100). scan_events: listing events read past the cursor per run (100..20000). fold_vehicles: vehicles re-folded from that scan per run (10..3000). reverify_vehicles: longest-unfolded fold rows re-folded per run (0..3000). lag_seconds: the cursor stays this far behind now (30..3600). start_days: where a new cursor starts (1..90). pause_minutes_before_close: no run while a monitored live auction ends within that many minutes (0..120). enabled: false stops runs.'),
+        'classified_asks_live_fold_v1: rules for the job classified-asks-live-fold (20261203051500). scan_events: listing events read past the cursor per run (100..20000). fold_vehicles: vehicles re-folded from that scan per run (10..3000). reverify_vehicles: longest-unfolded fold rows re-folded per run (0..3000). lag_seconds: the cursor stays this far behind now (30..3600). start_days: where a new cursor starts (1..90). pause_minutes_before_close: no run while a monitored live auction ends within that many minutes (0..120). enabled: false stops runs.'),
        ('classified_asks_live_fold_state', '{"runs": 0, "rows_upserted": 0, "rows_removed": 0}'::jsonb,
         'classified_asks_live_fold_v1: state of the job classified-asks-live-fold, written only by classified_asks_live_refold().')
 ON CONFLICT (config_key) DO NOTHING;
@@ -499,7 +499,7 @@ $fn$;
 REVOKE ALL ON FUNCTION public.classified_asks_live_refold() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.classified_asks_live_compute(uuid[]) FROM PUBLIC, anon, authenticated;
 COMMENT ON FUNCTION public.classified_asks_live_refold() IS
-'20261203021100: one run of the job classified-asks-live-fold: expire, walk the listing change stream from the cursor, re-fold candidate and longest-unfolded vehicles, measure one stale source. Config/state in platform_config classified_asks_live_fold[_state].';
+'20261203051500: one run of the job classified-asks-live-fold: expire, walk the listing change stream from the cursor, re-fold candidate and longest-unfolded vehicles, measure one stale source. Config/state in platform_config classified_asks_live_fold[_state].';
 
 CREATE OR REPLACE FUNCTION public.classified_asks_live_gauge()
 RETURNS jsonb
