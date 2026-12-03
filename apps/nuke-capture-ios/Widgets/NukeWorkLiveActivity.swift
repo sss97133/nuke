@@ -2,10 +2,9 @@
 // Dynamic Island (compact, minimal, expanded). Pure drawing: the app decides every value
 // (NukeWorkAttributes.ContentState). A tap anywhere opens the app on the per-photo list.
 //
-// One element: a liquid-glass marble. While work runs, the photo the server read last sits behind
-// it, bent at the rim the way glass bends it; its light walks round the edge one step per update
-// (`beat`). No percent and no counts in the island (owner, 2026-12-03: the 0% and jumping totals
-// said nothing). Not `.glassEffect()`: the island is black, so system glass has nothing to refract.
+// One element: a round marble holding the photo the server read last, drifting one step per update
+// (`beat`). The Lock Screen card is left untinted so the system renders it as Liquid Glass. No percent and no counts
+// in the island (owner, 2026-12-03: the 0% and jumping totals said nothing).
 
 import ActivityKit
 import SwiftUI
@@ -16,7 +15,8 @@ struct NukeWorkLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: NukeWorkAttributes.self) { context in
             NukeWorkLockScreenView(state: context.state, isStale: context.isStale)
-                .activityBackgroundTint(Color.black.opacity(0.55))
+                // No tint: the system draws the Lock Screen card as Liquid Glass itself.
+                .activityBackgroundTint(nil)
                 .activitySystemActionForegroundColor(.white)
                 .widgetURL(NukeWorkFormat.deepLink)
         } dynamicIsland: { context in
@@ -81,37 +81,54 @@ struct NukeWorkCaption: View {
     }
 }
 
-/// The liquid-glass marble. The app renders the optics (GlassOrbRenderer: refraction, color split, rim
-/// light) and sends the bitmap; this view only places it, cross-fading from beat to beat. Without a
-/// bitmap (older app build) it draws a clear ring rather than inventing glass.
+/// The marble: the photo the server read last, or before one lands, soft color (MeshGradient), drifting
+/// one step per update (`beat`). Not glass: `glassEffect` draws nothing inside a Live Activity (checked
+/// on the iOS 26.5 simulator 2026-12-03: compact, expanded and Lock Screen). The Lock Screen card is the
+/// system's own glass (untinted).
 struct GlassMarble: View {
     let state: NukeWorkAttributes.ContentState
     var size: CGFloat
 
-    private var orb: UIImage? { state.orb.flatMap(UIImage.init(data:)) }
+    private var beat: Int { state.beat ?? 0 }
+    private var photo: UIImage? { state.photo.flatMap(UIImage.init(data:)) }
+    private var drift: CGSize {
+        let a = Double(beat) * 2.399963
+        return state.phase == .done ? .zero : CGSize(width: cos(a) * size * 0.08, height: sin(a) * size * 0.08)
+    }
 
     var body: some View {
         ZStack {
-            if let orb {
-                Image(uiImage: orb)
-                    .resizable()
-                    .interpolation(.high)
-                    .id(state.beat ?? 0)
-                    .transition(.opacity)
-            } else {
-                Circle().strokeBorder(Color.white.opacity(0.55), lineWidth: max(1, size * 0.04))
-            }
+            behind
+                .frame(width: size * 1.2, height: size * 1.2)
+                .offset(drift)
+                .frame(width: size, height: size)
+                .clipShape(Circle())
             if state.phase == .done {
                 Image(systemName: "checkmark")
-                    .font(.system(size: size * 0.42, weight: .bold))
+                    .font(.system(size: size * 0.4, weight: .bold))
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.6), radius: size * 0.05)
             }
         }
         .frame(width: size, height: size)
-        .clipShape(Circle())
-        .animation(.easeInOut(duration: 2), value: state.beat ?? 0)
+        .animation(.easeInOut(duration: 2), value: beat)
         .accessibilityLabel(state.phase == .done ? "Nuke finished" : "Nuke is working")
+    }
+
+    @ViewBuilder private var behind: some View {
+        if let photo {
+            Image(uiImage: photo).resizable().aspectRatio(contentMode: .fill)
+        } else {
+            let t = Float(beat % 8) / 8
+            MeshGradient(width: 3, height: 3, points: [
+                [0, 0], [0.5, 0], [1, 0],
+                [0, 0.5], [0.3 + 0.4 * t, 0.7 - 0.4 * t], [1, 0.5],
+                [0, 1], [0.5, 1], [1, 1],
+            ], colors: [
+                .purple, .pink, .orange,
+                .blue, .pink, .orange,
+                .indigo, .blue, .purple,
+            ])
+        }
     }
 }
 

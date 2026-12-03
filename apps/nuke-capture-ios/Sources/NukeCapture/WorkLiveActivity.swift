@@ -167,11 +167,21 @@ enum WorkLatestFrame {
         return UIImage(data: data)
     }
 
-    /// The marble for this beat: the glass over `photo` (or over drifting light), as activity-sized JPEG.
-    /// The light walks a quarter-ish turn every few beats, so consecutive frames cross-fade smoothly.
-    static func orb(photo: UIImage?, beat: Int) -> Data? {
-        GlassOrbRenderer.jpeg(GlassOrbRenderer.render(photo: photo, lightAngle: -2.3 + Double(beat) * 0.45,
-                                                      phase: Double(beat) * 0.35))
+    /// A square JPEG small enough to ride inside the activity state (≤ photoByteCap), or nil.
+    static func tinyJPEG(_ image: UIImage?) -> Data? {
+        guard let image else { return nil }
+        for (side, quality) in [(72.0, 0.6), (64.0, 0.45), (52.0, 0.35)] {
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            let square = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+                let k = max(side / image.size.width, side / image.size.height)
+                let w = image.size.width * k, h = image.size.height * k
+                image.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+            }
+            if let jpeg = square.jpegData(compressionQuality: quality),
+               jpeg.count <= NukeWorkAttributes.ContentState.photoByteCap { return jpeg }
+        }
+        return nil
     }
 }
 
@@ -210,8 +220,8 @@ final class WorkLiveActivityController {
     private var beater: Task<Void, Never>?
     private var framePoller: Task<Void, Never>?
     private var frame: WorkLatestFrame.Frame?
-    /// The last rendered marble and what it was rendered from (re-render only when beat or photo moves).
-    private var orbCache: (beat: Int, imageID: UUID?, data: Data?)?
+    /// The current photo, already shrunk for the activity state.
+    private var photoCache: (imageID: UUID?, data: Data?)?
 
     private init() {}
 
@@ -298,7 +308,7 @@ final class WorkLiveActivityController {
                 runSince = WorkLiveProgress.runStart(store.rows, now: now) ?? now
             }
             startMotion()
-            next.orb = currentOrb()
+            next.photo = currentPhoto()
             next.caption = frame?.caption
             next.beat = beat
             show(next)
@@ -311,10 +321,10 @@ final class WorkLiveActivityController {
 
     // MARK: Motion and the photo
 
-    private func currentOrb() -> Data? {
-        if let c = orbCache, c.beat == beat, c.imageID == frame?.imageID { return c.data }
-        let data = WorkLatestFrame.orb(photo: frame?.photo, beat: beat)
-        orbCache = (beat, frame?.imageID, data)
+    private func currentPhoto() -> Data? {
+        if let c = photoCache, c.imageID == frame?.imageID { return c.data }
+        let data = WorkLatestFrame.tinyJPEG(frame?.photo)
+        photoCache = (frame?.imageID, data)
         return data
     }
 
@@ -409,13 +419,13 @@ final class WorkLiveActivityController {
         stopMotion()
         let rows = store?.rows ?? []
         var done = WorkLiveProgress.doneState(rows: rows, since: runSince, last: lastSent)
-        done.orb = currentOrb()
+        done.photo = currentPhoto()
         done.caption = frame?.caption
         runSince = nil
         lastSent = nil
         lastSentAt = .distantPast
         frame = nil
-        orbCache = nil
+        photoCache = nil
         guard let activity else { return }
         self.activity = nil
         let content = ActivityContent(state: done, staleDate: nil)
@@ -455,7 +465,7 @@ enum WorkLiveActivitySample {
             let photo = await WorkLatestFrame.image(from: env["NUKE_DEBUG_WORK_ACTIVITY_THUMB"].flatMap(URL.init(string:)))
             var state = NukeWorkAttributes.ContentState(phase: mode == "done" ? .done : .analyzing, completed: 3, total: 17,
                                                         toUpload: 0, failed: 0, etaMinutes: nil, detail: "on 1977 Blazer K5")
-            state.orb = WorkLatestFrame.orb(photo: photo, beat: 0)
+            state.photo = WorkLatestFrame.tinyJPEG(photo)
             state.caption = "Engine bay"
             state.beat = 0
             guard let activity = try? Activity.request(attributes: NukeWorkAttributes(),
@@ -465,7 +475,6 @@ enum WorkLiveActivitySample {
             while true {
                 try? await Task.sleep(for: .seconds(WorkLiveActivityController.beatInterval))
                 state.beat = (state.beat ?? 0) + 1
-                state.orb = WorkLatestFrame.orb(photo: photo, beat: state.beat ?? 0)
                 await activity.update(.init(state: state, staleDate: nil))
             }
         }
