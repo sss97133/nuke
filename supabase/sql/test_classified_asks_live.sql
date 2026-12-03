@@ -487,6 +487,12 @@ SELECT pg_temp.ok('cards: a stated end still cuts a sighting',
   public.classified_ask_live_until(now() - interval '1 hour',
     jsonb_build_object('sighting_live_hours', 72, 'listing_ends_at', (now() + interval '5 hours')::text), 745)
   = now() + interval '5 hours');
+-- 20261203194300: the fold is vacuumed at 2% so index-only board scans stay index-only.
+\ir ../migrations/20261203194300_classified_asks_live_autovacuum.sql
+\ir ../migrations/20261203194300_classified_asks_live_autovacuum.sql
+SELECT pg_temp.ok('fold: vacuumed at 2% of rows, analyzed at 5%',
+  (SELECT reloptions @> ARRAY['autovacuum_vacuum_scale_factor=0.02', 'autovacuum_analyze_scale_factor=0.05']
+   FROM pg_class WHERE oid = 'public.classified_asks_live'::regclass));
 
 -- 20261203195100: the card run walks 12 pages, landings stay at 3.
 \ir ../migrations/20261203195100_craigslist_cards_canary_pages.sql
