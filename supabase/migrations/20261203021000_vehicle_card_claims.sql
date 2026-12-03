@@ -226,7 +226,7 @@ CREATE FUNCTION public.vehicle_card_face(p_vehicle_ids uuid[])
    headline_value text, headline_label text, headline_basis text,
    horsepower integer, torque integer,
    stats jsonb,
-   trim text, body text,
+   "trim" text, body text,
    photos integer, seen integer,
    vin_present boolean, vin_confidence integer,
    card_no integer, card_total integer,
