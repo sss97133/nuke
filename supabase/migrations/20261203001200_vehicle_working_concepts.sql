@@ -4,6 +4,16 @@
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 
+-- The two foreign keys take SHARE ROW EXCLUSIVE on public.vehicles, which waits on every open
+-- vehicles writer; ingest inserts there run for seconds, so one 3 s attempt lost twice
+-- (runs 47013689662, 47017704156). Each attempt waits at most 3 s, then retries (20 attempts, <90 s).
+DO $ddl$
+DECLARE done boolean := false;
+BEGIN
+  FOR i IN 1..20 LOOP
+    BEGIN
+      PERFORM set_config('lock_timeout', '3s', true);
+      EXECUTE $t$
 CREATE TABLE public.vehicle_working_concept_revisions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   vehicle_id uuid NOT NULL REFERENCES public.vehicles(id) ON DELETE CASCADE,
@@ -21,7 +31,17 @@ CREATE TABLE public.vehicle_working_concept_revisions (
   FOREIGN KEY (vehicle_id, author_id, previous_revision_id)
     REFERENCES public.vehicle_working_concept_revisions(vehicle_id, author_id, id),
   UNIQUE NULLS NOT DISTINCT (vehicle_id, author_id, previous_revision_id)
-);
+)
+      $t$;
+      done := true;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(0.5 + random());
+    END;
+  END LOOP;
+  IF NOT done THEN RAISE EXCEPTION 'could not lock public.vehicles for the foreign key after 20 attempts'; END IF;
+END
+$ddl$;
 
 COMMENT ON TABLE public.vehicle_working_concept_revisions IS
   'One immutable, signed-in publication action per vehicle and builder. A successor replaces its predecessor; an empty successor withdraws. Only current public proposals are readable through vehicle_working_concepts.';
