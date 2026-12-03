@@ -83,6 +83,18 @@ enum VehicleImageLoader {
         VehicleGalleryImage.eligible(SupabaseService.client.from(source).select(columns))
     }
 
+    /// A bounded preview in the vehicle gallery's capture order and visibility.
+    static func galleryPreview(vehicleId: String, limit: Int) async throws -> [VehicleGalleryImage] {
+        let viewer = SupabaseService.currentUserId
+        let photos: [VehicleGalleryImage] = try await gated()
+            .eq("vehicle_id", value: vehicleId)
+            .order("taken_at", ascending: false, nullsFirst: false)
+            .order("id", ascending: false)
+            .limit(limit).execute().value
+        guard !Task.isCancelled, SupabaseService.currentUserId == viewer else { throw CancellationError() }
+        return photos
+    }
+
     /// The exterior_body lead-image candidates, newest first (up to 200).
     static func heroCandidates(vehicleId: String) async throws -> [VehicleGalleryImage] {
         try await rows(key(vehicleId, "hero")) {

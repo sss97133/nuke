@@ -883,6 +883,7 @@ struct CountyZIPDrill: View {
     let searchingArea: Bool
     let searchAll: () -> Void
     @State private var showInfo = false
+    @State private var inspectingSearchMap = false
     @State private var showGaps = false
     @State private var showDates = false
     @State private var showReport = false
@@ -915,7 +916,7 @@ struct CountyZIPDrill: View {
     /// unless a date window is applied or the counts RPC is not deployed.
     private var windowFast: Bool { period != .all && period.isServerEligible && reader.activityAvailable != false }
     private var rowCounties: Set<String> {
-        if searchingArea, selectedZIP != nil, RecordedZIPSearch.isVehicleTerm(query) { return [] }
+        if hasAreaSearch && !inspectingSearchMap { return [] }
         if (period == .all && reader.countsAvailable == false) || (period != .all && !windowFast) { return Set(readCounties) }
         // Map selection and filters use the ZIP aggregates. Only an open evidence
         // destination needs every individual listing and its matched auction clock.
@@ -993,28 +994,18 @@ struct CountyZIPDrill: View {
         #endif
     }
 
+    private var hasAreaSearch: Bool {
+        searchingArea && selectedZIP != nil && RecordedZIPSearch.isVehicleTerm(query)
+    }
+
     var body: some View {
         let selectedGroup = displayedProjection?.window == period && displayedProjection?.make == make ? summary.groups.first { $0.id == selectedZIP } : nil
-        let showingResults = searchingArea && selectedZIP != nil && RecordedZIPSearch.isVehicleTerm(query)
-        GeometryReader { space in
-            let split = showingResults && exploreHasSideRail
-            let topInset: CGFloat = exploreHasSideRail ? 4 : 52
-            let previewWidth = max(0, min(space.size.width * 0.43, space.size.width - 296))
-            // Keep the selected geography visible with its matching cards. When the
-            // keyboard leaves little height, devote that space to the results.
-            let previewHeight: CGFloat = space.size.height >= 460 ? min(180, space.size.height * 0.23) : 0
+        let showingResults = hasAreaSearch && !inspectingSearchMap
+        let topInset: CGFloat = exploreHasSideRail ? 4 : 52
+        ZStack(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 mapCanvas
-                    .frame(width: split ? previewWidth : nil,
-                           height: showingResults && !split ? previewHeight + topInset : nil)
-                    .clipped()
-                    .accessibilityHidden(showingResults && !split && previewHeight == 0)
-                if showingResults, let zip = selectedZIP {
-                    RecordedZIPSearch(zip: zip, counties: selectedCounties(for: zip).sorted(), term: query, make: make,
-                                      window: period, showAllDates: { period = .all }, clear: { query = "" }, searchAll: searchAll)
-                        .padding(.leading, split ? previewWidth : 0)
-                        .padding(.top, split ? 0 : topInset + previewHeight)
-                } else {
+                if !showingResults {
                     VStack(alignment: .leading, spacing: 8) {
                         filterControls
                         mapReadout
@@ -1022,58 +1013,74 @@ struct CountyZIPDrill: View {
                     .padding(.horizontal, 12).padding(.top, topInset)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !showingResults && (selectedZIP != nil || !readCounties.isEmpty || failed || geometryFailed) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if let zip = selectedZIP {
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("ZIP \(zip)").font(.headline.monospacedDigit())
-                                Text(hasAreaTotal
-                                     ? NukeDisplay.count(counts[zip] ?? 0, "mapped match", "mapped matches")
-                                     : failed || geometryFailed ? "Area count unavailable" : "Reading ZIP count…")
-                                    .font(.caption).foregroundStyle(.secondary)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if selectedZIP != nil || !readCounties.isEmpty || failed || geometryFailed {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let zip = selectedZIP {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("ZIP \(zip)").font(.headline.monospacedDigit())
+                                    Text(hasAreaTotal
+                                         ? NukeDisplay.count(counts[zip] ?? 0, "mapped match", "mapped matches")
+                                         : failed || geometryFailed ? "Area count unavailable" : "Reading ZIP count…")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                                Button("Area activity") { showReport = true }
+                                    .buttonStyle(.glass).accessibilityLabel("Explore ZIP \(zip) activity")
+                                Button {
+                                    requestedZIP = nil
+                                    selectedZIP = nil
+                                } label: {
+                                    Image(systemName: "xmark").frame(minWidth: 44, minHeight: 44)
+                                }.accessibilityLabel("Clear ZIP selection")
                             }
-                            Spacer(minLength: 0)
-                            Button("Area activity") { showReport = true }
-                                .buttonStyle(.glass).accessibilityLabel("Explore ZIP \(zip) activity")
-                            Button {
-                                requestedZIP = nil
-                                selectedZIP = nil
-                            } label: {
-                                Image(systemName: "xmark").frame(minWidth: 44, minHeight: 44)
-                            }.accessibilityLabel("Clear ZIP selection")
+                        } else {
+                            HStack {
+                                Text(scale.needsPreciseEvidence ? "\(scale.rawValue) · current presence unknown" : "Select a ZIP on the map")
+                                    .font(.subheadline)
+                                Spacer(minLength: 4)
+                                Button("Coverage") { showGaps = true }.frame(minHeight: 44)
+                            }
                         }
-                    } else {
-                        HStack {
-                            Text(scale.needsPreciseEvidence ? "\(scale.rawValue) · current presence unknown" : "Select a ZIP on the map")
-                                .font(.subheadline)
-                            Spacer(minLength: 4)
-                            Button("Coverage") { showGaps = true }.frame(minHeight: 44)
-                        }
-                    }
-                    if failed || geometryFailed {
-                        HStack {
-                            Text(geometryFailed ? "ZIP boundaries unavailable" : "Some area evidence couldn’t load")
-                                .font(.caption)
-                            Spacer()
-                            Button("Retry") { retryRevision += 1 }.frame(minHeight: 44)
+                        if failed || geometryFailed {
+                            HStack {
+                                Text(geometryFailed ? "ZIP boundaries unavailable" : "Some area evidence couldn’t load")
+                                    .font(.caption)
+                                Spacer()
+                                Button("Retry") { retryRevision += 1 }.frame(minHeight: 44)
+                            }
                         }
                     }
+                    .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 4)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                    .padding(.horizontal, 12).padding(.bottom, 4)
                 }
-                .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 4)
-                .glassEffect(.regular, in: .rect(cornerRadius: 22))
-                .padding(.horizontal, 12).padding(.bottom, 4)
+            }
+            .accessibilityHidden(showingResults)
+            .allowsHitTesting(!showingResults)
+            if hasAreaSearch, let zip = selectedZIP {
+                RecordedZIPSearch(zip: zip, counties: selectedCounties(for: zip).sorted(), term: query, make: make,
+                                  window: period, showAllDates: { period = .all },
+                                  showMap: { inspectingSearchMap = true }, searchAll: searchAll)
+                    .padding(.top, topInset)
+                    .background(Color(.systemGroupedBackground))
+                    .opacity(showingResults ? 1 : 0)
+                    .accessibilityHidden(!showingResults)
+                    .allowsHitTesting(showingResults)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onSubmit(of: .search) { if searchingArea { searchZIP() } }
         .onChange(of: searchingArea) { _, scoped in
             if scoped && CountyLocationRow.zip(query) != nil { searchZIP() }
         }
         .onChange(of: query) { _, value in
+            inspectingSearchMap = false
             if searchingArea, CountyLocationRow.zip(value) != nil { searchZIP() }
+        }
+        .onChange(of: hasAreaSearch) { _, active in
+            if !active { inspectingSearchMap = false }
         }
         .sheet(isPresented: $showMakePicker) { MakePickerSheet(selected: $make, makes: availableMakes) }
         .sheet(isPresented: $showDates) { MapDateWindowPicker(window: $period, earliest: allRowsProjected ? earliest : nil, latest: allRowsProjected ? latest : nil,
@@ -1187,6 +1194,11 @@ struct CountyZIPDrill: View {
         ScrollView(.horizontal) {
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
+                    if hasAreaSearch {
+                        Button { inspectingSearchMap = false } label: {
+                            Label("Search results", systemImage: "list.bullet")
+                        }
+                    }
                     Button { showMakePicker = true } label: {
                         Label(make ?? "All makes", systemImage: "line.3.horizontal.decrease")
                     }

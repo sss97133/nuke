@@ -10,8 +10,9 @@ struct RecordedZIPSearch: View {
     let make: String?
     let window: MapObservationWindow
     let showAllDates: () -> Void
-    let clear: () -> Void
+    let showMap: () -> Void
     let searchAll: () -> Void
+    @Environment(\.exploreHasSideRail) private var wide
 
     struct Hit: Identifiable, Decodable {
         let vehicle: VehicleHeaderRow
@@ -77,41 +78,35 @@ struct RecordedZIPSearch: View {
         let pageReady = loaded == current
         let results = pageReady ? hits : []
         let failed = pageReady && failure
+        let showAlternatives = pageReady && !failed && results.isEmpty && window != .all && !otherRecords.isEmpty
+        let showDensity = results.count > 1 || (showAlternatives && otherRecords.count > 1)
         return ScrollView {
             VStack(alignment: .leading, spacing: NukeSpace.md) {
-                ViewThatFits(in: .horizontal) {
-                    HStack { scopeLinks }
-                    VStack(alignment: .leading, spacing: 4) { scopeLinks }
-                }
-                HStack {
-                    Text([make, window == .all ? "All recorded dates" : window.displayLabel + " · auction closes (UTC)"]
-                        .compactMap { $0 }.joined(separator: " · "))
-                        .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                    Spacer()
-                    if !results.isEmpty || (pageReady && !otherRecords.isEmpty) { ExploreSearchDensityControl() }
+                if !wide || showDensity {
+                    HStack {
+                        if !wide { scopeDates }
+                        Spacer(minLength: 0)
+                        if showDensity { ExploreSearchDensityControl() }
+                    }
                 }
 
                 if !pageReady {
                     ProgressView("Reading ZIP \(zip)").padding(.vertical, 8)
                 } else if failed {
                     Text("Couldn’t finish reading this area.")
-                    Button("Retry") { retry += 1 }.buttonStyle(.glass)
+                    Button("Try again") { retry += 1 }.buttonStyle(NukePrimaryButtonStyle())
                 } else if results.isEmpty && nextPage == nil {
                     Text(window == .all ? "No matching vehicles recorded in this ZIP." : "No matching auction close in this window.")
                         .font(.headline)
                 }
-                if !results.isEmpty { cards(results) }
-                if pageReady && !failed && results.isEmpty && window != .all && !otherRecords.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Also recorded in ZIP \(zip)").font(.headline)
-                        Text("These vehicles match your search without the auction-date filter.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    cards(otherRecords)
-                }
+                if !results.isEmpty { cards(results, featureSingle: nextPage == nil) }
                 if window != .all {
                     Button("All recorded dates in ZIP \(zip)", action: showAllDates)
                         .buttonStyle(.glass)
+                }
+                if showAlternatives {
+                    Text("Also recorded in ZIP \(zip)").font(.subheadline.weight(.semibold))
+                    cards(otherRecords, featureSingle: true)
                 }
                 if pageReady, let nextPage {
                     if key.after == nextPage {
@@ -122,7 +117,17 @@ struct RecordedZIPSearch: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, NukeSpace.lg).padding(.vertical, NukeSpace.sm)
+            .padding(.horizontal, NukeSpace.lg)
+            .padding(.top, wide ? 0 : NukeSpace.sm)
+            .padding(.bottom, NukeSpace.sm)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack { scopeLinks }
+                VStack(alignment: .leading, spacing: 0) { scopeLinks }
+            }
+            .padding(.horizontal, NukeSpace.lg)
+            .background(Color(.systemGroupedBackground))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(.systemGroupedBackground))
@@ -157,19 +162,44 @@ struct RecordedZIPSearch: View {
     }
 
     @ViewBuilder private var scopeLinks: some View {
-        Button(action: clear) {
-            Label("ZIP \(zip)", systemImage: "chevron.backward").fontWeight(.semibold)
-        }.buttonStyle(.glass).accessibilityHint("Return to the selected map area")
+        Button(action: showMap) {
+            Label("ZIP \(zip)", systemImage: "map")
+                .fontWeight(.semibold)
+                .frame(minHeight: NukeSize.minTap)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("explore.search.zipMap")
+        .accessibilityHint("Show the selected area on the map")
+        if wide { scopeDates }
         Spacer(minLength: 0)
-        Button("Search all areas", action: searchAll).buttonStyle(.glass)
+        Button(action: searchAll) {
+            Text("Search all areas").frame(minHeight: NukeSize.minTap)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.accentColor)
     }
 
-    private func cards(_ rows: [Hit]) -> some View {
-        ExploreSearchResultGrid {
-            ForEach(rows) { hit in
-                NavigationLink(value: hit.vehicle) {
-                    ExploreSearchResultCard(vehicle: hit.vehicle, evidence: hit.evidenceLabel)
-                }.buttonStyle(.plain)
+    private var scopeDates: some View {
+        Text([make, window == .all ? "All recorded dates" : window.displayLabel + " · auction closes (UTC)"]
+            .compactMap { $0 }.joined(separator: " · "))
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private func cards(_ rows: [Hit], featureSingle: Bool) -> some View {
+        if featureSingle, rows.count == 1, let hit = rows.first {
+            VStack {
+                RecordedVehicleCard(hit: hit).id(hit.id)
+            }
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
+        } else {
+            ExploreSearchResultGrid {
+                ForEach(rows) { hit in
+                    NavigationLink(value: hit.vehicle) {
+                        ExploreSearchResultCard(vehicle: hit.vehicle, evidence: hit.evidenceLabel)
+                    }.buttonStyle(.plain)
+                }
             }
         }
     }
@@ -233,5 +263,80 @@ struct RecordedZIPSearch: View {
         return try await SupabaseService.client.functions.invoke(
             "map-vehicles", options: FunctionInvokeOptions(body: Params(
                 zip: zip, counties: counties, query: term, make: make, after: after, observations: observations)))
+    }
+}
+
+private struct RecordedVehicleCard: View {
+    let hit: RecordedZIPSearch.Hit
+    @EnvironmentObject private var session: SessionStore
+    @State private var gallery: [VehicleGalleryImage] = []
+    @State private var galleryViewer: String?
+    @State private var showPhotos = false
+
+    private var photos: [VehicleGalleryImage] {
+        galleryViewer == session.viewerId ? gallery : []
+    }
+
+    var body: some View {
+        NukeSearchRecordFrame(vehicle: hit.vehicle) {
+            VStack(spacing: 0) {
+                NavigationLink(value: hit.vehicle) {
+                    ExploreSearchResultCard(vehicle: hit.vehicle, evidence: hit.evidenceLabel, featured: true)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, NukeSpace.lg)
+                        .padding(.vertical, NukeSpace.sm + 2)
+                        .frame(maxWidth: .infinity, minHeight: NukeSize.minTap, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("explore.search.vehicleRecord")
+                if !photos.isEmpty {
+                    Divider()
+                    photoPreview
+                }
+            }
+        }
+        .background(Color(.secondarySystemGroupedBackground))
+        .overlay { Rectangle().strokeBorder(.quaternary, lineWidth: 1).allowsHitTesting(false) }
+        .task(id: session.viewerId) {
+            let viewer = session.viewerId
+            showPhotos = false
+            gallery = []
+            guard SupabaseService.currentUserId == viewer,
+                  let loaded = try? await VehicleImageLoader.galleryPreview(vehicleId: hit.id.uuidString.lowercased(), limit: 6),
+                  !Task.isCancelled, session.viewerId == viewer else { return }
+            gallery = loaded
+            galleryViewer = viewer
+        }
+        .fullScreenCover(isPresented: $showPhotos) {
+            FullScreenGalleryView(photos: photos)
+        }
+    }
+
+    private var photoPreview: some View {
+        Button {
+            showPhotos = true
+        } label: {
+            HStack(spacing: NukeSpace.md) {
+                Image(systemName: "photo.on.rectangle")
+                    .foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(session.viewerId == nil ? "Public photo records" : "Vehicle photos")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Preview · \(NukeDisplay.count(photos.count, "photo"))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, NukeSpace.lg)
+            .padding(.vertical, NukeSpace.sm)
+            .frame(minHeight: NukeSize.minTap)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("explore.search.publicPhotos")
     }
 }
