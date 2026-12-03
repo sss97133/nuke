@@ -73,6 +73,24 @@ CREATE TABLE public.mv_family_year_prices (family_id uuid, year integer, basis t
 CREATE TABLE public.listing_exit_models (version text PRIMARY KEY, active boolean NOT NULL DEFAULT false,
   horizon_days integer NOT NULL, intercept double precision NOT NULL, features jsonb NOT NULL,
   base_rate double precision NOT NULL);
+CREATE TABLE public.vehicle_observations (
+  id uuid PRIMARY KEY, vehicle_id uuid, structured_data jsonb, extraction_method text, submitted_by_user_id uuid);
+CREATE SCHEMA IF NOT EXISTS auth;
+CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS 'SELECT NULL::uuid';
+GRANT USAGE ON SCHEMA auth TO anon, authenticated;
+ALTER TABLE public.vehicle_observations ENABLE ROW LEVEL SECURITY;
+CREATE POLICY garage_correction_private_read ON public.vehicle_observations FOR SELECT TO anon, authenticated
+  USING (extraction_method IS DISTINCT FROM 'garage_owner_correction_v1' OR submitted_by_user_id = auth.uid());
+GRANT SELECT ON public.vehicle_observations TO anon, authenticated;
+GRANT SELECT ON public.mv_model_family_names, public.mv_family_year_prices, public.listing_exit_models TO anon, authenticated;
+-- One family (Chevrolet c10) with sold prices and odometer readings for 1974.
+INSERT INTO public.mv_model_family_names (make_l, model_l, family_id, family, year_start, year_end)
+VALUES ('chevrolet', 'c10', '00000000-0000-4000-a000-000000000001', 'C/K', 1960, 1990);
+INSERT INTO public.mv_family_year_prices (family_id, year, basis, year_from, year_to, n, offered, conflicts, thin,
+  p25, p50, p75, prices, by_source, as_of, n_miles, miles, miles_p50)
+VALUES ('00000000-0000-4000-a000-000000000001', 1974, 'sold', 1973, 1975, 20, 25, 0, false, 8000, 10000, 14000,
+  ARRAY[5000,6000,7000,8000,9000,10000,11000,12000,14000,20000], '{"bat": 20}', now(), 10,
+  ARRAY[10000,20000,30000,40000,50000,60000,70000,80000,90000,100000], 55000);
 CREATE FUNCTION public.compute_taste_score(p_title text, p_parsed_year integer, p_parsed_make text, p_parsed_model text,
   p_location text DEFAULT NULL) RETURNS smallint LANGUAGE sql IMMUTABLE
 AS $$ SELECT CASE WHEN lower(p_parsed_make) = 'chevrolet' THEN 70 ELSE 10 END::smallint $$;
@@ -98,6 +116,11 @@ FROM generate_series(1, 14) i;
 CREATE FUNCTION pg_temp.v(i int) RETURNS uuid LANGUAGE sql IMMUTABLE
   AS $$ SELECT ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid $$;
 
+-- Vehicle 4 (1974): the car says 45,000 miles, its listing observation says 65,000 and a clean title.
+UPDATE public.vehicles SET mileage = 45000 WHERE id = pg_temp.v(4);
+INSERT INTO public.vehicle_observations (id, vehicle_id, structured_data, extraction_method) VALUES
+  ('00000000-0000-4000-9000-000000000004', pg_temp.v(4), '{"mileage": "65000", "title_status": "Clean"}', 'ebay');
+
 -- Craigslist endings so craigslist is measured: 40 ended listings that lived 10..49 hours (p75 = 39 h, the 30th of 40).
 INSERT INTO public.vehicles (id, year, make, model, is_public)
 SELECT ('00000000-0000-4000-8000-1' || lpad(i::text, 11, '0'))::uuid, 1980, 'Ford', 'f100', true FROM generate_series(1, 40) i;
@@ -119,7 +142,7 @@ INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_url, curr
                       'last_checked_at', to_char(now() - interval '2 days', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))),
   -- 4 eBay end passed but read again after it (renewed): live
   (pg_temp.v(4), 'ebay_motors', 'https://www.ebay.com/itm/4', 9000, now() - interval '3 days', now() - interval '3 hours',
-   jsonb_build_object('listing_ends_at', to_char(now() - interval '1 day', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+   jsonb_build_object('observation_id', '00000000-0000-4000-9000-000000000004', 'listing_ends_at', to_char(now() - interval '1 day', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
                       'last_checked_at', to_char(now() - interval '3 hours', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))),
   -- 5 eBay without a price: the rule asks for one
   (pg_temp.v(5), 'ebay_motors', 'https://www.ebay.com/itm/5', NULL, now() - interval '1 hour', now() - interval '1 hour', '{}'),
@@ -225,3 +248,54 @@ EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS anon cannot run th
 END $$;
 RESET ROLE;
 SELECT pg_temp.ok('gauge reports rows by source', (public.classified_asks_live_gauge()->'by_source') ? 'craigslist');
+
+-- The board on the fold (20261203021200).
+\ir ../migrations/20261203021200_classified_ask_board_reads_fold.sql
+\ir ../migrations/20261203021200_classified_ask_board_reads_fold.sql
+SET ROLE anon;
+SELECT pg_temp.ok('board: every fold row in a 720 h window, by source and by region',
+  (SELECT (b->>'matching')::int = (SELECT count(*) FROM public.classified_asks_live)
+          AND (b->'population'->'by_source') ? 'ebay_motors' AND (b->'population'->'by_source') ? 'craigslist'
+          AND (b->>'window_hours')::int = 720 AND jsonb_array_length(b->'rows') = 5
+          AND (b->'population'->'by_region') ? 'unplaced'
+   FROM (SELECT public.classified_ask_board(p_hours => 720, p_limit => 5) b) x));
+SELECT pg_temp.ok('board: the old nine-argument call shape still answers',
+  (SELECT jsonb_typeof(public.classified_ask_board(72, NULL, NULL, NULL, NULL, NULL, 'newest', 40, 0)->'rows') = 'array'));
+SELECT pg_temp.ok('board: window clamps at 2160 h',
+  (SELECT (public.classified_ask_board(p_hours => 100000)->>'window_hours')::int = 2160));
+SELECT pg_temp.ok('board: sources filter',
+  (SELECT bool_and(r->>'source' = 'craigslist') AND count(*) > 0
+   FROM jsonb_array_elements(public.classified_ask_board(p_hours => 720, p_limit => 200, p_sources => ARRAY['craigslist'])->'rows') r));
+SELECT pg_temp.ok('board: keyset walks every row once, newest first, and next is null at the end',
+  (WITH RECURSIVE walk(n, b) AS (
+     SELECT 1, public.classified_ask_board(p_hours => 720, p_limit => 7)
+     UNION ALL
+     SELECT n + 1, public.classified_ask_board(p_hours => 720, p_limit => 7,
+       p_before_listed_at => (b->'next'->>'listed_at')::timestamptz, p_before_id => (b->'next'->>'id')::uuid)
+     FROM walk WHERE jsonb_typeof(b->'next') = 'object' AND n < 20)
+   SELECT count(DISTINCT r->>'event_id') = count(*) AND count(*) = (SELECT count(*) FROM public.classified_asks_live)
+   FROM walk, jsonb_array_elements(walk.b->'rows') r));
+SELECT pg_temp.ok('board: new_since counts asks first seen after the cursor',
+  (SELECT (public.classified_ask_board(p_hours => 720, p_new_since => now() - interval '90 minutes')->>'new_since')::int
+          = (SELECT count(*) FROM public.classified_asks_live WHERE seen_at > now() - interval '90 minutes')));
+RESET ROLE;
+INSERT INTO public.vehicle_location_observations (vehicle_id, source_type, source_url, city, region_code, latitude, longitude, confidence)
+VALUES (pg_temp.v(4), 'listing', 'https://www.ebay.com/itm/4', 'Las Vegas', 'NV', 36.17, -115.14, 0.9);
+UPDATE public.classified_asks_live SET folded_at = now() - interval '2 days' WHERE vehicle_id = pg_temp.v(4);
+UPDATE public.platform_config SET config_value = config_value || '{"reverify_vehicles": 50}' WHERE config_key = 'classified_asks_live_fold';
+SELECT public.classified_asks_live_refold();
+SET ROLE anon;
+SELECT pg_temp.ok('board: region filter (case-insensitive) finds the reverified place',
+  (SELECT jsonb_array_length(b->'rows') = 1 AND b->'rows'->0->>'vehicle_id' = pg_temp.v(4)::text
+   FROM (SELECT public.classified_ask_board(p_hours => 720, p_regions => ARRAY['nv']) b) x));
+SELECT pg_temp.ok('board: a page row carries what the listing says and places its miles among the family odometers',
+  (SELECT bool_and(r->>'listing_mileage' = '65000' AND r->>'title_status' = 'clean' AND (r->>'read_miles')::int = 65000
+          AND (r->'position'->'sold'->'miles'->>'at_or_below')::int = 6 AND (r->>'distance_mi') IS NOT NULL)
+   FROM jsonb_array_elements(public.classified_ask_board(p_hours => 720, p_lat => 36.1, p_lng => -115.1,
+          p_regions => ARRAY['NV'])->'rows') r));
+DO $$ BEGIN
+  PERFORM public.classified_ask_board(p_before_id => gen_random_uuid());
+  RAISE EXCEPTION 'half a keyset was accepted';
+EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'PASS board: half a keyset is refused';
+END $$;
+RESET ROLE;
