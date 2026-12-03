@@ -32,11 +32,11 @@ CREATE FUNCTION cron.schedule(job_name text, schedule text, command text) RETURN
 $$ INSERT INTO cron.job (jobname, schedule, command) VALUES (job_name, schedule, command) RETURNING jobid $$;
 
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY);
-CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY, vehicle_id uuid, source_platform text, source_url text,
+CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), source_platform text, source_url text,
   created_at timestamptz DEFAULT now(), metadata jsonb DEFAULT '{}');
-CREATE TABLE public.marketplace_listings (id uuid PRIMARY KEY, vehicle_id uuid, facebook_id text, location text,
+CREATE TABLE public.marketplace_listings (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), facebook_id text, location text,
   last_seen_at timestamptz, first_seen_at timestamptz, scraped_at timestamptz, created_at timestamptz DEFAULT now());
-CREATE TABLE public.vehicle_location_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid,
+CREATE TABLE public.vehicle_location_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id),
   source_type text, source_platform text, source_url text, observed_at timestamptz, location_text_raw text,
   location_text_clean text, country_code text, region_code text, city text, postal_code text, latitude double precision,
   longitude double precision, "precision" text, confidence real, metadata jsonb, created_at timestamptz DEFAULT now());
