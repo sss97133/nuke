@@ -182,5 +182,5 @@ jobs:
       - name: Retained identity artwork byte and glyph-source custody
         run: node --test scripts/artwork/verify-identity-artwork.test.mjs
 
-      - name: Rebuilt identity marks are path-only vectors
-        run: node --test scripts/artwork/rebuild-mark.test.mjs
+      - name: Constructed identity lettering reproduces from its fitted parameters
+        run: node --test scripts/artwork/identity-logotype.test.mjs
