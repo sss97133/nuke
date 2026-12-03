@@ -130,7 +130,7 @@ struct CardFace: Decodable, Equatable, Sendable {
         if let s = sellerType?.trimmingCharacters(in: .whitespaces), !s.isEmpty {
             out.append(Stat(label: "Seller", value: s.prefix(1).uppercased() + s.dropFirst(), field: "seller_type", basis: "listing"))
         }
-        if let t = stats.first(where: { $0.field == "title_status" || $0.label == "Title" }) {
+        if let t = stats.first(where: { $0.field == "title_status" || $0.label == "Title" }), !Self.isPlaceholder(t.value) {
             out.append(Stat(label: "Title", value: t.value.prefix(1).uppercased() + t.value.dropFirst(),
                             field: "title_status", basis: t.basis ?? "record"))
         }
@@ -138,6 +138,12 @@ struct CardFace: Decodable, Equatable, Sendable {
             out.append(Stat(label: "Cyl", value: "\(n)", field: "cylinders", basis: "listing"))
         }
         return out
+    }
+
+    /// A listing form's "no answer" ("UNSPECIFIED", "-", "N/A") is a blank, not a title.
+    static func isPlaceholder(_ v: String) -> Bool {
+        ["", "-", "unspecified", "not specified", "unknown", "n/a", "na", "none"]
+            .contains(v.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
     /// True when an engine text already says how many cylinders ("5.7L V8", "I6", "8 cyl", "V-8", "INLINE 4").
@@ -334,6 +340,18 @@ struct TradingCardPrint {
 
     var stats: [CardFace.Stat] { face?.stats ?? [] }
 
+    /// `n` spec cells for a frame whose cells are its only room: the reader's first specs, with up to `claims` of the
+    /// listing's claims (seller, title, cylinders) taking the place of the least telling specs (drive, then
+    /// transmission, colour, interior, fuel, body), so engine and miles stay. The claims print after the specs.
+    func cells(_ n: Int, claims: Int) -> [CardFace.Stat] {
+        var specs = Array(stats.prefix(n))
+        let f = Array(facts(besides: specs).prefix(claims))
+        for label in ["Drive", "Trans", "Color", "Inside", "Fuel", "Body"] where specs.count + f.count > n {
+            specs.removeAll { $0.label == label }
+        }
+        return Array((Array(specs.prefix(max(0, n - f.count))) + f).prefix(n))
+    }
+
     /// The listing facts (seller, title, cylinders) a frame has not already printed among `printed`: the claims line.
     func facts(besides printed: [CardFace.Stat]) -> [CardFace.Stat] {
         guard let face else { return [] }
@@ -523,20 +541,27 @@ struct CardKit {
     /// The claims line: the listing facts (seller, title, cylinders) a frame did not print in its specs, one row,
     /// each label beside its value at the frame's own spec sizes, each its own zone. Nothing when there are none.
     @ViewBuilder func facts(_ facts: [CardFace.Stat], label: Color, value: Color,
-                            labelSize: CGFloat = 1.3, valueSize: CGFloat = 1.55, stacked: Bool = false) -> some View {
+                            labelSize: CGFloat = 1.3, valueSize: CGFloat = 1.55, stacked: Bool = false,
+                            serif: Bool = false) -> some View {
         if !facts.isEmpty {
             let layout = stacked ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
                                  : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: mm(1.6)))
             layout {
                 ForEach(facts, id: \.label) { s in
                     zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: mm(0.6)) {
-                        Text(s.label.uppercased()).font(font(labelSize, .black, width: .expanded)).foregroundStyle(label)
-                        Text(s.value).font(font(valueSize, .semibold, width: .condensed)).foregroundStyle(value)
+                        // The frame's own spec type: caps and expanded, or (arcane) its serif rules text.
+                        Text(serif ? s.label : s.label.uppercased())
+                            .font(serif ? font(labelSize, .semibold, .serif) : font(labelSize, .black, width: .expanded))
+                            .foregroundStyle(label)
+                        Text(s.value)
+                            .font(serif ? font(valueSize, .regular, .serif) : font(valueSize, .semibold, width: .condensed))
+                            .foregroundStyle(value)
                     }
-                    .lineLimit(1).minimumScaleFactor(0.7))
+                    .lineLimit(1).minimumScaleFactor(0.9))
                 }
                 if !stacked { Spacer(minLength: 0) }
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("card-facts")
         }
     }
@@ -1127,8 +1152,9 @@ private struct BattleFrame: View {
                     }
                 )
                 k.rule(metal.mid.opacity(0.45), weight: 0.1)
-                // The specs: a 2 x 2 grid, one type size, each its own zone.
-                let specs = Array(p.stats.prefix(4))
+                // The specs: a 2 x 2 grid, one type size, each its own zone; on an ask the seller and title take the place
+                // of drive and transmission (TradingCardPrint.cells).
+                let specs = p.cells(4, claims: 2)
                 if specs.isEmpty {
                     if let note = p.note ?? p.item.location {
                         k.zone("flavor", Text(note).font(k.font(1.65)).foregroundStyle(.white.opacity(0.75)).lineLimit(2))
@@ -1154,10 +1180,7 @@ private struct BattleFrame: View {
                             }
                         }
                     }
-                    let facts = p.facts(besides: specs)
-                    if !facts.isEmpty {
-                        k.facts(facts, label: metal.hi.opacity(0.85), value: .white.opacity(0.9))
-                    } else if let note = p.note {
+                    if let note = p.note {
                         k.zone("flavor", Text(note).font(k.font(1.5, .regular, italic: true)).foregroundStyle(.white.opacity(0.65))
                             .lineLimit(1))
                     }
@@ -1563,12 +1586,9 @@ private struct TechFrame: View {
         k.plate(ChamferShape(cut: k.mm(1.4)), Color.white.opacity(0.07), raised: false, keyline: .white.opacity(0.28))
     }
 
-    /// The four hex cells: the row's first specs, with up to two of the claims (seller, title, cylinders) the specs
-    /// do not print taking the last cells.
-    private func hexCells(_ p: TradingCardPrint) -> [CardFace.Stat] {
-        let f = Array(p.facts(besides: Array(p.stats.prefix(4))).prefix(2))
-        return Array(p.stats.prefix(4 - f.count)) + f
-    }
+    /// The four hex cells: the row's first specs, with up to two of the claims (seller, title, cylinders) in place of
+    /// the least telling (TradingCardPrint.cells).
+    private func hexCells(_ p: TradingCardPrint) -> [CardFace.Stat] { p.cells(4, claims: 2) }
 }
 
 // MARK: House (the working group's skeleton B)
@@ -1788,8 +1808,8 @@ private struct ArcaneFrame: View {
                         }
                     }
                 }
-                k.facts(p.facts(besides: specs), label: CardInk.black.opacity(0.6), value: CardInk.black.opacity(0.82),
-                        labelSize: 1.3, valueSize: 1.65)
+                k.facts(p.facts(besides: specs), label: CardInk.black.opacity(0.82), value: CardInk.black.opacity(0.82),
+                        labelSize: 1.65, valueSize: 1.65, serif: true)
                 if let note = p.note ?? p.item.location ?? Optional("\(p.phase) on \(p.item.source).") {
                     k.rule(CardInk.black.opacity(0.3), weight: 0.1).padding(.horizontal, k.mm(6))
                     k.zone("flavor", Text(note).font(k.font(1.65, .regular, .serif, italic: true)).foregroundStyle(CardInk.black.opacity(0.72))
@@ -2022,6 +2042,7 @@ struct NukeCardClaims: View {
             }
         }
         .font(.footnote)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("card-claims")
         .task(id: vehicleId) { face = await CardFaceReads.face(vehicleId) }
         .sheet(item: $tap) { t in

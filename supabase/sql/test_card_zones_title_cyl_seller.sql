@@ -1,7 +1,7 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_card_zones -f this-file.sql (from the repo root)
 -- Contract for 20261203191500_card_zones_title_cyl_seller.sql on the card_frame_zones table of 20261202233000.
 -- Proves: the seller, title and cylinders zones are '*' rows anon reads with every column the iOS decoder
--- (CardZoneRule) requires filled; the house and tech rows name where those frames print them; the state row no longer
+-- (CardZoneRule) requires filled; the house, tech and battle rows name where those frames print them; the state row no longer
 -- claims the seller; the migration runs twice to the same rows.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -46,9 +46,9 @@ SELECT pg_temp.ok('anon reads the three * claim zones',
 SELECT pg_temp.ok('every live row fills what CardZoneRule decodes',
   NOT EXISTS (SELECT FROM public.card_frame_zones WHERE retired_at IS NULL
     AND (btrim(school_element) = '' OR btrim(conversion) = '' OR btrim(reader) = '' OR btrim(reasoning) = '')));
-SELECT pg_temp.ok('house and tech say where they print the claims',
+SELECT pg_temp.ok('house, tech and battle say where they print the claims',
   (SELECT count(*) FROM public.card_frame_zones
-    WHERE frame_key IN ('house', 'tech') AND zone_key = 'seller' AND reader = '*') = 2);
+    WHERE frame_key IN ('house', 'tech', 'battle') AND zone_key = 'seller' AND reader = '*') = 3);
 SELECT pg_temp.ok('the claim zones read vehicle_card_face',
   (SELECT bool_and(reader LIKE '%vehicle_card_face%') FROM public.card_frame_zones
     WHERE frame_key = '*' AND zone_key IN ('seller', 'title', 'cylinders')));

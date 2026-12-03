@@ -108,6 +108,9 @@ final class CardClaimsLineTests: XCTestCase {
     func testBlanksAreLeftOutNeverGuessed() {
         let f = face(stats: "", cylinders: "null", seller: "\"  \"")
         XCTAssertTrue(f.listingFacts().isEmpty)
+        // A form's "no answer" is a blank: 2,359 of 49,405 folded faces carried Title UNSPECIFIED (2026-12-03).
+        let unspecified = #"{"label":"Title","value":"UNSPECIFIED","field":"title_status","basis":"record"}"#
+        XCTAssertFalse(face(stats: unspecified).listingFacts().contains { $0.label == "Title" })
     }
 
     func testCylindersNotRepeatedWhereTheEngineNamesThem() {

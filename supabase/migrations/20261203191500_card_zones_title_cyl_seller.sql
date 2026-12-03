@@ -2,7 +2,7 @@
 -- title_status and cylinders (20261203124500); until now no frame printed seller_type, and cylinders and title showed
 -- only where the bar's spec list reached them (Title is the fifth spec; most frames print four).
 --
---   card_frame_zones  three '*' rows (seller, title, cylinders) and two frame rows (house, tech) saying where those
+--   card_frame_zones  three '*' rows (seller, title, cylinders) and three frame rows (house, tech, battle) saying where those
 --                     frames print them. The iOS card (TradingCard.swift) prints the claims line on every frame where it
 --                     has room and on the feed and board card (NukeCardClaims); a tap opens the zone panel, which reads
 --                     these rows for the rule and vehicle_card_face's claim columns for the source and date.
@@ -36,9 +36,14 @@ VALUES
    'The house frame has no spare line under its counts; the clock corner is empty on an ask.',
    'card-zones-title-cyl-seller-20261203'),
   ('tech', 'seller', 15, 'Last hex cells',
-   'Up to two claims (seller, title, cylinders) take the last of the four hex cells, after the first specs.',
+   'Up to two claims (seller, title, cylinders) take the last two of the four hex cells, in place of the least telling specs (drive, then transmission, colour, interior, fuel, body); engine and miles stay.',
    '*',
-   'The tech frame''s only spec room is its four hex cells; two claims replace the third and fourth spec.',
+   'The tech frame''s only spec room is its four hex cells.',
+   'card-zones-title-cyl-seller-20261203'),
+  ('battle', 'seller', 15, 'Skill panel spec grid',
+   'Up to two claims (seller, title, cylinders) take the second row of the 2 x 2 spec grid, in place of the least telling specs (drive, then transmission, colour, interior, fuel, body); engine and miles stay.',
+   '*',
+   'The skill panel is full at two rows of specs; a third line would print over the panel''s edge.',
    'card-zones-title-cyl-seller-20261203')
 ON CONFLICT (frame_key, zone_key) DO UPDATE
   SET ord = EXCLUDED.ord, school_element = EXCLUDED.school_element, conversion = EXCLUDED.conversion,
