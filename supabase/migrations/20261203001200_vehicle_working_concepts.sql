@@ -4,6 +4,17 @@
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 
+-- The vehicles foreign key needs SHARE ROW EXCLUSIVE on vehicles, and writers there hold row locks for up to ~45 s
+-- (2026-12-03 01:45Z and 02:17Z deploys refused at this statement on the 3 s lock_timeout). Retry the 3 s wait in a
+-- subtransaction, 20 times 1 s apart (~80 s, inside the 120 s deploy budget), so it lands between long writes instead of
+-- queueing every writer behind one long wait.
+DO $retry$
+DECLARE
+  attempt integer;
+BEGIN
+  FOR attempt IN 1..20 LOOP
+    BEGIN
+      EXECUTE $ddl$
 CREATE TABLE public.vehicle_working_concept_revisions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   vehicle_id uuid NOT NULL REFERENCES public.vehicles(id) ON DELETE CASCADE,
@@ -21,7 +32,17 @@ CREATE TABLE public.vehicle_working_concept_revisions (
   FOREIGN KEY (vehicle_id, author_id, previous_revision_id)
     REFERENCES public.vehicle_working_concept_revisions(vehicle_id, author_id, id),
   UNIQUE NULLS NOT DISTINCT (vehicle_id, author_id, previous_revision_id)
-);
+)
+$ddl$;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      RAISE NOTICE 'vehicle_working_concept_revisions: lock wait % of 20 timed out', attempt;
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'vehicle_working_concept_revisions: no 3 s gap in writes on vehicles after 20 tries' USING ERRCODE = '55P03';
+END
+$retry$;
 
 COMMENT ON TABLE public.vehicle_working_concept_revisions IS
   'One immutable, signed-in publication action per vehicle and builder. A successor replaces its predecessor; an empty successor withdraws. Only current public proposals are readable through vehicle_working_concepts.';
