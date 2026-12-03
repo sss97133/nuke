@@ -62,14 +62,16 @@ export const glyph = {
     const jr = T + (p.sx1 - p.orx) / p.orm, jl = T + (p.sx0 - p.olx) / p.olm;
     return M(p.olx, T) + L(p.ilx, T) + L(apex[0], apex[1]) + L(p.irx, T) + L(p.orx, T) + L(p.sx1, jr)
       + L(p.sx1, Bb) + L(p.sx0, Bb) + L(p.sx0, jl) + 'Z'; },
-  // 7: a top bar cut square at its right end, and a straight diagonal stem with parallel edges that leaves the
-  // bar's lower right corner and is cut flat at the baseline.
-  7(g, p) { const { T, Bb } = g, t = T + g.Ot, dr = { x: p.xr, y: t, m: p.dm }, dl = { x: p.dlx, y: Bb, m: p.dm };
-    return M(p.x, T) + L(p.xr, T) + L(p.xr, t) + L(lineX(dr, Bb), Bb) + L(p.dlx, Bb) + L(lineX(dl, t), t) + L(p.x, t) + 'Z'; },
-  // Apostrophe: a square head on the cap line and a straight tail down to the left, with the notch under the head.
+  // 7: a top bar of width w cut square at its right end, and a straight diagonal stem with parallel edges (slope dm)
+  // that leaves the bar's lower right corner and is cut flat at the baseline, its left edge dl right of x there.
+  7(g, p) { const { T, Bb } = g, t = T + g.Ot, xr = p.x + p.w, dlx = p.x + p.dl;
+    const dr = { x: xr, y: t, m: p.dm }, dl = { x: dlx, y: Bb, m: p.dm };
+    return M(p.x, T) + L(xr, T) + L(xr, t) + L(lineX(dr, Bb), Bb) + L(dlx, Bb) + L(lineX(dl, t), t) + L(p.x, t) + 'Z'; },
+  // Apostrophe: a square head on the cap line and a straight tail down to the left; an optional notch vertex
+  // (xn, yn) under the head.
   apos(g, p) { const { T } = g;
     return M(p.x0, T) + L(p.x1, T) + L(p.x1, p.yr) + (p.qx === undefined ? L(p.xt, p.yt) : `Q${f(p.qx)} ${f(p.qy)} ${f(p.xt)} ${f(p.yt)}`)
-      + L(p.xn, p.yn) + L(p.x0, p.yl) + 'Z'; },
+      + (p.xn === undefined ? '' : L(p.xn, p.yn)) + L(p.x0, p.yl) + 'Z'; },
   // C: elliptical-cornered outer (overshooting cap and baseline by os), a slot counter with elliptical
   // ends, and a horizontal aperture cut through the right side; one contour.
   C(g, p) { const yt = g.T - p.os, yb = g.Bb + (p.osb ?? p.os), { x0, x1 } = p;
@@ -86,8 +88,11 @@ export const glyph = {
       + A(crx, p.cry, p.cx1, p.cy0 + p.cry, 1) + L(p.cx1, p.a0) + 'Z';
     return d.replace(/L(-?[\d.]+) (-?[\d.]+)L\1 \2/g, 'L$1 $2'); },
 };
+// A letter may repeat another's construction: { like: key, x } takes that letter's parameters at a new position
+// (parameters other than x are relative to x), so two printings of one glyph stay one glyph.
 export function word(g, P) { // P: { key: { glyph, ...params } } in drawing order
-  return Object.fromEntries(Object.entries(P).map(([k, p]) => [k, glyph[p.glyph || k[0]](g, p)
+  const at = p => p.like ? { ...P[p.like], x: p.x } : p;
+  return Object.fromEntries(Object.entries(P).map(([k, p]) => [k, glyph[at(p).glyph || k[0]](g, at(p))
     .replace(/(A[\d. -]+ (-?[\d.]+) (-?[\d.]+))L\2 \3(?=[A-Z])/g, '$1')]));
 }
 
