@@ -244,7 +244,7 @@ private struct ZIPMatchList: View {
         return NavigationLink(value: vehicle) {
             NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640),
                             name: name, year: vehicle.year, make: vehicle.make, expandsIdentity: true) {
-                Text(evidence).font(.caption).foregroundStyle(.secondary)
+                Text(evidence).font(.caption).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let sourceName {
                     VehicleSourceMark(label: sourceName, prefersBundledMark: true)
