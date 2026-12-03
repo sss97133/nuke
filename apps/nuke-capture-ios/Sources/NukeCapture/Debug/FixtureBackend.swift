@@ -179,6 +179,67 @@ enum FixtureBackend {
     private static let fixtureFollowLock = NSLock()
     private static var fixtureFollowingByUser: [String: Bool] = [:]
 
+    private static let favoritesLock = NSLock()
+    private static let comparableVehicleId = "00000000-0000-4000-8000-00000000c002"
+    private static var favoritesByAccount: [String: Set<String>] = [:]
+    private static var loseFirstReceipt = true
+
+    private static func savedVehicleHeader(_ id: String) -> String {
+        let trim = id == comparableVehicleId ? #""Touring""# : "null"
+        return #"{"id":"\#(id)","year":1973,"make":"Fixture","model":"Coupe","trim":\#(trim),"city":"Las Vegas","state":"NV","is_public":true}"#
+    }
+
+    private static func savedVehicles(_ request: URLRequest, url: URL) -> (Int, Data) {
+        guard let account = userId else { return (403, Data()) }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func matches(_ name: String, _ value: String) -> Bool {
+            query.contains { $0.name == name && $0.value == value }
+        }
+        favoritesLock.lock()
+        defer { favoritesLock.unlock() }
+        if request.httpMethod == "POST" {
+            guard let data = FixtureURLProtocol.body(of: request),
+                  let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  Set(row.keys) == Set(["user_id", "vehicle_id", "is_favorite"]),
+                  row["user_id"] as? String == account,
+                  let id = (row["vehicle_id"] as? String)?.lowercased(),
+                  [navigationVehicleId, comparableVehicleId].contains(id),
+                  let value = row["is_favorite"] as? Bool,
+                  matches("on_conflict", "user_id,vehicle_id") else { return (400, Data()) }
+            log.record(rpc: "favorite", args: row)
+            if value { favoritesByAccount[account, default: []].insert(id) }
+            else { favoritesByAccount[account]?.remove(id) }
+            // The insert took effect but could not be confirmed. Replaying it must preserve one save.
+            if value, loseFirstReceipt {
+                loseFirstReceipt = false
+                return ok("{}")
+            }
+            return (201, data)
+        }
+        guard request.httpMethod == "GET",
+              matches("user_id", "eq.\(account)"), matches("is_favorite", "eq.true"),
+              matches("vehicles.is_public", "eq.true"), matches("vehicles.deleted_at", "is.NULL"),
+              matches("vehicles.merged_into_vehicle_id", "is.NULL"),
+              query.contains(where: { $0.name == "select" && $0.value?.contains("vehicles!inner(") == true })
+        else { return (400, Data()) }
+        var ids = (favoritesByAccount[account] ?? []).sorted()
+        if ProcessInfo.processInfo.environment["NUKE_FIXTURE_SAVED_PAGING"] == "1" {
+            // The just-saved car sorts first, followed by 32 retained ties. Page two must continue past c11f.
+            ids += (1...32).map { String(format: "00000000-0000-4000-8000-%012x", 0xc100 + $0) }
+            if query.contains(where: { $0.name == "or" }) {
+                let time = "2026-12-02T00:00:00.123456Z"
+                let last = "00000000-0000-4000-8000-00000000c11f"
+                guard matches("or", "(updated_at.lt.\(time),and(updated_at.eq.\(time),vehicle_id.gt.\(last)),updated_at.is.null)")
+                else { return (400, Data()) }
+                ids = ids.filter { $0 > last }
+            }
+        }
+        let rows = ids.prefix(33).map { id in
+            #"{"updated_at":"2026-12-02T00:00:00.123456+00:00","vehicles":\#(savedVehicleHeader(id))}"#
+        }
+        return ok("[" + rows.joined(separator: ",") + "]")
+    }
+
     private static func fixtureFollow(toggle: Bool) -> Bool {
         fixtureFollowLock.lock(); defer { fixtureFollowLock.unlock() }
         let user = userId ?? "visitor"
@@ -264,6 +325,8 @@ enum FixtureBackend {
         "vehicle_labor_appraisal", "vehicle_card_foil",
         // The sources behind a labor segment (LaborSegmentSourcesBlock): a STABLE reader.
         "vehicle_labor_segment_sources",
+        // The card face (20261202214000_card_frames.sql): a STABLE reader.
+        "vehicle_card_face",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that
@@ -295,6 +358,14 @@ enum FixtureBackend {
                 #"{"image_url":"http://[\#(prefix)-\#(index)","taken_at":null,"is_sensitive":false,"source":"\#(source)"}"#
             }.joined(separator: ",")
             return ok("[\(rows)]")
+        }
+        if scenario == "saved-vehicles", path == "/rest/v1/user_vehicle_preferences" {
+            return savedVehicles(request, url: url)
+        }
+        if scenario == "saved-vehicles", path == "/rest/v1/vehicles" {
+            let filter = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value?.lowercased()
+            guard let id = [navigationVehicleId, comparableVehicleId].first(where: { filter == "eq.\($0)" }) else { return ok("[]") }
+            return ok("[\(savedVehicleHeader(id))]")
         }
         if scenario == "social-browse", path == "/rest/v1/auction_comments" {
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -476,6 +547,17 @@ enum FixtureBackend {
     private static func reader(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         let signedIn = persona != .visitor
         switch name {
+        case "get_make_model_terminal" where scenario == "saved-vehicles":
+            return ok(#"{"resolved":true,"comps":{"populated":true,"n":1,"rows":[{"vehicle_id":"\#(comparableVehicleId)","year":1973,"make":"Fixture","model":"Coupe","trim":"Touring","sale_price":15000}]}}"#)
+        case "auction_calendar_read" where scenario == "saved-vehicles":
+            return ok("""
+            {"as_of":"2026-12-02T12:00:00Z","horizon_days":200,
+             "population":{"lots":1,"sales":1,"houses":1,"seen_before":0,"no_reserve":1,"first_seen_7d":0,"lots_built_at":"2026-12-02T12:00:00Z"},
+             "sales":[{"house":"gooding","sale_key":"fixture","sale_name":"Fixture sale","starts_on":"2027-01-02","ends_on":"2027-01-02",
+                       "lots":1,"seen_before":0,"no_reserve":1,"first_seen_7d":0,"run_days":[]}],
+             "roster":{"house":"gooding","sale_key":"fixture","lots":1,"offset":0,"rows":[{"event_id":"lot-1","vehicle_id":"\(navigationVehicleId)",
+                       "run_on":"2027-01-02","year":1973,"make":"Fixture","model":"Coupe"}]}}
+            """)
         case "lot_order_book_read" where scenario == "social-browse" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_BID_TIMELINE"] != nil:
             guard (args["p_auction_event_id"] as? String)?.lowercased() == "00000000-0000-4000-8000-00000000a201" else {
                 return (400, Data(#"{"message":"wrong fixture episode"}"#.utf8))
@@ -607,6 +689,7 @@ enum FixtureBackend {
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)
         case "vehicle_statements": return ok("null")
         case "vehicle_card_foil": return ok("[]")
+        case "vehicle_card_face": return ok("[]")
         case "vehicle_labor_appraisal" where scenario == "navigation-garage" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "pending":
             return ok(#"{"status":"not_yet_computed","segments":[],"state":{"fresh":false,"computed":false,"error":null}}"#)
         case "vehicle_labor_appraisal" where scenario == "navigation-garage" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "stale":
@@ -908,7 +991,7 @@ enum FixtureBackend {
             return ok(#"{"work_order_id":"\#(args["p_work_order_id"] as? String ?? "")","visibility":"\#(args["p_visibility"] as? String ?? "")","providers_notified":false,"payment_authorized":false}"#)
         case "claim_organization": return ok(ParityFixtures.claimed)
         case "create_supplier_invite": return ok(ParityFixtures.invite)
-        case "market_pulse_live" where scenario == "social-follow":
+        case "market_pulse_live" where ["social-follow", "saved-vehicles"].contains(scenario):
             // Use the static fallback instead of an endlessly loading fixture image.
             return ok("""
             {"auctions":[["\(navigationVehicleId)",1973,"Fixture","Coupe",5000,"2099-11-27T12:00:00Z",

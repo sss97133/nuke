@@ -1,0 +1,43 @@
+name: Image Perceptual Hash
+
+# Lands the 64-bit pHash of photos on vehicles that hold both owner originals and listing copies, so the pg_cron job
+# image-near-duplicate-link can count each physical photo once (link_near_duplicate_vehicle_images, migration
+# 20261203004700). Bounded: up to 3 vehicles from image_near_duplicate_due_vehicles and 400 rows each per run.
+# The script fills vehicle_images.phash only where empty, through record_vehicle_image_phashes, and fails a run that
+# hashed rows but landed none. Logs are public: --counts-only prints no ids.
+# Required repo secrets: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
+#
+#   gh workflow run image-perceptual-hash.yml -f vehicles=1
+
+on:
+  schedule:
+    - cron: '5 * * * *'
+  workflow_dispatch:
+    inputs:
+      vehicles:
+        description: How many due vehicles to visit (1-20)
+        required: false
+        default: '3'
+        type: string
+
+concurrency:
+  group: image-perceptual-hash
+  cancel-in-progress: false
+
+jobs:
+  hash:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install hashing dependencies
+        run: pip install --quiet pillow pillow-heif imagehash requests
+      - name: Hash due vehicles
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          VEHICLES: ${{ github.event.inputs.vehicles || '3' }}
+        run: python scripts/images/perceptual-hash-images.py --due "$VEHICLES" --limit 400 --counts-only

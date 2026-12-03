@@ -56,6 +56,7 @@ LANGUAGE sql STABLE AS $$ SELECT NULL::uuid, f.vehicle_id, f.listing_url, f.auct
 \ir ../migrations/20261202050000_lot_comment_answers.sql
 \ir ../migrations/20261202201500_lot_inbox.sql
 \ir ../migrations/20261202204000_lot_inbox_media_reply_topics.sql
+\ir ../migrations/20261202211000_lot_inbox_postable_drafts.sql
 
 -- 1. Classifier: the kinds the bare "?" test misses ----------------------------------------------------------------------
 DO $$
@@ -172,16 +173,27 @@ DO $$ DECLARE v_id uuid; ev jsonb; due jsonb; BEGIN
   BEGIN PERFORM public.lot_inbox_draft_record_v1(v_id, ev->>'hash', '@alice bid is at $9,000', ARRAY[]::text[], '[]', 'm', 't');
     RAISE EXCEPTION 'amount accepted'; EXCEPTION WHEN check_violation THEN NULL; END;
 
+  -- not postable: over 280 characters, a placeholder, two facts to confirm, a slot without its unknown
+  BEGIN PERFORM public.lot_inbox_draft_record_v1(v_id, ev->>'hash', '@alice ' || repeat('quarters ', 32), ARRAY[]::text[], '[]', 'm', 't');
+    RAISE EXCEPTION 'long draft accepted'; EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN PERFORM public.lot_inbox_draft_record_v1(v_id, ev->>'hash', '@alice The quarters are ⟨owner: quarters⟩.', ARRAY[]::text[], '[]', 'm', 't');
+    RAISE EXCEPTION 'placeholder accepted'; EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN PERFORM public.lot_inbox_draft_record_v1(v_id, ev->>'hash', '@alice Quarters are original. [confirm: quarters original]',
+      ARRAY[]::text[], '[{"topic":"body_paint","question":"a?"},{"topic":"interior","question":"b?"}]', 'm', 't');
+    RAISE EXCEPTION 'two unknowns accepted'; EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN PERFORM public.lot_inbox_draft_record_v1(v_id, ev->>'hash', '@alice Quarters are original. [confirm: quarters original]', ARRAY[]::text[], '[]', 'm', 't');
+    RAISE EXCEPTION 'slot without unknown accepted'; EXCEPTION WHEN check_violation THEN NULL; END;
+
   PERFORM public.lot_inbox_draft_record_v1(v_id, ev->>'hash',
-    '@alice Photo 470 shows both quarters in bare metal during the build; the outer tail panel was bought new.',
+    '@alice Photo 470 shows both quarters in bare metal during the build, and the outer tail panel was bought new. [confirm: quarters repaired, not replaced]',
     ARRAY['image:40000000-0000-0000-0000-000000000470', 'receipt_item:31000000-0000-0000-0000-000000000001'],
     '[{"topic":"body_paint","question":"Rear quarters: original and repaired, or replaced?"}]', 'fixture-model', 'test');
   IF (SELECT cited_receipt_ids FROM public.lot_inbox_draft WHERE inbox_id = v_id AND status = 'current') <> ARRAY['30000000-0000-0000-0000-000000000001'::uuid] THEN RAISE EXCEPTION 'receipt ids'; END IF;
   IF (SELECT count(*) FROM public.owner_questions WHERE status = 'open') <> 1 THEN RAISE EXCEPTION 'owner question'; END IF;
   IF jsonb_array_length(public.lot_inbox_drafts_due_v1(10)->'items') <> 0 THEN RAISE EXCEPTION 'drafted item still due'; END IF;
-  -- same unknown from a second draft: one question, linked once
-  PERFORM public.lot_inbox_draft_record_v1(v_id, ev->>'hash', '@alice second try.', ARRAY[]::text[],
-    '[{"topic":"body_paint","question":"Rear quarters: original and repaired, or replaced?"}]', 'fixture-model', 'test');
+  -- a second draft with the same topic in other words: still one open question for the topic, linked once
+  PERFORM public.lot_inbox_draft_record_v1(v_id, ev->>'hash', '@alice Second try. [confirm: quarters repaired]', ARRAY[]::text[],
+    '[{"topic":"body_paint","question":"Were the quarters replaced or repaired?"}]', 'fixture-model', 'test');
   IF (SELECT count(*) FROM public.owner_questions) <> 1 OR (SELECT count(*) FROM public.lot_inbox_draft WHERE inbox_id = v_id) <> 2
      OR (SELECT count(*) FROM public.lot_inbox_draft WHERE inbox_id = v_id AND status = 'current') <> 1 THEN RAISE EXCEPTION 'dedupe / supersede'; END IF;
 END $$;
@@ -268,6 +280,48 @@ DO $$ DECLARE r jsonb; BEGIN
   IF (public.lot_inbox_sync_v1()->>'closed_items')::int <> 0 THEN RAISE EXCEPTION 'third run closed more'; END IF;
 END $$;
 
+-- 8c. Owner questions: duplicates fold to one open row per vehicle and topic; a question whose items all closed is moot;
+--     a folded or moot question cannot be answered; the digest channel is text.
+DO $$ BEGIN IF (SELECT channel FROM public.lot_inbox_alert_policy) <> 'sms' THEN RAISE EXCEPTION 'digest channel'; END IF; END $$;
+-- the state before 20261202211000: two open drivetrain questions (as the per-wording key allowed)
+DROP INDEX public.owner_questions_one_open_per_topic;
+INSERT INTO public.owner_questions (id, vehicle_id, listing_url, topic, question, question_key, asked_at) VALUES
+  ('60000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'https://example.test/lot', 'drivetrain', 'What is the rear axle ratio?', 'k1', now() - interval '3 hours'),
+  ('60000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', 'https://example.test/lot', 'drivetrain', 'Which transmission is in it?', 'k2', now() - interval '2 hours');
+INSERT INTO public.owner_question_items (question_id, inbox_id)
+SELECT '60000000-0000-0000-0000-000000000001'::uuid, id FROM public.lot_inbox WHERE bat_comment_id = 1
+UNION ALL SELECT '60000000-0000-0000-0000-000000000002'::uuid, id FROM public.lot_inbox WHERE bat_comment_id IN (1, 21);
+\ir ../migrations/20261202211000_lot_inbox_postable_drafts.sql
+DO $$ DECLARE v21 uuid := (SELECT id FROM public.lot_inbox WHERE bat_comment_id = 21); ev jsonb; mq uuid; BEGIN
+  -- the later question raised by more open items survives; the other points at it and its link is copied
+  IF (SELECT status FROM public.owner_questions WHERE id = '60000000-0000-0000-0000-000000000002') <> 'open'
+     OR (SELECT superseded_by FROM public.owner_questions WHERE id = '60000000-0000-0000-0000-000000000001') <> '60000000-0000-0000-0000-000000000002'
+     OR (SELECT close_reason FROM public.owner_questions WHERE id = '60000000-0000-0000-0000-000000000001') <> 'folded_by_topic'
+    THEN RAISE EXCEPTION 'fold'; END IF;
+  IF (SELECT count(*) FROM public.owner_questions WHERE status = 'open' AND topic = 'drivetrain') <> 1 THEN RAISE EXCEPTION 'one open per topic'; END IF;
+  BEGIN INSERT INTO public.owner_questions (vehicle_id, listing_url, topic, question, question_key)
+        VALUES ('10000000-0000-0000-0000-000000000001', 'https://example.test/lot', 'drivetrain', 'Another drivetrain ask?', 'k3');
+    RAISE EXCEPTION 'second open drivetrain question accepted'; EXCEPTION WHEN unique_violation THEN NULL; END;
+  BEGIN PERFORM public.owner_question_answer_v1('60000000-0000-0000-0000-000000000001', 'Ratio is stock.');
+    RAISE EXCEPTION 'folded question answered'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+  -- ivy's objection raises an interior question; the seller answers ivy, the item closes, the question goes moot
+  ev := public.lot_inbox_evidence_v1(v21);
+  PERFORM public.lot_inbox_draft_record_v1(v21, ev->>'hash', '@ivy The fenders are reproduction parts. [confirm: interior panels dyed]',
+    ARRAY[]::text[], '[{"topic":"interior","question":"Were the interior panels dyed?"}]', 'fixture-model', 'test');
+  SELECT id INTO mq FROM public.owner_questions WHERE status = 'open' AND topic = 'interior';
+  INSERT INTO public.auction_comments (id, auction_event_id, vehicle_id, bat_comment_id, author_username, comment_text, posted_at, source_url, comment_type, is_seller)
+  VALUES ('50000000-0000-0000-0000-000000000025', '20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 25, 'seller1',
+          '@ivy the fenders are reproduction steel, aligned at the body shop.', now(), 'https://example.test/lot', 'seller_response', true);
+  PERFORM public.lot_inbox_sync_v1();
+  IF (SELECT status FROM public.lot_inbox WHERE id = v21) <> 'answered' THEN RAISE EXCEPTION 'ivy objection not closed'; END IF;
+  IF (SELECT status || '/' || close_reason FROM public.owner_questions WHERE id = mq) <> 'moot/items_closed' THEN RAISE EXCEPTION 'not moot'; END IF;
+  IF (SELECT status FROM public.owner_questions WHERE id = '60000000-0000-0000-0000-000000000002') <> 'open' THEN RAISE EXCEPTION 'survivor with an open item went moot'; END IF;
+  BEGIN PERFORM public.owner_question_answer_v1(mq, 'x');
+    RAISE EXCEPTION 'moot question answered'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+  RAISE NOTICE 'lot_inbox owner questions OK';
+END $$;
+
 \ir ../migrations/20261202201500_lot_inbox.sql
 \ir ../migrations/20261202204000_lot_inbox_media_reply_topics.sql
+\ir ../migrations/20261202211000_lot_inbox_postable_drafts.sql
 DO $$ BEGIN IF (SELECT count(*) FROM cron.job) <> 3 THEN RAISE EXCEPTION 're-apply changed jobs'; END IF; RAISE NOTICE 'lot_inbox re-apply OK'; END $$;

@@ -1033,6 +1033,8 @@ const TOOLS: ToolDef[] = [
         content_text: { type: "string", description: "Raw observation text" },
         structured_data: { type: "object", description: "Structured fields extracted from the observation" },
         confidence_score: { type: "number", description: "Confidence 0-1" },
+        observed_at: { type: "string", description: "ISO 8601 time the observation was made (optional; defaults to now)" },
+        source_identifier: { type: "string", description: "Stable id of the observation in its source (optional; used for dedup)" },
         source_url: { type: "string", description: "URL where this was observed" },
         submitted_by_user_id: { type: "string", description: "User UUID for attribution (from create_profile)" },
       },

@@ -30,9 +30,9 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: macos-26
-    # The full native suite reached its 60-minute cap while Xcode was wrapping up results (46107118557).
-    # Keep every test enabled and leave room to finish and retain failure evidence on a slow runner.
-    timeout-minutes: 75
+    # Run 46923438873 passed all 104 tests, then hit 75 minutes as Xcode reported the result.
+    # Allow the full suite to finish and retain failure evidence on a slow runner.
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: apps/nuke-capture-ios

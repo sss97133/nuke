@@ -52,7 +52,7 @@ final class AllocationEvidenceUITests: XCTestCase {
     func testWithheldExactSourceNeverSubstitutesAllocationOrLegacyEvidence() {
         let app = open(withheld: true)
         let unavailable = app.staticTexts["Allocation detail unavailable"].firstMatch
-        waitForForegroundAndElement(app, unavailable)
+        waitForForegroundAndElement(app, unavailable, retap: app.buttons["Current bank source"])
         let disappeared = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: unavailable)
         disappeared.isInverted = true
         wait(for: [disappeared], timeout: 3)

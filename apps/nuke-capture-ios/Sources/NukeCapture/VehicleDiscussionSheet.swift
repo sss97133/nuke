@@ -97,14 +97,8 @@ struct ListingDiscussionCursor: Equatable {
     init?(id: UUID, timestamp: String?) {
         self.id = id
         guard let timestamp else { self.timestamp = nil; return }
-        let pattern = #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|\+00:00|-00:00)$"#
-        guard timestamp.range(of: pattern, options: .regularExpression) != nil,
-              ProfileClock.date(timestamp) != nil else { return nil }
-        if timestamp.hasSuffix("+00:00") || timestamp.hasSuffix("-00:00") {
-            self.timestamp = String(timestamp.dropLast(6)) + "Z"
-        } else {
-            self.timestamp = timestamp
-        }
+        guard let value = ProfileClock.utcFilterTimestamp(timestamp) else { return nil }
+        self.timestamp = value
     }
 
     var filter: String {
