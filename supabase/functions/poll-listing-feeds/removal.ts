@@ -77,6 +77,8 @@ export async function sweepCraigslistRemovals(deps: SweepDeps, max = 5, minAgeMs
       .select("id, vehicle_id, source_listing_id, source_url, metadata")
       .eq("source_platform", "craigslist").eq("event_status", "unknown").lt("updated_at", before)
       .not("source_url", "is", null).not("source_listing_id", "is", null)
+      // A search-card episode (cards.ts) ends on its sighting clock; a post check is spent only on detail episodes.
+      .not("source_listing_id", "like", "card:%")
       .order("updated_at", { ascending: true }).limit(max);
     if (error) { out.errors.push(error.message); return out; }
     for (const row of data ?? []) {
