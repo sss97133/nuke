@@ -408,6 +408,8 @@ struct TradingCard<Art: View>: View {
                         }
                     }
                     .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
+                    // The top print layer: varnish and the die-cut edge (CardPrintKit), under the zone panel.
+                    .overlay { CardVarnish(u: u, dark: !(frame == .creature || frame == .house)) }
                     .overlay(alignment: .bottom) {
                         if let tap = openZone {
                             ZStack(alignment: .bottom) {
@@ -666,177 +668,201 @@ struct OutlinedText: View {
 
 // MARK: Creature (monster TCG grammar)
 
-/// Name and HP across the top, an inset art window, the spec strip, two move rows, a three-column stat bar, a flavour
-/// box and the set line. The field takes the make's ink; the border is a pale metal, never a publisher's colour.
+/// A metal border, a field in the make's ink screened with the era's pattern, the stage tab, name and HP across the
+/// top, an inset art window in a metal frame, the spec strip, two move rows, a three-cell stat band, a flavour box
+/// and the credit and set line. The border is a metal ink, never a publisher's colour.
 private struct CreatureFrame: View {
     let k: CardKit
     let art: AnyView
 
     var body: some View {
         let p = k.print
+        let metal = CardMetal.forTier(p.foil)
+        let field = RoundedRectangle(cornerRadius: k.mm(1.6), style: .continuous)
         ZStack(alignment: .topLeading) {
-            // Border and field.
-            LinearGradient(colors: [Color(white: 0.93), Color(red: 0.80, green: 0.79, blue: 0.75)],  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            RoundedRectangle(cornerRadius: k.mm(1.6), style: .continuous)
-                .fill(LinearGradient(colors: [p.ink.mix(with: .white, by: 0.72), p.ink.mix(with: .white, by: 0.45)],
+            // Board and border: brushed metal ink to the die-cut.
+            Rectangle().fill(metal.sheen)
+                .printMetal(k, angle: 90, w: 63, h: 88)
+            // The field: the make's ink, light to deep, screened with the era's pattern.
+            field
+                .fill(LinearGradient(colors: [p.ink.mix(with: .white, by: 0.74), p.ink.mix(with: .white, by: 0.5),
+                                              p.ink.mix(with: .white, by: 0.38)],
                                      startPoint: .top, endPoint: .bottom))
-                .overlay(
-                    RoundedRectangle(cornerRadius: k.mm(1.6), style: .continuous)
-                        .strokeBorder(p.ink.mix(with: .black, by: 0.25).opacity(0.5), lineWidth: 0.8))
+                .printField(k, contrast: 0.075, center: CGPoint(x: 31.5, y: 26))
+                .printInk(k)
+                .overlay(CardBevel(shape: field, u: k.u, raised: false,
+                                   keyline: p.ink.mix(with: .black, by: 0.55).opacity(0.7), depth: 0.35))
                 .box(k, 2.6, 2.6, 57.8, 82.8)
 
-            // Stage tag (Z1): the kind of car, from its trim and body; else its set.
-            k.zone("state", Text(p.face?.kindLine ?? (p.foil?.setName).map { "\($0) set" } ?? p.phase)
-                .font(k.font(1.55, .semibold, italic: true))
-                .foregroundStyle(.black.opacity(0.6)))
-                .box(k, 5, 3.2, 30, 2.6)
+            // Stage tab (Z1): the kind of car, from its trim and body; else its set.
+            k.zone("state",
+                   Text(p.face?.kindLine ?? (p.foil?.setName).map { "\($0) set" } ?? p.phase)
+                    .font(k.font(1.5, .heavy, italic: true))
+                    .foregroundStyle(CardInk.black.opacity(0.8))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .padding(.leading, k.mm(1.2)).padding(.trailing, k.mm(2.2))
+                    .frame(maxHeight: .infinity)
+                    .background(k.plate(Rectangle(), metal.hi.mix(with: p.ink, by: 0.12)))
+                    .clipShape(TabShape(cut: k.mm(1.6))))
+                .box(k, 4.4, 3.3, 30, 2.5, .leading)
+                .fixedSize(horizontal: true, vertical: false)
             k.name(
-                Text(p.name)
-                    .font(k.font(3.5, .heavy, .rounded))
-                    .foregroundStyle(.black.opacity(0.88))
-                    .lineLimit(1).minimumScaleFactor(0.55)
+                PressedType(u: k.u) {
+                    Text(p.name)
+                        .font(k.font(3.5, .heavy, .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.55)
+                }
+                .foregroundStyle(CardInk.black)
             )
-            .box(k, 5, 5.3, 33.5, 4.6, .leading)
+            .box(k, 5, 5.6, 33.5, 4.6, .leading)
             if let h = p.headline {
                 k.zone("figure", HStack(alignment: .firstTextBaseline, spacing: k.mm(0.5)) {
                     Text(h.label).font(k.font(1.7, .heavy))
                     Text(h.value).font(k.font(3.8, .heavy, .rounded)).monospacedDigit()
                 }
-                .foregroundStyle(Color(red: 0.75, green: 0.1, blue: 0.08))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+                .foregroundStyle(CardInk.clockRed)
                 .lineLimit(1).minimumScaleFactor(0.6))
-                .box(k, 38.6, 4.9, 14.9, 5.2, .trailing)
+                .box(k, 37.8, 5.0, 15.4, 5.2, .trailing)
                 .accessibilityLabel(Text("\(h.label) \(h.value)"))
             }
-            Circle().fill(p.ink.mix(with: .black, by: 0.15))
-                .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: k.mm(0.35)))
-                .overlay(Text(String((p.make ?? "?").prefix(1))).font(k.font(2.2, .black, .rounded)).foregroundStyle(.white))
-                .box(k, 54, 5.0, 5, 5)
+            // The type badge: the make's ink, its initial, raised.
+            ZStack {
+                Circle().fill(RadialGradient(colors: [p.ink.mix(with: .white, by: 0.25), p.ink.mix(with: .black, by: 0.3)],
+                                             center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: k.mm(3)))
+                    .printInk(k, mottle: 0.02, tooth: 0.03, seed: 4)
+                Text(String((p.make ?? "?").prefix(1))).font(k.font(2.2, .black, .rounded)).foregroundStyle(.white)
+            }
+            .overlay(CardBevel(shape: Circle(), u: k.u, raised: true, keyline: CardInk.black.opacity(0.7), depth: 0.3))
+            .box(k, 54, 5.1, 5, 5)
+            .accessibilityHidden(true)
 
-            // The art window: a silver bevel around the pager.
-            art.artBox(k, 6.2, 11, 50.6, 30.5)
-            Rectangle()
-                .strokeBorder(LinearGradient(colors: [Color(white: 0.97), Color(white: 0.62), Color(white: 0.92)],  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                                             startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: k.mm(0.9))
-                .allowsHitTesting(false)
-                .box(k, 5.4, 10.2, 52.2, 32.1)
+            // The art window in its metal frame.
+            k.windowFrame(metal, 6.2, 11.2, 50.6, 30.2, band: 0.85)
+            k.window(art, 6.2, 11.2, 50.6, 30.2)
 
-            // The spec strip.
+            // The spec strip: a metal plate under the window.
             k.zone("info", Text(specStrip(p))
-                .font(k.font(1.6, .medium, italic: true))
-                .foregroundStyle(.black.opacity(0.75))
+                .font(k.font(1.55, .semibold, italic: true))
+                .foregroundStyle(CardInk.black.opacity(0.82))
                 .lineLimit(1).minimumScaleFactor(0.7)
-                .padding(.horizontal, k.mm(2))
-                .frame(maxWidth: .infinity)
-                .background(SlantShape(lean: k.mm(1.2)).fill(Color(white: 0.92)).overlay(  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                    SlantShape(lean: k.mm(1.2)).stroke(Color(white: 0.6), lineWidth: 0.6))))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                .box(k, 10, 42.6, 43, 3.2)
+                .padding(.horizontal, k.mm(2.4))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    SlantShape(lean: k.mm(1.2)).fill(metal.sheen).printMetal(k, w: 43, h: 3)
+                        .overlay(SlantShape(lean: k.mm(1.2)).stroke(metal.lo.mix(with: .black, by: 0.4), lineWidth: max(0.5, k.mm(0.12))))
+                ))
+                .box(k, 10, 42.5, 43, 3.1)
 
-            // Move one: the price.
+            // Move one: the price, with its evidence as the cost.
             k.price(
-                HStack(alignment: .center, spacing: k.mm(1.4)) {
-                    // Energy cost: the evidence the price is read against (C similar sales, E an estimate).
+                HStack(alignment: .center, spacing: k.mm(1.2)) {
                     costDots(moveOneEvidence(p))
                     VStack(alignment: .leading, spacing: 0) {
-                        CardPriceLabel(item: p.item).font(k.font(2.35, .heavy)).lineLimit(1).minimumScaleFactor(0.7)
+                        CardPriceLabel(item: p.item).font(k.font(2.6, .heavy)).lineLimit(1).minimumScaleFactor(0.7)
                         if let phrase = p.phrase {
-                            Text(phrase).font(k.font(1.6)).foregroundStyle(.black.opacity(0.65)).lineLimit(1)
+                            Text(phrase).font(k.font(1.6, .medium)).foregroundStyle(CardInk.black.opacity(0.7)).lineLimit(1)
                         }
                     }
                     Spacer(minLength: k.mm(1))
-                    Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2 : 3.0, .heavy, .rounded)).monospacedDigit()
+                    Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2.1 : 3.3, .heavy, .rounded)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.6)
                 }
-                .foregroundStyle(.black.opacity(0.88))
+                .foregroundStyle(CardInk.black)
             )
-            .box(k, 5.5, 47, 52, 9, .leading)
-            Rectangle().fill(.black.opacity(0.25)).frame(height: 0.6).box(k, 7, 56.6, 49, 0.2)
+            .box(k, 5.6, 46.6, 51.8, 8.6, .leading)
+            k.rule(CardInk.black.opacity(0.28)).box(k, 6.4, 55.6, 50.2, 0.2)
 
-            // Move two: the clock, else the listing's note.
+            // Move two: the clock, else the venue and where the car is.
             Group {
                 if k.hasClock {
                     k.clock(
-                        HStack(spacing: k.mm(1.4)) {
-                            // The venue keeps the clock: its initial is the cost.
+                        HStack(spacing: k.mm(1.2)) {
                             costDots([venueInitial(p)])
-                            Text(p.isLive ? "Hammer" : "Ends").font(k.font(2.35, .heavy))
+                            Text(p.isLive ? "Hammer" : "Ends").font(k.font(2.6, .heavy))
                             Spacer(minLength: k.mm(1))
-                            CardClockText(item: p.item).font(k.font(2.4, .heavy, .rounded)).monospacedDigit()
-                                .foregroundStyle(Color(red: 0.75, green: 0.1, blue: 0.08))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+                            CardClockText(item: p.item).font(k.font(2.7, .heavy, .rounded)).monospacedDigit()
+                                .foregroundStyle(CardInk.clockRed)
                         }
                     )
                 } else {
-                    HStack(spacing: k.mm(1.4)) {
+                    HStack(spacing: k.mm(1.2)) {
                         costDots([venueInitial(p)])
-                        Text(p.item.source).font(k.font(2.35, .heavy)).lineLimit(1)
+                        k.source(Text(p.item.source).font(k.font(2.6, .heavy)).lineLimit(1).minimumScaleFactor(0.7))
                         Spacer(minLength: k.mm(1))
                         Text(p.item.location ?? p.phase).font(k.font(1.8, .semibold)).lineLimit(1)
                             .minimumScaleFactor(0.7)
                     }
                 }
             }
-            .foregroundStyle(.black.opacity(0.88))
-            .box(k, 5.5, 57.4, 52, 8.4, .leading)
+            .foregroundStyle(CardInk.black)
+            .box(k, 5.6, 56.0, 51.8, 7.6, .leading)
 
-            // The stat bar: three columns, each only when the row carries it.
-            HStack(spacing: 0) {
-                ForEach(Array(barStats(p).enumerated()), id: \.offset) { i, s in
-                    if i > 0 { Rectangle().fill(.black.opacity(0.2)).frame(width: 0.6) }
-                    k.zone(s.field == nil ? "counts" : "bar", stat: s, VStack(spacing: 0) {
-                        Text(s.label.lowercased()).font(k.font(1.45, .semibold))
-                            .foregroundStyle(.black.opacity(0.55))
-                        Text(s.value).font(k.font(1.75, .bold)).lineLimit(1).minimumScaleFactor(0.6)
+            // The stat band: three cells on a metal strip, each only when the row carries it.
+            let bar = barStats(p)
+            ZStack {
+                k.plate(Rectangle(), metal.hi.mix(with: p.ink, by: 0.1), keyline: metal.lo.mix(with: .black, by: 0.3))
+                HStack(spacing: 0) {
+                    ForEach(Array(bar.enumerated()), id: \.offset) { i, s in
+                        if i > 0 { Rectangle().fill(CardInk.black.opacity(0.22)).frame(width: max(0.5, k.mm(0.12))).padding(.vertical, k.mm(0.8)) }
+                        k.zone(s.field == nil ? "counts" : "bar", stat: s, VStack(spacing: 0) {
+                            Text(s.label.lowercased()).font(k.font(1.4, .heavy))
+                                .foregroundStyle(CardInk.black.opacity(0.55))
+                            Text(s.value).font(k.font(1.75, .bold)).lineLimit(1).minimumScaleFactor(0.55)
+                                .foregroundStyle(CardInk.black)
+                        }
+                        .padding(.horizontal, k.mm(0.6))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity))
                     }
-                    .frame(maxWidth: .infinity))
                 }
             }
-            .foregroundStyle(.black.opacity(0.85))
-            .box(k, 5.5, 67.3, 52, 5.4)
-            .overlay(alignment: .topLeading) {
-                Rectangle().fill(.black.opacity(0.25)).frame(height: 0.6).box(k, 7, 66.6, 49, 0.2)
-            }
+            .box(k, 5.6, 64.2, 51.8, 5.6)
 
-            // Flavour: what the listing says.
+            // Flavour: what the listing says, in a sunk parchment box.
             k.zone("flavor", Text(p.note ?? p.item.location ?? "\(p.phase) on \(p.item.source).")
-                .font(k.font(1.6, .regular, italic: true))
-                .foregroundStyle(.black.opacity(0.72))
-                .lineLimit(2).minimumScaleFactor(0.8)
-                .padding(.horizontal, k.mm(1.4))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading))
-                .overlay(RoundedRectangle(cornerRadius: k.mm(0.6)).strokeBorder(p.ink.mix(with: .black, by: 0.3).opacity(0.55), lineWidth: 0.7))
-                .box(k, 6, 74, 51, 7.4)
+                .font(k.font(1.6, .regular, .serif, italic: true))
+                .foregroundStyle(CardInk.black.opacity(0.8))
+                .lineLimit(3).minimumScaleFactor(0.8)
+                .padding(.horizontal, k.mm(1.6))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .background(k.plate(Rectangle(), CardInk.parchment.mix(with: p.ink, by: 0.06), raised: false,
+                                    keyline: p.ink.mix(with: .black, by: 0.45).opacity(0.75))))
+                .box(k, 6, 70.6, 51, 9.4)
 
-            // Footer: the photo credit and the set line with its mark.
+            // Footer: the photo credit, the set line, the number and the set mark.
             HStack(spacing: k.mm(0.8)) {
                 k.source(Text("Photo · \(p.item.source)").lineLimit(1))
                 Spacer(minLength: k.mm(1))
                 k.built(
-                    HStack(spacing: k.mm(0.6)) {
+                    HStack(spacing: k.mm(0.7)) {
                         Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.setLine ?? p.phase)
                             .lineLimit(1).minimumScaleFactor(0.7).monospacedDigit()
-                        if let s = p.tierSymbol { Image(systemName: s) }
+                        CardSetMark(k: k, size: 2.7)
                     }
                 )
             }
-            .font(k.font(1.45, .semibold))
-            .foregroundStyle(.black.opacity(0.6))
-            .box(k, 6, 82.2, 51, 2.8, .leading)
+            .font(k.font(1.4, .bold))
+            .foregroundStyle(CardInk.black.opacity(0.7))
+            .box(k, 6, 81.2, 51, 3.2, .leading)
         }
     }
 
-    /// The cost circles: one lettered circle per piece of evidence the move rests on. No evidence, no circle (the
-    /// school's free move), never a filler dot.
-    private func costDots(_ letters: [String]) -> some View {
-        HStack(spacing: k.mm(0.4)) {
-            ForEach(Array(letters.enumerated()), id: \.offset) { _, letter in
-                Circle().fill(k.print.ink.mix(with: .black, by: 0.2))
-                    .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: k.mm(0.25)))
-                    .overlay(Text(letter).font(k.font(1.6, .black, .rounded)).foregroundStyle(.white))
-                    .frame(width: k.mm(3), height: k.mm(3))
+    /// The cost circles: one lettered circle per piece of evidence the move rests on. No evidence, no circle and no
+    /// gap (the school's free move), never a filler dot.
+    @ViewBuilder private func costDots(_ letters: [String]) -> some View {
+        if !letters.isEmpty {
+            HStack(spacing: k.mm(0.4)) {
+                ForEach(Array(letters.enumerated()), id: \.offset) { _, letter in
+                    ZStack {
+                        Circle().fill(RadialGradient(colors: [k.print.ink.mix(with: .white, by: 0.2), k.print.ink.mix(with: .black, by: 0.35)],
+                                                     center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: k.mm(2)))
+                        Text(letter).font(k.font(1.6, .black, .rounded)).foregroundStyle(.white)
+                    }
+                    .overlay(CardBevel(shape: Circle(), u: k.u, raised: true, keyline: CardInk.black.opacity(0.7), depth: 0.22))
+                    .frame(width: k.mm(3.2), height: k.mm(3.2))
+                }
             }
+            .accessibilityHidden(true)
         }
-        .frame(width: k.mm(6.6), alignment: .leading)
-        .accessibilityHidden(true)
     }
 
     /// Move one's evidence: C when the rail is read against similar sales, E when it is the vehicle's estimate.
@@ -869,65 +895,90 @@ private struct CreatureFrame: View {
     }
 }
 
+/// The stage tab: a box whose right end is cut on a slant.
+struct TabShape: Shape {
+    var cut: CGFloat
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - cut, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
 // MARK: Battle (anime battle-card grammar)
 
-/// A dark angled frame with a metal band, a cost gem, the power number, a speed burst behind a slanted art window, a
-/// phase tab on the left edge, the name on a heavy slanted banner, and a skill panel for the price and the clock.
+/// A night-ink frame screened with the era's pattern and a speed burst, a foiled metal band with cut corners, a cost
+/// gem, the power number, a slanted art window, a phase tab on the left edge, the name on a heavy slanted banner, and
+/// a sunk skill panel for the price, the clock and the specs.
 private struct BattleFrame: View {
     let k: CardKit
     let art: AnyView
 
     var body: some View {
         let p = k.print
+        let metal = CardMetal.tinted(p.ink)
         ZStack(alignment: .topLeading) {
-            Color(red: 0.05, green: 0.05, blue: 0.08)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-            BurstShape().fill(p.ink.opacity(0.22)).box(k, 0, 0, 63, 88)
-            // The metal band, foiled.
-            ChamferShape(cut: k.mm(5))
-                .strokeBorder(LinearGradient(colors: [p.ink.mix(with: .white, by: 0.55), p.ink, p.ink.mix(with: .black, by: 0.35)],
-                                             startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: k.mm(1.8))
+            // Board: night ink with the era's pattern reversed out, and the burst printed in the make's ink.
+            CardInk.night
+                .printField(k, contrast: -0.07, center: CGPoint(x: 31.5, y: 34))
+                .printInk(k, mottle: 0.05, tooth: 0.06)
+            BurstShape().fill(p.ink.opacity(0.2)).printInk(k, mottle: 0.08, tooth: 0.04, seed: 2).box(k, 0, 0, 63, 88)
+            // The metal band, foiled, bevelled on both edges.
+            k.metalBand(ChamferShape(cut: k.mm(5)), metal, width: 1.8, w: 61.4, h: 86.4, angle: 45)
                 .cardFoil(p.foil, sheet: 97, moves: true)
-                .allowsHitTesting(false)
                 .box(k, 0.8, 0.8, 61.4, 86.4)
 
-            // The art, its foot cut on a slant.
+            // The art, its foot cut on a slant, sunk under the band.
             art
                 .frame(width: k.mm(56.2), height: k.mm(45))
+                .overlay(CardWindowShade(u: k.u))
                 .clipShape(FootSlant(rise: k.mm(4.5)))
-                .overlay(FootSlant(rise: k.mm(4.5), edgeOnly: true).stroke(p.ink.mix(with: .white, by: 0.4), lineWidth: k.mm(0.6))
-                    .allowsHitTesting(false))
+                .overlay(FootSlant(rise: k.mm(4.5), edgeOnly: true)
+                    .stroke(metal.hi, lineWidth: k.mm(0.7)).allowsHitTesting(false))
+                .overlay(FootSlant(rise: k.mm(4.5)).stroke(CardInk.black, lineWidth: max(0.6, k.mm(0.15))).allowsHitTesting(false))
                 .offset(x: k.mm(3.4), y: k.mm(11))
 
-            // Cost gem: the model year.
-            Circle()
-                .fill(RadialGradient(colors: [p.ink.mix(with: .white, by: 0.4), p.ink.mix(with: .black, by: 0.3)],
-                                     center: .topLeading, startRadius: 0, endRadius: k.mm(9)))
-                .overlay(Circle().strokeBorder(.white, lineWidth: k.mm(0.5)))
-                .overlay(OutlinedText(text: p.headlineIsYear ? String((p.makeName ?? "?").prefix(1)) : (p.shortYear ?? "—"),
-                                      font: k.font(p.headlineIsYear ? 4.2 : 3.1, .black, width: .condensed, italic: true),
-                                      width: 1))
-                .box(k, 2.6, 2.4, 10, 10)
-                .overlay { k.zone("cost", Color.clear).box(k, 2.6, 2.4, 10, 10) }
-                .accessibilityHidden(true)
+            // Cost gem: the model year (or the make's initial when the year is the headline).
+            ZStack {
+                Circle()
+                    .fill(RadialGradient(colors: [p.ink.mix(with: .white, by: 0.45), p.ink, p.ink.mix(with: .black, by: 0.45)],
+                                         center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: k.mm(6)))
+                    .printInk(k, mottle: 0.03, tooth: 0.03, seed: 5)
+                // The gem's facet glint.
+                Ellipse().fill(.white.opacity(0.45)).frame(width: k.mm(3.4), height: k.mm(1.6))
+                    .rotationEffect(.degrees(-30)).offset(x: -k.mm(1.8), y: -k.mm(2.4))
+                OutlinedText(text: p.headlineIsYear ? String((p.makeName ?? "?").prefix(1)) : (p.shortYear ?? "—"),
+                             font: k.font(p.headlineIsYear ? 4.2 : 3.1, .black, width: .condensed, italic: true),
+                             stroke: CardInk.black, width: 1)
+            }
+            .overlay(Circle().strokeBorder(metal.sheen, lineWidth: k.mm(0.7)))
+            .overlay(CardBevel(shape: Circle(), u: k.u, raised: true, keyline: CardInk.black, depth: 0.3))
+            .box(k, 2.6, 2.4, 10, 10)
+            .overlay { k.zone("cost", Color.clear).box(k, 2.6, 2.4, 10, 10) }
+            .accessibilityHidden(true)
 
-            // Power: the headline.
+            // Power: the headline, labelled with what it is.
             if let h = p.headline {
                 k.zone("figure", VStack(alignment: .trailing, spacing: -k.mm(0.6)) {
                     Text(h.label == "YR" ? "YEAR" : h.label == "L" ? "LITRES" : h.label == "CYL" ? "CYLINDERS" : h.label == "CI" ? "CUBIC IN" : "POWER")
-                        .font(k.font(1.5, .heavy, width: .expanded)).foregroundStyle(p.ink.mix(with: .white, by: 0.5))
+                        .font(k.font(1.5, .heavy, width: .expanded)).foregroundStyle(metal.hi)
                     OutlinedText(text: h.value, font: k.font(5.2, .black, width: .condensed, italic: true),
-                                 fill: .white, stroke: p.ink.mix(with: .black, by: 0.5), width: 1.4)
+                                 fill: .white, stroke: p.ink.mix(with: .black, by: 0.6), width: 1.4)
                 })
                 .box(k, 32, 2.2, 28, 9, .trailing)
                 .accessibilityLabel(Text("\(h.label) \(h.value)"))
             }
-            // Combo power: torque, the number that backs the power, only when both are on the row.
+            // Combo power: torque, only when both are on the row.
             if p.headline?.label == "HP", let tq = p.face?.torque {
                 k.zone("combo", Text("TORQUE \(tq)")
                     .font(k.font(1.5, .black, width: .condensed, italic: true))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(CardInk.black)
                     .padding(.horizontal, k.mm(1.2)).padding(.vertical, k.mm(0.15))
-                    .background(SlantShape(lean: k.mm(0.8)).fill(p.ink.mix(with: .white, by: 0.45))))
+                    .background(SlantShape(lean: k.mm(0.8)).fill(metal.sheen).printMetal(k, w: 21, h: 3)))
                     .box(k, 38, 11.2, 21.4, 3, .trailing)
                     .accessibilityLabel(Text("Torque \(tq)"))
             }
@@ -935,95 +986,117 @@ private struct BattleFrame: View {
             // The phase tab on the left edge.
             Text(p.phase.uppercased())
                 .font(k.font(1.5, .black, width: .expanded))
-                .foregroundStyle(.black)
+                .foregroundStyle(CardInk.black)
                 .fixedSize()
                 .rotationEffect(.degrees(-90))
                 .frame(width: k.mm(3.4), height: k.mm(16))
-                .background(p.ink.mix(with: .white, by: 0.2))
+                .background(Rectangle().fill(metal.sheen).printMetal(k, angle: 90, w: 3.4, h: 16))
+                .overlay(CardBevel(shape: Rectangle(), u: k.u, raised: true, keyline: CardInk.black, depth: 0.2))
                 .box(k, 0.6, 30, 3.4, 16)
 
-            // The name banner.
+            // The name banner: a slanted ink plate with a metal edge.
             k.name(
                 VStack(alignment: .leading, spacing: 0) {
                     OutlinedText(text: p.name.uppercased(), font: k.font(3.4, .black, width: .condensed, italic: true),
-                                 width: 1.2)
+                                 stroke: CardInk.black, width: 1.2)
                         .lineLimit(1).minimumScaleFactor(0.5)
                     HStack(spacing: k.mm(1)) {
                         if let y = p.year, !p.headlineIsYear { Text(y) }
                         if let m = p.make { Text(m.uppercased()) }
                     }
                     .font(k.font(1.6, .heavy, width: .expanded))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(metal.hi)
                 }
                 .padding(.horizontal, k.mm(3))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(SlantShape(lean: k.mm(2.4)).fill(
-                    LinearGradient(colors: [p.ink.mix(with: .black, by: 0.15), p.ink.mix(with: .black, by: 0.55)],
-                                   startPoint: .leading, endPoint: .trailing)))
+                .background(
+                    SlantShape(lean: k.mm(2.4)).fill(
+                        LinearGradient(colors: [p.ink.mix(with: .black, by: 0.1), p.ink.mix(with: .black, by: 0.6)],
+                                       startPoint: .leading, endPoint: .trailing))
+                        .printInk(k, mottle: 0.05, tooth: 0.05, seed: 3)
+                        .overlay(SlantShape(lean: k.mm(2.4)).stroke(metal.sheen, lineWidth: k.mm(0.45)))
+                )
             )
             .box(k, 3, 55.5, 57, 8.4)
 
-            // The skill panel.
+            // The skill panel: a sunk plate.
             VStack(alignment: .leading, spacing: k.mm(0.7)) {
                 HStack(spacing: k.mm(1)) {
                     Text(p.isLive ? "BID" : "ASK")
                         .font(k.font(1.5, .black, width: .expanded))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(CardInk.black)
                         .padding(.horizontal, k.mm(1.4)).padding(.vertical, k.mm(0.2))
-                        .background(SlantShape(lean: k.mm(0.8)).fill(p.ink.mix(with: .white, by: 0.35)))
-                    CardPriceLabel(item: p.item).font(k.font(1.7, .semibold)).foregroundStyle(.white.opacity(0.75))
+                        .background(SlantShape(lean: k.mm(0.8)).fill(metal.sheen).printMetal(k, w: 8, h: 3))
+                    CardPriceLabel(item: p.item).font(k.font(1.7, .semibold)).foregroundStyle(.white.opacity(0.78))
                         .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if k.hasClock {
+                        k.clock(
+                            HStack(spacing: k.mm(0.6)) {
+                                Image(systemName: "clock.fill")
+                                CardClockText(item: p.item).monospacedDigit()
+                            }
+                            .font(k.font(1.9, .heavy, width: .condensed))
+                            .foregroundStyle(CardInk.clockRedLight)
+                        )
+                    }
                 }
                 k.price(
                     HStack(alignment: .firstTextBaseline, spacing: k.mm(1.2)) {
                         Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2.2 : 3.4, .black, width: .condensed, italic: true))
                             .monospacedDigit().foregroundStyle(.white)
                         if let phrase = p.phrase {
-                            Text(phrase).font(k.font(1.65, .medium)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                            Text(phrase).font(k.font(1.65, .medium)).foregroundStyle(.white.opacity(0.72)).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
                 )
-                if k.hasClock {
-                    k.clock(
-                        HStack(spacing: k.mm(1)) {
-                            Image(systemName: "clock.fill")
-                            CardClockText(item: p.item).monospacedDigit()
-                            Spacer(minLength: 0)
-                        }
-                        .font(k.font(1.9, .heavy, width: .condensed))
-                        .foregroundStyle(Color(red: 1, green: 0.42, blue: 0.3))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                    )
-                } else if let note = p.note ?? p.item.location {
-                    k.zone("flavor", Text(note).font(k.font(1.65)).foregroundStyle(.white.opacity(0.75)).lineLimit(1))
-                }
-                if !p.stats.isEmpty {
-                    HStack(spacing: k.mm(1.6)) {
-                        ForEach(Array(p.stats.prefix(4).enumerated()), id: \.offset) { _, s in
-                            k.zone("bar", stat: s, Text("\(s.label) \(s.value)").lineLimit(1))
+                k.rule(metal.mid.opacity(0.45), weight: 0.1)
+                // The specs: a 2 x 2 grid, one type size, each its own zone.
+                let specs = Array(p.stats.prefix(4))
+                if specs.isEmpty {
+                    if let note = p.note ?? p.item.location {
+                        k.zone("flavor", Text(note).font(k.font(1.65)).foregroundStyle(.white.opacity(0.75)).lineLimit(2))
+                    }
+                } else {
+                    Grid(alignment: .leading, horizontalSpacing: k.mm(1.6), verticalSpacing: k.mm(0.3)) {
+                        ForEach(0..<((specs.count + 1) / 2), id: \.self) { r in
+                            GridRow {
+                                ForEach(0..<2, id: \.self) { c in
+                                    if r * 2 + c < specs.count {
+                                        let s = specs[r * 2 + c]
+                                        k.zone("bar", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.6)) {
+                                            Text(s.label.uppercased()).font(k.font(1.3, .black, width: .expanded))
+                                                .foregroundStyle(metal.hi.opacity(0.85))
+                                            Text(s.value).font(k.font(1.55, .semibold, width: .condensed))
+                                                .foregroundStyle(.white.opacity(0.9))
+                                                .lineLimit(1).minimumScaleFactor(0.6)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading))
+                                    }
+                                }
+                            }
                         }
                     }
-                    .font(k.font(1.5, .semibold)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
-                    .minimumScaleFactor(0.6)
                 }
             }
-            .padding(.horizontal, k.mm(2.2)).padding(.vertical, k.mm(1.4))
+            .padding(.horizontal, k.mm(2.2)).padding(.vertical, k.mm(1.3))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(ChamferShape(cut: k.mm(2)).fill(.white.opacity(0.07)).overlay(
-                ChamferShape(cut: k.mm(2)).stroke(p.ink.opacity(0.5), lineWidth: 0.8)))
+            .background(k.plate(ChamferShape(cut: k.mm(2)), CardInk.night.mix(with: p.ink, by: 0.12), raised: false,
+                                keyline: metal.mid.opacity(0.7)))
             .box(k, 4, 64.6, 55, 17.6)
 
-            // Footer.
+            // Footer: the set mark, number or production, and the venue.
             HStack(spacing: k.mm(0.8)) {
-                if let s = p.tierSymbol { Image(systemName: s).foregroundStyle(p.ink.mix(with: .white, by: 0.4)) }
+                CardSetMark(k: k, size: 2.6)
                 k.built(Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.setLine ?? p.phase).lineLimit(1)
                     .monospacedDigit())
                 Spacer(minLength: k.mm(1))
                 k.source(Text(p.item.source.uppercased()).lineLimit(1))
             }
             .font(k.font(1.45, .bold, width: .expanded))
-            .foregroundStyle(.white.opacity(0.65))
-            .box(k, 5, 83, 53, 3, .leading)
+            .foregroundStyle(metal.hi.opacity(0.85))
+            .box(k, 5, 82.8, 53, 3.2, .leading)
         }
     }
 }
@@ -1050,18 +1123,25 @@ private struct FootSlant: Shape {
 
 // MARK: Stages (2000 anime CCG main-personality grammar)
 
-/// A style border in the make's ink, the level badge, the name bar, the art, and a stage ladder down the right edge:
-/// the price range's real rungs (estimate or similar sales, high to low) with the price marked between them.
+/// A style border in the make's ink with a metal keyline, the level badge, the name bar, the art, and a stage ladder
+/// down the right edge: the price range's real rungs (estimate or similar sales, high to low) with the price marked
+/// between them, or the first specs when there is no range. The text panel prints the price, the clock, the specs the
+/// ladder did not, and what the listing says: nothing twice.
 private struct StagesFrame: View {
     let k: CardKit
     let art: AnyView
 
     var body: some View {
         let p = k.print
+        let metal = CardMetal.forTier(p.foil)
+        let ladderSpecs = ladderSpecCount(p)
         ZStack(alignment: .topLeading) {
+            // Border: the make's ink with the era's pattern, a metal keyline, then the night field.
             p.ink.mix(with: .black, by: 0.2)
-            Rectangle().strokeBorder(p.ink.mix(with: .black, by: 0.55), lineWidth: k.mm(0.5)).box(k, 2.4, 2.4, 58.2, 83.2)
-            Color(red: 0.07, green: 0.07, blue: 0.09).box(k, 3.2, 3.2, 56.6, 81.6)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+                .printField(k, contrast: 0.12, center: CGPoint(x: 31.5, y: 44))
+                .printInk(k, mottle: 0.05, tooth: 0.05)
+            k.metalBand(Rectangle(), metal, width: 0.8, w: 58.2, h: 83.2).box(k, 2.4, 2.4, 58.2, 83.2)
+            CardInk.night.printInk(k, mottle: 0.04, tooth: 0.05, seed: 2).box(k, 3.2, 3.2, 56.6, 81.6)
 
             // The name bar.
             k.name(
@@ -1075,83 +1155,115 @@ private struct StagesFrame: View {
                 }
                 .padding(.leading, k.mm(11)).padding(.trailing, k.mm(2))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(LinearGradient(colors: [p.ink.mix(with: .black, by: 0.05), p.ink.mix(with: .black, by: 0.6)],
-                                           startPoint: .leading, endPoint: .trailing))
+                .background(
+                    Rectangle().fill(LinearGradient(colors: [p.ink.mix(with: .black, by: 0.05), p.ink.mix(with: .black, by: 0.6)],
+                                                    startPoint: .leading, endPoint: .trailing))
+                        .printField(k, contrast: 0.1)
+                        .printInk(k, mottle: 0.04, tooth: 0.05, seed: 3)
+                        .overlay(CardBevel(shape: Rectangle(), u: k.u, raised: true, keyline: CardInk.black, depth: 0.25))
+                )
             )
             .box(k, 3.2, 3.6, 56.6, 6.4)
 
-            // The level badge: the headline.
+            // The level badge: the headline, on a metal hex.
             if let h = p.headline {
                 k.zone("level", VStack(spacing: -k.mm(0.4)) {
                     Text(h.label).font(k.font(1.35, .black, width: .expanded))
                     Text(h.value).font(k.font(2.6, .black, width: .condensed)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.5)
                 }
-                .foregroundStyle(.black)
+                .foregroundStyle(CardInk.black)
                 .frame(width: k.mm(10), height: k.mm(10))
-                .background(HexShape().fill(LinearGradient(colors: [Color(white: 0.97), p.ink.mix(with: .white, by: 0.5)],  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                                                           startPoint: .top, endPoint: .bottom)))
-                .overlay(HexShape().stroke(.black.opacity(0.6), lineWidth: 1)))
+                .background(HexShape().fill(metal.sheen).printMetal(k, angle: 30, w: 10, h: 10))
+                .overlay(HexShape().stroke(CardInk.black.opacity(0.85), lineWidth: max(0.6, k.mm(0.18))))
+                .overlay(HexShape().scale(0.86).stroke(.white.opacity(0.5), lineWidth: max(0.5, k.mm(0.1)))))
                 .box(k, 1.6, 1.8, 10, 10)
                 .accessibilityLabel(Text("\(h.label) \(h.value)"))
             }
 
             // The art and the ladder beside it.
-            art.artBox(k, 4.2, 11, 43.8, 47)
-            ladder(p).box(k, 48.6, 11, 10.6, 47)
+            k.window(art, 4.2, 11, 43.8, 47)
+            ladder(p, specs: ladderSpecs).box(k, 48.6, 11, 10.6, 47)
 
-            // The text panel.
-            VStack(alignment: .leading, spacing: k.mm(0.8)) {
+            // The text panel: parchment stock, sunk.
+            VStack(alignment: .leading, spacing: k.mm(0.7)) {
                 k.price(
-                    VStack(alignment: .leading, spacing: 0) {
-                        CardPriceLabel(item: p.item).font(k.font(1.75, .bold, width: .condensed)).foregroundStyle(.black.opacity(0.6))
-                        HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
+                    HStack(alignment: .lastTextBaseline, spacing: k.mm(1)) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            CardPriceLabel(item: p.item).font(k.font(1.6, .bold, width: .condensed)).foregroundStyle(CardInk.black.opacity(0.6))
                             Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2.2 : 3.2, .heavy, width: .condensed))
                                 .monospacedDigit()
-                            if let phrase = p.phrase {
-                                Text(phrase).font(k.font(1.6, .medium)).foregroundStyle(.black.opacity(0.65)).lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
+                        }
+                        if let phrase = p.phrase {
+                            Text(phrase).font(k.font(1.55, .medium)).foregroundStyle(CardInk.black.opacity(0.65)).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        if k.hasClock {
+                            k.clock(
+                                VStack(alignment: .trailing, spacing: 0) {
+                                    Text("ENDS").font(k.font(1.4, .black, width: .expanded)).foregroundStyle(CardInk.black.opacity(0.6))
+                                    CardClockText(item: p.item).font(k.font(2.2, .heavy, width: .condensed)).monospacedDigit()
+                                        .foregroundStyle(CardInk.clockRed)
+                                }
+                            )
                         }
                     }
                 )
-                Rectangle().fill(.black.opacity(0.2)).frame(height: 0.6)
-                if k.hasClock {
-                    k.clock(
-                        HStack(spacing: k.mm(1)) {
-                            Text("ENDS").font(k.font(1.5, .black, width: .expanded))
-                            CardClockText(item: p.item).font(k.font(2.0, .heavy, width: .condensed)).monospacedDigit()
-                                .foregroundStyle(Color(red: 0.7, green: 0.08, blue: 0.05))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                            Spacer(minLength: 0)
+                k.doubleRule(p.ink.mix(with: .black, by: 0.4).opacity(0.7))
+                // The specs the ladder did not print, two to a line.
+                let rest = Array(p.stats.dropFirst(ladderSpecs).prefix(4))
+                if !rest.isEmpty {
+                    Grid(alignment: .leading, horizontalSpacing: k.mm(2), verticalSpacing: k.mm(0.2)) {
+                        ForEach(0..<((rest.count + 1) / 2), id: \.self) { r in
+                            GridRow {
+                                ForEach(0..<2, id: \.self) { c in
+                                    if r * 2 + c < rest.count {
+                                        let s = rest[r * 2 + c]
+                                        k.zone("bar", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.6)) {
+                                            Text(s.label.uppercased()).font(k.font(1.25, .black, width: .expanded))
+                                                .foregroundStyle(p.ink.mix(with: .black, by: 0.35))
+                                            Text(s.value).font(k.font(1.55, .semibold, width: .condensed))
+                                                .lineLimit(1).minimumScaleFactor(0.6)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading))
+                                    }
+                                }
+                            }
                         }
-                    )
+                    }
                 }
-                k.zone(p.note == nil ? "bar" : "flavor",
-                       Text(p.note ?? p.stats.prefix(4).map { "\($0.label) \($0.value)" }.joined(separator: " · "))
-                    .font(k.font(1.6)).foregroundStyle(.black.opacity(0.75)).lineLimit(2).minimumScaleFactor(0.8))
+                if let note = p.note {
+                    k.zone("flavor", Text(note).font(k.font(1.55, .regular, italic: true))
+                        .foregroundStyle(CardInk.black.opacity(0.72)).lineLimit(2).minimumScaleFactor(0.8))
+                }
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(.black.opacity(0.88))
-            .padding(k.mm(1.8))
+            .foregroundStyle(CardInk.black)
+            .padding(.horizontal, k.mm(1.8)).padding(.vertical, k.mm(1.3))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(red: 0.95, green: 0.93, blue: 0.88))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+            .background(k.plate(Rectangle(), CardInk.parchment, raised: false, keyline: CardInk.black.opacity(0.8)))
             .box(k, 4.2, 59.4, 55, 21.8)
 
             // The bottom corners: production and the set mark.
             HStack(spacing: k.mm(0.8)) {
-                k.built(Text(p.builtLine ?? p.phase).lineLimit(1))
+                k.built(Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.phase).lineLimit(1).monospacedDigit())
                 Spacer(minLength: k.mm(1))
                 Text(p.setLine ?? p.item.source).lineLimit(1)
-                if let s = p.tierSymbol { Image(systemName: s) }
+                CardSetMark(k: k, size: 2.5)
             }
-            .font(k.font(1.45, .bold, width: .condensed))
-            .foregroundStyle(.white.opacity(0.75))
+            .font(k.font(1.4, .bold, width: .condensed))
+            .foregroundStyle(.white.opacity(0.8))
             .box(k, 4.4, 81.6, 54.6, 3, .leading)
         }
     }
 
+    /// How many specs the ladder prints: none when it holds the range's rungs, else up to four.
+    private func ladderSpecCount(_ p: TradingCardPrint) -> Int {
+        p.rail?.high != nil && p.rail?.low != nil ? 0 : min(4, p.stats.count)
+    }
+
     /// The rungs: the band's top, the price, the band's foot. Only numbers the rail holds; no invented steps.
-    private func ladder(_ p: TradingCardPrint) -> some View {
+    private func ladder(_ p: TradingCardPrint, specs specCount: Int) -> some View {
         let rail = p.rail
         let hi = rail?.high, lo = rail?.low, amt = p.item.amount
         let banded = hi != nil && lo != nil
@@ -1159,35 +1271,39 @@ private struct StagesFrame: View {
         if banded, let hi { rungs.append((LiveBoardView.bidNumber(hi, compact: true), false)) }
         if let amt, amt > 0 { rungs.append((LiveBoardView.bidNumber(amt, compact: true), true)) }
         if banded, let lo { rungs.append((LiveBoardView.bidNumber(lo, compact: true), false)) }
-        // No range: the price, then the specs the row carries, top to bottom.
-        let specs: [CardFace.Stat] = banded ? [] : Array(p.stats.prefix(5))
+        // No range: the price, then the first specs the row carries, top to bottom.
+        let specs: [CardFace.Stat] = Array(p.stats.prefix(specCount))
+        let metal = CardMetal.forTier(p.foil)
         return VStack(spacing: k.mm(0.5)) {
             Text(banded ? (rail?.basis == .projected ? "EST" : "SALES") : (p.isLive ? "BID" : "ASK"))
                 .font(k.font(1.3, .black, width: .expanded))
-                .foregroundStyle(p.ink.mix(with: .white, by: 0.5))
+                .foregroundStyle(metal.hi)
             ForEach(Array(rungs.enumerated()), id: \.offset) { _, r in
                 Text(r.0)
                     .font(k.font(r.1 ? 1.95 : 1.65, r.1 ? .black : .bold, width: .condensed))
                     .monospacedDigit()
                     .lineLimit(1).minimumScaleFactor(0.5)
-                    .foregroundStyle(r.1 ? .black : .white)
+                    .foregroundStyle(r.1 ? CardInk.black : .white)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, k.mm(0.8))
-                    .background(r.1 ? AnyShapeStyle(p.ink.mix(with: .white, by: 0.45)) : AnyShapeStyle(.white.opacity(0.08)))
+                    .background {
+                        if r.1 { Rectangle().fill(metal.sheen).printMetal(k, w: 10.6, h: 3.6) }
+                        else { k.plate(Rectangle(), Color.white.opacity(0.08), raised: false, keyline: .white.opacity(0.18)) }
+                    }
                     .overlay(alignment: .leading) {
-                        if r.1 { Image(systemName: "arrowtriangle.right.fill").font(.system(size: k.mm(1.4))).offset(x: -k.mm(1.6)) }  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+                        if r.1 { Image(systemName: "arrowtriangle.right.fill").font(.system(size: k.mm(1.4))).foregroundStyle(.white).offset(x: -k.mm(1.6)) }  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                     }
             }
             ForEach(Array(specs.enumerated()), id: \.offset) { _, s in
                 k.zone("bar", stat: s, VStack(spacing: 0) {
                     Text(s.label.uppercased()).font(k.font(1.1, .black, width: .expanded))
-                        .foregroundStyle(p.ink.mix(with: .white, by: 0.5))
+                        .foregroundStyle(metal.hi.opacity(0.85))
                     Text(s.value).font(k.font(1.45, .bold, width: .condensed)).foregroundStyle(.white)
                         .lineLimit(2).minimumScaleFactor(0.5).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, k.mm(0.6))
-                .background(.white.opacity(0.06)))
+                .background(k.plate(Rectangle(), Color.white.opacity(0.06), raised: false, keyline: .white.opacity(0.16))))
             }
             Spacer(minLength: 0)
         }
@@ -1199,33 +1315,43 @@ private struct StagesFrame: View {
 // MARK: Tech (2014 anime CCG revival grammar)
 
 /// A bevelled metal frame with cut corners over full-bleed art, a hex level, the name on a chamfered plate, a two-cell
-/// panel for the price and the clock, and the stats as a row of hex cells.
+/// panel for the price and the clock, and the stats as a row of hex cells, all on a night stock screened with the
+/// era's pattern.
 private struct TechFrame: View {
     let k: CardKit
     let art: AnyView
 
     var body: some View {
         let p = k.print
+        let metal = CardMetal.silver
         ZStack(alignment: .topLeading) {
-            Color(red: 0.04, green: 0.05, blue: 0.07)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-            art.artBox(k, 0, 0, 63, 60)
-            LinearGradient(colors: [.clear, Color(red: 0.04, green: 0.05, blue: 0.07)], startPoint: .top, endPoint: .bottom)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                .allowsHitTesting(false)
-                .box(k, 0, 48, 63, 12)
-            // The metal frame, foiled.
-            ChamferShape(cut: k.mm(4))
-                .strokeBorder(LinearGradient(colors: [Color(white: 0.92), Color(white: 0.55), p.ink, Color(white: 0.85)],  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                                             startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: k.mm(1.5))
+            CardInk.night
+                .printField(k, contrast: -0.06, center: CGPoint(x: 31.5, y: 70))
+                .printInk(k, mottle: 0.05, tooth: 0.06)
+            art.frame(width: k.mm(63), height: k.mm(60)).clipped()
+                .overlay(alignment: .bottom) {
+                    // The art fades into the stock the way a full-bleed print's lower third is screened back.
+                    LinearGradient(colors: [.clear, CardInk.night.opacity(0.7), CardInk.night], startPoint: .top, endPoint: .bottom)
+                        .frame(height: k.mm(14))
+                        .printField(k, contrast: -0.06, center: CGPoint(x: 31.5, y: 70))
+                        .allowsHitTesting(false)
+                }
+            // The metal frame, foiled, with the make's ink run along its inner edge.
+            k.metalBand(ChamferShape(cut: k.mm(4)), metal, width: 1.5, w: 61, h: 86, angle: 30)
                 .cardFoil(p.foil, sheet: 98, moves: true)
-                .allowsHitTesting(false)
                 .box(k, 1, 1, 61, 86)
+            ChamferShape(cut: k.mm(3.2)).strokeBorder(p.ink.mix(with: .white, by: 0.15), lineWidth: k.mm(0.35))
+                .allowsHitTesting(false)
+                .box(k, 2.55, 2.55, 57.9, 82.9)
 
             // The type tab and the hex level.
             Text(p.phase.uppercased())
                 .font(k.font(1.4, .black, width: .expanded))
                 .foregroundStyle(.white)
                 .padding(.horizontal, k.mm(1.6)).padding(.vertical, k.mm(0.4))
-                .background(ChamferShape(cut: k.mm(0.8)).fill(p.isLive ? Color(red: 0.8, green: 0.15, blue: 0.1) : p.ink.mix(with: .black, by: 0.3)))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+                .background(k.plate(ChamferShape(cut: k.mm(0.8)),
+                                    p.isLive ? Color(red: 0.8, green: 0.15, blue: 0.1) : p.ink.mix(with: .black, by: 0.3),  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+                                    keyline: CardInk.black))
                 .box(k, 13.5, 4.2, 30, 4, .leading)
             if let h = p.headline {
                 k.zone("figure", VStack(spacing: -k.mm(0.4)) {
@@ -1235,8 +1361,11 @@ private struct TechFrame: View {
                 }
                 .foregroundStyle(.white)
                 .frame(width: k.mm(10), height: k.mm(8.6))
-                .background(HexShape().fill(p.ink.mix(with: .black, by: 0.35)))
-                .overlay(HexShape().stroke(Color(white: 0.85), lineWidth: k.mm(0.4))))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+                .background(HexShape().fill(RadialGradient(colors: [p.ink.mix(with: .white, by: 0.1), p.ink.mix(with: .black, by: 0.5)],
+                                                           center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: k.mm(7)))
+                    .printInk(k, mottle: 0.03, tooth: 0.04, seed: 6))
+                .overlay(HexShape().stroke(metal.sheen, lineWidth: k.mm(0.55)))
+                .overlay(HexShape().stroke(CardInk.black, lineWidth: max(0.5, k.mm(0.12)))))
                 .box(k, 2.6, 2.6, 10, 8.6)
                 .accessibilityLabel(Text("\(h.label) \(h.value)"))
             }
@@ -1258,8 +1387,12 @@ private struct TechFrame: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, k.mm(2.4))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(ChamferShape(cut: k.mm(2)).fill(Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.92)))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                .overlay(ChamferShape(cut: k.mm(2)).stroke(p.ink.mix(with: .white, by: 0.3), lineWidth: k.mm(0.35)))
+                .background(
+                    ChamferShape(cut: k.mm(2)).fill(CardInk.night.mix(with: p.ink, by: 0.18).opacity(0.94))
+                        .printInk(k, mottle: 0.04, tooth: 0.05, seed: 7)
+                        .overlay(ChamferShape(cut: k.mm(2)).strokeBorder(p.ink.mix(with: .white, by: 0.3), lineWidth: k.mm(0.35)))
+                        .overlay(CardBevel(shape: ChamferShape(cut: k.mm(2)), u: k.u, raised: true, keyline: CardInk.black, depth: 0.2))
+                )
             )
             .box(k, 3.4, 51.5, 56.2, 8.6)
 
@@ -1284,13 +1417,13 @@ private struct TechFrame: View {
                             VStack(alignment: .leading, spacing: 0) {
                                 Text("ENDS").font(k.font(1.4, .black, width: .expanded)).foregroundStyle(.white.opacity(0.6))
                                 CardClockText(item: p.item).font(k.font(2.3, .heavy, width: .condensed)).monospacedDigit()
-                                    .foregroundStyle(Color(red: 1, green: 0.45, blue: 0.35)).lineLimit(1).minimumScaleFactor(0.6)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+                                    .foregroundStyle(CardInk.clockRedLight).lineLimit(1).minimumScaleFactor(0.6)
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         )
                     } else {
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(p.item.source.uppercased()).font(k.font(1.4, .black, width: .expanded)).foregroundStyle(.white.opacity(0.6))
+                            k.source(Text(p.item.source.uppercased()).font(k.font(1.4, .black, width: .expanded)).foregroundStyle(.white.opacity(0.6)))
                             Text(p.item.location ?? p.note ?? p.phase).font(k.font(1.7, .semibold)).foregroundStyle(.white)
                                 .lineLimit(2).minimumScaleFactor(0.7)
                         }
@@ -1307,14 +1440,15 @@ private struct TechFrame: View {
             HStack(spacing: k.mm(0.6)) {
                 ForEach(Array(p.stats.prefix(4).enumerated()), id: \.offset) { _, s in
                     k.zone("bar", stat: s, VStack(spacing: -k.mm(0.2)) {
-                        Text(s.label.uppercased()).font(k.font(1.15, .black, width: .expanded)).foregroundStyle(p.ink.mix(with: .white, by: 0.45))
+                        Text(s.label.uppercased()).font(k.font(1.15, .black, width: .expanded)).foregroundStyle(p.ink.mix(with: .white, by: 0.5))
                         Text(s.value).font(k.font(1.5, .bold, width: .condensed)).foregroundStyle(.white)
                             .lineLimit(1).minimumScaleFactor(0.5)
                     }
                     .padding(.horizontal, k.mm(2))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(HexShape().fill(.white.opacity(0.07)))
-                    .overlay(HexShape().stroke(.white.opacity(0.25), lineWidth: 0.7)))
+                    .background(HexShape().fill(.white.opacity(0.07)).printInk(k, mottle: 0.0, tooth: 0.08, seed: 8))
+                    .overlay(HexShape().stroke(metal.mid.opacity(0.55), lineWidth: max(0.6, k.mm(0.15))))
+                    .overlay(HexShape().scale(0.9).stroke(.black.opacity(0.4), lineWidth: 0.5)))
                 }
                 if p.stats.isEmpty, let note = p.note {
                     k.zone("flavor", Text(note).font(k.font(1.6)).foregroundStyle(.white.opacity(0.7)).lineLimit(2)
@@ -1325,27 +1459,27 @@ private struct TechFrame: View {
 
             // Footer.
             HStack(spacing: k.mm(0.8)) {
-                if let s = p.tierSymbol { Image(systemName: s) }
-                k.built(Text(p.builtLine ?? p.setLine ?? p.phase).lineLimit(1))
+                CardSetMark(k: k, size: 2.5)
+                k.built(Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.setLine ?? p.phase).lineLimit(1).monospacedDigit())
                 Spacer(minLength: k.mm(1))
                 Text(p.inkName ?? p.item.source).lineLimit(1)
             }
             .font(k.font(1.4, .bold, width: .condensed))
-            .foregroundStyle(.white.opacity(0.65))
-            .box(k, 5, 81.4, 53, 3.2, .leading)
+            .foregroundStyle(.white.opacity(0.72))
+            .box(k, 5, 81.2, 53, 3.2, .leading)
         }
     }
 
     private var cell: some View {
-        ChamferShape(cut: k.mm(1.4)).fill(.white.opacity(0.06))
-            .overlay(ChamferShape(cut: k.mm(1.4)).stroke(.white.opacity(0.22), lineWidth: 0.7))
+        k.plate(ChamferShape(cut: k.mm(1.4)), Color.white.opacity(0.07), raised: false, keyline: .white.opacity(0.28))
     }
 }
 
 // MARK: House (the working group's skeleton B)
 
-/// A 2 mm frame in the make's ink, the header strip (year, name, wordmark), a 6:5 photo, one move (the price and the
-/// clock), three stats and the set line.
+/// A 2 mm border in the make's ink screened with the era's pattern, coated paper inside an inked keyline, the header
+/// strip (year, name, wordmark) over a double rule, a 6:5 photo window, one move (the price and the clock), three
+/// counts in sunk cells and the set line with its mark.
 private struct HouseFrame: View {
     let k: CardKit
     let art: AnyView
@@ -1353,42 +1487,54 @@ private struct HouseFrame: View {
     var body: some View {
         let p = k.print
         ZStack(alignment: .topLeading) {
+            // Border ink and the paper inside it.
             p.ink.mix(with: .black, by: 0.1)
-            Color(white: 0.985).box(k, 2, 2, 59, 84)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
+                .printField(k, contrast: 0.1, center: CGPoint(x: 31.5, y: 88))
+                .printInk(k, mottle: 0.05, tooth: 0.05)
+            CardInk.paper.printInk(k, mottle: 0.012, tooth: 0.035, seed: 2)
+                .overlay(CardBevel(shape: Rectangle(), u: k.u, raised: false, keyline: CardInk.black.opacity(0.45), depth: 0.25))
+                .box(k, 2, 2, 59, 84)
+            // The inked keyline a hair inside the paper.
+            Rectangle().strokeBorder(p.ink.mix(with: .black, by: 0.2).opacity(0.85), lineWidth: max(0.5, k.mm(0.14)))
+                .allowsHitTesting(false)
+                .box(k, 2.8, 2.8, 57.4, 82.4)
 
             k.name(
-                HStack(alignment: .firstTextBaseline, spacing: k.mm(1.4)) {
-                    if let y = p.year { Text(y).font(k.font(4.2, .heavy)).monospacedDigit() }
-                    Text(p.name).font(k.font(3.3, .semibold)).lineLimit(1).minimumScaleFactor(0.55)
-                    Spacer(minLength: 0)
+                PressedType(u: k.u) {
+                    HStack(alignment: .firstTextBaseline, spacing: k.mm(1.4)) {
+                        if let y = p.year { Text(y).font(k.font(4.2, .heavy)).monospacedDigit() }
+                        Text(p.name).font(k.font(3.3, .semibold)).lineLimit(1).minimumScaleFactor(0.55)
+                        Spacer(minLength: 0)
+                    }
                 }
-                .foregroundStyle(.black.opacity(0.9))
+                .foregroundStyle(CardInk.black)
             )
-            .box(k, 3.4, 3, 44, 6.6, .leading)
+            .box(k, 3.6, 3.2, 43.8, 6.4, .leading)
             if let m = p.make {
-                MakeIdentityView(make: m, height: k.mm(3.2), maxWidth: k.mm(12)).foregroundStyle(.black.opacity(0.85))
-                    .box(k, 47.6, 4.6, 12, 3.4, .trailing)
+                MakeIdentityView(make: m, height: k.mm(3.2), maxWidth: k.mm(12)).foregroundStyle(CardInk.black.opacity(0.88))
+                    .box(k, 47.4, 4.6, 12, 3.4, .trailing)
             }
+            k.doubleRule(p.ink.mix(with: .black, by: 0.25).opacity(0.85)).box(k, 3.6, 9.5, 55.8, 0.6)
 
-            art.artBox(k, 3, 10.6, 57, 47.5)
+            k.window(art, 3.6, 10.6, 55.8, 47.4)
 
             k.price(
                 HStack(alignment: .center, spacing: k.mm(1)) {
                     VStack(alignment: .leading, spacing: 0) {
-                        CardPriceLabel(item: p.item).font(k.font(1.9, .semibold)).foregroundStyle(.black.opacity(0.55)).lineLimit(1)
+                        CardPriceLabel(item: p.item).font(k.font(1.9, .semibold)).foregroundStyle(CardInk.black.opacity(0.58)).lineLimit(1)
                         HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
                             Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2.4 : 4.0, .bold)).monospacedDigit()
                                 .lineLimit(1).minimumScaleFactor(0.6)
                             if let phrase = p.phrase {
-                                Text(phrase).font(k.font(1.7)).foregroundStyle(.black.opacity(0.6)).lineLimit(1)
+                                Text(phrase).font(k.font(1.7)).foregroundStyle(CardInk.black.opacity(0.62)).lineLimit(1)
                             }
                         }
                     }
                     Spacer(minLength: 0)
                 }
-                .foregroundStyle(.black.opacity(0.9))
+                .foregroundStyle(CardInk.black)
             )
-            .box(k, 3.4, 59.4, 40, 9.4, .leading)
+            .box(k, 3.6, 59, 40, 9.4, .leading)
             if k.hasClock {
                 k.clock(
                     HStack(spacing: k.mm(0.8)) {
@@ -1396,43 +1542,44 @@ private struct HouseFrame: View {
                         CardClockText(item: p.item).monospacedDigit()
                     }
                     .font(k.font(2.0, .semibold))
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(CardInk.clockRed)
                 )
-                .box(k, 40, 59.4, 19.6, 9.4, .trailing)
+                .box(k, 40, 59, 19.4, 9.4, .trailing)
             }
 
-            Rectangle().fill(.black.opacity(0.12)).box(k, 3.4, 69.4, 56.2, 0.15)
-            if counts(p).isEmpty {
+            k.doubleRule(CardInk.black.opacity(0.3)).box(k, 3.6, 68.8, 55.8, 0.6)
+            let cells = counts(p)
+            if cells.isEmpty {
                 k.zone("flavor", Text(p.note ?? p.item.location ?? p.phase)
-                    .font(k.font(1.8)).foregroundStyle(.black.opacity(0.65)).lineLimit(2))
-                    .box(k, 3.4, 70.4, 56.2, 8.6, .leading)
+                    .font(k.font(1.8)).foregroundStyle(CardInk.black.opacity(0.68)).lineLimit(2))
+                    .box(k, 3.6, 70, 55.8, 9, .leading)
             }
-            HStack(spacing: 0) {
-                ForEach(Array(counts(p).enumerated()), id: \.offset) { i, s in
-                    if i > 0 { Rectangle().fill(.black.opacity(0.12)).frame(width: 0.6) }
+            HStack(spacing: k.mm(0.8)) {
+                ForEach(Array(cells.enumerated()), id: \.offset) { _, s in
                     k.zone(s.field == nil ? "counts" : "bar", stat: s, VStack(spacing: 0) {
                         Text(s.value).font(k.font(2.1, .semibold)).lineLimit(1).minimumScaleFactor(0.55)
-                        Text(s.label).font(k.font(1.45)).foregroundStyle(.black.opacity(0.5))
+                            .foregroundStyle(CardInk.black)
+                        Text(s.label).font(k.font(1.4, .medium)).foregroundStyle(CardInk.black.opacity(0.55))
                     }
-                    .frame(maxWidth: .infinity))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(k.plate(Rectangle(), CardInk.paper.mix(with: p.ink, by: 0.07), raised: false,
+                                        keyline: CardInk.black.opacity(0.25))))
                 }
             }
-            .foregroundStyle(.black.opacity(0.85))
-            .box(k, 3.4, 70.4, 56.2, 8.6)
-            Rectangle().fill(.black.opacity(0.12)).box(k, 3.4, 79.6, 56.2, 0.15)
+            .box(k, 3.6, 70, 55.8, 9)
 
             HStack(spacing: k.mm(0.8)) {
-                Text(p.setLine ?? p.item.source).lineLimit(1)
-                if let ink = p.inkName { Text("· \(ink)").lineLimit(1) }
+                k.source(Text("Photo · \(p.item.source)").lineLimit(1))
+                if let set = p.setLine { Text("· \(set)").lineLimit(1) }
                 Spacer(minLength: k.mm(1))
-                k.built(HStack(spacing: k.mm(0.5)) {
-                    Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.phase).lineLimit(1).monospacedDigit()
-                    if let s = p.tierSymbol { Image(systemName: s) }
+                k.built(HStack(spacing: k.mm(0.6)) {
+                    Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.inkName ?? p.phase).lineLimit(1).monospacedDigit()
+                    CardSetMark(k: k, size: 2.6)
                 })
             }
-            .font(k.font(1.45, .medium))
-            .foregroundStyle(.black.opacity(0.55))
-            .box(k, 3.4, 80.6, 56.2, 4, .leading)
+            .font(k.font(1.4, .medium))
+            .foregroundStyle(CardInk.black.opacity(0.6))
+            .box(k, 3.6, 80.4, 55.8, 4.2, .leading)
         }
     }
 
@@ -1447,127 +1594,141 @@ private struct HouseFrame: View {
 
 // MARK: Arcane (fantasy TCG creature-frame grammar)
 
-/// A black border, a frame in the make's ink, a rounded title bar with the rarity pips, the art box, the type line
-/// with a set mark coloured by tier, the rules box (price, clock, flavour) and a horsepower/torque box when both are
-/// known.
+/// A rich-black border, a textured frame in the make's ink, a bevelled title bar with the year pip, the art in a thin
+/// metal frame, the type line with the set mark coloured by tier, the rules box (price, clock, the specs as rules
+/// text, flavour under a rule) and a horsepower/torque box when both are known. The set line prints inside the frame.
 private struct ArcaneFrame: View {
     let k: CardKit
     let art: AnyView
 
     var body: some View {
         let p = k.print
+        let frameShape = RoundedRectangle(cornerRadius: k.mm(1.2))
+        let bar = p.ink.mix(with: .white, by: 0.72)
         ZStack(alignment: .topLeading) {
-            Color.black
-            RoundedRectangle(cornerRadius: k.mm(1.2))
-                .fill(LinearGradient(colors: [p.ink.mix(with: .white, by: 0.15), p.ink.mix(with: .black, by: 0.35)],
+            CardInk.black.printInk(k, mottle: 0.03, tooth: 0.05)
+            // The frame: the make's ink, heavily textured, light at the top.
+            frameShape
+                .fill(LinearGradient(colors: [p.ink.mix(with: .white, by: 0.2), p.ink, p.ink.mix(with: .black, by: 0.4)],
                                      startPoint: .top, endPoint: .bottom))
+                .printField(k, contrast: 0.16, center: CGPoint(x: 31.5, y: 30))
+                .printInk(k, mottle: 0.09, tooth: 0.08, seed: 2)
+                .overlay(CardBevel(shape: frameShape, u: k.u, raised: true, keyline: CardInk.black, depth: 0.3))
                 .box(k, 3, 3, 57, 82)
 
+            // The title bar.
             k.name(
                 HStack(spacing: k.mm(1)) {
                     Text(p.name).font(k.font(2.9, .bold, .serif)).lineLimit(1).minimumScaleFactor(0.55)
                     Spacer(minLength: 0)
                     if let y = p.shortYear { pip(y) }
                 }
-                .foregroundStyle(.black)
+                .foregroundStyle(CardInk.black)
                 .padding(.horizontal, k.mm(1.8))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Capsule().fill(p.ink.mix(with: .white, by: 0.7)))
-                .overlay(Capsule().stroke(.black.opacity(0.5), lineWidth: 0.8))
+                .background(k.plate(Capsule(), bar, keyline: CardInk.black.opacity(0.75)))
             )
             .box(k, 4.2, 4.2, 54.6, 5.6)
 
-            art.artBox(k, 5.2, 10.8, 52.6, 39)
-            Rectangle().strokeBorder(.black.opacity(0.7), lineWidth: 1).allowsHitTesting(false).box(k, 5.2, 10.8, 52.6, 39)
+            // The art in a thin metal frame.
+            k.windowFrame(CardMetal.forTier(p.foil), 5.4, 10.9, 52.2, 38.8, band: 0.5)
+            k.window(art, 5.4, 10.9, 52.2, 38.8)
 
+            // The type line and the set mark.
             HStack(spacing: k.mm(1)) {
                 k.zone("type", Text("Vehicle — " + [p.makeName, p.headlineIsYear ? nil : p.year].compactMap { $0 }.joined(separator: " "))
                     .font(k.font(2.0, .bold, .serif)).lineLimit(1).minimumScaleFactor(0.6))
                 Spacer(minLength: 0)
-                Image(systemName: p.tierSymbol ?? "circle.fill")
-                    .font(.system(size: k.mm(2.4)))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                    .foregroundStyle(markColor(p.foil?.tier))
+                k.built(CardSetMark(k: k, size: 3.2))
             }
-            .foregroundStyle(.black)
-            .padding(.horizontal, k.mm(1.8))
+            .foregroundStyle(CardInk.black)
+            .padding(.leading, k.mm(1.8)).padding(.trailing, k.mm(1))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Capsule().fill(p.ink.mix(with: .white, by: 0.7)))
-            .overlay(Capsule().stroke(.black.opacity(0.5), lineWidth: 0.8))
-            .box(k, 4.2, 50.6, 54.6, 5)
+            .background(k.plate(Capsule(), bar, keyline: CardInk.black.opacity(0.75)))
+            .box(k, 4.2, 50.5, 54.6, 5)
 
-            VStack(alignment: .leading, spacing: k.mm(0.8)) {
+            // The rules box: price and clock, the specs as rules text, the flavour under a rule.
+            VStack(alignment: .leading, spacing: k.mm(0.6)) {
                 k.price(
                     HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
                         CardPriceLabel(item: p.item).font(k.font(1.9, .bold, .serif))
                         Text("—")
                         Text(k.amountText).font(k.font(2.1, .bold, .serif)).monospacedDigit()
+                        if let phrase = p.phrase { Text(phrase + ".").font(k.font(1.7, .regular, .serif)) }
                         Spacer(minLength: 0)
                     }
                     .lineLimit(1).minimumScaleFactor(0.7)
                 )
-                if let phrase = p.phrase { Text(phrase + ".").font(k.font(1.8, .regular, .serif)) }
                 if k.hasClock {
                     k.clock(HStack(spacing: k.mm(0.8)) {
                         Text("At the hammer:").font(k.font(1.8, .semibold, .serif))
                         CardClockText(item: p.item).font(k.font(1.8, .regular, .serif)).monospacedDigit()
+                            .foregroundStyle(CardInk.clockRed)
                     })
                 }
-                // The rules text: one spec a line, each its own zone, under its own name.
-                ForEach(Array(p.stats.prefix(4).enumerated()), id: \.offset) { _, s in
-                    k.zone("bar", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
-                        Text(s.label).font(k.font(1.6, .semibold, .serif))
-                        Text(s.value).font(k.font(1.6, .regular, .serif)).lineLimit(1).minimumScaleFactor(0.6)
-                        Spacer(minLength: 0)
-                    })
-                    .foregroundStyle(.black.opacity(0.78))
+                // One spec a line, each its own zone, under its own name; two columns when there are more than three.
+                let specs = Array(p.stats.prefix(6))
+                let cols = specs.count > 3 ? 2 : 1
+                Grid(alignment: .leading, horizontalSpacing: k.mm(2), verticalSpacing: k.mm(0.15)) {
+                    ForEach(0..<((specs.count + cols - 1) / cols), id: \.self) { r in
+                        GridRow {
+                            ForEach(0..<cols, id: \.self) { c in
+                                if r * cols + c < specs.count {
+                                    let s = specs[r * cols + c]
+                                    k.zone("bar", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.8)) {
+                                        Text(s.label).font(k.font(1.65, .semibold, .serif))
+                                        Text(s.value).font(k.font(1.65, .regular, .serif)).lineLimit(1).minimumScaleFactor(0.6)
+                                    }
+                                    .foregroundStyle(CardInk.black.opacity(0.82))
+                                    .frame(maxWidth: .infinity, alignment: .leading))
+                                }
+                            }
+                        }
+                    }
                 }
-                if let note = p.note {
-                    k.zone("flavor", Text(note).font(k.font(1.7, .regular, .serif, italic: true)).foregroundStyle(.black.opacity(0.7))
+                if let note = p.note ?? p.item.location ?? Optional("\(p.phase) on \(p.item.source).") {
+                    k.rule(CardInk.black.opacity(0.3), weight: 0.1).padding(.horizontal, k.mm(6))
+                    k.zone("flavor", Text(note).font(k.font(1.65, .regular, .serif, italic: true)).foregroundStyle(CardInk.black.opacity(0.72))
                         .lineLimit(2))
                 }
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(.black.opacity(0.9))
-            .padding(k.mm(1.8))
+            .foregroundStyle(CardInk.black)
+            .padding(.horizontal, k.mm(1.8)).padding(.vertical, k.mm(1.4))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(red: 0.96, green: 0.94, blue: 0.9))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-            .box(k, 5.2, 56.4, 52.6, 24.4)
+            .background(k.plate(Rectangle(), CardInk.parchment, raised: false, keyline: CardInk.black.opacity(0.8)))
+            .box(k, 5.4, 56.2, 52.2, 23.4)
 
             if let hp = p.face?.horsepower, let tq = p.face?.torque {
                 k.zone("pt", Text("\(hp)/\(tq)")
                     .font(k.font(2.4, .bold, .serif)).monospacedDigit()
-                    .foregroundStyle(.black)
+                    .foregroundStyle(CardInk.black)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(RoundedRectangle(cornerRadius: k.mm(0.8)).fill(p.ink.mix(with: .white, by: 0.7)))
-                    .overlay(RoundedRectangle(cornerRadius: k.mm(0.8)).stroke(.black.opacity(0.5), lineWidth: 0.8)))
-                    .box(k, 46, 78.6, 12, 4.6)
+                    .background(k.plate(RoundedRectangle(cornerRadius: k.mm(0.8)), bar, keyline: CardInk.black.opacity(0.75))))
+                    .box(k, 45.6, 77.6, 12.4, 4.8)
                     .accessibilityLabel(Text("\(hp) horsepower, \(tq) pound-feet"))
             }
 
+            // The set line, inside the frame: number or production, and the photo credit.
             HStack(spacing: k.mm(0.8)) {
-                k.built(Text(p.builtLine ?? p.setLine ?? p.item.source).lineLimit(1))
+                k.built(Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.setLine ?? p.phase).lineLimit(1)
+                    .monospacedDigit())
+                Text("·")
+                k.source(Text("Photo \(p.item.source)").lineLimit(1))
                 Spacer(minLength: 0)
             }
-            .font(k.font(1.35, .semibold))
-            .foregroundStyle(.white.opacity(0.75))
-            .box(k, 5, 84.4, 40, 2.6, .leading)
+            .font(k.font(1.3, .semibold))
+            .foregroundStyle(.white.opacity(0.85))
+            .box(k, 5.6, 80.6, 39, 3.4, .leading)
         }
     }
 
     private func pip(_ t: String) -> some View {
-        Text(t).font(k.font(1.5, .heavy)).foregroundStyle(.black)
+        Text(t).font(k.font(1.5, .heavy)).foregroundStyle(CardInk.black)
             .frame(width: k.mm(4.4), height: k.mm(4.4))
-            .background(Circle().fill(Color(white: 0.85)))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-            .overlay(Circle().stroke(.black.opacity(0.4), lineWidth: 0.6))
-    }
-
-    private func markColor(_ tier: String?) -> Color {
-        switch tier {
-        case "uncommon": return Color(white: 0.75)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-        case "rare": return Color(red: 0.85, green: 0.68, blue: 0.25)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-        case "ultra", "grail", "one_off": return Color(red: 0.92, green: 0.38, blue: 0.12)  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-        default: return .black
-        }
+            .background(Circle().fill(RadialGradient(colors: [CardInk.silverHi, CardInk.silver], center: UnitPoint(x: 0.35, y: 0.3),
+                                                     startRadius: 0, endRadius: k.mm(3))))
+            .overlay(CardBevel(shape: Circle(), u: k.u, raised: true, keyline: CardInk.black.opacity(0.6), depth: 0.2))
     }
 }
 
@@ -1577,6 +1738,9 @@ private struct ArcaneFrame: View {
 struct TradingCardGallery: View {
     let print: TradingCardPrint
     let photoURL: URL?
+    /// The zone map (card_frame_layers) laid over every card.
+    @State private var zoneMap = false
+    @State private var shown: TradingCardFrame? = .creature
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1587,17 +1751,24 @@ struct TradingCardGallery: View {
                         TradingCard(frame: frame, print: print) {
                             NukePhoto(url: photoURL, maxPixel: 1280).cardFoil(print.foil, sheet: 0)
                         }
+                        .overlay { if zoneMap { CardZoneMapOverlay(frame: frame) } }
                         .frame(width: 300)
                         Text(frame.name).font(.nukeDetail).foregroundStyle(.secondary)
                     }
+                    .id(frame)
                 }
             }
             .padding(NukeSpace.lg)
             .scrollTargetLayout()
         }
         .scrollTargetBehavior(.viewAligned)
+        .scrollPosition(id: $shown)
         .fixedSize(horizontal: false, vertical: true)
-        CardZoneList(print: print)
+        Toggle("Zone map", isOn: $zoneMap)
+            .font(.nukeDetail)
+            .padding(.horizontal, NukeSpace.lg)
+            .accessibilityIdentifier("card-gallery-zone-map")
+        CardZoneList(print: print, layersOf: shown)
         }
         .navigationTitle("Card frames")
     }
@@ -1619,6 +1790,8 @@ struct CardZoneRule: Decodable, Equatable, Sendable, Identifiable {
 /// the reader. The rules are rows in card_frame_zones; the values are the ones the card printed.
 struct CardZoneList: View {
     let print: TradingCardPrint
+    /// The frame whose print layers (card_frame_layers) are listed under the zones.
+    var layersOf: TradingCardFrame? = nil
     @State private var rules: [CardZoneRule] = []
 
     var body: some View {
@@ -1641,6 +1814,13 @@ struct CardZoneList: View {
                 }
             } header: {
                 Text("How this card reads")
+            }
+            if let layersOf {
+                Section {
+                    CardLayerList(frame: layersOf)
+                } header: {
+                    Text("\(layersOf.name) frame, layer by layer")
+                }
             }
             ForEach(TradingCardFrame.allCases) { frame in
                 let rows = rules.filter { $0.frame_key == "\(frame)" }
