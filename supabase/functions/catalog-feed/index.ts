@@ -4,7 +4,7 @@
  *   GET ?org=<uuid>                   catalog CSV from v_feed_products, for a Commerce Manager scheduled pull
  *   GET ?org=<uuid>&format=rejects    JSON: every row of the org left out of the CSV, with the reason
  *
- * Eligibility lives in SQL (v_feed_product_candidates.reject_reason, migration 20261203200500). This function adds
+ * Eligibility lives in SQL (v_feed_product_candidates.reject_reason, migration 20261203204700). This function adds
  * only the checks Meta's catalog format needs on top of it, as reasons of its own:
  *   availability_unknown   the row does not say whether it is in stock (never assumed)
  *   link_not_product_page  provenance url is a site root, not a product page
