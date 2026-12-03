@@ -645,7 +645,10 @@ struct NukeVehicleCard<Footer: View>: View {
         VStack(alignment: .leading, spacing: size == .tile ? 2 : NukeSpace.xs) {
             if showsIdentity {
                 HStack(alignment: .center, spacing: NukeSpace.sm) {
-                    if let year { Text(String(year)).font(size == .feed ? .nukeCardTitle : nameFont) }
+                    if let year {
+                        Text(String(year)).font(size == .feed ? .nukeCardTitle : nameFont)
+                            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    }
                     if let make = NukeDisplay.text(make) {
                         MakeIdentityView(make: make, height: size == .feed || size == .board ? 20 : 16)
                     }
