@@ -33,11 +33,23 @@ struct CardFace: Decodable, Equatable, Sendable {
     let horsepower: Int?
     let torque: Int?
     let stats: [Stat]
+    /// Zone facts (card_frame_zones): trim and body for the state line, the three counts, VIN identity.
+    let trim: String?
+    let body: String?
+    let photos: Int
+    let seen: Int
+    let vinPresent: Bool
+    let vinConfidence: Int?
+    /// Z10: the car's place among every vehicle of its make and model Nuke has recorded (vehicle_card_numbers).
+    let cardNo: Int?
+    let cardTotal: Int?
 
     enum CodingKeys: String, CodingKey {
         case vehicleId = "vehicle_id", frameKey = "frame_key", frameName = "frame_name", frameRule = "frame_rule"
         case headlineValue = "headline_value", headlineLabel = "headline_label", headlineBasis = "headline_basis"
-        case horsepower, torque, stats
+        case horsepower, torque, stats, trim, body, photos, seen
+        case vinPresent = "vin_present", vinConfidence = "vin_confidence"
+        case cardNo = "card_no", cardTotal = "card_total"
     }
 
     init(from decoder: Decoder) throws {
@@ -52,6 +64,35 @@ struct CardFace: Decodable, Equatable, Sendable {
         horsepower = try c.decodeIfPresent(Int.self, forKey: .horsepower)
         torque = try c.decodeIfPresent(Int.self, forKey: .torque)
         stats = (try? c.decodeIfPresent([Stat].self, forKey: .stats)) ?? []
+        trim = try c.decodeIfPresent(String.self, forKey: .trim)
+        body = try c.decodeIfPresent(String.self, forKey: .body)
+        photos = (try? c.decodeIfPresent(Int.self, forKey: .photos)) ?? 0
+        seen = (try? c.decodeIfPresent(Int.self, forKey: .seen)) ?? 0
+        vinPresent = (try? c.decodeIfPresent(Bool.self, forKey: .vinPresent)) ?? false
+        vinConfidence = try? c.decodeIfPresent(Int.self, forKey: .vinConfidence)
+        cardNo = try? c.decodeIfPresent(Int.self, forKey: .cardNo)
+        cardTotal = try? c.decodeIfPresent(Int.self, forKey: .cardTotal)
+    }
+
+    /// "58/102", the school's set number, when the reader numbered the car.
+    var cardNumber: String? {
+        guard let n = cardNo, let t = cardTotal, n > 0, t >= n else { return nil }
+        return "\(n.formatted())/\(t.formatted())"
+    }
+
+    /// Z1: the kind of car before its name ("Premium · SUV"), from the row's own trim and body; nil when it has neither.
+    var kindLine: String? {
+        let parts = [trim, body.map { $0.capitalized }].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Z8: the three counts, each only when the reader returned it.
+    var counts: [Stat] {
+        var out: [Stat] = []
+        if photos > 0 { out.append(Stat(label: "Photos", value: photos.formatted())) }
+        if seen > 0 { out.append(Stat(label: "Seen", value: seen.formatted())) }
+        if vinPresent { out.append(Stat(label: "VIN", value: vinConfidence.map { "\($0)" } ?? "on file")) }
+        return out
     }
 }
 
@@ -541,8 +582,8 @@ private struct CreatureFrame: View {
                         .strokeBorder(p.ink.mix(with: .black, by: 0.25).opacity(0.5), lineWidth: 0.8))
                 .box(k, 2.6, 2.6, 57.8, 82.8)
 
-            // Stage tag, name, headline and the make's monogram.
-            Text((p.foil?.setName).map { "\($0) set" } ?? p.phase)
+            // Stage tag (Z1): the kind of car, from its trim and body; else its set.
+            Text(p.face?.kindLine ?? (p.foil?.setName).map { "\($0) set" } ?? p.phase)
                 .font(k.font(1.55, .semibold, italic: true))
                 .foregroundStyle(.black.opacity(0.6))
                 .box(k, 5, 3.2, 30, 2.6)
@@ -590,7 +631,8 @@ private struct CreatureFrame: View {
             // Move one: the price.
             k.price(
                 HStack(alignment: .center, spacing: k.mm(1.4)) {
-                    costDots(1)
+                    // Energy cost: the evidence the price is read against (C similar sales, E an estimate).
+                    costDots(moveOneEvidence(p))
                     VStack(alignment: .leading, spacing: 0) {
                         CardPriceLabel(item: p.item).font(k.font(2.35, .heavy)).lineLimit(1).minimumScaleFactor(0.7)
                         if let phrase = p.phrase {
@@ -611,7 +653,8 @@ private struct CreatureFrame: View {
                 if k.hasClock {
                     k.clock(
                         HStack(spacing: k.mm(1.4)) {
-                            costDots(2)
+                            // The venue keeps the clock: its initial is the cost.
+                            costDots([venueInitial(p)])
                             Text(p.isLive ? "Hammer" : "Ends").font(k.font(2.35, .heavy))
                             Spacer(minLength: k.mm(1))
                             CardClockText(item: p.item).font(k.font(2.4, .heavy, .rounded)).monospacedDigit()
@@ -620,7 +663,7 @@ private struct CreatureFrame: View {
                     )
                 } else {
                     HStack(spacing: k.mm(1.4)) {
-                        costDots(2)
+                        costDots([venueInitial(p)])
                         Text(p.item.source).font(k.font(2.35, .heavy)).lineLimit(1)
                         Spacer(minLength: k.mm(1))
                         Text(p.item.location ?? p.phase).font(k.font(1.8, .semibold)).lineLimit(1)
@@ -665,7 +708,8 @@ private struct CreatureFrame: View {
                 Spacer(minLength: k.mm(1))
                 k.built(
                     HStack(spacing: k.mm(0.6)) {
-                        Text(p.builtLine ?? p.setLine ?? p.phase).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.setLine ?? p.phase)
+                            .lineLimit(1).minimumScaleFactor(0.7).monospacedDigit()
                         if let s = p.tierSymbol { Image(systemName: s) }
                     }
                 )
@@ -676,15 +720,32 @@ private struct CreatureFrame: View {
         }
     }
 
-    private func costDots(_ n: Int) -> some View {
+    /// The cost circles: one lettered circle per piece of evidence the move rests on. No evidence, no circle (the
+    /// school's free move), never a filler dot.
+    private func costDots(_ letters: [String]) -> some View {
         HStack(spacing: k.mm(0.4)) {
-            ForEach(0..<n, id: \.self) { _ in
+            ForEach(Array(letters.enumerated()), id: \.offset) { _, letter in
                 Circle().fill(k.print.ink.mix(with: .black, by: 0.2))
                     .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: k.mm(0.25)))
+                    .overlay(Text(letter).font(k.font(1.6, .black, .rounded)).foregroundStyle(.white))
                     .frame(width: k.mm(3), height: k.mm(3))
             }
         }
         .frame(width: k.mm(6.6), alignment: .leading)
+        .accessibilityHidden(true)
+    }
+
+    /// Move one's evidence: C when the rail is read against similar sales, E when it is the vehicle's estimate.
+    private func moveOneEvidence(_ p: TradingCardPrint) -> [String] {
+        switch p.rail?.basis {
+        case .cohort?: return p.rail?.hasBand == true ? ["C"] : []
+        case .projected?: return ["E"]
+        default: return []
+        }
+    }
+
+    private func venueInitial(_ p: TradingCardPrint) -> String {
+        String(p.item.source.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased()
     }
 
     private func specStrip(_ p: TradingCardPrint) -> String {
@@ -699,7 +760,8 @@ private struct CreatureFrame: View {
     private func barStats(_ p: TradingCardPrint) -> [CardFace.Stat] {
         let shown = p.stats.filter { ["Drive", "Trans", "Miles", "Engine", "Color"].contains($0.label) }
         if !shown.isEmpty { return Array(shown.prefix(3)) }
-        return [CardFace.Stat(label: "Source", value: p.item.source)]
+        // No specs on the row: the bar prints how much of the car Nuke has seen (Photos · Seen · VIN).
+        return Array((p.face?.counts ?? []).prefix(3))
     }
 }
 
@@ -753,6 +815,16 @@ private struct BattleFrame: View {
                 }
                 .box(k, 32, 2.2, 28, 9, .trailing)
                 .accessibilityLabel(Text("\(h.label) \(h.value)"))
+            }
+            // Combo power: torque, the number that backs the power, only when both are on the row.
+            if p.headline?.label == "HP", let tq = p.face?.torque {
+                Text("TORQUE \(tq)")
+                    .font(k.font(1.5, .black, width: .condensed, italic: true))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, k.mm(1.2)).padding(.vertical, k.mm(0.15))
+                    .background(SlantShape(lean: k.mm(0.8)).fill(p.ink.mix(with: .white, by: 0.45)))
+                    .box(k, 38, 11.2, 21.4, 3, .trailing)
+                    .accessibilityLabel(Text("Torque \(tq)"))
             }
 
             // The phase tab on the left edge.
@@ -835,7 +907,8 @@ private struct BattleFrame: View {
             // Footer.
             HStack(spacing: k.mm(0.8)) {
                 if let s = p.tierSymbol { Image(systemName: s).foregroundStyle(p.ink.mix(with: .white, by: 0.4)) }
-                k.built(Text(p.builtLine ?? p.setLine ?? p.phase).lineLimit(1))
+                k.built(Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.setLine ?? p.phase).lineLimit(1)
+                    .monospacedDigit())
                 Spacer(minLength: k.mm(1))
                 k.source(Text(p.item.source.uppercased()).lineLimit(1))
             }
@@ -1243,7 +1316,7 @@ private struct HouseFrame: View {
                 if let ink = p.inkName { Text("· \(ink)").lineLimit(1) }
                 Spacer(minLength: k.mm(1))
                 k.built(HStack(spacing: k.mm(0.5)) {
-                    Text(p.builtLine ?? p.phase).lineLimit(1)
+                    Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.phase).lineLimit(1).monospacedDigit()
                     if let s = p.tierSymbol { Image(systemName: s) }
                 })
             }
@@ -1253,7 +1326,9 @@ private struct HouseFrame: View {
         }
     }
 
+    /// Z8: the working group's three counts (Photos · Seen · VIN) when the reader has them; else the row's specs.
     private func counts(_ p: TradingCardPrint) -> [CardFace.Stat] {
+        if let c = p.face?.counts, !c.isEmpty { return c }
         var out = Array(p.stats.prefix(3))
         if out.isEmpty, let h = p.headline, h.label != "YR" { out.append(.init(label: h.label, value: h.value)) }
         return out
@@ -1385,6 +1460,7 @@ struct TradingCardGallery: View {
     let photoURL: URL?
 
     var body: some View {
+        VStack(spacing: 0) {
         ScrollView(.horizontal) {
             LazyHStack(spacing: NukeSpace.lg) {
                 ForEach(TradingCardFrame.allCases) { frame in
@@ -1401,6 +1477,99 @@ struct TradingCardGallery: View {
             .scrollTargetLayout()
         }
         .scrollTargetBehavior(.viewAligned)
+        .fixedSize(horizontal: false, vertical: true)
+        CardZoneList(print: print)
+        }
         .navigationTitle("Card frames")
+    }
+}
+
+/// One zone rule (card_frame_zones): the school element, the vehicle fact it prints, its reader and why.
+struct CardZoneRule: Decodable, Equatable, Sendable, Identifiable {
+    let frame_key: String
+    let zone_key: String
+    let ord: Int
+    let school_element: String
+    let conversion: String
+    let reader: String
+    let reasoning: String
+    var id: String { frame_key + "." + zone_key }
+}
+
+/// "How this card reads": every zone, what it stands for on the school's card, this car's value in it, the rule and
+/// the reader. The rules are rows in card_frame_zones; the values are the ones the card printed.
+struct CardZoneList: View {
+    let print: TradingCardPrint
+    @State private var rules: [CardZoneRule] = []
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(rules.filter { $0.frame_key == "*" }) { r in
+                    VStack(alignment: .leading, spacing: NukeSpace.xs) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(r.school_element).font(.nukeDetail.weight(.semibold))
+                            Spacer()
+                            Text(value(r.zone_key) ?? "Not on record").font(.nukeDetail)
+                                .foregroundStyle(value(r.zone_key) == nil ? .secondary : .primary)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        Text(r.conversion).font(.nukeDetail).foregroundStyle(.secondary)
+                        Text(r.reasoning).font(.nukeDetail).foregroundStyle(.secondary)
+                        Text(r.reader).font(.nukeDetail.monospaced()).foregroundStyle(.tertiary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            } header: {
+                Text("How this card reads")
+            }
+            ForEach(TradingCardFrame.allCases) { frame in
+                let rows = rules.filter { $0.frame_key == "\(frame)" }
+                if !rows.isEmpty {
+                    Section {
+                        ForEach(rows) { r in
+                            VStack(alignment: .leading, spacing: NukeSpace.xs) {
+                                Text(r.school_element).font(.nukeDetail.weight(.semibold))
+                                Text(r.conversion).font(.nukeDetail)
+                                Text(r.reasoning).font(.nukeDetail).foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    } header: {
+                        Text("\(frame.name) frame")
+                    }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .frame(minHeight: 480)
+        .task {
+            rules = (try? await SupabaseService.client.from("card_frame_zones")
+                .select("frame_key,zone_key,ord,school_element,conversion,reader,reasoning")
+                .is("retired_at", value: nil)
+                .order("ord")
+                .execute().value) ?? []
+        }
+    }
+
+    /// The value this car's card printed in a zone, or nil when it printed none.
+    private func value(_ zone: String) -> String? {
+        let p = print
+        switch zone {
+        case "state": return NukeDisplay.joined([p.face?.kindLine, p.phase])
+        case "name": return NukeDisplay.joined([p.year, p.makeName, p.name])
+        case "figure": return p.headline.map { "\($0.value) \($0.label)" }
+        case "art": return (p.face?.photos).flatMap { $0 > 0 ? "\($0) photos" : nil }
+        case "credit": return "Photo · \(p.item.source)"
+        case "move": return NukeDisplay.joined([p.amount, p.phrase])
+        case "move2": return p.item.endsAt != nil ? (p.isLive ? "Hammer clock" : "Ends clock") : p.item.location
+        case "bar": return p.stats.isEmpty ? nil : p.stats.prefix(3).map { "\($0.label) \($0.value)" }.joined(separator: " · ")
+        case "counts":
+            let c = p.face?.counts ?? []
+            return c.isEmpty ? nil : c.map { "\($0.label) \($0.value)" }.joined(separator: " · ")
+        case "flavor": return p.note
+        case "set": return NukeDisplay.joined([p.setLine, p.face?.cardNumber, p.builtLine])
+        default: return nil
+        }
     }
 }
