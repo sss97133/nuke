@@ -1,7 +1,7 @@
 -- 20261203074300_classified_asks_live_fold_gentle.sql
 -- WHY: production went unhealthy 2026-12-03 ~07:22Z (restarted 07:28:44Z, healthy 07:31:50Z). Per-minute folds and a
 --   deploy pg_dump saturated the disk together. The asks fold was one of those per-minute folds. With #4366's catch-up budget
---   (scan 20,000, fold 2,000) its runs 06:30-07:14Z took 8.6-50.1 s each, about 25 s a minute on average. Eight
+--   (scan 20,000, fold 2,000) its runs 06:30-07:14Z took 8.6-50.1 s each, about 25 s a minute on average. Seven
 --   of the 45 hit the 50 s budget (06:37, 06:39, 06:41, 06:42, 06:48, 06:50, 06:52; cron.job_run_details), and 07:15 failed with
 --   "job startup timeout". Once caught up (07:18-07:28Z) a run took 3.4-10.4 s. The lead disabled it at 07:31:45Z by
 --   platform_config classified_asks_live_fold.enabled = false.
