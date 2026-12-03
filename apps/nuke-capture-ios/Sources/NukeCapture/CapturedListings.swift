@@ -60,6 +60,10 @@ enum CapturedListings {
         "ebay_motors": "eBay Motors", "classiccars": "ClassicCars.com", "GR Auto Gallery": "GR Auto Gallery",
         "Streetside Classics": "Streetside Classics", "www.gatewayclassiccars.com": "Gateway Classic Cars",
         "gatewayclassiccars": "Gateway Classic Cars",
+        // Canonical slugs, as population.by_source keys them (resolve_platform_slug).
+        "facebook-marketplace": "Facebook Marketplace", "ebay": "eBay Motors", "classiccars-com": "ClassicCars.com",
+        "gr-auto-gallery": "GR Auto Gallery", "streetside-classics": "Streetside Classics",
+        "gateway-classic-cars": "Gateway Classic Cars",
     ]
     static func sourceName(_ platform: String) -> String { names[platform] ?? platform }
 
