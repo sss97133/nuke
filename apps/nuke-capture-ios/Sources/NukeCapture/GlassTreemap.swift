@@ -195,11 +195,11 @@ struct GlassTreemapView: View {
         let gap: CGFloat = wide ? 8 : 5
         let canvas = CGRect(origin: .zero, size: size)
         let top = TreemapLayout.fold(nodes, area: size.width * size.height,
-                                     minCellArea: wide ? 96 * 64 : 64 * 44, noun: "more", id: "\(scope.id)#fold")
+                                     minCellArea: wide ? 54 * 36 : 40 * 28, noun: "more", id: "\(scope.id)#fold")
         let laid = TreemapLayout.squarify(top.map { (item: $0, area: $0.value) }, in: canvas)
         ForEach(laid, id: \.item.id) { cell in
             let r = cell.rect.insetBy(dx: gap / 2, dy: gap / 2)
-            if !cell.item.children.isEmpty, r.width >= 92, r.height >= 66 {
+            if !cell.item.children.isEmpty, r.width >= 66, r.height >= 58 {
                 group(cell.item, in: r, wide: wide)
             } else {
                 glassTile(cell.item, parent: scope, in: r)
@@ -214,12 +214,9 @@ struct GlassTreemapView: View {
         let pad: CGFloat = 4
         let inner = CGRect(x: pad, y: headH, width: max(0, r.width - pad * 2), height: max(0, r.height - headH - pad))
         let kids = TreemapLayout.fold(node.children, area: inner.width * inner.height,
-                                      minCellArea: wide ? 70 * 40 : 52 * 30, noun: "more", id: "\(node.id)#fold")
+                                      minCellArea: wide ? 30 * 20 : 22 * 16, noun: "more", id: "\(node.id)#fold")
         let laid = TreemapLayout.squarify(kids.map { (item: $0, area: $0.value) }, in: inner)
         ZStack(alignment: .topLeading) {
-            Color.clear
-                .glassEffect(.regular.tint(hue.opacity(0.14)).interactive(), in: .rect(cornerRadius: 14))
-                .glassEffectID(node.id, in: ns)
             Button { open(node, parent: nil) } label: {
                 header(node, parent: scope, width: r.width, height: headH)
             }
@@ -232,6 +229,9 @@ struct GlassTreemapView: View {
         }
         .frame(width: r.width, height: r.height, alignment: .topLeading)
         .clipShape(.rect(cornerRadius: 14))
+        // The glass is the group itself, so its header and cells ride on top of it.
+        .glassEffect(.regular.tint(hue.opacity(0.14)).interactive(), in: .rect(cornerRadius: 14))
+        .glassEffectID(node.id, in: ns)
         .matchedGeometryEffect(id: node.id, in: ns)
         .padding(.leading, r.minX).padding(.top, r.minY)
     }
@@ -245,12 +245,9 @@ struct GlassTreemapView: View {
         let inner = CGRect(x: pad, y: headH, width: max(0, r.width - pad * 2), height: max(0, r.height - headH - pad))
         let source = back ? node.children : nodes
         let kids = TreemapLayout.fold(source, area: inner.width * inner.height,
-                                      minCellArea: wide ? 88 * 52 : 60 * 38, noun: "more", id: "\(node.id)#fold")
+                                      minCellArea: wide ? 34 * 22 : 26 * 18, noun: "more", id: "\(node.id)#fold")
         let laid = TreemapLayout.squarify(kids.map { (item: $0, area: $0.value) }, in: inner)
         ZStack(alignment: .topLeading) {
-            Color.clear
-                .glassEffect(.regular.tint(hue.opacity(0.12)), in: .rect(cornerRadius: wide ? 22 : 18))
-                .glassEffectID(node.id, in: ns)
             HStack(spacing: 8) {
                 if back {
                     Button { openedFold = nil } label: {
@@ -274,6 +271,8 @@ struct GlassTreemapView: View {
         }
         .frame(width: r.width, height: r.height, alignment: .topLeading)
         .clipShape(.rect(cornerRadius: wide ? 22 : 18))
+        .glassEffect(.regular.tint(hue.opacity(0.12)), in: .rect(cornerRadius: wide ? 22 : 18))
+        .glassEffectID(node.id, in: ns)
         .matchedGeometryEffect(id: node.id, in: ns)
         .transition(.opacity)
     }
@@ -291,7 +290,7 @@ struct GlassTreemapView: View {
                     .font(.system(size: large ? 17 : 13, weight: .semibold))
                     .lineLimit(1).minimumScaleFactor(0.7)
             }
-            if width >= 120 {
+            if width >= 120, node.value > 0 {
                 Text(unit(node.value))
                     .font(.system(size: large ? 13 : 11, design: .monospaced))
                     .foregroundStyle(.secondary)
@@ -315,8 +314,9 @@ struct GlassTreemapView: View {
     @ViewBuilder private func glassTile(_ node: TreemapDatum, parent: TreemapDatum, in r: CGRect) -> some View {
         let hue = node.tint ?? TreemapLayout.hue(for: node.wordmark ?? node.label)
         Button { open(node, parent: nil) } label: {
-            cellLabel(node, parent: parent, size: r.size, ink: .primary)
-                .frame(width: r.width, height: r.height, alignment: .topLeading)
+            Color.clear
+                .overlay(alignment: .topLeading) { cellLabel(node, parent: parent, size: r.size, ink: .primary) }
+                .frame(width: max(0, r.width), height: max(0, r.height), alignment: .topLeading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -340,9 +340,11 @@ struct GlassTreemapView: View {
             }
         }()
         Button { if node.opens { open(node, parent: parent) } } label: {
-            cellLabel(node, parent: parent, size: r.size, ink: node.kind == .unitemized ? .secondary : .primary)
+            fill
+                .overlay(alignment: .topLeading) {
+                    cellLabel(node, parent: parent, size: r.size, ink: node.kind == .unitemized ? .secondary : .primary)
+                }
                 .frame(width: max(0, r.width), height: max(0, r.height), alignment: .topLeading)
-                .background(fill)
                 .overlay(Rectangle().strokeBorder(hue.opacity(node.kind == .unitemized ? 0.15 : 0.35), lineWidth: 0.5))
                 .contentShape(Rectangle())
         }
@@ -358,8 +360,9 @@ struct GlassTreemapView: View {
 
     @ViewBuilder private func cellLabel(_ node: TreemapDatum, parent: TreemapDatum, size: CGSize, ink: Color) -> some View {
         let big = size.width >= 150 && size.height >= 86
-        let mid = size.width >= 74 && size.height >= 42
-        let small = size.width >= 40 && size.height >= 22
+        let mid = size.width >= 70 && size.height >= 40
+        let small = size.width >= 26 && size.height >= 15
+        let tiny = !mid && (size.width < 44 || size.height < 24)
         if small {
             VStack(alignment: .leading, spacing: 2) {
                 if let make = node.wordmark, size.width >= 96, size.height >= 34 {
@@ -367,9 +370,9 @@ struct GlassTreemapView: View {
                         .font(.system(size: big ? 16 : 12, weight: .semibold))
                         .lineLimit(1)
                 } else {
-                    Text(node.kind == .folded ? node.label : node.label)
-                        .font(.system(size: big ? 16 : (mid ? 13 : 10), weight: .semibold))
-                        .lineLimit(big ? 2 : 1).minimumScaleFactor(0.75)
+                    Text(node.label)
+                        .font(.system(size: big ? 16 : (mid ? 13 : (tiny ? 8 : 10)), weight: .semibold))
+                        .lineLimit(big ? 2 : 1).minimumScaleFactor(0.7)
                         .foregroundStyle(ink)
                 }
                 if mid {
@@ -385,7 +388,7 @@ struct GlassTreemapView: View {
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
-            .padding(big ? 9 : 5)
+            .padding(big ? 9 : (tiny ? 2 : 5))
         }
     }
 

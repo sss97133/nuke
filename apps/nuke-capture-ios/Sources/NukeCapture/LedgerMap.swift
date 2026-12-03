@@ -1997,6 +1997,8 @@ enum LedgerMap {
         }
     }
     private struct SalesParams: Encodable { let p_make: String; let p_model: String; let p_year: Int? }
+    /// treemap_sales with p_exact (migration 20261203183000): the model alone, the rows behind its year cell.
+    private struct ExactSalesParams: Encodable { let p_make: String; let p_model: String; let p_year: Int?; let p_exact = true }
     private struct MapParams: Encodable { let p_brands: Int; let p_families: Int }
     private struct ShareMoverParams: Encodable { let p_limit: Int; let p_min_sales: Int; let p_horizon: String }
 
@@ -2096,8 +2098,13 @@ enum LedgerMap {
         return try await SupabaseService.client.rpc("treemap_years", params: YearParams(p_source: nil, p_make: make, p_model: model)).execute().value
     }
 
-    static func sales(make: String, model: String, year: Int?) async throws -> [LedgerVehicle] {
-        try await SupabaseService.client
+    static func sales(make: String, model: String, year: Int?, exact: Bool = false) async throws -> [LedgerVehicle] {
+        if exact, let rows: [LedgerVehicle] = try? await SupabaseService.client
+            .rpc("treemap_sales", params: ExactSalesParams(p_make: make, p_model: model, p_year: year))
+            .execute().value {
+            return rows
+        }
+        return try await SupabaseService.client
             .rpc("treemap_sales", params: SalesParams(p_make: make, p_model: model, p_year: year))
             .execute().value
     }
@@ -2241,10 +2248,15 @@ struct LedgerMapView: View {
     @State private var modelNodesCache: [LedgerNode] = []
     @State private var yearNodesCache: [LedgerNode] = []
     @State private var brandFamilyRows: [BrandFamilyMapRow] = []
+    /// A make's family cells from the root map, shown while its own families load, so each family glides
+    /// from its place in the make's group into the frame instead of the frame opening empty.
+    @State private var seedChildren: [TreemapDatum] = []
 
     @State private var vehicles: [LedgerVehicle] = []
     @State private var receipt: LedgerRefreshReceipt?
     @State private var familySalesData: FamilySalesData?
+    /// The chart's reader is still running after the map has drawn (see load(), .models).
+    @State private var familyExtrasPending = false
     @State private var familyIndex: FamilyIndex?
     @State private var familyUpcomingSupply: FamilyUpcomingSupply?
     @State private var identityMarks: [VehicleIdentityMark] = []
@@ -2428,13 +2440,30 @@ struct LedgerMapView: View {
         .sheet(isPresented: $showDetails) {
             detailsSheet
         }
+        #if DEBUG
+        // Screenshot loop, DEBUG only: NUKE_DEBUG_LEDGER_MAKE=Chevrolet opens that make; add
+        // NUKE_DEBUG_LEDGER_FAMILY=<family_key> (+ _FAMILY_NAME), NUKE_DEBUG_LEDGER_MODEL=<model> and
+        // NUKE_DEBUG_LEDGER_YEAR=<yyyy> to open deeper; NUKE_DEBUG_LEDGER_DETAILS=1 opens the details sheet.
+        .onAppear {
+            let env = ProcessInfo.processInfo.environment
+            guard let make = env["NUKE_DEBUG_LEDGER_MAKE"], !make.isEmpty, selectedMake == nil else {
+                if env["NUKE_DEBUG_LEDGER_DETAILS"] == "1" { showDetails = true }
+                return
+            }
+            applyBrowsePath(LedgerBrowsePath(make: make, familyKey: env["NUKE_DEBUG_LEDGER_FAMILY"],
+                                             familyName: env["NUKE_DEBUG_LEDGER_FAMILY_NAME"] ?? env["NUKE_DEBUG_LEDGER_FAMILY"],
+                                             model: env["NUKE_DEBUG_LEDGER_MODEL"], facetLabel: env["NUKE_DEBUG_LEDGER_MODEL"],
+                                             year: env["NUKE_DEBUG_LEDGER_YEAR"].flatMap(Int.init)))
+            if env["NUKE_DEBUG_LEDGER_DETAILS"] == "1" { showDetails = true }
+        }
+        #endif
     }
 
     /// The canvas: the glass map, or the list, chart or sale records of the same cohort.
     @ViewBuilder private var mainContent: some View {
         if presentation == .chart {
             ScrollView {
-                if loading {
+                if loading || familyExtrasPending {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 130)
                 } else if let sales = familySalesData, !sales.sales.isEmpty {
                     familyChartAndIndexCard
@@ -2463,7 +2492,8 @@ struct LedgerMapView: View {
                 .font(.footnote).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            let children = level == .brands ? rootGroups : treemapChildren
+            let listed = level == .brands ? rootGroups : treemapChildren
+            let children = listed.isEmpty && loading && level == .families ? seedChildren : listed
             GlassTreemapView(nodes: children, scope: scopeDatum, root: level == .brands,
                              loading: loading, onOpen: openDatum)
                 .overlay {
@@ -2519,7 +2549,8 @@ struct LedgerMapView: View {
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
-                .padding(.horizontal, 4)
+                .minimumScaleFactor(0.85)
+                .padding(.horizontal, 6)
         }
     }
 
@@ -2609,6 +2640,11 @@ struct LedgerMapView: View {
             let mapped = receipt?.populations?.mapped_sales ?? total
             return "\(moneyPrefix)\(mapped.formatted()) confirmed sales of \(pub.formatted()) public records\(clock)"
         }
+        if level != .brands {
+            let s = scopeDatum
+            let n = s.count ?? total
+            return "\(LedgerMap.money(s.value)) · \(n.formatted()) confirmed sales · \(filteredNodes.count.formatted()) \(level == .years ? "years" : level == .models ? "models" : "families") listed\(clock)"
+        }
         return "\(moneyPrefix)\(total.formatted()) confirmed sales\(clock)"
     }
 
@@ -2657,45 +2693,65 @@ struct LedgerMapView: View {
         )
     }
 
-    private var breadcrumbsBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                crumb("Market", active: selectedMake == nil) {
-                    applyBrowsePath(LedgerBrowsePath())
-                    facetAxis = .raw
-                }
-                if let make = selectedMake {
-                    crumbSeparator
-                    crumb(make, active: selectedFamilyKey == nil && selectedModel == nil && selectedYear == nil) {
-                        applyBrowsePath(LedgerBrowsePath(make: make))
-                        facetAxis = .raw
-                    }
-                }
-                if let fam = selectedFamilyName {
-                    crumbSeparator
-                    crumb(fam, active: selectedModel == nil && selectedYear == nil) {
-                        selectedModel = nil
-                        selectedFacetLabel = nil
-                        selectedYear = nil
-                    }
-                }
-                if let model = selectedFacetLabel ?? selectedModel, model.lowercased() != (selectedFamilyName ?? "").lowercased() {
-                    crumbSeparator
-                    crumb(model, active: selectedYear == nil) {
-                        selectedYear = nil
-                    }
-                }
-                if let year = selectedYear {
-                    crumbSeparator
-                    crumb(String(year), active: true) {}
-                }
-            }
-            .padding(.horizontal, 6)
-            .frame(minHeight: 38)
+    private struct Crumb { let label: String; let active: Bool; let action: () -> Void }
+
+    private var crumbs: [Crumb] {
+        var out = [Crumb(label: "Market", active: selectedMake == nil) {
+            applyBrowsePath(LedgerBrowsePath()); facetAxis = .raw
+        }]
+        if let make = selectedMake {
+            out.append(Crumb(label: make, active: selectedFamilyKey == nil && selectedModel == nil && selectedYear == nil) {
+                applyBrowsePath(LedgerBrowsePath(make: make)); facetAxis = .raw
+            })
         }
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        if let fam = selectedFamilyName {
+            out.append(Crumb(label: fam, active: selectedModel == nil && selectedYear == nil) {
+                selectedModel = nil; selectedFacetLabel = nil; selectedYear = nil
+            })
+        }
+        if let model = selectedFacetLabel ?? selectedModel, model.lowercased() != (selectedFamilyName ?? "").lowercased() {
+            out.append(Crumb(label: model, active: selectedYear == nil) { selectedYear = nil })
+        }
+        if let year = selectedYear {
+            out.append(Crumb(label: String(year), active: true) {})
+        }
+        return out
+    }
+
+    /// Where you are, in one glass capsule that hugs its text. When the whole path does not fit, the
+    /// earlier steps fold into a menu at its start; every step stays one tap away.
+    private var breadcrumbsBar: some View {
+        let all = crumbs
+        return ViewThatFits(in: .horizontal) {
+            crumbRow(all, folded: [])
+            crumbRow(Array(all.suffix(2)), folded: Array(all.dropLast(2)))
+            crumbRow(Array(all.suffix(1)), folded: Array(all.dropLast(1)))
+        }
+        .frame(minHeight: 38)
         .glassEffect(.regular, in: .capsule)
-        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func crumbRow(_ shown: [Crumb], folded: [Crumb]) -> some View {
+        HStack(spacing: 2) {
+            if !folded.isEmpty {
+                Menu {
+                    ForEach(Array(folded.enumerated()), id: \.offset) { _, c in
+                        Button(c.label) { withAnimation(ExploreGlassMotion.curve) { c.action() } }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary).frame(width: 28, height: 30)
+                }
+                .accessibilityLabel("Earlier steps")
+                crumbSeparator
+            }
+            ForEach(Array(shown.enumerated()), id: \.offset) { i, c in
+                if i > 0 { crumbSeparator }
+                crumb(c.label, active: c.active, action: c.action)
+            }
+        }
+        .padding(.horizontal, 8)
+        .fixedSize()
     }
 
     private var crumbSeparator: some View {
@@ -2711,7 +2767,7 @@ struct LedgerMapView: View {
                 .foregroundStyle(active ? .primary : .secondary)
                 .lineLimit(1)
                 .padding(.vertical, 6)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 5)
         }
         .buttonStyle(.plain)
         .disabled(active)
@@ -3245,7 +3301,8 @@ struct LedgerMapView: View {
         }
         // Reconcile only where the cells are the parent's own rows: not under a facet regrouping, an
         // era filter or the 12-month basis.
-        guard mapBasis == .ledger, facetAxis == .raw, selectedEra == nil, level != .brands else { return cells }
+        guard mapBasis == .ledger, facetAxis == .raw, selectedEra == nil, level != .brands,
+              !loading, !cells.isEmpty else { return cells }
         let s = scopeDatum
         let label: String
         switch level {
@@ -3291,7 +3348,7 @@ struct LedgerMapView: View {
         let mapped = Set(grouped.keys)
         let rest = brandCells.filter { !mapped.contains($0.label) }
         if !rest.isEmpty {
-            groups.append(TreemapDatum(id: "rest", label: "+\(rest.count) makes",
+            groups.append(TreemapDatum(id: "rest", label: "\(rest.count) other makes",
                                        value: rest.reduce(0) { $0 + $1.value },
                                        count: rest.reduce(0) { $0 + ($1.count ?? 0) },
                                        children: rest, kind: .folded))
@@ -3349,6 +3406,7 @@ struct LedgerMapView: View {
     private func openDatum(_ d: TreemapDatum, _ parent: TreemapDatum?) {
         let before = pathKey
         withAnimation(ExploreGlassMotion.curve) {
+            seedChildren = level == .brands && d.id.hasPrefix("b:") ? d.children.filter { $0.kind == .item } : []
             if d.id.hasPrefix("b:") {
                 facetAxis = .raw
                 applyBrowsePath(LedgerBrowsePath(make: String(d.id.dropFirst(2))))
@@ -3373,6 +3431,7 @@ struct LedgerMapView: View {
     private func goBack() {
         withAnimation(ExploreGlassMotion.curve) {
             let before = pathKey
+            seedChildren = []
             stepBack()
             if pathKey != before { nodes = []; vehicles = []; loading = true }
         }
@@ -3865,6 +3924,7 @@ struct LedgerMapView: View {
         let requestedPath = pathKey
         loading = true
         failed = false
+        familyExtrasPending = false
         defer { if requestedPath == pathKey && !Task.isCancelled { loading = false } }
         do {
             switch level {
@@ -3904,22 +3964,40 @@ struct LedgerMapView: View {
                 async let salesTask: FamilySalesData? = try? await LedgerMap.familySales(brand: make, familyKey: fk) // chart extra; the years level re-reads it and surfaces a failure there
                 async let indexTask = LedgerMap.familyPriceIndex(brand: make, familyKey: fk)
                 async let upcomingTask = LedgerMap.familyUpcomingSupply(brand: make, familyKey: fk)
+                // The family's own row is the frame's total (and what its models reconcile to); read it when
+                // the map was opened here without passing through the make.
+                let needFamily = familyNodesCache.isEmpty
+                async let familyRowsTask: [LedgerNode]? = needFamily ? (try? await LedgerMap.families(brand: make).nodes) : nil
+                // The map needs only the models and the family total; treemap_family_sales (the chart's
+                // reader) took 13.3 s cold on 2026-12-03 against 0.3 s for the models, so it fills in after.
                 let subModels = try await modelsTask
+                let familyRows = await familyRowsTask
+                guard requestedPath == pathKey, !Task.isCancelled else { return }
+                if let familyRows, !familyRows.isEmpty, familyRows.contains(where: { $0.familyKey != nil }) {
+                    familyNodesCache = familyRows
+                }
+                modelNodesCache = subModels
+                nodes = subModels
+                vehicles = []
+                loading = false
+                familyExtrasPending = true
                 let (sales, index, upcoming) = await (salesTask, indexTask, upcomingTask)
                 guard requestedPath == pathKey, !Task.isCancelled else { return }
-                modelNodesCache = subModels
+                familyExtrasPending = false
                 familySalesData = sales
                 familyIndex = index
                 familyUpcomingSupply = upcoming
 
-                nodes = subModels
-                vehicles = []
-
             case .years:
                 guard let make = selectedMake else { return }
                 if let model = selectedModel {
+                    let fk = selectedFamilyKey
+                    async let parentTask: [LedgerNode]? = (modelNodesCache.isEmpty && fk != nil)
+                        ? (try? await LedgerMap.familyModels(brand: make, familyKey: fk!)) : nil
                     let yrs = try await LedgerMap.years(make: make, model: model, exact: facetAxis == .raw)
+                    let parentRows = await parentTask
                     guard requestedPath == pathKey, !Task.isCancelled else { return }
+                    if let parentRows, !parentRows.isEmpty { modelNodesCache = parentRows }
                     yearNodesCache = yrs
                     nodes = yrs
                 } else if let fk = selectedFamilyKey {
@@ -3942,7 +4020,7 @@ struct LedgerMapView: View {
             case .vehicles:
                 guard let make = selectedMake, let year = selectedYear else { return }
                 if let model = selectedModel {
-                    let sales = try await LedgerMap.sales(make: make, model: model, year: year)
+                    let sales = try await LedgerMap.sales(make: make, model: model, year: year, exact: facetAxis == .raw)
                     guard requestedPath == pathKey, !Task.isCancelled else { return }
                     vehicles = sales
                 } else if let fk = selectedFamilyKey {
