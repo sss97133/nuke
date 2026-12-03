@@ -4,8 +4,8 @@ import { venueOf } from './FamilySalesChart';
 import './MarketMap.css';
 
 /**
- * A tile of the market map, its card and its legend (map design study, 2026-10-15). The fill is the tile's Bring a
- * Trailer move relative to BaT overall (mapScale); a tile with too few BaT sales is hatched and shows its count, a tile
+ * A tile of the market map, its card and its legend (map design study, 2026-10-15). The fill and the printed % are the
+ * plain change of the tile's measured sales, window against the window before (mapScale); a tile with too few BaT sales is hatched and shows its count, a tile
  * with none is blank; the name is centered, sized to the tile and whole, or left out; hover keeps the fill.
  */
 export interface MarketNode {
@@ -29,7 +29,8 @@ export const money = (n: number) => n >= 1e9 ? `$${(n / 1e9).toFixed(n >= 1e10 ?
 const countShort = (n: number) => n >= 10_000 ? `${Math.round(n / 1000)}K` : n >= 1000 ? `${(n / 1000).toFixed(1)}K` : `${n}`;
 
 /** The tile's lines that fit whole: the name, the move (shortened to the percentage when the full form is too wide)
- *  and, on large tiles, the ledger figures the tile's area is drawn from. */
+ *  and, on large tiles, the counts that move is computed from (old -> new), so the % can be checked on the tile; a
+ *  tile without a move shows the figures its area is drawn from. */
 export type MapBasis = 'bat12' | 'ledger';
 
 export function tileLines(node: MarketNode, move: Move, w: number, h: number, basis: MapBasis = 'bat12') {
@@ -46,7 +47,12 @@ export function tileLines(node: MarketNode, move: Move, w: number, h: number, ba
   const usd = basis === 'bat12' ? node.usd_12m : node.usd;
   const sold = basis === 'bat12' ? node.sold_12m : node.count;
   let stat = '';
-  if ((cls === 'XL' || cls === 'L') && usd && sold != null) {
+  if ((cls === 'XL' || cls === 'L') && move.kind === 'move') {
+    const statSize = cls === 'XL' ? 12 : 11;
+    const forms = [`${num(move.prior)} → ${num(move.sold)} sold`, `${num(move.prior)} → ${num(move.sold)}`];
+    // Whole counts or none: a rounded 1.8K -> 1.9K cannot be checked against the % above it.
+    stat = forms.find((t) => t.length * statSize * 0.6 <= room) ?? '';
+  } else if ((cls === 'XL' || cls === 'L') && usd && sold != null) {
     const statSize = cls === 'XL' ? 12 : 11;
     const forms = cls === 'XL' ? [`${money(usd)} · ${num(sold)} sold`, `${money(usd)} · ${countShort(sold)} sold`, money(usd)]
       : [`${countShort(sold)} sold`];
@@ -56,7 +62,7 @@ export function tileLines(node: MarketNode, move: Move, w: number, h: number, ba
 }
 
 export function tileFill(move: Move): string {
-  return move.kind === 'move' ? moveFill(move.rel) : move.kind === 'few' ? 'var(--map-4)' : 'var(--map-none)';
+  return move.kind === 'move' ? moveFill(move.raw) : move.kind === 'few' ? 'var(--map-4)' : 'var(--map-none)';
 }
 
 interface TileProps {
@@ -99,8 +105,8 @@ function CardBody({ node, move, base, windowLabel, gateMin = GATE_MIN }: { node:
       <div className="market-card__window">{windowLabel ?? 'last 12 months against the 12 before'} · {measuredText(houses)}</div>
       {move.kind === 'move' && (
         <div className="market-card__move">
-          <span className="market-card__big">{pct(move.rel)} against the market</span>
-          <span>sales {pct(move.raw)} ({num(move.prior)} → {num(move.sold)}){base ? ` · the market ${pct(base.move)}` : ''}</span>
+          <span className="market-card__big">sales {pct(move.raw)} ({num(move.prior)} → {num(move.sold)})</span>
+          {base && <span>vs market {pct(move.rel)} · the market {pct(base.move)} ({num(base.prior)} → {num(base.sold)})</span>}
         </div>
       )}
       {move.kind === 'few' && (
@@ -182,7 +188,7 @@ export function MapLegend({ base, clock, basis, windowLabel, houses }: { base: B
   const measured = housesPhrase(measuredHouses(houses));
   return (
     <div className="map-legend">
-      <span className="map-legend__key">Color: sales volume vs market · Area: {basis === 'bat12' ? 'measured sale dollars, last 12 months' : 'recorded sale dollars, all years'}{clock}</span>
+      <span className="map-legend__key">Color: change in measured sales{windowLabel ? ` (${windowLabel})` : ', last 12 months against the 12 before'} · Area: {basis === 'bat12' ? 'measured sale dollars, last 12 months' : 'recorded sale dollars, all years'}{clock}</span>
       <details className="map-legend__method">
       <summary>How measured</summary>
       <div className="map-legend__scale" aria-label="color scale">
@@ -196,8 +202,9 @@ export function MapLegend({ base, clock, basis, windowLabel, houses }: { base: B
         <span className="map-legend__stop"><span className="map-legend__swatch map-legend__swatch--none" /><span className="map-legend__value">no measured sales</span></span>
       </div>
       <div className="map-legend__receipt">
-        Color: is each tile selling more or less{winPhrase}, after taking out the market’s own growth
-        {base ? ` (${pct(base.move)}, ${num(base.prior)} → ${num(base.sold)})` : ''}. A move is measured only at auction houses we hold in full in both years: today
+        Color and the % on a tile: is each tile selling more or less{winPhrase}, the plain change of its own counts (old → new, printed on the
+        larger tiles and on every card). The card also gives the move against the market
+        {base ? ` (the market ${pct(base.move)}, ${num(base.prior)} → ${num(base.sold)})` : ''}. A move is measured only at auction houses we hold in full in both years: today
         {' '}{measured}; others join as their records fill in. Size: {basis === 'bat12' ? 'measured dollars, last 12 months' : 'dollars of confirmed sales at every auction house, all years; striped where the measured houses hold under half the sales'}. Prices not adjusted for inflation{clock}.
       </div>
       </details>
@@ -211,19 +218,20 @@ export function measuredText(houses?: readonly string[] | null): string {
   return `measured at ${housesPhrase(measuredHouses(houses))}, the houses held in full both years`;
 }
 export const MEASURED = measuredText();
-const CALLOUT_LABEL: Record<Callout['kind'], string> = { gain: 'Biggest gain', loss: 'Biggest drop', largest: 'Biggest' };
-/** The map's counted callouts, one line above it: the clearest gain and loss against BaT and the largest tile's move,
- *  led by the window every one of them counts (the hover card's words). */
-export function MapCallouts({ items, onPick, windowLabel }: { items: Callout[]; onPick: (name: string) => void; windowLabel?: string }) {
+const CALLOUT_LABEL: Record<Callout['kind'], string> = { gain: 'Biggest gain', loss: 'Biggest drop', largest: 'Most dollars' };
+/** The map's counted callouts, one line above it: the largest gain, the largest drop and the tile with the most window
+ *  dollars, each by the % its tile prints, led by the window they count and the sales floor they were picked under
+ *  (`floor`, e.g. "among makes with 100+ sales in both windows"), and the clock of the reader the counts came from. */
+export function MapCallouts({ items, onPick, windowLabel, floor, clock = '' }: { items: Callout[]; onPick: (name: string) => void; windowLabel?: string; floor?: string; clock?: string }) {
   if (!items.length) return null;
   return (
     <div className="map-callouts" aria-label="What moved most">
-      <span className="map-callouts__window">{windowLabel ?? 'last 12 months against the 12 before'}</span>
+      <span className="map-callouts__window">{windowLabel ?? 'last 12 months against the 12 before'}{floor ? ` · ${floor}` : ''}{clock}</span>
       {items.map((c) => (
         <button key={c.kind} type="button" className={`map-callouts__item map-callouts__item--${c.kind}`} onClick={() => onPick(c.name)}>
           <span className="map-callouts__label">{CALLOUT_LABEL[c.kind]}</span>
           <span className="map-callouts__name">{c.name}</span>
-          <span className="map-callouts__move">{pct(c.rel)}</span>
+          <span className="map-callouts__move">{pct(c.change)}</span>
           <span className="map-callouts__n">{c.prior.toLocaleString('en-US')} → {c.sold.toLocaleString('en-US')} sold</span>
         </button>
       ))}

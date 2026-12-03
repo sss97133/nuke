@@ -15,10 +15,10 @@ const old: PageModel = {
   ],
   callouts: {
     items: [
-      { kind: 'gain', name: 'Lexus', rel: 0.38, sold: 628, prior: 408 },
-      { kind: 'loss', name: 'Kawasaki', rel: -0.59, sold: 60, prior: 148 },
+      { kind: 'gain', name: 'Lexus', change: 0.54, sold: 628, prior: 408 },
+      { kind: 'loss', name: 'Kawasaki', change: -0.59, sold: 60, prior: 148 },
     ],
-    levelDollars: 3.0e9, dollarsOf: { Lexus: 32e6, Kawasaki: 316e3 }, gateMin: 20,
+    gateMin: 20,
   },
   tiles: [
     { name: 'Chevrolet', usd: 2.4e9, move: { kind: 'few', sold: 7115, prior: 6153, why: 'share' } },
@@ -34,7 +34,7 @@ const fixed: PageModel = {
     { text: '334,000 vehicles with a confirmed sale', window: 'all time', where: 'map-caption' },
     { text: 'Biggest gain: Lexus ▲34%', window: 'last 12 months against the 12 before', where: 'callouts' },
   ],
-  callouts: { ...old.callouts, items: [{ kind: 'gain', name: 'Lexus', rel: 0.34, sold: 643, prior: 428 }] },
+  callouts: { ...old.callouts, items: [{ kind: 'gain', name: 'Lexus', change: 0.5, sold: 643, prior: 428 }] },
   tiles: [
     { name: 'Chevrolet', usd: 2.4e9, move: { kind: 'move', rel: 0.0, raw: 0.156, sold: 7115, prior: 6153 } },
     old.tiles[1],
@@ -54,10 +54,13 @@ describe('the market editor’s rules', () => {
     expect(v.map((x) => x.numbers.where)).toEqual(['map-caption', 'callouts']);
     expect(rules(fixed)).not.toContain('headline-window');
   });
-  it('callouts clear the dollar and sales floor', () => {
+  it('callouts clear the printed sales floor, and a drop is below zero', () => {
     const v = critique(old).find((x) => x.rule === 'callout-floor');
-    expect(v?.numbers).toMatchObject({ name: 'Kawasaki', sold: 60, prior: 148, sharePct: 0.01 });
+    expect(v?.numbers).toEqual({ name: 'Kawasaki', sold: 60, prior: 148, floor: 100 });
     expect(rules(fixed)).not.toContain('callout-floor');
+    // 2026-12-03, one-month window: "Biggest drop Porsche ▲1%".
+    const up = { ...fixed, callouts: { gateMin: 5, items: [{ kind: 'loss' as const, name: 'Porsche', change: 0.008, sold: 405, prior: 402 }] } };
+    expect(critique(up).find((x) => x.rule === 'callout-floor')?.message).toContain('a loss must be below zero');
   });
   it('a drilled scope never shows an "all makes" board', () => {
     expect(critique(old).find((x) => x.rule === 'scoped-board')?.message).toBe('scope Lexus · LC shows "Sources · all makes"');

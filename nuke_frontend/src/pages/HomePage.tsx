@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef, useId, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, useId, lazy, Suspense } from 'react';
 import { useSearchParams, Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
@@ -9,7 +9,7 @@ import { useInterests } from '../hooks/useInterests';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
 import { squarify } from '../lib/squarify';
 import { MapCallouts, MapLegend, MarketCard, MarketSheet, MarketTile, money as fmtMoneyMap, type MapBasis } from './market/MarketTile';
-import { batBaseline, callouts, gateMinForHorizon, measuredHouses, relativeMove } from './market/mapScale';
+import { batBaseline, calloutFloor, callouts, gateMinForHorizon, measuredHouses, relativeMove } from './market/mapScale';
 import { combineShareMovers, MOVER_HORIZONS, readShareMovers, type BaselineHorizon, type MoverHorizon, type ShareMovers } from './market/FamilyMovers';
 import IntakePage from './intake/IntakePage';
 import TruckFacetToolbar from './market/TruckFacetToolbar';
@@ -61,6 +61,8 @@ export interface TreemapNode {
   sold_prior_12m?: number | null;
   usd_12m?: number | null;
   usd_prior_12m?: number | null;
+  /** When the reader that supplied these counts computed them (treemap_brand_market, treemap_brand_families `as_of`). */
+  as_of?: string | null;
   // A brand's factory model family (treemap_brand_families, 20261015131500): its key ('other' for the names not yet
   // keyed to a family) and how many model names in it sold. A model name the seller left out cannot be drilled.
   familyKey?: string;
@@ -279,7 +281,7 @@ export function readTreemapBrands(): Promise<TreemapNode[] | null> {
         const m = byName.get(n.name);
         return m ? { ...n, usd: m.usd, sold_any: m.sold_any, offered: m.offered, p10: m.p10, p90: m.p90,
           year_p50: m.year_p50, dated: m.dated, sold_12m: m.sold_12m, sold_prior_12m: m.sold_prior_12m,
-          usd_12m: m.usd_12m, usd_prior_12m: m.usd_prior_12m } : n;
+          usd_12m: m.usd_12m, usd_prior_12m: m.usd_prior_12m, as_of: m.as_of ?? null } : n;
       });
     }, () => { brandsRead = null; return null; });
   }
@@ -289,7 +291,7 @@ export function readTreemapBrands(): Promise<TreemapNode[] | null> {
 // The clock of the ledger's views: the latest treemap_refreshes row, written by treemap_refresh_all() since 2026-10-14
 // (job 175, daily 09:10 UTC), with the map's population receipt (treemap_populations()) since 20261014063000.
 // Absent or unreadable, the legend says what it always said, without a time or a population.
-export interface MapPopulations { measure?: string; public_records?: number; mapped_sales?: number;
+export interface MapPopulations { measure?: string; public_records?: number; mapped_sales?: number; confirmed_sales?: number;
   by_house?: { house: string | null; sales: number; amount: number; qualified_measured?: boolean }[];
   /** The houses held in full in both 12-month windows (market_measured_houses(), 20261018120000). */
   measured_houses?: string[] | null }
@@ -322,8 +324,10 @@ export function ledgerViewsStamp(refreshedAt: string | null): string | undefined
   return Number.isFinite(t) ? `Views refreshed ${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC` : undefined;
 }
 
-/** The count beside the map, with its population and date. At the top level both numbers come from the refresh
- *  receipt (treemap_refreshes.populations), so they share one snapshot: the mapped sales of all public records. Below
+/** The count beside the map, with its population and date. At the top level the numbers come from the refresh
+ *  receipt (treemap_refreshes.populations), so they share one snapshot: `mapped_sales` is the priced sales in makes
+ *  with 5+ sales (what the map draws), `confirmed_sales` every confirmed sale (owner, 2026-12-03: the caption called
+ *  the first "vehicles with a confirmed sale"). The denominator is printed only when the receipt carries it. Below
  *  it the count is the level's own; the leaf shows at most 200 sales, the largest. */
 export function mapCaption(level: MapLevel, levelCount: number, refresh: MapRefresh, now = Date.now(), clause = ''): string {
   const fmt = (n: number) => n.toLocaleString('en-US');
@@ -332,15 +336,17 @@ export function mapCaption(level: MapLevel, levelCount: number, refresh: MapRefr
     && Number.isFinite(p.mapped_sales) && Number.isFinite(p.public_records);
   const count = level === 'vehicles'
     ? `${levelCount >= 200 ? 'largest 200' : fmt(levelCount)} confirmed sales`
-    : `${fmt(receipt ? p!.mapped_sales! : levelCount)} vehicles with a confirmed sale`;
-  return `${count}${receipt ? ` of ${fmt(p!.public_records!)} public records` : ''}, all time${clause}${ledgerViewsClock(refresh.refreshedAt, now)}`;
+    : receipt ? `${fmt(p!.mapped_sales!)} priced sales mapped${Number.isFinite(p!.confirmed_sales) ? ` of ${fmt(p!.confirmed_sales!)} confirmed sales` : ''}`
+      : `${fmt(levelCount)} vehicles with a confirmed sale`;
+  return `${count}${receipt ? ` · ${fmt(p!.public_records!)} public records` : ''}, all time${clause}${ledgerViewsClock(refresh.refreshedAt, now)}`;
 }
 
 /** The caption on a phone, where the full sentence does not fit: the count alone, the population still on the title. */
 export function mapCaptionShort(level: MapLevel, levelCount: number, refresh: MapRefresh): string {
   const p = refresh.populations;
-  const n = level === 'brands' && p?.measure === 'confirmed_sale_v1' && Number.isFinite(p.mapped_sales) ? p.mapped_sales! : levelCount;
-  return `${n.toLocaleString('en-US')} ${level === 'vehicles' ? 'shown' : 'sold, all time'}`;
+  const mapped = level === 'brands' && p?.measure === 'confirmed_sale_v1' && Number.isFinite(p.mapped_sales);
+  const n = mapped ? p!.mapped_sales! : levelCount;
+  return `${n.toLocaleString('en-US')} ${level === 'vehicles' ? 'shown' : mapped ? 'priced sales mapped' : 'sold, all time'}`;
 }
 
 /** The bridge from the all-time count to the window the map's color and callouts read: the drilled brand's or
@@ -435,7 +441,7 @@ function useTreemapModels(make: string | null) {
 function marketNode(name: string, r: any): TreemapNode {
   return { name, count: Number(r.sold) || 0, value: Number(r.usd) || 0, usd: r.usd ?? null, sold_any: r.sold_any ?? null,
     offered: r.offered ?? null, dated: r.dated ?? null, sold_12m: r.sold_12m ?? null, sold_prior_12m: r.sold_prior_12m ?? null,
-    usd_12m: r.usd_12m ?? null, usd_prior_12m: r.usd_prior_12m ?? null };
+    usd_12m: r.usd_12m ?? null, usd_prior_12m: r.usd_prior_12m ?? null, as_of: typeof r.as_of === 'string' ? r.as_of : null };
 }
 
 // A brand's factory model families (treemap_brand_families over mv_family_market, 2026-10-15): the owner asked for the
@@ -1475,7 +1481,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   // matchMedia is absent in jsdom and some embedded webviews; without it the page is treated as wide.
   const canMatchMedia = typeof window !== 'undefined' && typeof window.matchMedia === 'function';
   const [isNarrow, setIsNarrow] = useState(() => canMatchMedia && window.matchMedia('(max-width: 640px)').matches);
-  const [phoneBrowseView, setPhoneBrowseView] = useState<'list' | 'map'>(() => searchParams.get('family_view') === 'sales' ? 'map' : 'list');
+  // The map is the phone's default, as on iOS (docs/PRODUCT_BRIEF.md §3); List stays one tap away.
+  const [phoneBrowseView, setPhoneBrowseView] = useState<'list' | 'map'>('map');
   const phoneList = isNarrow && phoneBrowseView === 'list';
   useEffect(() => {
     if (!canMatchMedia) return;
@@ -2090,6 +2097,37 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       .filter(item => item.area > 0);
     return squarify(items, PAD, PAD, dims.w - PAD * 2, dims.h - PAD * 2);
   }, [activeData, dims, marketLevel, basis]);
+  // A market tile's move: the one call the tile, its card and the callouts share, so a callout never names a move its
+  // tile does not print (or a hatched tile).
+  const tileMove = useCallback((n: TreemapNode) => relativeMove(n, baseline, basis === 'ledger', gateMin, houses), [baseline, basis, gateMin, houses]);
+  // The callouts read exactly the tiles drawn, by the % each prints.
+  const mapCallouts = useMemo(() => (marketLevel ? callouts(rects.map((r) => r.node), tileMove, gateMin) : []), [marketLevel, rects, tileMove, gateMin]);
+  // The clock of the counts the tiles color by: the brand or family reader's own as_of at 12 months, the movers
+  // reader's when its window counts replace them (owner, 2026-12-03: one refresh clock stood over three reads).
+  const countsAsOf = horizon === '1y' && !isCustomBase ? activeData?.find((n) => n.as_of)?.as_of ?? null : moversData?.as_of ?? null;
+  const countsClock = countsAsOf ? ledgerViewsClock(countsAsOf) : '';
+  // On a phone the map is the default view, sized to the visible viewport: from its top to the bottom navigation bar,
+  // so the whole map shows without scrolling (owner, 2026-12-03; the iOS app is the reference renderer). Measured from
+  // the page top, so it fits at load; at least 320 px when the chrome above leaves less.
+  const [phoneMapH, setPhoneMapH] = useState<number | null>(null);
+  const fitPhoneMap = useCallback(() => {
+    const el = containerRef.current;
+    if (!isNarrow || phoneList || !el || typeof window === 'undefined') { setPhoneMapH(null); return; }
+    const top = el.getBoundingClientRect().top + window.scrollY;
+    const nav = document.querySelector('.mobile-bottom-nav');
+    const navH = nav && getComputedStyle(nav).position === 'fixed' ? nav.getBoundingClientRect().height : 0;
+    const visible = window.visualViewport?.height ?? window.innerHeight;
+    setPhoneMapH(Math.max(320, Math.floor(visible - top - navH)));
+  }, [isNarrow, phoneList]);
+  // Every render: the chrome above the map (callouts, caption) settles after the reads land. An unchanged height
+  // does not re-render.
+  useLayoutEffect(fitPhoneMap);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.addEventListener('resize', fitPhoneMap);
+    window.visualViewport?.addEventListener('resize', fitPhoneMap);
+    return () => { window.removeEventListener('resize', fitPhoneMap); window.visualViewport?.removeEventListener('resize', fitPhoneMap); };
+  }, [fitPhoneMap]);
   const bat12Totals = useMemo(() => (activeData ?? []).reduce((t, n) => ({ sold: t.sold + (n.sold_12m ?? 0), usd: t.usd + (n.usd_12m ?? 0) }), { sold: 0, usd: 0 }), [activeData]);
   const captionBridge = useMemo(() => {
     if (isCustomBase || horizon === 'upcoming') return '';
@@ -2536,7 +2574,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
             </button>)}
           </div>
         </div>
-        <label className="home-phone-browse-picker"><Text role="label">Choose a {browseKind}</Text>
+        {phoneBrowseView === 'list' && <label className="home-phone-browse-picker"><Text role="label">Choose a {browseKind}</Text>
           <select className="k-body" aria-label={`Choose a ${browseKind}`} value="" disabled={isLoading || !browseOptions.length} onChange={event => {
             const node = browseOptions.find(option => (option.id ?? option.name) === event.target.value);
             if (node) { focusAfterDrill.current = true; drillInto(node); }
@@ -2544,7 +2582,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
             <option value="">Choose a {browseKind}…</option>
             {browseOptions.map(node => <option key={node.id ?? node.name} value={node.id ?? node.name} disabled={!!node.noModel && !node.familyKey}>{node.listingTitle ?? node.name}</option>)}
           </select>
-        </label>
+        </label>}
       </section>}
 
       <details className="home-map-refine" open={!isNarrow}>
@@ -2877,7 +2915,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 
       {/* ─── CALLOUTS: the clearest gain and loss against BaT and the largest tile, each a way into its tile ─── */}
       {!phoneList && marketLevel && !(levelType === 'brands' && brandView === 'nested') && activeData && (
-        <MapCallouts items={callouts(activeData, baseline, gateMin)} windowLabel={horizonWindowLabel} onPick={(name) => {
+        <MapCallouts items={mapCallouts} windowLabel={horizonWindowLabel} clock={countsClock}
+          floor={`among ${levelType === 'families' ? 'families' : 'makes'} with ${calloutFloor(gateMin)}+ sales in both windows`} onPick={(name) => {
           const node = activeData.find((n) => n.name === name);
           if (node) { if (coarse) setSheet(node); else drillInto(node); }
         }} />
@@ -2898,7 +2937,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         ref={containerRef}
         style={{
           flex: embedded ? 'none' : 1,
-          height: phoneList ? 'auto' : embedded ? 'clamp(440px, 64vh, 820px)' : undefined,
+          height: phoneList ? 'auto' : phoneMapH != null ? phoneMapH : embedded ? 'clamp(440px, 64vh, 820px)' : undefined,
           position: 'relative',
           overflow: phoneList ? 'auto' : 'hidden',
           background: 'var(--bg)',
@@ -2998,7 +3037,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
                   onMouseMove={(e) => { if (!coarse) setTooltip({ node, x: e.clientX, y: e.clientY, totalCount, level: levelType }); }}
                   onMouseEnter={() => handleCellMouseEnter(node)}
                   onMouseLeave={() => { setTooltip(null); handleCellMouseLeave(); }}>
-                  <MarketTile node={node} move={relativeMove(node, baseline, basis === 'ledger', gateMin, houses)} basis={basis} x={rect.x} y={rect.y} w={rect.w} h={rect.h}
+                  <MarketTile node={node} move={tileMove(node)} basis={basis} x={rect.x} y={rect.y} w={rect.w} h={rect.h}
                     describedBy={tooltip?.node === node ? tooltipId : undefined}
                     onClick={(ev) => {
                       if (coarse) { setTooltip(null); setSheet(node); return; }
@@ -3060,9 +3099,9 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 
       {/* ─── TOOLTIP ─── */}
       {tooltip && (tooltip.level === 'brands' || tooltip.level === 'families') && tooltip.node.usd != null && !tooltip.node.isVehicle
-        ? <MarketCard id={tooltipId} node={tooltip.node} move={relativeMove(tooltip.node, baseline, basis === 'ledger', gateMin, houses)} base={baseline} x={tooltip.x} y={tooltip.y} windowLabel={horizonWindowLabel} gateMin={gateMin} />
+        ? <MarketCard id={tooltipId} node={tooltip.node} move={tileMove(tooltip.node)} base={baseline} x={tooltip.x} y={tooltip.y} windowLabel={horizonWindowLabel} gateMin={gateMin} />
         : tooltip && <TreemapTooltip {...tooltip} />}
-      {sheet && <MarketSheet node={sheet} move={relativeMove(sheet, baseline, basis === 'ledger', gateMin, houses)} base={baseline} windowLabel={horizonWindowLabel} gateMin={gateMin}
+      {sheet && <MarketSheet node={sheet} move={tileMove(sheet)} base={baseline} windowLabel={horizonWindowLabel} gateMin={gateMin}
         onOpen={() => { const n = sheet; focusAfterDrill.current = !n.noModel || !!n.familyKey; setSheet(null); drillInto(n); }} onClose={() => setSheet(null)} />}
 
       {embedded && (!truckMode || truckRead.data) && (levelType === 'models' || levelType === 'years' || levelType === 'vehicles') && currentLevel.family && currentLevel.make && !(levelType === 'models' && familyView === 'sales') && dims.w > 0 && <details className="home-family-history" open={!isNarrow}>
@@ -3150,7 +3189,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       >
         {phoneList ? <Text role="caption">Confirmed sales · {currentLevel.make ? drillStack.slice(1).map(level => level.label).join(' / ') : 'All makes'}</Text> : truckMode ? <Text role="caption">Box size = recorded sale dollars, all years · color = average recorded sale price · unknown attributes remain in the map · configuration groups use current records, not sale-time configuration</Text> : (levelType === 'brands' || levelType === 'families')
           && !!activeData?.length && activeData.filter((node) => node.count > 0).every((node) => node.usd != null && node.usd > 0)
-          ? <MapLegend base={baseline} basis={basis} clock={ledgerViewsClock(refresh.refreshedAt)} windowLabel={horizonWindowLabel} houses={houses} />
+          ? <MapLegend base={baseline} basis={basis} clock={countsClock} windowLabel={horizonWindowLabel} houses={houses} />
           : <Text role="caption">
           {/* One area and color basis per level (#1342): market measures only when every tile on the map carries dollars. */}
           {legendFor(levelType, levelType === 'models' && !!currentLevel.family && !!currentLevel.make && familyView === 'sales',

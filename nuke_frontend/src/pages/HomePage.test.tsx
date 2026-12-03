@@ -200,6 +200,9 @@ describe('composable Truck map', () => {
     })));
     installTruckRead();
     await renderTreemap('tab=market&make=Chevrolet&family=pickup&family_name=Truck');
+    // The phone opens on the map; the direct choice picker lives in List.
+    expect(container.querySelector('select[aria-label="Choose a drivetrain"]')).toBeNull();
+    await act(async () => [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'List')!.click());
     const picker = container.querySelector<HTMLSelectElement>('select[aria-label="Choose a drivetrain"]')!;
     expect(picker).not.toBeNull();
     await act(async () => { picker.value = '4WD'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -242,8 +245,12 @@ describe('phone vehicle browsing', () => {
     await act(async () => button.click());
   }
 
-  it('starts with direct choices and leaves the map and refinements optional', async () => {
+  it('starts on the map, as on iOS, with direct choices one tap away in List and refinements optional', async () => {
     await renderTreemap();
+    expect(container.querySelector('.home-phone-browse-list')).toBeNull();
+    expect(container.querySelector('select[aria-label="Choose a make"]')).toBeNull();
+    expect(container.querySelector('button[aria-pressed="true"]')?.textContent).toBe('Map');
+    await click('List');
     expect(list().getAttribute('aria-label')).toBe('Browse make choices');
     expect(list().textContent).toContain('20 sales');
     expect(container.querySelector('button[aria-label="Browse Porsche"]')).not.toBeNull();
@@ -257,6 +264,7 @@ describe('phone vehicle browsing', () => {
     const pending = deferredRead();
     installTreemapReads({ treemap_brand_families: pending.promise });
     await renderTreemap();
+    await click('List');
     await choose('make', 'Porsche');
     expect(container.querySelector<HTMLSelectElement>('select[aria-label="Choose a family"]')!.disabled).toBe(true);
     expect(container.querySelectorAll('.home-phone-browse-list > button')).toHaveLength(0);
@@ -268,6 +276,7 @@ describe('phone vehicle browsing', () => {
 
   it('keeps the same cohort through make, family, model, year and vehicle choices on a coarse pointer', async () => {
     await renderTreemap();
+    await click('List');
     await choose('make', 'Porsche');
     expect(new URLSearchParams(window.location.search).get('make')).toBe('Porsche');
     await choose('family', '911');
@@ -287,6 +296,7 @@ describe('phone vehicle browsing', () => {
 
   it('offers a visible parent action and follows browser history without losing the list', async () => {
     await renderTreemap('tab=market&make=Porsche&family=911&model=911&year=1974');
+    await click('List');
     await click('← Back to 911');
     expect(new URLSearchParams(window.location.search).has('year')).toBe(false);
     expect(list().getAttribute('aria-label')).toBe('Browse year choices');
@@ -295,9 +305,8 @@ describe('phone vehicle browsing', () => {
     expect(list().getAttribute('aria-label')).toBe('Browse family choices');
   });
 
-  it('shows the map only when requested and restores direct model choices after an explicit chart view', async () => {
+  it('opens on the map and restores direct model choices after an explicit chart view', async () => {
     await renderTreemap('tab=market&make=Porsche&family=911');
-    await click('Map');
     expect(container.querySelector('.home-phone-browse-list')).toBeNull();
     // The existing chart control remains an explicit action inside Refine.
     const sales = [...container.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent === 'Sales')!;
