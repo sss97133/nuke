@@ -355,7 +355,8 @@ struct TradingCardPrint {
     /// The listing facts (seller, title, cylinders) a frame has not already printed among `printed`: the claims line.
     func facts(besides printed: [CardFace.Stat]) -> [CardFace.Stat] {
         guard let face else { return [] }
-        let engine = printed.first { $0.label == "Engine" }?.value ?? face.stats.first { $0.label == "Engine" }?.value
+        // Only what this frame printed: an engine the frame left off does not stand in for the cylinder count.
+        let engine = printed.first { $0.label == "Engine" }?.value
         let engineText = face.headlineBasis == "listing.cylinders" ? "\(face.cylinders ?? 0) cyl" : engine
         return face.listingFacts(engineShown: engineText).filter { f in !printed.contains { $0.field == f.field } }
     }
@@ -2048,7 +2049,11 @@ struct NukeCardClaims: View {
         .sheet(item: $tap) { t in
             CardZonePanel(tap: t, frame: TradingCardFrame(rawValue: face?.frameKey ?? "") ?? .house, face: face,
                           vehicleId: UUID(uuidString: vehicleId)) { tap = nil }
-                .presentationDetents([.medium])
+                // The panel is the sheet: its rows from the top, on the same dark material it has on a printed card.
+                .frame(maxHeight: .infinity, alignment: .top)
+                .presentationDetents([.fraction(0.34), .medium])
+                .presentationBackground(.regularMaterial)
+                .preferredColorScheme(.dark)
         }
     }
 }

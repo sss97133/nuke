@@ -48,7 +48,10 @@ SELECT pg_temp.ok('every live row fills what CardZoneRule decodes',
     AND (btrim(school_element) = '' OR btrim(conversion) = '' OR btrim(reader) = '' OR btrim(reasoning) = '')));
 SELECT pg_temp.ok('house, tech and battle say where they print the claims',
   (SELECT count(*) FROM public.card_frame_zones
-    WHERE frame_key IN ('house', 'tech', 'battle') AND zone_key = 'seller' AND reader = '*') = 3);
+    WHERE frame_key IN ('house', 'tech', 'battle') AND zone_key = 'claims' AND reader = '*') = 3);
+SELECT pg_temp.ok('a tapped claim reads its * row on every frame (no frame row shadows it)',
+  NOT EXISTS (SELECT FROM public.card_frame_zones
+    WHERE frame_key <> '*' AND zone_key IN ('seller', 'title', 'cylinders') AND retired_at IS NULL));
 SELECT pg_temp.ok('the claim zones read vehicle_card_face',
   (SELECT bool_and(reader LIKE '%vehicle_card_face%') FROM public.card_frame_zones
     WHERE frame_key = '*' AND zone_key IN ('seller', 'title', 'cylinders')));

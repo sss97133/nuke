@@ -2,8 +2,8 @@
 -- title_status and cylinders (20261203124500); until now no frame printed seller_type, and cylinders and title showed
 -- only where the bar's spec list reached them (Title is the fifth spec; most frames print four).
 --
---   card_frame_zones  three '*' rows (seller, title, cylinders) and three frame rows (house, tech, battle) saying where those
---                     frames print them. The iOS card (TradingCard.swift) prints the claims line on every frame where it
+--   card_frame_zones  three '*' rows (seller, title, cylinders) and three frame rows (house, tech, battle; zone 'claims') saying
+--                     where those frames print them; a tap on a claim still reads its '*' row. The iOS card (TradingCard.swift) prints the claims line on every frame where it
 --                     has room and on the feed and board card (NukeCardClaims); a tap opens the zone panel, which reads
 --                     these rows for the rule and vehicle_card_face's claim columns for the source and date.
 --   'state' row       restated: the stage tab never printed the seller; it has its own zone now.
@@ -30,17 +30,17 @@ VALUES
    'vehicle_card_face.cylinders; vehicle_card_claims.cylinders (eBay "Number of Cylinders")',
    'The engine''s layout is the car''s type in one number. It is the seller''s statement, so it opens the listing; it is not repeated where "V8" or the headline already says it.',
    'card-zones-title-cyl-seller-20261203'),
-  ('house', 'seller', 15, 'Right corner of the price row',
+  ('house', 'claims', 18, 'Right corner of the price row',
    'On an ask (no clock) the corner the clock takes on a live lot prints seller, title and cylinders, one a line, right-aligned.',
    '*',
    'The house frame has no spare line under its counts; the clock corner is empty on an ask.',
    'card-zones-title-cyl-seller-20261203'),
-  ('tech', 'seller', 15, 'Last hex cells',
+  ('tech', 'claims', 18, 'Last hex cells',
    'Up to two claims (seller, title, cylinders) take the last two of the four hex cells, in place of the least telling specs (drive, then transmission, colour, interior, fuel, body); engine and miles stay.',
    '*',
    'The tech frame''s only spec room is its four hex cells.',
    'card-zones-title-cyl-seller-20261203'),
-  ('battle', 'seller', 15, 'Skill panel spec grid',
+  ('battle', 'claims', 18, 'Skill panel spec grid',
    'Up to two claims (seller, title, cylinders) take the second row of the 2 x 2 spec grid, in place of the least telling specs (drive, then transmission, colour, interior, fuel, body); engine and miles stay.',
    '*',
    'The skill panel is full at two rows of specs; a third line would print over the panel''s edge.',
