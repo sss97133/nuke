@@ -487,3 +487,8 @@ SELECT pg_temp.ok('cards: a stated end still cuts a sighting',
   public.classified_ask_live_until(now() - interval '1 hour',
     jsonb_build_object('sighting_live_hours', 72, 'listing_ends_at', (now() + interval '5 hours')::text), 745)
   = now() + interval '5 hours');
+
+-- 20261203195100: the card run walks 12 pages, landings stay at 3.
+\ir ../migrations/20261203195100_craigslist_cards_canary_pages.sql
+SELECT pg_temp.ok('cards: 12 pages, 3 landings a run',
+  (SELECT config_value->>'max_pages' = '12' AND config_value->>'max_land' = '3' FROM public.platform_config WHERE config_key = 'craigslist_cards'));
