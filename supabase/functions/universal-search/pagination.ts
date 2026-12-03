@@ -1,5 +1,5 @@
 /** Pagination belongs to the selected vehicle reader, not mixed display results. */
-export type VehicleSource = 'ranked' | 'direct' | 'ilike' | 'year';
+export type VehicleSource = 'ranked' | 'direct' | 'ilike' | 'year' | 'region';
 export const MAX_SEARCH_OFFSET = 10000;
 
 export function candidatePage<T>(rows: T[], offset: number, limit: number) {
