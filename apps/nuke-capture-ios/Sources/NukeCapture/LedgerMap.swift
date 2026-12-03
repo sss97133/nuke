@@ -1981,8 +1981,11 @@ enum LedgerMap {
         let p_source: String?
         let p_make: String
         let p_model: String
+        /// true: the model alone, so its years sum to its treemap_family_models row (migration
+        /// 20261203151500). nil: the reader's family-wide default.
+        var p_exact: Bool? = nil
 
-        private enum CodingKeys: String, CodingKey { case p_source, p_make, p_model }
+        private enum CodingKeys: String, CodingKey { case p_source, p_make, p_model, p_exact }
         func encode(to encoder: Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
             // The RPC requires this key even when all sources are selected.
@@ -1990,6 +1993,7 @@ enum LedgerMap {
             try values.encode(p_source, forKey: .p_source)
             try values.encode(p_make, forKey: .p_make)
             try values.encode(p_model, forKey: .p_model)
+            if let p_exact { try values.encode(p_exact, forKey: .p_exact) }
         }
     }
     private struct SalesParams: Encodable { let p_make: String; let p_model: String; let p_year: Int? }
@@ -2081,8 +2085,15 @@ enum LedgerMap {
         try await SupabaseService.client.rpc("treemap_models_by_brand", params: MakeParams(p_make: make)).execute().value
     }
 
-    static func years(make: String, model: String) async throws -> [LedgerNode] {
-        try await SupabaseService.client.rpc("treemap_years", params: YearParams(p_source: nil, p_make: make, p_model: model)).execute().value
+    /// Years of one model. `exact` asks for that model alone (its years then add up to it); a server
+    /// without the p_exact argument answers the three-argument call instead.
+    static func years(make: String, model: String, exact: Bool = false) async throws -> [LedgerNode] {
+        if exact, let rows: [LedgerNode] = try? await SupabaseService.client
+            .rpc("treemap_years", params: YearParams(p_source: nil, p_make: make, p_model: model, p_exact: true))
+            .execute().value {
+            return rows
+        }
+        return try await SupabaseService.client.rpc("treemap_years", params: YearParams(p_source: nil, p_make: make, p_model: model)).execute().value
     }
 
     static func sales(make: String, model: String, year: Int?) async throws -> [LedgerVehicle] {
@@ -2220,7 +2231,7 @@ struct LedgerMapView: View {
     @State private var facetAxis: FamilyFacetAxis = .raw
 
     @State private var basis: LedgerMapScale.MapBasis = .ledger
-    @State private var brandViewMode: LedgerMapScale.BrandViewMode = .brands
+    @State private var brandViewMode: LedgerMapScale.BrandViewMode = .families
     @State private var presentation: LedgerBrowsePresentation = .map
     @State private var comparisonEnabled = false
 
@@ -2319,69 +2330,16 @@ struct LedgerMapView: View {
         return LedgerMapScale.batBaseline(brandNodesCache.isEmpty ? nodes : brandNodesCache)
     }
 
+    @State private var showDetails = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            headerSection
-            breadcrumbsBar
-            Picker("Browse this cohort", selection: $presentation) {
-                Text("Map").tag(LedgerBrowsePresentation.map)
-                Text("List").tag(LedgerBrowsePresentation.list)
-                if selectedFamilyKey != nil, selectedFamilyKey != "other" {
-                    Text("Chart").tag(LedgerBrowsePresentation.chart)
-                }
-            }
-            .pickerStyle(.segmented)
-            Text(level == .families && !loading && familyNodesCache.isEmpty && !nodes.isEmpty
-                 ? "Family grouping is unavailable. Choose a recorded model to explore its sales."
-                 : browsePath.prompt)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            if mapComparisonEnabled, level == .brands {
-                mapCalloutsBar
-            }
-            if presentation == .chart {
-                if loading {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 130)
-                } else if let sales = familySalesData, !sales.sales.isEmpty {
-                    familyChartAndIndexCard
-                } else {
-                    Text("The five-year family sales chart could not be read for this selection.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            } else if presentation == .list && level != .vehicles && !loading && !failed && !filteredNodes.isEmpty {
-                nodeList
-            } else {
-                canvas.frame(height: level == .vehicles ? nil : 430)
-            }
-            if level == .brands || level == .families {
-                legendFooter
-            }
-            DisclosureGroup("Refine selection") {
-                quickSwitchPills
-                if level == .brands {
-                    segmentedPill(options: LedgerMapScale.BrandViewMode.allCases, selection: $brandViewMode, label: \.label)
-                }
-            }
-            .disabled(loading)
-            if level == .brands || level == .families {
-                DisclosureGroup("Compare sales activity", isExpanded: $comparisonEnabled) {
-                    Text("Shows how much of the selling happens here, not whether prices went up. Based on the sales we track, not every sale.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Text(comparisonScopeText).font(.caption).foregroundStyle(.secondary)
-                    segmentedPill(options: LedgerMapScale.MapBasis.allCases, selection: $basis, label: \.label)
-                        .disabled(!mapComparisonEnabled)
-                    if !mapComparisonEnabled {
-                        Text("Custom date ranges are shown in the list below. The map keeps showing all sales.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    relativityMoversCard
-                }
-            }
-            if level == .brands, let houses = receipt?.populations?.by_house, !houses.isEmpty {
-                DisclosureGroup("Sales by house") { venueMixBar(houses) }
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            topBar
+            mainContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(16)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 4)
         .offset(x: min(backSwipeTranslation, 100) * 0.3)
         .animation(.easeOut(duration: 0.15), value: backSwipeTranslation == 0)
         .overlay(alignment: .leading) {
@@ -2397,7 +2355,7 @@ struct LedgerMapView: View {
                             let width = value.translation.width
                             guard width > 24, abs(value.translation.height) < width * 0.6,
                                   width > 72 || value.predictedEndTranslation.width > 150 else { return }
-                            stepBack()
+                            goBack()
                         })
                     .accessibilityHidden(true)
             }
@@ -2408,7 +2366,7 @@ struct LedgerMapView: View {
             guard level == .brands, brandFamilyRows.isEmpty else { return }
             let rows = await LedgerMap.brandFamilyMap()
             guard requestedPath == pathKey, !Task.isCancelled else { return }
-            if let rows { brandFamilyRows = rows }
+            if let rows { withAnimation(ExploreGlassMotion.curve) { brandFamilyRows = rows } }
         }
         .onChange(of: pathKey) { _, _ in
             presentation = presentation.afterDrill()
@@ -2467,49 +2425,156 @@ struct LedgerMapView: View {
         .sheet(isPresented: $showRelativityInfo) {
             relativityInfoSheet
         }
+        .sheet(isPresented: $showDetails) {
+            detailsSheet
+        }
+    }
+
+    /// The canvas: the glass map, or the list, chart or sale records of the same cohort.
+    @ViewBuilder private var mainContent: some View {
+        if presentation == .chart {
+            ScrollView {
+                if loading {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 130)
+                } else if let sales = familySalesData, !sales.sales.isEmpty {
+                    familyChartAndIndexCard
+                } else {
+                    Text("The five-year family sales chart could not be read for this selection.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        } else if level == .vehicles {
+            ScrollView {
+                if loading {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 200)
+                } else if failed {
+                    NukeLoadFailed { Task { await load() } }.frame(maxWidth: .infinity, minHeight: 200)
+                } else {
+                    vehicleList
+                }
+            }
+        } else if failed {
+            NukeLoadFailed { Task { await load() } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if presentation == .list && !loading && !filteredNodes.isEmpty {
+            ScrollView { nodeList }
+        } else if !loading && level != .brands && filteredNodes.isEmpty {
+            Text("Nothing recorded under this selection.")
+                .font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            let children = level == .brands ? rootGroups : treemapChildren
+            GlassTreemapView(nodes: children, scope: scopeDatum, root: level == .brands,
+                             loading: loading, onOpen: openDatum)
+                .overlay {
+                    if loading && children.isEmpty && level == .brands { ProgressView() }
+                }
+        }
     }
 
     // MARK: - Header & Controls
 
-    private var headerSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top) {
-                if selectedMake != nil {
-                    Button { stepBack() } label: { Image(systemName: "chevron.left") }
-                        .buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
-                        .accessibilityLabel("Back")
-                        .accessibilityHint("Returns one step in the current market selection")
+    /// One glass row: back, where you are (each crumb jumps there), the view and the details sheet,
+    /// then the measure line with its denominator and clock.
+    private var topBar: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                if selectedMake != nil || presentation == .chart {
+                    Button { goBack() } label: {
+                        Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .accessibilityLabel("Back")
+                    .accessibilityHint("Returns one step in the current market selection")
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(browsePath.scopeLabel).font(.caption2).foregroundStyle(.secondary)
-                    if let make = selectedMake {
-                        MakeIdentityView(make: make, height: 20, maxWidth: 140)
-                            .font(.title3.weight(.semibold))
-                        if selectedFamilyName != nil || selectedModel != nil || selectedYear != nil {
-                            Text([selectedYear.map(String.init), selectedFacetLabel ?? selectedModel ?? selectedFamilyName]
-                                .compactMap { $0 }.joined(separator: " "))
-                                .font(.title3.weight(.semibold))
+                breadcrumbsBar
+                Spacer(minLength: 0)
+                Menu {
+                    Picker("Show as", selection: $presentation) {
+                        Label("Map", systemImage: "square.grid.2x2").tag(LedgerBrowsePresentation.map)
+                        Label("List", systemImage: "list.bullet").tag(LedgerBrowsePresentation.list)
+                        if selectedFamilyKey != nil, selectedFamilyKey != "other" {
+                            Label("Chart", systemImage: "chart.dots.scatter").tag(LedgerBrowsePresentation.chart)
                         }
-                    } else { Text(headerTitle).font(.title3.weight(.semibold)) }
+                    }
+                } label: {
+                    Image(systemName: presentation == .list ? "list.bullet" : presentation == .chart ? "chart.dots.scatter" : "square.grid.2x2")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 30, height: 30)
                 }
-                Spacer()
-            }
-            Button { presentation = .list } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(headerMeasureLine)
-                        .font(.system(.caption2, design: .monospaced))
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Explore sales")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.tint)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Show as \(presentation.rawValue)")
+                Button { showDetails = true } label: {
+                    Image(systemName: "slider.horizontal.3").font(.body.weight(.semibold))
+                        .frame(width: 30, height: 30)
                 }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Refine, compare and sources")
             }
-            .buttonStyle(.plain)
-            .disabled(loading || failed)
-            .accessibilityLabel("Explore \(headerMeasureLine)")
-            .accessibilityHint("Shows the groups in the current cohort as a list")
+            Text(headerMeasureLine)
+                .font(.system(.caption2, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .padding(.horizontal, 4)
         }
+    }
+
+    /// Refine, compare, movers, venue mix and the legend: everything that is not the map.
+    private var detailsSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    Text(level == .families && !loading && familyNodesCache.isEmpty && !nodes.isEmpty
+                         ? "Family grouping is unavailable. Choose a recorded model to explore its sales."
+                         : browsePath.prompt)
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if level == .brands || level == .families { legendFooter }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Refine selection").font(.headline)
+                        if level == .brands {
+                            segmentedPill(options: LedgerMapScale.BrandViewMode.allCases, selection: $brandViewMode, label: \.label)
+                        }
+                        quickSwitchPills
+                    }
+                    .disabled(loading)
+                    if level == .brands || level == .families {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Toggle("Compare sales activity", isOn: $comparisonEnabled).font(.headline)
+                            if comparisonEnabled {
+                                Text("Shows how much of the selling happens here, not whether prices went up. Based on the sales we track, not every sale.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                Text(comparisonScopeText).font(.caption).foregroundStyle(.secondary)
+                                segmentedPill(options: LedgerMapScale.MapBasis.allCases, selection: $basis, label: \.label)
+                                    .disabled(!mapComparisonEnabled)
+                                if !mapComparisonEnabled {
+                                    Text("Custom date ranges are shown in the list below. The map keeps showing all sales.")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                if mapComparisonEnabled, level == .brands { mapCalloutsBar }
+                                relativityMoversCard
+                            }
+                        }
+                    }
+                    if level == .brands, let houses = receipt?.populations?.by_house, !houses.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Sales by house").font(.headline)
+                            venueMixBar(houses)
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .navigationTitle(headerTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { showDetails = false } }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     private var headerTitle: String {
@@ -2594,31 +2659,20 @@ struct LedgerMapView: View {
 
     private var breadcrumbsBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                crumb("All Makes", active: selectedMake == nil) {
-                    selectedMake = nil
-                    selectedFamilyKey = nil
-                    selectedFamilyName = nil
-                    selectedModel = nil
-                    selectedFacetLabel = nil
-                    selectedYear = nil
-                    selectedEra = nil
+            HStack(spacing: 4) {
+                crumb("Market", active: selectedMake == nil) {
+                    applyBrowsePath(LedgerBrowsePath())
                     facetAxis = .raw
                 }
                 if let make = selectedMake {
-                    Text("›").foregroundStyle(.tertiary)
+                    crumbSeparator
                     crumb(make, active: selectedFamilyKey == nil && selectedModel == nil && selectedYear == nil) {
-                        selectedFamilyKey = nil
-                        selectedFamilyName = nil
-                        selectedModel = nil
-                        selectedFacetLabel = nil
-                        selectedYear = nil
-                        selectedEra = nil
+                        applyBrowsePath(LedgerBrowsePath(make: make))
                         facetAxis = .raw
                     }
                 }
                 if let fam = selectedFamilyName {
-                    Text("›").foregroundStyle(.tertiary)
+                    crumbSeparator
                     crumb(fam, active: selectedModel == nil && selectedYear == nil) {
                         selectedModel = nil
                         selectedFacetLabel = nil
@@ -2626,28 +2680,38 @@ struct LedgerMapView: View {
                     }
                 }
                 if let model = selectedFacetLabel ?? selectedModel, model.lowercased() != (selectedFamilyName ?? "").lowercased() {
-                    Text("›").foregroundStyle(.tertiary)
+                    crumbSeparator
                     crumb(model, active: selectedYear == nil) {
                         selectedYear = nil
                     }
                 }
                 if let year = selectedYear {
-                    Text("›").foregroundStyle(.tertiary)
+                    crumbSeparator
                     crumb(String(year), active: true) {}
                 }
             }
-            .font(.system(.footnote, design: .monospaced))
+            .padding(.horizontal, 6)
+            .frame(minHeight: 38)
         }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .glassEffect(.regular, in: .capsule)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var crumbSeparator: some View {
+        Image(systemName: "chevron.compact.right").font(.caption2).foregroundStyle(.tertiary)
     }
 
     private func crumb(_ label: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            withAnimation(ExploreGlassMotion.curve) { action() }
+        } label: {
             Text(label)
-                .fontWeight(active ? .semibold : .regular)
+                .font(.subheadline.weight(active ? .semibold : .regular))
                 .foregroundStyle(active ? .primary : .secondary)
-                .padding(.vertical, 4)
-                .padding(.horizontal, 8)
-                .background(active ? Color(.secondarySystemBackground) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                .lineLimit(1)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 6)
         }
         .buttonStyle(.plain)
         .disabled(active)
@@ -3137,222 +3201,181 @@ struct LedgerMapView: View {
         return baseNodes
     }
 
-    @ViewBuilder
-    private var canvas: some View {
-        if loading {
-            ProgressView()
-                .frame(maxWidth: .infinity, minHeight: 280)
-        } else if failed {
-            NukeLoadFailed { Task { await load() } }
-                .frame(maxWidth: .infinity, minHeight: 280)
-        } else if level == .vehicles {
-            vehicleList
-        } else if level == .brands && brandViewMode == .families && !brandFamilyRows.isEmpty {
-            brandFamilyNestedCanvas
-        } else if filteredNodes.isEmpty {
-            Text("Nothing recorded under this selection.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 280)
-        } else {
-            GeometryReader { geo in
-                let isBrandOrFamily = (level == .brands || level == .families)
-                let items = filteredNodes.map { node in
-                    (item: node, area: node.area(basis: mapBasis, isBrandOrFamily: isBrandOrFamily))
-                }
-                let rects = LiveInventory.squarify(items, in: CGRect(origin: .zero, size: geo.size))
-                ZStack(alignment: .topLeading) {
-                    ForEach(Array(rects.enumerated()), id: \.offset) { _, tile in
-                        cell(tile.item, rect: tile.rect)
-                            .frame(width: max(0, tile.rect.width - 2), height: max(0, tile.rect.height - 2))
-                            .offset(x: tile.rect.minX + 1, y: tile.rect.minY + 1)
-                    }
-                }
-            }
+    // MARK: - Map data: LedgerNode → TreemapDatum
+    //
+    // The map is sized by confirmed-sale dollars at every level (the 12-month measured dollars when the
+    // comparison basis asks for them), never dollars at one level and counts at another. Ids carry the
+    // level, so a cell and the frame it opens into share one id and the glass morphs between them.
+
+    private func dollars(_ n: LedgerNode, brandOrFamily: Bool) -> Double {
+        if mapBasis == .bat12 && brandOrFamily { return n.usd_12m ?? 0 }
+        return n.usd ?? n.value ?? 0
+    }
+
+    private func nodeID(_ n: LedgerNode, at lvl: Level) -> String {
+        let make = selectedMake ?? ""
+        switch lvl {
+        case .brands: return "b:\(n.name)"
+        case .families: return n.familyKey.map { "f:\(make)|\($0)" } ?? "m:\(make)|-|\(n.name)"
+        case .models: return "m:\(make)|\(selectedFamilyKey ?? "-")|\(n.name)"
+        case .years: return "y:\(make)|\(selectedFamilyKey ?? "-")|\(selectedFacetLabel ?? selectedModel ?? "-")|\(n.name)"
+        case .vehicles: return "v:\(n.name)"
         }
     }
 
-    private var brandFamilyNestedCanvas: some View {
-        GeometryReader { geo in
-            let areaFn: (BrandFamilyMapRow) -> Double = { r in
-                mapBasis == .bat12 ? (r.usd_12m ?? 0) : (r.usd ?? 0)
-            }
-            let grouped = Dictionary(grouping: brandFamilyRows, by: \.brand)
-            let brandGroups: [(brand: String, usd: Double, rows: [BrandFamilyMapRow])] = grouped.compactMap { brand, rows in
-                let valid = rows.filter { areaFn($0) > 0 }
-                let sum = valid.reduce(0.0) { $0 + areaFn($1) }
-                guard sum > 0 else { return nil }
-                return (brand, sum, valid)
-            }.sorted(by: { $0.usd > $1.usd })
+    private func comparisonStyle(_ d: inout TreemapDatum, _ n: LedgerNode) {
+        guard mapComparisonEnabled, n.familyKey != "other", n.familyKey != "more" else { return }
+        let move = LedgerMapScale.relativeMove(n, base: baseline, allVenues: mapBasis == .ledger)
+        d.tint = LedgerMapScale.tileColor(move)
+        let text = LedgerMapScale.moveTextShort(move)
+        if !text.isEmpty { d.note = text }
+    }
 
-            let outerItems = brandGroups.map { (item: $0, area: $0.usd) }
-            let outerRects = LiveInventory.squarify(outerItems, in: CGRect(origin: .zero, size: geo.size))
+    /// The cells of the current cohort, with the part of the parent they do not reach.
+    private var treemapChildren: [TreemapDatum] {
+        let bf = level == .brands || level == .families
+        let cells: [TreemapDatum] = filteredNodes.compactMap { n in
+            let v = dollars(n, brandOrFamily: bf)
+            guard v > 0 else { return nil }
+            var d = TreemapDatum(id: nodeID(n, at: level), label: n.name, value: v, count: n.count)
+            if level == .brands { d.wordmark = n.name }
+            if n.familyKey == "other" { d.label = "No family recorded" }
+            if bf { comparisonStyle(&d, n) }
+            return d
+        }
+        // Reconcile only where the cells are the parent's own rows: not under a facet regrouping, an
+        // era filter or the 12-month basis.
+        guard mapBasis == .ledger, facetAxis == .raw, selectedEra == nil, level != .brands else { return cells }
+        let s = scopeDatum
+        let label: String
+        switch level {
+        case .families: label = "Not in a listed family"
+        case .models: label = "Beyond the \(cells.count) listed models"
+        case .years: label = selectedModel != nil ? "Year not recorded" : "Outside the five-year sales reader"
+        default: return cells
+        }
+        return TreemapLayout.reconcile(cells, parentValue: s.value, parentCount: s.count,
+                                       label: label, id: "\(s.id)#unitemized")
+    }
 
-            ZStack(alignment: .topLeading) {
-                ForEach(Array(outerRects.enumerated()), id: \.offset) { _, frame in
-                    let b = frame.item
-                    let r = frame.rect
-                    let headH: CGFloat = (r.height > 44 && r.width > 64) ? 16 : 0
-                    let innerRect = CGRect(
-                        x: r.minX + 1,
-                        y: r.minY + headH + 1,
-                        width: max(0, r.width - 2),
-                        height: max(0, r.height - headH - 2)
-                    )
-                    let innerItems = b.rows.map { (item: $0, area: areaFn($0)) }
-                    let innerTiles = LiveInventory.squarify(innerItems, in: innerRect)
-
-                    if headH > 0 {
-                        Button {
-                            selectedMake = b.brand
-                        } label: {
-                            HStack(spacing: 4) {
-                                MakeIdentityView(make: b.brand, height: 10, maxWidth: max(24, r.width - 56))
-                                    .font(.system(size: 9, weight: .bold)).lineLimit(1)
-                                Text(LedgerMap.money(b.usd))
-                                    .font(.system(size: 9, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 4)
-                            .frame(width: r.width, height: headH)
-                            .background(Color(.tertiarySystemBackground))
-                        }
-                        .buttonStyle(.plain)
-                        .offset(x: r.minX, y: r.minY)
-                    }
-
-                    ForEach(Array(innerTiles.enumerated()), id: \.offset) { _, famTile in
-                        let row = famTile.item
-                        let rawNode = row.toLedgerNode()
-                        let node: LedgerNode = {
-                            guard comparisonEnabled, isCustomHorizonOverlay,
-                                  let m = activeMovers,
-                                  let mv = m.familyMoves["\(row.brand)|\(row.family_key)"] ?? m.familyMoves["\(row.brand)::\(row.family_key)"] else {
-                                return rawNode
-                            }
-                            var copy = rawNode
-                            copy.sold_12m = mv.sold12m
-                            copy.sold_prior_12m = mv.soldPrior12m
-                            return copy
-                        }()
-                        let move: LedgerMapScale.Move = !mapComparisonEnabled || (row.family_key == "more" || row.family_key == "other")
-                            ? .none
-                            : LedgerMapScale.relativeMove(node, base: baseline, allVenues: mapBasis == .ledger)
-                        Button {
-                            selectedMake = row.brand
-                            if row.family_key != "more" && row.family_key != "other" {
-                                selectedFamilyKey = row.family_key
-                                selectedFamilyName = row.family ?? row.family_key
-                            }
-                        } label: {
-                            ZStack(alignment: .topLeading) {
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(mapComparisonEnabled ? LedgerMapScale.tileColor(move) : Color(.secondarySystemBackground))
-                                if famTile.rect.width >= 38 && famTile.rect.height >= 22 {
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(row.displayLabel)
-                                            .font(.system(size: 10, weight: .semibold))
-                                            .lineLimit(1)
-                                        if famTile.rect.height >= 36 {
-                                            let mText = mapComparisonEnabled ? LedgerMapScale.moveTextShort(move) : "\(node.count.formatted()) sales"
-                                            if !mText.isEmpty {
-                                                Text(mText)
-                                                    .font(.system(size: 8, design: .monospaced))
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
-                                            }
-                                        }
-                                    }
-                                    .padding(3)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .frame(width: max(0, famTile.rect.width - 1), height: max(0, famTile.rect.height - 1))
-                        .offset(x: famTile.rect.minX, y: famTile.rect.minY)
-                    }
+    /// The root: each make a glass group with its families inside (treemap_brand_family_map), and the
+    /// makes outside that reader's top 60 in one group of their own, so the root adds up to the market.
+    private var rootGroups: [TreemapDatum] {
+        let brandCells = treemapChildren
+        guard brandViewMode == .families, !brandFamilyRows.isEmpty, !mapComparisonEnabled || basis == .ledger else {
+            return brandCells
+        }
+        let grouped = Dictionary(grouping: brandFamilyRows, by: \.brand)
+        var groups: [TreemapDatum] = grouped.compactMap { brand, rows in
+            let named = rows.filter { $0.family_key != "more" && $0.family_key != "other" }.count
+            let kids: [TreemapDatum] = rows.compactMap { r in
+                guard let v = r.usd, v > 0 else { return nil }
+                let label: String
+                switch r.family_key {
+                case "more": label = "+\(max(0, r.families - named)) families"
+                case "other": label = "No family recorded"
+                default: label = r.family ?? r.family_key
                 }
+                var d = TreemapDatum(id: "f:\(brand)|\(r.family_key)", label: label, value: v, count: r.sold)
+                comparisonStyle(&d, r.toLedgerNode())
+                return d
             }
+            guard !kids.isEmpty else { return nil }
+            let brandNode = brandNodesCache.first { $0.name == brand }
+            var g = TreemapDatum(id: "b:\(brand)", label: brand,
+                                 value: rows.first?.brand_usd ?? kids.reduce(0) { $0 + $1.value },
+                                 count: brandNode?.count, children: kids, wordmark: brand)
+            if let n = brandNode { comparisonStyle(&g, n) }
+            return g
+        }
+        let mapped = Set(grouped.keys)
+        let rest = brandCells.filter { !mapped.contains($0.label) }
+        if !rest.isEmpty {
+            groups.append(TreemapDatum(id: "rest", label: "+\(rest.count) makes",
+                                       value: rest.reduce(0) { $0 + $1.value },
+                                       count: rest.reduce(0) { $0 + ($1.count ?? 0) },
+                                       children: rest, kind: .folded))
+        }
+        return groups.sorted { $0.value > $1.value }
+    }
+
+    /// What the map divides: the market, or the make, family or model that was opened. Its value comes
+    /// from that row's own reader (the parent level), so the cells' shares are shares of a stated total.
+    private var scopeDatum: TreemapDatum {
+        let make = selectedMake ?? ""
+        func sum() -> (Double, Int) {
+            let bf = level == .brands || level == .families
+            return (filteredNodes.reduce(0) { $0 + dollars($1, brandOrFamily: bf) }, filteredNodes.reduce(0) { $0 + $1.count })
+        }
+        func familyRow(_ fk: String) -> (Double, Int)? {
+            if let f = familyNodesCache.first(where: { $0.familyKey == fk }), let u = f.usd ?? f.value { return (u, f.count) }
+            if let r = brandFamilyRows.first(where: { $0.brand == make && $0.family_key == fk }), let u = r.usd { return (u, r.sold ?? 0) }
+            return nil
+        }
+        let measured = mapBasis == .bat12
+        switch level {
+        case .brands:
+            let (v, c) = sum()
+            let all = brandNodesCache.isEmpty ? v : brandNodesCache.reduce(0) { $0 + dollars($1, brandOrFamily: true) }
+            return TreemapDatum(id: "root", label: "Market", value: measured ? v : all, count: c)
+        case .families:
+            let b = brandNodesCache.first { $0.name == make }
+            let (v, c) = sum()
+            return TreemapDatum(id: "b:\(make)", label: make,
+                                value: measured ? v : (b?.usd ?? b?.value ?? v), count: b?.count ?? c, wordmark: make)
+        case .models:
+            let fk = selectedFamilyKey ?? "-"
+            let (v, c) = sum()
+            let row = familyRow(fk)
+            return TreemapDatum(id: "f:\(make)|\(fk)", label: selectedFamilyName ?? fk,
+                                value: row?.0 ?? v, count: row?.1 ?? c)
+        case .years:
+            let (v, c) = sum()
+            if let m = selectedFacetLabel ?? selectedModel {
+                let mn = modelNodesCache.first { $0.name == m } ?? familyNodesCache.first { $0.name == m && $0.familyKey == nil }
+                return TreemapDatum(id: "m:\(make)|\(selectedFamilyKey ?? "-")|\(m)", label: m,
+                                    value: (mn?.usd ?? mn?.value) ?? v, count: mn?.count ?? c)
+            }
+            let fk = selectedFamilyKey ?? "-"
+            let row = familyRow(fk)
+            return TreemapDatum(id: "f:\(make)|\(fk)", label: selectedFamilyName ?? fk, value: row?.0 ?? v, count: row?.1 ?? c)
+        case .vehicles:
+            let (v, c) = sum()
+            return TreemapDatum(id: "v", label: headerTitle, value: v, count: c)
         }
     }
 
-    private func cell(_ node: LedgerNode, rect: CGRect) -> some View {
-        let isBrandOrFamily = (level == .brands || level == .families)
-        let move: LedgerMapScale.Move = mapComparisonEnabled && isBrandOrFamily && node.familyKey != "other"
-            ? LedgerMapScale.relativeMove(node, base: baseline, allVenues: mapBasis == .ledger)
-            : .none
-        let bg: Color = mapComparisonEnabled && isBrandOrFamily
-            ? LedgerMapScale.tileColor(move)
-            : Color(.secondarySystemBackground)
-
-        return Button {
-            drill(node)
-        } label: {
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(bg)
-                RoundedRectangle(cornerRadius: 4)
-                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-                if rect.width >= 44 && rect.height >= 28 {
-                    VStack(alignment: .leading, spacing: 2) {
-                        if level == .brands && rect.width > 95 {
-                            MakeIdentityView(make: node.name, height: 14, maxWidth: max(44, rect.width - 12))
-                                .font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        } else {
-                            Text(node.name)
-                                .font(.system(size: rect.width > 95 ? 12 : 10, weight: .semibold))
-                                .lineLimit(1)
-                        }
-                        if rect.height >= 44 {
-                            if mapComparisonEnabled && isBrandOrFamily {
-                                let mLine = rect.width > 110 ? LedgerMapScale.moveText(move) : LedgerMapScale.moveTextShort(move)
-                                if !mLine.isEmpty {
-                                    Text(mLine)
-                                        .font(.system(size: 10, design: .monospaced).weight(.medium))
-                                        .foregroundStyle(.primary.opacity(0.85))
-                                        .lineLimit(1)
-                                }
-                            } else {
-                                Text("\(node.count.formatted()) sales")
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        if rect.height >= 62 && rect.width >= 78 {
-                            let usdVal = mapBasis == .bat12 ? (node.usd_12m ?? node.usd) : (node.usd ?? node.value)
-                            let soldVal = mapBasis == .bat12 ? (node.sold_12m ?? node.count) : node.count
-                            if let u = usdVal, u > 0 {
-                                Text(mapComparisonEnabled ? "\(LedgerMap.money(u)) · \(soldVal.formatted())" : LedgerMap.money(u))
-                                    .font(.system(size: 9, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            } else if mapComparisonEnabled {
-                                Text("\(soldVal.formatted()) sold")
-                                    .font(.system(size: 9, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                    .padding(6)
+    /// A cell was tapped: open it in place (the glass grows from the cell into the frame).
+    private func openDatum(_ d: TreemapDatum, _ parent: TreemapDatum?) {
+        let before = pathKey
+        withAnimation(ExploreGlassMotion.curve) {
+            if d.id.hasPrefix("b:") {
+                facetAxis = .raw
+                applyBrowsePath(LedgerBrowsePath(make: String(d.id.dropFirst(2))))
+            } else if level == .brands, d.id.hasPrefix("f:") {
+                let body = d.id.dropFirst(2)
+                guard let bar = body.lastIndex(of: "|") else { return }
+                let brand = String(body[..<bar]), key = String(body[body.index(after: bar)...])
+                facetAxis = .raw
+                if key == "more" || key == "other" {
+                    applyBrowsePath(LedgerBrowsePath(make: brand))
+                } else {
+                    applyBrowsePath(LedgerBrowsePath(make: brand, familyKey: key, familyName: d.label))
                 }
+            } else if let n = filteredNodes.first(where: { nodeID($0, at: level) == d.id }) {
+                drill(n)
             }
-            .contentShape(Rectangle())
+            if pathKey != before { nodes = []; vehicles = []; loading = true }
         }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button("Inspect \(node.name)") { inspectedNode = node }
-            Button("Open \(node.name)") { drill(node) }
-        }
+        Haptics.drill(depth: [selectedMake, selectedFamilyKey, selectedModel].compactMap { $0 }.count)
     }
 
-    private func warmthFill(_ price: Double?) -> Color {
-        guard let p = price, p > 0 else { return Color(.secondarySystemBackground) }
-        let t = min(max((log10(p) - 3.7) / 2.3, 0), 1)
-        return Color.orange.opacity(0.10 + 0.32 * t)
+    private func goBack() {
+        withAnimation(ExploreGlassMotion.curve) {
+            let before = pathKey
+            stepBack()
+            if pathKey != before { nodes = []; vehicles = []; loading = true }
+        }
     }
 
     // MARK: - Leaf Vehicle List
@@ -3895,7 +3918,7 @@ struct LedgerMapView: View {
             case .years:
                 guard let make = selectedMake else { return }
                 if let model = selectedModel {
-                    let yrs = try await LedgerMap.years(make: make, model: model)
+                    let yrs = try await LedgerMap.years(make: make, model: model, exact: facetAxis == .raw)
                     guard requestedPath == pathKey, !Task.isCancelled else { return }
                     yearNodesCache = yrs
                     nodes = yrs
