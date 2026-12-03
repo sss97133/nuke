@@ -2263,11 +2263,13 @@ struct LedgerMapView: View {
     /// from its place in the make's group into the frame instead of the frame opening empty.
     @State private var seedChildren: [TreemapDatum] = []
     /// The rolled-out market (ZoomTreemap.swift): where the canvas is, the path it is at, and a fly-to request.
-    @State private var zoomViewport = ZoomViewport()
+    @State private var zoomMemory = ZoomMemory()
     @State private var zoomPath: [TreemapDatum] = []
     @State private var zoomTarget: String?
     /// The path a cell on the canvas opened; back from it returns to the canvas where you were, not the stepped make.
     @State private var canvasOpenedKey: String?
+    /// The screen's width, for the bar's path limit.
+    @State private var barWidth: CGFloat = 390
     /// 1 = the market fits on one screen; 1.6 = it rolls out taller and scrolls at rest. Skylar is choosing (12-03).
     @AppStorage("ledger.treemap.roll") private var treemapRoll: Double = 1
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -2372,6 +2374,7 @@ struct LedgerMapView: View {
             .padding(.horizontal, 6)
             .padding(.top, 2)
             .toolbar { ledgerToolbar }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .offset(x: min(backSwipeTranslation, 100) * 0.3)
         .animation(.easeOut(duration: 0.15), value: backSwipeTranslation == 0)
         // Back by a swipe from the leading edge. A drag, not an overlay strip: a strip took the taps meant for the
@@ -2513,10 +2516,11 @@ struct LedgerMapView: View {
             let listed = level == .brands ? rootGroups : treemapChildren
             let children = listed.isEmpty && loading && level == .families ? seedChildren : listed
             if usesZoomCanvas {
-                ZoomTreemapView(groups: listed, viewport: $zoomViewport, roll: CGFloat(treemapRoll), target: $zoomTarget,
+                ZoomTreemapView(groups: listed, memory: zoomMemory, roll: CGFloat(treemapRoll), target: $zoomTarget,
                                 onPath: { zoomPath = $0 }, onOpen: { d, p in
+                                    let before = pathKey
                                     openDatum(d, p)
-                                    canvasOpenedKey = pathKey
+                                    if pathKey != before { canvasOpenedKey = pathKey }
                                 })
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("ledger.treemap")
@@ -2573,6 +2577,9 @@ struct LedgerMapView: View {
                 .accessibilityLabel(forms[0])
                 .accessibilityIdentifier("ledger.measure")
             }
+            // Never wider than the room between the bar's side items: a long path ("Market › Mercedes-Benz") slid
+            // under the section menu, and taps on its back chevron went there. The path folds or truncates instead.
+            .frame(maxWidth: max(140, barWidth - 242))
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
@@ -2795,10 +2802,13 @@ struct LedgerMapView: View {
             crumbRow(all, folded: [])
             crumbRow(Array(all.suffix(2)), folded: Array(all.dropLast(2)))
             crumbRow(Array(all.suffix(1)), folded: Array(all.dropLast(1)))
+            // Last resort: the place you are in truncates, so the row never runs outside the bar's title slot (a
+            // chevron drawn outside the slot takes no taps).
+            crumbRow(Array(all.suffix(1)), folded: Array(all.dropLast(1)), truncating: true)
         }
     }
 
-    private func crumbRow(_ shown: [Crumb], folded: [Crumb]) -> some View {
+    private func crumbRow(_ shown: [Crumb], folded: [Crumb], truncating: Bool = false) -> some View {
         HStack(spacing: 2) {
             if !folded.isEmpty {
                 Menu {
@@ -2818,7 +2828,7 @@ struct LedgerMapView: View {
             }
         }
         .padding(.horizontal, 8)
-        .fixedSize()
+        .fixedSize(horizontal: !truncating, vertical: true)
     }
 
     private var crumbSeparator: some View {

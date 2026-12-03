@@ -147,15 +147,14 @@ struct ZoomTreemapModel {
         return out
     }
 
-    /// Where you are: the deepest cells that hold the screen's centre and cover 40% of the screen.
+    /// Where you are: the deepest cells that hold the screen's centre and are zoomed to at least 80% of the scale
+    /// that fits them. Judged by each cell's own fit, not by screen share: a wide make fitted by its width covers a
+    /// third of a tall screen and is still the place you are in.
     func focus(_ v: ZoomViewport, viewport: CGSize) -> [Int] {
         let centre = v.reference(CGPoint(x: viewport.width / 2, y: viewport.height / 2))
-        let area = viewport.width * viewport.height
-        let bounds = CGRect(origin: .zero, size: viewport)
-        return chain(at: centre).prefix { i in
-            let s = v.screen(nodes[i].rect).intersection(bounds)
-            return !s.isNull && s.width * s.height >= area * 0.4
-        }
+        return Array(chain(at: centre).prefix { i in
+            v.scale >= ZoomViewport.fitting(nodes[i].rect, viewport: viewport).scale * 0.8
+        })
     }
 
     func index(of id: String) -> Int? { nodes.firstIndex { $0.datum.id == id } }
@@ -172,7 +171,8 @@ struct ZoomTreemapModel {
         let here = Set(focus(v, viewport: viewport))
         if let i = chain.last(where: { here.contains($0) }), !nodes[i].children.isEmpty,
            p.y < nodes[i].rect.minY + nodes[i].band {
-            return .open(i)
+            // Only a make has a page of its own behind its header; a remainder's header opens nothing.
+            return nodes[i].datum.id.hasPrefix("b:") ? .open(i) : .none
         }
         guard let i = chain.first(where: { !here.contains($0) }) else {
             // Inside the place you are, between its cells: nothing to open. A cell with nothing inside opens.
@@ -187,10 +187,18 @@ struct ZoomTreemapModel {
     }
 }
 
-/// The canvas view. `viewport` is owned by the caller so it survives opening a family and coming back.
+/// Where the canvas was, kept by the caller across opening a family and coming back. A plain reference the caller
+/// never reads in its body, so a gesture frame redraws the canvas only, not the whole market view around it.
+final class ZoomMemory {
+    var viewport = ZoomViewport()
+    var builtFor = ""
+}
+
+/// The canvas view.
 struct ZoomTreemapView: View {
     let groups: [TreemapDatum]
-    @Binding var viewport: ZoomViewport
+    let memory: ZoomMemory
+    @State private var viewport = ZoomViewport()
     /// Canvas height as a multiple of the screen's: 1 fits the market on one screen; more rolls it out to scroll.
     var roll: CGFloat = 1
     /// Set to a node id to fly there ("" = the whole market). Cleared once taken.
@@ -198,11 +206,18 @@ struct ZoomTreemapView: View {
     var onPath: ([TreemapDatum]) -> Void = { _ in }
     var onOpen: (TreemapDatum, TreemapDatum?) -> Void = { _, _ in }
 
+    init(groups: [TreemapDatum], memory: ZoomMemory, roll: CGFloat = 1, target: Binding<String?>,
+         onPath: @escaping ([TreemapDatum]) -> Void = { _ in },
+         onOpen: @escaping (TreemapDatum, TreemapDatum?) -> Void = { _, _ in }) {
+        self.groups = groups; self.memory = memory; self.roll = roll; self._target = target
+        self.onPath = onPath; self.onOpen = onOpen
+        // Start where the caller left the canvas: no frame of the whole market on the way back from a family.
+        self._viewport = State(initialValue: memory.viewport)
+    }
+
     @State private var model = ZoomTreemapModel()
     @State private var builtFor = ""
     @State private var gesture = GestureBase()
-    /// What the last tap did, for UI tests and VoiceOver ("zoom Porsche", "open 911").
-    @State private var lastTap = ""
 
     struct GestureBase {
         var base: ZoomViewport?
@@ -230,17 +245,18 @@ struct ZoomTreemapView: View {
                 .simultaneousGesture(dragGesture(size))
                 .simultaneousGesture(magnifyGesture(size))
                 .onAppear {
+                    builtFor = memory.builtFor.isEmpty ? "" : "restored"
                     rebuild(key, size: size)
                     onPath(model.focus(viewport, viewport: size).map { model.nodes[$0].datum })
                 }
                 .onChange(of: key) { _, k in rebuild(k, size: size) }
                 .onChange(of: target) { _, t in fly(to: t, size: size) }
+                .onChange(of: viewport) { _, v in memory.viewport = v }
                 .onChange(of: model.focus(viewport, viewport: size).map { model.nodes[$0].datum.id }) { _, ids in
                     onPath(ids.compactMap { id in model.index(of: id).map { model.nodes[$0].datum } })
                 }
         }
         .clipped()
-        .accessibilityValue(lastTap)
     }
 
     private func buildKey(_ size: CGSize) -> String {
@@ -249,9 +265,12 @@ struct ZoomTreemapView: View {
 
     private func rebuild(_ key: String, size: CGSize) {
         guard key != builtFor, size.width > 0, size.height > 0 else { return }
-        // The first build keeps the caller's viewport (coming back from a family lands where you left).
-        let sameScreen = builtFor.isEmpty || builtFor.split(separator: "|").first == key.split(separator: "|").first
+        // Coming back from a family keeps where you were, unless the screen changed size meanwhile.
+        let sameScreen = builtFor.isEmpty || builtFor == "restored"
+            ? memory.builtFor.split(separator: "|").first == key.split(separator: "|").first || memory.builtFor.isEmpty
+            : builtFor.split(separator: "|").first == key.split(separator: "|").first
         builtFor = key
+        memory.builtFor = key
         model = ZoomTreemapModel.build(groups, canvas: CGSize(width: size.width, height: size.height * max(1, roll)),
                                        viewport: size)
         // New data on the same screen keeps where you were; a new screen size starts at the whole map.
@@ -334,13 +353,7 @@ struct ZoomTreemapView: View {
     }
 
     private func tap(_ p: CGPoint, size: CGSize) {
-        let result = model.tap(at: p, viewport, viewport: size)
-        switch result {
-        case .zoom(let i): lastTap = "zoom \(model.nodes[i].datum.label)"
-        case .open(let i): lastTap = "open \(model.nodes[i].datum.label)"
-        case .none: lastTap = "none"
-        }
-        switch result {
+        switch model.tap(at: p, viewport, viewport: size) {
         case .zoom(let i):
             Haptics.tick()
             withAnimation(ExploreGlassMotion.curve) {
@@ -409,36 +422,78 @@ struct ZoomTreemapCanvas: View, Animatable {
         return Array(out.sorted { $0.1.width * $0.1.height > $1.1.width * $1.1.height }.prefix(90))
     }
 
+    /// Top-level groups on screen: Apple's glass under them (the canvas draws their cells on top).
+    private var glassed: [(i: Int, r: CGRect)] {
+        let bounds = CGRect(origin: .zero, size: size)
+        return model.roots.compactMap { i in
+            let r = vp.screen(model.nodes[i].rect)
+            guard r.intersects(bounds), min(r.width, r.height) >= 12 else { return nil }
+            return (i, r)
+        }
+    }
+
     var body: some View {
         let shown = labelled
+        // The glass stays inside the map: a panel slid under the bar joined the bar's own glass and took its taps.
+        // A group running off the screen is cut at the screen's edge, where its corner follows the screen's.
+        GlassEffectContainer(spacing: 4) {
+            ZStack(alignment: .topLeading) {
+                ForEach(glassed, id: \.i) { g in
+                    let n = model.nodes[g.i]
+                    let remainder = n.datum.kind != .item
+                    let v = g.r.intersection(CGRect(origin: .zero, size: size))
+                    let shape = RoundedRectangle(cornerRadius: min(14, min(v.width, v.height) / 4), style: .continuous)
+                    Color.clear
+                        .frame(width: v.width, height: v.height)
+                        .glassEffect(.regular.tint((remainder ? Color.secondary : n.hue).opacity(remainder ? 0.04 : 0.14)), in: shape)
+                        .offset(x: v.minX, y: v.minY)
+                }
+            }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .overlay { canvas(shown) }
+    }
+
+    private func canvas(_ shown: [(i: Int, r: CGRect)]) -> some View {
         Canvas { ctx, size in
             for i in model.roots { draw(i, in: ctx, bounds: CGRect(origin: .zero, size: size)) }
         }
         .overlay(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
+                // Wordmarks ride their cells (clipped by the canvas); they say nothing to VoiceOver on their own.
                 ForEach(shown, id: \.i) { item in
                     let n = model.nodes[item.i]
                     let bandH = n.band * vp.scale
-                    ZStack(alignment: .topLeading) {
-                        if wordmarkShown(n, item.r), let make = n.datum.wordmark {
-                            MakeIdentityView(make: make, height: min(26, max(12, bandH * 0.55)), maxWidth: item.r.width * 0.55)
-                                .font(.system(size: min(20, max(12, bandH * 0.55)), weight: .semibold))
-                                .lineLimit(1)
-                                .frame(height: bandH)
-                                .padding(.leading, 8)
-                        }
-                        Color.clear
+                    if wordmarkShown(n, item.r), let make = n.datum.wordmark {
+                        MakeIdentityView(make: make, height: min(26, max(12, bandH * 0.55)), maxWidth: min(item.r.width * 0.55, 200))
+                            .font(.system(size: min(20, max(12, bandH * 0.55)), weight: .semibold))
+                            .lineLimit(1)
+                            .frame(height: bandH)
+                            .padding(.leading, 8 + min(max(0, -item.r.minX), max(0, item.r.width - 120)))
+                            .frame(width: item.r.width, height: item.r.height, alignment: .topLeading)
+                            .offset(x: item.r.minX, y: item.r.minY)
+                            .accessibilityHidden(true)
                     }
-                    .padding(.leading, min(max(0, -item.r.minX), max(0, item.r.width - 120)))
-                    .frame(width: item.r.width, height: item.r.height, alignment: .topLeading)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(accessibilityText(n))
-                    .accessibilityIdentifier("treemap.cell.\(n.datum.id)")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { activate(item.i) }
-                    .offset(x: item.r.minX, y: item.r.minY)
+                }
+                // One element per readable cell, cut to the part on screen: an element reaching past the map (under
+                // the bar) took the taps meant for the bar's back button.
+                ForEach(shown, id: \.i) { item in
+                    let n = model.nodes[item.i]
+                    let v = item.r.intersection(CGRect(origin: .zero, size: size))
+                    Color.clear
+                        .frame(width: max(1, v.width), height: max(1, v.height))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(accessibilityText(n))
+                        .accessibilityIdentifier("treemap.cell.\(n.datum.id)")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { activate(item.i) }
+                        .offset(x: v.minX, y: v.minY)
                 }
             }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .clipped()
             .allowsHitTesting(false)
         }
     }
@@ -470,8 +525,10 @@ struct ZoomTreemapCanvas: View, Animatable {
         let remainder = n.datum.kind != .item
         let fill: Color = remainder ? Color.secondary : n.hue
         let alpha: CGFloat = container ? (remainder ? 0.06 : 0.16) : (remainder ? 0.10 : 0.26)
-        ctx.fill(path, with: .color(fill.opacity(alpha * presence)))
-        if container || side >= 8 {
+        // A top-level group is glass (drawn under the canvas); every cell inside is a flat fill on it.
+        let glass = n.depth == 0 && container && side >= 12
+        if !glass { ctx.fill(path, with: .color(fill.opacity(alpha * presence))) }
+        if !glass && (container || side >= 8) {
             ctx.stroke(path, with: .color(fill.opacity((container ? 0.35 : 0.18) * presence)), lineWidth: 0.5)
         }
         if container {
@@ -501,7 +558,7 @@ struct ZoomTreemapCanvas: View, Animatable {
         } else {
             x += min(r.width * 0.55, 200) + 6
         }
-        let v = ctx.resolve(Text(LedgerMap.money(n.datum.value))
+        let v = ctx.resolve(Text(n.datum.note ?? LedgerMap.money(n.datum.value))
             .font(.system(size: max(9, size * 0.72), design: .monospaced)).foregroundStyle(.secondary.opacity(a)))
         if x + v.measure(in: CGSize(width: CGFloat.infinity, height: CGFloat.infinity)).width <= r.maxX - pad {
             ctx.draw(v, at: CGPoint(x: x, y: r.minY + bandH / 2), anchor: .leading)
@@ -524,7 +581,7 @@ struct ZoomTreemapCanvas: View, Animatable {
         c.clip(to: Path(r.insetBy(dx: pad / 2, dy: 1)))
         c.draw(t, at: CGPoint(x: r.minX + pad, y: r.minY + pad), anchor: .topLeading)
         if r.height >= m.height + size * 1.6 + pad, r.width >= 56 {
-            let v = c.resolve(Text(LedgerMap.money(n.datum.value))
+            let v = c.resolve(Text(n.datum.note ?? LedgerMap.money(n.datum.value))
                 .font(.system(size: max(9, size * 0.72), design: .monospaced)).foregroundStyle(.secondary.opacity(a)))
             c.draw(v, at: CGPoint(x: r.minX + pad, y: r.minY + pad + m.height + 1), anchor: .topLeading)
         }

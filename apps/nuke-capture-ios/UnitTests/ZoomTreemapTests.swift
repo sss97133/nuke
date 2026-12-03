@@ -96,6 +96,33 @@ final class ZoomTreemapTests: XCTestCase {
         XCTAssertEqual(m.tap(at: CGPoint(x: h.midX, y: h.minY + m.nodes[make].band * inMake.scale / 2), inMake, viewport: screen), .open(make))
     }
 
+    /// A wide make fitted by its width covers a third of a tall screen; it is still where you are, so a tap on one of
+    /// its families opens the family instead of re-fitting the make forever. And the same for tall cells in landscape.
+    func testWideAndTallCellsBecomeWhereYouAre() throws {
+        for screen in [CGSize(width: 390, height: 722), CGSize(width: 738, height: 302)] {
+            let m = ZoomTreemapModel.build(groups(9, families: 6), canvas: screen, viewport: screen)
+            for make in m.roots where !m.nodes[make].children.isEmpty {
+                let v = ZoomViewport.fitting(m.nodes[make].rect, viewport: screen)
+                XCTAssertEqual(m.focus(v, viewport: screen).first, make, "\(m.nodes[make].datum.id) at \(screen)")
+                guard let fam = m.nodes[make].children.first(where: { m.nodes[$0].children.isEmpty }) else { continue }
+                let r = v.screen(m.nodes[fam].rect)
+                guard min(r.width, r.height) >= 36 else { continue }
+                XCTAssertEqual(m.tap(at: CGPoint(x: r.midX, y: r.midY), v, viewport: screen), .open(fam))
+            }
+        }
+    }
+
+    func testRemainderHeaderOpensNothing() throws {
+        var g = groups(3, families: 6)
+        g.append(TreemapDatum(id: "rest", label: "Other makes", value: g[2].value * 0.9, children: groups(8, families: 2)
+            .map { TreemapDatum(id: "b:R\($0.id)", label: $0.label, value: $0.value / 3) }, kind: .folded))
+        let m = ZoomTreemapModel.build(g, canvas: screen, viewport: screen)
+        let rest = try XCTUnwrap(m.index(of: "rest"))
+        let v = ZoomViewport.fitting(m.nodes[rest].rect, viewport: screen)
+        let h = v.screen(m.nodes[rest].rect)
+        XCTAssertEqual(m.tap(at: CGPoint(x: h.midX, y: h.minY + m.nodes[rest].band * v.scale / 2), v, viewport: screen), .none)
+    }
+
     func testFocusFollowsTheScreen() throws {
         let m = ZoomTreemapModel.build(groups(), canvas: screen, viewport: screen)
         XCTAssertTrue(m.focus(ZoomViewport(), viewport: screen).isEmpty, "the whole market has no single place")
