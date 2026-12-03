@@ -56,6 +56,12 @@ final class MapSearchControlsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["All recorded dates"].waitForExistence(timeout: 10))
         XCTAssertTrue(photoMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Also recorded in ZIP 89005"].exists)
+        let concept = app.buttons["workingConcept.card.00000000-0000-4000-8000-000000001984"]
+        XCTAssertTrue(concept.isHittable)
+        concept.tap()
+        XCTAssertTrue(app.staticTexts["Compare the two grille profiles."].waitForExistence(timeout: 8))
+        app.navigationBars["Build concept"].buttons.firstMatch.tap()
+        XCTAssertTrue(concept.waitForExistence(timeout: 8))
         app.buttons["explore.search.zipMap"].tap()
         XCTAssertTrue(scope.waitForExistence(timeout: 8))
         XCTAssertTrue(scope.label.contains("ZIP 89005"), scope.label)

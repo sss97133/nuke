@@ -17,18 +17,21 @@ struct RecordedZIPSearch: View {
     struct Hit: Identifiable, Decodable {
         let vehicle: VehicleHeaderRow
         let source: String
+        let workingConcepts: [WorkingConceptSummary.Proposal]
         var id: UUID { vehicle.id }
 
-        init(vehicle: VehicleHeaderRow, source: String) {
+        init(vehicle: VehicleHeaderRow, source: String, workingConcepts: [WorkingConceptSummary.Proposal] = []) {
             self.vehicle = vehicle
             self.source = source
+            self.workingConcepts = workingConcepts
         }
 
         init(from decoder: Decoder) throws {
-            enum Field: String, CodingKey { case source }
+            enum Field: String, CodingKey { case source, working_concepts }
             let field = try decoder.container(keyedBy: Field.self)
             let value = try field.decode(String.self, forKey: .source)
-            self.init(vehicle: try VehicleHeaderRow(from: decoder), source: value)
+            self.init(vehicle: try VehicleHeaderRow(from: decoder), source: value,
+                      workingConcepts: try field.decodeIfPresent([WorkingConceptSummary.Proposal].self, forKey: .working_concepts) ?? [])
         }
 
         var evidenceLabel: String {
@@ -141,6 +144,7 @@ struct RecordedZIPSearch: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(.systemGroupedBackground))
+        .navigationDestination(for: WorkingConceptRoute.self) { $0.destination }
         .onChange(of: current) { _, _ in
             pageRequest = nil
             pageAfter = nil
@@ -207,9 +211,12 @@ struct RecordedZIPSearch: View {
         } else {
             ExploreSearchResultGrid {
                 ForEach(rows) { hit in
-                    NavigationLink(value: hit.vehicle) {
-                        ExploreSearchResultCard(vehicle: hit.vehicle, evidence: hit.evidenceLabel)
-                    }.buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 0) {
+                        NavigationLink(value: hit.vehicle) {
+                            ExploreSearchResultCard(vehicle: hit.vehicle, evidence: hit.evidenceLabel)
+                        }.buttonStyle(.plain)
+                        WorkingConceptCardLink(hit: hit)
+                    }
                 }
             }
         }
@@ -301,6 +308,10 @@ private struct RecordedVehicleCard: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("explore.search.vehicleRecord")
+                if !hit.workingConcepts.isEmpty {
+                    Divider()
+                    WorkingConceptCardLink(hit: hit).padding(.horizontal, NukeSpace.lg)
+                }
                 if !photos.isEmpty {
                     Divider()
                     photoPreview
