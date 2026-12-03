@@ -6,7 +6,10 @@ import { ChangeOrderSheet, IssueQuoteSheet } from './QuoteSheets';
 import { ConfirmDoneSheet, IssueInvoiceSheet, MarkDoneSheet, PayByCard, RecordPaymentSheet } from './CloseoutSheets';
 import { CosignSheet, ReserveFacilitySheet } from './PeopleSheets';
 import { OfferSheet } from './JobSheets';
-import { AttachEvidenceSheet, GrantAccessSheet, RecordFindingsSheet } from './InspectionSheets';
+// These forms are only mounted after the viewer opens a server-offered action.
+const AttachEvidenceSheet = React.lazy(() => import('./InspectionSheets').then(m => ({ default: m.AttachEvidenceSheet })));
+const GrantAccessSheet = React.lazy(() => import('./InspectionSheets').then(m => ({ default: m.GrantAccessSheet })));
+const RecordFindingsSheet = React.lazy(() => import('./InspectionSheets').then(m => ({ default: m.RecordFindingsSheet })));
 
 function offerFor(offers: JsonObject | null, offerId: string | null): JsonObject | null {
   for (const r of arr(offers?.requirements).map(obj)) {
@@ -60,6 +63,6 @@ export function ActionSheetLauncher({ action }: { action: JobAction }) {
   return <div className="job-sign" role="group" aria-label={title}>
     <Text role="label">{title}</Text>
     <button type="button" className="job-button" onClick={() => setOpen(true)}><Text role="label">{title}</Text></button>
-    {open && <Sheet action={action} data={data} onClose={() => setOpen(false)} />}
+    {open && <React.Suspense fallback={<p role="status">Opening form…</p>}><Sheet action={action} data={data} onClose={() => setOpen(false)} /></React.Suspense>}
   </div>;
 }

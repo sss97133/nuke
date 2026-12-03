@@ -158,6 +158,20 @@ describe('Sign actions', () => {
     expect(fixture.rpc).toHaveBeenCalledWith('accept_work_order_quote', { p_quote_id: 'q-1', p_quote_hash: 'h'.repeat(64) });
   });
 
+  it('opens the inspection form on demand without submitting a finding', async () => {
+    const inspector = { ...visitor, context: 'provider', slots: ['inspector'], party: true,
+      actions: [{ action: 'record_findings', rpc: 'synthetic_inspection_writer', args: { p_work_order_id: WO } }] };
+    fixture.readers.work_order_job_path_read = path(inspector);
+    fixture.readers.work_order_inspection_read = { ...header, viewer: inspector, inspections: [] };
+    await render();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    const button = [...host.querySelectorAll<HTMLButtonElement>('.job-sign button')].find(b => /findings/i.test(b.textContent ?? ''));
+    expect(button).toBeDefined();
+    await act(async () => { button!.click(); await import('./InspectionSheets'); });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toMatch(/finding/i);
+    expect(fixture.rpc).not.toHaveBeenCalledWith('synthetic_inspection_writer', expect.anything());
+  });
+
   it('sends steps the web has no sheet for to the app', async () => {
     const inspector = { ...visitor, context: 'provider', slots: ['inspector'], party: true,
       actions: [{ action: 'sign_a_future_step', rpc: 'future_writer', args: { p_work_order_id: WO } }] };
