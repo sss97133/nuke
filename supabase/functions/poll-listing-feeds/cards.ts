@@ -224,7 +224,7 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
   const tp = now();
   const pages = must("pages", await sb.from("listing_page_snapshots").select("id, listing_url, fetched_at")
     .eq("platform", "craigslist").eq("success", true).like("listing_url", "https://%.craigslist.org/search/%")
-    .or(`fetched_at.gt.${curAt},and(fetched_at.eq.${curAt},id.gt.${curId})`)
+    .gte("fetched_at", curAt).or(`fetched_at.gt.${curAt},and(fetched_at.eq.${curAt},id.gt.${curId})`)
     .order("fetched_at", { ascending: true }).order("id", { ascending: true }).limit(cfg.max_pages)) as Array<{ id: string; listing_url: string; fetched_at: string }>;
   rep.ms.pages += now() - tp;
 
@@ -252,10 +252,10 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
       const [ev, q] = await Promise.all([
         sb.from("vehicle_events").select("id, vehicle_id, source_listing_id, source_url, current_price, checked:metadata->>last_checked_at")
           .eq("source_platform", "craigslist").in("source_url", chunk),
-        sb.from("import_queue").select("listing_url").in("listing_url", chunk).eq("status", "skipped"),
+        sb.from("import_queue").select("listing_url, status").in("listing_url", chunk).in("status", ["skipped", "complete"]),
       ]);
       for (const e of must("held episodes", ev) as any[]) byUrl.set(e.source_url, [...(byUrl.get(e.source_url) ?? []), e]);
-      for (const r of must("ledger", q) as any[]) ledgerSkipped.add(r.listing_url);
+      for (const r of must("ledger", q) as any[]) ledgerSkipped.add(r.listing_url);  // read by the detail ingest already
     }
     rep.ms.lookup += now() - tl;
 
@@ -300,10 +300,11 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
     const lands = toLand.slice(0, Math.max(0, landBudget));
     landBudget -= lands.length;
     const tland = now();
+    let episodeFailed = false;
     await pool(lands, cfg.concurrency, async (c) => {
       try {
         const r = await deps.ingest({
-          url: c.url, text: c.title, description: c.title, enrich: false,
+          url: c.url, text: c.title, enrich: false,
           ...(c.price != null ? { price: c.price } : {}),
           ...(c.image ? { image_urls: [c.image] } : {}),
           ...(cardLocation(c) ? { location: cardLocation(c) } : {}),
@@ -315,6 +316,8 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
         });
         if ((r.status === "created" || r.status === "matched" || r.status === "duplicate") && r.vehicle_id && r.card_landing?.event === "error") {
           rep.errors.push(`card event ${c.token}: vehicle ${r.vehicle_id} without its episode`);
+          // Never re-send it: a vehicle without its episode would be minted again on the next page that shows the card.
+          refused.push(c.token); refusedSet.add(c.token); episodeFailed = true;
         } else if ((r.status === "created" || r.status === "matched" || r.status === "duplicate") && r.vehicle_id) {
           rep.landed++;
           if (r.status === "created") rep.created++; else rep.matched++;
@@ -327,6 +330,7 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
     });
     rep.ms.land += now() - tland;
     rep.pages++;
+    if (episodeFailed) { landBudget = 0; rep.status = "error"; }
 
     // A page whose landings did not all fit stays the cursor's next page; the cards already landed are held next time.
     if (toLand.length > lands.length) break;

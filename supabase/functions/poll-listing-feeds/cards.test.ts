@@ -52,7 +52,7 @@ function fakeClient(rows: Rows, writes: any[]) {
       const f: Array<(r: any) => boolean> = [];
       let lim = Infinity, single = false, upsert: any = null;
       const b: any = {
-        select: () => b, order: () => b, like: () => b, or: () => b,
+        select: () => b, order: () => b, like: () => b, or: () => b, gte: () => b,
         eq: (k: string, v: any) => { f.push((r) => k === "platform" || k === "success" ? true : r[k] === v); return b; },
         in: (k: string, v: any[]) => { f.push((r) => v.includes(r[k])); return b; },
         limit: (n: number) => { lim = n; return b; },

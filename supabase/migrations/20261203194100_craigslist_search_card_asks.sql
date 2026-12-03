@@ -50,8 +50,10 @@ COMMENT ON FUNCTION public.classified_ask_live_until(timestamptz, jsonb, integer
 
 INSERT INTO public.platform_config (config_key, config_value, description)
 VALUES ('craigslist_cards',
-  '{"enabled": true, "max_pages": 12, "max_land": 30, "max_stamps": 200, "live_hours": 72, "restamp_hours": 12,
-    "lookback_hours": 6, "max_io_waiters": 5, "budget_ms": 90000, "concurrency": 4}'::jsonb,
+  -- A canary: one page and three landings a run, under the same IO ceiling as firecrawl_io_gate. Raised by a config-only
+  -- migration once the first landings are read against their cards (rows, ms and IO waits per run).
+  '{"enabled": true, "max_pages": 1, "max_land": 3, "max_stamps": 50, "live_hours": 72, "restamp_hours": 12,
+    "lookback_hours": 6, "max_io_waiters": 3, "budget_ms": 90000, "concurrency": 2}'::jsonb,
   'poll-listing-feeds action "cards" (20261203194100): per run, stored Craigslist search pages walked, cards landed '
   'through ingest, held card episodes re-stamped; live_hours is the sighting clock; the run starts only at or under '
   'max_io_waiters IO waiters with no lock waiters. enabled false or max_pages 0 stops it.')
