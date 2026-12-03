@@ -23,7 +23,8 @@
 --       live_until   = witnessed_at + live_hours, and no later than ends_at unless the source was read again after ends_at
 --                      (an eBay listing renewed past its first end).
 --   classified_asks_live (the fold): per vehicle, its newest live ask (as the board's DISTINCT ON vehicle), with the board's
---     shaped values (identity, place, taste, tier, family position, merit) and the card jsonb the board returns. Only
+--     shaped values (identity, place, taste, tier, family position, merit) and the card jsonb the board returns. Its point is
+--     rounded to 0.01 degree (about a kilometre), as the board has returned it since 20261013233000; distance is measured from it. Only
 --     public rows: vehicles is_public, not deleted, not merged, not a non-vehicle item; a place only from a listing location
 --     row anon can read (confidence >= 0.50). What the listing observation itself says (miles, odometer, title, condition)
 --     is NOT folded: the board reads it for its page rows under the caller's own row security, as before.
@@ -103,8 +104,8 @@ JOIN public.observation_sources os ON os.slug = r.slug
 ON CONFLICT (source_platform) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS public.classified_asks_live (
-  vehicle_id uuid PRIMARY KEY,
-  event_id uuid NOT NULL UNIQUE,
+  vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id) ON DELETE CASCADE,
+  event_id uuid NOT NULL UNIQUE REFERENCES public.vehicle_events(id) ON DELETE CASCADE,
   source_platform text NOT NULL REFERENCES public.classified_ask_sources(source_platform) ON UPDATE CASCADE,
   current_price numeric,
   tier text,
@@ -115,14 +116,16 @@ CREATE TABLE IF NOT EXISTS public.classified_asks_live (
   ends_at timestamptz,
   live_until timestamptz NOT NULL,
   region_code text,
-  latitude double precision,
-  longitude double precision,
+  latitude double precision,   -- rounded to 0.01 degree, as the board has always returned it
+  longitude double precision,  -- rounded to 0.01 degree
   taste integer,
   family_id uuid,
   sold_positioned boolean NOT NULL DEFAULT false,
   asked_positioned boolean NOT NULL DEFAULT false,
   position_share double precision,
   exit7 double precision,
+  -- guardrail-allow(center-key-fk): classified_asks_live.observation_id: copied from the listing event's metadata.observation_id, which may name a row
+  -- not yet landed; the board reads it only with vo.id = observation_id AND vo.vehicle_id = vehicle_id under the caller's RLS (as 20261015080000).
   observation_id uuid,
   card jsonb NOT NULL,
   folded_at timestamptz NOT NULL DEFAULT now()
@@ -211,7 +214,7 @@ AS $fn$
   ), shaped AS (
     SELECT ev.*, least(ev.posted_at, ev.seen_at) AS listed_at,
       v.year, v.make, v.model, v.drivetrain, v.body_style, v.mileage, v.primary_image_url,
-      loc.city, loc.region_code, loc.latitude, loc.longitude,
+      loc.city, loc.region_code, round(loc.latitude::numeric, 2)::float8 AS latitude, round(loc.longitude::numeric, 2)::float8 AS longitude,
       public.compute_taste_score(concat_ws(' ', v.year, v.make, v.model, v.body_style, v.drivetrain), v.year, v.make,
         v.model, coalesce(loc.city || ', ' || loc.region_code, v.location))::integer AS taste,
       CASE WHEN ev.current_price IS NULL OR ev.current_price <= 0 THEN NULL
@@ -297,7 +300,7 @@ AS $fn$
       'year', s.year, 'make', s.make, 'model', s.model, 'drivetrain', s.drivetrain, 'body_style', s.body_style,
       'mileage', s.mileage, 'observation_id', s.observation_id, 'image', s.primary_image_url,
       'city', s.city, 'region', s.region_code,
-      'lat', round(s.latitude::numeric, 2), 'lng', round(s.longitude::numeric, 2),
+      'lat', s.latitude, 'lng', s.longitude,
       'taste', s.taste, 'in_band', s.taste >= 60,
       'position', CASE WHEN s.family_id IS NOT NULL THEN jsonb_build_object(
         'family', s.family, 'family_id', s.family_id,

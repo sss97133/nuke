@@ -46,6 +46,10 @@ INSERT INTO public.observation_sources (slug) VALUES ('craigslist'), ('facebook_
 CREATE TABLE public.platform_config (config_key text PRIMARY KEY, config_value jsonb, description text,
   updated_at timestamptz DEFAULT now());
 CREATE TABLE public.monitored_auctions (id serial PRIMARY KEY, is_live boolean, auction_end_time timestamptz);
+-- guardrail-allow(center-key-fk): vehicles.merged_into_vehicle_id: disposable test fixture with only the columns read
+-- guardrail-allow(center-key-fk): vehicle_events.vehicle_id: disposable test fixture with only the columns read
+-- guardrail-allow(center-key-fk): vehicle_location_observations.vehicle_id: disposable test fixture with only the columns read
+-- guardrail-allow(center-key-fk): vehicle_observations.vehicle_id: disposable test fixture with only the columns read
 CREATE TABLE public.vehicles (
   id uuid PRIMARY KEY, year integer, make text, model text, drivetrain text, body_style text, mileage integer,
   primary_image_url text, location text, is_public boolean, deleted_at timestamptz, listing_kind text,
@@ -164,7 +168,7 @@ SELECT pg_temp.ok('the fold holds exactly vehicles 1, 4, 6, 8, 10, 14',
 SELECT pg_temp.ok('vehicle 14 shows its newer eBay ask',
   (SELECT source_platform = 'ebay_motors' AND current_price = 8500 FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(14)));
 SELECT pg_temp.ok('eBay row 1: posted_at is listed_at, a future scheduled end bounds nothing inside 168 h, place from the listing row',
-  (SELECT listed_at = '2026-11-30T00:00:00Z'::timestamptz AND region_code = 'TN' AND latitude = 35.14
+  (SELECT listed_at = '2026-11-30T00:00:00Z'::timestamptz AND region_code = 'TN' AND latitude = 35.14 AND longitude = -90.05
           AND live_until = witnessed_at + interval '168 hours' AND card->>'price_kind' = 'buy_it_now'
           AND (card->>'lat')::numeric = 35.14 AND card->>'source' = 'ebay_motors'
    FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(1)));
