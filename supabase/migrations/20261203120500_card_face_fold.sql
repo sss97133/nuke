@@ -12,7 +12,8 @@
 --   card_face_fold_state    the writer's watermarks and its fill cursor.
 --   vehicle_card_face       same signature and output: fold rows for ids it holds (the frame, the caught gate and the
 --                           family total computed live from the small rule tables), vehicle_card_face_live for the rest.
--- Job card-face-fold (every 5 minutes, 2-59/5): card_face_fold_run(1000, 300) refreshes, 200 cars per chunk,
+-- Job card-face-fold (every 5 minutes, 1-59/5): card_face_fold_run(1000, 300) refreshes, 200 cars per chunk, each source
+-- bounded at 1,000 and every chunk stopped at a 25 s budget (watermarks hold until every signal is done),
 --   1. the fill: board asks by seen_at, newest first, until every ask has a face (~48 runs at 1,000);
 --   2. asks the board refolded since this fold wrote them (classified_asks_live.folded_at, its index);
 --   3. cars whose claims changed or left the claims fold (vehicle_card_claims.folded_at, observation id);
@@ -221,6 +222,8 @@ DECLARE
   fill_min timestamptz;
   fill_done boolean := true;
   asks_max timestamptz;
+  sig_done boolean := true;
+  done uuid[] := '{}';
 BEGIN
   IF NOT pg_try_advisory_xact_lock(hashtext('card_face_fold_run')) THEN RETURN 0; END IF;
   SELECT * INTO st FROM public.card_face_fold_state WHERE id FOR UPDATE;
@@ -249,12 +252,15 @@ BEGIN
   SELECT k.vehicle_id, 1 FROM public.vehicle_card_claims k
     JOIN public.vehicle_card_face_fold d ON d.vehicle_id = k.vehicle_id
    WHERE k.folded_at > d.folded_at
+   ORDER BY k.folded_at
+   LIMIT b
   ON CONFLICT DO NOTHING;
   INSERT INTO _face_due (vehicle_id, pri)
   SELECT d.vehicle_id, 1 FROM public.vehicle_card_face_fold d
    WHERE d.claim_observation_id IS NOT NULL
      AND NOT EXISTS (SELECT 1 FROM public.vehicle_card_claims k
                       WHERE k.vehicle_id = d.vehicle_id AND k.observation_id = d.claim_observation_id)
+   LIMIT b
   ON CONFLICT DO NOTHING;
   -- new events ("seen")
   INSERT INTO _face_due (vehicle_id, pri)
@@ -262,6 +268,7 @@ BEGIN
     JOIN public.vehicle_card_face_fold d ON d.vehicle_id = e.vehicle_id
    WHERE e.created_at > st.events_at - interval '10 minutes'
      AND e.created_at > d.folded_at - interval '2 minutes'
+   LIMIT b
   ON CONFLICT DO NOTHING;
   SELECT count(*) INTO n_sig FROM _face_due;
 
@@ -290,10 +297,11 @@ BEGIN
      GROUP BY (rn - 1) / 200
      ORDER BY min(rn)
   LOOP
-    -- Signals always run; the fill and the sweep stop when the run has used its budget.
-    IF clock_timestamp() - t0 > budget
-       AND NOT EXISTS (SELECT 1 FROM _face_due WHERE vehicle_id = ANY (chunk) AND pri = 1) THEN
+    -- Every chunk stops at the budget (a burst of signals, such as a claims re-walk, spreads over runs). An unfinished
+    -- signal keeps the watermarks where they were; the overlap and the folded_at comparisons make the rescan exact.
+    IF clock_timestamp() - t0 > budget THEN
       fill_done := false;
+      sig_done := NOT EXISTS (SELECT 1 FROM _face_due d WHERE d.pri = 1 AND NOT (d.vehicle_id = ANY (done)));
       EXIT;
     END IF;
 
@@ -331,13 +339,23 @@ BEGIN
            claim_at = excluded.claim_at, claim_trust = excluded.claim_trust, folded_at = now();
     GET DIAGNOSTICS k = ROW_COUNT;
     n_up := n_up + k;
+    done := done || chunk;
 
     SELECT least(fill_min, min(seen_at)) INTO fill_min FROM _face_due WHERE vehicle_id = ANY (chunk) AND pri = 2;
   END LOOP;
 
+  -- A car that turned private or was deleted while this run read it: the trigger's delete could not see a row this run
+  -- had not committed, so re-read what the run wrote.
+  DELETE FROM public.vehicle_card_face_fold d
+   WHERE d.vehicle_id = ANY (done)
+     AND NOT EXISTS (SELECT 1 FROM public.vehicles v
+                      WHERE v.id = d.vehicle_id AND v.is_public IS TRUE AND v.deleted_at IS NULL);
+  GET DIAGNOSTICS k = ROW_COUNT;
+  n_drop := n_drop + k;
+
   UPDATE public.card_face_fold_state
-     SET asks_at = coalesce(asks_max, t0),
-         events_at = t0,
+     SET asks_at = CASE WHEN sig_done THEN coalesce(asks_max, t0) ELSE asks_at END,
+         events_at = CASE WHEN sig_done THEN t0 ELSE events_at END,
          fill_cursor = CASE WHEN filled_at IS NULL AND fill_min IS NOT NULL THEN fill_min ELSE fill_cursor END,
          filled_at = CASE WHEN filled_at IS NULL AND fill_done AND coalesce(n_fill, 0) < b THEN now() ELSE filled_at END,
          folded = folded + n_up,
