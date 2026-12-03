@@ -2,6 +2,11 @@
 import { corsHeaders } from "../_shared/cors.ts";
 import { captureReference, captureSightingId, type BrowserCapture } from "./capture.ts";
 import { type ListingFacts, withListingFacts } from "./listingFacts.ts";
+import {
+  facebookLedgerEnvelope,
+  facebookObservationSourceIdentifier,
+  FB_LISTING_EXTRACTION_METHOD,
+} from "./observationEnvelope.ts";
 
 export interface DirectDeps {
   supabase: any;
@@ -258,10 +263,12 @@ export async function writeListingObservation(body: DirectInput, deps: Pick<Dire
     const result = await deps.writeObservation(deps.supabase, {
       vehicleId,
       source: { platform: "facebook_marketplace", url: normalizeUrl(body.facebook_id!), trustScore: 0.4,
-        sourceIdentifier: body.capture ? `${body.facebook_id}:${body.capture.capture_id}` : body.facebook_id },
-      fields, observationKind: "listing", extractionMethod: "fb_direct_input", observedAt,
+        sourceIdentifier: facebookObservationSourceIdentifier(body) },
+      fields, observationKind: "listing", extractionMethod: FB_LISTING_EXTRACTION_METHOD, observedAt,
       contentText: body.content_text ?? body.description,
-      rawData: { capture: body.capture ?? null, input: body },
+      // Ledger envelope first (item_id === source_identifier === URL id, verbatim attributes, source
+      // receipt), with the previous {capture, input} material retained alongside — never dropped.
+      rawData: { ...facebookLedgerEnvelope(body, observedAt), capture: body.capture ?? null, input: body },
     });
     const observation = { status: result.observationId ? (result.duplicate ? "duplicate" : "written") : "error",
       observation_id: result.observationId ?? null, errors: [...(result.errors ?? [])] };
