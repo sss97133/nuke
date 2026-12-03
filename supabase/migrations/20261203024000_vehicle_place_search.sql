@@ -20,7 +20,7 @@
 --   3. trg_fold_vehicle_place_search: AFTER INSERT on vehicle_location_observations, refolds that vehicle.
 --   4. walk_vehicle_place_search(n): walks every vehicle with a location row in id order, n per call, refolding each
 --      (the first pass is the backfill; later passes pick up identity, visibility and merge changes). Cursor in
---      vehicle_place_search_walk. Job vehicle-place-search-walk, every minute.
+--      vehicle_place_search_walk. Job vehicle-place-search-walk, every 5 minutes.
 --   5. search_vehicles_region(...): the reader, executable by anon. Region = a state, or a point plus radius (from a
 --      ZIP via us_zctas / us_zip3_points, a city via city_geocode_lookup, or a lat/lng). Returns the matching public
 --      vehicles (page), the total, counts by source (with the number whose listing place was stated in the last 30
@@ -440,11 +440,11 @@ GRANT EXECUTE ON FUNCTION public.search_vehicles_region(text, text, text, text, 
 
 COMMIT;
 
--- The walk: every minute, 5,000 vehicles (measured 2026-12-03: the rule over 2,000 vehicles read in 3.3 s cold).
+-- The walk: every 5 minutes, 10,000 vehicles (measured 2026-12-03: the rule over 2,000 vehicles read in 3.3 s cold).
 DO $cron$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'cron') THEN
-    PERFORM cron.schedule('vehicle-place-search-walk', '* * * * *',
-      $job$SET client_min_messages = error; SET statement_timeout = '50s'; SELECT public.walk_vehicle_place_search(5000);$job$);
+    PERFORM cron.schedule('vehicle-place-search-walk', '*/5 * * * *',
+      $job$SET client_min_messages = error; SET statement_timeout = '55s'; SELECT public.walk_vehicle_place_search(10000);$job$);
   END IF;
 END $cron$;
