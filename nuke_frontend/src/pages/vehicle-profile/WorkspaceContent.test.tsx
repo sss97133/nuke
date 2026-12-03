@@ -3,13 +3,14 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const fixture = vi.hoisted(() => ({ context: {} as any, auth: { user: null, loading: false } as any, comments: vi.fn(), gallery: vi.fn(), findings: vi.fn() }));
+const fixture = vi.hoisted(() => ({ context: {} as any, auth: { user: null, loading: false } as any, concepts: vi.fn(), comments: vi.fn(), gallery: vi.fn(), findings: vi.fn() }));
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => fixture.auth }));
 vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => fixture.context }));
 vi.mock('../../components/vehicle/VehicleCommentsCard', () => ({
   VehicleCommentsCard: (props: any) => { fixture.comments(props); return <div data-testid="comment-reader">Comments &amp; Bids</div>; },
 }));
 vi.mock('./FinancialReceiptRecords', () => ({ ProfileReceiptRecords: () => <section data-testid="receipt-pages">Work &amp; parts</section> }));
+vi.mock('./VehicleWorkingConcepts', () => ({ default: (props: unknown) => { fixture.concepts(props); return null; } }));
 vi.mock('./WorkMemorySection', () => ({ default: () => null }));
 vi.mock('./LaborAppraisal', () => ({ LaborAppraisal: () => null }));
 vi.mock('./documentMode', () => ({ PrintRecordButton: () => null, useDocumentMode: () => false }));
@@ -68,6 +69,18 @@ it.each([0, undefined, 73])('opens the subject reader independently of the legac
   expect(host.querySelector('[data-testid=comment-reader]')).not.toBeNull();
   expect([...host.querySelectorAll('h3')].some(h => h.textContent === 'Comments & Bids')).toBe(false);
   expect(host.querySelector('[data-testid=comment-reader]')?.closest('.collapsible-widget--profile')).toBeNull();
+});
+it('opens working concepts for the exact subject and the resolved account', async () => {
+  fixture.auth = { user: null, loading: true };
+  fixture.concepts.mockClear();
+  await mount();
+  expect(fixture.concepts).not.toHaveBeenCalled();
+  fixture.auth = { user: { id: 'builder-account' }, loading: false };
+  await mount();
+  expect(fixture.concepts).toHaveBeenLastCalledWith({ vehicleId: 'offline-subject', accountId: 'builder-account' });
+  fixture.auth = { user: { id: 'guest-session', is_anonymous: true }, loading: false };
+  await mount();
+  expect(fixture.concepts).toHaveBeenLastCalledWith({ vehicleId: 'offline-subject', accountId: undefined });
 });
 it('does not mount a child reader before a parent vehicle exists', async () => {
   fixture.context.vehicle = null; await mount();

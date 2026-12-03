@@ -1,0 +1,12 @@
+{
+  "generated": "2026-11-30",
+  "note": "Ratchet floor for scripts/guardrails/ios-native-first.py. The gate fails only when a count EXCEEDS these. Burn down, then lower the floor. Never raise.",
+  "rules": {
+    "no-color-hex": 13,
+    "no-rgb-literal": 16,
+    "no-fixed-font-size": 62,
+    "no-custom-shadow": 5,
+    "no-custom-blur": 1,
+    "no-hand-rolled-tab-bar": 0
+  }
+}

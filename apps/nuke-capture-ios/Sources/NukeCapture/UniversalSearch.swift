@@ -25,6 +25,7 @@ struct UniversalSearchHit: Decodable, Identifiable {
         let year: Int?
         let make: String?
         let model: String?
+        let vin: String?
         let city: String?
         let state: String?
         let image_count: Int?
@@ -50,8 +51,16 @@ struct UniversalSearchHit: Decodable, Identifiable {
     }
 
     /// The grid's row, from the door's vehicle hit. Trim is not in the hit; the detail page reads it.
-    var headerRow: VehicleHeaderRow? {
-        guard type == "vehicle", let uuid = UUID(uuidString: id) else { return nil }
+    func headerRow(for query: String) -> VehicleHeaderRow? {
+        guard let uuid = UUID(uuidString: id) else { return nil }
+        if type != "vehicle" {
+            // The VIN route also returns substring matches. Open a VIN result only when
+            // the current public vehicle's recorded VIN agrees with the entered identifier.
+            let entered = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard type == "vin_match", !entered.isEmpty, let vin = metadata?.vin,
+                  vin.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(entered) == .orderedSame
+            else { return nil }
+        }
         return VehicleHeaderRow(id: uuid, year: metadata?.year, make: metadata?.make, model: metadata?.model,
                                 trim: nil, primary_image_url: image_url, city: metadata?.city, state: metadata?.state)
     }
@@ -75,6 +84,15 @@ struct UniversalSearchResponse: Decodable {
     let total_count: Int?
     let search_time_ms: Int?
     let meta: UniversalSearchMeta?
+    /// Preserve the search service's ranking and the first occurrence of each public vehicle.
+    func vehicleRows(for query: String, excluding existing: Set<UUID> = []) -> [VehicleHeaderRow] {
+        var seen = existing
+        return results.compactMap { hit in
+            guard let row = hit.headerRow(for: query), seen.insert(row.id).inserted else { return nil }
+            return row
+        }
+    }
+
 }
 
 enum UniversalSearch {

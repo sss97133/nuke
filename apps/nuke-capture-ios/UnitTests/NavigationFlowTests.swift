@@ -229,62 +229,13 @@ final class NavigationFlowTests: XCTestCase {
     }
 
     func testLosingPhotoAccessLeavesAReachableTabWithoutMovingOtherTabs() {
-        // Library falls back to Garage, where small screens open it anyway.
-        XCTAssertEqual(MainTabView.availableTab(.library, signedIn: true, fullAccess: false), .garage)
-        XCTAssertEqual(MainTabView.availableTab(.work, signedIn: true, fullAccess: false), .work)
-        XCTAssertEqual(MainTabView.availableTab(.browse, signedIn: true, fullAccess: false), .browse)
-        XCTAssertEqual(MainTabView.availableTab(.library, signedIn: false, fullAccess: false), .browse)
-        XCTAssertEqual(MainTabView.availableTab(.work, signedIn: false, fullAccess: false), .browse)
+        XCTAssertEqual(MainTabView.availableTab(.library, signedIn: true, fullAccess: false), .profile)
+        XCTAssertEqual(MainTabView.availableTab(.today, signedIn: true, fullAccess: false), .today)
+        XCTAssertEqual(MainTabView.availableTab(.explore, signedIn: true, fullAccess: false), .explore)
+        XCTAssertEqual(MainTabView.availableTab(.library, signedIn: false, fullAccess: false), .explore)
+        XCTAssertEqual(MainTabView.availableTab(.today, signedIn: false, fullAccess: false), .explore)
         XCTAssertEqual(MainTabView.availableTab(.garage, signedIn: true, fullAccess: false), .garage)
-        XCTAssertEqual(MainTabView.availableTab(.garage, signedIn: false, fullAccess: false), .browse)
-        XCTAssertEqual(MainTabView.availableTab(.org("o1"), signedIn: false, fullAccess: false), .browse)
-        XCTAssertEqual(MainTabView.availableTab(.map, signedIn: false, fullAccess: false), .map)
-        XCTAssertEqual(MainTabView.availableTab(.search, signedIn: false, fullAccess: false), .search)
-    }
-
-    func testEveryDestinationSurvivesSceneStorage() {
-        let all: [NukeDestination] = [.browse, .auctions, .map, .trends, .garage, .work, .library,
-                                      .org("8a1f0c2e-0000-4000-8000-000000000001"), .profile, .search]
-        for d in all { XCTAssertEqual(NukeDestination(storageKey: d.storageKey), d) }
-        XCTAssertNil(NukeDestination(storageKey: "org:"))
-        XCTAssertNil(NukeDestination(storageKey: "explore"))
-    }
-
-    func testANarrowTabBarFoldsTheMarketReadsIntoBrowseAndBack() {
-        // iPhone portrait and landscape are phone-shaped; the Duo outer display, its inner screen and iPad are not.
-        XCTAssertTrue(NukeNavigationModel.isNarrowTabBar(CGSize(width: 402, height: 874), phone: true))
-        XCTAssertTrue(NukeNavigationModel.isNarrowTabBar(CGSize(width: 874, height: 402), phone: true))
-        XCTAssertFalse(NukeNavigationModel.isNarrowTabBar(CGSize(width: 352, height: 512), phone: true))
-        XCTAssertFalse(NukeNavigationModel.isNarrowTabBar(CGSize(width: 834, height: 1194), phone: false))
-        XCTAssertFalse(NukeNavigationModel.isNarrowTabBar(.zero, phone: true))
-
-        let nav = NukeNavigationModel(destination: .map)
-        nav.narrowTabBar = true
-        nav.fitDestination()
-        XCTAssertEqual(nav.destination, .browse)
-        XCTAssertEqual(nav.phoneLens, .map, "the same read stays on screen in the single Market tab")
-        nav.narrowTabBar = false
-        nav.fitDestination()
-        XCTAssertEqual(nav.destination, .map, "with side-bar room the read is its own row again")
-        XCTAssertEqual(nav.phoneLens, .browse)
-
-        let garage = NukeNavigationModel(destination: .garage)
-        garage.narrowTabBar = true
-        garage.fitDestination()
-        XCTAssertEqual(garage.destination, .garage)
-
-        let library = NukeNavigationModel(destination: .library)
-        library.narrowTabBar = true
-        library.fitDestination()
-        XCTAssertEqual(library.destination, .garage, "a narrow bar has no Library row; Garage opens it")
-        let org = NukeNavigationModel(destination: .org("org-1"))
-        org.narrowTabBar = true
-        org.fitDestination()
-        XCTAssertEqual(org.destination, .profile, "a narrow bar has no organization rows; the profile lists them")
-    }
-
-    func testForSaleIsABrowseFilterOverTheSameCards() {
-        XCTAssertEqual(BrowseKind.allCases.map(\.title), ["Everything", "Auctions", "For sale"])
+        XCTAssertEqual(MainTabView.availableTab(.garage, signedIn: false, fullAccess: false), .explore)
     }
 
     func testGarageFindsAnExistingZeroPhotoProfileByVehicleNotVINWithoutClaimingOwnership() {

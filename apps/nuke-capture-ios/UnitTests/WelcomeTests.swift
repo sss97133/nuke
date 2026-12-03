@@ -47,8 +47,8 @@ final class WelcomeGateTests: XCTestCase {
         XCTAssertFalse(WelcomeGate.launchSkips(arguments: ["-other"], fixtureActive: false))
     }
 
-    func testBrowseIsTheDefaultDestination() {
-        XCTAssertEqual(MainTabView.defaultTab, .browse)
+    func testExploreIsTheDefaultTab() {
+        XCTAssertEqual(MainTabView.defaultTab, .explore)
     }
 }
 

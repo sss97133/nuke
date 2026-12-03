@@ -20,7 +20,8 @@ struct MakeIdentityView: View {
                     .renderingMode(entry.rendering == "template" ? .template : .original)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: min(maxWidth, height * entry.aspectRatio), height: height, alignment: .leading)
+                    .frame(maxWidth: min(maxWidth, height * entry.aspectRatio), alignment: .leading)
+                    .frame(height: height, alignment: .leading)
             } else {
                 Text(label)
             }
@@ -37,6 +38,8 @@ enum MakeWordmarkCatalogue {
         let asset: String
         let rendering: String
         let aspectRatio: CGFloat
+        /// The make's own name from the bundled catalogue, when present.
+        let brand: String?
     }
     private struct Catalogue: Decodable {
         let aliases: [String: String]
@@ -54,4 +57,7 @@ enum MakeWordmarkCatalogue {
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: "-")
         return entries[catalogue?.aliases[key] ?? key]
     }
+
+    /// Every bundled wordmark, in catalogue order, for pickers that show real marks only.
+    static var allEntries: [Entry] { catalogue?.makes ?? [] }
 }

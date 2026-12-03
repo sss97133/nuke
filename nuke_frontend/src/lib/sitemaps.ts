@@ -203,8 +203,11 @@ const PUBLIC_VEHICLES =
 const YEAR_COHORTS =
   'make_model_profiles?grain=eq.year&year=not.is.null&select=canonical_make,canonical_model,year,updated_at&order=canonical_make.asc,canonical_model.asc,year.asc';
 
-export function countPublicVehicles(env: RestEnv): Promise<Read<number>> {
-  return restExactCount(env, PUBLIC_VEHICLES);
+// The index only needs to know whether vehicles exist (the bucket list is fixed), so this is a
+// one-row read, not count=exact over every public vehicle (a count(*) there exceeds 9 s).
+export async function countPublicVehicles(env: RestEnv): Promise<Read<number>> {
+  const got = await restRange<VehicleRow>(env, PUBLIC_VEHICLES, 0, 0);
+  return got.ok === false ? got : { ok: true, value: got.value.length };
 }
 
 export function countYearCohorts(env: RestEnv): Promise<Read<number>> {
@@ -214,11 +217,81 @@ export function countYearCohorts(env: RestEnv): Promise<Read<number>> {
 type VehicleRow = { id?: unknown; updated_at?: unknown };
 type CohortRow = { canonical_make?: unknown; canonical_model?: unknown; year?: unknown; updated_at?: unknown };
 
-export function publicVehicleUrls(env: RestEnv, chunk: number): Promise<Read<SitemapUrl[]>> {
-  return collectChunk<VehicleRow, SitemapUrl>(env, PUBLIC_VEHICLES, chunk, (row) => {
-    if (typeof row.id !== 'string' || !row.id) return null;
-    return { loc: `${SITE}/vehicle/${row.id}`, lastmod: dayOf(typeof row.updated_at === 'string' ? row.updated_at : null) };
-  });
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Public-vehicle sitemaps are fixed slices of the uuid space (top 6 bits), not row positions. */
+export const VEHICLE_SITEMAP_BUCKETS = 64;
+
+export function vehicleBucketCount(total: number): number {
+  return Number.isFinite(total) && total > 0 ? VEHICLE_SITEMAP_BUCKETS : 0;
+}
+
+/** A bucket is VEHICLE_SLICES_PER_BUCKET of the 256 slices (the uuid's first byte) vehicle_sitemap_slices holds. */
+export const VEHICLE_SLICES_PER_BUCKET = 256 / VEHICLE_SITEMAP_BUCKETS;
+
+function sliceBound(slice: number): string {
+  return `${slice.toString(16).padStart(2, '0')}000000-0000-0000-0000-000000000000`;
+}
+
+type SliceRow = { slice?: unknown; ids?: unknown; lastmods?: unknown };
+
+// Reads one bucket of public vehicles from vehicle_sitemap_slices: one row per slice, rebuilt about once a day by
+// the vehicle-sitemap-slices job (20261203081347). The live keyset walk below cost a heap read per vehicle, and every
+// production deploy empties the CDN cache, so crawlers re-ran it after each of 60 deploys: 7,200 walk pages and
+// 38 GB of disk reads between 2026-12-02 20:05Z and 2026-12-03 07:40Z. A slice the job has not built yet (or a
+// failed read of the table) is walked live, as before.
+export async function publicVehicleUrls(env: RestEnv, bucket: number): Promise<Read<SitemapUrl[]>> {
+  if (!Number.isInteger(bucket) || bucket < 0 || bucket >= VEHICLE_SITEMAP_BUCKETS) return { ok: true, value: [] };
+  const first = bucket * VEHICLE_SLICES_PER_BUCKET;
+  const stored = await restRange<SliceRow>(
+    env,
+    `vehicle_sitemap_slices?slice=gte.${first}&slice=lt.${first + VEHICLE_SLICES_PER_BUCKET}&select=slice,ids,lastmods&order=slice.asc`,
+    0,
+    VEHICLE_SLICES_PER_BUCKET - 1,
+  );
+  const bySlice = new Map<number, SliceRow>();
+  if (stored.ok) for (const row of stored.value) if (typeof row.slice === 'number') bySlice.set(row.slice, row);
+  const urls: SitemapUrl[] = [];
+  for (let slice = first; slice < first + VEHICLE_SLICES_PER_BUCKET && urls.length < SITEMAP_CHUNK; slice++) {
+    const row = bySlice.get(slice);
+    if (row && Array.isArray(row.ids) && Array.isArray(row.lastmods) && row.ids.length === row.lastmods.length) {
+      row.ids.forEach((id, i) => {
+        if (urls.length >= SITEMAP_CHUNK || typeof id !== 'string' || !UUID_RE.test(id)) return;
+        const day = row.lastmods && Array.isArray(row.lastmods) ? row.lastmods[i] : null;
+        urls.push({ loc: `${SITE}/vehicle/${id}`, lastmod: dayOf(typeof day === 'string' ? day : null) });
+      });
+      continue;
+    }
+    const upper = slice + 1 < 256 ? sliceBound(slice + 1) : null;
+    const walked = await walkPublicVehicles(env, sliceBound(slice), upper, SITEMAP_CHUNK - urls.length);
+    if (walked.ok === false) return walked;
+    urls.push(...walked.value);
+  }
+  return { ok: true, value: urls };
+}
+
+// Walks public vehicles in [lower, upper) by keyset (id > last id), never by Range offset. The old read issued 50
+// pages per 50,000-row chunk, each with OFFSET up to the chunk start, so one crawl held 7+ PostgREST backends for
+// 25-58 s walking the vehicles index (a single offset of 600k alone exceeds 9 s). Every page starts at an index
+// seek and costs about SITEMAP_PAGE rows.
+async function walkPublicVehicles(env: RestEnv, lower: string, upper: string | null, cap: number): Promise<Read<SitemapUrl[]>> {
+  const filter = `vehicles?is_public=eq.true&deleted_at=is.null&select=id,updated_at&order=id.asc${upper ? `&id=lt.${upper}` : ''}`;
+  let cursor = `&id=gte.${lower}`;
+  const urls: SitemapUrl[] = [];
+  while (urls.length < cap) {
+    const room = Math.min(SITEMAP_PAGE, cap - urls.length);
+    const got = await restRange<VehicleRow>(env, `${filter}${cursor}`, 0, room - 1);
+    if (got.ok === false) return got;
+    let last: string | null = null;
+    for (const row of got.value) {
+      if (typeof row.id !== 'string' || !UUID_RE.test(row.id)) continue;
+      last = row.id;
+      urls.push({ loc: `${SITE}/vehicle/${row.id}`, lastmod: dayOf(typeof row.updated_at === 'string' ? row.updated_at : null) });
+    }
+    if (got.value.length < room || !last) break;
+    cursor = `&id=gt.${last}`;
+  }
+  return { ok: true, value: urls };
 }
 
 export function yearCohortUrls(env: RestEnv, chunk: number): Promise<Read<SitemapUrl[]>> {
@@ -285,7 +358,7 @@ export function indexLocs(vehicleTotal: number, cohortTotal: number, today: stri
     { loc: `${SITE}/sitemap-static.xml`, lastmod: today },
     { loc: `${SITE}/sitemap-work.xml`, lastmod: today },
   ];
-  const vehicles = chunkCount(vehicleTotal);
+  const vehicles = vehicleBucketCount(vehicleTotal);
   for (let i = 0; i < vehicles; i++) locs.push({ loc: `${SITE}/sitemap-vehicles/${i}.xml`, lastmod: today });
   const cohorts = chunkCount(cohortTotal);
   for (let i = 0; i < cohorts; i++) locs.push({ loc: `${SITE}/sitemap-cohorts/${i}.xml`, lastmod: today });

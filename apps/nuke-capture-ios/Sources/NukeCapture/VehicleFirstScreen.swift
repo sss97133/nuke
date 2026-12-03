@@ -107,7 +107,7 @@ struct VehicleIdentityTitle: View {
         let parts = VehicleFirstScreen.splitTitle(words, make: make)
         return HStack(alignment: .center, spacing: 6) {
             if !parts.before.isEmpty { Text(parts.before) }
-            if let m = parts.make { VehicleMakeMark(make: m, height: 22, maxWidth: 150) }
+            if let m = parts.make { MakeIdentityView(make: m, height: 22, maxWidth: 150) }
             if !parts.after.isEmpty { Text(parts.after) }
             if chevron {
                 Image(systemName: "chevron.right")
@@ -162,7 +162,7 @@ struct VehiclePriceHeadline: View {
     let masthead: ProfileSection.Masthead
     let price: Claim
 
-    @Environment(\.openVehicleField) private var openField
+    @State private var drill: ClaimDrill?
     @State private var lotProvenance: LotProvenance?
 
     var body: some View {
@@ -170,7 +170,7 @@ struct VehiclePriceHeadline: View {
         let label = masthead.priceLabel ?? "Recorded price"
         let status = claim.rootStatus
         Button {
-            if status.isDrillable { openField?(.claim(ClaimDrill(title: label, claim: claim, spec: nil))) }
+            if status.isDrillable { drill = ClaimDrill(title: label, claim: claim, spec: nil) }
         } label: {
             HStack(alignment: .center, spacing: NukeSpace.md) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -208,6 +208,7 @@ struct VehiclePriceHeadline: View {
             }
         }
         .task(id: vehicleId) { await loadLotProvenance() }
+        .sheet(item: $drill) { d in ClaimSourceSheet(vehicleId: vehicleId, drill: d) }
     }
 
     private func enrichedPriceClaim(_ base: Claim, masthead: ProfileSection.Masthead) -> Claim {

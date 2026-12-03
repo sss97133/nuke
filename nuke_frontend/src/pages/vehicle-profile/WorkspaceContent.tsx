@@ -39,6 +39,7 @@ const AuctionReadinessPanel = React.lazy(() => import('./AuctionReadinessPanel')
 const ChannelSwitchboardCard = React.lazy(() => import('./ChannelSwitchboardCard'));
 const VenueSkinPreviewCard = React.lazy(() => import('./VenueSkinPreviewCard'));
 const ColumnDivider = React.lazy(() => import('./ColumnDivider'));
+const VehicleWorkingConcepts = React.lazy(() => import('./VehicleWorkingConcepts'));
 const BuildManifestPanel = React.lazy(() => import('./BuildManifestPanel'));
 const VehicleListingDetailsCard = React.lazy(() => import('../../components/vehicle/VehicleListingDetailsCard'));
 const ObservationTimeline = React.lazy(() => import('./ObservationTimeline'));
@@ -157,6 +158,7 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
   const [analysisRead, setAnalysisRead] = useState<GalleryAnalysisRead | null>(null);
   const [galleryRetry, setGalleryRetry] = useState(0);
   const { user: viewer, loading: viewerLoading } = useAuthContext();
+  const conceptAccountId = viewer?.is_anonymous ? undefined : viewer?.id;
   const viewerKey = viewerLoading ? 'resolving' : viewer?.id ?? 'anonymous';
   const recordGalleryRead = useCallback((read: GalleryReadCount) => setGalleryRead({ ...read, viewerKey }), [viewerKey]);
   const selectAnalysisImages = useCallback((imageIds: string[], label: string) => {
@@ -221,6 +223,10 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
           <React.Suspense fallback={null}>
             <VehicleDescriptionCard vehicleId={vehicle.id} initialDescription={vehicle.description}
               isEditable={canEdit} onUpdate={() => {}} />
+          </React.Suspense>
+
+          <React.Suspense fallback={null}>
+            {!viewerLoading && <VehicleWorkingConcepts key={vehicle.id + ':' + (conceptAccountId ?? 'guest')} vehicleId={vehicle.id} accountId={conceptAccountId} />}
           </React.Suspense>
 
           {/* Buyers: inspect before you buy, when the listing plan has checklist items */}

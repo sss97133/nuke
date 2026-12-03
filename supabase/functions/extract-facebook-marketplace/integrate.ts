@@ -242,3 +242,35 @@ export async function integrateListings(items: DirectInput[], landed: LandedResu
   }
   return r;
 }
+
+export interface DirectLandingOutcome {
+  item: DirectInput;
+  /** The landing response was ok and the landing claimed success. */
+  ok: boolean;
+  /** The landing's response body (direct.ts finishLanding shape), when one came back. */
+  result?: {
+    listing_id?: string; vehicle_id?: string | null; listing_landed?: boolean;
+    observation_landing?: { observation_id?: string | null };
+  } | null;
+}
+
+/**
+ * The integration inputs for a batch of direct landings (mode "batch"): every landing that
+ * actually took custody, paired with the input that produced it, in submission order. A
+ * failed landing contributes nothing — there is no listing row to connect, and a later
+ * sighting offers the listing again. Single "direct" submissions integrate in the handler;
+ * batch submissions (the saved-items sync) integrate through these args, so both agent
+ * paths get the same integrateListings pass browser captures get — promotion, the
+ * classified event, place, seller identity — with the source_intake ceiling inside
+ * integrateListings still deciding how many may promote.
+ */
+export function batchIntegrationArgs(outcomes: DirectLandingOutcome[]): { items: DirectInput[]; landed: LandedResult[] } {
+  const items: DirectInput[] = [];
+  const landed: LandedResult[] = [];
+  for (const o of outcomes) {
+    if (!o.ok || !o.result?.listing_landed || !o.result.listing_id) continue;
+    items.push(o.item);
+    landed.push({ ...o.result, facebook_id: o.item.facebook_id });
+  }
+  return { items, landed };
+}

@@ -173,7 +173,7 @@ struct IdentityChips: View {
         Group {
             if let make, word.trimmingCharacters(in: .whitespacesAndNewlines)
                 .caseInsensitiveCompare(make.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame {
-                VehicleMakeMark(make: make, height: 22, maxWidth: 150)
+                MakeIdentityView(make: make, height: 22, maxWidth: 150)
             } else {
                 Text(word)
             }

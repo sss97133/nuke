@@ -753,7 +753,7 @@ private struct AssetThumbnail: View {
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = false   // thumbs are local-only; never spend data here
 
-        let scale = await MainActor.run { SceneMetrics.displayScale }
+        let scale = await MainActor.run { UIScreen.main.scale }
         let target = CGSize(width: side * scale, height: side * scale)
 
         return await withCheckedContinuation { continuation in

@@ -386,6 +386,14 @@ struct ProfileView: View {
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
 
+            if isOwn {
+                NavigationLink {
+                    SavedVehiclesView(accountID: userId)
+                } label: {
+                    Label("Saved vehicles", systemImage: "bookmark")
+                }
+            }
+
             // LIVE NOW — the owner's own live auction, joined from listing_exports to the
             // public live row. A visitor does not get this: listing_exports is own-account only,
             // and the garage vehicle may not carry the live event until the rows are merged.
@@ -1682,18 +1690,11 @@ struct OrgAffiliationsSection: View {
 
     /// Live and stalling relations only, warmest first (the server orders by weight).
     static func load(userId: String) async throws -> [Row] {
-        let relations = try await loadAll(userId: userId)
-        let warm = relations.filter { $0.relation.state == "live" || $0.relation.state == "stalling" }
-        if !warm.isEmpty { return warm }
-        return relations.filter { $0.relation.last_contribution_at != nil }
-    }
-
-    /// Every relation `user_org_relations` returns, in the server's order (warmest first). The side bar's
-    /// Contributing rows keep only the live and stalling ones (NukeNavigationModel.loadOrganizations).
-    static func loadAll(userId: String) async throws -> [Row] {
         let payload: Payload = try await SupabaseService.client
             .rpc("user_org_relations", params: ["p_user_id": userId])
             .execute().value
-        return payload.relations
+        let warm = payload.relations.filter { $0.relation.state == "live" || $0.relation.state == "stalling" }
+        if !warm.isEmpty { return warm }
+        return payload.relations.filter { $0.relation.last_contribution_at != nil }
     }
 }

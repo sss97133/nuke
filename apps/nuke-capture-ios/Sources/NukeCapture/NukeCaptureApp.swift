@@ -82,8 +82,7 @@ struct NukeCaptureApp: App {
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "explore" {
                     // Explore is anon/self-contained (its own NavigationStack) — root
                     // straight on it for the market-pulse screenshot. DEBUG only.
-                    ExploreView(lens: NukeNavigationModel.launch().destination == .search ? .search : .browse)
-                        .environment(NukeNavigationModel.launch())
+                    ExploreView()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "foils" {
                     // Every card finish on one car (CardFoil.swift). DEBUG only.
                     NavigationStack { FoilGalleryView() }
@@ -202,6 +201,7 @@ struct NukeCaptureApp: App {
                 }
             }
             #endif
+            .modifier(VehicleSavePresenter())
             .environmentObject(session)
             .onOpenURL(perform: handleOpenURL)
             #if DEBUG

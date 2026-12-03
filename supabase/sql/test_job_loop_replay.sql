@@ -10,8 +10,16 @@
 --   policy and the vehicle row readers, no job-loop function; test_invoice_party_reads_and_description_redaction.sql)
 --   migrations/20261121233000_receipt_quote_kind.sql (receipts lane: receipt_doc_kind 'quote' and the receipt spend
 --   readers, no job-loop function; test_receipt_quote_kind.sql)
+--   migrations/20261125090700_job_health_alarms.sql (ops lane: scheduled-job failure episodes and the issue alarm,
+--   no job-loop function; test_job_health_alarms.sql)
+--   migrations/20261126114500_job_health_worst_of_run_and_assay.sql (ops lane: v_job_health health_status takes a fresh
+--   failed own assay, no job-loop function; test_job_health_worst_of_run_and_assay.sql)
+--   migrations/20261125233000_listing_work_plan_shown_photos.sql (security lane: listing_work_plan_read takes image
+--   claims from shown photos only; needs the gallery fixture; test_listing_work_plan_shown_photos.sql)
 --   migrations/20261126062400_harness_component_requirements.sql (harness lane: typed component predictions,
 --   no job-loop function; test_harness_component_requirements.sql)
+--   migrations/20261203021500_job_io_cadence.sql and migrations/20261203021600_refresh_job_health_registered_assays.sql
+--   (ops lane: pg_cron schedules and refresh_job_health's assay loop, no job-loop function; "job" is a cron job)
 --   and the non-job files of 2026-10-19: facet, truck, auction bids, org signals, lotus/honda identity, cab custody,
 --   device capture, live auction board, profile reader role, merge identity, source species, broadcast profile, org
 --   name trgm, canonical make, identity marks/handle index, family sales, fold docket, marketplace listings.

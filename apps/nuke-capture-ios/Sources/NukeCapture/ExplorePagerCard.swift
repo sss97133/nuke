@@ -121,6 +121,13 @@ struct ExplorePagerCard: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var session: SessionStore
+    /// The Liquid Glass card (ExploreGlassCard.swift). Off by default; iOS 26 only.
+    @AppStorage(ExploreGlassCardFlag.key) private var glassFlag = false
+
+    private var glassOn: Bool {
+        if #available(iOS 26, *) { return glassFlag }
+        return false
+    }
 
     // MARK: Pages
 
@@ -241,6 +248,7 @@ struct ExplorePagerCard: View {
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
         .background(Color(.secondarySystemFill))
+        .accessibilityIdentifier("explore-card-pager")
         .overlay(alignment: .topLeading) {
             if case .photo(let i) = selected, i > 0, let reel, i < photoURLs.count {
                 Text(ExplorePhotos.sourceLabel(url: photoURLs[i], reel: reel))
@@ -284,14 +292,14 @@ struct ExplorePagerCard: View {
             // The price, clock and doors sit still on the card while only the photos page underneath. They show
             // on the photo pages; the map and clock pages are their own content.
             .overlay(alignment: .bottom) {
-                if selected.kind == .photos {
+                if selected.kind == .photos && !glassOn {
                     LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if selected.kind == .photos {
+                if selected.kind == .photos && !glassOn {
                     ExploreCardOverlay(item: item, hasBidReading: hasBidReading, onDrill: onDrill,
                                        rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
                                        onWhy: whyAction)
@@ -302,7 +310,7 @@ struct ExplorePagerCard: View {
             .animation(.easeOut(duration: 0.2), value: selected.kind)
             // How many were built, cited: the fact the scarcity foil answers. Opens the production source.
             .overlay(alignment: .topLeading) {
-                if selected == .photo(0), let foil, let built = foil.builtText {
+                if !glassOn, selected == .photo(0), let foil, let built = foil.builtText {
                     Button {
                         if let s = foil.productionUrl, let url = URL(string: s) { openURL(url) }
                     } label: {
@@ -317,8 +325,13 @@ struct ExplorePagerCard: View {
                     .accessibilityIdentifier("explore-card-scarcity")
                 }
             }
+            .overlay {
+                if #available(iOS 26, *), glassOn {
+                    glassOverlay
+                }
+            }
             .overlay(alignment: .topLeading) {
-                if case .photo(let i) = selected, i > 0, let reel, i < photoURLs.count {
+                if !glassOn, case .photo(let i) = selected, i > 0, let reel, i < photoURLs.count {
                     Text(ExplorePhotos.sourceLabel(url: photoURLs[i], reel: reel))
                         .font(.caption2)
                         .foregroundStyle(.white)
@@ -332,7 +345,7 @@ struct ExplorePagerCard: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if case .photo(let i) = selected,
+                if !glassOn, case .photo(let i) = selected,
                    let text = ExplorePhotos.counter(index: i, total: photoURLs.count, reelKnown: reel != nil) {
                     Text(text)
                         .font(.caption2.monospacedDigit())
@@ -344,7 +357,25 @@ struct ExplorePagerCard: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: NukeRadius.hero, style: .continuous))
+            .shadow(color: .black.opacity(glassOn ? 0 : 0.12), radius: 10, y: 4)
             .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("explore-card-pager")
+    }
+
+    /// The glass layer: fixed over the pager, so only the photos page underneath (the #3740 rule). It stays
+    /// mounted across pages and morphs its glass away on the map, clock and listing pages.
+    @available(iOS 26, *)
+    private var glassOverlay: some View {
+        var counter: String?
+        var source: String?
+        if case .photo(let i) = selected {
+            counter = ExplorePhotos.counter(index: i, total: photoURLs.count, reelKnown: reel != nil)
+            if i > 0, let reel, i < photoURLs.count { source = ExplorePhotos.sourceLabel(url: photoURLs[i], reel: reel) }
+        }
+        return ExploreGlassOverlay(item: item, hasBidReading: hasBidReading, onDrill: onDrill,
+                                   rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
+                                   onWhy: whyAction, counter: counter, photoSource: source,
+                                   visible: selected.kind == .photos)
     }
 
     @ViewBuilder private func page(_ id: PageID) -> some View {
@@ -449,7 +480,30 @@ struct ExplorePagerCard: View {
     // MARK: Indicator and title
 
     /// A thin segment per kind of page; the one you are on is filled.
-    private var indicator: some View {
+    @ViewBuilder private var indicator: some View {
+        if #available(iOS 26, *), glassOn {
+            ExploreGlassPageKinds(kinds: ExplorePagePlan.kinds(for: item), selected: selected.kind) { kind in
+                jump(to: kind)
+            }
+        } else {
+            classicIndicator
+        }
+    }
+
+    /// The first page of a kind (photos return to the cover). Settling on the listing opens it, as a swipe does.
+    private func jump(to kind: ExplorePageKind) {
+        let target: PageID?
+        switch kind {
+        case .photos: target = .photo(0)
+        case .location: target = .location
+        case .analytics: target = .analytics
+        case .listing: target = .listing
+        }
+        guard let target, pageIDs.contains(target) else { return }
+        withAnimation(ExploreGlassMotion.curve) { selected = target }
+    }
+
+    private var classicIndicator: some View {
         let kinds = ExplorePagePlan.kinds(for: item)
         return HStack(spacing: 4) {
             ForEach(kinds, id: \.rawValue) { kind in
@@ -501,12 +555,23 @@ struct ExplorePagerCard: View {
     // MARK: Actions under the card
 
     private var viewer: String? { session.viewerId }
+    @EnvironmentObject private var saveSelection: VehicleSaveSelection
     private var canFollow: Bool { item.vehicleId != nil && viewer != nil && viewer == SupabaseService.currentUserId }
     private var shownFollowing: Bool { followViewer == viewer && following == true }
 
-    private var actions: some View {
+    @ViewBuilder private var actions: some View {
+        if #available(iOS 26, *), glassOn {
+            ExploreGlassToolbar { actionButtons }
+        } else {
+            actionButtons
+        }
+    }
+
+    private var actionButtons: some View {
         HStack(spacing: 0) {
-            if item.vehicleId != nil {
+            if let vehicle = item.vehicleId {
+                actionButton("Save", "bookmark") { saveSelection.select(vehicle, title: item.title, viewer: viewer) }
+                    .accessibilityLabel("Save to collection")
                 actionButton("Comments", "bubble.left") {
                     record(.commentOpen)
                     onOpenDiscussion(item)
@@ -544,6 +609,9 @@ struct ExplorePagerCard: View {
 
     @ViewBuilder private var menu: some View {
         let hasTaste = ExplorePreferences.key(item) != nil
+        if let vehicle = item.vehicleId {
+            Button("Save to collection", systemImage: "bookmark") { saveSelection.select(vehicle, title: item.title, viewer: viewer) }
+        }
         if item.amount != nil && !item.liveStatusUnavailable {
             Button { showWhy() } label: {
                 Label(ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh).detailsTitle,

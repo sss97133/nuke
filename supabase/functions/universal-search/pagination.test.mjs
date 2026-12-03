@@ -13,6 +13,8 @@ const compile = name => ts.transpileModule(readFileSync(new URL(name, import.met
 const helperModule = { exports: {} };
 new Function('exports', compile('./pagination.ts'))(helperModule.exports);
 const { candidatePage, preservePrimaryPage } = helperModule.exports;
+const regionModule = { exports: {} };
+new Function('exports', compile('./regionQuery.ts'))(regionModule.exports);
 const handlerCode = compile('./index.ts');
 const row = n => ({ id: `vehicle_${String(n).padStart(5, '0')}`, year: 2020, make: 'Porsche', model: 'GT3', relevance: 0.9,
   is_public: true, deleted_at: null, listing_kind: null });
@@ -55,7 +57,7 @@ const applyPredicates = (values, q) => {
 
 function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], vin = [], vinLookup = null, vinLookupError = false, deep = [], fuzzy = [], parents = [], missingIds = [], tags = [], owned = [],
   rankedError = () => false, enrichmentError = () => false, directError = false, ilikeError = false,
-  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false } = {}) {
+  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false, region = null } = {}) {
   const calls = [], allVehicles = new Map([...ranked, ...direct, ...ilike, ...year, ...vin, ...owned,
     ...deep.map(v => ({ ...v, id: v.vehicle_id })), ...fuzzy.map(v => ({ ...v, id: v.vehicle_id })), ...parents].map(v => [v.id, v]));
   for (const id of missingIds) allVehicles.delete(id);
@@ -98,6 +100,7 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
       if (name === 'vehicle_by_vin_public') return vinLookupError ? { data: null, error: { message: 'locator unavailable' } }
         : { data: vinLookup ?? vin.filter(v => v.is_public === true && !v.deleted_at
           && String(v.vin).trim().toUpperCase() === args.p_vin.trim().toUpperCase()).slice(0, 5).map(v => ({ id: v.id })) };
+      if (name === 'search_vehicles_region') return region ? region(args) : { data: null, error: { code: '22023', message: 'no point for city' } };
       if (name === 'search_vehicles_deep') return { data: deep };
       if (name === 'search_vehicles_fuzzy') return { data: fuzzy };
       if (name === 'expand_search_query') {
@@ -112,6 +115,7 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
   const dependency = name => {
     if (name === 'https://esm.sh/@supabase/supabase-js@2') return { createClient: () => client };
     if (name === './pagination.ts') return helperModule.exports;
+    if (name === './regionQuery.ts') return regionModule.exports;
     if (name === '../_shared/rateLimit.ts') return { checkRateLimit: async () => ({ allowed: true }), getClientIp: () => 'offline', rateLimitHeaders: () => ({}) };
     if (name === '../_shared/supabaseKeys.ts') return { projectSecretKey: () => 'offline-service-key' };
     throw new Error(`Unexpected dependency ${name}`);
@@ -264,7 +268,19 @@ test('forged, malformed, anonymous and unverifiable tokens never authorize owned
     assert(!f.calls.some(c => c.table === 'user_vehicle_links'));
     assert(!f.calls.some(c => c.table === 'vehicles' && c.ops.some(op => op[0] === 'in' && op[2].includes(row(999).id))));
     assert(!r.results.some(v => v.id === row(999).id));
-    assert.equal(f.calls.filter(c => c.auth === 'getUser').length, token ? 1 : 0);
+    // Only a JWT-shaped token is worth asking Auth about; 'malformed' never reaches it.
+    assert.equal(f.calls.filter(c => c.auth === 'getUser').length, token === true ? 1 : 0);
+  }
+});
+
+test('a signed-out visitor key (publishable key or anon JWT) skips the Auth round trip', async () => {
+  const anonJwt = `h.${Buffer.from(JSON.stringify({ role: 'anon', iss: 'supabase' })).toString('base64url')}.s`;
+  for (const token of ['sb_publishable_fixture', anonJwt]) {
+    const f = edgeFixture({ verifiedUser: 'would_be_owner', owned: [{ ...row(999), is_public: false }] });
+    const r = await f.search({}, token);
+    assert.equal(r.status, 200);
+    assert.equal(f.calls.filter(c => c.auth === 'getUser').length, 0);
+    assert(!f.calls.some(c => c.table === 'user_vehicle_links'));
   }
 });
 
@@ -447,4 +463,60 @@ test('failed, malformed or over-bound VIN locators are unavailable, never guesse
     assert.equal(r.status, 500);assert.equal(r.success, false);assert.deepEqual(r.results, []);
     assert.equal(f.calls.filter(c => c.table === 'vehicles').length, 0);
   }
+});
+
+// Mirrors the reader's caps: a page holds at most 100 rows, and `hidden` rows are dropped after paging (no longer public).
+const regionAnswer = (args, n = 3, hidden = new Set()) => {
+  const limit = Math.min(args.p_limit, 100);
+  return { data: {
+    region: { kind: args.p_state ? 'state' : 'radius', state: args.p_state ?? 'NV', zip: args.p_zip ?? null, radius_mi: args.p_radius_mi },
+    total: n, by_source: [{ source: 'craigslist', vehicles: n, listed_30d: n }], unplaced_in_state: null, as_of: 'now', limit,
+    vehicles: Array.from({ length: Math.max(0, Math.min(n - args.p_offset, limit)) }, (_, i) => args.p_offset + i)
+      .filter(k => !hidden.has(k)).map(k => ({ id: `region_${k}`,
+        year: 1972, make: 'Ford', model: 'Bronco', city: 'Austin', state: 'TX', source: 'craigslist', distance_mi: null })),
+  } };
+};
+
+test('a region phrase goes to search_vehicles_region with the remaining words, and pages on its own source', async () => {
+  const f = edgeFixture({ region: args => regionAnswer(args, 3) });
+  const r = await f.search({ query: 'Ford Bronco in Texas', limit: 2 });
+  assert.equal(r.status, 200);
+  const call = f.calls.find(c => c.rpc === 'search_vehicles_region');
+  assert.equal(call.args.p_query, 'Ford Bronco'); assert.equal(call.args.p_state, 'TX');
+  assert.deepEqual(r.results.map(v => v.id), ['region_0', 'region_1']);
+  assert.equal(r.meta.vehicle_source, 'region'); assert.equal(r.meta.next_offset, 2); assert.equal(r.total_count, 3);
+  assert.deepEqual(r.meta.by_source, [{ source: 'craigslist', vehicles: 3, listed_30d: 3 }]);
+  const next = await f.search({ query: 'Ford Bronco in Texas', limit: 2, offset: 2, vehicle_source: 'region' });
+  assert.deepEqual(next.results.map(v => v.id), ['region_2']); assert.equal(next.meta.next_offset, null);
+  const zip = await f.search({ query: 'trucks within 100 mi of 89101' });
+  const zcall = f.calls.filter(c => c.rpc === 'search_vehicles_region').at(-1);
+  assert.equal(zip.status, 200); assert.equal(zcall.args.p_zip, '89101'); assert.equal(zcall.args.p_radius_mi, 100);
+  assert.equal(zcall.args.p_query, 'trucks');
+});
+
+test('a full region page of 100 still pages on: the reader caps a page at 100 and the total says more exist', async () => {
+  const f = edgeFixture({ region: args => regionAnswer(args, 250) });
+  const r = await f.search({ query: 'Porsche in California', limit: 100 });
+  assert.equal(r.results.length, 100); assert.equal(r.meta.has_more, true); assert.equal(r.meta.next_offset, 100);
+  const last = await f.search({ query: 'Porsche in California', limit: 100, offset: 200, vehicle_source: 'region' });
+  assert.equal(last.results.length, 50); assert.equal(last.meta.has_more, false); assert.equal(last.meta.next_offset, null);
+});
+
+test('a region page with rows dropped for visibility moves a full window on, and stops at the reader offset cap', async () => {
+  const f = edgeFixture({ region: args => regionAnswer(args, 10, new Set([1])) });
+  const r = await f.search({ query: 'Ford Bronco in Texas', limit: 3 });
+  assert.deepEqual(r.results.map(v => v.id), ['region_0', 'region_2']);
+  assert.equal(r.meta.next_offset, 3);
+  const g = edgeFixture({ region: args => regionAnswer(args, 5000) });
+  const deep = await g.search({ query: 'Ford Bronco in Texas', limit: 100, offset: 1950, vehicle_source: 'region' });
+  assert.equal(deep.meta.has_more, true); assert.equal(deep.meta.next_offset, null); assert.equal(deep.meta.pagination_limited, true);
+});
+
+test('a place the reader cannot resolve falls back to the ordinary search', async () => {
+  const f = edgeFixture({ region: null });
+  const r = await f.search({ query: 'porsche in red' });
+  assert.equal(r.status, 200);
+  assert.equal(f.calls.filter(c => c.rpc === 'search_vehicles_region').length, 1);
+  assert.notEqual(r.meta.vehicle_source, 'region');
+  assert(r.results.some(v => v.type === 'vehicle'));
 });

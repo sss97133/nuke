@@ -113,6 +113,7 @@ private struct PulseFilterParams: Encodable {
 }
 
 struct MarketTreemapView: View {
+    @Environment(\.exploreHasSideRail) private var exploreHasSideRail
     /// Accumulated pins (empty at the top of the pulse) and the dimension to group by
     /// when we're drilled (nil at top → the segmented picker chooses).
     var filters: [String: String] = [:]
@@ -421,9 +422,9 @@ struct MarketTreemapView: View {
                 .foregroundStyle(.tint)
             }
         }
-        // The top-level Trends tab has no Nuke chrome above it any more (the lens toggle became the side
-        // bar), so the header sits at the safe area; a drilled page keeps its old spacing under the bar.
-        .padding(.top, isTop ? NukeSpace.sm : 44).padding(.bottom, 8)
+        // Clear the floating Map/Pulse toggle that rides above (ExploreView), so the
+        // header + pivot row sit just beneath it as one continuous glass stack.
+        .padding(.top, exploreHasSideRail ? 4 : 44).padding(.bottom, 8)
         // UNIFORM frosted material (not a translucent color wash) so the header reads as
         // one consistent piece of chrome regardless of the cell hue beneath it — no
         // two-tone bleed, no seam showing through. Fades into the live market at its edge.
@@ -1079,8 +1080,6 @@ private struct DistPoint: Identifiable {
 
 struct CohortDistributionCard: View {
     let filters: [String: String]
-    /// This car's price, drawn as the one accent rule on the shape (the vehicle data pane). nil = none.
-    var mark: Double? = nil
 
     private enum Phase { case loading, ready, sparse }
     @State private var phase: Phase = .loading
@@ -1296,15 +1295,6 @@ struct CohortDistributionCard: View {
                     .interpolationMethod(.monotone)
                     .lineStyle(StrokeStyle(lineWidth: 1.6))
                     .foregroundStyle(Color.accentColor)
-            }
-            // THIS CAR — the one labeled position, when the pane passes the car's price.
-            if let mark, mark > 0, domain.contains(log10(mark)) {
-                RuleMark(x: .value("this car", log10(mark)), yStart: .value("", 0), yEnd: .value("", 1.0))
-                    .lineStyle(StrokeStyle(lineWidth: 2, dash: [3, 2]))
-                    .foregroundStyle(Color.primary)
-                    .annotation(position: .top, alignment: .center) {
-                        Text("this car").font(.caption2.weight(.semibold)).foregroundStyle(.primary)
-                    }
             }
             // Median POSITION — an unlabeled tick. Never a number.
             if let m = medianLog(primary) {

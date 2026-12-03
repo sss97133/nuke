@@ -1,0 +1,56 @@
+# Optional SwiftLint config for Nuke iOS.
+# The enforceable CI path is scripts/guardrails/ios-native-first.py (a ratchet,
+# no SwiftLint install required). This file is the same rules in SwiftLint form
+# for local Xcode use if/when SwiftLint is added to the machine or CI.
+#
+#   brew install swiftlint
+#   cd apps/nuke-capture-ios && swiftlint
+#
+# Policy: docs/design/NATIVE_FIRST.md
+
+excluded:
+  - UnitTests
+  - Tests
+  - UITests
+  - .build
+
+only_rules:
+  - native_first_color_hex
+  - native_first_rgb_literal
+  - native_first_fixed_font_size
+  - native_first_custom_shadow
+  - native_first_custom_blur
+  - native_first_hand_rolled_tab_bar
+
+custom_rules:
+  native_first_color_hex:
+    name: "Native first: no Color(hex:)"
+    regex: 'Color\s*\(\s*hex\s*:|UIColor\s*\(\s*hex\s*:|init\s*\(\s*hex\s*:'
+    match_kinds: [identifier, keyword]
+    message: "Use semantic or asset colors. For earned data color (heat ramp) add // native-first-allow and prefer HeatRamp. See docs/design/NATIVE_FIRST.md."
+    severity: warning
+  native_first_rgb_literal:
+    name: "Native first: no RGB/HSB color literals"
+    regex: '(Color|UIColor)\s*\(\s*(red|white|hue)\s*:'
+    message: "Use semantic colors (Color.primary, Color(.label)). See docs/design/NATIVE_FIRST.md."
+    severity: warning
+  native_first_fixed_font_size:
+    name: "Native first: no fixed font sizes"
+    regex: '(Font\s*\.)?system\s*\(\s*size\s*:'
+    message: "Use Dynamic Type text styles, not Font.system(size:). See docs/design/NATIVE_FIRST.md."
+    severity: warning
+  native_first_custom_shadow:
+    name: "Native first: no hand-rolled shadows"
+    regex: '\.shadow\s*\('
+    message: "Let Liquid Glass / system materials provide depth. Do not attach .shadow()."
+    severity: warning
+  native_first_custom_blur:
+    name: "Native first: no custom blur"
+    regex: '\.blur\s*\(\s*radius|UIBlurEffect|UIVisualEffectView'
+    message: "Use .glassEffect or system materials, not .blur(radius:) / UIVisualEffectView."
+    severity: warning
+  native_first_hand_rolled_tab_bar:
+    name: "Native first: no hand-rolled tab bar"
+    regex: 'UITabBarAppearance|UITabBar\.appearance|struct\s+\w*TabBar\b'
+    message: "Use SwiftUI TabView so tab-bar Liquid Glass and minimize behavior arrive with the SDK."
+    severity: warning

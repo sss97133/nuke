@@ -56,7 +56,7 @@ import { readCommentsJson, readOwnAuctionEnd, summarizeAuction, vinCheckDigitOk,
 import { parseBatIdentityFromUrl, parseBatIdentityFromTitle, readBatTaxonomy } from "../_shared/batParser.ts";
 import { readBatPartyLine, type BatSellerType } from "../_shared/batSellerType.ts";
 import { chassisFromListItemText, isIdentityGradeVin } from "../_shared/batChassis.ts";
-import { authenticateWriter, requireWriteAuth } from "../_shared/writeGuard.ts";
+import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { sourceReadClock } from "./sourceReadClock.ts";
 import { staleClosedSnapshot } from "./staleSnapshot.ts";
 import { resolveBatVehicleIdentity } from "./vehicleIdentity.ts";
@@ -229,10 +229,18 @@ async function fetchHtmlDirect(url: string): Promise<{ html: string; status: num
   const delayMs = Math.random() * 500 + 200;
   await new Promise((r) => setTimeout(r, delayMs));
 
+  // BaT serves listing HTML from a cache that ran 20+ min behind the page on 2026-12-02 (16:41Z: a plain fetch showed
+  // 27 comments and 4,242 views; the same URL with a unique query string and no-cache showed 28 and 4,274, the 28th the
+  // seller's reply). The network request carries a unique query string and no-cache headers; every stored URL stays
+  // the canonical one the caller passed.
+  const fetchUrl = `${url}${url.includes("?") ? "&" : "?"}_nk=${Date.now()}`;
+
   // Use manual redirect to detect rate limiting/auth redirects
-  const resp = await fetch(url, {
+  const resp = await fetch(fetchUrl, {
     redirect: "manual",
     headers: {
+      "Cache-Control": "no-cache",
+      "Pragma": "no-cache",
       "User-Agent": userAgent,
       "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
       "Accept-Language": "en-US,en;q=0.5",
@@ -1139,6 +1147,10 @@ async function tryUpsertMileageTimelineEvent(args: {
 }
 
 Deno.serve(async (req) => {
+  // Service key or an active admin only: no end user calls this, and signed in is anyone while sign-up is open
+  // (2026-11-25). First, so the auth timing below still measures requireWriteAuth alone.
+  const notAdmin = await requireAdminOrService(req);
+  if (notAdmin) return notAdmin;
   const nativeRequestStartedAt = new Date().toISOString(), nativeAuthStarted = performance.now();
   // Writes are never anonymous: service key, signed-in user, or nothing (P0.2, 2026-09-27).
   const denied = await requireWriteAuth(req);
@@ -2377,9 +2389,10 @@ Deno.serve(async (req) => {
               .from("vehicle_images")
               .select("id, image_url, source_url, exif_data, is_primary, is_document, is_duplicate, file_hash")
               .eq("vehicle_id", vehicleId)
-              // Keep parity with gallery filters
+              // Rows marked is_duplicate are read too: a link already held as a copy of another photo is held, not
+              // missing. Skipping them re-inserted every marked link on the next read (395 rows on 2026-12-03, one
+              // run after the near-duplicate linker marked 395 listing copies of the owner's originals).
               .not("is_document", "is", true)
-              .not("is_duplicate", "is", true)
               .order("id", { ascending: true })
               .range(from, from + 999);
             if (existingErr) throw existingErr;
@@ -2407,7 +2420,8 @@ Deno.serve(async (req) => {
           for (const r of existing) {
             const k = keyFromRow(r);
             if (!k) continue;
-            if (!byKey.has(k)) byKey.set(k, r);
+            // a live row wins the key over a row marked as a copy, so provenance updates land on the live one
+            if (!byKey.has(k) || (byKey.get(k)?.is_duplicate && !r?.is_duplicate)) byKey.set(k, r);
             // Only BaT link rows carry hashes made by the recipe below (sha256 of the text-decoded download). An
             // owner's uploaded photo carries the app's byte hash, which that recipe never reproduces, so hashing
             // every gallery photo against them matched nothing and spent the worker's CPU: on the owner's 1966
@@ -2426,6 +2440,8 @@ Deno.serve(async (req) => {
             if (!/^https?:\/\//i.test(imgUrl)) continue;
             const k = imgUrl.toLowerCase();
             const row = byKey.get(k);
+
+            if (row?.id && row?.is_duplicate) continue; // held as a copy of another photo: neither re-inserted nor touched
 
             if (row?.id) {
               const exifRaw = (row?.exif_data && typeof row.exif_data === "object") ? row.exif_data : {};
@@ -2651,6 +2667,8 @@ Deno.serve(async (req) => {
         bid_count: essentials.bid_count,
         view_count: essentials.view_count,
         watcher_count: essentials.watcher_count,
+        // the page's Comments count (bids included, as BaT counts them); 0 is the parser's miss, never written
+        ...(essentials.comment_count > 0 ? { comment_count: essentials.comment_count } : {}),
         metadata: {
           source: "extract-bat-core",
           source_read: { at: sourceFetchedAt, basis: htmlSource === "direct" ? "direct_fetch" : "snapshot" },

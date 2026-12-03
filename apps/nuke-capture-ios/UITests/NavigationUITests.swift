@@ -96,12 +96,10 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["account.photos.explanation"].label.contains(explanation), app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
         XCTAssertTrue(app.buttons["account.photos.settings"].exists)
         app.buttons["Done"].firstMatch.tap()
-        // Sidebar-first: on an iPhone the photo library is reached from Garage, not a tab-bar item.
-        XCTAssertFalse(app.tabBars.buttons["Library"].exists)
+        XCTAssertEqual(app.tabBars.buttons["Library"].exists, status == "full")
         XCTAssertTrue(app.tabBars.buttons["Work"].exists)
         app.tabBars.buttons["Garage"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["1973 Fixture Coupe"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertEqual(app.buttons["garage.library"].exists, status == "full")
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }
 
@@ -326,7 +324,7 @@ final class NavigationUITests: XCTestCase {
             if mode == "stale" {
                 app.buttons["fixture.switch-account"].tap()
                 let refused = app.staticTexts["Your account changed. Return to the vehicle and reopen Work & labor."]
-                let explore = app.navigationBars["Browse"]   // the default destination after an account change
+                let explore = app.navigationBars["Explore"]
                 XCTAssertTrue(refused.waitForExistence(timeout: 3) || explore.waitForExistence(timeout: 5))
                 XCTAssertFalse(app.staticTexts["labor-source-unavailable-engine"].exists)
             } else {
@@ -464,8 +462,8 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(person.waitForExistence(timeout: 12), "a people-only search was incorrectly hidden by the vehicle empty state")
         XCTAssertFalse(app.staticTexts["No matches"].exists)
         person.tap()
-        let back = app.navigationBars.buttons["Search"].firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "a person must open within Search's navigation stack")
+        let back = app.navigationBars.buttons["Explore"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "a person must open within Explore's navigation stack")
         back.tap()
         XCTAssertTrue(person.waitForExistence(timeout: 5), "returning must preserve the search results")
     }

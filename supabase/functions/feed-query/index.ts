@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { fetchActivitySegment, parseActivityRequest } from "./activity.ts";
 
 /**
  * feed-query — Server-side feed endpoint.
@@ -104,6 +105,8 @@ function json(data: unknown, status = 200, extraHeaders: Record<string, string> 
 // ---------------------------------------------------------------------------
 
 interface FeedRequest {
+  segment?: string;
+  item_types?: string[];
   segment_id?: string;
   q?: string;
   year_min?: number;
@@ -132,6 +135,14 @@ interface FeedRequest {
   include_no_photos?: boolean;
   include_dealers?: boolean;
   min_price?: number;
+}
+
+/** A Postgres timestamp string as microseconds since the epoch (Date.parse keeps only milliseconds). */
+function tsMicros(ts: string): number {
+  const ms = Date.parse(ts);
+  if (Number.isNaN(ms)) return 0;
+  const frac = /T[\d:]+\.(\d+)/.exec(ts)?.[1] ?? "";
+  return ms * 1000 + Number((frac + "000000").slice(3, 6));
 }
 
 // Valid sort fields mapped to MV columns
@@ -176,6 +187,50 @@ Deno.serve(async (req) => {
     const body: FeedRequest =
       req.method === "POST" ? await req.json().catch(() => ({})) : {};
 
+    // ----- Activity segment (feed consolidation step 2) -----
+    // { segment: "activity" } pages feed_event_items (step 1's view over
+    // vehicle_events) in the same response shape. The vehicle-grain path below
+    // is untouched when segment is absent; an unknown segment is a 400, never
+    // a silent fall-through to the vehicle feed.
+    if (body.segment !== undefined) {
+      if (body.segment !== "activity") {
+        return json({ error: `Unknown segment: ${body.segment}` }, 400);
+      }
+      const parsed = parseActivityRequest(body);
+      if ("error" in parsed) return json({ error: parsed.error }, 400);
+      const result = await fetchActivitySegment(supabase, parsed.request);
+      if ("error" in result) {
+        const isTimeout = result.error.message?.includes("timeout") ||
+          result.error.message?.includes("canceling statement") ||
+          result.error.code === "57014";
+        if (isTimeout) {
+          console.warn("[feed-query] Activity query timed out; scope preserved");
+          return json({ error: "The selected records could not be read in time. Try again; the requested scope has not been changed." }, 503);
+        }
+        console.error("[feed-query] Activity query error:", result.error);
+        return json({ error: result.error.message }, 500);
+      }
+      let stats;
+      try {
+        stats = await getPortfolioStats(supabase);
+      } catch {
+        stats = {
+          total_vehicles: result.items.length, total_value: 0, for_sale_count: 0,
+          active_auctions: 0, avg_price: 0, vehicles_added_today: 0,
+          sales_count_today: 0, sales_volume_today: 0,
+        };
+      }
+      const isFiltered = !!(body.cursor || body.item_types?.length ||
+        body.included_sources?.length || body.excluded_sources?.length);
+      return json({
+        items: result.items,
+        next_cursor: result.next_cursor,
+        total_estimate: stats.total_vehicles,
+        stats,
+        segment: "activity",
+      }, 200, { "Cache-Control": isFiltered ? "private, max-age=30" : "public, max-age=60, s-maxage=300" });
+    }
+
     const limit = Math.min(Math.max(body.limit ?? 50, 1), 200);
     const sortKey = body.sort && SORT_MAP[body.sort] ? body.sort : "feed_rank";
     const sortDef = SORT_MAP[sortKey];
@@ -189,6 +244,28 @@ Deno.serve(async (req) => {
     const extraCols = sortKey === "find_score"
       ? ", find_score, find_signal_breakdown, find_model_total, find_red_flag_count, find_mod_count, find_cross_platform_count, find_condition_grade"
       : "";
+    const isSearching = !!(body.q && body.q.trim());
+    const showDealers = body.include_dealers === true || isSearching;
+    const dealerIds = showDealers ? [] : await getDealerOrgIds(supabase);
+
+    // Definition membership remains in force when a visitor narrows or resets
+    // the feed. Keyword membership is OR within the definition, AND with user filters.
+    let segment: { year_min: number | null; year_max: number | null; makes: string[] | null; model_keywords: string[] | null } | null = null;
+    if (body.segment_id) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.segment_id)) {
+        return json({ error: "Invalid segment id" }, 400);
+      }
+      const { data, error: segmentError } = await supabase
+        .from("market_segments_index")
+        .select("year_min, year_max, makes, model_keywords")
+        .eq("segment_id", body.segment_id).maybeSingle();
+      if (segmentError) return json({ error: "Segment definition unavailable" }, 503);
+      if (!data) return json({ error: "Segment not found" }, 404);
+      segment = data;
+    }
+
+    // Every filter, no order, cursor or limit: "newest" runs it twice (see below), every other sort once.
+    const buildBase = () => {
     let query = supabase
       .from(feedView)
       .select(`
@@ -212,13 +289,9 @@ Deno.serve(async (req) => {
         is_record_price, segment_record_price,
         feed_rank_score
         ${extraCols}
-      `)
-      .order(sortDef.column, { ascending })
-      .order("vehicle_id", { ascending: true });
+      `);
 
     // ----- QUALITY GATES -----
-
-    const isSearching = !!(body.q && body.q.trim());
 
     // Vehicle type filter (non-auto makes already excluded in MV WHERE clause)
     if (body.include_non_auto !== true) {
@@ -228,17 +301,14 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Dealer exclusion (runtime — dealer list changes frequently)
-    const showDealers = body.include_dealers === true || isSearching;
-    if (!showDealers) {
-      const dealerIds = await getDealerOrgIds(supabase);
-      if (dealerIds.length > 0) {
-        query = query.not(
-          "origin_organization_id",
-          "in",
-          `(${dealerIds.join(",")})`,
-        );
-      }
+    // Dealer exclusion (runtime — dealer list changes frequently) drops dealer rows from what each page fetched
+    // (see page()), not in SQL. PostgREST's not.in becomes NOT origin_organization_id = ANY(<156 ids>), which the
+    // planner estimated at 1 row of 805,000, so each "newest" stream seq-scanned the whole view: 54,364 buffers
+    // (425 MB) per stream per call, 5.4 s mean, 44 GB of reads 2026-12-02 20:05Z to 2026-12-03 07:40Z. Without it
+    // the same reads walk idx_vvf_event_at / idx_vvf_created: 155 and 1,226 buffers. NOT ... = ANY also dropped
+    // rows with no origin organization (21% of the view); the null check keeps exactly that behaviour.
+    if (!showDealers && dealerIds.length > 0) {
+      query = query.not("origin_organization_id", "is", null);
     }
 
     // Quality floor
@@ -249,18 +319,7 @@ Deno.serve(async (req) => {
 
     // ----- User Filters -----
 
-    // Definition membership remains in force when a visitor narrows or resets
-    // the feed. Keyword membership is OR within the definition, AND with user filters.
-    if (body.segment_id) {
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.segment_id)) {
-        return json({ error: "Invalid segment id" }, 400);
-      }
-      const { data: segment, error: segmentError } = await supabase
-        .from("market_segments_index")
-        .select("year_min, year_max, makes, model_keywords")
-        .eq("segment_id", body.segment_id).maybeSingle();
-      if (segmentError) return json({ error: "Segment definition unavailable" }, 503);
-      if (!segment) return json({ error: "Segment not found" }, 404);
+    if (segment) {
       if (segment.year_min != null) query = query.gte("year", segment.year_min);
       if (segment.year_max != null) query = query.lte("year", segment.year_max);
       const safe = (value: string) => value.replace(/[%_"\\]/g, "");
@@ -340,19 +399,25 @@ Deno.serve(async (req) => {
       query = query.gte("created_at", yesterday);
     }
 
+    // discovery_source values are matched exactly (in / not.in), never with LIKE, so "_" is a literal:
+    // stripping it turned facebook_marketplace into facebookmarketplace and matched nothing. Keep only
+    // characters real source keys use; each value is double-quoted inside the PostgREST list.
+    const sourceKey = (s: string) => s.replace(/[^A-Za-z0-9 ._&-]/g, "").trim();
+    const sourceList = (xs: string[]) => xs.map((x) => `"${x}"`).join(",");
+
     if (body.excluded_sources && body.excluded_sources.length > 0) {
-      for (const src of body.excluded_sources) {
-        const safe = src.replace(/[%_'"\\]/g, "");
-        if (safe) {
-          query = query.neq("discovery_source", safe === "dealer_sites" ? "dealer_site" : safe === "dealer_listings" ? "dealer_listing" : safe);
-        }
+      const excluded = body.excluded_sources
+        .map(sourceKey)
+        .filter(Boolean)
+        .map((s) => (s === "dealer_sites" ? "dealer_site" : s === "dealer_listings" ? "dealer_listing" : s));
+      if (excluded.length > 0) {
+        // neq drops NULL discovery_source rows; hiding one source must not hide unsourced rows.
+        query = query.or(`discovery_source.is.null,discovery_source.not.in.(${sourceList(excluded)})`);
       }
     }
 
     if (body.included_sources && body.included_sources.length > 0) {
-      const safeSources = body.included_sources
-        .map((s) => s.replace(/[%_'"\\]/g, ""))
-        .filter(Boolean);
+      const safeSources = body.included_sources.map(sourceKey).filter(Boolean);
       if (safeSources.length > 0) {
         query = query.in("discovery_source", safeSources);
       }
@@ -370,27 +435,75 @@ Deno.serve(async (req) => {
       }
     }
 
+    return query;
+    };
+
     // ----- Keyset pagination -----
-    if (body.cursor) {
-      const [cursorVal, cursorId] = body.cursor.split("::");
-      if (cursorVal && cursorId) {
-        if (ascending) {
-          query = query.or(
-            `${sortDef.column}.gt.${cursorVal},and(${sortDef.column}.eq.${cursorVal},vehicle_id.gt.${cursorId})`,
-          );
-        } else {
-          query = query.or(
-            `${sortDef.column}.lt.${cursorVal},and(${sortDef.column}.eq.${cursorVal},vehicle_id.gt.${cursorId})`,
+    const [cursorVal, cursorId] = (body.cursor ?? "").split("::");
+    // deno-lint-ignore no-explicit-any
+    // Reads limit + 1 rows of one keyset stream, dropping dealer rows (585 of 805,000 on 2026-12-03). A page that
+    // lost rows to dealers reads on from its last fetched row, at most 4 reads, so a dealer run never ends the feed.
+    const dealerSet = new Set(!showDealers ? dealerIds : []);
+    // deno-lint-ignore no-explicit-any
+    const page = async (build: () => any, column: string): Promise<{ data: any[] | null; error: any }> => {
+      // deno-lint-ignore no-explicit-any
+      const kept: any[] = [];
+      let after: [string, string] | null = cursorVal && cursorId ? [cursorVal, cursorId] : null;
+      for (let read = 0; read < 4; read++) {
+        let q = build().order(column, { ascending }).order("vehicle_id", { ascending: true });
+        if (after) {
+          q = q.or(
+            `${column}.${ascending ? "gt" : "lt"}.${after[0]},and(${column}.eq.${after[0]},vehicle_id.gt.${after[1]})`,
           );
         }
+        const want = limit + 1 - kept.length;
+        const res = await q.limit(want);
+        if (res.error) return { data: null, error: res.error };
+        // deno-lint-ignore no-explicit-any
+        const got: any[] = res.data ?? [];
+        for (const row of got) if (!dealerSet.has(row.origin_organization_id)) kept.push(row);
+        const last = got[got.length - 1];
+        if (got.length < want || kept.length > limit || last?.[column] == null) break;
+        after = [String(last[column]), String(last.vehicle_id)];
       }
-    }
+      return { data: kept, error: null };
+    };
 
-    query = query.limit(limit + 1);
+    // "newest" (descending) is two keyset streams merged on one key. A lot whose end is still ahead has no market
+    // event yet, so it is keyed by when it was listed (created_at); every other row by event_at. Ordered by event_at
+    // alone, the ~2,300 open lots that end up to 14 days out sat above every classified listed today (measured
+    // 2026-12-02: today's craigslist rows began on page ~47 of the default feed).
+    const nowIso = new Date().toISOString();
+    const splitNewest = sortKey === "newest" && !ascending;
+    const nowMicros = tsMicros(nowIso);
+    // An open lot is one the view's last refresh still calls auction_live, or whose end is ahead. A lot that ended since
+    // that refresh has no recorded outcome yet, so it stays keyed by its listing until the next refresh dates its end
+    // (2026-12-02 16:23 UTC: 77 such ebay-motors rows, ended 3-14 min earlier, filled page 1 as "LIVE · ENDED").
+    // deno-lint-ignore no-explicit-any
+    const isOpen = (row: any): boolean =>
+      row.sale_status === "auction_live" || (!!row.event_at && tsMicros(row.event_at) > nowMicros);
+    // deno-lint-ignore no-explicit-any
+    const keyOf = (row: any): string =>
+      splitNewest && isOpen(row) ? row.created_at : (row[sortDef.column] ?? "");
 
     // ----- Execute main query -----
     let rows: any[];
-    const { data: rawRows, error: queryError } = await query;
+    let queryError: any = null;
+    if (splitNewest) {
+      const [ended, open] = await Promise.all([
+        page(() => buildBase().lte("event_at", nowIso).or("sale_status.is.null,sale_status.neq.auction_live"), "event_at"),
+        page(() => buildBase().or(`event_at.gt.${nowIso},sale_status.eq.auction_live`), "created_at"),
+      ]);
+      queryError = ended.error ?? open.error;
+      rows = [...(ended.data ?? []), ...(open.data ?? [])].sort((a, b) => {
+        const d = tsMicros(keyOf(b)) - tsMicros(keyOf(a));
+        return d !== 0 ? d : (a.vehicle_id < b.vehicle_id ? -1 : a.vehicle_id > b.vehicle_id ? 1 : 0);
+      });
+    } else {
+      const res = await page(buildBase, sortDef.column);
+      queryError = res.error;
+      rows = res.data ?? [];
+    }
 
     if (queryError) {
       const isTimeout = queryError.message?.includes("timeout") ||
@@ -404,8 +517,6 @@ Deno.serve(async (req) => {
         console.error("[feed-query] Query error:", queryError);
         return json({ error: queryError.message }, 500);
       }
-    } else {
-      rows = rawRows ?? [];
     }
     const hasMore = rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
@@ -535,8 +646,7 @@ Deno.serve(async (req) => {
     let next_cursor: string | null = null;
     if (hasMore && items.length > 0) {
       const lastItem = items[items.length - 1] as any;
-      const sortVal = lastItem[sortDef.column] ?? "";
-      next_cursor = `${sortVal}::${lastItem.vehicle_id}`;
+      next_cursor = `${keyOf(lastItem)}::${lastItem.vehicle_id}`;
     }
 
     // ----- Stats (cached module-level) -----

@@ -36,8 +36,7 @@ struct WorkConsoleView: View {
                         Button {
                             showPaperwork = true
                         } label: {
-                            // Title + symbol: the side bar shows the symbol, overflow shows both.
-                            Label("Paperwork", systemImage: "doc.viewfinder")
+                            Image(systemName: "doc.viewfinder")
                         }
                         .accessibilityLabel("Paperwork")
                     }
@@ -45,7 +44,7 @@ struct WorkConsoleView: View {
                         Button {
                             showAccount = true
                         } label: {
-                            Label("Account", systemImage: "person.circle")
+                            Image(systemName: "person.circle")
                         }
                         .accessibilityLabel("Account")
                     }

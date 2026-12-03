@@ -1,6 +1,9 @@
 {
   "about": "Personal-looking columns that anon or authenticated may read through an open path, each with the reason it is public. Read by scripts/guardrails/no-pii-exposure.mjs. Reviewed 2026-10-19 (SEC3) against live; populations are dated counts. audience omitted = both anon and authenticated.",
   "entries": [
+    { "table": "us_zip3_points", "columns": ["latitude", "longitude"], "why": "Reference geography, not a person: the mean of Census 2020 Gazetteer ZCTA internal points per three-digit ZIP prefix (20261203020500)." },
+    { "table": "us_zctas", "columns": ["latitude", "longitude"], "why": "Reference geography, not a person: the Census 2020 Gazetteer internal point of each ZCTA (20261203020500)." },
+    { "table": "classified_asks_live", "columns": ["latitude", "longitude"], "why": "Live classified ask fold (20261203051500): the listing's own location (a public listing page), rounded to 0.01 degree, taken only from vehicle_location_observations rows anon already reads (source_type listing, confidence >= 0.50) of public vehicles; classified_ask_board has returned the same rounded point since 20261013233000." },
     { "table": "organizations", "columns": ["address", "email", "latitude", "longitude", "legal_name", "phone", "zip_code"], "why": "Business contact details and location of organizations (businesses), public by doctrine; tax_id is withheld by column grant (20261020141000)." },
     { "table": "businesses", "columns": ["address", "email", "latitude", "longitude", "legal_name", "phone", "zip_code"], "why": "Compatibility view over organizations; same business contact details." },
     { "table": "organizations_compat", "columns": ["address", "email", "latitude", "longitude", "phone", "zip"], "why": "Compatibility view over organizations; same business contact details." },

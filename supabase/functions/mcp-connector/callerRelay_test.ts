@@ -54,6 +54,9 @@ Deno.test("submit_observation: owner_confirmed stays for the owner, is dropped f
   const service = await scopedObservation(rpc, SERVICE, args);
   assert((service.body.structured_data as Record<string, unknown>).owner_confirmed === true && service.body.submitted_by_user_id === OWNER,
     "the service key lost its fields");
+  assert(typeof stranger.body.observed_at === "string" && !Number.isNaN(Date.parse(stranger.body.observed_at as string)), "observed_at not defaulted");
+  const given = await scopedObservation(rpc, strangerKey, { ...args, observed_at: "2026-01-02T03:04:05Z", source_identifier: "r-1", confidence_score: 0 });
+  assert(given.body.observed_at === "2026-01-02T03:04:05Z" && given.body.source_identifier === "r-1" && given.body.confidence_score === 0, "observed_at/source_identifier/confidence not passed");
   const before = asked.length;
   const none = await scopedObservation(rpc, strangerKey, { ...args, structured_data: { a: 1 } });
   assert(!none.ownerConfirmedDropped && asked.length === before, "an observation without a sign-off asked for the vehicle right");

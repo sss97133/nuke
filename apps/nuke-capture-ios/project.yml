@@ -69,9 +69,7 @@ targets:
         # Package.swift: PhotoKit's observer/callback surface predates strict
         # Sendable checking. All mutable state is main-actor-confined by hand.
         SWIFT_VERSION: "5.0"
-        # iPhone and iPad (owner decision, 2026-11-30): the sidebar-first navigation adapts to every size,
-        # so iPad gets the sidebar instead of the iPhone-compatibility window.
-        TARGETED_DEVICE_FAMILY: "1,2"
+        TARGETED_DEVICE_FAMILY: "1"          # iPhone only — keep review surface small
         CODE_SIGN_STYLE: Automatic
         # Owner sets Team in Xcode after `xcodegen generate` (see header).
         ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -110,15 +108,8 @@ targets:
             CFBundleURLSchemes:
               - ag.nuke.capture
         UILaunchScreen: {}                    # empty dict = system launch screen, full-size rendering
-        # Portrait and landscape (owner decision, 2026-11-30): iPhone Duo opens wide and rotates in every
-        # pose, so a portrait lock would letterbox the inner display. iPad supports all four (multitasking).
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
-        UISupportedInterfaceOrientations~ipad:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         # ── Photo library (read) ── the ONLY sensitive permission this app asks for.
@@ -182,7 +173,7 @@ targets:
         MARKETING_VERSION: "1.2.0"
         CURRENT_PROJECT_VERSION: 33
         SWIFT_VERSION: "5.0"
-        TARGETED_DEVICE_FAMILY: "1,2"         # matches the host app (embedded extensions share its families)
+        TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         SKIP_INSTALL: YES

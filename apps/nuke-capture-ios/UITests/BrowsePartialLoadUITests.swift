@@ -20,7 +20,7 @@ final class BrowsePartialLoadUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Classified listings couldn't load."].waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertEqual(app.staticTexts["browse-source-failure-detail"].label, "No network connection.")
         XCTAssertTrue(app.staticTexts["Fixture auction"].exists)
-        let endLine = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "End of these results")).firstMatch
+        let endLine = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "End of unseen listings")).firstMatch
         XCTAssertFalse(endLine.exists)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "browse-partial-source"; shot.lifetime = .keepAlways; add(shot)
         app.buttons["Retry Browse"].tap()
@@ -61,9 +61,11 @@ final class BrowsePartialLoadUITests: XCTestCase {
         let app = open("browse-partial-empty-persistent")
         XCTAssertTrue(app.staticTexts["Some cars couldn't load"].waitForExistence(timeout: 20), app.debugDescription)
         app.buttons["Tune Browse"].tap()
-        let toggle = app.switches["Limit model years"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription); toggle.tap()
+        let live = app.buttons["Live"]
+        XCTAssertTrue(live.waitForExistence(timeout: 10), app.debugDescription)
+        live.tap()
         app.buttons["Apply"].tap()
+        XCTAssertTrue(app.buttons["Remove Live filter"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Some cars couldn't load"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Auction listings couldn't load.")).firstMatch.exists)
         XCTAssertFalse(app.staticTexts["Nothing matches your tuning"].exists)

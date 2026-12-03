@@ -221,7 +221,8 @@ jobs:
           # 27253881558 mid-CREATE INDEX. 120s is the Hard Rule #12 ceiling;
           # anything heavier (indexes on 30GB+ tables) must be pre-built
           # CONCURRENTLY so the migration's IF NOT EXISTS no-ops.
-          PGOPTIONS: -c statement_timeout=120s
+          # Not PGOPTIONS: the pooler drops startup options (run 46894404416), so
+          # scripts/ci/psql-session.sh SETs it in the session instead.
         run: |
           if [ ! -s /tmp/migrations.txt ]; then echo "no migrations to apply"; exit 0; fi
           sort /tmp/migrations.txt | while read -r f; do
@@ -245,9 +246,20 @@ jobs:
               echo "❌ $f is listed as already applied but its proof ($proof) is not in the database"; exit 1
             fi
             echo "═══ applying $f"
-            psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f "$f"
+            bash scripts/ci/psql-session.sh 120s - "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f "$f"
           done
           echo "✅ migrations applied"
+
+      - name: Session timeouts reach the apply session
+        # The pooler drops PGOPTIONS startup options; this prints what the same wrapper the apply step
+        # uses leaves in the session, and fails if it is not the 120s the apply step asks for.
+        if: steps.db.outputs.url != ''
+        env:
+          SUPABASE_DB_URL: ${{ steps.db.outputs.url }}
+        run: |
+          got="$(bash scripts/ci/psql-session.sh 120s 1s "$SUPABASE_DB_URL" -X -qAt -c "SELECT current_setting('statement_timeout') || ' ' || current_setting('lock_timeout')" | tail -1)"
+          echo "session statement_timeout / lock_timeout: $got"
+          [ "$got" = "2min 1s" ] || { echo "::error title=Session timeouts::expected '2min 1s', got '$got'"; exit 1; }
 
       - name: Every writing function refuses anonymous callers
         # A function that writes to the database must call requireWriteAuth
@@ -286,7 +298,6 @@ jobs:
       - name: Activate installed retained VIN intake
         env:
           SUPABASE_DB_URL: ${{ steps.db.outputs.url }}
-          PGOPTIONS: -c statement_timeout=10s -c lock_timeout=1s
         run: |
           # Initial intake needs both owners; the batch increase needs its
           # matching worker. These migrations pause the job until the exact
@@ -318,12 +329,11 @@ jobs:
             echo 'Retained VIN intake remains paused: deployment DB unavailable.'
             exit 1
           fi
-          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -c 'SELECT public.activate_retained_vin_reference_intake();'
+          bash scripts/ci/psql-session.sh 10s 1s "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -c 'SELECT public.activate_retained_vin_reference_intake();'
 
       - name: Activate installed retained listing property intake
         env:
           SUPABASE_DB_URL: ${{ steps.db.outputs.url }}
-          PGOPTIONS: -c statement_timeout=10s -c lock_timeout=1s
         run: |
           if ! grep -Fxq 'supabase/migrations/20261008071324_retained_listing_property_intake.sql' /tmp/migrations.txt &&
              ! grep -Fxq 'supabase/migrations/20261008104856_raise_retained_listing_batch_ceiling.sql' /tmp/migrations.txt &&
@@ -342,12 +352,11 @@ jobs:
             echo 'Retained listing intake remains paused: canonical owner or database unavailable.'
             exit 1
           fi
-          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -c 'SELECT public.activate_retained_listing_property_intake();'
+          bash scripts/ci/psql-session.sh 10s 1s "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -c 'SELECT public.activate_retained_listing_property_intake();'
 
       - name: Activate installed direct protected sale drain
         env:
           SUPABASE_DB_URL: ${{ steps.db.outputs.url }}
-          PGOPTIONS: -c statement_timeout=10s -c lock_timeout=1s
         run: |
           if ! grep -Fxq 'supabase/migrations/20261008111928_stage_direct_bat_sale_queue_drain.sql' /tmp/migrations.txt &&
              ! grep -Fxq 'supabase/migrations/20261008133638_tune_retained_sale_parallel_throughput.sql' /tmp/migrations.txt; then
@@ -359,7 +368,7 @@ jobs:
             exit 1
           fi
           # Deployment-owner SQL only; no new API-role activation or raw writes.
-          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 <<'SQL'
+          bash scripts/ci/psql-session.sh 10s 1s "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -f - <<'SQL'
           DO $activate$
           DECLARE j bigint;cmd_hash text;claim_hash text;rate integer;
           BEGIN
@@ -392,12 +401,11 @@ jobs:
         if: steps.db.outputs.url != ''
         env:
           SUPABASE_DB_URL: ${{ steps.db.outputs.url }}
-          PGOPTIONS: -c statement_timeout=30s
         run: |
-          if [ "$(psql "$SUPABASE_DB_URL" -X -qAt -c "SELECT to_regprocedure('public.source_species_gaps()') IS NOT NULL")" != t ]; then
+          if [ "$(bash scripts/ci/psql-session.sh 30s - "$SUPABASE_DB_URL" -X -qAt -c "SELECT to_regprocedure('public.source_species_gaps()') IS NOT NULL")" != t ]; then
             echo "source_species_gaps() not installed yet"; exit 0
           fi
-          gaps="$(psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -qAt -F ' | ' -c 'SELECT slug, category, holds FROM public.source_species_gaps()')"
+          gaps="$(bash scripts/ci/psql-session.sh 30s - "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -qAt -F ' | ' -c 'SELECT slug, category, holds FROM public.source_species_gaps()')"
           if [ -n "$gaps" ]; then
             echo "::error title=Source without species::these sources hold data but carry no species with evidence (see .claude/rules/extraction.md, Source species):"
             echo "$gaps"

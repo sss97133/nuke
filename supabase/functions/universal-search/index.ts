@@ -8,6 +8,24 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { candidatePage, preservePrimaryPage, MAX_SEARCH_OFFSET, type VehicleSource } from './pagination.ts';
+import { parseRegionQuery, stateCode, type RegionQuery } from './regionQuery.ts';
+
+// Only a user's session JWT can name a user. A signed-out visitor sends the publishable key (not a JWT) or the legacy
+// anon JWT; asking Auth about those always fails and costs a round trip on every signed-out search. The payload is read
+// unverified, and only to skip that lookup: a forged role can only lose the owned-vehicle boost, never gain one.
+export function mayBeUserSession(token: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return payload?.role !== 'anon' && payload?.role !== 'service_role';
+  } catch {
+    return false;
+  }
+}
+
+// search_vehicles_region clamps p_offset to 2000; a later page would repeat the last one.
+const REGION_MAX_OFFSET = 2000;
 import {
   checkRateLimit,
   getClientIp,
@@ -235,7 +253,7 @@ Deno.serve(async (req) => {
     // ── Extract authenticated user's vehicle IDs for boosting ────────────────
     let userVehicleIds: Set<string> = new Set();
     const authHeader = req.headers.get('authorization') || '';
-    if (authHeader.startsWith('Bearer ')) {
+    if (authHeader.startsWith('Bearer ') && mayBeUserSession(authHeader.replace('Bearer ', ''))) {
       const token = authHeader.replace('Bearer ', '');
       try {
         // This public function runs without gateway JWT verification. Only the
@@ -272,7 +290,7 @@ Deno.serve(async (req) => {
     const bodyStyleFilter: string | undefined = urlParams.get('body_style') || (body as any).body_style || undefined;
 
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > MAX_SEARCH_OFFSET || !Number.isSafeInteger(limit) || limit < 1 ||
-      (requestedSource != null && !['ranked', 'direct', 'ilike', 'year'].includes(requestedSource))) {
+      (requestedSource != null && !['ranked', 'direct', 'ilike', 'year', 'region'].includes(requestedSource))) {
       return new Response(JSON.stringify({ success: false, error: 'Invalid search pagination; offset must be between 0 and 10000', results: [] }),
         { status: 400, headers: { ...corsHeaders, ...rlHeaders, 'Content-Type': 'application/json' } });
     }
@@ -438,6 +456,76 @@ Deno.serve(async (req) => {
         metadata: { url: trimmedQuery },
         search_time_ms: Date.now() - startTime
       }), { headers: { ...corsHeaders, ...rlHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    // ============================================
+    // REGION SEARCH - "Ford Bronco in Texas", "trucks within 100 mi of 89101"
+    // ============================================
+    // A region phrase (or location=<state>) goes to search_vehicles_region over vehicle_place_search, the fold of each
+    // vehicle's newest listing place. A city the reader cannot place falls through to the ordinary search below, so
+    // "Ford Bronco in red" still finds Broncos.
+    const wantsVehicles = !types || types.includes('vehicle');
+    const region: RegionQuery | null = queryType === 'text' && wantsVehicles
+      ? (parseRegionQuery(trimmedQuery) ?? (locationFilter && stateCode(locationFilter)
+          ? { words: trimmedQuery, state: stateCode(locationFilter)! } : null))
+      : null;
+    if (requestedSource === 'region' && !region) {
+      return new Response(JSON.stringify({ success: false, error: 'Search pagination source does not match query', results: [] }),
+        { status: 400, headers: { ...corsHeaders, ...rlHeaders, 'Content-Type': 'application/json' } });
+    }
+    if (region && (requestedSource == null || requestedSource === 'region')) {
+      const regionLimit = Math.min(sanitizedLimit, 100);
+      const { data: rr, error: rErr } = await supabase.rpc('search_vehicles_region', {
+        p_query: region.words || null, p_state: region.state ?? null, p_zip: region.zip ?? null,
+        p_city: region.city ?? null, p_radius_mi: region.radiusMi ?? null,
+        p_limit: regionLimit, p_offset: offset,
+      });
+      if (!rErr && rr && Array.isArray(rr.vehicles)) {
+        // The reader pages its own ordered set: it caps a page at 100 (rr.limit) and an offset at 2000, and drops a row
+        // whose vehicle is no longer public after paging. So the next page starts a full window on, and its total says
+        // whether more exist.
+        const served = Math.min(regionLimit, typeof rr.limit === 'number' ? rr.limit : regionLimit);
+        const rows = rr.vehicles.slice(0, served);
+        const hasMore = typeof rr.total === 'number' ? offset + served < rr.total : rr.vehicles.length >= served;
+        const regionResults: SearchResult[] = rows.map((v: any, i: number) => {
+          const where = [v.city, v.state].filter(Boolean).join(', ');
+          const dist = v.distance_mi != null ? `${v.distance_mi} mi` : null;
+          return {
+            id: v.id,
+            type: 'vehicle' as const,
+            title: [v.year, v.make, v.model].filter(Boolean).join(' ') || 'Vehicle',
+            subtitle: [where, dist, v.source].filter(Boolean).join(' · '),
+            image_url: v.primary_image_url || undefined,
+            relevance_score: 1 - i / 1000,
+            metadata: {
+              year: v.year, make: v.make, model: v.model, trim: v.trim,
+              asking_price: v.asking_price, sale_price: v.sale_price,
+              city: v.city, state: v.state, location: where || undefined,
+              distance_mi: v.distance_mi, place_source: v.source, listed_at: v.listed_at,
+              listing_url: v.listing_url, place_precision: v.place_precision,
+            },
+          };
+        });
+        const nextOffset = hasMore && offset + served <= REGION_MAX_OFFSET ? offset + served : null;
+        return new Response(JSON.stringify({
+          success: true,
+          results: regionResults,
+          query_type: 'text',
+          total_count: rr.total ?? null,
+          meta: {
+            total_count: rr.total ?? null, returned_count: regionResults.length, offset, limit: regionLimit,
+            has_more: hasMore, next_offset: nextOffset, pagination_limited: hasMore && nextOffset === null,
+            vehicle_source: 'region', region: rr.region, by_source: rr.by_source,
+            unplaced_in_state: rr.unplaced_in_state ?? null, as_of: rr.as_of, reader: rr.reader,
+          },
+          search_time_ms: Date.now() - startTime,
+        }), { headers: { ...corsHeaders, ...rlHeaders, 'Content-Type': 'application/json' } });
+      }
+      if (requestedSource === 'region') {
+        return new Response(JSON.stringify({ success: false, error: rErr?.message || 'Region search failed', results: [] }),
+          { status: rErr?.code === '22023' ? 400 : 500, headers: { ...corsHeaders, ...rlHeaders, 'Content-Type': 'application/json' } });
+      }
+      // Not a place the reader knows (or the reader failed): the ordinary search runs on the whole query.
     }
 
     // ============================================

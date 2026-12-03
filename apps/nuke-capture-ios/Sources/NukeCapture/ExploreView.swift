@@ -8,11 +8,6 @@
 // SEARCH (≥2 chars): the existing vehicles query → a photo grid of individuals,
 //   plus a COHORT row that pushes CohortTerminalView (the reverse-DSO instrument).
 // Cells/rows PUSH via .navigationDestination — back chevron, never a dead-end.
-//
-// SIDEBAR-FIRST (iPhone Duo phase 1, 2026-11-30): each lens is its own system Tab (MainTabView), so
-// the side bar / tab bar / sidebar switches lenses and Nuke draws no segmented control. One ExploreView
-// per lens: Browse, Auctions, Map and Trends land on their market read; Search is the universal-search
-// door (the Search tab). The fields live in NukeNavigationModel so a fold or rotation keeps them.
 // Reuses VehicleHeaderRow + CohortTerminalView. anon client only (explore-without-auth).
 
 import SwiftUI
@@ -68,32 +63,17 @@ struct MarketMake: Decodable, Identifiable {
 }
 
 struct ExploreView: View {
-    /// Which market read this tab shows (one Tab per lens in MainTabView).
-    let lens: MarketLens
-    @Environment(NukeNavigationModel.self) private var nav
-
-    /// The lens's own field, kept in the navigation model: Search's query, the Map's ZIP-or-car.
-    /// Browse, Auctions and Trends have no field (search is its own tab).
-    private var query: String {
-        get {
-            switch lens {
-            case .search: return nav.searchQuery
-            case .map: return nav.mapQuery
-            default: return ""
-            }
-        }
-        nonmutating set {
-            switch lens {
-            case .search: nav.searchQuery = newValue
-            case .map: nav.mapQuery = newValue
-            default: break
-            }
-        }
-    }
-    private var queryBinding: Binding<String> {
-        Binding(get: { query }, set: { query = $0 })
-    }
-
+    @State private var query: String = {
+        #if DEBUG
+        // Screenshot loop: NUKE_DEBUG_EXPLORE_QUERY="k5 blazer" lands on the search
+        // results deterministically (same NUKE_DEBUG_* convention; DEBUG only).
+        if let q = ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_QUERY"], !q.isEmpty { return q }
+        #endif
+        return ""
+    }()
+    @State private var mapZIP: String?
+    @State private var mapSearchPresented = false
+    @State private var allAreas = false
     @State private var metros: [MarketMetro] = []
     @State private var results: [VehicleHeaderRow] = []
     @State private var loadingFeed = false
@@ -107,9 +87,32 @@ struct ExploreView: View {
     // The Worklight: report the stage, never a blank spinner; a stall reads as an
     // honest failure with retry, never "nothing here".
     @State private var feedStage = "Reading the market…"
+    // Landing has two lenses on the SAME market: the metro list (where) and the
+    // treemap (what, by volume). Both drill into the cohort terminal.
+    @State private var landingMode: LandingMode = {
+        #if DEBUG
+        // Screenshot loop: NUKE_DEBUG_EXPLORE_MODE=pulse roots straight on the treemap
+        // (matches the NUKE_DEBUG_* deep-link pattern; DEBUG only, never ships).
+        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "pulse" { return .treemap }
+        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "live" { return .live }
+        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "feed" { return .feed }
+        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "listings" { return .listings }
+        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "map" { return .map }
+        #endif
+        // Land where the web Market tab lands: the open board, the one population with a
+        // recorded clock (market_pulse_live). Map, Pulse and Listings stay one tap away.
+        // Land on the passive picture feed (live lots + new classifieds); the lenses
+        // stay one tap away in the toggle.
+        return .feed
+    }()
+    enum LandingMode: Hashable { case metros, treemap, map, live, listings, feed }
+    private static let sections: [(mode: LandingMode, title: String, symbol: String)] = [
+        (.feed, "Browse", "rectangle.grid.2x2"), (.map, "Map", "map"),
+        (.treemap, "Trends", "chart.xyaxis.line"), (.live, "Auctions", "hammer"),
+        (.listings, "For sale", "tag")
+    ]
 
-    // Two big photos across, 12pt gutters — the SEARCH-results grid. Photos lead; names sit beneath.
-    private let columns = [GridItem(.flexible(), spacing: NukeSpace.md), GridItem(.flexible(), spacing: NukeSpace.md)]
+    @Environment(\.dynamicTypeSize) private var resultTypeSize
 
     /// Search is active once the user types ≥2 chars: the landing (market pulse)
     /// gives way to the search-into-individuals grid + cohort.
@@ -117,9 +120,9 @@ struct ExploreView: View {
         let term = query.trimmingCharacters(in: .whitespaces)
         // Keep ZIP entry on the map, including intermediate digits while typing.
         // Vehicle searches still use the established result/cohort destinations.
-        if lens == .map && !term.isEmpty && term.count <= 10 &&
+        if landingMode == .map && mapZIP != nil && !allAreas { return false }
+        if landingMode == .map && !allAreas && !term.isEmpty && term.count <= 10 &&
             term.allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "-" }) { return false }
-        guard lens == .search || lens == .map else { return false }
         return term.count >= 2
     }
 
@@ -259,40 +262,31 @@ struct ExploreView: View {
         return false
     }
 
-    /// Whether this lens is the destination on screen (the Browse tab also carries the narrow bar's lens).
-    private var isOnScreen: Bool {
-        switch lens {
-        case .search: return nav.destination == .search
-        case .map: return nav.destination == .map || (nav.narrowTabBar && nav.destination == .browse)
-        default: return true
-        }
-    }
-
     var body: some View {
         NavigationStack {
             Group {
-                if isSearching {
-                    searchResults
-                } else if lens == .search {
-                    searchStart
+                if landingMode == .map {
+                    mapLanding
+                        .navigationTitle("")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .searchable(text: Binding(get: { query }, set: { text in
+                            // Dismissing system search also clears its field. Keep the term
+                            // driving the selected ZIP and results until the next edit.
+                            if mapSearchPresented { query = text }
+                        }), isPresented: $mapSearchPresented, placement: .toolbar, prompt: "ZIP code or car")
+                        .onSubmit(of: .search) { mapSearchPresented = false }
+                        .searchToolbarBehavior(.minimize)
+                        .searchPresentationToolbarBehavior(.avoidHidingContent)
+                        .toolbarBackgroundVisibility(.hidden, for: .navigationBar, .tabBar)
                 } else {
-                    marketLanding
+                    Group {
+                        if isSearching { searchResults } else { marketLanding }
+                    }
+                    .navigationTitle("Explore")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .searchable(text: $query, prompt: "Search cars: year, make or model")
                 }
             }
-            .navigationTitle(lens.title)
-            .navigationBarTitleDisplayMode(.inline)
-            // The search field lives in the navigation bar, so the bar stays visible:
-            // hiding it on the landing hid search entirely.
-            // Reclaim the title bar on the landing — the tab already says "Explore",
-            // and the Map/Pulse toggle is the real header. (Restored while searching so
-            // the search field keeps its chrome.)
-            // The navigation bar stays visible: .searchable lives in it, so hiding it on the
-            // landing hid the ONLY search field (the Map's "search a ZIP" prompt and vehicle
-            // search were unreachable until something else set the query).
-            // Only the tab on screen carries its field: a .searchable kept alive in a background tab
-            // fights the visible tab's field (Garage's) for first responder and the keyboard loops.
-            .modifier(LensSearchField(lens: lens, text: queryBinding, active: isOnScreen))
-            .modifier(MarketTitleMenu(lens: lens))
             .navigationDestination(for: VehicleHeaderRow.self) { v in
                 // PUSH (back chevron) — kills the Done-only dead-end.
                 VehicleDetailView(vehicleId: v.id.uuidString.lowercased(),
@@ -323,7 +317,11 @@ struct ExploreView: View {
                                   injectedNodes: page.nodes,
                                   injectedTitle: page.title)
             }
-            .task(id: query) {
+            .task(id: landingMode) { if landingMode == .metros { await loadMetros() } }
+            .onChange(of: query) { _, value in
+                if value.isEmpty || (landingMode == .map && CountyLocationRow.zip(value) != nil) { allAreas = false }
+            }
+            .task(id: isSearching ? query : "") {
                 let term = query.trimmingCharacters(in: .whitespaces)
                 let request = beginSearch()
                 guard isSearching else { return }
@@ -334,25 +332,118 @@ struct ExploreView: View {
         }
     }
 
-    // ─── LANDING — one market read per tab, edge to edge ─────────────────────────
-    // The lenses used to share this screen behind a floating segmented toggle; each is now its own Tab,
-    // so the read runs to the safe area with no chrome of Nuke's own above it.
-    @ViewBuilder private var marketLanding: some View {
-        switch lens {
-        // The open board from market_pulse_live + new classifieds; "For sale" is its filter.
-        case .browse:   ExploreFeedView()
-        // The live board by clock, the reader the web Market tab stands on.
-        case .auctions: LiveBoardView()
-        case .map:      MarketMapView(query: queryBinding)
-        case .trends:   MarketTreemapView()
-        case .search:   searchStart
+    private var mapLanding: some View {
+        GeometryReader { geometry in
+            let rail = usesSideRail(geometry.size)
+            ZStack(alignment: .topLeading) {
+                marketLanding.accessibilityHidden(isSearching)
+                if isSearching {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let mapZIP {
+                            Button { allAreas = false } label: {
+                                Label("Back to ZIP \(mapZIP)", systemImage: "chevron.backward")
+                            }
+                            .buttonStyle(.glass).padding(.horizontal, NukeSpace.lg)
+                        }
+                        searchResults
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(.background)
+                }
+            }
+            .toolbar {
+                if !rail || isSearching {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu {
+                            Picker("Explore section", selection: Binding(get: { landingMode }, set: selectSection)) {
+                                ForEach(Self.sections, id: \.mode) { section in
+                                    Label(section.title, systemImage: section.symbol).tag(section.mode)
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("Map")
+                                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                            }
+                        }
+                        .menuIndicator(.hidden)
+                        .accessibilityLabel("Explore section, Map")
+                        .accessibilityIdentifier("explore.map.sections")
+                    }
+                }
+                DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
+            }
         }
     }
 
-    /// The Search tab before a query: what the door finds.
-    private var searchStart: some View {
-        NukeEmptyState(icon: "magnifyingglass", title: "Search Nuke",
-                       message: "Cars by year, make or model, plus the organizations and people behind them.")
+    private func selectSection(_ mode: LandingMode) {
+        guard mode != landingMode else { return }
+        if landingMode == .map {
+            query = ""
+            allAreas = false
+        }
+        landingMode = mode
+    }
+
+    private func usesSideRail(_ size: CGSize) -> Bool {
+        size.width >= 600 && size.width > size.height && !resultTypeSize.isAccessibilitySize
+    }
+
+    private var marketLanding: some View {
+        GeometryReader { geometry in
+            let rail = usesSideRail(geometry.size)
+            let top: CGFloat = rail ? 4 : 52
+            ZStack(alignment: rail ? .trailing : .top) {
+                Group {
+                    switch landingMode {
+                    case .metros: metroList
+                    case .map: MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas, searchAll: { allAreas = true })
+                    case .treemap: MarketTreemapView()
+                    case .feed: ExploreFeedView().padding(.top, top)
+                    case .live: LiveBoardView().padding(.top, top)
+                    case .listings: CapturedListingsView().padding(.top, top)
+                    }
+                }
+                .environment(\.exploreHasSideRail, rail)
+                .padding(.trailing, rail ? 58 : 0)
+
+                if rail {
+                    ScrollView(.vertical) {
+                        VStack(spacing: 0) {
+                            ForEach(Self.sections, id: \.mode) { section in
+                                Button {
+                                    selectSection(section.mode)
+                                } label: {
+                                    Image(systemName: section.symbol)
+                                        .font(.body.weight(.semibold))
+                                        .frame(width: 44, height: 44)
+                                        .foregroundStyle(landingMode == section.mode ? Color.accentColor : .secondary)
+                                        .background {
+                                            if landingMode == section.mode {
+                                                Circle().fill(Color.accentColor.opacity(0.12)).padding(3)
+                                            }
+                                        }
+                                }
+                                .accessibilityLabel(section.title)
+                                .accessibilityIdentifier("explore.rail." + section.title)
+                                .accessibilityAddTraits(landingMode == section.mode ? .isSelected : [])
+                            }
+                        }.padding(3)
+                    }
+                    .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+                    .frame(width: 50, height: min(geometry.size.height, 226))
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.trailing, 4)
+                } else if landingMode != .map {
+                    Picker("View", selection: $landingMode) {
+                        ForEach(Self.sections, id: \.mode) { section in Text(section.title).tag(section.mode) }
+                    }
+                    .pickerStyle(.segmented)
+                    .glassEffect(.regular, in: .capsule)
+                    .padding(.horizontal, 12).padding(.top, 4)
+                }
+            }
+        }
     }
 
     // ─── The metro-list lens (the market pulse by metro) ─────────────────────────
@@ -400,56 +491,62 @@ struct ExploreView: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    // COHORT entry leads the results — pushes CohortTerminalView.
-                    if let c = cohort {
-                        NavigationLink(value: c) { cohortRow(c) }
-                            .buttonStyle(.plain)
-                            .padding(.horizontal, NukeSpace.lg).padding(.top, NukeSpace.sm)
-                    }
-                    if !actorHits.isEmpty { actorRows }
-                    // The denominator before the pictures: what this page is a window onto.
-                    if let m = searchMeta {
-                        Text(m.plainSentence)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, NukeSpace.lg).padding(.vertical, NukeSpace.sm)
-                    }
-                    LazyVGrid(columns: columns, spacing: NukeSpace.lg) {
-                        ForEach(results) { v in
-                            NavigationLink(value: v) { cell(v) }
+                    VStack(alignment: .leading, spacing: NukeSpace.sm) {
+                        // COHORT entry leads the results — pushes CohortTerminalView.
+                        if let c = cohort {
+                            NavigationLink(value: c) { cohortRow(c) }
                                 .buttonStyle(.plain)
+                                .padding(.horizontal, NukeSpace.lg).padding(.top, NukeSpace.sm)
+                        }
+                        if !actorHits.isEmpty { actorRows }
+                        ExploreSearchResultGrid {
+                            ForEach(results) { v in
+                                NavigationLink(value: v) { ExploreSearchResultCard(vehicle: v) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, NukeSpace.lg)
+                        // The foot of the walk, as the web's search page ends it: the door's next page
+                        // when it says one exists, the refine line when the door capped the walk, and
+                        // the web's own failure sentence when a page did not come (never a silent stop;
+                        // the button stays as the retry).
+                        if let m = searchMeta {
+                            VStack(spacing: 8) {
+                                if m.nextOffset != nil {
+                                    Button {
+                                        Task { await loadMoreResults() }
+                                    } label: {
+                                        if loadingMore { ProgressView() } else { Text("Show more cars") }
+                                    }
+                                    .buttonStyle(NukeSecondaryButtonStyle())
+                                    .disabled(loadingMore)
+                                } else if m.limited {
+                                    Text("Narrow your search to see more cars.")
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                                if let e = loadMoreError {
+                                    Text(e)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .id("more")
                         }
                     }
-                    .padding(.horizontal, NukeSpace.lg)
-                    // The foot of the walk, as the web's search page ends it: the door's next page
-                    // when it says one exists, the refine line when the door capped the walk, and
-                    // the web's own failure sentence when a page did not come (never a silent stop;
-                    // the button stays as the retry).
-                    if let m = searchMeta {
-                        VStack(spacing: 8) {
-                            if m.nextOffset != nil {
-                                Button {
-                                    Task { await loadMoreResults() }
-                                } label: {
-                                    if loadingMore { ProgressView() } else { Text("Show more cars") }
-                                }
-                                .buttonStyle(NukeSecondaryButtonStyle())
-                                .disabled(loadingMore)
-                            } else if m.limited {
-                                Text("Narrow your search to see more cars.")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if let e = loadMoreError {
-                                Text(e)
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if let meta = searchMeta, !results.isEmpty {
+                        HStack {
+                            Text(allAreas ? "All areas · " + meta.plainSentence : meta.plainSentence)
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            Spacer()
+                            if results.count > 1 { ExploreSearchDensityControl() }
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .id("more")
+                        .padding(.horizontal, NukeSpace.lg).padding(.vertical, 2)
+                        .background(.background)
                     }
                 }
                 .onChange(of: scrollToFootTick) { _, _ in proxy.scrollTo("more", anchor: .bottom) }
@@ -518,13 +615,6 @@ struct ExploreView: View {
         .contentShape(Rectangle())
     }
 
-    // ─── One vehicle tile — a big photo with the car's name beneath, never a void.
-    @ViewBuilder private func cell(_ v: VehicleHeaderRow) -> some View {
-        NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(v.primary_image_url, width: 600),
-                        name: NukeDisplay.vehicleName(year: v.year, make: v.make, model: v.model) ?? "Vehicle",
-                        detail: NukeDisplay.joined([v.city, v.state], separator: ", "), vehicleId: v.id.uuidString)
-    }
-
     // ─── Landing load — the market pulse. The 12s timeout races the fetch so a
     // stalled client request can never leave a dead spinner; retry-once self-heals
     // the cold-launch first call; dirty "Unknown" metros are dropped (honest geo).
@@ -563,8 +653,7 @@ struct ExploreView: View {
 
     // ─── Search — the web's door. universal-search owns public eligibility, the ranked
     // full-text reader, the year and ILIKE fallbacks and VIN/URL detection; the phone
-    // asks it the same question the site does: 100 hits a page, hits without a photo kept
-    // and sorted last (useSearchPage.ts), later pages on the door's next_offset with the
+    // keeps its ranked order, including vehicles without a photo. Later pages use the next_offset and
     // reader it chose on page one. The door counts no total for a text query, so none is shown.
     private func beginSearch() -> UUID {
         let request = searchRequests.begin()
@@ -590,10 +679,9 @@ struct ExploreView: View {
             // When someone searches "Mustang" or "911" they want cars, not BaT usernames like "MustangEd69".
             // Include actors only for queries that look like names (space-separated words without numbers
             // that don't match common vehicle terms).
-            let vehicleRows = res.results.compactMap(\.headerRow)
-            let looksLikeVehicle = !vehicleRows.isEmpty || Self.looksLikeVehicleQuery(term)
+            let rows = res.vehicleRows(for: term)
+            let looksLikeVehicle = !rows.isEmpty || Self.looksLikeVehicleQuery(term)
             actorHits = looksLikeVehicle ? [] : res.results.filter { $0.type == "organization" || $0.type == "external_identity" || ($0.type == "user" && UUID(uuidString: $0.id) != nil) }
-            let rows = Self.photosFirst(res.results.compactMap(\.headerRow))
             results = rows
             loadMoreError = nil
             searchMeta = SearchCoverage(query: term, rows: rows, meta: res.meta, milliseconds: res.search_time_ms)
@@ -634,9 +722,7 @@ struct ExploreView: View {
             else { throw URLError(.badServerResponse) }
             guard !Task.isCancelled, searchRequests.isCurrent(request), meta.query == searchMeta?.query,
                   query.trimmingCharacters(in: .whitespaces) == meta.query else { return }
-            // The web sorts photos first within each page and appends later pages in the door's order
-            // (useSearchPage.ts); re-sorting the whole walk had moved page one's photo-less hits to the end.
-            let page = Self.photosFirst(res.results.compactMap(\.headerRow).filter { hit in !results.contains { $0.id == hit.id } })
+            let page = res.vehicleRows(for: meta.query, excluding: Set(results.map(\.id)))
             results = results + page
             searchMeta = SearchCoverage(query: meta.query, rows: results, meta: m, milliseconds: res.search_time_ms)
         } catch {
@@ -646,11 +732,6 @@ struct ExploreView: View {
         }
     }
     private static let pageFailure = "More results could not be loaded. Try again."
-
-    /// The web's order within a page: hits with a photo first, the rest after, each group in the door's order.
-    private static func photosFirst(_ rows: [VehicleHeaderRow]) -> [VehicleHeaderRow] {
-        rows.filter { $0.primary_image_url?.isEmpty == false } + rows.filter { $0.primary_image_url?.isEmpty != false }
-    }
 
     /// What the grid is a window onto: how many public records the door returned so far, how
     /// many lack a photo, whether a next page exists, which reader answered. The door does not
@@ -680,13 +761,13 @@ struct ExploreView: View {
         /// What a person needs to know about this page, in plain words. The engineering detail
         /// (reader, door timing, paging internals) stays in `sentence`, for logs and tests.
         var plainSentence: String {
-            var line = NukeDisplay.count(returned, "car")
-            if withoutPhoto > 0 { line += " · \(withoutPhoto) without a photo, shown last" }
+            var line = NukeDisplay.count(returned, "car") + " shown"
+            if withoutPhoto > 0 { line += " · \(withoutPhoto) without a photo" }
             return line
         }
 
         var sentence: String {
-            var parts: [String] = ["\(returned) public records" + (withoutPhoto > 0 ? " · \(withoutPhoto) without a photo, shown last" : "")]
+            var parts: [String] = ["\(returned) public records" + (withoutPhoto > 0 ? " · \(withoutPhoto) without a photo" : "")]
             if nextOffset != nil { parts.append("more pages · total not counted") }
             else if limited { parts.append("walk capped by the door · total not counted") }
             else { parts.append("end of results") }
@@ -864,74 +945,6 @@ fileprivate func withMarketTimeout<T: Sendable>(
 }
 
 
-/// The market reads, one per Tab (MainTabView). Search is the universal-search door.
-enum MarketLens: Hashable {
-    case browse, auctions, map, trends, search
-
-    var title: String {
-        switch self {
-        case .browse: return "Browse"
-        case .auctions: return "Auctions"
-        case .map: return "Map"
-        case .trends: return "Trends"
-        case .search: return "Search"
-        }
-    }
-}
-
-extension MarketLens {
-    /// The four market reads, in side-bar order.
-    static let market: [MarketLens] = [.browse, .auctions, .map, .trends]
-
-    var systemImage: String {
-        switch self {
-        case .browse: return "square.stack"
-        case .auctions: return "timer"
-        case .map: return "map"
-        case .trends: return "square.grid.2x2"
-        case .search: return "magnifyingglass"
-        }
-    }
-}
-
-/// On a five-slot tab bar (iPhone) the Market is one tab and its system title menu switches the read,
-/// so Garage, Work, Profile and Search keep their slots. Where the side bar has room each read is its
-/// own row and no menu is drawn.
-private struct MarketTitleMenu: ViewModifier {
-    let lens: MarketLens
-    @Environment(NukeNavigationModel.self) private var nav
-
-    func body(content: Content) -> some View {
-        if nav.narrowTabBar, lens != .search {
-            @Bindable var nav = nav
-            content.toolbarTitleMenu {
-                Picker("Market", selection: $nav.phoneLens) {
-                    ForEach(MarketLens.market, id: \.self) { l in
-                        Label(l.title, systemImage: l.systemImage).tag(l)
-                    }
-                }
-            }
-        } else {
-            content
-        }
-    }
-}
-
-/// Search fields stay with the content they search (Apple's iPhone Duo guidance): the Search tab's door
-/// and the Map's ZIP-or-car. The other lenses have none.
-private struct LensSearchField: ViewModifier {
-    let lens: MarketLens
-    @Binding var text: String
-    var active = true
-
-    func body(content: Content) -> some View {
-        switch active ? lens : .browse {
-        case .search:
-            content.searchable(text: $text, prompt: "Cars, organizations or people")
-        case .map:
-            content.searchable(text: $text, prompt: "ZIP code or car")
-        default:
-            content
-        }
-    }
+extension EnvironmentValues {
+    @Entry var exploreHasSideRail = false
 }
