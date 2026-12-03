@@ -282,7 +282,10 @@ final class VehicleProfileNativeInteractionUITests: XCTestCase {
     }
 
     func testIdentityArtworkAndCitedLinksRemainReachable() throws {
-        let app = try openRealProfile(identityMark: true)
+        let app = try openRealProfile()
+        let mark = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vehicle-identity-mark-")).firstMatch
+        XCTAssertTrue(wait(30) { mark.isHittable }, "A real identity card must be reachable from the vehicle profile")
+        mark.tap()
         let artwork = app.buttons["identity-mark-artwork"]
         XCTAssertTrue(wait { artwork.isHittable })
         let markTitle = app.staticTexts["identity-mark-title"].label

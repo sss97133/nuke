@@ -487,7 +487,9 @@ struct ProfileHeaderBlock: View {
                                 HStack(spacing: 12) {
                                     let sourceAssets = identityArtwork?.marks.first(where: { $0.identity_mark_id == mark.id })?.assets ?? []
                                     if let asset = IdentityArtworkAsset.preferredVisual(in: sourceAssets), let url = asset.imageURL {
-                                        CachedAsyncImage(url: url, maxPixel: 400) { image in image.resizable().scaledToFit() }
+                                        CachedAsyncImage(url: url, maxPixel: 400) { image in
+                                            image.renderingMode(.original).resizable().scaledToFit()
+                                        }
                                         placeholder: { Color.clear }
                                         .frame(width: 88, height: 66)
                                     }
@@ -502,8 +504,8 @@ struct ProfileHeaderBlock: View {
                                 .frame(minHeight: 66)
                                 .padding(12)
                             }
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.roundedRectangle(radius: 16))
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
                             .accessibilityIdentifier("vehicle-identity-mark-\(mark.id)")
                         } else {
                             Button {
