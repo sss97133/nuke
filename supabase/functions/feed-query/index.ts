@@ -301,13 +301,14 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Dealer exclusion (runtime — dealer list changes frequently)
+    // Dealer exclusion (runtime — dealer list changes frequently) drops dealer rows from what each page fetched
+    // (see page()), not in SQL. PostgREST's not.in becomes NOT origin_organization_id = ANY(<156 ids>), which the
+    // planner estimated at 1 row of 805,000, so each "newest" stream seq-scanned the whole view: 54,364 buffers
+    // (425 MB) per stream per call, 5.4 s mean, 44 GB of reads 2026-12-02 20:05Z to 2026-12-03 07:40Z. Without it
+    // the same reads walk idx_vvf_event_at / idx_vvf_created: 155 and 1,226 buffers. NOT ... = ANY also dropped
+    // rows with no origin organization (21% of the view); the null check keeps exactly that behaviour.
     if (!showDealers && dealerIds.length > 0) {
-      query = query.not(
-        "origin_organization_id",
-        "in",
-        `(${dealerIds.join(",")})`,
-      );
+      query = query.not("origin_organization_id", "is", null);
     }
 
     // Quality floor
@@ -440,14 +441,32 @@ Deno.serve(async (req) => {
     // ----- Keyset pagination -----
     const [cursorVal, cursorId] = (body.cursor ?? "").split("::");
     // deno-lint-ignore no-explicit-any
-    const page = (q: any, column: string) => {
-      q = q.order(column, { ascending }).order("vehicle_id", { ascending: true });
-      if (cursorVal && cursorId) {
-        q = q.or(
-          `${column}.${ascending ? "gt" : "lt"}.${cursorVal},and(${column}.eq.${cursorVal},vehicle_id.gt.${cursorId})`,
-        );
+    // Reads limit + 1 rows of one keyset stream, dropping dealer rows (585 of 805,000 on 2026-12-03). A page that
+    // lost rows to dealers reads on from its last fetched row, at most 4 reads, so a dealer run never ends the feed.
+    const dealerSet = new Set(!showDealers ? dealerIds : []);
+    // deno-lint-ignore no-explicit-any
+    const page = async (build: () => any, column: string): Promise<{ data: any[] | null; error: any }> => {
+      // deno-lint-ignore no-explicit-any
+      const kept: any[] = [];
+      let after: [string, string] | null = cursorVal && cursorId ? [cursorVal, cursorId] : null;
+      for (let read = 0; read < 4; read++) {
+        let q = build().order(column, { ascending }).order("vehicle_id", { ascending: true });
+        if (after) {
+          q = q.or(
+            `${column}.${ascending ? "gt" : "lt"}.${after[0]},and(${column}.eq.${after[0]},vehicle_id.gt.${after[1]})`,
+          );
+        }
+        const want = limit + 1 - kept.length;
+        const res = await q.limit(want);
+        if (res.error) return { data: null, error: res.error };
+        // deno-lint-ignore no-explicit-any
+        const got: any[] = res.data ?? [];
+        for (const row of got) if (!dealerSet.has(row.origin_organization_id)) kept.push(row);
+        const last = got[got.length - 1];
+        if (got.length < want || kept.length > limit || last?.[column] == null) break;
+        after = [String(last[column]), String(last.vehicle_id)];
       }
-      return q.limit(limit + 1);
+      return { data: kept, error: null };
     };
 
     // "newest" (descending) is two keyset streams merged on one key. A lot whose end is still ahead has no market
@@ -472,8 +491,8 @@ Deno.serve(async (req) => {
     let queryError: any = null;
     if (splitNewest) {
       const [ended, open] = await Promise.all([
-        page(buildBase().lte("event_at", nowIso).or("sale_status.is.null,sale_status.neq.auction_live"), "event_at"),
-        page(buildBase().or(`event_at.gt.${nowIso},sale_status.eq.auction_live`), "created_at"),
+        page(() => buildBase().lte("event_at", nowIso).or("sale_status.is.null,sale_status.neq.auction_live"), "event_at"),
+        page(() => buildBase().or(`event_at.gt.${nowIso},sale_status.eq.auction_live`), "created_at"),
       ]);
       queryError = ended.error ?? open.error;
       rows = [...(ended.data ?? []), ...(open.data ?? [])].sort((a, b) => {
@@ -481,7 +500,7 @@ Deno.serve(async (req) => {
         return d !== 0 ? d : (a.vehicle_id < b.vehicle_id ? -1 : a.vehicle_id > b.vehicle_id ? 1 : 0);
       });
     } else {
-      const res = await page(buildBase(), sortDef.column);
+      const res = await page(buildBase, sortDef.column);
       queryError = res.error;
       rows = res.data ?? [];
     }
