@@ -25,7 +25,9 @@ CREATE FUNCTION pg_temp.ok(label text, condition boolean) RETURNS void LANGUAGE 
 END $$;
 
 CREATE SCHEMA IF NOT EXISTS cron;
-CREATE TABLE cron.job (jobname text, schedule text, command text);
+CREATE TABLE cron.job (jobname text, schedule text, command text, jobid bigint GENERATED ALWAYS AS IDENTITY);
+CREATE FUNCTION cron.alter_job(job_id bigint, schedule text DEFAULT NULL, command text DEFAULT NULL) RETURNS void
+LANGUAGE sql AS $$ UPDATE cron.job SET command = coalesce(alter_job.command, job.command) WHERE jobid = job_id $$;
 CREATE FUNCTION cron.schedule(p_name text, p_schedule text, p_command text) RETURNS bigint LANGUAGE sql AS
 $$ INSERT INTO cron.job VALUES (p_name, p_schedule, p_command); SELECT 1::bigint $$;
 
@@ -117,6 +119,22 @@ INSERT INTO public.card_frame_zones (frame_key, zone_key) VALUES ('*', 'bar'), (
 SELECT public.card_face_fold_run(1000, 0);
 \ir ../migrations/20261203124500_card_claims_ebay_specifics.sql
 
+SELECT pg_temp.ok('the fill is resumed and the job fills 3,000 a run',
+  (SELECT filled_at IS NULL FROM public.card_face_fold_state)
+  AND (SELECT command LIKE '%card_face_fold_run(1000, 300, 3000)%' FROM cron.job WHERE jobname = 'card-face-fold'));
+-- Regression: every fill candidate is also a signal (all asks just refolded). The fill must not call itself done.
+TRUNCATE public.vehicle_card_face_fold;
+UPDATE public.card_face_fold_state SET fill_cursor = 'infinity', filled_at = NULL, asks_at = now();
+UPDATE public.classified_asks_live SET folded_at = clock_timestamp();
+SELECT public.card_face_fold_run(5, 0, 10);
+SELECT pg_temp.ok('a fill whose candidates were all signals is not done, and its cursor moved past them',
+  (SELECT filled_at IS NULL AND fill_cursor < now() FROM public.card_face_fold_state));
+SELECT public.card_face_fold_run(1000, 0, 10);
+SELECT public.card_face_fold_run(1000, 0, 10);
+SELECT public.card_face_fold_run(1000, 0, 10);
+SELECT pg_temp.ok('the fill completes with every public board car folded',
+  (SELECT filled_at IS NOT NULL FROM public.card_face_fold_state)
+  AND (SELECT count(*) FROM public.vehicle_card_face_fold) = 30);
 SELECT pg_temp.ok('the bar zone row names the listing title',
   (SELECT count(*) FROM public.card_frame_zones WHERE run_id = 'card-claims-ebay-specifics-20261203') = 1);
 

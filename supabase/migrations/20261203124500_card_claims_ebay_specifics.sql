@@ -430,7 +430,9 @@ $function$;
 REVOKE ALL ON FUNCTION public.card_claims_run(integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.card_claims_run(integer) TO service_role;
 
-CREATE OR REPLACE FUNCTION public.card_face_fold_run(p_batch integer DEFAULT 1000, p_sweep integer DEFAULT 300)
+DROP FUNCTION IF EXISTS public.card_face_fold_run(integer, integer);
+CREATE FUNCTION public.card_face_fold_run(p_batch integer DEFAULT 1000, p_sweep integer DEFAULT 300,
+                                          p_fill integer DEFAULT 3000)
 RETURNS integer
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -450,6 +452,7 @@ DECLARE
   n_drop integer := 0;
   k integer;
   fill_min timestamptz;
+  fill_floor timestamptz;
   fill_done boolean := true;
   asks_max timestamptz;
   sig_done boolean := true;
@@ -504,13 +507,19 @@ BEGIN
 
   -- The fill: the board newest seen first, until every ask has had a face.
   IF st.filled_at IS NULL THEN
-    INSERT INTO _face_due (vehicle_id, pri, seen_at)
-    SELECT a.vehicle_id, 2, a.seen_at FROM public.classified_asks_live a
-     WHERE a.seen_at < st.fill_cursor
-     ORDER BY a.seen_at DESC
-     LIMIT b
-    ON CONFLICT DO NOTHING;
-    GET DIAGNOSTICS n_fill = ROW_COUNT;
+    -- n_fill counts the candidates, not the rows the insert kept: a candidate that is also a signal stays a signal.
+    WITH f AS (
+      SELECT a.vehicle_id, a.seen_at FROM public.classified_asks_live a
+       WHERE a.seen_at < st.fill_cursor
+       ORDER BY a.seen_at DESC
+       LIMIT greatest(1, least(p_fill, 10000))
+    ), ins AS (
+      INSERT INTO _face_due (vehicle_id, pri, seen_at)
+      SELECT f.vehicle_id, 2, f.seen_at FROM f
+      ON CONFLICT DO NOTHING
+      RETURNING 1
+    )
+    SELECT count(*), min(f.seen_at) INTO n_fill, fill_floor FROM f;
   END IF;
 
   -- The sweep: the oldest faces, rewritten whatever moved.
@@ -587,8 +596,11 @@ BEGIN
   UPDATE public.card_face_fold_state
      SET asks_at = CASE WHEN sig_done THEN coalesce(asks_max, t0) ELSE asks_at END,
          events_at = CASE WHEN sig_done THEN t0 ELSE events_at END,
-         fill_cursor = CASE WHEN filled_at IS NULL AND fill_min IS NOT NULL THEN fill_min ELSE fill_cursor END,
-         filled_at = CASE WHEN filled_at IS NULL AND fill_done AND coalesce(n_fill, 0) < b THEN now() ELSE filled_at END,
+         fill_cursor = CASE WHEN filled_at IS NOT NULL THEN fill_cursor
+                            WHEN fill_done AND fill_floor IS NOT NULL THEN fill_floor
+                            WHEN fill_min IS NOT NULL THEN fill_min ELSE fill_cursor END,
+         filled_at = CASE WHEN filled_at IS NULL AND fill_done AND coalesce(n_fill, 0) < greatest(1, least(p_fill, 10000))
+                          THEN now() ELSE filled_at END,
          folded = folded + n_up,
          dropped = dropped + n_drop,
          last_run_at = now(),
@@ -599,8 +611,19 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.card_face_fold_run(integer, integer) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.card_face_fold_run(integer, integer) TO service_role;
+REVOKE ALL ON FUNCTION public.card_face_fold_run(integer, integer, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.card_face_fold_run(integer, integer, integer) TO service_role;
+COMMENT ON FUNCTION public.card_face_fold_run(integer, integer, integer) IS
+  'Writer of vehicle_card_face_fold: refolds asks the board refolded, cars whose claims or events changed (p_batch each), the newest-first fill of the board (p_fill) and the p_sweep oldest faces, 200 cars a chunk under a 25 s budget, through vehicle_card_face_live. Publicly readable board cars only. Job card-face-fold.';
+
+-- The fill stopped at 8,381 of 48,849 asks (2026-12-03 12:56Z: candidates that were also signals were not counted):
+-- resume it from where its cursor stands, 3,000 asks a run.
+UPDATE public.card_face_fold_state SET filled_at = NULL WHERE id AND filled_at IS NOT NULL;
+DO $sched$
+BEGIN
+  PERFORM cron.alter_job(j.jobid, command := $c$SET client_min_messages = error; SET statement_timeout = '50s'; SELECT public.card_face_fold_run(1000, 300, 3000)$c$)
+     FROM cron.job j WHERE j.jobname = 'card-face-fold';
+END $sched$;
 
 UPDATE public.card_frame_zones
    SET conversion = 'Up to eight specs, each under its own name and with its basis: engine (the row''s, else the engine the listing''s text names, else its cylinder count), transmission, drive, miles, title (the row''s, else the listing''s), colour, condition (the listing''s), interior, fuel, body, weight. Each frame prints as many as it has room for, in that order.',
