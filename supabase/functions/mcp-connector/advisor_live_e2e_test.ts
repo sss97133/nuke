@@ -229,7 +229,14 @@ Deno.test({
     for (let attempt = 0; attempt < 3 && !(res && res.status < 500); attempt++) {
       try { res = await fetch(`https://nuke.ag/api/v1/vehicle/${VID}`, { signal: AbortSignal.timeout(15_000) }); } catch { res = null; }
     }
-    if (!res || res.status >= 500) { console.warn(`live probe skipped: ${res ? `status ${res.status}` : "no answer"}`); return; }
+    // A Vercel platform error (x-vercel-error, e.g. 402 DEPLOYMENT_DISABLED while an invoice is unpaid, 2026-12-03)
+    // is the host refusing every route, not our handler answering: it says nothing about this change either.
+    const hostError = res?.headers.get("x-vercel-error");
+    if (!res || res.status >= 500 || hostError) {
+      console.warn(`live probe skipped: ${res ? `status ${res.status}${hostError ? ` ${hostError}` : ""}` : "no answer"}`);
+      await res?.body?.cancel();
+      return;
+    }
     assert(res.ok, `status ${res.status}`);
     const body = await res.json();
     assert(body.data?.id === VID, "id");
