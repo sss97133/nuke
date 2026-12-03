@@ -84,6 +84,15 @@ struct UniversalSearchResponse: Decodable {
     let total_count: Int?
     let search_time_ms: Int?
     let meta: UniversalSearchMeta?
+    /// Preserve the search service's ranking and the first occurrence of each public vehicle.
+    func vehicleRows(for query: String, excluding existing: Set<UUID> = []) -> [VehicleHeaderRow] {
+        var seen = existing
+        return results.compactMap { hit in
+            guard let row = hit.headerRow(for: query), seen.insert(row.id).inserted else { return nil }
+            return row
+        }
+    }
+
 }
 
 enum UniversalSearch {

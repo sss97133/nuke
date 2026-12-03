@@ -587,8 +587,7 @@ struct ExploreView: View {
 
     // ─── Search — the web's door. universal-search owns public eligibility, the ranked
     // full-text reader, the year and ILIKE fallbacks and VIN/URL detection; the phone
-    // asks it the same question the site does: 100 hits a page, hits without a photo kept
-    // and sorted last (useSearchPage.ts), later pages on the door's next_offset with the
+    // keeps its ranked order, including vehicles without a photo. Later pages use the next_offset and
     // reader it chose on page one. The door counts no total for a text query, so none is shown.
     private func beginSearch() -> UUID {
         let request = searchRequests.begin()
@@ -614,10 +613,9 @@ struct ExploreView: View {
             // When someone searches "Mustang" or "911" they want cars, not BaT usernames like "MustangEd69".
             // Include actors only for queries that look like names (space-separated words without numbers
             // that don't match common vehicle terms).
-            let vehicleRows = res.results.compactMap { $0.headerRow(for: term) }
-            let looksLikeVehicle = !vehicleRows.isEmpty || Self.looksLikeVehicleQuery(term)
+            let rows = res.vehicleRows(for: term)
+            let looksLikeVehicle = !rows.isEmpty || Self.looksLikeVehicleQuery(term)
             actorHits = looksLikeVehicle ? [] : res.results.filter { $0.type == "organization" || $0.type == "external_identity" || ($0.type == "user" && UUID(uuidString: $0.id) != nil) }
-            let rows = Self.photosFirst(vehicleRows)
             results = rows
             loadMoreError = nil
             searchMeta = SearchCoverage(query: term, rows: rows, meta: res.meta, milliseconds: res.search_time_ms)
@@ -658,9 +656,7 @@ struct ExploreView: View {
             else { throw URLError(.badServerResponse) }
             guard !Task.isCancelled, searchRequests.isCurrent(request), meta.query == searchMeta?.query,
                   query.trimmingCharacters(in: .whitespaces) == meta.query else { return }
-            // The web sorts photos first within each page and appends later pages in the door's order
-            // (useSearchPage.ts); re-sorting the whole walk had moved page one's photo-less hits to the end.
-            let page = Self.photosFirst(res.results.compactMap { $0.headerRow(for: meta.query) }.filter { hit in !results.contains { $0.id == hit.id } })
+            let page = res.vehicleRows(for: meta.query, excluding: Set(results.map(\.id)))
             results = results + page
             searchMeta = SearchCoverage(query: meta.query, rows: results, meta: m, milliseconds: res.search_time_ms)
         } catch {
@@ -670,11 +666,6 @@ struct ExploreView: View {
         }
     }
     private static let pageFailure = "More results could not be loaded. Try again."
-
-    /// The web's order within a page: hits with a photo first, the rest after, each group in the door's order.
-    private static func photosFirst(_ rows: [VehicleHeaderRow]) -> [VehicleHeaderRow] {
-        rows.filter { $0.primary_image_url?.isEmpty == false } + rows.filter { $0.primary_image_url?.isEmpty != false }
-    }
 
     /// What the grid is a window onto: how many public records the door returned so far, how
     /// many lack a photo, whether a next page exists, which reader answered. The door does not
@@ -704,13 +695,13 @@ struct ExploreView: View {
         /// What a person needs to know about this page, in plain words. The engineering detail
         /// (reader, door timing, paging internals) stays in `sentence`, for logs and tests.
         var plainSentence: String {
-            var line = NukeDisplay.count(returned, "car")
-            if withoutPhoto > 0 { line += " · \(withoutPhoto) without a photo, shown last" }
+            var line = NukeDisplay.count(returned, "car") + " shown"
+            if withoutPhoto > 0 { line += " · \(withoutPhoto) without a photo" }
             return line
         }
 
         var sentence: String {
-            var parts: [String] = ["\(returned) public records" + (withoutPhoto > 0 ? " · \(withoutPhoto) without a photo, shown last" : "")]
+            var parts: [String] = ["\(returned) public records" + (withoutPhoto > 0 ? " · \(withoutPhoto) without a photo" : "")]
             if nextOffset != nil { parts.append("more pages · total not counted") }
             else if limited { parts.append("walk capped by the door · total not counted") }
             else { parts.append("end of results") }
