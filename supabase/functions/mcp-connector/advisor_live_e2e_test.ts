@@ -226,10 +226,12 @@ Deno.test({
     // Optional means optional: production answering 5xx or not at all (a 504 failed three PRs on 2026-12-02) says
     // nothing about this change, so only an answer that arrives is held to the fixture.
     let res: Response | null = null;
-    for (let attempt = 0; attempt < 3 && !(res && res.status < 500); attempt++) {
+    // A 402 is the host refusing to serve the site for billing (Vercel "Account is blocked", 2026-12-03), not an answer.
+    const unavailable = (r: Response | null) => !r || r.status >= 500 || r.status === 402;
+    for (let attempt = 0; attempt < 3 && unavailable(res); attempt++) {
       try { res = await fetch(`https://nuke.ag/api/v1/vehicle/${VID}`, { signal: AbortSignal.timeout(15_000) }); } catch { res = null; }
     }
-    if (!res || res.status >= 500) { console.warn(`live probe skipped: ${res ? `status ${res.status}` : "no answer"}`); return; }
+    if (!res || unavailable(res)) { console.warn(`live probe skipped: ${res ? `status ${res.status}` : "no answer"}`); return; }
     assert(res.ok, `status ${res.status}`);
     const body = await res.json();
     assert(body.data?.id === VID, "id");
