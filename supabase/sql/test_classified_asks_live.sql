@@ -1,0 +1,217 @@
+-- Isolated PostgreSQL 17 contract for 20261203021000_vehicle_events_listing_updated_index.sql and
+-- 20261203021100_classified_asks_live_fold.sql (the classified_ask_sources rule rows, the classified_asks_live fold and its
+-- job). Synthetic rows only; never production. Run from the repo root in an empty disposable dm_asks_live_* database:
+--   createdb dm_asks_live_ci
+--   psql -X -v ON_ERROR_STOP=1 -d dm_asks_live_ci -f supabase/sql/test_classified_asks_live.sql
+-- Fixtures keep only the columns the functions read. compute_taste_score is a stub; cron is a stub schema.
+-- Covered: both migrations apply and apply again; the rule rows (admitted, requires_price, live hours from observed
+-- lifetimes at the quantile once a source has min_endings endings, else the fallback); what is a live ask (open listing,
+-- not a running auction bid, priced where the rule asks, witness clock inside live_hours, a scheduled end cut unless read
+-- again after it); one row per vehicle (newest seen); public vehicles only; places only from anon-readable listing rows;
+-- the change-stream cursor (lag, cap, resume); an ending and an expiry leave the fold; reverify re-folds a vehicle whose
+-- car went private; grants (anon reads the fold and the rules, cannot run the job).
+-- Not covered: the real taste scorer; production cost (measured on production after deploy, in the PR body).
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+  IF current_database() NOT LIKE 'dm_asks_live_%'
+     OR current_setting('server_version_num')::int / 10000 <> 17
+     OR to_regclass('public.vehicle_events') IS NOT NULL THEN
+    RAISE EXCEPTION 'Requires an empty, disposable dm_asks_live_* PostgreSQL 17 database';
+  END IF;
+END $$;
+SET statement_timeout = '60s';
+SET lock_timeout = '3s';
+SET TimeZone = 'UTC';
+
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+END $$;
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+
+CREATE FUNCTION pg_temp.ok(label text, condition boolean) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
+  IF condition IS NOT TRUE THEN RAISE EXCEPTION 'Contract failed: %', label; END IF;
+  RAISE NOTICE 'PASS %', label;
+END $$;
+
+CREATE SCHEMA cron;
+CREATE TABLE cron.job (jobid bigserial PRIMARY KEY, jobname text UNIQUE, schedule text, command text);
+CREATE FUNCTION cron.schedule(p_name text, p_schedule text, p_command text) RETURNS bigint LANGUAGE sql
+  AS $$ INSERT INTO cron.job (jobname, schedule, command) VALUES (p_name, p_schedule, p_command) RETURNING jobid $$;
+
+CREATE TABLE public.observation_sources (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), slug text UNIQUE NOT NULL);
+INSERT INTO public.observation_sources (slug) VALUES ('craigslist'), ('facebook_marketplace'), ('ksl'), ('ebay_motors'),
+  ('classiccars-com'), ('gr-auto-gallery'), ('streetside-classics'), ('gateway-classic-cars'), ('bat');
+CREATE TABLE public.platform_config (config_key text PRIMARY KEY, config_value jsonb, description text,
+  updated_at timestamptz DEFAULT now());
+CREATE TABLE public.monitored_auctions (id serial PRIMARY KEY, is_live boolean, auction_end_time timestamptz);
+CREATE TABLE public.vehicles (
+  id uuid PRIMARY KEY, year integer, make text, model text, drivetrain text, body_style text, mileage integer,
+  primary_image_url text, location text, is_public boolean, deleted_at timestamptz, listing_kind text,
+  merged_into_vehicle_id uuid);
+CREATE TABLE public.vehicle_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid NOT NULL, source_platform text, source_url text,
+  current_price numeric, event_type text DEFAULT 'listing', event_status text, ended_at timestamptz,
+  extraction_method text, extracted_at timestamptz DEFAULT now(), created_at timestamptz DEFAULT now(),
+  updated_at timestamptz DEFAULT now(), metadata jsonb DEFAULT '{}'::jsonb);
+CREATE TABLE public.vehicle_location_observations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid NOT NULL, source_type text NOT NULL,
+  source_url text, observed_at timestamptz NOT NULL DEFAULT now(), city text, region_code text,
+  latitude double precision, longitude double precision, confidence real);
+CREATE TABLE public.mv_model_family_names (make_l text, model_l text, vehicles bigint, make text, family_id uuid,
+  family text, matched text, year_start integer, year_end integer, PRIMARY KEY (make_l, model_l));
+CREATE TABLE public.mv_family_year_prices (family_id uuid, year integer, basis text, year_from integer, year_to integer,
+  n integer, offered integer, conflicts integer, thin boolean, p10 integer, p25 integer, p50 integer, p75 integer,
+  p90 integer, prices integer[], dated integer, first_on date, last_on date, n_24m integer, by_source jsonb,
+  as_of timestamptz, n_miles integer NOT NULL DEFAULT 0, miles integer[] NOT NULL DEFAULT '{}', miles_p50 integer,
+  venues jsonb NOT NULL DEFAULT '{}', PRIMARY KEY (family_id, year, basis));
+CREATE TABLE public.listing_exit_models (version text PRIMARY KEY, active boolean NOT NULL DEFAULT false,
+  horizon_days integer NOT NULL, intercept double precision NOT NULL, features jsonb NOT NULL,
+  base_rate double precision NOT NULL);
+CREATE FUNCTION public.compute_taste_score(p_title text, p_parsed_year integer, p_parsed_make text, p_parsed_model text,
+  p_location text DEFAULT NULL) RETURNS smallint LANGUAGE sql IMMUTABLE
+AS $$ SELECT CASE WHEN lower(p_parsed_make) = 'chevrolet' THEN 70 ELSE 10 END::smallint $$;
+
+\ir ../migrations/20261201125000_classified_listing_seen_at_index.sql
+\ir ../migrations/20261203021000_vehicle_events_listing_updated_index.sql
+\ir ../migrations/20261203021000_vehicle_events_listing_updated_index.sql
+\ir ../migrations/20261203021100_classified_asks_live_fold.sql
+\ir ../migrations/20261203021100_classified_asks_live_fold.sql
+
+SELECT pg_temp.ok('rule rows: nine platforms, eBay and dealers need a price, craigslist does not',
+  (SELECT count(*) FROM public.classified_ask_sources) = 9
+  AND (SELECT requires_price FROM public.classified_ask_sources WHERE source_platform = 'ebay_motors')
+  AND NOT (SELECT requires_price FROM public.classified_ask_sources WHERE source_platform = 'craigslist')
+  AND (SELECT bool_and(live_hours = 168) FROM public.classified_ask_sources));
+SELECT pg_temp.ok('one job scheduled', (SELECT count(*) FROM cron.job WHERE jobname = 'classified-asks-live-fold') = 1);
+
+-- Vehicles 1..14 (Chevrolet unless said). 11 private, 12 non-vehicle item.
+INSERT INTO public.vehicles (id, year, make, model, is_public, listing_kind)
+SELECT ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid, 1970 + i, 'Chevrolet', 'c10',
+  i <> 11, CASE WHEN i = 12 THEN 'non_vehicle_item' END
+FROM generate_series(1, 14) i;
+CREATE FUNCTION pg_temp.v(i int) RETURNS uuid LANGUAGE sql IMMUTABLE
+  AS $$ SELECT ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid $$;
+
+-- Craigslist endings so craigslist is measured: 40 ended listings that lived 10..49 hours (p75 = 39 h, the 30th of 40).
+INSERT INTO public.vehicles (id, year, make, model, is_public)
+SELECT ('00000000-0000-4000-8000-1' || lpad(i::text, 11, '0'))::uuid, 1980, 'Ford', 'f100', true FROM generate_series(1, 40) i;
+INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_url, current_price, event_status, created_at, ended_at, updated_at)
+SELECT ('00000000-0000-4000-8000-1' || lpad(i::text, 11, '0'))::uuid, 'craigslist', 'https://x.craigslist.org/' || i, 1000,
+  'ended', now() - interval '20 days', now() - interval '20 days' + make_interval(hours => 9 + i), now() - interval '20 days'
+FROM generate_series(1, 40) i;
+
+INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_url, current_price, created_at, updated_at, metadata) VALUES
+  -- 1 eBay fixed price, read 1 h ago: live
+  (pg_temp.v(1), 'ebay_motors', 'https://www.ebay.com/itm/1', 20000, now() - interval '1 hour', now() - interval '1 hour',
+   '{"price_kind":"buy_it_now","listing_ends_at":"2099-01-01T00:00:00Z","listing_posted_at":"2026-11-30T00:00:00.000Z","source_observed_at":"2000-01-01T00:00:00Z"}'),
+  -- 2 eBay auction bid: not an ask
+  (pg_temp.v(2), 'ebay_motors', 'https://www.ebay.com/itm/2', 9000, now() - interval '1 hour', now() - interval '1 hour',
+   '{"price_kind":"current_bid","listing_ends_at":"2099-01-01T00:00:00Z"}'),
+  -- 3 eBay scheduled end passed, not read since: ended
+  (pg_temp.v(3), 'ebay_motors', 'https://www.ebay.com/itm/3', 9000, now() - interval '3 days', now() - interval '3 days',
+   jsonb_build_object('listing_ends_at', to_char(now() - interval '1 day', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                      'last_checked_at', to_char(now() - interval '2 days', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))),
+  -- 4 eBay end passed but read again after it (renewed): live
+  (pg_temp.v(4), 'ebay_motors', 'https://www.ebay.com/itm/4', 9000, now() - interval '3 days', now() - interval '3 hours',
+   jsonb_build_object('listing_ends_at', to_char(now() - interval '1 day', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                      'last_checked_at', to_char(now() - interval '3 hours', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))),
+  -- 5 eBay without a price: the rule asks for one
+  (pg_temp.v(5), 'ebay_motors', 'https://www.ebay.com/itm/5', NULL, now() - interval '1 hour', now() - interval '1 hour', '{}'),
+  -- 6 craigslist without a price: craigslist does not ask for one
+  (pg_temp.v(6), 'craigslist', 'https://x.craigslist.org/6', NULL, now() - interval '1 hour', now() - interval '1 hour', '{}'),
+  -- 7 eBay first seen 10 days ago, never read again: past 168 h
+  (pg_temp.v(7), 'ebay_motors', 'https://www.ebay.com/itm/7', 5000, now() - interval '10 days', now() - interval '10 days', '{}'),
+  -- 8 eBay first seen 10 days ago, read again 1 day ago: live
+  (pg_temp.v(8), 'ebay_motors', 'https://www.ebay.com/itm/8', 5000, now() - interval '10 days', now() - interval '1 day',
+   jsonb_build_object('last_checked_at', to_char(now() - interval '1 day', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))),
+  -- 9 Marketplace lander row landed now with an old source sighting: not live
+  (pg_temp.v(9), 'facebook_marketplace', 'https://www.facebook.com/marketplace/item/9', 4000, now() - interval '1 hour', now() - interval '1 hour',
+   '{"source":"marketplace_listings","source_observed_at":"2026-01-01T00:00:00Z"}'),
+  -- 10 dealer priced (live) and 13 dealer unpriced (refused)
+  (pg_temp.v(10), 'GR Auto Gallery', 'https://www.grautogallery.com/vehicles/10', 45000, now() - interval '2 hours', now() - interval '2 hours', '{}'),
+  (pg_temp.v(13), 'GR Auto Gallery', 'https://www.grautogallery.com/vehicles/13', NULL, now() - interval '2 hours', now() - interval '2 hours', '{}'),
+  -- 11 private car, 12 non-vehicle item: never on the board
+  (pg_temp.v(11), 'craigslist', 'https://x.craigslist.org/11', 3000, now() - interval '1 hour', now() - interval '1 hour', '{}'),
+  (pg_temp.v(12), 'craigslist', 'https://x.craigslist.org/12', 3000, now() - interval '1 hour', now() - interval '1 hour', '{}'),
+  -- 14 two live asks: craigslist seen 5 h ago and eBay seen 2 h ago; the newer wins. Plus a BaT listing (not admitted).
+  (pg_temp.v(14), 'craigslist', 'https://x.craigslist.org/14', 8000, now() - interval '5 hours', now() - interval '5 hours', '{}'),
+  (pg_temp.v(14), 'ebay_motors', 'https://www.ebay.com/itm/14', 8500, now() - interval '2 hours', now() - interval '2 hours', '{}'),
+  (pg_temp.v(1), 'bat', 'https://bringatrailer.com/listing/x', 30000, now() - interval '10 minutes', now() - interval '10 minutes', '{}');
+INSERT INTO public.vehicle_location_observations (vehicle_id, source_type, source_url, city, region_code, latitude, longitude, confidence) VALUES
+  (pg_temp.v(1), 'listing', 'https://www.ebay.com/itm/1', 'Memphis', 'TN', 35.14, -90.05, 0.8),
+  (pg_temp.v(6), 'listing', 'https://x.craigslist.org/6', 'Reno', 'NV', 39.5, -119.8, 0.4);
+
+-- craigslist needs 30 endings in this fixture (the live default is 200).
+UPDATE public.classified_ask_sources SET min_endings = 30 WHERE source_platform = 'craigslist';
+-- Runs until every source is measured, then folds.
+DO $$ DECLARE r jsonb; i int := 0; BEGIN
+  LOOP
+    r := public.classified_asks_live_refold();
+    i := i + 1;
+    EXIT WHEN r ? 'runs' OR i > 20;
+  END LOOP;
+END $$;
+SELECT public.classified_asks_live_refold();
+
+SELECT pg_temp.ok('craigslist measured from its 40 endings at p75 (39 h); others keep the 168 h fallback',
+  (SELECT measured_endings = 40 AND live_hours = 39 FROM public.classified_ask_sources WHERE source_platform = 'craigslist')
+  AND (SELECT live_hours = 168 AND measured_endings = 0 FROM public.classified_ask_sources WHERE source_platform = 'ebay_motors'));
+SELECT pg_temp.ok('the fold holds exactly vehicles 1, 4, 6, 8, 10, 14',
+  (SELECT array_agg(vehicle_id ORDER BY vehicle_id) FROM public.classified_asks_live)
+  = ARRAY[pg_temp.v(1), pg_temp.v(4), pg_temp.v(6), pg_temp.v(8), pg_temp.v(10), pg_temp.v(14)]);
+SELECT pg_temp.ok('vehicle 14 shows its newer eBay ask',
+  (SELECT source_platform = 'ebay_motors' AND current_price = 8500 FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(14)));
+SELECT pg_temp.ok('eBay row 1: posted_at is listed_at, a future scheduled end bounds nothing inside 168 h, place from the listing row',
+  (SELECT listed_at = '2026-11-30T00:00:00Z'::timestamptz AND region_code = 'TN' AND latitude = 35.14
+          AND live_until = witnessed_at + interval '168 hours' AND card->>'price_kind' = 'buy_it_now'
+          AND (card->>'lat')::numeric = 35.14 AND card->>'source' = 'ebay_motors'
+   FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(1)));
+SELECT pg_temp.ok('a place under 0.50 confidence is not folded',
+  (SELECT region_code IS NULL AND latitude IS NULL FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(6)));
+SELECT pg_temp.ok('craigslist row lives 39 h from its witness; renewed eBay row lives from its later read',
+  (SELECT live_until = witnessed_at + interval '39 hours' FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(6))
+  AND (SELECT witnessed_at > now() - interval '4 hours' FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(4)));
+SELECT pg_temp.ok('cursor is behind now by the lag and past the newest event',
+  (SELECT (config_value->>'cursor_at')::timestamptz <= now() - interval '120 seconds'
+   FROM public.platform_config WHERE config_key = 'classified_asks_live_fold_state'));
+
+-- An ending reaches the fold through the change stream; a private car leaves through reverify.
+UPDATE public.vehicle_events SET ended_at = now() - interval '5 minutes', event_status = 'ended',
+  updated_at = now() - interval '5 minutes' WHERE source_url = 'https://www.ebay.com/itm/1';
+UPDATE public.vehicles SET is_public = false WHERE id = pg_temp.v(10);
+UPDATE public.classified_asks_live SET folded_at = now() - interval '1 day' WHERE vehicle_id = pg_temp.v(10);
+SELECT public.classified_asks_live_refold();
+SELECT pg_temp.ok('the ended eBay ask and the now-private dealer car left the fold',
+  NOT EXISTS (SELECT 1 FROM public.classified_asks_live WHERE vehicle_id IN (pg_temp.v(1), pg_temp.v(10))));
+-- An expired clock leaves on the next run.
+UPDATE public.classified_asks_live SET live_until = now() - interval '1 minute' WHERE vehicle_id = pg_temp.v(8);
+SELECT public.classified_asks_live_refold();
+SELECT pg_temp.ok('an expired row is dropped', NOT EXISTS (SELECT 1 FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(8)));
+
+-- The cap: with fold_vehicles 10, a burst of 30 new asks folds over three runs, the cursor stopping at each cap.
+UPDATE public.platform_config SET config_value = config_value || '{"fold_vehicles": 10, "reverify_vehicles": 0}'
+ WHERE config_key = 'classified_asks_live_fold';
+INSERT INTO public.vehicles (id, year, make, model, is_public)
+SELECT ('00000000-0000-4000-8000-2' || lpad(i::text, 11, '0'))::uuid, 1985, 'GMC', 'jimmy', true FROM generate_series(1, 30) i;
+INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_url, current_price, created_at, updated_at)
+SELECT ('00000000-0000-4000-8000-2' || lpad(i::text, 11, '0'))::uuid, 'craigslist', 'https://x.craigslist.org/b' || i, 7000,
+  now() - interval '10 minutes', now() - interval '200 seconds' + make_interval(secs => i) FROM generate_series(1, 30) i;
+SELECT public.classified_asks_live_refold();
+SELECT pg_temp.ok('first capped run folds 10', (SELECT count(*) FROM public.classified_asks_live WHERE year = 1985) = 10);
+SELECT public.classified_asks_live_refold();
+SELECT public.classified_asks_live_refold();
+SELECT pg_temp.ok('three capped runs fold all 30', (SELECT count(*) FROM public.classified_asks_live WHERE year = 1985) = 30);
+
+-- Grants.
+SET ROLE anon;
+SELECT pg_temp.ok('anon reads the fold and the rules',
+  (SELECT count(*) FROM public.classified_asks_live) > 0 AND (SELECT count(*) FROM public.classified_ask_sources) = 9);
+DO $$ BEGIN
+  PERFORM public.classified_asks_live_refold();
+  RAISE EXCEPTION 'anon ran the job';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'PASS anon cannot run the job';
+END $$;
+RESET ROLE;
+SELECT pg_temp.ok('gauge reports rows by source', (public.classified_asks_live_gauge()->'by_source') ? 'craigslist');
