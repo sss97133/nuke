@@ -614,10 +614,10 @@ struct ExploreView: View {
             // When someone searches "Mustang" or "911" they want cars, not BaT usernames like "MustangEd69".
             // Include actors only for queries that look like names (space-separated words without numbers
             // that don't match common vehicle terms).
-            let vehicleRows = res.results.compactMap(\.headerRow)
+            let vehicleRows = res.results.compactMap { $0.headerRow(for: term) }
             let looksLikeVehicle = !vehicleRows.isEmpty || Self.looksLikeVehicleQuery(term)
             actorHits = looksLikeVehicle ? [] : res.results.filter { $0.type == "organization" || $0.type == "external_identity" || ($0.type == "user" && UUID(uuidString: $0.id) != nil) }
-            let rows = Self.photosFirst(res.results.compactMap(\.headerRow))
+            let rows = Self.photosFirst(vehicleRows)
             results = rows
             loadMoreError = nil
             searchMeta = SearchCoverage(query: term, rows: rows, meta: res.meta, milliseconds: res.search_time_ms)
@@ -660,7 +660,7 @@ struct ExploreView: View {
                   query.trimmingCharacters(in: .whitespaces) == meta.query else { return }
             // The web sorts photos first within each page and appends later pages in the door's order
             // (useSearchPage.ts); re-sorting the whole walk had moved page one's photo-less hits to the end.
-            let page = Self.photosFirst(res.results.compactMap(\.headerRow).filter { hit in !results.contains { $0.id == hit.id } })
+            let page = Self.photosFirst(res.results.compactMap { $0.headerRow(for: meta.query) }.filter { hit in !results.contains { $0.id == hit.id } })
             results = results + page
             searchMeta = SearchCoverage(query: meta.query, rows: results, meta: m, milliseconds: res.search_time_ms)
         } catch {
