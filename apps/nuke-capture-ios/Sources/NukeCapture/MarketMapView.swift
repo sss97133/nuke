@@ -1486,8 +1486,21 @@ struct MapDateWindowPicker: View {
     let latest: Date?
     let undatedRecords: Int?
     @Environment(\.dismiss) private var dismiss
-    @State private var start = Date()
-    @State private var end = Date()
+    @State private var start: Date
+    @State private var end: Date
+
+    init(window: Binding<MapObservationWindow>, earliest: Date?, latest: Date?, undatedRecords: Int?) {
+        _window = window
+        self.earliest = earliest
+        self.latest = latest
+        self.undatedRecords = undatedRecords
+        let current = window.wrappedValue
+        let now = Date()
+        let calendar = AuctionLocationClock.calendar
+        _start = State(initialValue: calendar.startOfDay(for: current.start ?? earliest ?? now))
+        _end = State(initialValue: calendar.startOfDay(for: current.end?.addingTimeInterval(-1) ?? latest ?? now))
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -1521,10 +1534,6 @@ struct MapDateWindowPicker: View {
             .environment(\.calendar, AuctionLocationClock.calendar)
             .navigationTitle("Auction dates").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .onAppear {
-                start = AuctionLocationClock.calendar.startOfDay(for: window.start ?? earliest ?? Date())
-                end = AuctionLocationClock.calendar.startOfDay(for: window.end?.addingTimeInterval(-1) ?? latest ?? Date())
-            }
             .onChange(of: start) { _, value in if end < value { end = value } }
         }
     }
