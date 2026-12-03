@@ -440,7 +440,11 @@ struct AskRow: Decodable, Equatable, Identifiable {
 
     /// Mirrors `listingFacts(row)` in `ClassifiedArrivals.tsx`:
     /// A broken odometer means the number on the clock is not the car's mileage; say so instead of showing the reading.
-    var listingFacts: String {
+    var listingFacts: String { listingFacts(title: true) }
+
+    /// The same line without the title, for a card whose claims line (NukeCardClaims) already prints the title
+    /// with its source.
+    func listingFacts(title: Bool) -> String {
         var parts: [String] = []
         if odometer == "broken" {
             parts.append("odometer broken")
@@ -448,7 +452,7 @@ struct AskRow: Decodable, Equatable, Identifiable {
             let rolled = odometer == "rolled_over" ? ", rolled over" : ""
             parts.append("\(Int(m.rounded()).formatted()) mi\(rolled)")
         }
-        if let ts = title_status, !ts.isEmpty, ts != "clean" {
+        if title, let ts = title_status, !ts.isEmpty, ts != "clean" {
             parts.append("\(ts) title")
         }
         if let cond = condition, !cond.isEmpty {
@@ -965,11 +969,11 @@ struct CapturedListingsView: View {
     /// A sale on the board: location, mileage, seen and where the ask sits against comparable sales.
     @ViewBuilder private func askRowView(_ row: AskRow) -> some View {
         let place = AskPlacement.placement(pos: row.position, ask: row.ask)
-        let facts = row.listingFacts
+        let facts = row.listingFacts(title: row.vehicle_id == nil)
         NukeVehicleCard(size: .board, photoURL: NukeImage.thumb(row.image, width: 1080), name: row.headline,
                         detail: NukeDisplay.joined([CapturedListings.sourceName(row.source), row.location]),
                         price: row.ask > 0 ? NukeCardPrice(label: "Asking", amount: AskPlacement.dollars(row.ask)) : nil,
-                        vehicleId: row.vehicle_id) {
+                        vehicleId: row.vehicle_id, showsClaims: true) {
             if !facts.isEmpty {
                 Text(facts).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
