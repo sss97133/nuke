@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
+import WorkingConceptMediaPublisher from './WorkingConceptMediaPublisher';
 import { Link, useLocation } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import './vehicle-working-concepts.css';
@@ -179,8 +180,12 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
         </p>
         <div className="vehicle-working-concept-text"><Markdown skipHtml disallowedElements={['img','video','audio','iframe']}>{briefForDisplay(row)}</Markdown></div>
       </details>
+      <Link className="working-concept-open" to={'/vehicle/' + vehicleId + '#working-concept-' + row.id}>Open concept presentation <span aria-hidden="true">↗</span></Link>
     </article>)}
     {targeted && !accountId && data && <Link to={'/login?returnUrl=' + encodeURIComponent('/vehicle/' + vehicleId + '#working-concepts')}>Builder sign-in</Link>}
+    {accountId && data?.can_publish && data.own_head?.published && own && !editing &&
+      <WorkingConceptMediaPublisher key={own.id + ':' + accountId} accountId={accountId} vehicleId={vehicleId} revisionId={own.id}
+        onPublished={() => setNotice('Attachment published on this concept.')} />}
     {accountId && data?.own_head?.published && !editing && (withdrawalFor && withdrawalFor === currentRevision
       ? <div><p>Withdraw this concept from the public profile?</p><button disabled={busy} onClick={() => void publish(true)}>Confirm withdrawal</button><button disabled={busy} onClick={() => setWithdrawalFor(null)}>Keep published</button></div>
       : <button onClick={() => setWithdrawalFor(currentRevision)}>Withdraw concept</button>)}

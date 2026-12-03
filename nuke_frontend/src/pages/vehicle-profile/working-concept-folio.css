@@ -1,0 +1,41 @@
+.concept-folio {
+  --folio-ink: #202820; --folio-paper: #f8f1e8; --folio-rule: #c7c0b6;
+  background: var(--folio-paper); color: var(--folio-ink); font-family: var(--font-family, system-ui);
+  box-sizing: border-box; padding: 0 clamp(16px, 4vw, 65px) clamp(36px, 6vw, 92px);
+  min-height: 85svh; width: 100%; max-width: none; margin: 0;
+}
+.concept-folio *, .concept-folio *::after { box-sizing: border-box; }
+.concept-folio nav, .concept-folio-cover, .concept-folio-diagram, .concept-folio-brief, .concept-folio-unavailable, .concept-folio-status { max-width: 1400px; margin-inline: auto; }
+.concept-folio nav { display: flex; justify-content: space-between; gap: 12px; align-items: center; min-height: 50px; border-bottom: 1px solid var(--folio-rule); }
+.concept-folio nav a, .concept-folio button { display: inline-flex; align-items: center; min-height: 44px; gap: 7px; color: inherit; font-size: 15px; }
+.concept-folio nav a { text-decoration: none; font-weight: 600; }
+.concept-folio :is(button, a, summary):focus-visible { outline: 3px solid #86502d; outline-offset: 3px; }
+.concept-folio-cover { padding-block: clamp(12px, 2.6vw, 40px); }
+.concept-folio-cover.with-art { display: grid; grid-template-columns: minmax(190px, .8fr) minmax(0, 1.9fr); align-items: center; gap: clamp(12px, 3vw, 52px); }
+.concept-folio-subject { font-weight: 600; font-size: clamp(14px,1.4vw,21px); color: #69432e; }
+.concept-folio .concept-folio-cover h1 { font-family: var(--font-family, system-ui); font-size: clamp(40px,6.3vw,104px); font-weight: 700; line-height: .96; letter-spacing: -.065em; margin: .22em 0 .27em; text-wrap: balance; overflow-wrap: anywhere; }
+.concept-folio-credit { margin: 0; font: italic clamp(14px,1.3vw,19px)/1.4 Georgia,serif; }
+.concept-folio-credit a { color: inherit; }
+.concept-folio-art { display: block; position: relative; color: inherit; cursor: zoom-in; }
+.concept-folio-art img { display: block; width: 100%; height: auto; max-height: 78svh; object-fit: contain; }
+.concept-folio-zoom { position: absolute; right: 10px; bottom: 10px; color: #fff; background: #18221eeb; padding: 7px 11px; border: 1px solid #ffffff66; border-radius: 100px; font-weight: 600; font-size: 12px; line-height: 1.4; }
+.concept-folio-diagram { margin-block: 0; padding-block: clamp(20px,3vw,42px); border-top: 1px solid var(--folio-rule); }
+.concept-folio-diagram figcaption { margin: 0 0 .55em; font: 600 clamp(21px,3vw,44px)/1.1 var(--font-family, system-ui); letter-spacing: -.035em; }
+.concept-folio-brief { border-top: 1px solid var(--folio-rule); }
+.concept-folio-brief summary { cursor: pointer; padding-block: 16px; font-size: 18px; font-weight: 600; }
+.concept-folio-brief > div { max-width: 66ch; font: 17px/1.6 Georgia,serif; }
+.concept-folio-brief :is(h1,h2,h3) { font: 600 1.3em/1.2 var(--font-family, system-ui); margin: 1.4em 0 .5em; }
+.concept-folio-brief li { margin-block: .45em; } .concept-folio-brief a { color: #714422; text-decoration: underline; }
+.concept-folio-status { padding-block: 54px; }
+@media (max-width: 650px) {
+ .concept-folio-cover.with-art { display: flex; flex-direction: column; align-items: stretch; gap: 14px; }
+ .concept-folio-cover.with-art .concept-folio-art { margin-inline: -16px; }
+ .concept-folio .concept-folio-cover h1 { font-size: clamp(36px,10.5vw,61px); }
+ .concept-folio-art img { max-height: none; }
+}
+.concept-booklet-dialog { width: min(95vw,1240px); max-height: 94svh; color: #202820; padding: 12px clamp(12px,2vw,30px); border: 1px solid #c7c0b6; border-radius: 12px; background: #f8f1e8; }
+.concept-booklet-dialog::backdrop { background: #101611b8; }
+.concept-booklet-dialog header, .concept-booklet-dialog nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.concept-booklet-dialog header button, .concept-booklet-dialog nav button { border-radius: 100px; border: 1px solid #c7c0b6; background: transparent; color: inherit; min-height: 44px; padding-inline: 14px; }
+.concept-booklet-dialog canvas { width: 100%; height: auto; display: block; }
+.concept-booklet-dialog > a { display: inline-flex; align-items: center; min-height: 44px; color: inherit; text-decoration: underline; }

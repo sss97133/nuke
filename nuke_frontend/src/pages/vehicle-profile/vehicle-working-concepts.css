@@ -18,3 +18,5 @@
 .vehicle-working-concepts a { color: var(--accent); text-decoration: underline; }
 .vehicle-working-concepts > a { display: inline-flex; min-height: 44px; align-items: center; }
 .vehicle-working-concept-byline { color: var(--text-muted); }
+
+.vehicle-working-concepts .working-concept-open { display: inline-flex; align-items: center; gap: .5em; min-height: 44px; font-weight: 600; }
