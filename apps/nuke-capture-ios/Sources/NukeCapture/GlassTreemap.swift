@@ -120,6 +120,22 @@ enum TreemapLayout {
         return Array(sorted[..<cut]) + [cell] + keep
     }
 
+    /// Fold, then lay out; when a kept cell comes out as a sliver (a side under `minSide`), fold harder.
+    /// Area alone lets a long thin strip through at the end of a squarified row.
+    static func foldAndLay(_ nodes: [TreemapDatum], in rect: CGRect, minCellArea: CGFloat, minSide: CGFloat,
+                           noun: String, id: String) -> [Cell<TreemapDatum>] {
+        var minArea = minCellArea
+        var laid: [Cell<TreemapDatum>] = []
+        for _ in 0..<6 {
+            let kept = fold(nodes, area: rect.width * rect.height, minCellArea: minArea, noun: noun, id: id)
+            laid = squarify(kept.map { (item: $0, area: $0.value) }, in: rect)
+            let sliver = laid.contains { $0.item.kind == .item && min($0.rect.width, $0.rect.height) < minSide }
+            if !sliver { break }
+            minArea *= 1.6
+        }
+        return laid
+    }
+
     /// Append the part of a parent its children do not reach, when it is more than 0.2% of the parent.
     /// Both sides come from readers (the parent's row and the children's rows); the cell is labelled with why.
     static func reconcile(_ children: [TreemapDatum], parentValue: Double?, parentCount: Int?,
@@ -194,9 +210,8 @@ struct GlassTreemapView: View {
     @ViewBuilder private func rootLayer(size: CGSize, wide: Bool) -> some View {
         let gap: CGFloat = wide ? 8 : 5
         let canvas = CGRect(origin: .zero, size: size)
-        let top = TreemapLayout.fold(nodes, area: size.width * size.height,
-                                     minCellArea: wide ? 54 * 36 : 40 * 28, noun: "more", id: "\(scope.id)#fold")
-        let laid = TreemapLayout.squarify(top.map { (item: $0, area: $0.value) }, in: canvas)
+        let laid = TreemapLayout.foldAndLay(nodes, in: canvas, minCellArea: wide ? 54 * 36 : 40 * 28,
+                                            minSide: wide ? 22 : 16, noun: "more", id: "\(scope.id)#fold")
         ForEach(laid, id: \.item.id) { cell in
             let r = cell.rect.insetBy(dx: gap / 2, dy: gap / 2)
             if !cell.item.children.isEmpty, r.width >= 66, r.height >= 58 {
@@ -213,9 +228,8 @@ struct GlassTreemapView: View {
         let headH: CGFloat = r.width >= 150 ? 26 : 22
         let pad: CGFloat = 4
         let inner = CGRect(x: pad, y: headH, width: max(0, r.width - pad * 2), height: max(0, r.height - headH - pad))
-        let kids = TreemapLayout.fold(node.children, area: inner.width * inner.height,
-                                      minCellArea: wide ? 30 * 20 : 22 * 16, noun: "more", id: "\(node.id)#fold")
-        let laid = TreemapLayout.squarify(kids.map { (item: $0, area: $0.value) }, in: inner)
+        let laid = TreemapLayout.foldAndLay(node.children, in: inner, minCellArea: wide ? 30 * 20 : 22 * 16,
+                                            minSide: 8, noun: "more", id: "\(node.id)#fold")
         ZStack(alignment: .topLeading) {
             Button { open(node, parent: nil) } label: {
                 header(node, parent: scope, width: r.width, height: headH)
@@ -244,9 +258,8 @@ struct GlassTreemapView: View {
         let pad: CGFloat = wide ? 6 : 4
         let inner = CGRect(x: pad, y: headH, width: max(0, r.width - pad * 2), height: max(0, r.height - headH - pad))
         let source = back ? node.children : nodes
-        let kids = TreemapLayout.fold(source, area: inner.width * inner.height,
-                                      minCellArea: wide ? 34 * 22 : 26 * 18, noun: "more", id: "\(node.id)#fold")
-        let laid = TreemapLayout.squarify(kids.map { (item: $0, area: $0.value) }, in: inner)
+        let laid = TreemapLayout.foldAndLay(source, in: inner, minCellArea: wide ? 34 * 22 : 26 * 18,
+                                            minSide: wide ? 12 : 9, noun: "more", id: "\(node.id)#fold")
         ZStack(alignment: .topLeading) {
             HStack(spacing: 8) {
                 if back {

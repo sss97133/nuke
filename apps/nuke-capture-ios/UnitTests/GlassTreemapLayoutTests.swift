@@ -83,6 +83,19 @@ final class GlassTreemapLayoutTests: XCTestCase {
         XCTAssertEqual(TreemapLayout.reconcile(kids, parentValue: 900, parentCount: nil, label: "", id: "u").count, 1)
     }
 
+    func testFoldAndLayLeavesNoSliverAndKeepsEveryDollar() {
+        // 650 makes with a long tail, like the root of the confirmed-sales map.
+        let nodes = (1...650).map { TreemapDatum(id: "m\($0)", label: "m\($0)", value: 3_500_000_000 / pow(Double($0), 1.3)) }
+        for size in sizes where size.width > 200 {
+            let laid = TreemapLayout.foldAndLay(nodes, in: CGRect(origin: .zero, size: size), minCellArea: 40 * 28,
+                                                minSide: 16, noun: "more", id: "f")
+            for c in laid where c.item.kind == .item {
+                XCTAssertGreaterThanOrEqual(min(c.rect.width, c.rect.height), 16, "sliver \(c.item.id) at \(size)")
+            }
+            XCTAssertEqual(laid.reduce(0) { $0 + $1.item.value }, nodes.reduce(0) { $0 + $1.value }, accuracy: 1)
+        }
+    }
+
     func testShareAndStableHue() {
         XCTAssertEqual(TreemapLayout.share(258.5, of: 722.5), "36%")
         XCTAssertEqual(TreemapLayout.share(0.17, of: 72), "0.2%")
