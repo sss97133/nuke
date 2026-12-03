@@ -18,6 +18,8 @@
 --   claims from shown photos only; needs the gallery fixture; test_listing_work_plan_shown_photos.sql)
 --   migrations/20261126062400_harness_component_requirements.sql (harness lane: typed component predictions,
 --   no job-loop function; test_harness_component_requirements.sql)
+--   migrations/20261203021500_job_io_cadence.sql and migrations/20261203021600_refresh_job_health_registered_assays.sql
+--   (ops lane: pg_cron schedules and refresh_job_health's assay loop, no job-loop function; "job" is a cron job)
 --   and the non-job files of 2026-10-19: facet, truck, auction bids, org signals, lotus/honda identity, cab custody,
 --   device capture, live auction board, profile reader role, merge identity, source species, broadcast profile, org
 --   name trgm, canonical make, identity marks/handle index, family sales, fold docket, marketplace listings.
