@@ -18,6 +18,7 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { corsHeaders } from '../_shared/cors.ts';
+import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 
 const IG_APP_ID = Deno.env.get('IG_APP_ID') ?? '';
 const IG_APP_SECRET = Deno.env.get('IG_APP_SECRET') ?? '';
@@ -193,12 +194,12 @@ Deno.serve(async (req) => {
       if (connErr) throw new Error(`connection upsert: ${connErr.message}`);
 
       // OAuth is the strongest identity claim (external_identities anticipated proof_type='oauth')
-      await db.from('external_identities').upsert({
+      mustWrite('external_identities upsert', await db.from('external_identities').upsert({
         platform: 'instagram', handle: String(me.username ?? ''), profile_url: `https://instagram.com/${me.username}`,
         claimed_by_user_id: payload.user_id ?? null, claimed_at: new Date().toISOString(), claim_confidence: 95,
         last_seen_at: new Date().toISOString(),
         metadata: { org_id: orgId, ig_user_id: consent.ig_user_id, via: 'instagram-connect oauth' },
-      }, { onConflict: 'platform,handle' });
+      }, { onConflict: 'platform,handle' }));
 
       // best-effort immediate first sync (small)
       try { await syncConnection(db, conn.id, { maxPages: 1 }); } catch (e) { console.error('first sync', e); }
@@ -276,16 +277,16 @@ function json(obj: unknown, status = 200): Response {
 // ---------- sync core ----------
 async function revokeConnection(db: ReturnType<typeof svc>, c: { id: string; org_id: string; credential_secret_id: string | null }) {
   if (c.credential_secret_id) await vaultDelete(c.credential_secret_id);
-  await db.from('concierge_partner_connections').update({
+  mustWrite('revoke connection', await db.from('concierge_partner_connections').update({
     status: 'revoked', credential_secret_id: null, last_error: null, updated_at: new Date().toISOString(),
-  }).eq('id', c.id);
+  }).eq('id', c.id));
   // compliance purge — cache table + mirrored binaries (NOT testimony; Meta Platform Terms require deletion)
   const { data: rows } = await db.from('org_instagram_media').select('storage_path, thumb_path').eq('connection_id', c.id);
   const paths = (rows ?? []).flatMap((r) => [r.storage_path, r.thumb_path]).filter(Boolean) as string[];
   for (let i = 0; i < paths.length; i += 100) {
     await db.storage.from('concierge-media').remove(paths.slice(i, i + 100));
   }
-  await db.from('org_instagram_media').delete().eq('connection_id', c.id);
+  mustWrite('purge org_instagram_media', await db.from('org_instagram_media').delete().eq('connection_id', c.id));
 }
 
 async function syncConnection(db: ReturnType<typeof svc>, connectionId: string, opts: { maxPages: number }) {
@@ -308,14 +309,14 @@ async function syncConnection(db: ReturnType<typeof svc>, connectionId: string, 
       token = refreshed.access_token as string;
       await vaultDelete(conn.credential_secret_id);
       const newSecret = await vaultStore(`instagram:${conn.org_id}`, token);
-      await db.from('concierge_partner_connections').update({
+      mustWrite('store refreshed token', await db.from('concierge_partner_connections').update({
         credential_secret_id: newSecret,
         consent: { ...consent, token_created_at: new Date().toISOString(), token_expires_in: refreshed.expires_in },
-      }).eq('id', conn.id);
+      }).eq('id', conn.id));
     } catch (e) {
-      await db.from('concierge_partner_connections').update({
+      softWrite('mark connection expired', await db.from('concierge_partner_connections').update({
         status: 'expired', last_error: `token refresh failed: ${String(e).slice(0, 300)}`,
-      }).eq('id', conn.id);
+      }).eq('id', conn.id));
       throw e;
     }
   }
@@ -369,21 +370,21 @@ async function syncConnection(db: ReturnType<typeof svc>, connectionId: string, 
 
   // posts deleted on IG must disappear here too (honesty + platform terms)
   if (complete && seen.length) {
-    await db.from('org_instagram_media')
+    mustWrite('mark deleted media', await db.from('org_instagram_media')
       .update({ deleted_at: new Date().toISOString() })
-      .eq('connection_id', conn.id).is('deleted_at', null).not('ig_media_id', 'in', `(${seen.join(',')})`);
+      .eq('connection_id', conn.id).is('deleted_at', null).not('ig_media_id', 'in', `(${seen.join(',')})`));
   }
 
-  await db.from('concierge_partner_connections').update({
+  mustWrite('mark connection synced', await db.from('concierge_partner_connections').update({
     status: 'connected', last_sync_at: new Date().toISOString(),
     next_sync_at: new Date(Date.now() + 360 * 60 * 1000).toISOString(),
     last_sync_count: seen.length, last_error: null, updated_at: new Date().toISOString(),
-  }).eq('id', conn.id);
+  }).eq('id', conn.id));
 
-  await db.from('concierge_partner_sync_runs').insert({
+  mustWrite('sync run log', await db.from('concierge_partner_sync_runs').insert({
     connection_id: conn.id, started_at: runStart, finished_at: new Date().toISOString(),
     ok: true, items_seen: seen.length, items_landed: landed,
-  });
+  }));
 
   return { connection_id: conn.id, items_seen: seen.length, items_landed: landed, complete };
 }
