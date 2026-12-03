@@ -158,6 +158,7 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
   const [analysisRead, setAnalysisRead] = useState<GalleryAnalysisRead | null>(null);
   const [galleryRetry, setGalleryRetry] = useState(0);
   const { user: viewer, loading: viewerLoading } = useAuthContext();
+  const conceptAccountId = viewer?.is_anonymous ? undefined : viewer?.id;
   const viewerKey = viewerLoading ? 'resolving' : viewer?.id ?? 'anonymous';
   const recordGalleryRead = useCallback((read: GalleryReadCount) => setGalleryRead({ ...read, viewerKey }), [viewerKey]);
   const selectAnalysisImages = useCallback((imageIds: string[], label: string) => {
@@ -225,7 +226,7 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
           </React.Suspense>
 
           <React.Suspense fallback={null}>
-            <VehicleWorkingConcepts key={vehicle.id + ':' + (session?.user?.id ?? 'guest')} vehicleId={vehicle.id} accountId={session?.user?.id} />
+            {!viewerLoading && <VehicleWorkingConcepts key={vehicle.id + ':' + (conceptAccountId ?? 'guest')} vehicleId={vehicle.id} accountId={conceptAccountId} />}
           </React.Suspense>
 
           {/* Buyers: inspect before you buy, when the listing plan has checklist items */}
