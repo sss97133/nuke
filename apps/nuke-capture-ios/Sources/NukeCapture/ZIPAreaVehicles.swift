@@ -136,6 +136,8 @@ struct ZIPAreaVehicles: View {
     private enum Filter: Int, Identifiable { case make, dates; var id: Int { rawValue } }
 
     var body: some View {
+        let ready = results.scope == scope && results.completed != nil
+        let short = results.next == nil && results.rows.count <= 2 && typeSize < .xxLarge
         ScrollView {
             VStack(alignment: .leading, spacing: NukeSpace.lg) {
                 ViewThatFits(in: .horizontal) {
@@ -148,8 +150,8 @@ struct ZIPAreaVehicles: View {
             .padding(.horizontal)
             .padding(.vertical, NukeSpace.sm)
             .onGeometryChange(for: CGFloat?.self) { proxy in
-                guard results.scope == scope, results.completed != nil else { return 0 }
-                guard results.next == nil, results.rows.count <= 2, typeSize < .xxLarge else { return nil }
+                guard ready else { return 0 }
+                guard short else { return nil }
                 return proxy.size.height
             } action: { height in
                 if height != 0 { fit(height) }
@@ -244,6 +246,7 @@ private struct ZIPMatchList: View {
             NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640),
                             name: name, year: vehicle.year, make: vehicle.make, expandsIdentity: true) {
                 Text(evidence).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let sourceName {
                     VehicleSourceMark(label: sourceName, prefersBundledMark: true)
                 }
