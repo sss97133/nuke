@@ -57,7 +57,7 @@ describe('Working concept on the vehicle profile', () => {
       p_expected_revision: null, p_title: 'Front-end study', p_brief: body, p_withdraw: false });
     expect(host.querySelector('article time')).toBeTruthy();
     expect(host.querySelector('article img, article script')).toBeNull();
-    expect(host.querySelector('article a')?.getAttribute('href')).toBe('/profile/' + builder);
+    expect(host.querySelector('article .vehicle-working-concept-byline a')?.getAttribute('href')).toBe('/profile/' + builder);
     rpc.mockResolvedValueOnce({ data: { ...published, can_publish: false, own_head: null } });
     await render(undefined);
     expect(host.textContent).toContain('Keep original proportions.');

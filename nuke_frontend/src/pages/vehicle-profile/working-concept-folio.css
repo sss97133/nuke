@@ -1,0 +1,17 @@
+.concept-folio { min-height: 100svh; background: var(--bg, Canvas); color: var(--text, CanvasText); }
+.concept-folio-sr { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.concept-folio nav { display: flex; align-items: center; justify-content: center; gap: clamp(4px, 1.5vw, 18px); padding: 0 12px; min-height: 44px; border-bottom: 1px solid var(--border, ButtonBorder); }
+.concept-folio :is(nav a, nav button, summary) { display: inline-flex; align-items: center; min-height: 44px; color: inherit; font: inherit; }
+.concept-folio nav a:first-child { margin-inline-end: auto; }
+.concept-folio nav a:last-child:not(:first-child) { margin-inline-start: auto; }
+.concept-folio nav button { background: transparent; border: 0; cursor: pointer; padding-inline: 4px; }
+.concept-folio nav button:disabled { opacity: .4; cursor: default; }
+.concept-folio nav :is(a, span) { white-space: nowrap; }
+.concept-folio :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.concept-original canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100svh - 48px); margin: 0 auto; }
+.concept-folio-sources, .concept-folio > p { max-width: 70ch; margin: 1rem auto; padding-inline: 1rem; }
+.concept-folio-sources summary { display: list-item; cursor: pointer; line-height: 44px; }
+.concept-folio-sources img { display: block; height: auto; max-width: 100%; }
+.concept-folio-sources figure { margin: 1rem 0; }
+@media (max-width: 460px) { .concept-folio nav { font-size: .75rem; gap: 4px; padding-inline: 6px; } }
+.concept-original canvas[aria-busy="true"] { visibility: hidden; }

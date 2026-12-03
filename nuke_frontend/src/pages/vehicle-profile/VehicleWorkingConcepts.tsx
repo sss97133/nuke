@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import Markdown from 'react-markdown';
 import { Link, useLocation } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import './vehicle-working-concepts.css';
+
+const WorkingConceptMediaPublisher = lazy(() => import('./WorkingConceptMediaPublisher'));
 
 interface Proposal {
   id: string;
@@ -27,7 +29,8 @@ function briefForDisplay(row: Proposal) {
 }
 
 export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehicleId: string; accountId?: string }) {
-  const { hash } = useLocation();
+  const location = useLocation();
+  const { hash } = location;
   const id = useId();
   const targeted = hash === '#working-concepts' || hash.startsWith('#working-concept-');
   const [data, setData] = useState<ConceptRead | null>(null);
@@ -172,15 +175,19 @@ export default function VehicleWorkingConcepts({ vehicleId, accountId }: { vehic
     </form>}
     {data?.proposals.map(row => <article key={row.id} id={'working-concept-' + row.id}>
       <details open={(draftChanged && row.id === currentRevision) || (targeted && (!hash.startsWith('#working-concept-') || hash === '#working-concept-' + row.id)) ? true : undefined}>
-        <summary><h3>{row.title}</h3></summary>
+        <summary><h3><Link to={location.pathname + location.search + '#working-concept-' + row.id}>{row.title}</Link></h3></summary>
         <p className="vehicle-working-concept-byline">
           {row.public_author_id && row.public_author_name && <><Link to={'/profile/' + row.public_author_id}>{row.public_author_name}</Link> · </>}
           Working proposal · <a href={'#working-concept-' + row.id}><time dateTime={row.published_at}>{new Date(row.published_at).toLocaleDateString()}</time></a>
         </p>
         <div className="vehicle-working-concept-text"><Markdown skipHtml disallowedElements={['img','video','audio','iframe']}>{briefForDisplay(row)}</Markdown></div>
       </details>
+      <Link className="working-concept-open" to={'/vehicle/' + vehicleId + '#working-concept-' + row.id}>Open concept presentation <span aria-hidden="true">↗</span></Link>
     </article>)}
     {targeted && !accountId && data && <Link to={'/login?returnUrl=' + encodeURIComponent('/vehicle/' + vehicleId + '#working-concepts')}>Builder sign-in</Link>}
+    {accountId && data?.can_publish && data.own_head?.published && own && !editing &&
+      <Suspense fallback={null}><WorkingConceptMediaPublisher key={own.id + ':' + accountId} accountId={accountId} vehicleId={vehicleId} revisionId={own.id}
+        onPublished={() => setNotice('Attachment published on this concept.')} /></Suspense>}
     {accountId && data?.own_head?.published && !editing && (withdrawalFor && withdrawalFor === currentRevision
       ? <div><p>Withdraw this concept from the public profile?</p><button disabled={busy} onClick={() => void publish(true)}>Confirm withdrawal</button><button disabled={busy} onClick={() => setWithdrawalFor(null)}>Keep published</button></div>
       : <button onClick={() => setWithdrawalFor(currentRevision)}>Withdraw concept</button>)}
