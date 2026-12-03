@@ -23,20 +23,36 @@ final class WorkingConceptUITests: XCTestCase {
 
     func testGuestOpensPublishedRevisionAndReturnsToTheSameVehicle() {
         let app = openProfile("working-concept-published")
+        let pages = app.descendants(matching: .any)["workingConcept.pages"]
+        XCTAssertTrue(pages.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["workingConcept.exterior"].exists)
+        XCTAssertTrue(app.staticTexts["Page 1 of 2"].exists)
+        app.buttons["Next page"].tap()
+        XCTAssertTrue(app.staticTexts["Page 2 of 2"].waitForExistence(timeout: 5))
+        pages.pinch(withScale: 1.6, velocity: 1.1)
+        app.buttons["workingConcept.details"].tap()
         XCTAssertTrue(app.staticTexts["Fixture grille study"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Compare the two grille profiles."].exists)
+        XCTAssertFalse(app.links["Manage working concept"].exists)
         let exterior = app.buttons["workingConcept.exterior"]
         XCTAssertTrue(exterior.waitForExistence(timeout: 8))
         exterior.tap()
         XCTAssertTrue(app.navigationBars["Exterior concept"].waitForExistence(timeout: 8))
         app.buttons["Done"].tap()
-        app.buttons["workingConcept.pamphlet"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["workingConcept.pages"].waitForExistence(timeout: 8))
-        app.navigationBars["Build pamphlet"].buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["workingConcept.diagram"].exists)
-        XCTAssertTrue(app.staticTexts["Compare the two grille profiles."].exists)
-        XCTAssertFalse(app.links["Manage working concept"].exists)
+        app.navigationBars["Concept details"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Page 2 of 2"].waitForExistence(timeout: 5))
+        app.buttons["Previous page"].tap()
+        XCTAssertTrue(app.staticTexts["Page 1 of 2"].waitForExistence(timeout: 5))
         app.navigationBars["Build concept"].buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["vehicleWorkingConceptLink"].waitForExistence(timeout: 8))
+    }
+
+    func testTextOnlyRevisionOpensItsAccessibleBrief() {
+        let app = openProfile("working-concept-text")
+        XCTAssertTrue(app.staticTexts["Compare the two grille profiles."].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["workingConcept.details"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["workingConcept.pages"].exists)
     }
 
     func testGuestCannotReadRevisionWithdrawnSinceCardLoaded() {

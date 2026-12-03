@@ -37,6 +37,7 @@ struct VehicleWorkingConceptView: View {
     @State private var retry = 0
     @State private var completed: Request?
     @State private var result: Document?
+    @State private var readingPosition = WorkingConceptReadingPosition()
 
     private struct Request: Equatable {
         let vehicle: UUID
@@ -71,35 +72,36 @@ struct VehicleWorkingConceptView: View {
     var body: some View {
         let request = Request(vehicle: vehicle, revision: revision, account: session.viewerId,
                               active: scenePhase == .active, attempt: retry)
-        ScrollView {
-            VStack(alignment: .leading, spacing: NukeSpace.lg) {
-                if !request.active || completed != request {
-                    ProgressView("Loading build concept…")
-                } else if let result {
-                    let proposals = result.matching(revision)
-                    if proposals.isEmpty {
-                        Text(revision == nil ? "No build concept is published for this vehicle." : "This revision is no longer public.")
-                    }
-                    ForEach(proposals) { proposal in
-                        if revision == nil, proposals.count > 1 {
+        Group {
+            if !request.active || completed != request {
+                ProgressView("Loading build concept…")
+            } else if let result {
+                let proposals = result.matching(revision)
+                let manage = result.can_publish && request.account != nil
+                    ? URL(string: "https://nuke.ag/vehicle/\(vehicle.uuidString.lowercased())#working-concepts") : nil
+                if proposals.count == 1, let proposal = proposals.first {
+                    WorkingConceptPresentation(vehicle: vehicle, proposal: proposal, manage: manage, position: $readingPosition)
+                        .id(proposal.id)
+                } else {
+                    List {
+                        if proposals.isEmpty {
+                            Text(revision == nil ? "No build concept is published for this vehicle." : "This revision is no longer public.")
+                        }
+                        ForEach(proposals) { proposal in
                             NavigationLink(proposal.title) {
                                 VehicleWorkingConceptView(vehicle: vehicle, revision: proposal.id)
                             }
-                        } else {
-                            WorkingConceptPresentation(vehicle: vehicle, proposal: proposal).id(proposal.id)
                         }
+                        if let manage { Link("Manage working concept", destination: manage) }
                     }
-                    if result.can_publish && request.account != nil,
-                       let url = URL(string: "https://nuke.ag/vehicle/\(vehicle.uuidString.lowercased())#working-concepts") {
-                        Link("Manage working concept", destination: url)
-                    }
-                } else {
-                    Text("Couldn’t load the build concept.")
-                    Button("Try again") { retry += 1 }
+                }
+            } else {
+                ContentUnavailableView {
+                    Label("Couldn’t load the build concept.", systemImage: "exclamationmark.circle")
+                } actions: {
+                    Button("Try again") { retry += 1 }.buttonStyle(NukePrimaryButtonStyle())
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
         }
         .navigationTitle("Build concept")
         .navigationBarTitleDisplayMode(.inline)

@@ -48,51 +48,89 @@ struct WorkingConceptMedia: Decodable, Equatable {
     }()
 }
 
+/// Kept on the revision route so returning from its details can revalidate
+/// publication and resume the same printed page without retaining PDF bytes.
+struct WorkingConceptReadingPosition {
+    var digest: String?
+    var page = 0
+}
+
 struct WorkingConceptPresentation: View {
     let vehicle: UUID
     let proposal: VehicleWorkingConceptView.Document.Proposal
-    @State private var media: [WorkingConceptMedia]?
+    let manage: URL?
+    @Binding var position: WorkingConceptReadingPosition
+    @State private var media: [WorkingConceptMedia] = []
+    @State private var document: PDFDocument?
+    @State private var loading = true
     @State private var failed = false
     @State private var attempt = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: NukeSpace.lg) {
-            if let exterior = media?.first(where: { $0.role == "exterior" }) {
-                ConceptIllustration(vehicle: vehicle, revision: proposal.id, media: exterior, title: "Exterior concept")
+        Group {
+            if loading {
+                ProgressView("Opening concept…")
+            } else if let document {
+                ConceptBooklet(document: document, page: $position.page)
+                    .toolbar {
+                        ToolbarItem(placement: .primaryAction) {
+                            NavigationLink {
+                                details.navigationTitle("Concept details")
+                            } label: {
+                                Label("Concept details", systemImage: "info.circle")
+                            }
+                            .accessibilityIdentifier("workingConcept.details")
+                        }
+                    }
+            } else {
+                details
             }
-            VStack(alignment: .leading, spacing: NukeSpace.xs) {
-                Text(proposal.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
-                Text([ "Working proposal", proposal.public_author_name,
-                       proposal.displayDate?.formatted(date: .abbreviated, time: .omitted)].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            if let booklet = media?.first(where: { $0.role == "booklet" }) {
-                NavigationLink {
-                    ConceptBooklet(vehicle: vehicle, revision: proposal.id, media: booklet)
-                } label: {
-                    Label("Open pamphlet", systemImage: "book.pages")
-                }
-                .buttonStyle(.glass).controlSize(.large)
-                .accessibilityIdentifier("workingConcept.pamphlet")
-            }
-            if let diagram = media?.first(where: { $0.role == "diagram" }) {
-                ConceptIllustration(vehicle: vehicle, revision: proposal.id, media: diagram, title: "Design study")
-            }
-            if failed {
-                Button("Retry concept artwork", systemImage: "arrow.clockwise") { attempt += 1 }
-            }
-            WorkingConceptBrief(text: proposal.brief, title: proposal.title)
         }
         .task(id: attempt) {
+            loading = true
             failed = false
             do {
                 let items = try await WorkingConceptMedia.read(vehicle: vehicle, revision: proposal.id)
                 try Task.checkCancellation()
                 media = items
+                if let booklet = items.first(where: { $0.role == "booklet" }) {
+                    let data = try await booklet.data(vehicle: vehicle, revision: proposal.id)
+                    try Task.checkCancellation()
+                    guard let pdf = PDFDocument(data: data), !pdf.isLocked, pdf.pageCount > 0 else {
+                        throw URLError(.cannotDecodeContentData)
+                    }
+                    if position.digest != booklet.sha256 || position.page >= pdf.pageCount {
+                        position = WorkingConceptReadingPosition(digest: booklet.sha256)
+                    }
+                    document = pdf
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 failed = true
             }
+            loading = false
+        }
+    }
+
+    private var details: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: NukeSpace.lg) {
+                Text(proposal.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text(["Working proposal", proposal.public_author_name,
+                      proposal.displayDate?.formatted(date: .abbreviated, time: .omitted)].compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                if failed {
+                    Button("Retry brochure", systemImage: "arrow.clockwise") { attempt += 1 }
+                }
+                WorkingConceptBrief(text: proposal.brief, title: proposal.title)
+                ForEach(media.filter { $0.role == "exterior" || $0.role == "diagram" }, id: \.role) { illustration in
+                    ConceptIllustration(vehicle: vehicle, revision: proposal.id, media: illustration,
+                        title: illustration.role == "exterior" ? "Exterior concept" : "Design study")
+                }
+                if let manage { Link("Manage working concept", destination: manage) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
         }
     }
 }
@@ -155,32 +193,29 @@ private struct ConceptIllustration: View {
 }
 
 private struct ConceptBooklet: View {
-    let vehicle: UUID
-    let revision: UUID
-    let media: WorkingConceptMedia
-    @State private var document: PDFDocument?
-    @State private var failed = false
-    @State private var attempt = 0
+    let document: PDFDocument
+    @Binding var page: Int
 
     var body: some View {
-        Group {
-            if let document {
-                ConceptPDF(document: document).accessibilityIdentifier("workingConcept.pages")
-            } else if failed {
-                Button("Retry pamphlet", systemImage: "arrow.clockwise") { attempt += 1 }
-            } else { ProgressView("Loading pamphlet…") }
-        }
-        .navigationTitle("Build pamphlet").navigationBarTitleDisplayMode(.inline)
-        .task(id: attempt) {
-            failed = false
-            do {
-                let data = try await media.data(vehicle: vehicle, revision: revision)
-                try Task.checkCancellation()
-                guard let pdf = PDFDocument(data: data), pdf.pageCount > 0 else { throw URLError(.cannotDecodeContentData) }
-                document = pdf
-            } catch {
-                guard !Task.isCancelled else { return }
-                failed = true
+        VStack(spacing: 0) {
+            ConceptPDF(document: document, page: $page)
+                .accessibilityIdentifier("workingConcept.pages")
+            if document.pageCount > 1 {
+                HStack {
+                    Button("Previous page", systemImage: "chevron.backward") { page -= 1 }
+                        .disabled(page == 0)
+                    Spacer()
+                    Text("Page \(page + 1) of \(document.pageCount)")
+                        .font(.subheadline).monospacedDigit()
+                    Spacer()
+                    Button("Next page", systemImage: "chevron.forward") { page += 1 }
+                        .disabled(page == document.pageCount - 1)
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .controlSize(.large)
+                .padding(.horizontal)
+                .frame(minHeight: NukeSize.minTap)
             }
         }
     }
@@ -188,11 +223,42 @@ private struct ConceptBooklet: View {
 
 private struct ConceptPDF: UIViewRepresentable {
     let document: PDFDocument
+    @Binding var page: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(page: $page) }
+
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
-        view.document = document
+        view.displayBox = .trimBox
+        view.displayMode = .singlePage
+        view.displayDirection = .horizontal
+        view.displaysPageBreaks = false
+        view.usePageViewController(true)
         view.autoScales = true
+        view.document = document
+        context.coordinator.observe(view)
         return view
     }
-    func updateUIView(_ view: PDFView, context: Context) {}
+
+    func updateUIView(_ view: PDFView, context: Context) {
+        guard let target = document.page(at: page), view.currentPage !== target else { return }
+        view.go(to: target)
+    }
+
+    final class Coordinator: NSObject {
+        @Binding private var page: Int
+        init(page: Binding<Int>) { _page = page }
+
+        func observe(_ view: PDFView) {
+            NotificationCenter.default.addObserver(self, selector: #selector(pageChanged),
+                name: .PDFViewPageChanged, object: view)
+        }
+
+        @objc private func pageChanged(_ change: Notification) {
+            guard let view = change.object as? PDFView, let document = view.document,
+                  let visible = view.currentPage else { return }
+            let index = document.index(for: visible)
+            if index != NSNotFound && index != page { page = index }
+        }
+    }
 }

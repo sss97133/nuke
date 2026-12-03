@@ -59,7 +59,7 @@ final class MapSearchControlsUITests: XCTestCase {
         let concept = app.buttons["workingConcept.card.00000000-0000-4000-8000-000000001984"]
         XCTAssertTrue(concept.isHittable)
         concept.tap()
-        XCTAssertTrue(app.buttons["workingConcept.exterior"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["workingConcept.pages"].waitForExistence(timeout: 8))
         app.navigationBars["Build concept"].buttons.firstMatch.tap()
         XCTAssertTrue(concept.waitForExistence(timeout: 8))
         app.buttons["explore.search.zipMap"].tap()
@@ -103,7 +103,7 @@ final class MapSearchControlsUITests: XCTestCase {
         XCTAssertTrue(photo.label.contains("Located by photos"))
         XCTAssertFalse(photo.label.contains("Auction close"))
         app.buttons["workingConcept.card.00000000-0000-4000-8000-000000000103"].tap()
-        XCTAssertTrue(app.buttons["workingConcept.exterior"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["workingConcept.pages"].waitForExistence(timeout: 8))
         app.navigationBars["Build concept"].buttons.firstMatch.tap()
         XCTAssertTrue(photo.waitForExistence(timeout: 8))
         app.buttons["Area activity"].tap()

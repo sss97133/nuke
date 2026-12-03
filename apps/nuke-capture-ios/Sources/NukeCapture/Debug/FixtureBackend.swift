@@ -599,7 +599,7 @@ enum FixtureBackend {
         case "vehicle_working_concept_media": return (200, WorkingConceptFixtures.manifest(args))
         case "vehicle_working_concepts":
             let conceptVehicle = (args["p_vehicle_id"] as? String)?.lowercased()
-            let profileConcept = ["working-concept-published", "working-concept-withdrawn"].contains(scenario)
+            let profileConcept = ["working-concept-published", "working-concept-withdrawn", "working-concept-text"].contains(scenario)
                 && conceptVehicle == navigationVehicleId
             let searchConcept = scenario == "zip-search-controls" && conceptVehicle == "00000000-0000-4000-8000-000000001984"
             let browseConcept = scenario == "zip-area-empty" && conceptVehicle == "00000000-0000-4000-8000-000000000103"
@@ -1089,7 +1089,7 @@ enum FixtureBackend {
             return ok(ReceiptDepthFixtures.links)
         case "vehicles" where scenario == "garage-cards": return ok(GarageCardFixtures.metadata)
         case "vehicle_images" where scenario == "garage-cards": return ok("[]")
-        case "vehicles" where ["working-concept-published", "working-concept-withdrawn", "navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
+        case "vehicles" where ["working-concept-published", "working-concept-withdrawn", "working-concept-text", "navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
             return ok("""
             [{"id":"\(navigationVehicleId)","year":1973,"make":"Fixture","model":"Coupe","vin":"TEST1234567",
               "trim":null,"primary_image_url":null,"image_count":0}]

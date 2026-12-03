@@ -22,7 +22,9 @@ enum WorkingConceptFixtures {
     }
     private static let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 220, height: 300)).pdfData { context in
         context.beginPage()
-        ("Fixture build pamphlet" as NSString).draw(at: CGPoint(x: 16, y: 16), withAttributes: nil)
+        ("Fixture printed cover" as NSString).draw(at: CGPoint(x: 16, y: 16), withAttributes: nil)
+        context.beginPage(withBounds: CGRect(x: 0, y: 0, width: 440, height: 300), pageInfo: [:])
+        ("Fixture engineering spread" as NSString).draw(at: CGPoint(x: 16, y: 16), withAttributes: nil)
     }
 
     static func manifest(_ params: [String: Any]) -> Data {
