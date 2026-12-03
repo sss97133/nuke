@@ -34,9 +34,10 @@ struct NukeWorkAttributes: ActivityAttributes {
         var etaMinutes: Int?
         /// Optional plain-words context ("on 1973 Firebird").
         var detail: String?
-        /// The photo the server read most recently in this run: a tiny JPEG (≤ `thumbByteCap`) carried
-        /// inline, because the extension has no network and no App Group. nil until a frame lands.
-        var thumb: Data? = nil
+        /// The marble, rendered by the app (GlassOrbRenderer): a clear glass lens over the photo the server
+        /// read most recently, or over drifting colored light before one lands. A small JPEG carried inline,
+        /// because the extension can neither bend pixels nor reach the network. nil = draw the plain rim.
+        var orb: Data? = nil
         /// What the server called that photo ("Engine bay"), from get_analysis_stream. nil = not read yet.
         var caption: String? = nil
         /// Bumped by the app while it runs; the marble's highlight drifts one step per beat (Live
@@ -44,7 +45,7 @@ struct NukeWorkAttributes: ActivityAttributes {
         var beat: Int? = nil
 
         /// ActivityKit caps the whole encoded state near 4 KB; base64 inflates by 4/3.
-        static let thumbByteCap = 2_000
+        static let orbByteCap = 2_300
 
         var fraction: Double? {
             guard let total, total > 0 else { return nil }
