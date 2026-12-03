@@ -326,11 +326,11 @@ END $$;
 \ir ../migrations/20261202211000_lot_inbox_postable_drafts.sql
 DO $$ BEGIN IF (SELECT count(*) FROM cron.job) <> 3 THEN RAISE EXCEPTION 're-apply changed jobs'; END IF; RAISE NOTICE 'lot_inbox re-apply OK'; END $$;
 
--- 20261203041500: an identity-tag doubt opens an objection item, and every open item shows in the rep's app -------------
+-- 20261203042700: an identity-tag doubt opens an objection item, and every open item shows in the rep's app -------------
 CREATE TABLE public.user_notifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, type text NOT NULL,
   title text NOT NULL, message text NOT NULL, metadata jsonb DEFAULT '{}'::jsonb, is_read boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(), notification_type text, vehicle_id uuid, action_url text, read_at timestamptz);
-\ir ../migrations/20261203041500_lot_inbox_identity_rule_and_notifications.sql
+\ir ../migrations/20261203042700_lot_inbox_identity_rule_and_notifications.sql
 DO $$
 DECLARE k jsonb; v uuid; n public.user_notifications; ev jsonb; c0 int;
 BEGIN
@@ -389,7 +389,7 @@ BEGIN
      OR has_function_privilege('anon', 'public.lot_inbox_rep_user_v1(uuid)', 'EXECUTE') THEN RAISE EXCEPTION 'grants'; END IF;
   RAISE NOTICE 'lot_inbox identity rule + notifications OK (% open-item notifications backfilled)', c0;
 END $$;
-\ir ../migrations/20261203041500_lot_inbox_identity_rule_and_notifications.sql
+\ir ../migrations/20261203042700_lot_inbox_identity_rule_and_notifications.sql
 DO $$ BEGIN
   IF (SELECT count(*) FROM public.user_notifications WHERE type = 'lot_inbox' AND metadata->>'bat_comment_id' = '31') <> 1 THEN RAISE EXCEPTION 're-apply duplicated'; END IF;
   RAISE NOTICE 'lot_inbox notifications re-apply OK';
