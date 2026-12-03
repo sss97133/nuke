@@ -1,0 +1,87 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "srgb:0.04,0.07,0.16,1.00000",
+      "srgb:0.01,0.02,0.05,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 1
+      }
+    }
+  },
+  "fill-specializations": [
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Lens",
+      "layers": [
+        {
+          "image-name": "lens.svg",
+          "name": "lens",
+          "glass": true
+        }
+      ],
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.35
+      },
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      },
+      "lighting": "individual"
+    },
+    {
+      "name": "Reaction",
+      "layers": [
+        {
+          "image-name": "reaction.svg",
+          "name": "reaction",
+          "glass": false
+        }
+      ],
+      "specular": false,
+      "shadow": {
+        "kind": "none",
+        "opacity": 0
+      }
+    },
+    {
+      "name": "Vessel",
+      "layers": [
+        {
+          "image-name": "vessel.svg",
+          "name": "vessel",
+          "glass": true
+        }
+      ],
+      "specular": true,
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      },
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.6
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}
