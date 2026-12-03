@@ -53,6 +53,9 @@ struct NukeCaptureApp: App {
         Self.registerBackgroundRefresh()
         Self.registerBackgroundBackfill()
         Self.registerRecentUploads()
+        #if DEBUG
+        WorkLiveActivitySample.startIfAsked()
+        #endif
         // The removed "What brings you here?" screen left its answers on the phone: clear them once.
         LegacyPersonaCleanup.run()
         // Existing installs ran the pre-ignition app: they keep the

@@ -18,10 +18,16 @@
 //     write does not flap the island.
 //   * On launch any activity left by an earlier process is adopted only if work is still live
 //     after the first read; otherwise it is ended.
+//   * What it shows (owner, 2026-12-03): one glass marble holding the photo the server read last
+//     (get_analysis_stream, newest frame since the run began), drifting while the app runs. Nothing
+//     can update it once the app is suspended (no push token), so leaving the app while only server
+//     analysis is live ends it instead of leaving a frozen sticker on the Lock Screen.
 
 import ActivityKit
 import Combine
 import Foundation
+import Supabase
+import UIKit
 
 // MARK: - Pure derivation (unit-tested)
 
@@ -115,6 +121,67 @@ enum WorkLiveProgress {
     }
 }
 
+// MARK: - Latest frame (the photo inside the marble)
+
+enum WorkLatestFrame {
+    struct Frame: Equatable {
+        let imageID: UUID
+        let thumb: Data?
+        let caption: String?
+    }
+
+    /// "engine_bay" → "Engine bay". nil for an empty word.
+    static func caption(scene: String?) -> String? {
+        guard let scene, !scene.isEmpty else { return nil }
+        let words = scene.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        guard let first = words.first else { return nil }
+        return first.uppercased() + words.dropFirst()
+    }
+
+    private static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    /// The newest frame the server read since `since`, or nil when none has landed (or the read failed).
+    static func fetch(since: Date, after known: UUID?) async -> Frame? {
+        struct P: Encodable { let p_since: String; let p_limit: Int }
+        do {
+            let rows: [AnalysisStreamRow] = try await SupabaseService.client
+                .rpc("get_analysis_stream", params: P(p_since: iso.string(from: since), p_limit: 3))
+                .execute().value
+            guard let newest = rows.max(by: { $0.landed_at < $1.landed_at }) else { return nil }
+            if newest.image_id == known { return nil }
+            let thumb = await tinyJPEG(from: NukeImage.thumb(newest.thumbnail_url ?? newest.image_url, width: 160, quality: 70))
+            return Frame(imageID: newest.image_id, thumb: thumb, caption: caption(scene: newest.scene_type))
+        } catch {
+            NSLog("NukeCapture live activity frame read failed: %@", String(describing: error))
+            return nil
+        }
+    }
+
+    /// A square JPEG small enough to ride inside the activity state (≤ thumbByteCap), or nil.
+    static func tinyJPEG(from url: URL?) async -> Data? {
+        guard let url, let (data, _) = try? await URLSession.shared.data(from: url),
+              let image = UIImage(data: data) else { return nil }
+        for (side, quality) in [(72.0, 0.6), (64.0, 0.45), (52.0, 0.35)] {
+            let size = CGSize(width: side, height: side)
+            let format = UIGraphicsImageRendererFormat.default()
+            format.scale = 1
+            let square = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                let scale = max(side / image.size.width, side / image.size.height)
+                let w = image.size.width * scale, h = image.size.height * scale
+                image.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+            }
+            if let jpeg = square.jpegData(compressionQuality: quality),
+               jpeg.count <= NukeWorkAttributes.ContentState.thumbByteCap { return jpeg }
+        }
+        return nil
+    }
+}
+
 // MARK: - Controller
 
 @MainActor
@@ -131,6 +198,10 @@ final class WorkLiveActivityController {
     static let staleAfter: TimeInterval = 10 * 60
     /// Re-evaluate on a clock too, so a row that stalls ends the activity without a new event.
     static let tick: TimeInterval = 30
+    /// While the app runs, the marble's highlight takes one step this often (the float).
+    static let beatInterval: TimeInterval = 4
+    /// How often to ask for the newest photo the server read.
+    static let frameInterval: TimeInterval = 15
 
     private weak var store: CaptureIngestStore?
     private var cancellables: Set<AnyCancellable> = []
@@ -142,6 +213,10 @@ final class WorkLiveActivityController {
     private var pendingEnd: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
     private var firstReadDone = false
+    private var beat = 0
+    private var beater: Task<Void, Never>?
+    private var framePoller: Task<Void, Never>?
+    private var frame: WorkLatestFrame.Frame?
 
     private init() {}
 
@@ -161,6 +236,11 @@ final class WorkLiveActivityController {
                              uploader.objectWillChange.map { _ in () }.eraseToAnyPublisher())
             .debounce(for: .milliseconds(400), scheduler: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.evaluate() } }
+            .store(in: &cancellables)
+        // Suspended, the app cannot move the marble or the photo: end rather than freeze, unless the
+        // phone itself is still sending (that work continues and is what the activity reports).
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.enteredBackground() } }
             .store(in: &cancellables)
         ticker = Task { [weak self] in
             while !Task.isCancelled {
@@ -187,6 +267,7 @@ final class WorkLiveActivityController {
     private func detachObservers() {
         cancellables.removeAll()
         ticker?.cancel(); ticker = nil
+        stopMotion()
         pendingUpdate?.cancel(); pendingUpdate = nil
         pendingEnd?.cancel(); pendingEnd = nil
         firstReadDone = false
@@ -216,17 +297,61 @@ final class WorkLiveActivityController {
         guard let store else { return }
         let next = WorkLiveProgress.state(rows: store.rows, names: store.vehicleNames,
                                           uploads: uploads(), since: runSince, now: now)
-        if let next {
+        if var next {
             pendingEnd?.cancel(); pendingEnd = nil
             if runSince == nil {
                 runSince = WorkLiveProgress.runStart(store.rows, now: now) ?? now
             }
+            startMotion()
+            next.thumb = frame?.thumb
+            next.caption = frame?.caption
+            next.beat = beat
             show(next)
         } else if activity != nil || runSince != nil {
             // Orphan from an earlier launch: wait for the first read before ending it.
             if !firstReadDone && lastSentAt == .distantPast { return }
             scheduleEnd()
         }
+    }
+
+    // MARK: Motion and the photo
+
+    private func startMotion() {
+        if beater == nil {
+            beater = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(Self.beatInterval))
+                    guard let self, !Task.isCancelled else { return }
+                    guard UIApplication.shared.applicationState == .active else { continue }
+                    self.beat &+= 1
+                    self.evaluate()
+                }
+            }
+        }
+        if framePoller == nil {
+            framePoller = Task { [weak self] in
+                while !Task.isCancelled {
+                    guard let self else { return }
+                    if let since = self.runSince, UIApplication.shared.applicationState != .background,
+                       let fresh = await WorkLatestFrame.fetch(since: since.addingTimeInterval(-60), after: self.frame?.imageID) {
+                        self.frame = fresh
+                        self.evaluate()
+                    }
+                    try? await Task.sleep(for: .seconds(Self.frameInterval))
+                }
+            }
+        }
+    }
+
+    private func stopMotion() {
+        beater?.cancel(); beater = nil
+        framePoller?.cancel(); framePoller = nil
+    }
+
+    private func enteredBackground() {
+        guard activity != nil, !(uploads().sending && !uploads().held) else { return }
+        pendingEnd?.cancel(); pendingEnd = nil
+        Task { await finish(dismissal: .immediate) }
     }
 
     // MARK: Start / update (throttled)
@@ -276,18 +401,22 @@ final class WorkLiveActivityController {
         }
     }
 
-    private func finish() async {
+    private func finish(dismissal: ActivityUIDismissalPolicy? = nil) async {
         pendingEnd = nil
         pendingUpdate?.cancel(); pendingUpdate = nil
+        stopMotion()
         let rows = store?.rows ?? []
-        let done = WorkLiveProgress.doneState(rows: rows, since: runSince, last: lastSent)
+        var done = WorkLiveProgress.doneState(rows: rows, since: runSince, last: lastSent)
+        done.thumb = frame?.thumb
+        done.caption = frame?.caption
         runSince = nil
         lastSent = nil
         lastSentAt = .distantPast
+        frame = nil
         guard let activity else { return }
         self.activity = nil
         let content = ActivityContent(state: done, staleDate: nil)
-        await activity.end(content, dismissalPolicy: .after(Date().addingTimeInterval(Self.doneLinger)))
+        await activity.end(content, dismissalPolicy: dismissal ?? .after(Date().addingTimeInterval(Self.doneLinger)))
         // Anything else of ours still around (a second process's request) goes too.
         for other in Activity<NukeWorkAttributes>.activities where other.id != activity.id {
             await other.end(nil, dismissalPolicy: .immediate)
@@ -295,6 +424,8 @@ final class WorkLiveActivityController {
     }
 
     private func endAll(immediately: Bool) async {
+        stopMotion()
+        frame = nil
         activity = nil
         runSince = nil
         lastSent = nil
@@ -304,6 +435,40 @@ final class WorkLiveActivityController {
         }
     }
 }
+
+// MARK: - Debug sample (simulator check of the island's look)
+
+#if DEBUG
+/// `NUKE_DEBUG_WORK_ACTIVITY=analyzing|done` starts the activity with a fixed state and drifts it, so
+/// the island and Lock Screen can be looked at without real work. `NUKE_DEBUG_WORK_ACTIVITY_THUMB` is
+/// an image URL for the photo inside the marble.
+@MainActor
+enum WorkLiveActivitySample {
+    static func startIfAsked() {
+        let env = ProcessInfo.processInfo.environment
+        guard let mode = env["NUKE_DEBUG_WORK_ACTIVITY"] else { return }
+        Task { @MainActor in
+            for a in Activity<NukeWorkAttributes>.activities { await a.end(nil, dismissalPolicy: .immediate) }
+            let thumb = await WorkLatestFrame.tinyJPEG(from: env["NUKE_DEBUG_WORK_ACTIVITY_THUMB"].flatMap(URL.init(string:)))
+            NSLog("NukeCapture debug activity thumb bytes: %d", thumb?.count ?? -1)
+            var state = NukeWorkAttributes.ContentState(phase: mode == "done" ? .done : .analyzing, completed: 3, total: 17,
+                                                        toUpload: 0, failed: 0, etaMinutes: nil, detail: "on 1977 Blazer K5")
+            state.thumb = thumb
+            state.caption = "Engine bay"
+            state.beat = 0
+            guard let activity = try? Activity.request(attributes: NukeWorkAttributes(),
+                                                       content: .init(state: state, staleDate: nil), pushType: nil) else {
+                NSLog("NukeCapture debug activity refused"); return
+            }
+            while true {
+                try? await Task.sleep(for: .seconds(WorkLiveActivityController.beatInterval))
+                state.beat = (state.beat ?? 0) + 1
+                await activity.update(.init(state: state, staleDate: nil))
+            }
+        }
+    }
+}
+#endif
 
 // MARK: - Deep link
 
