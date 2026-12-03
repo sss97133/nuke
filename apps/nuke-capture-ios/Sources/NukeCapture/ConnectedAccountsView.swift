@@ -5,7 +5,7 @@
 // linked key is optional and stays the user's own.
 // Mirrors the web `user_ai_providers` model (AIProviderSettings.tsx): a row per
 // provider, the key stored base64 in api_key_encrypted, RLS-scoped to the user.
-// Accounting (QuickBooks) links via the web OAuth hub.
+// Accounting (QuickBooks) links via the web OAuth hub. Instagram connects in place (InstagramConnect.swift).
 
 import SwiftUI
 import Supabase
@@ -125,6 +125,10 @@ struct ConnectedAccountsView: View {
             } footer: {
                 Text("QuickBooks links through the web (OAuth) — opens nuke.ag/settings.")
             }
+
+            // ── Social ─────────────────────────────────────────────────────────
+            // Instagram: the server picks the organization and says whether this account may connect.
+            InstagramConnectSection()
         }
         .navigationTitle("Connected accounts")
         .navigationBarTitleDisplayMode(.inline)
