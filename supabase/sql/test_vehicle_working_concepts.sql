@@ -131,3 +131,69 @@ SELECT pg_temp.expect((SELECT count(*)=3 FROM public.vehicle_working_concept_rev
 SET ROLE service_role;
 SELECT pg_temp.expect(NOT has_function_privilege(current_user,'public.publish_vehicle_working_concept(uuid,uuid,uuid,text,text,boolean)','execute') AND NOT has_table_privilege(current_user,'public.vehicle_working_concept_revisions','insert'),'service cannot publish for a builder');
 RESET ROLE;
+
+-- Publish existing private objects only through the eligible author's explicit
+-- binding. This fixture models Storage metadata; the HTTP handler verifies bytes.
+CREATE SCHEMA storage;
+CREATE TABLE storage.buckets (id text PRIMARY KEY,public boolean);
+CREATE TABLE storage.objects (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),bucket_id text,name text,owner_id text,
+  metadata jsonb,version text,archived_at timestamptz,is_delete_marker boolean DEFAULT false);
+CREATE UNIQUE INDEX objects_current_test_idx ON storage.objects(bucket_id,name COLLATE "C") WHERE archived_at IS NULL;
+INSERT INTO storage.buckets VALUES ('user-documents',false);
+\ir ../migrations/20261203135218_publish_working_concept_media.sql
+\set media_car '11111111-1111-4111-a111-111111111113'
+INSERT INTO vehicles (id,is_public) VALUES (:'media_car',true);
+INSERT INTO vehicle_contributors VALUES (:'media_car',:'author','active','restorer',NULL,NULL);
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'author')::text,false);
+SELECT public.publish_vehicle_working_concept(:'media_car',:'author',NULL,'Plans','A public brief',false) AS media_revision \gset
+SELECT pg_temp.expect(pg_temp.refused(format('select public.publish_vehicle_working_concept_media(%L,%L,%L,%L)',:'media_car',:'media_revision','exterior',repeat('a',64)),'22023'),'private object required');
+RESET ROLE;
+SELECT :'author'||'/working-concepts/'||:'media_car'||'/'||:'media_revision'||'/' AS media_prefix \gset
+INSERT INTO storage.objects (bucket_id,name,owner_id,metadata,version)
+VALUES ('user-documents',:'media_prefix'||'exterior.png',:'author','{"size":1200,"mimetype":"image/png"}','v1'),
+  ('user-documents',:'media_prefix'||'diagram.png',:'other','{"size":1200,"mimetype":"image/png"}','v1'),
+  ('user-documents',:'media_prefix'||'booklet.pdf',:'author','{"size":2000,"mimetype":"application/pdf"}','v1');
+SET ROLE anon;
+SELECT pg_temp.expect(NOT EXISTS(SELECT FROM public.vehicle_working_concept_media(:'media_car',:'media_revision')),'upload alone stayed private');
+SELECT pg_temp.expect(NOT has_function_privilege(current_user,'public.publish_vehicle_working_concept_media(uuid,uuid,text,text)','execute') AND
+  NOT has_function_privilege(current_user,'public.vehicle_working_concept_media_sources(uuid,uuid)','execute') AND
+  NOT has_table_privilege(current_user,'public.vehicle_working_concept_media_publications','select'),'guest cannot publish or inspect private paths');
+RESET ROLE; SET ROLE authenticated;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'author','is_anonymous',true)::text,false);
+SELECT pg_temp.expect(pg_temp.refused(format('select public.publish_vehicle_working_concept_media(%L,%L,%L,%L)',:'media_car',:'media_revision','exterior',repeat('a',64)),'42501'),'anonymous identity cannot bind');
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'other')::text,false);
+SELECT pg_temp.expect(pg_temp.refused(format('select public.publish_vehicle_working_concept_media(%L,%L,%L,%L)',:'media_car',:'media_revision','exterior',repeat('a',64)),'42501'),'wrong author refused');
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub',:'author')::text,false);
+SELECT pg_temp.expect(pg_temp.refused(format('select public.publish_vehicle_working_concept_media(%L,%L,%L,%L)',:'other_car',:'media_revision','exterior',repeat('a',64)),'42501'),'cross-vehicle revision refused');
+SELECT pg_temp.expect(pg_temp.refused(format('select public.publish_vehicle_working_concept_media(%L,%L,%L,%L)',:'media_car',:'media_revision','diagram',repeat('d',64)),'22023'),'other object owner refused');
+SELECT pg_temp.expect(public.publish_vehicle_working_concept_media(:'media_car',:'media_revision','exterior',repeat('a',64)),'exterior bound');
+SELECT pg_temp.expect(public.publish_vehicle_working_concept_media(:'media_car',:'media_revision','exterior',repeat('a',64)),'idempotent bind');
+SELECT pg_temp.expect(pg_temp.refused(format('select public.publish_vehicle_working_concept_media(%L,%L,%L,%L)',:'media_car',:'media_revision','exterior',repeat('b',64)),'40001'),'conflict cannot replace publication');
+SELECT pg_temp.expect(public.publish_vehicle_working_concept_media(:'media_car',:'media_revision','booklet',repeat('c',64)),'PDF bound');
+SELECT pg_temp.expect(NOT has_function_privilege(current_user,'public.vehicle_working_concept_media_sources(uuid,uuid)','execute') AND NOT has_table_privilege(current_user,'public.vehicle_working_concept_media_publications','insert'),'signed in sees only public descriptors');
+RESET ROLE; SET ROLE anon;
+SELECT pg_temp.expect((SELECT array_agg(role) FROM public.vehicle_working_concept_media(:'media_car',:'media_revision'))=ARRAY['exterior','booklet'],'only published roles');
+SELECT pg_temp.expect((SELECT to_jsonb(m) FROM public.vehicle_working_concept_media(:'media_car',:'media_revision') m WHERE role='exterior')=
+  jsonb_build_object('role','exterior','sha256',repeat('a',64),'byte_count',1200,'content_type','image/png'),'exact public shape');
+RESET ROLE; SET ROLE service_role;
+SELECT pg_temp.expect(NOT has_function_privilege(current_user,'public.publish_vehicle_working_concept_media(uuid,uuid,text,text)','execute') AND NOT has_table_privilege(current_user,'public.vehicle_working_concept_media_publications','insert'),'service cannot bind for author');
+SELECT pg_temp.expect((SELECT object_name=:'media_prefix'||'booklet.pdf' FROM public.vehicle_working_concept_media_sources(:'media_car',:'media_revision') WHERE role='booklet'),'server can resolve the precise bound file');
+RESET ROLE;
+UPDATE storage.objects SET version='v2' WHERE name=:'media_prefix'||'exterior.png';
+SELECT pg_temp.expect(NOT EXISTS(SELECT FROM public.vehicle_working_concept_media(:'media_car',:'media_revision') WHERE role='exterior'),'object replacement hidden');
+UPDATE vehicle_contributors SET status='pending' WHERE vehicle_id=:'media_car';
+SELECT pg_temp.expect(NOT EXISTS(SELECT FROM public.vehicle_working_concept_media_sources(:'media_car',:'media_revision')),'loss of authority hides bytes');
+UPDATE vehicle_contributors SET status='active' WHERE vehicle_id=:'media_car';
+UPDATE vehicles SET is_public=false WHERE id=:'media_car';
+SELECT pg_temp.expect(NOT EXISTS(SELECT FROM public.vehicle_working_concept_media_sources(:'media_car',:'media_revision')),'private subject hides bytes');
+UPDATE vehicles SET is_public=true WHERE id=:'media_car';
+SET ROLE authenticated;
+SELECT public.publish_vehicle_working_concept(:'media_car',:'author',:'media_revision','New plans','Second public brief',false) AS media_next \gset
+SELECT pg_temp.expect(NOT EXISTS(SELECT FROM public.vehicle_working_concept_media(:'media_car',:'media_revision')) AND
+  NOT EXISTS(SELECT FROM public.vehicle_working_concept_media(:'media_car',:'media_next')),'new edition hides old assets and inherits none');
+SELECT pg_temp.expect(pg_temp.refused(format('select public.publish_vehicle_working_concept_media(%L,%L,%L,%L)',:'media_car',:'media_revision','exterior',repeat('a',64)),'42501'),'retired revision cannot add bindings');
+SELECT public.publish_vehicle_working_concept(:'media_car',:'author',:'media_next',NULL,NULL,true);
+RESET ROLE; SET ROLE service_role;
+SELECT pg_temp.expect(NOT EXISTS(SELECT FROM public.vehicle_working_concept_media_sources(:'media_car',:'media_revision')),'withdrawal hides byte source');
+RESET ROLE;

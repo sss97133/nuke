@@ -70,6 +70,10 @@
       "destination": "/api/examples/:path+"
     },
     {
+      "source": "/api/working-concept-media",
+      "destination": "/api/working-concept-media"
+    },
+    {
       "source": "/api/v1/vehicle/:path*",
       "destination": "/api/v1/vehicle/:path*"
     },
