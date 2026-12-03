@@ -53,6 +53,9 @@ INSERT INTO public.us_zip3_points VALUES ('891', '32', 'NV', 36.15, -115.15, 40,
 INSERT INTO public.city_geocode_lookup VALUES ('Las Vegas', 'NV', 36.17, -115.14, 500, 'fb_marketplace_gps');
 
 \i supabase/migrations/20261203024000_vehicle_place_search.sql
+CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
+\i supabase/migrations/20261203040000_vehicle_place_search_words_trgm.sql
+\i supabase/migrations/20261203040500_search_vehicles_region_word_key.sql
 
 -- vehicles: a1 Bronco in Austin TX (point), a2 Bronco stated only "TX" (eBay ZIP3-like, no point), a3 Bronco in Las Vegas
 -- (point), a4 F-250 pickup near Las Vegas (Henderson), a5 1950 Chevrolet 3100 Truck no body style in Pahrump (~60 mi),
