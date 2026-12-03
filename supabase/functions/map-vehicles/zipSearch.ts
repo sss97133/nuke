@@ -73,9 +73,24 @@ const vehicleCriteria = `
 
 const header = "v.id, v.year, v.make, v.model, v.trim, v.primary_image_url, v.city, v.state";
 const source = "CASE WHEN m.postal THEN 'postal' WHEN m.area THEN 'area' ELSE 'photo' END AS source";
+// Read the existing public fold on the visible page, in the same SQL snapshot.
+// The lookahead supplies only the next cursor. Copy just the public link fields.
+function withConceptSummaries(rows: string, order: string) {
+  return `
+    WITH page AS MATERIALIZED (${rows})
+    SELECT page.*,
+      CASE WHEN row_number() OVER (ORDER BY ${order}) <= ${zipPageSize} THEN (
+        SELECT coalesce(jsonb_agg(jsonb_build_object('id', head->'id', 'title', head->'title') ORDER BY position), '[]'::jsonb)
+        FROM jsonb_array_elements(public.vehicle_working_concepts(page.id, true)->'proposals')
+             WITH ORDINALITY AS published(head, position)
+      ) ELSE '[]'::jsonb END AS working_concepts
+    FROM page ORDER BY ${order}
+  `;
+}
+
 // Load witnesses in the selected ZIP, then test public photo evidence only for
 // vehicles whose identity and visibility already match the search.
-export const zipSearchSql = `
+export const zipSearchSql = withConceptSummaries(`
   WITH members AS MATERIALIZED (
     SELECT o.vehicle_id, ${evidence}
     FROM public.vehicle_location_observations o
@@ -94,7 +109,7 @@ export const zipSearchSql = `
     WHERE area->>'zcta' = $1 AND area->>'county_fips' = ANY($2::text[])
   )
   ORDER BY v.id LIMIT ${zipPageSize + 1}
-`;
+`, "id");
 
 export function zipSearchQuery(params: Record<string, unknown>) {
   const args = zipSearchArgs(params);
@@ -108,7 +123,7 @@ export function zipSearchQuery(params: Record<string, unknown>) {
 const browseVehicle = `${publicVehicle}
     AND ($3::text IS NULL OR lower(btrim(v.make)) = lower(btrim($3)))`;
 const yearOrder = "coalesce(v.year, -2147483648)";
-export const zipBrowseAllSql = `
+export const zipBrowseAllSql = withConceptSummaries(`
   WITH members AS MATERIALIZED (
     SELECT o.vehicle_id, ${evidence}
     FROM public.vehicle_location_observations o
@@ -126,13 +141,13 @@ export const zipBrowseAllSql = `
     WHERE area->>'zcta' = $1 AND area->>'county_fips' = ANY($2::text[])
   )
   ORDER BY year_order DESC, id LIMIT ${zipPageSize + 1}
-`;
+`, "coalesce(year, -2147483648) DESC, id");
 
 // Venue lot URLs ignore scheme, www and query. BaT slugs are case-folded;
 // Cars & Bids auction IDs retain their case (as in its source extractor).
 // Other venues retain path case and query identity.
 // Only clean, public BaT/Cars & Bids lot permalinks are returned as external links.
-export const zipBrowseDatedSql = `
+export const zipBrowseDatedSql = withConceptSummaries(`
   WITH locations AS MATERIALIZED (
     SELECT o.vehicle_id, o.source_url, bool_or(btrim(o.postal_code) ~ ('^' || $1 || '(-[0-9]{4})?$')) AS postal
     FROM public.vehicle_location_observations o
@@ -190,7 +205,7 @@ export const zipBrowseDatedSql = `
   FROM latest m JOIN public.vehicles v ON v.id = m.vehicle_id
   WHERE $4::date IS NULL OR m.close < $4 OR (m.close = $4 AND v.id > $5::uuid)
   ORDER BY m.close DESC, v.id LIMIT ${zipPageSize + 1}
-`;
+`, "auction_close DESC, id");
 
 function utcDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return false;

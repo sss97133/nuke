@@ -25,6 +25,19 @@ CREATE TABLE public.vehicle_location_observations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid NOT NULL REFERENCES public.vehicles,
   county_fips text, zcta text, postal_code text, source_type text, source_url text, confidence real DEFAULT 0.9
 );
+-- Stand-in for the already-contracted public working-concepts reader. Its
+-- envelope can contain private viewer state. Map rows only carry public links.
+CREATE TABLE public.test_concept_results (id uuid PRIMARY KEY, proposals jsonb, refuse boolean DEFAULT false);
+CREATE FUNCTION public.vehicle_working_concepts(vehicle uuid, summary_only boolean)
+RETURNS jsonb STABLE LANGUAGE plpgsql AS $$
+DECLARE entry public.test_concept_results%ROWTYPE;
+BEGIN
+  SELECT * INTO entry FROM public.test_concept_results WHERE id=vehicle;
+  IF summary_only IS DISTINCT FROM true OR entry.refuse THEN
+    RAISE EXCEPTION 'Unexpected concept read %', vehicle;
+  END IF;
+  RETURN jsonb_build_object('can_publish',true,'own_head','private','proposals',coalesce(entry.proposals,'[]'::jsonb));
+END $$;
 CREATE TABLE public.test_retained_folds (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles, areas jsonb NOT NULL);
 CREATE FUNCTION public.vehicle_location_areas(uuid) RETURNS jsonb STABLE LANGUAGE sql
   AS 'SELECT areas FROM public.test_retained_folds WHERE vehicle_id = $1';
@@ -42,7 +55,7 @@ INSERT INTO public.test_retained_folds VALUES
   ('00000000-0000-4000-8000-000000000001','[{"zcta":"01234","county_fips":"11002"}]');
 
 CREATE FUNCTION pg_temp.search(text,text[],text[],text,uuid,uuid[],integer)
-RETURNS TABLE (id uuid,year integer,make text,model text,"trim" text,primary_image_url text,city text,state text,source text)
+RETURNS TABLE (id uuid,year integer,make text,model text,"trim" text,primary_image_url text,city text,state text,source text,working_concepts jsonb)
 LANGUAGE sql AS :'zip_search';
 DO $$ BEGIN
   IF EXISTS (SELECT FROM pg_temp.search('01234',ARRAY['11001'],ARRAY['k10'],NULL,NULL,NULL,NULL)) THEN
@@ -76,11 +89,11 @@ CREATE VIEW public.vehicle_events AS SELECT v.id vehicle_id, c.source_url, c.end
   c.identity_check, c.status AS event_status, c.sale_outcome
   FROM public.test_clocks c JOIN public.vehicles v USING (model) WHERE species='auction';
 CREATE FUNCTION pg_temp.all_rows(text,text[],text,integer,uuid)
-RETURNS TABLE(id uuid,year integer,make text,model text,"trim" text,primary_image_url text,city text,state text,source text)
+RETURNS TABLE(id uuid,year integer,make text,model text,"trim" text,primary_image_url text,city text,state text,source text,working_concepts jsonb)
 LANGUAGE sql AS :'all_sql';
 CREATE FUNCTION pg_temp.dated_rows(text,text[],text,date,uuid,date,date)
 RETURNS TABLE(id uuid,year integer,make text,model text,"trim" text,primary_image_url text,city text,state text,
-  source text,auction_close text,source_url text) LANGUAGE sql AS :'dated_sql';
+  source text,auction_close text,source_url text,working_concepts jsonb) LANGUAGE sql AS :'dated_sql';
 
 UPDATE public.vehicle_location_observations SET source_url='HTTP://WWW.BringATrailer.com/listing/Example-Lot/?x=1'
   WHERE source_type='listing';
@@ -161,6 +174,36 @@ BEGIN
   UPDATE public.vehicle_location_observations SET zcta='   ',postal_code='01234-1234' WHERE vehicle_id=first_id;
   IF NOT EXISTS (SELECT FROM pg_temp.all_rows('01234',counties,'Ford',NULL,NULL) WHERE id=first_id AND source='postal')
     THEN RAISE EXCEPTION 'Blank area hid a reported postal ZIP'; END IF;
+END $$;
+-- More than a page of eligible vehicles must not read a lookahead or off-page
+-- concept. Duplicate location witnesses still produce one vehicle and one list.
+TRUNCATE public.test_concept_results;
+INSERT INTO public.test_concept_results(id,proposals)
+SELECT id, '[{"id":"00000000-0000-4000-8111-000000000001","title":"Current sketch","extra":"excluded"}]'
+FROM public.vehicles WHERE model='C‑10';
+DO $$
+DECLARE expected jsonb := '[{"id":"00000000-0000-4000-8111-000000000001","title":"Current sketch"}]';
+BEGIN
+  IF (SELECT jsonb_agg(working_concepts) FROM pg_temp.search('01234',ARRAY['11001'],ARRAY['c10'],NULL,NULL,NULL,NULL))
+       IS DISTINCT FROM jsonb_build_array(expected) THEN RAISE EXCEPTION 'Text search lost or duplicated the public head'; END IF;
+  IF (SELECT working_concepts FROM pg_temp.all_rows('01234',ARRAY['11001'],NULL,NULL,NULL) WHERE model='C‑10')
+       IS DISTINCT FROM expected THEN RAISE EXCEPTION 'ZIP browse leaked or hid a concept field'; END IF;
+  DELETE FROM public.test_clocks WHERE model='C‑10' AND ended_at<'2026-01-01';
+  IF (SELECT working_concepts FROM pg_temp.dated_rows('01234',ARRAY['11001'],NULL,NULL,NULL,'2026-11-28','2026-12-01') WHERE model='C‑10')
+       IS DISTINCT FROM expected THEN RAISE EXCEPTION 'Dated browse lost the public concept'; END IF;
+  UPDATE public.test_concept_results SET proposals='[]';
+  IF (SELECT working_concepts FROM pg_temp.all_rows('01234',ARRAY['11001'],NULL,NULL,NULL) WHERE model='C‑10')
+       IS DISTINCT FROM '[]'::jsonb THEN RAISE EXCEPTION 'Withheld public head still appeared'; END IF;
+END $$;
+INSERT INTO public.vehicles(id,year,make,model)
+SELECT ('00000000-0000-4000-9000-' || lpad(i::text,12,'0'))::uuid,2026,'Test','Page' FROM generate_series(1,40) i;
+INSERT INTO public.vehicle_location_observations(vehicle_id,county_fips,zcta,source_type)
+SELECT id,'11001','01234','listing' FROM public.vehicles WHERE model='Page';
+INSERT INTO public.test_concept_results(id,refuse)
+SELECT id,true FROM public.vehicles WHERE model='Page' ORDER BY id OFFSET 36;
+DO $$ BEGIN
+  IF (SELECT count(*) FROM pg_temp.all_rows('01234',ARRAY['11001'],'Test',NULL,NULL) WHERE working_concepts='[]')
+       IS DISTINCT FROM 37::bigint THEN RAISE EXCEPTION 'Incorrect visible page or lookahead'; END IF;
 END $$;
 ROLLBACK;
 SQL
