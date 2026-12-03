@@ -11,8 +11,10 @@ final class BrowsePhotoSourceUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Follow"].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
         func swipe() {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.38))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.38))
+            // On the card's photo pager, wherever the card's frame puts it.
+            let pager = app.descendants(matching: .any)["explore-card-pager"].firstMatch
+            let start = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+            let end = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: end)
         }
         swipe()
@@ -38,8 +40,10 @@ final class BrowsePhotoSourceUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Follow"].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
         func swipe() {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.38))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.38))
+            // On the card's photo pager, wherever the card's frame puts it.
+            let pager = app.descendants(matching: .any)["explore-card-pager"].firstMatch
+            let start = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+            let end = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: end)
         }
         swipe()
