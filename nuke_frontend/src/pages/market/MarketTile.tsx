@@ -49,7 +49,8 @@ export function tileLines(node: MarketNode, move: Move, w: number, h: number, ba
   let stat = '';
   if ((cls === 'XL' || cls === 'L') && move.kind === 'move') {
     const statSize = cls === 'XL' ? 12 : 11;
-    const forms = [`${num(move.prior)} → ${num(move.sold)} sold`, `${countShort(move.prior)} → ${countShort(move.sold)} sold`, `${countShort(move.prior)} → ${countShort(move.sold)}`];
+    const forms = [`${num(move.prior)} → ${num(move.sold)} sold`, `${num(move.prior)} → ${num(move.sold)}`];
+    // Whole counts or none: a rounded 1.8K -> 1.9K cannot be checked against the % above it.
     stat = forms.find((t) => t.length * statSize * 0.6 <= room) ?? '';
   } else if ((cls === 'XL' || cls === 'L') && usd && sold != null) {
     const statSize = cls === 'XL' ? 12 : 11;

@@ -2110,22 +2110,24 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   // so the whole map shows without scrolling (owner, 2026-12-03; the iOS app is the reference renderer). Measured from
   // the page top, so it fits at load; at least 320 px when the chrome above leaves less.
   const [phoneMapH, setPhoneMapH] = useState<number | null>(null);
-  const hasMapData = !!activeData;
-  useLayoutEffect(() => {
+  const fitPhoneMap = useCallback(() => {
     const el = containerRef.current;
     if (!isNarrow || phoneList || !el || typeof window === 'undefined') { setPhoneMapH(null); return; }
-    const fit = () => {
-      const top = el.getBoundingClientRect().top + window.scrollY;
-      const nav = document.querySelector('.mobile-bottom-nav');
-      const navH = nav && getComputedStyle(nav).position === 'fixed' ? nav.getBoundingClientRect().height : 0;
-      const visible = window.visualViewport?.height ?? window.innerHeight;
-      setPhoneMapH(Math.max(320, Math.floor(visible - top - navH)));
-    };
-    fit();
-    window.addEventListener('resize', fit);
-    window.visualViewport?.addEventListener('resize', fit);
-    return () => { window.removeEventListener('resize', fit); window.visualViewport?.removeEventListener('resize', fit); };
-  }, [isNarrow, phoneList, mapCallouts.length, drillStack.length, hasMapData]);
+    const top = el.getBoundingClientRect().top + window.scrollY;
+    const nav = document.querySelector('.mobile-bottom-nav');
+    const navH = nav && getComputedStyle(nav).position === 'fixed' ? nav.getBoundingClientRect().height : 0;
+    const visible = window.visualViewport?.height ?? window.innerHeight;
+    setPhoneMapH(Math.max(320, Math.floor(visible - top - navH)));
+  }, [isNarrow, phoneList]);
+  // Every render: the chrome above the map (callouts, caption) settles after the reads land. An unchanged height
+  // does not re-render.
+  useLayoutEffect(fitPhoneMap);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.addEventListener('resize', fitPhoneMap);
+    window.visualViewport?.addEventListener('resize', fitPhoneMap);
+    return () => { window.removeEventListener('resize', fitPhoneMap); window.visualViewport?.removeEventListener('resize', fitPhoneMap); };
+  }, [fitPhoneMap]);
   const bat12Totals = useMemo(() => (activeData ?? []).reduce((t, n) => ({ sold: t.sold + (n.sold_12m ?? 0), usd: t.usd + (n.usd_12m ?? 0) }), { sold: 0, usd: 0 }), [activeData]);
   const captionBridge = useMemo(() => {
     if (isCustomBase || horizon === 'upcoming') return '';
