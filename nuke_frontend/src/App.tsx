@@ -80,6 +80,12 @@ function RoutedApp() {
     track('page_view');
   }, [location.pathname]);
 
+  if (concept) return <ErrorBoundary resetKeys={[concept[0]]}><AuthErrorBoundary>
+    <Suspense fallback={<p role="status">Opening the concept…</p>}>
+      <WorkingConceptFolio key={concept[0]} vehicleId={concept[1].toLowerCase()} revisionId={concept[2].toLowerCase()} />
+    </Suspense>
+  </AuthErrorBoundary></ErrorBoundary>;
+
   return (
     <>
       <PopupStackProvider>
@@ -105,9 +111,6 @@ function RoutedApp() {
           <Route path="/share/wiring/:vehicleId" element={<Suspense fallback={LazyFallback}><ShareWiring /></Suspense>} />
           {/* Contributor link: a builder or previous owner answers from their phone, no account (contributor-intake) */}
           <Route path="/contribute/:token" element={<Suspense fallback={LazyFallback}><ContributePage /></Suspense>} />
-          {concept && <Route path="/vehicle/:vehicleId" element={<Suspense fallback={<p>Opening the concept…</p>}>
-            <WorkingConceptFolio key={concept[0]} vehicleId={concept[1].toLowerCase()} revisionId={concept[2].toLowerCase()} />
-          </Suspense>} />}
           <Route path="/share/truck/:vehicleId" element={<Suspense fallback={LazyFallback}><ShareTruck3D /></Suspense>} />
 
           {/* ── App shell routes (with AppLayout) ── */}
