@@ -161,6 +161,9 @@ targets:
     sources:
       - path: Widgets
       - path: Shared
+      # The make wordmarks (MakeWordmarks/*.imageset, vector PDFs) so the activity draws the
+      # vehicle's own mark. Same catalogue the app and web use.
+      - path: Sources/Assets.xcassets
     info:
       path: Generated/NukeCaptureWidgets-Info.plist
       properties:

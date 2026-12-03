@@ -22,19 +22,18 @@ struct NukeWorkLiveActivity: Widget {
         } dynamicIsland: { context in
             let state = context.state
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    GlassMarble(state: state, size: 52)
-                        .padding(.leading, 4)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    NukeWorkCaption(state: state, isStale: context.isStale)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                DynamicIslandExpandedRegion(.bottom) {
+                    NukeWorkCard(state: state, isStale: context.isStale, photoSide: 60)
                 }
             } compactLeading: {
-                GlassMarble(state: state, size: 22)
+                if state.makeAsset != nil {
+                    VehicleWordmark(state: state, height: 11, maxWidth: 64)
+                        .padding(.leading, 2)
+                } else {
+                    GlassMarble(state: state, size: 22)
+                }
             } compactTrailing: {
-                // The island needs a trailing view; the marble is the whole message.
-                EmptyView()
+                if state.makeAsset != nil { GlassMarble(state: state, size: 22) }
             } minimal: {
                 GlassMarble(state: state, size: 22)
             }
@@ -44,39 +43,81 @@ struct NukeWorkLiveActivity: Widget {
     }
 }
 
-/// What the marble is showing, in words: the photo's read ("Engine bay") and where it went.
-struct NukeWorkCaption: View {
+/// The make's own wordmark from the bundled catalogue (white when it is a template mark); its name
+/// in type when the catalogue has no mark for it.
+struct VehicleWordmark: View {
+    let state: NukeWorkAttributes.ContentState
+    var height: CGFloat
+    var maxWidth: CGFloat
+
+    var body: some View {
+        if let asset = state.makeAsset, UIImage(named: asset) != nil {
+            Image(asset)
+                .renderingMode(state.makeTemplate == true ? .template : .original)
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(.white)
+                .frame(maxWidth: min(maxWidth, height * CGFloat(state.makeAspect ?? 4)), alignment: .leading)
+                .frame(height: height, alignment: .leading)
+                .accessibilityLabel(state.makeName ?? "")
+        } else if let name = state.makeName {
+            Text(name.uppercased())
+                .font(.system(size: height * 0.9, weight: .heavy, design: .default))
+                .tracking(height * 0.12)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+        }
+    }
+}
+
+/// The card: the photo being read, large enough to recognise, beside the vehicle drawn from its own
+/// marks (wordmark, year, model) and what the photo shows.
+struct NukeWorkCard: View {
     let state: NukeWorkAttributes.ContentState
     let isStale: Bool
+    var photoSide: CGFloat = 64
 
-    private var title: String {
+    private var hasVehicle: Bool { state.makeName != nil || state.year != nil || state.model != nil }
+    private var scene: String? {
+        if isStale && state.phase != .done { return "Paused · open Nuke" }
         if state.phase == .done { return "Finished" }
-        if let caption = state.caption, !caption.isEmpty { return caption }
-        return state.phase == .uploading ? "Sending photos" : "Reading photos"
-    }
-
-    private var line: String? {
-        if isStale && state.phase != .done { return "Paused · open Nuke to continue" }
-        if let detail = state.detail, !detail.isEmpty { return detail }
-        return nil
+        return state.caption ?? (state.phase == .uploading ? "Sending photos" : "Reading photos")
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .contentTransition(.opacity)
-            if let line {
-                Text(line)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.65))
-                    .lineLimit(1)
+        HStack(alignment: .center, spacing: 14) {
+            GlassMarble(state: state, size: photoSide)
+            VStack(alignment: .leading, spacing: 3) {
+                if hasVehicle {
+                    VehicleWordmark(state: state, height: 15, maxWidth: 150)
+                    HStack(alignment: .firstTextBaseline, spacing: 7) {
+                        if let year = state.year {
+                            Text(String(year))
+                                .font(.system(size: 26, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                        }
+                        if let model = state.model {
+                            Text(model)
+                                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.9))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+                    }
+                }
+                if let scene {
+                    Text(hasVehicle ? scene.uppercased() : scene)
+                        .font(hasVehicle ? .caption2.weight(.semibold) : .headline)
+                        .tracking(hasVehicle ? 1.4 : 0)
+                        .foregroundStyle(.white.opacity(hasVehicle ? 0.6 : 1))
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
+                }
             }
+            Spacer(minLength: 0)
         }
-        .animation(.easeInOut(duration: 0.6), value: title)
+        .animation(.easeInOut(duration: 0.6), value: scene)
         .accessibilityElement(children: .combine)
     }
 }
@@ -91,18 +132,20 @@ struct GlassMarble: View {
 
     private var beat: Int { state.beat ?? 0 }
     private var photo: UIImage? { state.photo.flatMap(UIImage.init(data:)) }
+    /// Small marks are round; the card's photo is a rounded square so the picture reads.
+    private var shape: AnyShape { size >= 40 ? AnyShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)) : AnyShape(Circle()) }
     private var drift: CGSize {
         let a = Double(beat) * 2.399963
-        return state.phase == .done ? .zero : CGSize(width: cos(a) * size * 0.08, height: sin(a) * size * 0.08)
+        return state.phase == .done ? .zero : CGSize(width: cos(a) * size * 0.05, height: sin(a) * size * 0.05)
     }
 
     var body: some View {
         ZStack {
             behind
-                .frame(width: size * 1.2, height: size * 1.2)
+                .frame(width: size * 1.12, height: size * 1.12)
                 .offset(drift)
                 .frame(width: size, height: size)
-                .clipShape(Circle())
+                .clipShape(shape)
             if state.phase == .done {
                 Image(systemName: "checkmark")
                     .font(.system(size: size * 0.4, weight: .bold))
@@ -137,12 +180,7 @@ struct NukeWorkLockScreenView: View {
     let isStale: Bool
 
     var body: some View {
-        HStack(alignment: .center, spacing: 14) {
-            GlassMarble(state: state, size: 48)
-            NukeWorkCaption(state: state, isStale: isStale)
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .accessibilityElement(children: .combine)
+        NukeWorkCard(state: state, isStale: isStale, photoSide: 64)
+            .padding(14)
     }
 }

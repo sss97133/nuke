@@ -258,10 +258,11 @@ struct WelcomeView: View {
                 } label: {
                     Text("Next")
                         .font(.headline)
-                        .foregroundStyle(.black)
+                        .foregroundStyle(.white)
                         .frame(maxWidth: .infinity, minHeight: 58)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .contentShape(Capsule())
                 }
+                .glassEffect(.regular.interactive(), in: .capsule)
                 .accessibilityIdentifier("welcome.next")
             }
         }

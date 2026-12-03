@@ -128,6 +128,40 @@ enum WorkLatestFrame {
         let imageID: UUID
         let photo: UIImage?
         let caption: String?
+        let mark: Mark?
+    }
+
+    /// The vehicle split for drawing: year, the make's bundled wordmark, the rest as the model.
+    struct Mark: Equatable {
+        var year: Int?
+        var makeName: String?
+        var asset: String?
+        var aspect: Double?
+        var template: Bool?
+        var model: String?
+    }
+
+    /// "1977 Chevrolet K5 Blazer" → year 1977, Chevrolet wordmark, model "K5 Blazer". Multi-word makes
+    /// match the longest catalogue prefix ("Alfa Romeo"); with no catalogue match the make stays text.
+    static func mark(_ vehicle: String?) -> Mark? {
+        var words = (vehicle ?? "").split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !words.isEmpty else { return nil }
+        var m = Mark()
+        if let y = Int(words[0]), (1885...2100).contains(y) { m.year = y; words.removeFirst() }
+        for n in stride(from: min(3, words.count), through: 1, by: -1) {
+            let candidate = words.prefix(n).joined(separator: " ")
+            if let entry = MakeWordmarkCatalogue.entry(for: candidate) {
+                m.makeName = entry.brand ?? candidate
+                m.asset = entry.asset
+                m.aspect = Double(entry.aspectRatio)
+                m.template = entry.rendering == "template"
+                words.removeFirst(n)
+                break
+            }
+        }
+        if m.makeName == nil, !words.isEmpty { m.makeName = words.removeFirst() }
+        m.model = words.isEmpty ? nil : words.joined(separator: " ")
+        return m
     }
 
     /// "engine_bay" → "Engine bay". nil for an empty word.
@@ -155,7 +189,8 @@ enum WorkLatestFrame {
             guard let newest = rows.max(by: { $0.landed_at < $1.landed_at }) else { return nil }
             if newest.image_id == known { return nil }
             let photo = await image(from: NukeImage.thumb(newest.thumbnail_url ?? newest.image_url, width: 320, quality: 75))
-            return Frame(imageID: newest.image_id, photo: photo, caption: caption(scene: newest.scene_type))
+            return Frame(imageID: newest.image_id, photo: photo, caption: caption(scene: newest.scene_type),
+                         mark: mark(newest.vehicle))
         } catch {
             NSLog("NukeCapture live activity frame read failed: %@", String(describing: error))
             return nil
@@ -170,7 +205,7 @@ enum WorkLatestFrame {
     /// A square JPEG small enough to ride inside the activity state (≤ photoByteCap), or nil.
     static func tinyJPEG(_ image: UIImage?) -> Data? {
         guard let image else { return nil }
-        for (side, quality) in [(72.0, 0.6), (64.0, 0.45), (52.0, 0.35)] {
+        for (side, quality) in [(96.0, 0.5), (88.0, 0.42), (80.0, 0.36), (72.0, 0.32)] {
             let format = UIGraphicsImageRendererFormat.default()
             format.scale = 1
             let square = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
@@ -220,6 +255,19 @@ final class WorkLiveActivityController {
     private var beater: Task<Void, Never>?
     private var framePoller: Task<Void, Never>?
     private var frame: WorkLatestFrame.Frame?
+    /// Copies the frame's photo, words and vehicle marks into a state about to be shown.
+    private func dress(_ state: inout NukeWorkAttributes.ContentState) {
+        state.photo = currentPhoto()
+        state.caption = frame?.caption
+        let m = frame?.mark
+        state.year = m?.year
+        state.makeName = m?.makeName
+        state.makeAsset = m?.asset
+        state.makeAspect = m?.aspect
+        state.makeTemplate = m?.template
+        state.model = m?.model
+    }
+
     /// The current photo, already shrunk for the activity state.
     private var photoCache: (imageID: UUID?, data: Data?)?
 
@@ -308,8 +356,7 @@ final class WorkLiveActivityController {
                 runSince = WorkLiveProgress.runStart(store.rows, now: now) ?? now
             }
             startMotion()
-            next.photo = currentPhoto()
-            next.caption = frame?.caption
+            dress(&next)
             next.beat = beat
             show(next)
         } else if activity != nil || runSince != nil {
@@ -419,8 +466,7 @@ final class WorkLiveActivityController {
         stopMotion()
         let rows = store?.rows ?? []
         var done = WorkLiveProgress.doneState(rows: rows, since: runSince, last: lastSent)
-        done.photo = currentPhoto()
-        done.caption = frame?.caption
+        dress(&done)
         runSince = nil
         lastSent = nil
         lastSentAt = .distantPast
@@ -467,6 +513,11 @@ enum WorkLiveActivitySample {
                                                         toUpload: 0, failed: 0, etaMinutes: nil, detail: "on 1977 Blazer K5")
             state.photo = WorkLatestFrame.tinyJPEG(photo)
             state.caption = "Engine bay"
+            if let m = WorkLatestFrame.mark(env["NUKE_DEBUG_WORK_ACTIVITY_VEHICLE"] ?? "1977 Chevrolet K5 Blazer") {
+                state.year = m.year; state.makeName = m.makeName; state.makeAsset = m.asset
+                state.makeAspect = m.aspect; state.makeTemplate = m.template; state.model = m.model
+            }
+            state.detail = nil
             state.beat = 0
             guard let activity = try? Activity.request(attributes: NukeWorkAttributes(),
                                                        content: .init(state: state, staleDate: nil), pushType: nil) else {

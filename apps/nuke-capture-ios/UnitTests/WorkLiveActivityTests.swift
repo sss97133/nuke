@@ -119,4 +119,21 @@ final class WorkLiveActivityTests: XCTestCase {
         XCTAssertEqual(NukeWorkFormat.short(1240), "1.2k")
         XCTAssertEqual(NukeWorkFormat.short(29_749), "29k")
     }
+
+    func testVehicleMarkSplitsYearMakeModel() {
+        let m = WorkLatestFrame.mark("1977 Chevrolet K5 Blazer")
+        XCTAssertEqual(m?.year, 1977)
+        XCTAssertNotNil(m?.asset)
+        XCTAssertEqual(m?.model, "K5 Blazer")
+        let unknown = WorkLatestFrame.mark("1950 Nonesuch Roadster")
+        XCTAssertEqual(unknown?.makeName, "Nonesuch")
+        XCTAssertNil(unknown?.asset)
+        XCTAssertEqual(unknown?.model, "Roadster")
+        XCTAssertNil(WorkLatestFrame.mark(nil))
+    }
+
+    func testSceneCaption() {
+        XCTAssertEqual(WorkLatestFrame.caption(scene: "engine_bay"), "Engine bay")
+        XCTAssertNil(WorkLatestFrame.caption(scene: ""))
+    }
 }

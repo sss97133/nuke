@@ -40,12 +40,21 @@ struct NukeWorkAttributes: ActivityAttributes {
         var photo: Data? = nil
         /// What the server called that photo ("Engine bay"), from get_analysis_stream. nil = not read yet.
         var caption: String? = nil
+        /// The vehicle the photo is on, split so the widget can draw its marks: the make's bundled
+        /// wordmark (MakeWordmarks asset, white template when `makeTemplate`), the year and the model.
+        /// All nil when the photo is not on a vehicle yet.
+        var year: Int? = nil
+        var makeName: String? = nil
+        var makeAsset: String? = nil
+        var makeAspect: Double? = nil
+        var makeTemplate: Bool? = nil
+        var model: String? = nil
         /// Bumped by the app while it runs; the marble's highlight drifts one step per beat (Live
         /// Activities animate only between updates). nil on activities started by older builds.
         var beat: Int? = nil
 
         /// ActivityKit caps the whole encoded state near 4 KB; base64 inflates by 4/3.
-        static let photoByteCap = 2_000
+        static let photoByteCap = 2_300
 
         var fraction: Double? {
             guard let total, total > 0 else { return nil }
