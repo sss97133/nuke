@@ -807,7 +807,7 @@ private struct CreatureFrame: View {
                         k.zone(s.field == nil ? "counts" : "bar", stat: s, VStack(spacing: 0) {
                             Text(s.label.lowercased()).font(k.font(1.4, .heavy))
                                 .foregroundStyle(CardInk.black.opacity(0.55))
-                            Text(s.value).font(k.font(1.75, .bold)).lineLimit(1).minimumScaleFactor(0.55)
+                            Text(s.value).font(k.font(1.6, .bold)).lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.center)
                                 .foregroundStyle(CardInk.black)
                         }
                         .padding(.horizontal, k.mm(0.6))
@@ -1070,7 +1070,7 @@ private struct BattleFrame: View {
                                                 .foregroundStyle(metal.hi.opacity(0.85))
                                             Text(s.value).font(k.font(1.55, .semibold, width: .condensed))
                                                 .foregroundStyle(.white.opacity(0.9))
-                                                .lineLimit(1).minimumScaleFactor(0.6)
+                                                .lineLimit(2).minimumScaleFactor(0.85)
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading))
                                     }
@@ -1223,7 +1223,7 @@ private struct StagesFrame: View {
                                             Text(s.label.uppercased()).font(k.font(1.25, .black, width: .expanded))
                                                 .foregroundStyle(p.ink.mix(with: .black, by: 0.35))
                                             Text(s.value).font(k.font(1.55, .semibold, width: .condensed))
-                                                .lineLimit(1).minimumScaleFactor(0.6)
+                                                .lineLimit(2).minimumScaleFactor(0.85)
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading))
                                     }
@@ -1441,8 +1441,8 @@ private struct TechFrame: View {
                 ForEach(Array(p.stats.prefix(4).enumerated()), id: \.offset) { _, s in
                     k.zone("bar", stat: s, VStack(spacing: -k.mm(0.2)) {
                         Text(s.label.uppercased()).font(k.font(1.15, .black, width: .expanded)).foregroundStyle(p.ink.mix(with: .white, by: 0.5))
-                        Text(s.value).font(k.font(1.5, .bold, width: .condensed)).foregroundStyle(.white)
-                            .lineLimit(1).minimumScaleFactor(0.5)
+                        Text(s.value).font(k.font(1.45, .bold, width: .condensed)).foregroundStyle(.white)
+                            .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.center)
                     }
                     .padding(.horizontal, k.mm(2))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1677,7 +1677,7 @@ private struct ArcaneFrame: View {
                                     let s = specs[r * cols + c]
                                     k.zone("bar", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.8)) {
                                         Text(s.label).font(k.font(1.65, .semibold, .serif))
-                                        Text(s.value).font(k.font(1.65, .regular, .serif)).lineLimit(1).minimumScaleFactor(0.6)
+                                        Text(s.value).font(k.font(1.65, .regular, .serif)).lineLimit(2).minimumScaleFactor(0.85)
                                     }
                                     .foregroundStyle(CardInk.black.opacity(0.82))
                                     .frame(maxWidth: .infinity, alignment: .leading))
