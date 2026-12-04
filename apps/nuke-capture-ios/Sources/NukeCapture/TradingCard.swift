@@ -335,8 +335,10 @@ struct TradingCardPrint {
     var year: String? { item.year.map(String.init) }
     var shortYear: String? { item.year.map { "'" + String(format: "%02d", $0 % 100) } }
 
+    /// The level (doctrine zone `figure`): horsepower only. The year is the name's, displacement and cylinders the
+    /// engine spec's (card_zone_datums: one owner per datum), so they never print here as a second copy.
     var headline: (value: String, label: String)? {
-        guard let v = face?.headlineValue, let l = face?.headlineLabel else { return year.map { ($0, "YR") } }
+        guard let v = face?.headlineValue, let l = face?.headlineLabel, l == "HP" else { return nil }
         return (v, l)
     }
 
@@ -360,7 +362,15 @@ struct TradingCardPrint {
         // Only what this frame printed: an engine the frame left off does not stand in for the cylinder count.
         let engine = printed.first { $0.label == "Engine" }?.value
         let engineText = face.headlineBasis == "listing.cylinders" ? "\(face.cylinders ?? 0) cyl" : engine
-        return face.listingFacts(engineShown: engineText).filter { f in !printed.contains { $0.field == f.field } }
+        return face.listingFacts(engineShown: engineText).filter { f in
+            !printed.contains { $0.field == f.field } && !Self.placeholder(f.value)
+        }
+    }
+
+    /// A listing's empty field written as a word ("unspecified", "unknown", "N/A") is not a claim: it prints nothing.
+    nonisolated static func placeholder(_ value: String) -> Bool {
+        ["unspecified", "unknown", "n/a", "na", "none", "not specified", "-", "–", ""]
+            .contains(value.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
     var amount: String? {
@@ -373,7 +383,18 @@ struct TradingCardPrint {
     /// The rail's phrase, unless the analysis line prints the range (one statement of it on the face).
     var phrase: String? { item.liveStatusUnavailable || analysis != nil ? nil : rail?.phrase }
     /// What the listing says. "No reserve" is the state mark's word on an open lot, so it is not printed again here.
-    var note: String? { NukeDisplay.joined([isLive && item.noReserve ? nil : item.facts, item.seen]) }
+    /// The listing's own claims line, less every part a spec already prints ("20,474 mi" beside MILES 20,474). The
+    /// date the row was seen is not printed: it is the crawler's clock, not the car's (Skylar, 2026-12-04).
+    var note: String? {
+        guard !(isLive && item.noReserve), let facts = item.facts else { return nil }
+        let digits = { (t: String) in t.filter(\.isNumber) }
+        let printed = stats.map { digits($0.value) }.filter { $0.count >= 2 }
+        let parts = facts.components(separatedBy: " · ").filter { part in
+            let d = digits(part)
+            return d.count < 2 || !printed.contains(d)
+        }
+        return NukeDisplay.joined(parts)
+    }
     /// The analysis line (CardAnalysis), or nil when no reader gives one.
     var analysis: CardAnalysis? { CardAnalysis.make(item: item, estimate: estimate) }
     var isLive: Bool { item.kind == .live }
@@ -463,6 +484,13 @@ struct TradingCard<Art: View>: View {
     @State private var openZone: CardZoneTap?
     /// card_state_marks: the built-in rows until the table's arrive.
     @State private var marks: [CardStateMark] = CardStateMarks.builtIn
+    /// card_lot_engagement for a live lot (card_zone_doctrine 'engagement').
+    @State private var engagement: CardLotEngagement?
+    /// card_zone_palettes: the built-in rows until the table's arrive.
+    @State private var palettes: [CardZonePalette] = CardZonePalettes.builtIn
+    @State private var venueInks: [CardVenueInk] = CardVenueInks.builtIn
+    @State private var density: CardDensity.Rules = CardDensity.builtIn
+    @State private var cohort: CardCohort?
 
     var body: some View {
         Color.clear
@@ -473,15 +501,16 @@ struct TradingCard<Art: View>: View {
                     let kit = CardKit(u: u, print: print, onOpen: onOpen, onPrice: onPrice, onDrill: onDrill,
                                       openURL: { openURL($0) },
                                       onZone: { tap in withAnimation(ExploreGlassMotion.curve) { openZone = tap } },
-                                      frame: frame, onWhy: onWhy, marks: marks)
+                                      frame: frame, onWhy: onWhy, marks: marks, engagement: engagement,
+                                      palettes: palettes, venueInks: venueInks, density: density, cohort: cohort)
                     ZStack(alignment: .topLeading) {
                         switch frame {
-                        case .creature: CreatureFrame(k: kit, art: AnyView(art()))
-                        case .battle: BattleFrame(k: kit, art: AnyView(art()))
-                        case .stages: StagesFrame(k: kit, art: AnyView(art()))
-                        case .tech: TechFrame(k: kit, art: AnyView(art()))
-                        case .house: HouseFrame(k: kit, art: AnyView(art()))
-                        case .arcane: ArcaneFrame(k: kit, art: AnyView(art()))
+                        case .creature: CreatureFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
+                        case .battle: BattleFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
+                        case .stages: StagesFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
+                        case .tech: TechFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
+                        case .house: HouseFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
+                        case .arcane: ArcaneFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
                         }
                     }
                     .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
@@ -516,6 +545,14 @@ struct TradingCard<Art: View>: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("trading-card-\(frame.rawValue)")
             .task { marks = await CardStateMarks.load() }
+            .task { palettes = await CardZonePalettes.load() }
+            .task { venueInks = await CardVenueInks.load() }
+            .task { density = await CardDensity.load() }
+            .task(id: print.item.vehicleId) {
+                guard print.item.kind == .live, let id = print.item.vehicleId else { engagement = nil; return }
+                engagement = await CardEngagementReads.row(id)
+            }
+            .task(id: print.item.vehicleId) { cohort = await CardCohortReads.row(print.item.vehicleId) }
             #if DEBUG
             // Screenshot loop: NUKE_DEBUG_CARD_ZONE=<zone> opens that zone's panel on every card (bar opens its first spec).
             .task(id: print.face?.vehicleId) {
@@ -542,6 +579,16 @@ struct CardKit {
     var onWhy: (() -> Void)? = nil
     /// card_state_marks rows (the built-in copy until the table's arrive).
     var marks: [CardStateMark] = CardStateMarks.builtIn
+    /// card_lot_engagement for a live lot; nil until read, and for an ask.
+    var engagement: CardLotEngagement? = nil
+    /// card_zone_palettes rows (the built-in copy until the table's arrive).
+    var palettes: [CardZonePalette] = CardZonePalettes.builtIn
+    /// card_venue_inks rows (the built-in copy until the table's arrive).
+    var venueInks: [CardVenueInk] = CardVenueInks.builtIn
+    /// card_density_steps and the doctrine's density ranks (the built-in copy until the tables' arrive).
+    var density: CardDensity.Rules = CardDensity.builtIn
+    /// card_cohort: the car's cohort label, cabinet and earned dress; nil until read, or when not yet folded.
+    var cohort: CardCohort? = nil
 
     func mm(_ v: CGFloat) -> CGFloat { v * u }
 
@@ -1108,9 +1155,7 @@ private struct BattleFrame: View {
                 // The gem's facet glint.
                 Ellipse().fill(.white.opacity(0.45)).frame(width: k.mm(3.4), height: k.mm(1.6))
                     .rotationEffect(.degrees(-30)).offset(x: -k.mm(1.8), y: -k.mm(2.4))
-                OutlinedText(text: p.headlineIsYear ? String((p.makeName ?? "?").prefix(1)) : (p.shortYear ?? "—"),
-                             font: k.font(p.headlineIsYear ? 4.2 : 3.1, .black, width: .condensed, italic: true),
-                             stroke: CardInk.black, width: 1)
+                // The gem carries no figure: the year prints in the name line and the make beside it (no repeats).
             }
             .overlay(Circle().strokeBorder(metal.sheen, lineWidth: k.mm(0.7)))
             .overlay(CardBevel(shape: Circle(), u: k.u, raised: true, keyline: CardInk.black, depth: 0.3))
@@ -1510,42 +1555,94 @@ private struct TechFrame: View {
     let k: CardKit
     let art: AnyView
 
+    // The zones stack from the foot up in the doctrine's order (card_frame_layers 'tech', run card-zone-doctrine-20261204,
+    // gives each zone's height in mm); a zone with nothing to print is not drawn and its height goes back to the art
+    // (doctrine: art gives up height to data zones, and takes back what an absent zone leaves).
     var body: some View {
         let p = k.print
         let metal = CardMetal.silver
+        let e = k.engagement.flatMap { $0.isEmpty ? nil : $0 }
+        let venue = CardVenueInks.ink(for: p.item, in: k.venueInks)
+        // The stock takes the venue's ink (card_venue_inks); a monochrome mark keeps the night stock.
+        let stock = venue.map { CardInk.night.mix(with: $0, by: 0.3) } ?? CardInk.night
+        let cells = p.cells(4, claims: 2)
         ZStack(alignment: .topLeading) {
-            CardInk.night
+            stock
                 .printField(k, contrast: -0.06, center: CGPoint(x: 31.5, y: 70))
                 .printInk(k, mottle: 0.05, tooth: 0.06)
-            art.frame(width: k.mm(63), height: k.mm(60)).clipped()
-                .overlay(alignment: .bottom) {
-                    // The art fades into the stock the way a full-bleed print's lower third is screened back.
-                    LinearGradient(colors: [.clear, CardInk.night.opacity(0.7), CardInk.night], startPoint: .top, endPoint: .bottom)
-                        .frame(height: k.mm(14))
-                        .printField(k, contrast: -0.06, center: CGPoint(x: 31.5, y: 70))
-                        .allowsHitTesting(false)
+            VStack(spacing: k.mm(0.8)) {
+                // art: the whole car, in the height the zones leave; the name plate rides its lower edge.
+                art.frame(width: k.mm(63)).frame(maxHeight: .infinity).clipped()
+                    .overlay(alignment: .bottom) {
+                        LinearGradient(colors: [.clear, stock.opacity(0.7), stock], startPoint: .top, endPoint: .bottom)
+                            .frame(height: k.mm(12))
+                            .allowsHitTesting(false)
+                    }
+                    .overlay(alignment: .bottom) {
+                        // 10.4 mm, or the height the type floor needs on a small card: the name is never cut.
+                        namePlate(p).frame(minHeight: k.mm(10.4)).fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, k.mm(3.4))
+                    }
+                Group {
+                    // spec_row (3.6 mm): whole specs while the lower row prints engagement; otherwise where the car is.
+                    if k.prints("specs"), e != nil, !cells.isEmpty {
+                        specRow(p).frame(height: k.mm(3.6), alignment: .leading).padding(.horizontal, k.mm(1))
+                    } else if k.prints("location"), let loc = p.item.location {
+                        k.zone("move2", Label { Text(loc) } icon: { Image(systemName: "mappin.and.ellipse") }
+                            .labelStyle(.titleAndIcon).lineLimit(1).minimumScaleFactor(0.85))
+                            .font(k.font(1.4, .semibold, width: .condensed)).foregroundStyle(.white.opacity(0.78))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(height: k.mm(3.6)).padding(.horizontal, k.mm(1))
+                    }
+                    // market_panel (12 mm with a band, 7.2 mm without); a compact step sizes it to its one line and bar.
+                    if k.densityStep.compact_analysis {
+                        marketPanel(p).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        marketPanel(p).frame(height: k.mm(p.analysis != nil ? 12 : 7.2))
+                    }
+                    // engagement_row (8.8 mm): the lot's engagement; with none, the specs as cells; with neither, nothing.
+                    if k.prints("engagement"), let e {
+                        CardEngagementRow(k: k, e: e, labelInk: p.ink.mix(with: .white, by: 0.5), stroke: metal.mid.opacity(0.55))
+                            .frame(height: k.mm(8.8))
+                    } else if k.prints("specs"), !cells.isEmpty {
+                        specCells(p).frame(height: k.mm(8.8))
+                    }
                 }
-            // The metal frame, foiled, with the make's ink run along its inner edge.
+                .padding(.horizontal, k.mm(3.4))
+                // Footer: rarity (tier and cited production, always printed, opens the set panel) and the venue's mark.
+                HStack(spacing: k.mm(0.8)) {
+                    // Below the set's rank the words drop and the rarity mark (it opens the set panel) stays.
+                    k.zone("set", HStack(spacing: k.mm(0.8)) {
+                        CardSetMark(k: k, size: 2.5)
+                        if k.prints("set") {
+                            Text(NukeDisplay.joined([k.cohort?.cohortLabel, p.face?.cardNumber, p.builtLine ?? rarityAbsent(p)]) ?? "Rarity not rated")
+                                .lineLimit(2).minimumScaleFactor(0.85).monospacedDigit()
+                        }
+                    })
+                    Spacer(minLength: k.mm(1))
+                    k.sourceMark(height: 2.4)
+                }
+                .font(k.font(1.4, .bold, width: .condensed))
+                .foregroundStyle(.white.opacity(0.78))
+                .frame(minHeight: k.mm(3.2))
+                .padding(.horizontal, k.mm(5))
+            }
+            .padding(.bottom, k.mm(3.6))
+            .frame(width: k.mm(63), height: k.mm(88))
+
             k.metalBand(ChamferShape(cut: k.mm(4)), metal, width: 1.5, w: 61, h: 86, angle: 30)
                 .cardFoil(p.foil, sheet: 98, moves: true)
+                .allowsHitTesting(false)
                 .box(k, 1, 1, 61, 86)
-            ChamferShape(cut: k.mm(3.2)).strokeBorder(p.ink.mix(with: .white, by: 0.15), lineWidth: k.mm(0.35))
+            ChamferShape(cut: k.mm(3.2)).strokeBorder((venue ?? p.ink).mix(with: .white, by: 0.15), lineWidth: k.mm(0.35))
                 .allowsHitTesting(false)
                 .box(k, 2.55, 2.55, 57.9, 82.9)
 
-            // The type tab (the state mark, card_state_marks) and the hex level.
-            k.stateMark(uppercased: true)
-                .font(k.font(1.4, .black, width: .expanded))
-                .foregroundStyle(.white)
-                .padding(.horizontal, k.mm(1.6)).padding(.vertical, k.mm(0.4))
-                .background(k.plate(ChamferShape(cut: k.mm(0.8)),
-                                    p.isLive ? Color(red: 0.8, green: 0.15, blue: 0.1) : p.ink.mix(with: .black, by: 0.3),  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                                    keyline: CardInk.black))
-                .box(k, 13.5, 4.2, 30, 4, .leading)
-            if let h = p.headline {
+            // level (2.6, 2.6): horsepower only; displacement is the engine spec's, the year the name's (doctrine: figure).
+            if k.prints("figure"), let h = p.headline, h.label == "HP" {
                 k.zone("figure", VStack(spacing: -k.mm(0.4)) {
                     Text(h.value).font(k.font(2.6, .black, width: .condensed)).monospacedDigit()
-                        .lineLimit(1).minimumScaleFactor(0.5)
+                        .lineLimit(1).minimumScaleFactor(0.8)
                     Text(h.label).font(k.font(1.3, .black, width: .expanded))
                 }
                 .foregroundStyle(.white)
@@ -1558,125 +1655,197 @@ private struct TechFrame: View {
                 .box(k, 2.6, 2.6, 10, 8.6)
                 .accessibilityLabel(Text("\(h.label) \(h.value)"))
             }
+            // state_plate: the mark and the clock on one plate (doctrine: state); an ask's plate takes the venue's ink.
+            statePlate(p, venue: venue)
+                .box(k, k.prints("figure") && p.headline?.label == "HP" ? 13.5 : 3.6, 3.9, 40, 4.6, .leading)
+        }
+    }
 
-            // The name plate: the name opens the profile, the make's wordmark its zone.
-            HStack(spacing: k.mm(1.2)) {
-                k.name(
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(p.name.uppercased())
-                            .font(k.font(3.0, .heavy, width: .condensed))
-                            .lineLimit(1).minimumScaleFactor(0.5)
-                        if let y = p.year, !p.headlineIsYear {
-                            Text(y).font(k.font(1.5, .bold, width: .expanded)).foregroundStyle(.white.opacity(0.7))
-                        }
+    /// name_plate (10.4 mm): the model line whole, up to three lines, the year under it (doctrine: name).
+    private func namePlate(_ p: TradingCardPrint) -> some View {
+        HStack(spacing: k.mm(1.2)) {
+            k.name(
+                VStack(alignment: .leading, spacing: 0) {
+                    ViewThatFits(in: .vertical) {
+                        nameText(p, size: 2.7, lines: 2)
+                        nameText(p, size: 2.3, lines: 2)
+                        nameText(p, size: 2.0, lines: 3)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                )
-                if let m = p.make { k.makeMark(m, height: 3, maxWidth: 16) }
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, k.mm(2.4))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                ChamferShape(cut: k.mm(2)).fill(CardInk.night.mix(with: p.ink, by: 0.18).opacity(0.94))
-                    .printInk(k, mottle: 0.04, tooth: 0.05, seed: 7)
-                    .overlay(ChamferShape(cut: k.mm(2)).strokeBorder(p.ink.mix(with: .white, by: 0.3), lineWidth: k.mm(0.35)))
-                    .overlay(CardBevel(shape: ChamferShape(cut: k.mm(2)), u: k.u, raised: true, keyline: CardInk.black, depth: 0.2))
-            )
-            .box(k, 3.4, 51.5, 56.2, 8.6)
-
-            // The two cells: price (with the analysis line under it), clock (or the venue and where).
-            HStack(spacing: k.mm(1)) {
-                VStack(alignment: .leading, spacing: k.mm(0.2)) {
-                    k.price(
-                        VStack(alignment: .leading, spacing: 0) {
-                            CardPriceLabel(item: p.item).font(k.font(1.5, .semibold)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
-                            Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2 : 2.9, .heavy, width: .condensed)).monospacedDigit()
-                                .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
-                            if let phrase = p.phrase {
-                                Text(phrase).font(k.font(1.4)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    )
-                    k.analysis(ink: .white.opacity(0.92), soft: .white.opacity(0.62), band: p.ink.mix(with: .white, by: 0.45), size: 1.4)
+                    if let y = p.year {
+                        Text(y).font(k.font(1.5, .bold, width: .expanded)).monospacedDigit().foregroundStyle(.white.opacity(0.72))
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .padding(.horizontal, k.mm(1.6))
-                .background(cell)
-                Group {
-                    if k.hasClock {
-                        k.clock(
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text("ENDS").font(k.font(1.4, .black, width: .expanded)).foregroundStyle(.white.opacity(0.6))
-                                CardClockText(item: p.item).font(k.font(2.3, .heavy, width: .condensed)).monospacedDigit()
-                                    .foregroundStyle(CardInk.clockRedLight).lineLimit(1).minimumScaleFactor(0.6)
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                        )
-                    } else {
-                        VStack(alignment: .leading, spacing: k.mm(0.3)) {
-                            k.sourceMark(height: 2.4, uppercased: true)
-                                .font(k.font(1.4, .black, width: .expanded)).foregroundStyle(.white.opacity(0.6))
-                            k.zone("move2", Text(p.item.location ?? p.note ?? p.phase).font(k.font(1.7, .semibold)).foregroundStyle(.white)
-                                .lineLimit(2).minimumScaleFactor(0.7))
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    }
-                }
-                .padding(.horizontal, k.mm(1.6))
-                .background(cell)
-                .frame(width: k.mm(20))
-            }
-            .box(k, 3.4, 61.2, 56.2, 10)
-
-            // The hex cells.
-            HStack(spacing: k.mm(0.6)) {
-                ForEach(Array(hexCells(p).enumerated()), id: \.offset) { _, s in
-                    k.zone(CardFace.zone(of: s), stat: s, VStack(spacing: -k.mm(0.2)) {
-                        Text(s.label.uppercased()).font(k.font(1.15, .black, width: .expanded)).foregroundStyle(p.ink.mix(with: .white, by: 0.5))
-                        Text(s.value).font(k.font(1.45, .bold, width: .condensed)).foregroundStyle(.white)
-                            .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.center)
-                    }
-                    .padding(.horizontal, k.mm(2))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(HexShape().fill(.white.opacity(0.07)).printInk(k, mottle: 0.0, tooth: 0.08, seed: 8))
-                    .overlay(HexShape().stroke(metal.mid.opacity(0.55), lineWidth: max(0.6, k.mm(0.15))))
-                    .overlay(HexShape().scale(0.9).stroke(.black.opacity(0.4), lineWidth: 0.5)))
-                }
-                if p.stats.isEmpty, let note = p.note {
-                    k.zone("flavor", Text(note).font(k.font(1.6)).foregroundStyle(.white.opacity(0.7)).lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading))
-                }
-            }
-            .box(k, 3.4, 72.4, 56.2, 7.6)
-
-            // Footer: the set line; the venue's mark when the clock took the cell that prints it on an ask.
-            HStack(spacing: k.mm(0.8)) {
-                k.built(HStack(spacing: k.mm(0.8)) {
-                    CardSetMark(k: k, size: 2.5)
-                    Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.setLine ?? p.phase).lineLimit(1).monospacedDigit()
-                })
-                Spacer(minLength: k.mm(1))
-                if k.hasClock {
-                    k.sourceMark(height: 2.4)
-                } else if let ink = p.inkName {
-                    k.built(Text(ink).lineLimit(1))
-                }
-            }
-            .font(k.font(1.4, .bold, width: .condensed))
-            .foregroundStyle(.white.opacity(0.72))
-            .box(k, 5, 81.2, 53, 3.2, .leading)
+            )
+            if k.prints("make"), let m = p.make { k.makeMark(m, height: 3, maxWidth: 15) }
         }
+        .foregroundStyle(.white)
+        .padding(.horizontal, k.mm(2.2)).padding(.vertical, k.mm(0.8))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            ChamferShape(cut: k.mm(2)).fill(CardInk.night.mix(with: p.ink, by: 0.18).opacity(0.94))
+                .printInk(k, mottle: 0.04, tooth: 0.05, seed: 7)
+                .overlay(ChamferShape(cut: k.mm(2)).strokeBorder(p.ink.mix(with: .white, by: 0.3), lineWidth: k.mm(0.35)))
+                .overlay(CardBevel(shape: ChamferShape(cut: k.mm(2)), u: k.u, raised: true, keyline: CardInk.black, depth: 0.2))
+        )
+    }
+
+    private func nameText(_ p: TradingCardPrint, size: CGFloat, lines: Int) -> some View {
+        Text(p.name.uppercased())
+            .font(k.font(size, .heavy, width: .condensed))
+            .lineLimit(lines)
+            .fixedSize(horizontal: false, vertical: true)
+            .multilineTextAlignment(.leading)
+    }
+
+    /// The doctrine's state plate: the mark, then the running clock, on the state palette's plate.
+    private func statePlate(_ p: TradingCardPrint, venue: Color?) -> some View {
+        TimelineView(ExploreClockSchedule(ends: p.item.endsAt)) { ctx in
+            let now = ServerClock.now(ctx.date)
+            let row = CardZonePalettes.row("state", CardZonePalettes.stateCase(p.item, now: now), in: k.palettes)
+            let fill = CardZonePalettes.color(row?.fill_hex, makeInk: (venue ?? p.ink).mix(with: .black, by: 0.3)) ?? p.ink
+            let accent = CardZonePalettes.color(row?.accent_hex, makeInk: .white) ?? .white
+            HStack(spacing: k.mm(1)) {
+                k.stateMark(uppercased: true)
+                    .foregroundStyle(CardZonePalettes.color(row?.ink_hex, makeInk: .white) ?? .white)
+                if k.hasClock, p.item.endsAt.map({ $0 > now }) == true, !p.item.liveStatusUnavailable {
+                    Rectangle().fill(.white.opacity(0.4)).frame(width: max(0.5, k.mm(0.15)), height: k.mm(2.4))
+                    k.clock(CardClockText(item: p.item).foregroundStyle(accent).monospacedDigit())
+                }
+            }
+            .font(k.font(1.5, .black, width: .expanded))
+            .lineLimit(1)
+            .padding(.horizontal, k.mm(1.6)).padding(.vertical, k.mm(0.5))
+            .background(k.plate(ChamferShape(cut: k.mm(0.8)), fill, keyline: CardInk.black))
+            .fixedSize()
+        }
+    }
+
+    /// The doctrine's market panel: label and amount at left, the sentence placing it at right, the bar across the
+    /// bottom with the range's three marks under it. No band: the panel says so in the no_band case.
+    private func marketPanel(_ p: TradingCardPrint) -> some View {
+        let a = p.analysis
+        let caseKey = a?.position?.rawValue ?? (a == nil ? "no_band" : "low_half")
+        let accent = CardZonePalettes.color(CardZonePalettes.row("band", caseKey, in: k.palettes)?.accent_hex, makeInk: p.ink)
+            ?? p.ink.mix(with: .white, by: 0.45)
+        if k.densityStep.compact_analysis {
+            // Compact step: the label and the amount on one line, the bar under it in the band's accent.
+            return AnyView(VStack(alignment: .leading, spacing: k.mm(0.6)) {
+                k.price(
+                    HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
+                        CardPriceLabel(item: p.item).font(k.font(1.3, .semibold)).foregroundStyle(.white.opacity(0.65))
+                        Text(k.amountText).font(k.font(2.4, .heavy, width: .condensed)).monospacedDigit().foregroundStyle(.white)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                )
+                if let a {
+                    CardAnalysisBar(a: a, u: k.u, ink: .white, band: accent.opacity(0.8))
+                        .frame(height: max(k.mm(1.9), 6))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(a.accessibility))
+                }
+            }
+            .padding(.horizontal, k.mm(1.8)).padding(.vertical, k.mm(1))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cell))
+        }
+        return AnyView(VStack(alignment: .leading, spacing: k.mm(0.6)) {
+            HStack(alignment: .top, spacing: k.mm(1.6)) {
+                k.price(
+                    VStack(alignment: .leading, spacing: 0) {
+                        CardPriceLabel(item: p.item).font(k.font(1.3, .semibold)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                        Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2 : 2.9, .heavy, width: .condensed)).monospacedDigit()
+                            .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                    .fixedSize()
+                )
+                Group {
+                    if let a {
+                        k.zone("analysis", VStack(alignment: .leading, spacing: 0) {
+                            Text(a.verdict ?? a.lead).font(k.font(1.4, .semibold)).foregroundStyle(accent)
+                                .lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true)
+                        })
+                    } else {
+                        k.zone("analysis", Text(p.rail?.phrase ?? "No similar-sales band yet")
+                            .font(k.font(1.4, .semibold)).foregroundStyle(.white.opacity(0.6))
+                            .lineLimit(2).minimumScaleFactor(0.85))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let a {
+                VStack(spacing: k.mm(0.2)) {
+                    CardAnalysisBar(a: a, u: k.u, ink: .white, band: accent.opacity(0.8))
+                        .frame(height: k.mm(1.9))
+                    HStack {
+                        Text(ExplorePriceRail.compact(a.low))
+                        Spacer(minLength: 0)
+                        if let m = a.mid { Text(ExplorePriceRail.compact(m)) }
+                        Spacer(minLength: 0)
+                        Text(ExplorePriceRail.compact(a.high))
+                    }
+                    .font(k.font(1.15, .semibold, width: .condensed)).monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.6))
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(a.accessibility))
+            }
+        }
+        .padding(.horizontal, k.mm(1.8)).padding(.vertical, k.mm(1))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: a == nil ? .leading : .topLeading)
+        .background(cell))
+    }
+
+    /// Whole specs, as many as fit, then "+n" for the ones in the panel (doctrine: specs, overflow to_panel).
+    private func specRow(_ p: TradingCardPrint) -> some View {
+        let all = p.cells(8, claims: 2)
+        return ViewThatFits(in: .horizontal) {
+            ForEach(Array(stride(from: all.count, through: 1, by: -1)), id: \.self) { n in
+                HStack(spacing: k.mm(1.4)) {
+                    ForEach(Array(all.prefix(n).enumerated()), id: \.offset) { _, s in
+                        k.zone("specs", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.5)) {
+                            Text(s.label.uppercased()).font(k.font(1.15, .black, width: .expanded))
+                                .foregroundStyle(p.ink.mix(with: .white, by: 0.5))
+                            Text(s.value).font(k.font(1.4, .bold, width: .condensed)).foregroundStyle(.white)
+                        }
+                        .fixedSize())
+                    }
+                    if n < all.count {
+                        k.zone("specs", Text("+\(all.count - n)").font(k.font(1.3, .heavy, width: .condensed))
+                            .foregroundStyle(.white.opacity(0.7)).fixedSize())
+                    }
+                }
+                .lineLimit(1)
+            }
+        }
+    }
+
+    /// The specs as four cells, when the lot has no engagement to print.
+    private func specCells(_ p: TradingCardPrint) -> some View {
+        HStack(spacing: k.mm(0.6)) {
+            ForEach(Array(p.cells(4, claims: 2).enumerated()), id: \.offset) { _, s in
+                k.zone(CardFace.zone(of: s), stat: s, VStack(spacing: -k.mm(0.2)) {
+                    Text(s.label.uppercased()).font(k.font(1.15, .black, width: .expanded)).foregroundStyle(p.ink.mix(with: .white, by: 0.5))
+                    Text(s.value).font(k.font(1.45, .bold, width: .condensed)).foregroundStyle(.white)
+                        .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, k.mm(2))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(HexShape().fill(.white.opacity(0.07)).printInk(k, mottle: 0.0, tooth: 0.08, seed: 8))
+                .overlay(HexShape().stroke(CardMetal.silver.mid.opacity(0.55), lineWidth: max(0.6, k.mm(0.15)))))
+            }
+        }
+    }
+
+    /// Rarity's honest absence: the tier the reader gave, without a cited production count.
+    private func rarityAbsent(_ p: TradingCardPrint) -> String? {
+        guard let foil = p.foil else { return nil }
+        return foil.tierLabel + " · production not on record"
     }
 
     private var cell: some View {
         k.plate(ChamferShape(cut: k.mm(1.4)), Color.white.opacity(0.07), raised: false, keyline: .white.opacity(0.28))
     }
-
-    /// The four hex cells: the row's first specs, with up to two of the claims (seller, title, cylinders) in place of
-    /// the least telling (TradingCardPrint.cells).
-    private func hexCells(_ p: TradingCardPrint) -> [CardFace.Stat] { p.cells(4, claims: 2) }
 }
 
 // MARK: House (the working group's skeleton B)
@@ -1713,19 +1882,24 @@ private struct HouseFrame: View {
                 }
                 .foregroundStyle(CardInk.black)
             )
-            .box(k, 3.6, 3.2, 43.8, 6.4, .leading)
-            if let m = p.make {
+            .box(k, 3.6, 3.2, k.prints("make") ? 43.8 : 55.8, 6.4, .leading)
+            if k.prints("make"), let m = p.make {
                 k.makeMark(m, height: 3.2, maxWidth: 12).foregroundStyle(CardInk.black.opacity(0.88))
                     .box(k, 47.4, 4.6, 12, 3.4, .trailing)
             }
             k.doubleRule(p.ink.mix(with: .black, by: 0.25).opacity(0.85)).box(k, 3.6, 9.5, 55.8, 0.6)
 
+            // The lower row prints the specs (doctrine rank 6) or, with none, where the car is (rank 5); a card drawn
+            // too small for either (card_density_steps) has no row, and the art window takes its 10.4 mm.
+            let cells = k.prints("specs") ? specs(p) : []
+            let flavor = cells.isEmpty && k.prints("location") ? p.item.location : nil
+            let dy: CGFloat = cells.isEmpty && flavor == nil ? 10.4 : 0
             // The analysis line takes the art window's foot when there is one.
             let analysed = p.analysis != nil
-            k.window(art, 3.6, 10.6, 55.8, analysed ? 43.6 : 47.4)
+            k.window(art, 3.6, 10.6, 55.8, (analysed ? 43.6 : 47.4) + dy)
             if analysed {
                 k.analysis(ink: CardInk.black, soft: CardInk.black.opacity(0.6), band: p.ink.mix(with: .black, by: 0.2).opacity(0.6), size: 1.6)
-                    .box(k, 3.6, 54.7, 55.8, 3.9, .leading)
+                    .box(k, 3.6, 54.7 + dy, 55.8, 3.9, .leading)
             }
 
             k.price(
@@ -1735,7 +1909,7 @@ private struct HouseFrame: View {
                         HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
                             Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2.4 : 4.0, .bold)).monospacedDigit()
                                 .lineLimit(1).minimumScaleFactor(0.6)
-                            if let phrase = p.phrase {
+                            if !k.densityStep.compact_analysis, let phrase = p.phrase {
                                 Text(phrase).font(k.font(1.7)).foregroundStyle(CardInk.black.opacity(0.62)).lineLimit(1)
                             }
                         }
@@ -1744,7 +1918,7 @@ private struct HouseFrame: View {
                 }
                 .foregroundStyle(CardInk.black)
             )
-            .box(k, 3.6, 59, 40, 9.4, .leading)
+            .box(k, 3.6, 59 + dy, 40, 9.4, .leading)
             // The corner: the state mark (card_state_marks) over the clock; on an ask, over the claims (seller, title,
             // cylinders), one a line.
             VStack(alignment: .trailing, spacing: k.mm(0.2)) {
@@ -1760,16 +1934,15 @@ private struct HouseFrame: View {
                         .foregroundStyle(CardInk.clockRed)
                     )
                 } else {
-                    k.facts(Array(p.facts(besides: counts(p)).prefix(2)), label: CardInk.black.opacity(0.55),
+                    k.facts(Array(p.facts(besides: cells).prefix(2)), label: CardInk.black.opacity(0.55),
                             value: CardInk.black, labelSize: 1.25, valueSize: 1.6, stacked: true)
                 }
             }
-            .box(k, 40, 59, 19.4, 9.4, .trailing)
+            .box(k, 40, 59 + dy, 19.4, 9.4, .trailing)
 
-            k.doubleRule(CardInk.black.opacity(0.3)).box(k, 3.6, 68.8, 55.8, 0.6)
-            let cells = counts(p)
-            if cells.isEmpty {
-                k.zone("flavor", Text(p.note ?? p.item.location ?? p.phase)
+            k.doubleRule(CardInk.black.opacity(0.3)).box(k, 3.6, 68.8 + dy, 55.8, 0.6)
+            if let flavor {
+                k.zone("move2", Label { Text(flavor) } icon: { Image(systemName: "mappin.and.ellipse") }
                     .font(k.font(1.8)).foregroundStyle(CardInk.black.opacity(0.68)).lineLimit(2))
                     .box(k, 3.6, 70, 55.8, 9, .leading)
             }
@@ -1787,12 +1960,18 @@ private struct HouseFrame: View {
             }
             .box(k, 3.6, 70, 55.8, 9)
 
+            // The venue's mark (no "Photo" before it: the mark is the source) and the rarity: tier and cited
+            // production, never the era's name; below the set's rank only its mark.
             HStack(spacing: k.mm(0.8)) {
-                k.sourceMark(height: 2.8, prefix: "Photo")
+                k.sourceMark(height: 2.8)
                 Spacer(minLength: k.mm(1))
                 k.built(HStack(spacing: k.mm(0.6)) {
-                    Text(NukeDisplay.joined([p.setLine, p.face?.cardNumber, p.builtLine]) ?? p.inkName ?? p.phase)
-                        .lineLimit(1).minimumScaleFactor(0.8).monospacedDigit()
+                    if k.prints("set") {
+                        Text(NukeDisplay.joined([k.cohort?.cohortLabel, p.face?.cardNumber,
+                                                 p.builtLine ?? p.foil.map { $0.tierLabel + " · production not on record" }])
+                             ?? "Rarity not rated")
+                            .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.trailing).monospacedDigit()
+                    }
                     CardSetMark(k: k, size: 2.6)
                 })
             }
@@ -1802,9 +1981,9 @@ private struct HouseFrame: View {
         }
     }
 
-    /// Z8: the working group's three counts (Photos · Seen · VIN) when the reader has them; else the row's specs.
-    private func counts(_ p: TradingCardPrint) -> [CardFace.Stat] {
-        if let c = p.face?.counts, !c.isEmpty { return c }
+    /// Three specs. The photo and seen counts are not printed (Skylar, 2026-12-04: "photos 1 seen 1 is not good data");
+    /// the photos are the art, and the seen date is not the car's.
+    private func specs(_ p: TradingCardPrint) -> [CardFace.Stat] {
         var out = Array(p.stats.prefix(3))
         if out.isEmpty, let h = p.headline, h.label != "YR" { out.append(.init(label: h.label, value: h.value)) }
         return out
@@ -1855,7 +2034,7 @@ private struct ArcaneFrame: View {
 
             // The type line and the set mark.
             HStack(spacing: k.mm(1)) {
-                k.zone("type", Text("Vehicle — " + [p.makeName, p.headlineIsYear ? nil : p.year].compactMap { $0 }.joined(separator: " "))
+                k.zone("type", Text("Vehicle — " + (p.makeName ?? "make not recorded"))
                     .font(k.font(2.0, .bold, .serif)).lineLimit(1).minimumScaleFactor(0.6))
                 Spacer(minLength: k.mm(0.6))
                 k.stateMark().font(k.font(1.6, .semibold, .serif)).minimumScaleFactor(0.7)

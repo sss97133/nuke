@@ -401,6 +401,17 @@ struct NukeSourceLogo: View {
 
 // MARK: Photos
 
+private struct NukePhotoWholeSubjectKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Card art (card_zone_doctrine 'art'): show the whole car. A photo wider than its box is fitted over a dimmed,
+    /// screened-back copy of itself instead of being cropped at the nose and tail; a taller photo still fills (it loses sky
+    /// and ground, not the car).
+    var nukePhotoWholeSubject: Bool {
+        get { self[NukePhotoWholeSubjectKey.self] }
+        set { self[NukePhotoWholeSubjectKey.self] = newValue }
+    }
+}
+
 /// A cached photo that fills its frame. A failed read is not left shimmering
 /// forever; a later appearance retries it, and a different URL starts fresh.
 struct NukePhoto: View {
@@ -408,6 +419,7 @@ struct NukePhoto: View {
     var maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel
     var emptyIcon = "car.side"
     @State private var image: UIImage?
+    @Environment(\.nukePhotoWholeSubject) private var wholeSubject
     @State private var loadedURL: URL?
     @State private var failedURL: URL?
 
@@ -439,9 +451,26 @@ struct NukePhoto: View {
                         Image(systemName: emptyIcon).font(.largeTitle).foregroundStyle(.tertiary)
                     }
                 } else if let url, loadedURL == url, let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                        .accessibilityLabel("Photo")
-                        .accessibilityIdentifier("nuke-photo-loaded")
+                    GeometryReader { g in
+                        let box = g.size.width / max(g.size.height, 1)
+                        let shot = image.size.width / max(image.size.height, 1)
+                        if wholeSubject, shot > box * 1.06 {
+                            ZStack {
+                                // The same photo, filled and screened back, behind the fitted one: the window reads
+                                // as one photo, and the car is whole.
+                                Image(uiImage: image).resizable().scaledToFill()
+                                    .frame(width: g.size.width, height: g.size.height).clipped()
+                                    .opacity(0.28)
+                                Image(uiImage: image).resizable().scaledToFit()
+                            }
+                            .frame(width: g.size.width, height: g.size.height)
+                        } else {
+                            Image(uiImage: image).resizable().scaledToFill()
+                                .frame(width: g.size.width, height: g.size.height).clipped()
+                        }
+                    }
+                    .accessibilityLabel("Photo")
+                    .accessibilityIdentifier("nuke-photo-loaded")
                 } else if url == nil {
                     Image(systemName: emptyIcon).font(.largeTitle).foregroundStyle(.tertiary)
                 } else if failedURL == url {
