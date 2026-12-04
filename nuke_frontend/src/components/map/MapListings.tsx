@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { PrefetchLink as Link } from '../PrefetchLink';
 import { VehicleIdentity } from '../common/MakeIdentity';
 import { platformName } from './oneMapService';
 import { MapSaleTiming } from './MapSaleTiming';
@@ -60,7 +61,7 @@ function VehicleTile({ v }: { v: ListingVehicle }) {
         <VehicleIdentity make={v.make ?? ''} model={v.model ?? ''} year={v.year} compact scale='text' />
       </Link>
       <div className='lm-place' title={precision}>
-        {[v.city, v.state].filter(Boolean).join(', ') || v.zip || 'Place unrecorded'}
+        {[v.city, v.state || 'United States (state unrecorded)'].filter(Boolean).join(', ')}
         {v.place_precision && <small>· {v.place_precision.replace(/_/g, ' ')}</small>}
       </div>
       <div className='lm-clock'>
