@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "about": "The first year each bundled make wordmark (Resources/MakeIdentity) applies to. Hand-kept; the wordmark generator does not write this file. firstYear is the calendar year the cited page gives for the introduction of the wordmark design that is bundled, not a model-year decode. Where two pages disagree the later year is kept. A make with no row has no citable year: MakeWordmarkCatalogue.entry(for:year:) returns nil for it and the make's name prints as text.",
+  "about": "The first year each bundled make wordmark (Resources/MakeIdentity) applies to. Hand-kept; the wordmark generator does not write this file. firstYear is the calendar year the cited page gives for the introduction of the wordmark design that is bundled, not a model-year decode. Where two pages disagree the later year is kept. A make with no row has no citable year: MakeWordmarkCatalogue.entry(for:year:) returns nil for it and the make's name prints as text. Jaguar's 2024 device mark has a debut date (JLR, 19 November 2024) but no page names a model year that wears it, so it has no row.",
   "checkedOn": "2026-12-04",
   "checkedWithoutACitableYear": [
     "alfa-romeo",
@@ -12,6 +12,7 @@
     "chrysler",
     "ferrari",
     "gmc",
+    "jaguar",
     "land-rover",
     "lincoln",
     "maserati",
@@ -33,7 +34,7 @@
     "cadillac": {
       "firstYear": 2021,
       "source": "https://logos.fandom.com/wiki/Cadillac",
-      "basis": "Logopedia (fan wiki), section 2021-present, dated October 1, 2021: a new logo by Mother Design with a custom typeface (Cadillac Gothic) by Colophon Foundry. The earlier wordmark was a script."
+      "basis": "Logopedia (fan wiki), section 2021-present, dated October 1, 2021: a new logo by Mother Design with a custom typeface (Cadillac Gothic) by Colophon Foundry."
     },
     "dodge": {
       "firstYear": 2010,
@@ -41,9 +42,9 @@
       "basis": "Wikipedia: \"In 2010, with the separation of the Ram brand, Dodge introduced a new logo ... consisting of a wordmark with two diagonal racing stripes.\" The bundled mark is that wordmark without the stripes."
     },
     "ford": {
-      "firstYear": 1912,
-      "source": "https://www.philpottford.com/history-of-ford-logo.htm",
-      "basis": "Ford dealer history page: the winged script \"was used up until 1912, when the current font that we can see today on Ford vehicles was born\". Logopedia dates the first Ford script to 1907; the later year is kept."
+      "firstYear": 1976,
+      "source": "https://logos.fandom.com/wiki/Ford",
+      "basis": "Logopedia (fan wiki): the script-in-oval badge \"began to replace a block-letter 'FORD' wordmark as the primary logo on cars themselves, beginning with the 1976 international and 1976 North American models\". The script itself dates to 1912 (https://www.philpottford.com/history-of-ford-logo.htm); the later year is kept, so earlier script-era Fords print the name as text."
     },
     "honda": {
       "firstYear": 2000,
@@ -54,11 +55,6 @@
       "firstYear": 1992,
       "source": "https://logos.fandom.com/wiki/Hummer",
       "basis": "Logopedia (fan wiki): the HUMMER wordmark logo is listed under 1992-2010, dated January 22, 1992."
-    },
-    "jaguar": {
-      "firstYear": 2024,
-      "source": "https://media.jlr.com/jaguar/news/2024/11/fearless-exuberant-compelling-jaguar-reimagined",
-      "basis": "JLR press release, 18 November 2024: \"All-new brand identity debuts from 19 November 2024\", with the device mark \"blending upper and lowercase characters\". The page names no production model year; 2024 is the debut year."
     },
     "jeep": {
       "firstYear": 1976,
