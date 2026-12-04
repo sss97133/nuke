@@ -297,6 +297,14 @@ async function main() {
       if (pending.length) { skip('pending', { checks: pending.map((c) => c.name) }); continue; }
 
       const migs = addedMigrations(n, p.headRefOid);
+      // A version checked unique when CI ran can be taken by a PR merged since (#4501/#4504, 2026-12-04): check at merge.
+      const onMain = git('ls-tree', '--name-only', 'origin/main', 'supabase/migrations/').split('\n').filter(Boolean);
+      const ver = (q) => q.split('/').pop().split('_')[0];
+      const taken = migs.map((m) => m.path).filter((q) => onMain.some((o) => o !== q && ver(o) === ver(q)));
+      if (taken.length) {
+        label(n, 'train:migration-version', `Merge train: main already has a migration with this version: ${taken.map((q) => '`' + q + '`').join(', ')}. Rename to a free version, push, and remove the \`train:migration-version\` label.`);
+        skip('migration version on main', { taken }); continue;
+      }
       // An index on a table the same PR creates is built empty; only an existing table's index can hit the timeout.
       const created = new Set(migs.flatMap((m) => [...m.sql.toLowerCase().matchAll(/create\s+table\s+(?:if\s+not\s+exists\s+)?([a-z0-9_."]+)/g)]
         .map((x) => x[1].replace(/"/g, '').replace(/^public\./, ''))));
