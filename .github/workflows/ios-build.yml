@@ -32,7 +32,9 @@ jobs:
     runs-on: macos-26
     # Run 46923438873 passed all 104 tests, then hit 75 minutes as Xcode reported the result.
     # Allow the full suite to finish and retain failure evidence on a slow runner.
-    timeout-minutes: 90
+    # 2026-12-04: main's run 47232162309 took 83 of 90 minutes (UI suite 4,181 s for 123 tests), and run
+    # 47233795883 hit 90 mid-suite, so the cap moves to 120.
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: apps/nuke-capture-ios

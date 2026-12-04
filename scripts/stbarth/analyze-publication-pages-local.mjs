@@ -16,7 +16,7 @@
  *
  * Options:
  *   --publisher <slug>    Filter by publisher
- *   --model <name>        Model name (default: qwen2.5vl:7b)
+ *   --model <name>        Model name (default: gemma4:26b-a4b locally, qwen2.5vl:7b on Modal)
  *   --auth-token <token>  Bearer token for cloud endpoints (or set MODAL_SIDECAR_TOKEN)
  */
 
@@ -53,10 +53,11 @@ function getArg(name, defaultVal) {
 const LIMIT = parseInt(getArg('limit', '200'), 10);
 const PUBLISHER = getArg('publisher', null);
 const CONCURRENCY = parseInt(getArg('concurrency', '2'), 10);
-const MODEL = getArg('model', 'qwen2.5vl:7b');
 const OLLAMA_URL = getArg('ollama-url', 'http://localhost:11434');
 const AUTH_TOKEN = getArg('auth-token', process.env.MODAL_SIDECAR_TOKEN || null);
 const IS_CLOUD = !OLLAMA_URL.includes('localhost') && !OLLAMA_URL.includes('127.0.0.1');
+// Local default is the current Ollama vision model; the Modal server still serves Qwen2.5-VL.
+const MODEL = getArg('model', IS_CLOUD ? 'qwen2.5vl:7b' : (process.env.LOCAL_VISION_MODEL || 'gemma4:26b-a4b'));
 
 // ---------------------------------------------------------------------------
 // Simplified prompt for local 7B models

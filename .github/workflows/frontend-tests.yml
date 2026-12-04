@@ -1083,7 +1083,7 @@ jobs:
           NODE_PATH: ${{ github.workspace }}/nuke_frontend/node_modules
 
       - name: Verify public search continuation and authenticated ownership (offline)
-        run: node --test supabase/functions/universal-search/pagination.test.mjs supabase/functions/universal-search/regionQuery.test.mjs
+        run: node --test supabase/functions/universal-search/pagination.test.mjs supabase/functions/universal-search/regionQuery.test.mjs supabase/functions/universal-search/listingUrl.test.mjs
 
       - name: Verify ECR catalogue pagination under API caps
         run: node --test scripts/build-canonical-models.test.mjs

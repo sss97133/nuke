@@ -33,6 +33,11 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
  *   POST { "mode": "stats" }
  *     → Return count of available cars and import_queue overlap
  *
+ *   POST { "mode": "car_census" }
+ *     → Two counts of the car department (department.code MOT-CAR): every lot, and lots with a published hammer.
+ *       Writes one source_census row (census_method search_index), the population the Sources board divides by.
+ *       Run once a day by pg_cron job bonhams-car-census. The whole-house facet (art_census) is not a car count.
+ *
  * Deploy: supabase functions deploy extract-bonhams-typesense --no-verify-jwt
  */
 
@@ -534,6 +539,30 @@ Deno.serve(async (req) => {
     }
 
     // ─── MODE: stats ────────────────────────────────────────────────────
+    // ─── MODE: car_census ───────────────────────────────────────────────
+    // The house's own count of its car department, written for the Sources board's denominator (record_market_source_day
+    // reads the latest search_index row). Two reads, no lot pages. The department is the sale's, so it also holds some
+    // mascots, handbooks and helmets: the count is car-department lots, said so in the notes.
+    if (mode === "car_census") {
+      const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", projectSecretKey() ?? "");
+      const all = await searchTypesense("*", 1, 1);
+      await new Promise((r) => setTimeout(r, 1000));
+      const priced = await searchTypesense("*", 1, 1, "flags.isResultPublished:true && price.hammerPrice:>0");
+      if (!(all.found > 0)) return okJson({ success: false, error: "car department count is empty; nothing written" }, 502);
+      const { data: src } = await supabase.from("observation_sources").select("id").eq("slug", "bonhams").maybeSingle();
+      if (!src?.id) return okJson({ success: false, error: "observation_sources.bonhams missing" }, 500);
+      const observedAt = new Date().toISOString();
+      const cen = await supabase.from("source_census").insert({
+        source_id: src.id, universe_total: all.found, universe_active: null, universe_historical: null,
+        census_method: "search_index", census_confidence: 0.9, census_at: observedAt,
+        census_url: `${TYPESENSE_HOST}/search-proxy/collections/${TYPESENSE_COLLECTION}/documents/search (filter ${DEPARTMENT_FILTER})`,
+        census_notes: "Bonhams search index: lots of the car department (department.code MOT-CAR), sales from 2003 on. The department is the sale's, so it also holds some mascots, handbooks and helmets. raw_response.priced = lots with a published hammer price.",
+        raw_response: { filter: DEPARTMENT_FILTER, priced: priced.found },
+      });
+      if (cen.error) return okJson({ success: false, error: `census not written: ${cen.error.message}` }, 500);
+      return okJson({ success: true, mode: "car_census", total: all.found, priced: priced.found, census_at: observedAt });
+    }
+
     if (mode === "stats") {
       const supabase = createClient(
         Deno.env.get("SUPABASE_URL") ?? "",

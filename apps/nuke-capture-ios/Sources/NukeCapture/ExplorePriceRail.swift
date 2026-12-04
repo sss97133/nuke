@@ -352,6 +352,14 @@ enum ExploreWhyStack {
                 out.append(ExploreWhyRow(label: "Estimated", value: e.estimatedAt.formatted(date: .abbreviated, time: .shortened)))
             } else {
                 out.append(ExploreWhyRow(label: "Projection", value: "No fresh projection was returned for this lot"))
+                // The card's analysis line falls back to the lot's similar-sales band (market_pulse_live): its rows here.
+                if let b = item.band {
+                    if b.comps > 0 { out.append(ExploreWhyRow(label: "Similar sales", value: b.comps.formatted())) }
+                    if let lo = dollars(b.p10), let mid = dollars(b.p50), let hi = dollars(b.p90) {
+                        out.append(ExploreWhyRow(label: "Sales band", value: "\(lo) (p10) · \(mid) (median) · \(hi) (p90)"))
+                    }
+                    out.append(ExploreWhyRow(label: "Basis", value: "Sold prices of comparable auction lots, matched on the listing title"))
+                }
             }
             out.append(ExploreWhyRow(label: "Source", value: item.source, url: item.link))
         }
@@ -383,7 +391,9 @@ struct ExploreWhy: Identifiable, Equatable {
     }
 }
 
-struct ExploreWhySheet: View {
+/// The price stack itself: the band against similar cars, the finish estimate, the cohort and the comparable lots.
+/// The sheet presents it; on a wide screen it is the card's back, beside the card (ExplorePagerCard).
+struct ExploreWhyContent: View {
     let why: ExploreWhy
     /// Opens the existing cohort page; the feed closes this sheet first.
     let onCohort: (CohortTarget) -> Void
@@ -394,7 +404,6 @@ struct ExploreWhySheet: View {
     @State private var readGeneration = UUID()
     @State private var readTask: Task<Void, Never>?
     @State private var estimateClock = ServerClock.now()
-    @Environment(\.dismiss) private var dismiss
 
     private var displayedWhy: ExploreWhy {
         let current = loadedKey == readKey && episode.map({ FinishBoard.isRecent($0.estimate.estimatedAt, now: estimateClock) }) == true ? episode : nil
@@ -406,7 +415,6 @@ struct ExploreWhySheet: View {
     }
 
     var body: some View {
-        NavigationStack {
             List {
                 if why.item.liveStatusUnavailable {
                     Section {
@@ -451,9 +459,6 @@ struct ExploreWhySheet: View {
                     }
                 }
             }
-            .navigationTitle(why.item.liveStatusUnavailable ? "Price details" : why.rail.detailsTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onChange(of: readKey, initial: true) { _, _ in startRead() }
             .onDisappear {
                 readTask?.cancel()
@@ -470,8 +475,6 @@ struct ExploreWhySheet: View {
                     }
                 }
             }
-        }
-        .presentationDetents([.medium, .large])
     }
 
     @ViewBuilder private func rowView(_ row: ExploreWhyRow) -> some View {
@@ -560,6 +563,23 @@ struct ExploreWhySheet: View {
             guard !Task.isCancelled, readGeneration == generation else { return }
             analogs = .failed(ReadFailure.text(error), episode: false)
         }
+    }
+}
+
+struct ExploreWhySheet: View {
+    let why: ExploreWhy
+    /// Opens the existing cohort page; the feed closes this sheet first.
+    let onCohort: (CohortTarget) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ExploreWhyContent(why: why, onCohort: onCohort)
+                .navigationTitle(why.item.liveStatusUnavailable ? "Price details" : why.rail.detailsTitle)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

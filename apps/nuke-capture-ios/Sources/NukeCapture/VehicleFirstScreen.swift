@@ -88,10 +88,11 @@ enum VehicleFirstScreen {
 
 // MARK: Title
 
-/// The identity as ONE line and ONE door (to the model's market cohort), with the make's
-/// wordmark in place when bundled and a single trailing chevron. Flat text when the cohort
+/// The identity as one door to the model's market cohort, compact normally and wrapping at
+/// accessibility sizes, with the make's wordmark and one chevron. Flat text when the cohort
 /// node isn't real, so nothing looks tappable that isn't.
 struct VehicleIdentityTitle: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let words: [String]
     let make: String?
     var onScrim = true
@@ -107,9 +108,32 @@ struct VehicleIdentityTitle: View {
         }
     }
 
-    private func line(chevron: Bool) -> some View {
+    @ViewBuilder private func line(chevron: Bool) -> some View {
         let parts = VehicleFirstScreen.splitTitle(words, make: make)
-        return HStack(alignment: .center, spacing: 6) {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    if !parts.before.isEmpty { Text(parts.before) }
+                    if let m = parts.make { MakeIdentityView(make: m, height: 22, maxWidth: 150) }
+                    if chevron {
+                        Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).opacity(0.8)
+                    }
+                }
+                if !parts.after.isEmpty { Text(parts.after) }
+            }
+            .font(.nukeHeadline)
+            .foregroundStyle(onScrim ? Color.white : Color.primary)
+            .frame(maxWidth: .infinity, minHeight: NukeSize.minTap, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+        } else {
+            compactLine(parts: parts, chevron: chevron)
+        }
+    }
+
+    private func compactLine(parts: (before: String, make: String?, after: String), chevron: Bool) -> some View {
+        HStack(alignment: .center, spacing: 6) {
             if !parts.before.isEmpty { Text(parts.before) }
             if let m = parts.make { MakeIdentityView(make: m, height: 22, maxWidth: 150) }
             if !parts.after.isEmpty { Text(parts.after) }

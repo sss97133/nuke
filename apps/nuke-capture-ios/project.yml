@@ -170,6 +170,7 @@ targets:
     sources:
       - path: Widgets
       - path: Shared
+      # No bundled artwork: the vehicle's marks arrive in the activity state, bound by Postgres.
     info:
       path: Generated/NukeCaptureWidgets-Info.plist
       properties:

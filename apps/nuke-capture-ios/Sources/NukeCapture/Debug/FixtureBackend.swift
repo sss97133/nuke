@@ -39,7 +39,10 @@ enum FixtureBackend {
     static let dayMode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_DAY_MODE"] ?? ""
     static let journeyDay: String = {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0)
+        // Match the calendar's local day; UTC tomorrow can still be an inactive
+        // future square on a simulator west of UTC.
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar.current; f.timeZone = TimeZone.current
         return f.string(from: Date())
     }()
     private static let dayReadLock = NSLock()
@@ -312,6 +315,8 @@ enum FixtureBackend {
         "work_order_facility_reservations_read", "work_order_operations_read", "vehicle_work_orders_read",
         "listing_work_plan_read", "open_requirements_read", "provider_profile_read", "provider_job_record_read",
         "compute_vehicle_investment_proof", "vehicle_testimony_summary", "resolve_vehicle_identity_marks",
+        // Cited identity artwork is an invoker-rights reader, not testimony intake.
+        "vehicle_identity_artwork",
         "my_contact_requests", "contact_thread_read", "my_signature_queue", "my_work_orders", "my_identity_read",
         "work_order_statement_read", "facility_read", "my_vouches_read", "user_org_relations",
         // The vehicle screen's Comment summary section: a stable read-only SQL function, never a write.
@@ -327,6 +332,8 @@ enum FixtureBackend {
         "vehicle_labor_segment_sources",
         // The card face (20261202214000_card_frames.sql): a STABLE reader.
         "vehicle_card_face",
+        // The card's engagement row (20261204141500) and cohort, cabinet and dress (20261204143000): STABLE readers.
+        "card_lot_engagement", "card_cohort",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that
@@ -596,6 +603,7 @@ enum FixtureBackend {
     private static func reader(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         let signedIn = persona != .visitor
         switch name {
+        case "vehicle_identity_artwork": return ok(#"{"marks":[]}"#)
         case "vehicle_working_concept_media": return (200, WorkingConceptFixtures.manifest(args))
         case "vehicle_working_concepts":
             let conceptVehicle = (args["p_vehicle_id"] as? String)?.lowercased()
@@ -613,6 +621,9 @@ enum FixtureBackend {
                 }
             }
             return ok(#"{"can_publish":false,"own_head":null,"proposals":[]}"#)
+        case "get_make_market_stats":
+            // The card make panel's reader: listings, share sold (a fraction) and the most-listed models.
+            return ok(#"{"make":"fixture","total_listings":42,"sell_through_pct":0.5,"median_price":20000,"avg_price":21000,"top_models":[{"model":"Coupe","count":30,"avg_price":22000},{"model":"Roadster","count":12,"avg_price":19000}]}"#)
         case "get_make_model_terminal" where scenario == "saved-vehicles":
             return ok(#"{"resolved":true,"comps":{"populated":true,"n":1,"rows":[{"vehicle_id":"\#(comparableVehicleId)","year":1973,"make":"Fixture","model":"Coupe","trim":"Touring","sale_price":15000}]}}"#)
         case "auction_calendar_read" where scenario == "saved-vehicles":
@@ -943,12 +954,18 @@ enum FixtureBackend {
               "ask":10000,"image":"http://["}]}
             """)
         case "market_pulse_live" where scenario == "social-browse":
+            // The rail regression needs enough Browse content to scroll on either OS; other social fixtures stay unchanged.
+            let scrollContext = ProcessInfo.processInfo.environment["NUKE_FIXTURE_RAIL_SCROLL_CONTEXT"] == "1" ? """
+            ,["\(comparableVehicleId)",1974,"Fixture","Sedan",5000,"2099-11-27T12:00:00Z",
+              "2026-11-27T10:00:00Z",null,"http://[",false,
+              "https://bringatrailer.com/listing/fixture-context/","Fixture Sedan",null,null,null,null,null]
+            """ : ""
             // This deliberately malformed image URL renders the static fallback; the fixture
             // must not leave an infinite loading animation or make an external image request.
             return ok("""
             {"auctions":[["\(navigationVehicleId)",1973,"Fixture","Coupe",5000,"2099-11-27T12:00:00Z",
               "2026-11-27T10:00:00Z",null,"http://[",false,
-              "https://bringatrailer.com/listing/fixture/","Fixture Coupe",null,null,null,null,null]]}
+              "https://bringatrailer.com/listing/fixture/","Fixture Coupe",null,null,null,null,null]\(scrollContext)]}
             """)
         case "live_finish_estimates" where scenario == "social-browse" && args["p_vehicle_ids"] != nil:
             if ProcessInfo.processInfo.environment["NUKE_FIXTURE_EPISODE"] == "empty-legacy-leak" {
@@ -1087,6 +1104,8 @@ enum FixtureBackend {
         switch name {
         case "card_frame_zones" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
             return ok(CardClaimsFixtures.zones)
+        // No rows: the card prints its built-in copy of the five state marks (CardStateMarks.builtIn).
+        case "card_state_marks": return ok("[]")
         case "vehicle_timeline_events" where scenario == "financial-qualification":
             return ok(InvestmentEvidenceFixtures.saleEvents)
         case "receipt_vehicle_links" where scenario.hasPrefix("receipt-") || scenario == "financial-qualification":

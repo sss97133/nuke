@@ -53,16 +53,30 @@ final class WelcomeGateTests: XCTestCase {
 }
 
 final class WelcomeCopyTests: XCTestCase {
-    func testFourPagesInOrderWithPlainWords() {
-        XCTAssertEqual(WelcomePage.all.map(\.headline), [
-            "Find work near you.",
-            "Show off your work.",
-            "Hire a tech.",
-            "See what cars really sell for.",
-        ])
-        XCTAssertEqual(WelcomePage.all.first?.kicker, "LinkedIn plus Uber for car guys.")
-        XCTAssertTrue(WelcomePage.all.dropFirst().allSatisfy { $0.kicker == nil })
-        XCTAssertTrue(WelcomePage.all.allSatisfy { !$0.detail.isEmpty && $0.gradient.count >= 2 })
+    private func response(_ results: String) -> UniversalSearchResponse {
+        try! JSONDecoder().decode(UniversalSearchResponse.self, from: Data(#"{"success":true,"results":"#.utf8 + Data(results.utf8) + Data("}".utf8)))
+    }
+
+    /// The one input opens the first vehicle the search door returns. People and organizations it also matches
+    /// are skipped; a VIN hit opens only on an exact VIN; nothing found or a failed read say so in plain words.
+    func testLookupOpensTheFirstVehicleAndSaysWhenThereIsNone() {
+        let car = "85BF7D0C-46CB-489A-8B27-249153940A53"
+        let mixed = response(#"[{"id":"00000000-0000-4000-8000-000000000001","type":"user"},{"id":"\#(car)","type":"vehicle"}]"#)
+        XCTAssertEqual(WelcomeLookup.outcome(mixed, query: "https://bringatrailer.com/listing/x"), .vehicle(car.lowercased()))
+        XCTAssertNil(WelcomeLookup.outcome(mixed, query: "x").message)
+        let vin = response(#"[{"id":"\#(car)","type":"vin_match","metadata":{"vin":"ZHWUP8ZD9NLA10835"}}]"#)
+        XCTAssertEqual(WelcomeLookup.outcome(vin, query: "zhwup8zd9nla10835"), .vehicle(car.lowercased()))
+        XCTAssertEqual(WelcomeLookup.outcome(vin, query: "10835"), .notFound, "a partial VIN never opens a car")
+        XCTAssertEqual(WelcomeLookup.outcome(response("[]"), query: "x").message, "That car isn't on Nuke yet.")
+        XCTAssertEqual(WelcomeLookup.outcome(nil, query: "x"), .failed)
+    }
+
+    /// The backdrop asks for a full-screen size: a Bring a Trailer thumbnail query is replaced, not kept.
+    func testBackdropAsksForAFullScreenPhoto() {
+        XCTAssertEqual(WelcomePhotos.fullScreen("https://bringatrailer.com/wp-content/uploads/a.jpg?fit=300%2C200")?.absoluteString,
+                       "https://bringatrailer.com/wp-content/uploads/a.jpg?w=1600")
+        XCTAssertEqual(WelcomePhotos.fullScreen("https://cdn.example.com/a.jpg")?.absoluteString, "https://cdn.example.com/a.jpg")
+        XCTAssertNil(WelcomePhotos.fullScreen(""))
     }
 
     private func item(_ id: String, make: String?, image: String?) -> ExploreFeedItem {

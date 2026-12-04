@@ -66,6 +66,85 @@ private struct ExploreFollowReply: Decodable {
     let following: Bool?
 }
 
+/// Resolve each rail swipe from the page where it began, even if pager selection changes before the gesture ends.
+/// An account change invalidates that origin.
+struct ExploreRailSwipeOrigin<Page: Equatable> {
+    let page: Page
+    let epoch: Int
+    let viewer: String?
+
+    func target(in pages: [Page], translation: CGSize, epoch: Int, viewer: String?, authenticatedViewer: String?) -> Page? {
+        guard self.epoch == epoch, self.viewer == viewer, viewer == authenticatedViewer,
+              abs(translation.width) > abs(translation.height), abs(translation.width) >= 40,
+              let start = pages.firstIndex(of: page) else { return nil }
+        let next = start + (translation.width < 0 ? 1 : -1)
+        return pages.indices.contains(next) ? pages[next] : nil
+    }
+}
+
+/// A horizontal pan owns the rail's button touch; vertical motion fails before recognition so Browse can scroll.
+private struct ExploreRailPan<Page: Equatable>: UIGestureRecognizerRepresentable {
+    let origin: ExploreRailSwipeOrigin<Page>
+    let onEnded: (ExploreRailSwipeOrigin<Page>, CGSize) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var currentOrigin: ExploreRailSwipeOrigin<Page>
+        var capturedOrigin: ExploreRailSwipeOrigin<Page>?
+        var touchStart: CGPoint?
+
+        init(origin: ExploreRailSwipeOrigin<Page>) { currentOrigin = origin }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if gestureRecognizer.numberOfTouches == 0 {
+                capturedOrigin = currentOrigin
+                touchStart = touch.location(in: nil)
+            }
+            return true
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: nil)
+            let horizontal = abs(velocity.x) > abs(velocity.y)
+            if !horizontal { clear() }
+            return horizontal
+        }
+
+        func clear() { capturedOrigin = nil; touchStart = nil }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(origin: origin) }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.currentOrigin = origin
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .ended:
+            guard let captured = context.coordinator.capturedOrigin, let start = context.coordinator.touchStart else { return }
+            context.coordinator.clear()
+            // Native pan translation excludes recognition hysteresis. Use the full touch displacement
+            // in window coordinates to retain the rail's physical 40-point paging threshold.
+            let end = pan.location(in: nil)
+            onEnded(captured, CGSize(width: end.x - start.x, height: end.y - start.y))
+        case .cancelled, .failed:
+            context.coordinator.clear()
+        default:
+            break
+        }
+    }
+
+}
+
 struct ExplorePagerCard: View {
     let item: ExploreFeedItem
     /// The card's index in the feed, for the signal log.
@@ -80,13 +159,15 @@ struct ExplorePagerCard: View {
     let onChoice: (ExploreSignalEvent.Choice, ExploreFeedItem) -> Void
     /// Opens the price evidence for this card.
     let onWhy: (ExploreFeedItem) -> Void
+    /// Opens the cohort page from the card's back (the price stack beside the card on a wide screen).
+    var onCohort: (CohortTarget) -> Void = { _ in }
 
     private enum PageID: Hashable {
-        case photo(Int), waiting, location, analytics, listing
+        case photo(Int), location, analytics, listing
 
         var kind: ExplorePageKind {
             switch self {
-            case .photo, .waiting: return .photos
+            case .photo: return .photos
             case .location: return .location
             case .analytics: return .analytics
             case .listing: return .listing
@@ -120,6 +201,8 @@ struct ExplorePagerCard: View {
     @State private var showFrames = false
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.exploreCardBox) private var cardBox
+    @Environment(\.displayScale) private var displayScale
     @EnvironmentObject private var session: SessionStore
     /// The Liquid Glass card (ExploreGlassCard.swift). Off by default; iOS 26 only.
     @AppStorage(ExploreGlassCardFlag.key) private var glassFlag = false
@@ -133,14 +216,14 @@ struct ExplorePagerCard: View {
 
     private var photoURLs: [String] { ExplorePhotos.urls(cover: item.image, reel: reel ?? []) }
 
-    /// One waiting page after the cover until the reel is read (the first swipe onto it reads the reel).
+    /// Reserve the next photo's stable page identity while its reel is read.
+    /// Replacing a selected loading-page ID can make TabView jump back to the cover.
     private var awaitingReel: Bool { reel == nil && !reelFailed && item.vehicleId != nil }
 
     private var pageIDs: [PageID] {
         let count = photoURLs.count
-        var out: [PageID] = (0..<max(count, 1)).map { PageID.photo($0) }
-        if awaitingReel { out.append(.waiting) }
-        for kind in ExplorePagePlan.kinds(for: item) {
+        var out: [PageID] = (0..<max(count, awaitingReel ? 2 : 1)).map { PageID.photo($0) }
+        for kind in pagerKinds {
             switch kind {
             case .photos: break
             case .location: out.append(.location)
@@ -150,6 +233,10 @@ struct ExplorePagerCard: View {
         }
         return out
     }
+
+    /// The framed trading card carries its page bar and actions inside its art window; only the plain card
+    /// keeps them underneath.
+    private var isFramed: Bool { TradingCardChoice.frame(pinned: pinnedFrame, face: face) != nil }
 
     // MARK: Body
 
@@ -164,7 +251,7 @@ struct ExplorePagerCard: View {
                     .frame(width: 320)
                     .onAppear { record(.press) }
             }
-            actions
+            if !isFramed { actions }
             if let followMessage {
                 Text(followMessage).font(.caption).foregroundStyle(.secondary)
             }
@@ -210,17 +297,96 @@ struct ExplorePagerCard: View {
 
     private var cardPrint: TradingCardPrint {
         TradingCardPrint(item: item, face: face, foil: foil,
-                         rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh))
+                         rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
+                         estimate: finishFresh ? finish : nil)
+    }
+
+    /// Life size (63 × 88 mm on the glass), smaller only where the screen can't hold it whole.
+    /// When the action row has to go beneath the card, the card leaves the row's height on the screen too.
+    private var cardWidth: CGFloat {
+        let ppm = ExploreCardSize.pointsPerMM(idiom: UIDevice.current.userInterfaceIdiom, nativeScale: displayScale)
+        let box = cardBox ?? .zero
+        let full = ExploreCardSize.width(box: box, pointsPerMM: ppm)
+        guard isFramed, box.height > 0, box.width - full < ExploreCardSize.perimeterColumn else { return full }
+        return ExploreCardSize.width(box: CGSize(width: box.width, height: box.height - ExploreCardSize.actionRow),
+                                     pointsPerMM: ppm)
+    }
+    /// The screen's width beyond the card.
+    private var sideRoom: CGFloat { (cardBox?.width ?? 0) - cardWidth }
+    private var actionsBeside: Bool {
+        guard isFramed, let box = cardBox else { return false }
+        let ppm = ExploreCardSize.pointsPerMM(idiom: UIDevice.current.userInterfaceIdiom, nativeScale: displayScale)
+        return box.width - ExploreCardSize.width(box: box, pointsPerMM: ppm) >= ExploreCardSize.perimeterColumn
+    }
+    /// Room for the card's back beside the action capsule, and a price to analyse.
+    private var backBeside: Bool {
+        actionsBeside && whyAction != nil
+            && sideRoom - ExploreCardSize.perimeterColumn >= ExploreCardSize.perimeterTiles
+    }
+    /// The page kinds the art window pages through.
+    private var pagerKinds: [ExplorePageKind] { ExplorePagePlan.kinds(for: item) }
+
+    /// The actions in one glass capsule beside the card, the shape of Explore's section rail.
+    private var actionCapsule: some View {
+        actionButtons(compact: true, vertical: true, offPhoto: true)
+            .padding(3)
+            .glassEffect(.regular, in: .capsule)
+            .accessibilityIdentifier("explore-card-perimeter")
+    }
+
+    /// The card's back: the price stack (ExploreWhyContent, the same reads and rows as the price sheet) at the card's
+    /// size, beside it: where the bid sits against similar cars, the projected finish, the cohort and the comparable lots.
+    private var cardBack: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(item.liveStatusUnavailable ? "Price details" : ExploreWhy(item: item, estimate: finish, fresh: finishFresh).rail.detailsTitle)
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, NukeSpace.lg).padding(.top, NukeSpace.md)
+            ExploreWhyContent(why: ExploreWhy(item: item, estimate: finish, fresh: finishFresh), onCohort: onCohort)
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Color(.systemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: NukeRadius.card))
+        .overlay { RoundedRectangle(cornerRadius: NukeRadius.card).strokeBorder(Color(.separator), lineWidth: 0.5) }
+        .accessibilityIdentifier("explore-card-back")
+    }
+
+    private func printedCard(_ frame: TradingCardFrame, width: CGFloat) -> some View {
+        TradingCard(frame: frame, print: cardPrint, onOpen: openProfile, onPrice: whyAction ?? bidAction,
+                    onDrill: onDrill, onWhy: whyAction) { framedPager }
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+            .frame(width: width)
     }
 
     /// The printed trading card (the frame the rule picked, or the one pinned), or the 4:3 card when "classic" is pinned.
     @ViewBuilder private var cardFace: some View {
         if let frame = TradingCardChoice.frame(pinned: pinnedFrame, face: face) {
-            VStack(spacing: NukeSpace.xs) {
-                TradingCard(frame: frame, print: cardPrint, onOpen: openProfile, onPrice: whyAction ?? bidAction,
-                            onDrill: onDrill) { framedPager }
-                    .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
-                indicator
+            let width = cardWidth
+            // The perimeter (owner, 2026-12-04: the four buttons over the art "suck"; the card starts at 1:1 and the
+            // screen around it holds tools). Beside the card: the actions as one glass capsule, the side rail's shape,
+            // then the card's back (its price analysis) at the card's size. Too narrow for that, the actions are a row
+            // beneath the card.
+            if actionsBeside {
+                HStack(alignment: .top, spacing: NukeSpace.md) {
+                    printedCard(frame, width: width)
+                    let height = width * ExploreCardSize.mm.height / ExploreCardSize.mm.width
+                    // Centred on the card's height, the capsule reads as the card's own edge tools.
+                    actionCapsule.frame(height: height)
+                    if backBeside {
+                        cardBack.frame(maxWidth: width).frame(height: height)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(alignment: .leading, spacing: NukeSpace.sm) {
+                    printedCard(frame, width: width)
+                    actionButtons(compact: false)
+                        .frame(width: width)
+                        .accessibilityIdentifier("explore-card-perimeter")
+                }
+                // Top-leading: what the screen has beyond the card is one clear perimeter.
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
             NukeVehicleCard(size: .feed, name: item.title, year: item.year, make: item.make,
@@ -257,11 +423,11 @@ struct ExplorePagerCard: View {
                     .lineLimit(1)
                     .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(.black.opacity(0.6), in: Capsule())
-                    .padding(6)
+                    .padding(6).padding(.top, 8)
                     .accessibilityIdentifier("explore-photo-source")
             }
         }
-        .overlay(alignment: .bottomTrailing) {
+        .overlay(alignment: .bottomLeading) {
             if case .photo(let i) = selected,
                let text = ExplorePhotos.counter(index: i, total: photoURLs.count, reelKnown: reel != nil) {
                 Text(text)
@@ -272,6 +438,37 @@ struct ExplorePagerCard: View {
                     .padding(6)
                     .allowsHitTesting(false)
             }
+        }
+        // The page marks ride the art window's trailing edge, vertically centred, the one stretch every frame leaves
+        // clear (full-bleed frames print over the art's top and bottom). The actions left the art on 2026-12-04 for the
+        // perimeter beside or beneath the card (cardFace). A short art window lays the marks along its bottom edge.
+        .overlay {
+            ViewThatFits(in: .vertical) {
+                pageBar(onPhoto: true, vertical: true)
+                .gesture(railSwipe)
+                // Clear of a full-bleed frame's border, which is printed over the art's outer edge.
+                .padding(.trailing, 18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Spacer(minLength: 0)
+                    pageBar(onPhoto: true).frame(width: 80)
+                }
+                .gesture(railSwipe)
+                .padding(.trailing, 6).padding(.bottom, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+        }
+    }
+
+    private var railSwipe: some UIGestureRecognizerRepresentable {
+        ExploreRailPan(origin: .init(page: selected, epoch: reelEpoch, viewer: viewer)) { origin, delta in
+            guard let target = origin.target(in: pageIDs, translation: delta, epoch: reelEpoch,
+                                             viewer: viewer, authenticatedViewer: SupabaseService.currentUserId) else { return }
+            // The reel can expand as this selection loads. An animated programmatic transition
+            // can complete against the old page list and advance again after the reel arrives.
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { selected = target }
         }
     }
 
@@ -380,11 +577,14 @@ struct ExplorePagerCard: View {
 
     @ViewBuilder private func page(_ id: PageID) -> some View {
         switch id {
-        case .photo(let i): photoPage(i)
-        case .waiting:
-            Color(.tertiarySystemFill)
-                .overlay { ProgressView() }
-                .accessibilityLabel(Text("More photos"))
+        case .photo(let i):
+            if i > 0 && awaitingReel && i >= photoURLs.count {
+                Color(.tertiarySystemFill)
+                    .overlay { ProgressView() }
+                    .accessibilityLabel(Text("More photos"))
+            } else {
+                photoPage(i)
+            }
         case .location: locationPage
         case .analytics: analyticsPage
         case .listing: listingPage
@@ -482,7 +682,7 @@ struct ExplorePagerCard: View {
     /// A thin segment per kind of page; the one you are on is filled.
     @ViewBuilder private var indicator: some View {
         if #available(iOS 26, *), glassOn {
-            ExploreGlassPageKinds(kinds: ExplorePagePlan.kinds(for: item), selected: selected.kind) { kind in
+            ExploreGlassPageKinds(kinds: pagerKinds, selected: selected.kind) { kind in
                 jump(to: kind)
             }
         } else {
@@ -503,17 +703,25 @@ struct ExplorePagerCard: View {
         withAnimation(ExploreGlassMotion.curve) { selected = target }
     }
 
-    private var classicIndicator: some View {
-        let kinds = ExplorePagePlan.kinds(for: item)
-        return HStack(spacing: 4) {
+    private var classicIndicator: some View { pageBar(onPhoto: false) }
+
+    /// One segment per page kind. On a photo it is white over the image (the framed card's art window); vertical,
+    /// it is a column of short marks heading the card's action rail.
+    private func pageBar(onPhoto: Bool, vertical: Bool = false) -> some View {
+        let kinds = pagerKinds
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: onPhoto ? 3 : 4))
+        return layout {
             ForEach(kinds, id: \.rawValue) { kind in
                 Capsule()
-                    .fill(kind == selected.kind ? Color.primary : Color(.tertiarySystemFill))
-                    .frame(height: 4)
-                    .frame(maxWidth: .infinity)
+                    .fill(kind == selected.kind
+                          ? (onPhoto ? Color.white : Color.primary)
+                          : (onPhoto ? Color.white.opacity(0.35) : Color(.tertiarySystemFill)))
+                    .frame(width: vertical ? 3 : nil, height: vertical ? 12 : (onPhoto ? 3 : 4))
+                    .frame(maxWidth: vertical ? nil : .infinity)
             }
         }
-        .padding(.horizontal, NukeSpace.xs)
+        .padding(.horizontal, onPhoto ? 0 : NukeSpace.xs)
+        .allowsHitTesting(false)
         .animation(.easeOut(duration: 0.15), value: selected)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Page: \(selected.kind.rawValue)"))
@@ -567,41 +775,47 @@ struct ExplorePagerCard: View {
         }
     }
 
-    private var actionButtons: some View {
-        HStack(spacing: 0) {
+    private var actionButtons: some View { actionButtons(compact: false) }
+
+    /// Compact: icon-only glass buttons sized for the card's art window; the titles stay as accessibility labels.
+    private func actionButtons(compact: Bool, vertical: Bool = false, offPhoto: Bool = false) -> some View {
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: compact ? -4 : NukeSpace.xs))
+                              : AnyLayout(HStackLayout(spacing: compact ? -4 : 0))
+        return layout {
             if let vehicle = item.vehicleId {
-                actionButton("Save", "bookmark") { saveSelection.select(vehicle, title: item.title, viewer: viewer) }
+                actionButton("Save", "bookmark", compact: compact, offPhoto: offPhoto) { saveSelection.select(vehicle, title: item.title, viewer: viewer) }
                     .accessibilityLabel("Save to collection")
-                actionButton("Comments", "bubble.left") {
+                actionButton("Comments", "bubble.left", compact: compact, offPhoto: offPhoto) {
                     record(.commentOpen)
                     onOpenDiscussion(item)
                 }
             }
             if canFollow {
                 actionButton(followNeedsCheck ? "Check follow" : (shownFollowing ? "Following" : "Follow"),
-                             shownFollowing ? "checkmark.circle.fill" : "plus.circle") {
+                             shownFollowing ? "checkmark.circle.fill" : "plus.circle", compact: compact, offPhoto: offPhoto) {
                     Task { await follow() }
                 }
                 .disabled(followBusy)
             }
             if let link = item.link {
-                ShareLink(item: link) { ExploreActionLabel(symbol: "square.and.arrow.up", title: "Share") }
+                ShareLink(item: link) { ExploreActionLabel(symbol: "square.and.arrow.up", title: "Share", compact: compact, offPhoto: offPhoto) }
                     .simultaneousGesture(TapGesture().onEnded {
                         tick += 1
                         record(.share)
                     })
-                actionButton("Listing", "arrow.up.right.square") { openListing() }
+                actionButton("Listing", "arrow.up.right.square", compact: compact, offPhoto: offPhoto) { openListing() }
             }
         }
         .buttonStyle(.plain)
     }
 
-    private func actionButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    private func actionButton(_ title: String, _ symbol: String, compact: Bool = false, offPhoto: Bool = false,
+                              action: @escaping () -> Void) -> some View {
         Button {
             tick += 1
             action()
         } label: {
-            ExploreActionLabel(symbol: symbol, title: title)
+            ExploreActionLabel(symbol: symbol, title: title, compact: compact, offPhoto: offPhoto)
         }
     }
 
@@ -738,7 +952,7 @@ struct ExplorePagerCard: View {
             tracker.maxPageIndex = idx
             tracker.maxPageKind = now.kind
         }
-        if case .photo(let i) = now {
+        if case .photo(let i) = now, i < photoURLs.count {
             if i > tracker.maxPhoto { tracker.maxPhoto = i }
             prefetchPhotos(after: i)
         }
@@ -764,9 +978,21 @@ struct ExplorePagerCard: View {
         Task {
             let rows = await ExploreCardReads.photos(vid)
             guard epoch == reelEpoch, reader == viewer, reader == SupabaseService.currentUserId else { return }
-            guard let rows else { reelFailed = true; return }
+            guard let rows else {
+                reelFailed = true
+                if case .photo(let i) = selected, i >= photoURLs.count { selected = .photo(0) }
+                return
+            }
             reel = rows
-            if selected == .waiting { selected = photoURLs.count > 1 ? .photo(1) : .photo(0) }
+            if case .photo(let i) = selected {
+                if i >= photoURLs.count {
+                    selected = .photo(0)
+                } else {
+                    // The reserved page has become a real photo without changing
+                    // its ID, so account for the loaded photo here as well.
+                    selectionChanged(selected)
+                }
+            }
             prefetchPhotos(after: 0)
         }
     }
@@ -820,8 +1046,33 @@ struct ExplorePagerCard: View {
 private struct ExploreActionLabel: View {
     let symbol: String
     let title: String
+    var compact = false
+    /// Inside the perimeter's glass capsule: a plain glyph in the label colour, the capsule is the glass.
+    var offPhoto = false
 
     var body: some View {
+        if compact && offPhoto {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .accessibilityLabel(title)
+        } else if compact {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .frame(minWidth: NukeSize.minTap, minHeight: NukeSize.minTap)
+                .contentShape(Rectangle())
+                .accessibilityLabel(title)
+        } else {
+            full
+        }
+    }
+
+    private var full: some View {
         VStack(spacing: 2) {
             Image(systemName: symbol).font(.system(size: 18, weight: .regular))
             Text(title).font(.caption2)
