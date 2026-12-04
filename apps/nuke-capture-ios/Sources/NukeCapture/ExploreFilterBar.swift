@@ -16,7 +16,22 @@ extension View {
     }
 }
 
-/// Active filters as removable chips, plus a button that opens the sheet.
+/// The button that opens the filter sheet. It sits in Explore's one bar, beside search, so Browse has no
+/// row of its own for it.
+struct ExploreFilterButton: View {
+    let tuning: ExploreTuning
+    let onOpen: () -> Void
+
+    var body: some View {
+        Button(action: onOpen) {
+            Image(systemName: tuning.isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+        }
+        .accessibilityLabel(Text("Tune Browse"))
+        .accessibilityValue(Text(tuning.isActive ? "Filters on" : "No filters"))
+    }
+}
+
+/// Active filters as removable chips. Shown only while a filter is on; the button lives in the bar.
 struct ExploreFilterBar: View {
     let tuning: ExploreTuning
     let onOpen: () -> Void
@@ -43,16 +58,6 @@ struct ExploreFilterBar: View {
                     .nukeGlassCapsule()
                     .accessibilityLabel(Text("Remove \(chip.title) filter"))
                 }
-                Button(action: onOpen) {
-                    Image(systemName: "line.3.horizontal.decrease")
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(width: NukeSize.minTap, height: NukeSize.minTap)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .nukeGlassCapsule()
-                .accessibilityLabel(Text("Tune Browse"))
-                .accessibilityValue(Text(tuning.isActive ? "Filters on" : "No filters"))
             }
             .padding(.horizontal, NukeSpace.lg)
             .padding(.vertical, 4)
