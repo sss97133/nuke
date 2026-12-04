@@ -16,12 +16,12 @@ BEGIN IF x IS NOT TRUE THEN RAISE EXCEPTION 'failed: %',label; END IF; END $$;
 CREATE TABLE public.vehicles(
  id uuid PRIMARY KEY,year int,make text,model text,canonical_body_style text,body_style text,vehicle_category text,
  is_public boolean DEFAULT true,deleted_at timestamptz,merged_into_vehicle_id uuid REFERENCES public.vehicles(id),status text,listing_kind text,
- listing_url text,listing_source text,listing_location text,listing_location_source text,listing_location_confidence numeric,listing_location_observed_at timestamptz,
+ listing_url text,listing_source text,listing_location text,listing_location_source text,listing_location_confidence real,listing_location_observed_at timestamptz,
  listing_posted_at timestamptz,country text,primary_image_url text,asking_price numeric);
-CREATE TABLE public.vehicle_location_observations(id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id),source_type text,confidence numeric,country_code text,region_code text,county_fips text,zcta text,city text,precision text,source_url text,source_platform text,observed_at timestamptz);
+CREATE TABLE public.vehicle_location_observations(id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id),source_type text,confidence real,country_code text,region_code text,county_fips text,zcta text,city text,precision text,source_url text,source_platform text,observed_at timestamptz);
 CREATE TABLE public.vehicle_events AS
  SELECT '50000000-0000-0000-0000-000000000005'::uuid AS vehicle_id,'https://list.test/5'::text AS source_url,
-   '{"listing_posted_at":"2026-11-26T11:04:00Z"}'::jsonb AS metadata,false AS source_suspect,NULL::uuid AS duplicate_of_event_id;
+   '{"listing_posted_at":"2026-11-26T11:04:00Z"}'::jsonb AS metadata,NULL::text[] AS source_suspect,NULL::uuid AS duplicate_of_event_id;
 CREATE TABLE public.vehicle_place_search(vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id),observation_id uuid REFERENCES public.vehicle_location_observations(id), state_code text, county_fips text,
  zcta text,city text,place_precision text,listing_url text,source_platform text,observed_at timestamptz);
 CREATE TABLE public.us_states(usps text PRIMARY KEY,fips text,name text);

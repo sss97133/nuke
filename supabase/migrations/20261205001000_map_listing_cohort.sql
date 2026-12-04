@@ -184,7 +184,7 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
                          AND pg_input_is_valid(e.metadata->>'listing_posted_at','timestamp with time zone')
                     THEN (e.metadata->>'listing_posted_at')::timestamptz END AS t
         FROM public.vehicle_events e WHERE e.vehicle_id=s.id AND e.duplicate_of_event_id IS NULL
-          AND e.source_suspect IS NOT TRUE AND e.metadata ? 'listing_posted_at'
+          AND coalesce(cardinality(e.source_suspect),0)=0 AND e.metadata ? 'listing_posted_at'
           AND public.map_listing_url_key(e.source_url)=public.map_listing_url_key(CASE WHEN use_obs THEN s.observed_url ELSE s.listing_url END)
           AND (CASE WHEN NOT use_obs OR same_url THEN s.listing_posted_at END) IS NULL
       ) source_clocks
