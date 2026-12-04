@@ -204,6 +204,14 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
         }
     }
 
+    /// The row already read for this car, with no wait: a card that scrolls in after its page was prefetched draws
+    /// its final face on its first frame instead of drawing bare and redrawing when the task answers.
+    func cached(_ vehicleId: String?) -> Row? {
+        guard let vehicleId, let uuid = UUID(uuidString: vehicleId),
+              let hit = cache[uuid.uuidString.lowercased()], hit.at.timeIntervalSinceNow > -3600 else { return nil }
+        return hit.row
+    }
+
     /// Reads ids before their cards ask (the feed's next page), in the same batched RPC; never waits and never
     /// re-reads an id that is cached or already in flight.
     func prefetch(_ vehicleIds: [String]) {
@@ -255,6 +263,7 @@ enum CardFaceReads {
     private static let reader = VehicleBatchRead<CardFace>(rpc: "vehicle_card_face") { $0.vehicleId }
     static func face(_ vehicleId: String?) async -> CardFace? { await reader.row(vehicleId) }
     static func face(_ vehicleId: UUID?) async -> CardFace? { await reader.row(vehicleId?.uuidString) }
+    static func cached(_ vehicleId: UUID?) -> CardFace? { reader.cached(vehicleId?.uuidString) }
     /// The feed calls this with its next page's ids so those faces and foils are cached before the cards scroll in:
     /// one vehicle_card_face read and one vehicle_card_foil read for the page.
     static func prefetch(_ vehicleIds: [UUID]) {

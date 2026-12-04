@@ -193,9 +193,13 @@ struct ExplorePagerCard: View {
     @State private var followTick = 0
     /// The car's foil (vehicle_card_foil: set by era, ink by make, cut by model, parallel by cited scarcity), nil
     /// until read or when the car has no model year.
-    @State private var foil: CardFoilRecipe?
+    @State private var readFoil: CardFoilRecipe?
     /// The printed face (vehicle_card_face: the frame the rule picked, the headline number, the stats).
-    @State private var face: CardFace?
+    @State private var readFace: CardFace?
+    /// What the card draws: its own read, else the row the feed's prefetch already cached. Without the cached row a
+    /// prefetched card drew bare on its first frame and redrew twice (foil, then face) as it scrolled in.
+    private var foil: CardFoilRecipe? { readFoil ?? CardFoilReads.cached(item.vehicleId) }
+    private var face: CardFace? { readFace ?? CardFaceReads.cached(item.vehicleId) }
     /// "rule" (the frame card_frames picks), a frame's key pinned for every car, or "classic" (the 4:3 card).
     @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.rule
     @State private var showFrames = false
@@ -285,8 +289,15 @@ struct ExplorePagerCard: View {
         .sensoryFeedback(.selection, trigger: tick)
         .sensoryFeedback(.success, trigger: followTick)
         // The foil and the face are read once per car (batched across the feed), for every card shape.
-        .task(id: item.vehicleId) { foil = await CardFoilReads.recipe(item.vehicleId) }
-        .task(id: item.vehicleId) { face = await CardFaceReads.face(item.vehicleId) }
+        .task(id: item.vehicleId) {
+            // One state change for both reads, so a card that was not prefetched redraws once, not twice.
+            async let f = CardFoilReads.recipe(item.vehicleId)
+            async let c = CardFaceReads.face(item.vehicleId)
+            let (recipe, printed) = await (f, c)
+            guard !Task.isCancelled else { return }
+            if readFoil != recipe { readFoil = recipe }
+            if readFace != printed { readFace = printed }
+        }
         .sheet(isPresented: $showFrames) {
             NavigationStack {
                 TradingCardGallery(print: cardPrint, photoURL: NukeImage.thumb(item.image, width: 1080))
