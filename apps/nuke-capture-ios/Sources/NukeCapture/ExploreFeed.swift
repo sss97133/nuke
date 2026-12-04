@@ -399,7 +399,7 @@ struct ExploreFeedView: View {
             } else {
                 ScrollView {
                     tuneBar
-                    LazyVStack(spacing: NukeSpace.xl) {
+                    LazyVStack(spacing: browseColumns > 1 ? ExploreBrowseDensity.gap : NukeSpace.xl) {
                         if let missingSource {
                             HStack(spacing: NukeSpace.sm) {
                                 Image(systemName: "wifi.exclamationmark")
@@ -423,7 +423,7 @@ struct ExploreFeedView: View {
                         }
                         if browseColumns > 1 {
                             // Squeezed: more cards on the screen, each the printed card at the cell's width.
-                            ExploreBrowseGrid(columns: browseColumns, items: feed) { idx, item in
+                            ExploreBrowseRows(columns: browseColumns, items: feed) { idx, item in
                                 ExploreBrowseCell(item: item,
                                                   finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
                                                   finishFresh: finish?.fresh == true, onOpen: openProfile)
@@ -459,7 +459,7 @@ struct ExploreFeedView: View {
                     }
                     .padding(.top, NukeSpace.sm)
                     .exploreBrowsePinch(columns: $browseStored, shown: browseColumns, max: browseMax,
-                                        anchors: browseAnchors, jump: $browseJump)
+                                        ids: feed.map(\.id), anchors: browseAnchors, jump: $browseJump)
                 }
                 .refreshable { await load(bypassCache: true) }
                 .onGeometryChange(for: CGSize.self, of: {

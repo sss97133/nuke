@@ -53,6 +53,21 @@ enum ExploreBrowseDensity {
 
     /// The bar button walks the same ladder without a gesture, and wraps back to one across.
     static func next(after columns: Int, max: Int) -> Int { columns >= max ? 1 : columns + 1 }
+
+    /// The feed cut into rows of `columns` cards (the last row may be short).
+    static func rows(count: Int, columns: Int) -> [Range<Int>] {
+        let n = Swift.max(columns, 1)
+        return stride(from: 0, to: Swift.max(count, 0), by: n).map { $0..<Swift.min($0 + n, count) }
+    }
+
+    /// The scroll identity of the row that starts with this card.
+    static func rowID(_ first: String) -> String { "browse-row:" + first }
+
+    /// What the scroll is asked for to bring `card` back: the card itself one across, its row in the grid.
+    static func scrollTarget(card: String, ids: [String], columns: Int) -> String {
+        guard columns > 1, let at = ids.firstIndex(of: card) else { return card }
+        return rowID(ids[at - at % columns])
+    }
 }
 
 /// The smallest size a card may be drawn at, in points per card millimetre: the least `proven_min_pt_per_mm` among
@@ -113,28 +128,32 @@ extension View {
             .onDisappear { anchors.frames[id] = nil }
     }
 
-    /// The pinch on the feed's content: steps `columns` and names the card to bring back in `jump`.
-    func exploreBrowsePinch(columns: Binding<Int>, shown: Int, max: Int, anchors: ExploreBrowseAnchors,
-                            jump: Binding<ExploreBrowseJump?>) -> some View {
+    /// The pinch on the feed's content: steps `columns` and asks in `jump` for the card it started on (`ids` is
+    /// the feed in order). With no card frame known, the feed returns to its top rather than to an empty stretch.
+    func exploreBrowsePinch(columns: Binding<Int>, shown: Int, max: Int, ids: [String],
+                            anchors: ExploreBrowseAnchors, jump: Binding<ExploreBrowseJump?>) -> some View {
         coordinateSpace(.named(ExploreBrowseAnchors.space))
             .simultaneousGesture(MagnifyGesture().onEnded { value in
                 let next = ExploreBrowseDensity.step(from: shown, magnification: value.magnification, max: max)
                 guard next != shown else { return }
-                let card = anchors.card(at: value.startLocation)
-                withAnimation(.snappy) { columns.wrappedValue = next }
-                if let card { jump.wrappedValue = ExploreBrowseJump(card: card) }
+                let card = anchors.card(at: value.startLocation) ?? ids.first
+                columns.wrappedValue = next
+                if let card {
+                    jump.wrappedValue = ExploreBrowseJump(
+                        target: ExploreBrowseDensity.scrollTarget(card: card, ids: ids, columns: next))
+                }
             })
     }
 }
 
 /// One request to bring a card back on screen; a new value each time, so the same card can be asked for twice.
 struct ExploreBrowseJump: Equatable {
-    let card: String
+    /// A card's id one across, a row's id in the grid (ExploreBrowseDensity.scrollTarget).
+    let target: String
     let at = UUID()
 }
 
-/// Wraps the feed so a jump can scroll it. The scroll happens on the next turn of the run loop, after the grid
-/// has reflowed, and without animation (the reflow is the animation).
+/// Wraps the feed so a jump can scroll it, on the next turn of the run loop, after the feed has reflowed.
 struct ExploreBrowseScroll<Content: View>: View {
     @Binding var jump: ExploreBrowseJump?
     @ViewBuilder let content: () -> Content
@@ -144,7 +163,7 @@ struct ExploreBrowseScroll<Content: View>: View {
             content()
                 .onChange(of: jump) { _, now in
                     guard let now else { return }
-                    DispatchQueue.main.async { proxy.scrollTo(now.card, anchor: .center) }
+                    DispatchQueue.main.async { proxy.scrollTo(now.target, anchor: .center) }
                 }
         }
     }
@@ -152,22 +171,41 @@ struct ExploreBrowseScroll<Content: View>: View {
 
 // MARK: The grid
 
-struct ExploreBrowseGrid<Cell: View>: View {
+/// The grid as rows of the feed's own lazy stack, not a grid nested in it: each row is a child the scroll can be
+/// sent to by id (a card inside a nested lazy grid cannot be: measured 2026-12-04, the feed went blank after a squeeze
+/// far down the list).
+struct ExploreBrowseRows<Cell: View>: View {
     let columns: Int
     let items: [ExploreFeedItem]
     @ViewBuilder let cell: (Int, ExploreFeedItem) -> Cell
 
+    private struct Row: Identifiable {
+        let id: String
+        let cards: Range<Int>
+    }
+
+    private var rows: [Row] {
+        ExploreBrowseDensity.rows(count: items.count, columns: columns).map {
+            Row(id: ExploreBrowseDensity.rowID(items[$0.lowerBound].id), cards: $0)
+        }
+    }
+
     var body: some View {
         let gap = ExploreBrowseDensity.gap
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap, alignment: .top), count: max(columns, 1)),
-                  spacing: gap) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                cell(idx, item)
+        ForEach(rows) { row in
+            HStack(alignment: .top, spacing: gap) {
+                ForEach(Array(row.cards), id: \.self) { idx in
+                    cell(idx, items[idx]).frame(maxWidth: .infinity)
+                }
+                // A short last row keeps its cards at the grid's width.
+                ForEach(0..<(columns - row.cards.count), id: \.self) { _ in
+                    Color.clear.frame(maxWidth: .infinity).frame(height: 0)
+                }
             }
+            .padding(.horizontal, gap)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("browse-grid-row")
         }
-        .padding(.horizontal, gap)
-        .accessibilityIdentifier("browse-grid")
-        .accessibilityValue(Text("\(columns) across"))
     }
 }
 
@@ -224,7 +262,7 @@ struct ExploreBrowseDensityButton: View {
 
     var body: some View {
         Button {
-            withAnimation(.snappy) { columns = ExploreBrowseDensity.next(after: shown, max: max) }
+            columns = ExploreBrowseDensity.next(after: shown, max: max)
         } label: {
             Image(systemName: shown <= 1 ? "rectangle.portrait" : shown == 2 ? "square.grid.2x2" : "square.grid.3x3")
         }

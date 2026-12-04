@@ -84,4 +84,22 @@ final class ExploreBrowseGridTests: XCTestCase {
         XCTAssertEqual(ExploreBrowseAnchors.card(at: CGPoint(x: 100, y: 400), in: frames), "c")
         XCTAssertNil(ExploreBrowseAnchors.card(at: .zero, in: [:]))
     }
+
+    func testTheFeedIsCutIntoRows() {
+        XCTAssertEqual(ExploreBrowseDensity.rows(count: 5, columns: 2), [0..<2, 2..<4, 4..<5])
+        XCTAssertEqual(ExploreBrowseDensity.rows(count: 6, columns: 3), [0..<3, 3..<6])
+        XCTAssertEqual(ExploreBrowseDensity.rows(count: 0, columns: 2), [])
+        XCTAssertEqual(ExploreBrowseDensity.rows(count: 2, columns: 0), [0..<1, 1..<2])
+    }
+
+    func testAJumpAsksForTheCardOrItsRow() {
+        let ids = ["a", "b", "c", "d", "e"]
+        // One across the scroll is sent to the card; in the grid, to the row that holds it.
+        XCTAssertEqual(ExploreBrowseDensity.scrollTarget(card: "d", ids: ids, columns: 1), "d")
+        XCTAssertEqual(ExploreBrowseDensity.scrollTarget(card: "d", ids: ids, columns: 2), ExploreBrowseDensity.rowID("c"))
+        XCTAssertEqual(ExploreBrowseDensity.scrollTarget(card: "e", ids: ids, columns: 2), ExploreBrowseDensity.rowID("e"))
+        XCTAssertEqual(ExploreBrowseDensity.scrollTarget(card: "c", ids: ids, columns: 3), ExploreBrowseDensity.rowID("a"))
+        XCTAssertEqual(ExploreBrowseDensity.scrollTarget(card: "zz", ids: ids, columns: 2), "zz")
+        XCTAssertNotEqual(ExploreBrowseDensity.rowID("a"), "a")
+    }
 }
