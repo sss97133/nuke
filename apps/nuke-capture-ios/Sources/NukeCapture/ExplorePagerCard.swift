@@ -348,8 +348,14 @@ struct ExplorePagerCard: View {
         .background(Color(.systemBackground))
         .clipShape(RoundedRectangle(cornerRadius: NukeRadius.card))
         .overlay { RoundedRectangle(cornerRadius: NukeRadius.card).strokeBorder(Color(.separator), lineWidth: 0.5) }
-        .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
         .accessibilityIdentifier("explore-card-back")
+    }
+
+    private func printedCard(_ frame: TradingCardFrame, width: CGFloat) -> some View {
+        TradingCard(frame: frame, print: cardPrint, onOpen: openProfile, onPrice: whyAction ?? bidAction,
+                    onDrill: onDrill) { framedPager }
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+            .frame(width: width)
     }
 
     /// The printed trading card (the frame the rule picked, or the one pinned), or the 4:3 card when "classic" is pinned.
@@ -362,10 +368,7 @@ struct ExplorePagerCard: View {
             // beneath the card.
             if actionsBeside {
                 HStack(alignment: .top, spacing: NukeSpace.md) {
-                    TradingCard(frame: frame, print: cardPrint, onOpen: openProfile, onPrice: whyAction ?? bidAction,
-                                onDrill: onDrill) { framedPager }
-                        .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
-                        .frame(width: width)
+                    printedCard(frame, width: width)
                     let height = width * ExploreCardSize.mm.height / ExploreCardSize.mm.width
                     // Centred on the card's height, the capsule reads as the card's own edge tools.
                     actionCapsule.frame(height: height)
@@ -376,10 +379,7 @@ struct ExplorePagerCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 VStack(alignment: .leading, spacing: NukeSpace.sm) {
-                    TradingCard(frame: frame, print: cardPrint, onOpen: openProfile, onPrice: whyAction ?? bidAction,
-                                onDrill: onDrill) { framedPager }
-                        .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
-                        .frame(width: width)
+                    printedCard(frame, width: width)
                     actionButtons(compact: false)
                         .frame(width: width)
                         .accessibilityIdentifier("explore-card-perimeter")
