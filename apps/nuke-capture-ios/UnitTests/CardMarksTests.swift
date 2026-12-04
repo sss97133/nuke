@@ -163,6 +163,8 @@ final class CardZoneRoutingTests: XCTestCase {
                     var hits: [String] = []
                     let k = kit(item, frame: frame, doors: doors) { hits.append($0) }
                     for key in frame.printedZones {
+                        // The one exemption: a stale bid (status unavailable) is not a door without its price sheet.
+                        if key == .move, item.liveStatusUnavailable, !doors { XCTAssertNil(k.action("move")); continue }
                         guard let act = k.action(key.rawValue) else {
                             XCTFail("\(frame.rawValue) prints '\(key.rawValue)' with no tap (\(item.id), doors \(doors))")
                             continue

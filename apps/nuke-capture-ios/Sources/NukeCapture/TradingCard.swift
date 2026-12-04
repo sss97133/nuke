@@ -554,7 +554,9 @@ struct CardKit {
         let item = print.item
         switch k.route {
         case .profile: return onOpen
-        case .price: return onPrice ?? panel
+        // A bid whose lot the board no longer returns is not offered as a door (BrowsePagingUITests): the state mark
+        // beside it ("Status unknown") is the zone that explains it.
+        case .price: return onPrice ?? (item.liveStatusUnavailable ? nil : panel)
         case .why: return onWhy ?? onPrice ?? panel
         case .clock:
             guard let onDrill, item.endsAt != nil, !item.liveStatusUnavailable else { return panel }
@@ -652,6 +654,8 @@ struct CardKit {
             } label: { label.contentShape(Rectangle()) }
             .buttonStyle(ExplorePriceButtonStyle())
             .accessibilityHint(Text("Shows the evidence behind this price."))
+        } else if print.item.liveStatusUnavailable {
+            label
         } else {
             zone("move", label)
         }
@@ -917,7 +921,7 @@ private struct CreatureFrame: View {
                         }
                     )
                     k.analysis(ink: CardInk.black, soft: CardInk.black.opacity(0.62),
-                               band: p.ink.mix(with: .white, by: 0.25), size: 1.5)
+                               band: p.ink.mix(with: .black, by: 0.2).opacity(0.6), size: 1.5)
                 }
             }
             .foregroundStyle(CardInk.black)
@@ -1206,7 +1210,7 @@ private struct BattleFrame: View {
                         Spacer(minLength: 0)
                     }
                 )
-                k.analysis(ink: .white.opacity(0.92), soft: .white.opacity(0.65), band: p.ink.mix(with: .white, by: 0.35))
+                k.analysis(ink: .white.opacity(0.92), soft: .white.opacity(0.65), band: p.ink.mix(with: .white, by: 0.45))
                 k.rule(metal.mid.opacity(0.45), weight: 0.1)
                 // The specs: a 2 x 2 grid, one type size, each its own zone; on an ask the seller and title take the place
                 // of drive and transmission (TradingCardPrint.cells).
@@ -1378,7 +1382,7 @@ private struct StagesFrame: View {
                         }
                     }
                 }
-                k.analysis(ink: CardInk.black, soft: CardInk.black.opacity(0.6), band: p.ink.mix(with: .white, by: 0.3))
+                k.analysis(ink: CardInk.black, soft: CardInk.black.opacity(0.6), band: p.ink.mix(with: .black, by: 0.2).opacity(0.6))
                 k.doubleRule(p.ink.mix(with: .black, by: 0.4).opacity(0.7))
                 // The specs the ladder did not print, two to a line.
                 let rest = Array(p.stats.dropFirst(ladderSpecs).prefix(4))
@@ -1589,7 +1593,7 @@ private struct TechFrame: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     )
-                    k.analysis(ink: .white.opacity(0.92), soft: .white.opacity(0.62), band: p.ink.mix(with: .white, by: 0.35), size: 1.4)
+                    k.analysis(ink: .white.opacity(0.92), soft: .white.opacity(0.62), band: p.ink.mix(with: .white, by: 0.45), size: 1.4)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .padding(.horizontal, k.mm(1.6))
@@ -1714,7 +1718,7 @@ private struct HouseFrame: View {
             let analysed = p.analysis != nil
             k.window(art, 3.6, 10.6, 55.8, analysed ? 43.6 : 47.4)
             if analysed {
-                k.analysis(ink: CardInk.black, soft: CardInk.black.opacity(0.6), band: p.ink.mix(with: .white, by: 0.3), size: 1.6)
+                k.analysis(ink: CardInk.black, soft: CardInk.black.opacity(0.6), band: p.ink.mix(with: .black, by: 0.2).opacity(0.6), size: 1.6)
                     .box(k, 3.6, 54.7, 55.8, 3.9, .leading)
             }
 
@@ -1877,7 +1881,7 @@ private struct ArcaneFrame: View {
                     })
                 }
                 k.analysis(ink: CardInk.black.opacity(0.85), soft: CardInk.black.opacity(0.6),
-                           band: p.ink.mix(with: .white, by: 0.35), size: 1.6)
+                           band: p.ink.mix(with: .black, by: 0.2).opacity(0.6), size: 1.6)
                 // One spec a line, each its own zone, under its own name; two columns when there are more than three.
                 let specs = Array(p.stats.prefix(p.analysis == nil ? 6 : 4))
                 let cols = specs.count > 3 ? 2 : 1

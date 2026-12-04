@@ -318,18 +318,28 @@ extension CardKit {
     /// The analysis line, or nothing. Label beside value, one line, the frame's own inks; a tap opens the why sheet.
     @ViewBuilder func analysis(ink: Color, soft: Color, band: Color, size: CGFloat = 1.5) -> some View {
         if let a = print.analysis {
-            zone("analysis", HStack(spacing: mm(1)) {
-                Text(a.lead).font(font(size, .semibold)).foregroundStyle(ink).monospacedDigit()
-                    .layoutPriority(1)
-                CardAnalysisBar(a: a, u: u, ink: ink, band: band)
-                    .frame(minWidth: mm(8), maxWidth: .infinity)
-                    .frame(height: mm(size * 1.25))
-                Text(a.range).font(font(size * 0.95)).foregroundStyle(soft).monospacedDigit()
-                    .layoutPriority(1)
+            // A narrow cell drops the range words before it cuts the lead; the bar still draws the range.
+            zone("analysis", ViewThatFits(in: .horizontal) {
+                analysisLine(a, ink: ink, soft: soft, band: band, size: size, range: true)
+                analysisLine(a, ink: ink, soft: soft, band: band, size: size, range: false)
             }
-            .lineLimit(1).minimumScaleFactor(0.75)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(a.accessibility)))
         }
+    }
+
+    private func analysisLine(_ a: CardAnalysis, ink: Color, soft: Color, band: Color, size: CGFloat, range: Bool) -> some View {
+        HStack(spacing: mm(1)) {
+            Text(a.lead).font(font(size, .semibold)).foregroundStyle(ink).monospacedDigit()
+                .fixedSize()
+            CardAnalysisBar(a: a, u: u, ink: ink, band: band)
+                .frame(minWidth: mm(8), maxWidth: .infinity)
+                .frame(height: mm(size * 1.25))
+            if range {
+                Text(a.range).font(font(size * 0.95)).foregroundStyle(soft).monospacedDigit()
+                    .fixedSize()
+            }
+        }
+        .lineLimit(1)
     }
 }
