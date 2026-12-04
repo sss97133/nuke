@@ -35,7 +35,7 @@ struct LiveAuction: Decodable, Identifiable {
     /// page (scripts/market/live-bands.mjs), present only when p10, p50 and p90 all came, as
     /// useMarketPulse.ts maps it. The web renders it inside the heat reading, not as a graded
     /// band on the row; the phone does the same.
-    struct Band { let p10: Double; let p50: Double; let p90: Double; let tier: String; let comps: Int }
+    struct Band: Equatable { let p10: Double; let p50: Double; let p90: Double; let tier: String; let comps: Int }
     let band: Band?
 
     /// One row is a positional array; a value whose type drifted is read as missing, never

@@ -101,9 +101,18 @@ final class BrowsePagingUITests: XCTestCase {
         let app = open("browse-paging-deep-visible")
         XCTAssertTrue(app.staticTexts["Fixture page 0"].waitForExistence(timeout: 20), app.debugDescription)
         let more = app.buttons["Search more"]
-        for _ in 0..<4 where !more.isHittable { app.swipeUp() }
         XCTAssertTrue(more.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(more.isHittable, app.debugDescription); more.tap()
+        for _ in 0..<4 {
+            // The bottom search toolbar can finish appearing after the card.
+            // Keep the actual button above it, even if an early hit test says yes.
+            let toolbar = app.toolbars.firstMatch
+            let clearOfToolbar = !toolbar.exists || more.frame.maxY < toolbar.frame.minY
+            if clearOfToolbar && waitForHittable(more, timeout: 1) { break }
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            start.press(forDuration: 0.05, thenDragTo: end)
+        }
+        XCTAssertTrue(waitForHittable(more), app.debugDescription); more.tap()
         XCTAssertTrue(app.staticTexts["Fixture page 240"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }

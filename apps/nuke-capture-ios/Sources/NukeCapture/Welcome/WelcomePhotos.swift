@@ -30,6 +30,18 @@ enum WelcomePhotos {
         return picked
     }
 
+    /// A full-screen size of the photo. A Bring a Trailer URL that already carries a resize query (the board's
+    /// thumbnails do) would otherwise be used as-is and stretched across the phone, which read as blurry.
+    static func fullScreen(_ raw: String?) -> URL? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if var parts = URLComponents(string: raw), let host = parts.host?.lowercased(),
+           host == "bringatrailer.com" || host.hasSuffix(".bringatrailer.com") {
+            parts.queryItems = [URLQueryItem(name: "w", value: "1600")]
+            return parts.url
+        }
+        return NukeImage.thumb(raw, width: 1600)
+    }
+
     /// The runtime read: same sources as ExploreFeedView, newest-ending lots first.
     static func fetch(count: Int) async -> [ExploreFeedItem] {
         async let lots = liveItems()

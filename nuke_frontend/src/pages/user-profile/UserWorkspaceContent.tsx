@@ -26,6 +26,7 @@ const ColumnDivider = React.lazy(() => import('../vehicle-profile/ColumnDivider'
 //    Customs / FBM / Ernies): data is correct but not wanted on the profile face
 //    ("I don't want those showing up"). Data is untouched; only the render is gone.
 const VehicleCollection = React.lazy(() => import('../../components/profile/VehicleCollection'));
+const UserSavedVehicles = React.lazy(() => import('./UserSavedVehicles'));
 const ProfessionalToolbox = React.lazy(() => import('../../components/profile/ProfessionalToolbox'));
 const VehicleMergeInterface = React.lazy(() => import('../../components/vehicle/VehicleMergeInterface'));
 
@@ -118,6 +119,14 @@ const UserWorkspaceContent: React.FC = () => {
                 <VehicleCollection userId={userId} isOwnProfile={isOwnProfile} />
               </React.Suspense>
             </div>
+          )}
+
+          {/* Saved Vehicles — the owner's saved discoveries (own profile only;
+              the component self-guards to null for visitors and empty lists) */}
+          {userId && isOwnProfile && (
+            <React.Suspense fallback={null}>
+              <UserSavedVehicles userId={userId} isOwnProfile={isOwnProfile} />
+            </React.Suspense>
           )}
 
           {/* Work Ledger — the decade of wrenching (work_sessions substrate) */}

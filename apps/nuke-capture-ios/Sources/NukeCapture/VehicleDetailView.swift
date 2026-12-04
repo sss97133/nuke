@@ -352,6 +352,130 @@ struct VehiclePulse: Decodable {
     }
 }
 
+/// Scroll intent on systems without native navigation minimization. Distances
+/// accumulate across small updates, so a deliberate slow reversal works too.
+struct VehicleHeaderScrollState {
+    private(set) var isHidden = false
+    private var travel: CGFloat = 0
+    private var changedVisibilityInGesture = false
+
+    mutating func observe(from old: CGFloat, to new: CGFloat, interacting: Bool, accessible: Bool) {
+        guard !accessible else { reveal(); return }
+        if new < 80 { reveal(); return }
+        // Native toolbar transitions adjust offset and inset in separate callbacks.
+        // Keep this stroke's decision through that layout movement; a new stroke
+        // can make the next decision without a velocity requirement.
+        guard interacting, !changedVisibilityInGesture else { return }
+        let delta = new - old
+        guard delta.isFinite, delta != 0 else { return }
+        if (delta > 0) != (travel > 0) { travel = 0 }
+        travel += delta
+        if travel < -8 {
+            if isHidden { isHidden = false; changedVisibilityInGesture = true }
+            travel = 0
+        } else if travel > 28 {
+            if !isHidden { isHidden = true; changedVisibilityInGesture = true }
+            travel = 0
+        }
+    }
+
+    mutating func beginGesture() { travel = 0; changedVisibilityInGesture = false }
+    mutating func endGesture() { beginGesture() }
+    mutating func reveal() { isHidden = false; beginGesture() }
+}
+
+enum VehicleGalleryDensity {
+    static let steps = [2, 3, 4, 6]
+
+    static func columns(start: Int, magnification: CGFloat) -> Int {
+        let startIndex = steps.firstIndex(of: start) ?? 1
+        guard magnification.isFinite, magnification > 0 else { return steps[startIndex] }
+        let change = -log(max(magnification, 0.05)) / log(1.45)
+        // Clamp the floating-point result before converting to Int, even for an
+        // extreme input from a cancelled gesture or an accessibility driver.
+        let step = Int(min(max(change, -CGFloat(steps.count)), CGFloat(steps.count)).rounded(.towardZero))
+        return steps[min(max(startIndex + step, 0), steps.count - 1)]
+    }
+}
+
+/// Keep Apple's navigation controls in their own interaction layer. Newer systems
+/// minimize the native bar without moving the document; iOS 26 has an explicit
+/// slow-scroll fallback in the host. VoiceOver always retains the controls.
+private struct VehicleNavigationChrome: ViewModifier {
+    let hidden: Bool
+    let accessible: Bool
+    let forceVisible: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        #if compiler(>=6.4)
+        if #available(iOS 27, *) {
+            content
+                .toolbarMinimizationBehavior(accessible || forceVisible ? .never : .onScrollDown, for: .navigationBar)
+                .toolbarMinimizationRestoration(.automatic, for: .navigationBar)
+                .toolbarMinimizationSafeAreaAdjustment(.disabled, for: .navigationBar)
+        } else {
+            content.toolbarVisibility(hidden && !accessible ? .hidden : .visible, for: .navigationBar)
+        }
+        #else
+        content.toolbarVisibility(hidden && !accessible ? .hidden : .visible, for: .navigationBar)
+        #endif
+    }
+}
+
+/// On iOS 26, showing a navigation bar changes the safe area. Let the scrolling
+/// viewport extend underneath it so restoring controls cannot move the record.
+private struct VehicleStableScrollViewport: ViewModifier {
+    let enabled: Bool
+    let navigationHidden: Bool
+    @State private var topContentInset: CGFloat = 0
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let stable = GeometryReader { boundary in
+            content
+                .contentMargins(.top, topContentInset, for: .scrollContent)
+                .background {
+                    GeometryReader { viewport in
+                        // Measure the overlap from an unextended parent to the
+                        // extended viewport, outside the ignored-safe-area tree.
+                        let inset = max(0, boundary.frame(in: .global).minY - viewport.frame(in: .global).minY)
+                        Color.clear
+                            .onChange(of: inset, initial: true) { _, value in
+                                if !navigationHidden, value > 0 { topContentInset = value }
+                            }
+                            .onChange(of: navigationHidden) { _, hidden in
+                                if !hidden, inset > 0 { topContentInset = inset }
+                            }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+                .ignoresSafeArea(.container, edges: .top)
+        }
+        #if compiler(>=6.4)
+        if #available(iOS 27, *) {
+            content
+        } else if enabled {
+            stable
+        } else {
+            content
+        }
+        #else
+        if enabled { stable }
+        else { content }
+        #endif
+    }
+}
+
+/// One system glass backing, with a full-sized hit region for every distinct action.
+private struct VehicleActionRailButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}
+
 struct VehicleDetailView: View {
     let vehicleId: String
     /// TRUE (default) = wrap in own NavigationStack + show Done (sheet call sites).
@@ -367,6 +491,14 @@ struct VehicleDetailView: View {
     @EnvironmentObject private var saveSession: SessionStore
     @Environment(\.savedVehicleBeingViewed) private var savedVehicleBeingViewed
     @State private var profileSaveHost = UUID()
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var headerScroll = VehicleHeaderScrollState()
+    @State private var forceNavigationVisible = false
+    @State private var profileContentVisible = true
+    @State private var scrollPhase: ScrollPhase = .idle
+    private var scrollIsInteracting: Bool { scrollPhase == .interacting }
 
     @State private var vehicle: VehicleHeaderRow?
     @State private var specs: [VehicleSpec] = []   // get_vehicle_specs: fact vs facade
@@ -451,17 +583,21 @@ struct VehicleDetailView: View {
             if embedInNavigationStack {
                 NavigationStack {
                     content
-                        // No generic "Vehicle" title + a transparent nav background:
-                        // the living header IS the title now, and the translucent
-                        // system bar was the plane the hero+chips ghosted through.
-                        // Done/Share ride their own glass over the hero.
+                        // The hero owns expanded identity. Native navigation owns
+                        // the compact title and controls as the record scrolls.
                         .navigationBarTitleDisplayMode(.inline)
-                        .toolbarBackground(.hidden, for: .navigationBar)
+                        .toolbarBackground(.automatic, for: .navigationBar)
+                        .modifier(VehicleNavigationChrome(hidden: headerScroll.isHidden, accessible: voiceOverEnabled || mapContext != nil, forceVisible: forceNavigationVisible))
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button("Done") { dismiss() }
+                                    .accessibilityIdentifier("vehicle.done")
                             }
-                            ToolbarItemGroup(placement: .topBarTrailing) { saveButton; shareButton }
+                            ToolbarItem(placement: .principal) { compactTitle }
+                            ToolbarItemGroup(placement: .topBarTrailing) {
+                                if mapContext != nil { saveButton; shareButton }
+                                else if collapsed { recordActionsMenu }
+                            }
                         }
                         // This sheet owns its stack, so register the vehicle
                         // destination here too — a cohort comp row drills to that
@@ -474,12 +610,18 @@ struct VehicleDetailView: View {
             } else {
                 content
                     .navigationBarTitleDisplayMode(.inline)
-                    .toolbarBackground(.hidden, for: .navigationBar)
+                    .toolbarBackground(.automatic, for: .navigationBar)
+                    .modifier(VehicleNavigationChrome(hidden: headerScroll.isHidden, accessible: voiceOverEnabled || mapContext != nil, forceVisible: forceNavigationVisible))
                     .toolbar {
-                        ToolbarItemGroup(placement: .topBarTrailing) { saveButton; shareButton }
+                        ToolbarItem(placement: .principal) { compactTitle }
+                        ToolbarItemGroup(placement: .topBarTrailing) {
+                            if mapContext != nil { saveButton; shareButton }
+                            else if collapsed { recordActionsMenu }
+                        }
                     }
             }
         }
+        .overlay(alignment: .top) { navigationReveal.padding(.top, 4) }
         .modifier(VehicleSaveHost(id: profileSaveHost))
         .task(id: vehicleId) { await load() }
         .task(id: vehicleId) { if mapContext == nil { await loadHero() } }
@@ -690,15 +832,7 @@ struct VehicleDetailView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    // Scroll-offset probe for the BaT sticky header — reports the top's
-                    // position in the "vdscroll" space; goes negative as the hero scrolls up.
-                    GeometryReader { geo in
-                        Color.clear.preference(key: VDScrollKey.self,
-                                               value: geo.frame(in: .named("vdscroll")).minY)
-                    }
-                    .frame(height: 0)
                     if mapContext != nil {
-                        Color.clear.frame(height: condensedBarHeight)
                         loadState
                         if let raw = heroImage?.image_url, !raw.isEmpty {
                             CachedAsyncImage(url: NukeImage.thumb(raw, width: 600)) { image in
@@ -723,21 +857,19 @@ struct VehicleDetailView: View {
                     } else {
                         heroLayer
                         loadState
-                        // The first screen: photos, then the number (the live banner while an
-                        // auction runs, else the recorded price with its age and source), then
-                        // the quiet Follow / Comment row.
+                        // History belongs to the vehicle's identity. Keep the barcode and its
+                        // full calendar together, directly below the hero's price claim.
                         liveAuctionBanner
                         priceHeadline
+                        buildInstrument.id("history")
                         heroActionRow
-                        workAndLaborShortcut
                         VehicleWorkingConceptLinks(vehicleId: vehicleId, accountID: saveSession.viewerId)
                         profileHeaderBlock
                         // The organizations behind the vehicle (seller, owner, consigner, shop), each a door to its measures.
                         VehicleActorLinks(vehicleId: vehicleId).id("actors")
                         // Comment compass — 2D map of auction comment sentiment
                         commentCompassSection
-                        buildInstrument
-                        if let t = profile?.timeline { ProfileTimelineCard(timeline: t).id("events") }
+                        recordedEvents.id("events")
                         // Where it's been: the photo-GPS areas (vehicle_location_areas), the web header popup's read.
                         VehicleLocationSection(vehicleId: vehicleId).id("location")
                         valuationSection.id("worth")
@@ -772,8 +904,34 @@ struct VehicleDetailView: View {
             }
             .background(pageBackground.ignoresSafeArea())
             .coordinateSpace(name: "vdscroll")
-            .onPreferenceChange(VDScrollKey.self) { y in scrollY = y }   // raw offset → the collapse fraction
-            .overlay(alignment: .top) { livingHeader }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                return geometry.contentOffset.y + geometry.contentInsets.top
+            } action: { old, new in
+                scrollY = -max(0, new)
+                updateNavigationChrome(from: old, to: new)
+            }
+            .onScrollPhaseChange { old, phase in
+                scrollPhase = phase
+                if phase == .interacting, old != .interacting { headerScroll.beginGesture() }
+                if phase == .idle { headerScroll.endGesture() }
+            }
+            .modifier(VehicleStableScrollViewport(enabled: mapContext == nil, navigationHidden: headerScroll.isHidden))
+            .onChange(of: voiceOverEnabled) { _, enabled in
+                if enabled { headerScroll.reveal() }
+            }
+            .onChange(of: galleryColumnCount) { _, _ in
+                if let id = galleryPinchAnchor {
+                    proxy.scrollTo(id, anchor: .top)
+                }
+            }
+            .onChange(of: galleryPinchActive) { _, active in
+                // GestureState also resets when another recognizer wins or the
+                // app is interrupted; cancellation need not call onEnded.
+                if !active {
+                    galleryGestureStart = nil
+                    galleryPinchAnchor = nil
+                }
+            }
             // Identity chip → the vehicle's market cohort, PUSHED (native back
             // chevron) so it's part of the navigable system, not a dead-end sheet.
             .navigationDestination(item: $cohortTarget) { c in
@@ -789,10 +947,10 @@ struct VehicleDetailView: View {
             // can't drive this ScrollView). Never ships behavior — DEBUG-gated.
             .onChange(of: loaded) { _, done in
                 guard done else { return }
-                // Force the collapsed living header for deterministic capture.
+                // Force the native compact title for deterministic capture.
                 if ProcessInfo.processInfo.environment["NUKE_DEBUG_COLLAPSED"] == "1" {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                        withAnimation { scrollY = -300 }   // drives collapse→1 (collapsed is now derived)
+                        scrollY = -300
                     }
                 }
                 if let target = debugScrollTarget {
@@ -813,6 +971,8 @@ struct VehicleDetailView: View {
             }
             #endif
         }
+        .onAppear { profileContentVisible = true }
+        .onDisappear { profileContentVisible = false }
     }
 
     #if DEBUG
@@ -826,15 +986,8 @@ struct VehicleDetailView: View {
     // Hero, barcode and the photo grid keep their full-bleed; only the cards float.
     private var pageBackground: Color { Color(.systemGroupedBackground) }
 
-    // The hero transformed by the continuous `collapse` fraction so it condenses
-    // INTO the living bar instead of scrolling under a translucent nav bar. Three
-    // stacked guarantees against ghosting: it fades out, and its drawable window
-    // CLIPS from 300→0 (past that edge there's no hero pixel to show through), while
-    // a slow parallax dissolves it into the bar plane. BuildStoryHero is unchanged —
-    // we only transform its rendered output (it pages through the photos itself).
-    // The hero's last resort is the vehicle row's primary_image_url, which is what the web's
-    // A bare vehicle cover URL has no per-image qualification. Only a viewer-permitted
-    // gallery cover or a classified photographic fallback may lead.
+    // The hero keeps a stable layout height while scrolling. Resizing it from its own
+    // scroll offset caused feedback between content geometry and the pinned header.
     @ViewBuilder private var heroLayer: some View {
         BuildStoryHero(
             pages: heroPages.compactMap { img in img.image_url.map { BuildStoryHero.Page(id: img.id.uuidString, url: $0) } },
@@ -848,11 +1001,6 @@ struct VehicleDetailView: View {
             onOpenPhoto: { i in openHeroPhoto(i) },
             onDrillCohort: cohortDrillAction()
         )
-        .offset(y: collapse * -60)                              // parallax: dissolve into the bar, don't race past
-        .opacity(Double(1 - collapse))                         // hero (+ its chips) gone before the bar reads
-        .frame(height: BuildStoryHero.height * (1 - collapse), alignment: .top)  // HARD guarantee: window shrinks to 0
-        .clipped()
-        .allowsHitTesting(collapse < 0.5)                      // taps go to the bar once it leads
     }
 
     // ─── Hero — sized render thumb (NOT the raw original), tap → full gallery.
@@ -1058,8 +1206,26 @@ struct VehicleDetailView: View {
     /// Fields the read evaluates, so the spec table states each datum once. The read decides them
     /// all once it loads, including a refused odometer ("a reading without a source is a guess, and
     /// a guess is not shown"), so none of them may come back through the older spec reader.
-    private var stripOwnedFields: Set<String> {
-        profile == nil ? [] : ["body_style", "engine_size", "transmission", "drivetrain", "mileage"]
+    private var stripOwnedFields: Set<String> { Self.ownedSpecFields(read: profile) }
+
+    static func ownedSpecFields(read: ProfileRead?) -> Set<String> {
+        guard let profile = read else { return [] }
+        var fields: Set<String> = ["body_style", "engine_size", "transmission", "drivetrain", "mileage"]
+        let dimensions = (profile.strip?.facets.map(\.dimension) ?? [])
+            + (profile.strip?.gaps.map(\.dimension) ?? [])
+            + ProfileHeaderBlock.identityTokens(read: profile)
+        for dimension in dimensions {
+            fields.insert(ProfileHeaderBlock.field(for: dimension) ?? dimension)
+            switch dimension {
+            case "paint", "color", "exterior_color": fields.formUnion(["paint", "color", "exterior_color"])
+            case "engine", "engine_type", "engine_size": fields.formUnion(["engine", "engine_type", "engine_size"])
+            default: break
+            }
+        }
+        if let description = profile.description, !description.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            fields.insert("description")
+        }
+        return fields
     }
 
     private var stripOwnsLocation: Bool { profile != nil }
@@ -1109,7 +1275,10 @@ struct VehicleDetailView: View {
                 VStack(spacing: 0) {
                     // Rows the strip already states (body, engine, transmission, drivetrain,
                     // odometer, location) are its to show; the table carries the rest.
-                    ForEach(filledSpecs) { specRow($0) }
+                    ForEach(filledSpecs) { spec in
+                        if spec.field == "description" { legacyDescription(spec) }
+                        else { specRow(spec) }
+                    }
                     if let loc = locationRow, !stripOwnsLocation { plainRow("Location", loc) }
                 }
 
@@ -1271,6 +1440,38 @@ struct VehicleDetailView: View {
         Divider()
     }
 
+    /// Long testimony is a readable passage, never a right-aligned value cell.
+    /// The legacy reader's attribution and drillability stay attached to it.
+    private func legacyDescription(_ spec: VehicleSpec) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(spec.label).font(.subheadline.weight(.semibold))
+            Text(spec.value ?? spec.reported_value ?? "Unknown")
+                .font(.body)
+                .foregroundStyle(spec.rooted || spec.reported_value != nil ? .primary : .secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+            if spec.reported_conflict == true {
+                Text("Reports disagree · not resolved").font(.caption).foregroundStyle(.secondary)
+            } else if spec.reported_value != nil {
+                Text("Reported · not verified").font(.caption).foregroundStyle(.secondary)
+            } else if !spec.rooted {
+                Text("Unverified record description").font(.caption).foregroundStyle(.secondary)
+            }
+            if let source = spec.inline_source, !source.isEmpty {
+                Text(source).font(.caption).foregroundStyle(.secondary)
+            }
+            if spec.rooted || spec.reported_value != nil || spec.reported_conflict == true {
+                Button {
+                    provenanceDrill = SpecDrill(label: spec.label, value: spec.value ?? spec.reported_value ?? "Unknown", field: spec.field)
+                } label: {
+                    Label("Description source", systemImage: "doc.text.magnifyingglass")
+                }
+                .buttonStyle(.glass)
+            }
+        }
+        .padding(.vertical, NukeSpace.md)
+    }
+
     @ViewBuilder private func plainRow(_ label: String, _ value: String) -> some View {
         LabeledContent {
             Text(value).font(.subheadline)
@@ -1288,9 +1489,10 @@ struct VehicleDetailView: View {
     @ViewBuilder private var shareButton: some View {
         Button { shareRecord() } label: {
             if renderingShare { ProgressView() }
-            else { Image(systemName: "square.and.arrow.up") }
+            else { Label("Share", systemImage: "square.and.arrow.up") }
         }
         .accessibilityLabel("Share")
+        .accessibilityIdentifier("vehicle.share")
         .disabled(renderingShare)
     }
 
@@ -1301,6 +1503,7 @@ struct VehicleDetailView: View {
                 saveSelection.select(vehicle.id, title: vehicle.title, viewer: saveSession.viewerId,
                                      host: profileSaveHost)
             }
+            .accessibilityIdentifier("vehicle.save")
         }
     }
 
@@ -1367,9 +1570,40 @@ struct VehicleDetailView: View {
     // set streams in as you scroll (loadGalleryPage fires off the tail cell), so
     // there's no cap and nowhere to "go". Each cell taps into ITS analysis (vision
     // atoms + provenance) — the image is a window into the data that made it.
-    private let galleryColumns = [GridItem(.flexible(), spacing: 2),
-                                  GridItem(.flexible(), spacing: 2),
-                                  GridItem(.flexible(), spacing: 2)]
+    @State private var galleryColumnCount = 3
+    @GestureState private var galleryPinchActive = false
+    @State private var galleryGestureStart: Int?
+    @State private var galleryPinchAnchor: UUID?
+    @State private var visibleGalleryPhotos: Set<UUID> = []
+    private let galleryDensitySteps = VehicleGalleryDensity.steps
+    private var galleryColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 2, alignment: .top), count: galleryColumnCount)
+    }
+
+    /// The Library's logarithmic density steps: spread for larger photos, pinch for
+    /// more photos. Keep the first visible photo in view when the grid reflows.
+    private var galleryDensityPinch: some Gesture {
+        MagnifyGesture()
+            .updating($galleryPinchActive) { _, active, _ in active = true }
+            .onChanged { value in
+                if galleryGestureStart == nil {
+                    galleryGestureStart = galleryColumnCount
+                    galleryPinchAnchor = images.first { visibleGalleryPhotos.contains($0.id) }?.id
+                }
+                galleryColumnCount = VehicleGalleryDensity.columns(
+                    start: galleryGestureStart ?? galleryColumnCount, magnification: value.magnification
+                )
+            }
+            .onEnded { _ in
+                galleryGestureStart = nil
+                galleryPinchAnchor = nil
+            }
+    }
+
+    private func setGalleryDensity(_ count: Int) {
+        galleryPinchAnchor = images.first { visibleGalleryPhotos.contains($0.id) }?.id
+        galleryColumnCount = count
+    }
 
     // ─── The build in two frames — earliest vs latest by capture date. Honest
     // bookends only; suppressed unless two distinct dated frames exist.
@@ -1513,7 +1747,7 @@ struct VehicleDetailView: View {
                 if timelineExpanded {
                     HStack {
                         Spacer()
-                        Button { withAnimation(.snappy(duration: 0.22)) { timelineExpanded = false } } label: {
+                        Button { withAnimation(reduceMotion ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.18)) { timelineExpanded = false } } label: {
                             Image(systemName: "chevron.up")
                                 .font(.system(.caption2, weight: .semibold))
                                 .foregroundStyle(.secondary)
@@ -1550,8 +1784,9 @@ struct VehicleDetailView: View {
                             .padding(.trailing, 12)
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture { withAnimation(.snappy(duration: 0.22)) { timelineExpanded = true } }
+                    .onTapGesture { withAnimation(reduceMotion ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.18)) { timelineExpanded = true } }
                     .accessibilityElement(children: .ignore)
+                    .accessibilityIdentifier("vehicle.history-barcode")
                     .accessibilityLabel("Build timeline")
                     .accessibilityHint("Expands the timeline")
                     .accessibilityAddTraits(.isButton)
@@ -1564,69 +1799,61 @@ struct VehicleDetailView: View {
         }
     }
 
-    // ─── BaT-style sticky header — once the hero scrolls away, the identity
-    // compresses into a pinned bar: name · barcode · worth. Driven by `collapsed`,
-    // set from the scroll-offset probe at the top of `content`.
-    // Continuous collapse: a 0→1 fraction from the live scroll offset drives the
-    // hero's fade+clip AND the living header's growth in exact lockstep — no binary
-    // snap, no dead-zone where chips have left the hero but the bar hasn't covered
-    // them yet (the old `y < -220` failure). `collapsed` survives as a derived bool.
-    @State private var scrollY: CGFloat = 0          // raw minY in "vdscroll" (≤ 0 as the hero rises)
-    private var collapseStart: CGFloat { 120 }       // px scrolled before the condense begins
-    private var collapseEnd:   CGFloat { 240 }       // fully condensed (≈ the 300pt hero)
-    private var collapse: CGFloat {                  // 0 (hero full) → 1 (bar condensed), eased
-        if mapContext != nil { return 1 }
-        let raw = (-scrollY - collapseStart) / (collapseEnd - collapseStart)
-        let t = min(max(raw, 0), 1)
-        return t * t * (3 - 2 * t)                   // smoothstep — no linear edge snap
-    }
-    private var collapsed: Bool { collapse > 0.5 }   // derived — for the bits that read a bool
-    // Measured collapsed height: one identity line (~24) + barcode spine (13) + paddings.
-    private var condensedBarHeight: CGFloat { days.isEmpty ? 42 : 60 }
+    // Native navigation owns its hit regions. The content never overlays a second
+    // full-width tappable header on Done or the navigation controls.
+    @State private var scrollY: CGFloat = 0
+    private var collapsed: Bool { mapContext != nil || scrollY < -120 }
 
-    struct VDScrollKey: PreferenceKey {
-        static var defaultValue: CGFloat = 0
-        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    @ViewBuilder private var compactTitle: some View {
+        if collapsed, let vehicle {
+            Text(vehicle.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .accessibilityIdentifier("vehicle.compact-title")
+        }
     }
 
-    // ─── The LIVING header. ALWAYS mounted; the continuous `collapse` fraction grows
-    // it from nothing and crossfades the identity + dynamic pulse in as the hero
-    // leaves. Opaque `.bar` glass occupies the top band the instant any hero pixel
-    // would arrive — that, plus the hero's own clip+fade and the hidden system nav
-    // background, is why nothing ghosts. Dynamic by STATE: when an auction is live the
-    // bid leads the pulse, else the market estimate; identity never truncates (scales
-    // to one line). Tap → the thread (today: comments).
-    @ViewBuilder private var livingHeader: some View {
-        if let v = vehicle {
-            VStack(spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(v.title)                       // identity — one line, NEVER truncated
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .layoutPriority(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if mapContext == nil { PulseStrip(signals: pulseSignals) }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
+    /// Use travelled distance rather than velocity on every supported system.
+    /// A short reverse restores the native bar before its default threshold;
+    /// another deliberate forward gesture lets it minimize again.
+    private func updateNavigationChrome(from old: CGFloat, to new: CGFloat) {
+        let wasHidden = headerScroll.isHidden
+        headerScroll.observe(from: old, to: new, interacting: scrollIsInteracting,
+                             accessible: voiceOverEnabled || mapContext != nil)
+        if headerScroll.isHidden { forceNavigationVisible = false }
+        else if wasHidden { forceNavigationVisible = true }
+    }
 
-                if !days.isEmpty {
-                    BuildBarcode(days: days, height: 13)  // the constant spine
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 7)
-                }
+    @ViewBuilder private var navigationReveal: some View {
+        if profileContentVisible && headerScroll.isHidden && !voiceOverEnabled {
+            Button {
+                headerScroll.reveal()
+                forceNavigationVisible = true
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 36, height: 16)
+                    .glassEffect(.regular, in: Capsule())
+                    .frame(width: 64, height: 44)
+                    .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity)
-            .opacity(Double(collapse))                  // content crossfades with the hero
-            .frame(height: collapse * condensedBarHeight, alignment: .top)
-            .clipped()
-            .background(.bar)                            // truly opaque — the occlusion guarantee
-            .overlay(alignment: .bottom) { Divider().opacity(Double(collapse)) }
-            .contentShape(Rectangle())
-            .onTapGesture { if mapContext == nil { showComments = true } }
-            .allowsHitTesting(collapse > 0.5)            // inert until it leads
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show vehicle controls")
+            .accessibilityIdentifier("vehicle.reveal-controls")
+        }
+    }
+
+    @ViewBuilder private var recordedEvents: some View {
+        if let timeline = profile?.timeline, !timeline.days.isEmpty {
+            DisclosureGroup {
+                ProfileTimelineCard(timeline: timeline, shownDays: timeline.days.count)
+            } label: {
+                Label("Recorded events", systemImage: "clock.arrow.circlepath")
+                    .font(.subheadline)
+            }
+            .padding(.horizontal, NukeSpace.lg)
+            .padding(.bottom, NukeSpace.md)
+            .accessibilityIdentifier("vehicle.recorded-events")
         }
     }
 
@@ -1661,41 +1888,56 @@ struct VehicleDetailView: View {
         return out
     }
 
-    // The Photos 'Days' grid: build photos grouped under pinned date headers (the data
-    // has 133 distinct days), each a contact-sheet of 1:1 tiles. Tap → the swipeable
-    // viewer. Tail-paging + the owner before/after curation are preserved on the tile.
+    // One continuous contact sheet: date boundaries never force a half-empty row.
+    // Each boundary has a quiet caption outside the image, and every photo retains
+    // its full capture/listing date in its accessibility label and evidence viewer.
     @ViewBuilder private var photoStrip: some View {
         if !images.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 8, pinnedViews: .sectionHeaders) {
-                HStack {
-                    Text("Photos")
-                        .font(.nukeCardTitle)
+            LazyVStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Photos").font(.nukeCardTitle)
+                        Text(photosCountLine).font(.caption).foregroundStyle(.secondary)
+                    }
                     Spacer()
-                    // Loaded against the record (web #1051: "n of N", never what loaded as the whole).
-                    // The record's count includes frames the gate or analysis has not admitted, so the
-                    // two numbers are named, not reconciled.
-                    Text(photosCountLine)
-                        .font(.footnote).foregroundStyle(.secondary)
+                    Menu {
+                        ForEach(galleryDensitySteps, id: \.self) { count in
+                            Button { setGalleryDensity(count) } label: {
+                                Label("\(count) columns", systemImage: galleryColumnCount == count ? "checkmark" : "square.grid.3x3")
+                            }
+                        }
+                    } label: {
+                        Label("Photo size", systemImage: "square.grid.3x3")
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.glass)
+                    .accessibilityIdentifier("vehicle.gallery-density")
+                    .accessibilityValue("\(galleryColumnCount) columns")
                 }
                 .padding(.horizontal, 16)
 
-                ForEach(photoDays, id: \.day) { group in
-                    Section {
-                        LazyVGrid(columns: galleryColumns, spacing: 2) {
-                            ForEach(group.photos) { img in photoTile(img) }
+                LazyVGrid(columns: galleryColumns, spacing: 2) {
+                    ForEach(Array(images.enumerated()), id: \.element.id) { index, img in
+                        VStack(alignment: .leading, spacing: 2) {
+                            photoTile(img)
+                            // Keep dates outside the image and let them wrap at larger text sizes.
+                            Text(index == 0 || images[index - 1].galleryGroup != img.galleryGroup
+                                 ? compactGalleryDay(img.galleryGroup) : " ")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 2)
+                                .accessibilityHidden(true)
                         }
-                    } header: {
-                        HStack {
-                            Text(group.day == "Listing photos" ? group.day : prettyDay(group.day)).font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text("\(group.photos.count)")
-                                .font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                        .id(img.id)
+                        .onScrollVisibilityChange(threshold: 0.5) { visible in
+                            if visible { visibleGalleryPhotos.insert(img.id) }
+                            else { visibleGalleryPhotos.remove(img.id) }
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.regularMaterial)
                     }
                 }
+                .simultaneousGesture(galleryDensityPinch)
+                .accessibilityHint("Pinch for smaller photos. Spread for larger photos. Photo size is also available in the menu.")
 
                 if loadingMore && !reachedEnd {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
@@ -1726,15 +1968,23 @@ struct VehicleDetailView: View {
         return loaded + (reachedEnd ? "" : "+")
     }
 
-    /// `images` (taken_at DESC) grouped into ordered day-clusters — the Photos 'Days' shape.
-    private var photoDays: [(day: String, photos: [VehicleGalleryImage])] {
-        var order: [String] = []; var map: [String: [VehicleGalleryImage]] = [:]
-        for img in images {
-            let d = img.galleryGroup
-            if map[d] == nil { order.append(d) }
-            map[d, default: []].append(img)
+    private func compactGalleryDay(_ day: String) -> String {
+        guard day != "Listing photos" else { return galleryColumnCount > 3 ? "Listing" : day }
+        guard day != "undated" else { return "Undated" }
+        let input = DateFormatter()
+        input.locale = Locale(identifier: "en_US_POSIX")
+        input.timeZone = TimeZone(secondsFromGMT: 0)
+        input.dateFormat = "yyyy-MM-dd"
+        guard let date = input.date(from: day) else { return day }
+        let output = DateFormatter()
+        output.timeZone = TimeZone(secondsFromGMT: 0)
+        if dynamicTypeSize.isAccessibilitySize {
+            // Keep the year together when large captions occupy a narrow photo cell.
+            output.dateFormat = galleryColumnCount > 3 ? "MMM d\n’yy" : "MMM d,\nyyyy"
+        } else {
+            output.dateFormat = galleryColumnCount > 3 ? "M/d/yy" : "MMM d, yyyy"
         }
-        return order.map { ($0, map[$0] ?? []) }
+        return output.string(from: date)
     }
 
     private func prettyDay(_ s: String) -> String {
@@ -1747,18 +1997,25 @@ struct VehicleDetailView: View {
 
     @ViewBuilder private func photoTile(_ img: VehicleGalleryImage) -> some View {
         Button {
+            // A slow pan can release over a photo and also trigger its Button.
+            // Open only for a tap; recognized scrolling and pinching already own
+            // that interaction. Tracking still permits the normal touch-up tap.
+            guard scrollPhase == .idle || scrollPhase == .tracking,
+                  !galleryPinchActive else { return }
             viewerStart = GalleryStart(index: images.firstIndex { $0.id == img.id } ?? 0)
         } label: {
             Color(.secondarySystemFill)
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    CachedAsyncImage(url: NukeImage.thumb(img.image_url, width: 300)) { i in
+                    CachedAsyncImage(url: NukeImage.thumb(img.image_url, width: galleryColumnCount == 2 ? 600 : 300)) { i in
                         i.resizable().scaledToFill()
                     } placeholder: { Image(systemName: "car.side").foregroundStyle(.secondary) }
                 }
                 .clipped().contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Photo · \(img.galleryGroup == "Listing photos" ? "Listing photo; capture date unknown" : prettyDay(img.galleryGroup))")
+        .accessibilityIdentifier("vehicle.photo.\(img.id.uuidString.lowercased())")
         .contextMenu {
             if isOwner {
                 Button { Task { await setBuildImage(img.id, role: "before_image") } } label: {
@@ -1774,81 +2031,80 @@ struct VehicleDetailView: View {
         }
     }
 
-    /// A direct route to this vehicle's work, before the auto-paging photo grid.
+    /// Actions share one glass surface. Following, saving, discussion and sharing
+    /// keep their own meaning and their existing writers/presenters.
     private var workAndLaborShortcut: some View {
         Button {
             workLaborRoute = WorkLaborRoute(accountAtOpen: SupabaseService.currentUserId)
         } label: {
             Label("Work & labor", systemImage: "wrench.and.screwdriver")
         }
-        .buttonStyle(NukeQuietButtonStyle())
         .accessibilityIdentifier("vehicle.work-labor")
-        .padding(.horizontal, NukeSpace.lg)
-        .padding(.bottom, NukeSpace.md)
     }
 
-    // ─── ENGAGE — the visitor's job, the engagement ladder made real. Every
-    // action is a typed interaction through ONE grammar (record_interaction):
-    // FOLLOW is signal (→ user_interactions); COMMENT is testimony (→ user_comments).
-    // The counts
-    // are depth (following · weighed-in · contributions), never hearts.
-    // ─── The content-action row, directly under the hero — the slot every social
-    // post reserves for the like/comment/share affordances. Follow (signal) + a
-    // comment bubble whose live count IS the door to the thread. No "ENGAGE" verb,
-    // no section title, no composer standing open in the page spine.
-    @ViewBuilder private var heroActionRow: some View {
+    @ViewBuilder private var followButton: some View {
+        if let engagement {
+            Button { Task { await toggleFollow() } } label: {
+                Label(engagement.is_following ? "Following" : "Follow",
+                      systemImage: engagement.is_following ? "checkmark" : "plus")
+            }
+            .disabled(followBusy)
+            .accessibilityIdentifier("vehicle.follow")
+        } else if engagementError {
+            Button { Task { await loadEngagement() } } label: {
+                Label("Retry following status", systemImage: "arrow.clockwise")
+            }
+            .accessibilityIdentifier("vehicle.follow-retry")
+        }
+    }
+
+    private var discussionButton: some View {
+        Button { showComments = true } label: {
+            Label(engagement.map { $0.comment_count > 0 ? "\($0.comment_count) Nuke comment\($0.comment_count == 1 ? "" : "s")" : "Comment" } ?? "Comment",
+                  systemImage: "bubble.left")
+        }
+        .accessibilityIdentifier("vehicle.discussion")
+    }
+
+    private var recordActionsMenu: some View {
+        Menu {
+            followButton
+            discussionButton
+            workAndLaborShortcut
+            Divider()
+            saveButton
+            shareButton
+        } label: {
+            Label("Vehicle actions", systemImage: "ellipsis")
+        }
+        .accessibilityIdentifier("vehicle.actions-menu")
+    }
+
+    private var heroActionRow: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            HStack(spacing: NukeSpace.md) {
-                if let e = engagement {
-                    Button { Task { await toggleFollow() } } label: {
-                        Label(e.is_following ? "Following" : "Follow",
-                              systemImage: e.is_following ? "checkmark" : "plus")
-                    }
-                    .buttonStyle(NukeQuietButtonStyle())
-                    .disabled(followBusy)
-
-                    Button { showComments = true } label: {
-                        Label(e.comment_count > 0 ? "\(e.comment_count) Nuke comment\(e.comment_count == 1 ? "" : "s")" : "Comment",
-                              systemImage: "bubble.left")
-                    }
-                    .buttonStyle(NukeQuietButtonStyle())
-
-                    Spacer(minLength: 0)
-                } else if engagementError {
-                    Button("Try again") { Task { await loadEngagement() } }
-                        .buttonStyle(NukeQuietButtonStyle())
-                    Spacer()
-                } else {
-                    NukeSkeletonBlock(height: NukeSize.minTap, radius: NukeSize.minTap / 2).frame(width: 110)
-                    NukeSkeletonBlock(height: NukeSize.minTap, radius: NukeSize.minTap / 2).frame(width: 120)
-                    Spacer()
+            GlassEffectContainer {
+                HStack(spacing: 0) {
+                    followButton.frame(maxWidth: .infinity, minHeight: 44)
+                    discussionButton.frame(maxWidth: .infinity, minHeight: 44)
+                    workAndLaborShortcut.frame(maxWidth: .infinity, minHeight: 44)
+                    saveButton.frame(maxWidth: .infinity, minHeight: 44)
+                    shareButton.frame(maxWidth: .infinity, minHeight: 44)
                 }
+                .labelStyle(.iconOnly)
+                .buttonStyle(VehicleActionRailButtonStyle())
+                .font(.body)
+                .foregroundStyle(.primary)
+                .padding(.horizontal, NukeSpace.xs)
+                .glassEffect(.regular, in: Capsule())
             }
-            // The depth caption — quiet, never a heading.
-            if let e = engagement {
-                let caption = engagementCounts(e)
-                if !caption.isEmpty {
-                    Text(caption).font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            if let ts = testimonySummary, ts.total > 0 {
-                Text(ts.sentence)
+            if let testimonySummary, testimonySummary.total > 0 {
+                Text(testimonySummary.sentence)
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, NukeSpace.lg)
-        .padding(.top, NukeSpace.sm)
-        .padding(.bottom, NukeSpace.md)
-    }
-
-    /// The quiet line under the buttons. The comment count is not here: the Comment button says it.
-    private func engagementCounts(_ e: VehicleEngagement) -> String {
-        var parts: [String] = []
-        if e.following_count > 0 { parts.append("\(e.following_count) following") }
-        if e.contribution_count > 0 { parts.append(NukeDisplay.count(e.contribution_count, "contribution")) }
-        if parts.isEmpty { return e.comment_count > 0 ? "" : "No Nuke comments yet" }
-        return parts.joined(separator: " · ")
+        .padding(.vertical, NukeSpace.md)
     }
 
     private func loadEngagement() async {

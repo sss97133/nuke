@@ -242,14 +242,15 @@ struct CardSetMark: View {
         return ZStack {
             badge.fill(fill(tier)).printInk(k, mottle: 0.02, tooth: 0.03, seed: 9)
             badge.strokeBorder(CardInk.black.opacity(0.85), lineWidth: max(0.5, k.mm(0.14)))
-            Text(String(foil.setName.prefix(1)))
+            // The car's cabinet (card_cohort: 1 top case … 5 commons), never the era's initial; a dash until folded.
+            Text(k.cohort.map { String($0.cabinet) } ?? "–")
                 .font(.system(size: k.mm(size * 0.62), weight: .black, design: .serif))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
                 .foregroundStyle(dark ? Color.white : CardInk.black.opacity(tier == "unrated" ? 0.6 : 1))
         }
         .frame(width: k.mm(size), height: k.mm(size))
         .overlay(CardBevel(shape: badge, u: k.u, raised: true, keyline: .clear, depth: 0.16))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(foil.setName) set, \(foil.tierLabel)"))
+        .accessibilityLabel(Text(NukeDisplay.joined([k.cohort?.cohortLabel, k.cohort?.cabinetLabel, foil.tierLabel]) ?? foil.tierLabel))
     }
 
     private func fill(_ tier: String?) -> AnyShapeStyle {

@@ -60,6 +60,10 @@ struct ExploreFeedItem: Identifiable, Equatable {
     var listingTitle: String? = nil
     /// The classified board's condition field, when it is present. Never inferred.
     var condition: String? = nil
+    /// The venue lists the lot with no reserve (market_pulse_live no_reserve; live lots only).
+    var noReserve = false
+    /// The lot's similar-sales band (market_pulse_live band_p10/p50/p90, band_comps); nil when the lot is not priced.
+    var band: LiveAuction.Band? = nil
 
     /// The vehicle id a live lot's finish estimate is keyed by (the card id without its "live:" prefix).
     var lotId: String? {
@@ -112,7 +116,9 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         link: lot.listingUrl.flatMap { URL(string: $0) },
                         recordUpdatedAt: ProfileClock.date(lot.updatedAt),
                         ingestedAt: lot.listedAtDate,
-                        listingTitle: lot.title)
+                        listingTitle: lot.title,
+                        noReserve: lot.noReserve,
+                        band: lot.band)
     }
 
     static func from(_ row: AskRow) -> ExploreFeedItem {
@@ -260,12 +266,31 @@ struct ExploreFeedView: View {
     @State private var moreFailure: String?
     @State private var morePaused = false
     @State private var generation = 0
+    @Environment(\.exploreChromeHidden) private var chromeHidden
+    @Environment(\.exploreTuneRequests) private var tuneRequests
+    /// The scroll offset the current direction started from (ExploreChromeScroll).
+    @State private var scrollAnchor: CGFloat = 0
+    /// When the bars last flipped (system uptime, seconds); they hold for ExploreChromeScroll.settle after it.
+    @State private var chromeFlippedAt: TimeInterval = -.infinity
+    /// Whether a finger is on the feed (scroll phase .interacting). Only a drag brings the bars back; a scroll moving by
+    /// itself (coasting, settling) never does.
+    @State private var feedDragging = false
+    /// The scroll's visible size with the bars shown (ExploreView's exploreCardBox); held while they roll away so
+    /// the cards don't resize mid-scroll. A width change (a rotation or an unfold) brings the bars back and re-reads.
+    @State private var viewport: CGSize = .zero
+    /// The filter chips' height above the first card (zero while no filter is on).
+    @State private var headerHeight: CGFloat = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            if loaded { tuneBar }
-            content
+        // The filter button sits in Explore's bar beside search; the chips of active filters ride at the top
+        // of the scroll, so they roll away with the bars.
+        content
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
+            }
         }
+        .onChange(of: tuneRequests) { _, _ in showTune = true }
         .sheet(isPresented: $showTune) {
             ExploreTuningSheet(current: tuning, sample: rawLoaded, onApply: applyTuning)
         }
@@ -281,13 +306,13 @@ struct ExploreFeedView: View {
         }
     }
 
-    /// Removable filter chips and a button that opens the filter sheet.
-    private var tuneBar: some View {
-        ExploreFilterBar(tuning: tuning, onOpen: { showTune = true }, onRemove: { chip in
+    /// Removable chips for the active filters; nothing while none is on.
+    @ViewBuilder private var tuneBar: some View {
+        if tuning.isActive { ExploreFilterBar(tuning: tuning, onOpen: { showTune = true }, onRemove: { chip in
             var next = tuning
             next.removing(chip)
             applyTuning(next)
-        })
+        }) }
     }
 
     @ViewBuilder private var content: some View {
@@ -297,6 +322,7 @@ struct ExploreFeedView: View {
                 NukeFeedSkeleton(message: "Finding cars for you…")
             } else if feed.isEmpty {
                 ScrollView {
+                tuneBar
                 if loadingMore {
                     ProgressView("Looking for more cars…")
                 } else if liveFailed && askFailed {
@@ -364,6 +390,9 @@ struct ExploreFeedView: View {
                 .refreshable { await load(bypassCache: true) }
             } else {
                 ScrollView {
+                    // Measured so the first card, which sits under the chips, still fits whole (exploreCardBox).
+                    VStack(spacing: 0) { tuneBar }
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { headerHeight = $0 }
                     LazyVStack(spacing: NukeSpace.xl) {
                         if let missingSource {
                             HStack(spacing: NukeSpace.sm) {
@@ -393,7 +422,7 @@ struct ExploreFeedView: View {
                                              finishFresh: finish?.fresh == true,
                                              onDrill: openDrill, onOpenProfile: openProfile,
                                              onOpenDiscussion: { discussion = $0 }, onChoice: choose,
-                                             onWhy: openWhy)
+                                             onWhy: openWhy, onCohort: { openCohort = $0 })
                                 .onAppear {
                                     recordShown(item)
                                     prefetch(after: idx)
@@ -410,6 +439,33 @@ struct ExploreFeedView: View {
                     .padding(.top, NukeSpace.sm)
                 }
                 .refreshable { await load(bypassCache: true) }
+                // The scroll's frame is already the space between the bars (measured on the Duo on its side: 553 pt
+                // of a 669 pt window, the 82 pt bar and 34 pt home strip outside it), so it is the box as it stands.
+                .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+                    if size.width != viewport.width, chromeHidden.wrappedValue {
+                        // Re-read with the bars shown, so the box is the smaller, stable one.
+                        chromeHidden.wrappedValue = false
+                        viewport = size
+                    } else if !chromeHidden.wrappedValue || size.width != viewport.width {
+                        viewport = size
+                    }
+                }
+                .environment(\.exploreCardBox, viewport.height > 0
+                             ? CGSize(width: viewport.width - 2 * NukeSpace.lg,
+                                      height: viewport.height - headerHeight - NukeSpace.sm - NukeSpace.lg)
+                             : nil)
+                .onScrollGeometryChange(for: ExploreChromeScroll.Reading.self, of: {
+                    ExploreChromeScroll.reading($0)
+                }) { old, new in
+                    let next = ExploreChromeScroll.read(hidden: chromeHidden.wrappedValue, anchor: scrollAnchor,
+                                                        lastFlip: chromeFlippedAt, old: old, new: new,
+                                                        now: ProcessInfo.processInfo.systemUptime,
+                                                        dragging: feedDragging)
+                    scrollAnchor = next.anchor
+                    chromeFlippedAt = next.lastFlip
+                    if next.hidden != chromeHidden.wrappedValue { chromeHidden.wrappedValue = next.hidden }
+                }
+                .onScrollPhaseChange { _, phase in feedDragging = phase == .interacting }
                 .sheet(item: $drill) { d in ExploreCardDrillSheet(drill: d, lot: lots[d.item.id]) }
                 .navigationDestination(item: $openVehicle) { v in
                     // The same push Explore's other cards make (ExploreView's VehicleHeaderRow destination).
@@ -988,5 +1044,63 @@ struct ExploreSourceDoor: View {
         ExploreDoor(kind: .source, item: item, open: onDrill) {
             if let url = item.sourceLogoURL { NukeSourceLogo(url: url, name: item.source) } else { NukePill(text: item.source) }
         }
+    }
+}
+
+/// When Browse's scroll rolls Explore's bars away. Scrolling down 12 pt or more past the top band hides them;
+/// scrolling up 12 pt or more from the deepest point, or returning to the top band, brings them back. The anchor
+/// is the turning point the current direction is measured from, so slow scrolls count the same as fast ones.
+enum ExploreChromeScroll {
+    static let topBand: CGFloat = 60
+    static let threshold: CGFloat = 12
+
+    struct Reading: Equatable {
+        let offset: CGFloat
+        let inset: CGFloat
+    }
+
+    /// How long the bars hold after a flip. Hiding or showing them changes the scroll's insets and moves its
+    /// offset with no finger on the glass, in as many geometry callbacks as the system sends (on a slow CI
+    /// simulator the bars flipped back and forth until the main thread was busy for 30 s). Holding re-anchors
+    /// on every reading instead, so the bars change at most twice a second whatever the scroll view reports.
+    static let settle: TimeInterval = 0.5
+
+    /// One scroll geometry reading: the bars' next state, the anchor, and when they last flipped.
+    /// `dragging`: a finger is on the scroll. Hidden bars come back mid-scroll only on a drag up; a scroll moving by
+    /// itself (coasting, settling) re-anchors instead. Measured on the browse-paging fixture (iPhone 17 Pro,
+    /// 2026-12-04): after a swipe the feed coasted to 297 pt and then reversed 12 pt with no finger on it, which
+    /// brought the bars straight back. The top band shows them in any phase.
+    static func read(hidden: Bool, anchor: CGFloat, lastFlip: TimeInterval, old: Reading, new: Reading,
+                     now: TimeInterval, dragging: Bool = true) -> (hidden: Bool, anchor: CGFloat, lastFlip: TimeInterval) {
+        guard old.inset == new.inset, now - lastFlip >= settle else { return (hidden, new.offset, lastFlip) }
+        let next = step(hidden: hidden, anchor: anchor, offset: new.offset)
+        if hidden, !next.hidden, !dragging, new.offset > topBand { return (true, new.offset, lastFlip) }
+        return (next.hidden, next.anchor, next.hidden == hidden ? lastFlip : now)
+    }
+
+    /// The reading of one scroll geometry: the offset below the top inset, clamped to the bottom edge. Past the edge
+    /// the scroll rubber-bands back by itself as it settles (12 pt on the browse-paging fixture's last card, inside
+    /// the deceleration), which would otherwise read as a scroll up and bring the bars straight back.
+    static func reading(_ g: ScrollGeometry) -> Reading {
+        reading(offsetY: g.contentOffset.y, insetTop: g.contentInsets.top, insetBottom: g.contentInsets.bottom,
+                contentHeight: g.contentSize.height, containerHeight: g.containerSize.height)
+    }
+
+    static func reading(offsetY: CGFloat, insetTop: CGFloat, insetBottom: CGFloat, contentHeight: CGFloat,
+                        containerHeight: CGFloat) -> Reading {
+        let offset = offsetY + insetTop
+        // The deepest resting offset: the content's end at the container's bottom, above the bottom inset.
+        let bottom = max(0, contentHeight + insetTop + insetBottom - containerHeight)
+        return Reading(offset: min(offset, bottom), inset: insetTop)
+    }
+
+    static func step(hidden: Bool, anchor: CGFloat, offset: CGFloat) -> (hidden: Bool, anchor: CGFloat) {
+        if offset <= topBand { return (false, offset) }
+        if hidden {
+            let deepest = max(anchor, offset)
+            return deepest - offset >= threshold ? (false, offset) : (true, deepest)
+        }
+        let shallowest = min(anchor, offset)
+        return offset - shallowest >= threshold ? (true, offset) : (false, shallowest)
     }
 }

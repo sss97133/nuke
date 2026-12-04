@@ -27,15 +27,17 @@ final class NavigationUITests: XCTestCase {
         let vehicle = app.staticTexts["1973 Fixture Coupe"].firstMatch
         waitForForegroundAndElement(app, vehicle)
         vehicle.tap()
-        let timeline = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Build timeline")).firstMatch
-        for _ in 0..<12 {
-            if timeline.exists && timeline.isHittable { break }
-            app.swipeUp()
-        }
-        XCTAssertTrue(timeline.isHittable); timeline.tap()
+        // The barcode now sits below the hero. Wait for its asynchronous read
+        // before scrolling, otherwise the first swipe passes its new position.
+        let timeline = app.buttons["vehicle.history-barcode"]
+        waitForForegroundAndElement(app, timeline)
+        XCTAssertTrue(waitForHittable(timeline)); timeline.tap()
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0)
-        let day = app.descendants(matching: .any).matching(identifier: "timeline.day.\(f.string(from: Date()))").firstMatch
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar.current; f.timeZone = TimeZone.current
+        // Only populated, in-range days have the button trait. An inactive
+        // future square must not count as successful day navigation.
+        let day = app.buttons["timeline.day.\(f.string(from: Date()))"]
         waitForForegroundAndElement(app, day, retap: timeline)
         day.tap()
         return app
@@ -246,20 +248,23 @@ final class NavigationUITests: XCTestCase {
         let garage = app.tabBars.buttons["Garage"].firstMatch
         XCTAssertTrue(garage.waitForExistence(timeout: 12), "finding your vehicles must not require hunting through Profile or granting full Photos access")
         garage.tap()
-        let row = app.staticTexts["1973 Fixture Coupe"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "a created record must be findable without photos or an ownership claim")
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
         search.typeText("1973 Coupe\n")
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "year and model must find the existing record")
+        let row = app.staticTexts["1973 Fixture Coupe"].firstMatch
+        XCTAssertTrue(reveal(row, in: app), "year and model must find the created record without photos or an ownership claim")
         row.tap()
         let profile = app.descendants(matching: .any).matching(identifier: "garage.vehicle.profile.00000000-0000-4000-8000-00000000c001").firstMatch
         XCTAssertTrue(profile.waitForExistence(timeout: 10), "the primary row must open the actual vehicle profile")
-        XCTAssertTrue(app.staticTexts["1973 FIXTURE COUPE"].firstMatch.waitForExistence(timeout: 10), "the profile must load the vehicle identity, not only mount its destination")
+        waitForVehicleIdentity(app, year: 1973, make: "Fixture", model: "Coupe")
         XCTAssertTrue(app.staticTexts["No photos available on this profile"].waitForExistence(timeout: 5), "a successful empty gallery must explain why uploaded photos may not appear here yet")
         XCTAssertFalse(app.staticTexts["Couldn't load photos"].exists, "an empty gallery is a successful read, not a load failure")
         XCTAssertFalse(app.buttons["Open the vehicle profile"].exists, "the Garage must not insert a jobs screen before the profile")
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "zero-photo-vehicle-profile"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
         let back = app.navigationBars.buttons["Garage"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         back.tap()
@@ -532,44 +537,25 @@ final class NavigationUITests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }
 
-    /// The first-launch welcome (rooted directly; fixture launches skip it in the real root so
-    /// every other test still opens on what it expects). Four pages, then the way in.
-    func testWelcomeShowsFourPagesThenTheWayIn() {
+    /// The first-launch opener (rooted directly; fixture launches skip it in the real root so every other test
+    /// still opens on what it expects). One page: the input and every way in are on it at once, and a link the
+    /// search door has no car for says so instead of opening anything.
+    func testWelcomeIsOnePageWithOneInputAndTheWaysIn() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
-        app.launchEnvironment["NUKE_FIXTURE_SCENARIO"] = "navigation-garage"
+        app.launchEnvironment["NUKE_FIXTURE_SCENARIO"] = "navigation-actors"
         app.launchEnvironment["NUKE_DEBUG_SCREEN"] = "welcome"
         app.launch()
-        XCTAssertTrue(app.staticTexts["Find work near you."].waitForExistence(timeout: 12))
-        XCTAssertTrue(app.staticTexts["LinkedIn plus Uber for car guys."].exists)
-        XCTAssertFalse(app.buttons["welcome.lookAround"].exists, "the way in comes on the last page")
-        let next = app.buttons["welcome.next"]
-        XCTAssertTrue(next.waitForExistence(timeout: 5))
-        for (n, headline) in ["Show off your work.", "Hire a tech.", "See what cars really sell for."].enumerated() {
-            // The dots say which page is showing; the headline must be on screen too.
-            let dots = app.descendants(matching: .any)["Page \(n + 2) of 4"]
-            let target = app.staticTexts[headline]
-            next.tap()
-            if !(dots.waitForExistence(timeout: 5) && target.waitForExistence(timeout: 5)) {
-                // Next did not turn the page. Find out whether a second tap or a swipe does,
-                // and put the accessibility tree on ONE line (CI only keeps "error:" lines).
-                let tree = app.debugDescription.replacingOccurrences(of: "\n", with: " | ")
-                next.tap()
-                let retried = target.waitForExistence(timeout: 5)
-                var swiped = false
-                if !retried {
-                    app.swipeLeft()
-                    swiped = target.waitForExistence(timeout: 5)
-                }
-                XCTFail("Next did not advance to \(headline) (second tap \(retried ? "worked" : "failed"), swipe \(swiped ? "worked" : "not needed/failed")). TREE: \(String(tree.prefix(5000)))")
-                return
-            }
-        }
-        XCTAssertTrue(app.buttons["welcome.lookAround"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Get started"].exists, "one clear primary: Get started, via Sign in with Apple")
-        XCTAssertTrue(app.buttons["Look around first"].exists)
+        let input = app.textFields["welcome.input"]
+        XCTAssertTrue(input.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(app.buttons["welcome.lookAround"].exists)
         XCTAssertTrue(app.buttons["welcome.email"].exists)
         XCTAssertTrue(app.buttons["welcome.apple"].exists || app.buttons["Sign in with Apple"].exists)
-        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "welcome-last-page"; shot.lifetime = .keepAlways; add(shot)
+        XCTAssertFalse(app.buttons["welcome.next"].exists, "no carousel")
+        XCTAssertFalse(app.buttons["welcome.skip"].exists, "no carousel")
+        input.tap()
+        input.typeText("https://bringatrailer.com/listing/not-on-nuke/\n")
+        XCTAssertTrue(app.staticTexts["That car isn't on Nuke yet."].waitForExistence(timeout: 10), app.debugDescription)
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "welcome-one-page"; shot.lifetime = .keepAlways; add(shot)
     }
 }

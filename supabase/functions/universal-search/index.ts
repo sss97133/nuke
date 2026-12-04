@@ -9,6 +9,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { candidatePage, preservePrimaryPage, MAX_SEARCH_OFFSET, type VehicleSource } from './pagination.ts';
 import { parseRegionQuery, stateCode, type RegionQuery } from './regionQuery.ts';
+import { listingUrlKeys } from './listingUrl.ts';
 
 // Only a user's session JWT can name a user. A signed-out visitor sends the publishable key (not a JWT) or the legacy
 // anon JWT; asking Auth about those always fails and costs a round trip on every signed-out search. The payload is read
@@ -444,15 +445,40 @@ Deno.serve(async (req) => {
     }
 
     // ============================================
-    // URL - Return signal to route to extraction
+    // URL - a listing Nuke already holds opens its vehicle; anything else is routed to extraction
     // ============================================
+    // vehicles.listing_url is stored in canonical_listing_url form (indexed, unique among live rows). The pasted
+    // link is tried as typed and in that form, through the same public filter as every other vehicle read.
     if (queryType === 'url') {
+      const keys = listingUrlKeys(trimmedQuery);
+      const results: SearchResult[] = [];
+      if (keys.length) {
+        const { data: byUrl, error: urlError } = await publicVehicleFilter(supabase
+          .from('vehicles')
+          .select(VEHICLE_SELECT))
+          .in('listing_url', keys)
+          .limit(5);
+        if (urlError) throw new PublicVehicleReadError('Vehicle URL lookup failed');
+        for (const v of byUrl || []) {
+          if (isNonAutomobile(v)) continue;
+          const price = v.sale_price || v.current_value || v.asking_price;
+          results.push({
+            id: v.id,
+            type: 'vehicle',
+            title: `${v.year || ''} ${v.make || ''} ${v.model || ''}`.trim() || 'Vehicle',
+            subtitle: price ? `$${price.toLocaleString()}` : undefined,
+            image_url: v.primary_image_url,
+            relevance_score: 1.0,
+            metadata: { ...buildVehicleMetadata(v), status: v.status }
+          });
+        }
+      }
       return new Response(JSON.stringify({
         success: true,
-        results: [],
+        results,
         query_type: 'url',
-        total_count: 0,
-        ai_suggestion: 'This looks like a URL. Route to extraction pipeline.',
+        total_count: results.length,
+        ...(results.length ? {} : { ai_suggestion: 'This looks like a URL. Route to extraction pipeline.' }),
         metadata: { url: trimmedQuery },
         search_time_ms: Date.now() - startTime
       }), { headers: { ...corsHeaders, ...rlHeaders, 'Content-Type': 'application/json' } });
