@@ -121,8 +121,11 @@ struct VehicleMarketBlock: View {
         return VehicleScreenRules.sellerLine(record) ?? "No sale on record"
     }
 
+    /// The venue of the open lot. A car that is not on offer gets no venue mark here: its sale price line
+    /// already carries the venue's mark.
     private var venueName: String? {
-        VehicleScreenRules.venueName(listingURL: lot?.listingUrl) ?? (seller != nil ? "Bring a Trailer" : nil)
+        guard let lot else { return nil }
+        return VehicleScreenRules.venueName(listingURL: lot.listingUrl) ?? (seller != nil ? "Bring a Trailer" : nil)
     }
 
     var body: some View {
@@ -139,7 +142,7 @@ struct VehicleMarketBlock: View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.secondarySystemGroupedBackground)))
+                .nukeSurface()
                 .padding(.horizontal, 16)
                 .padding(.vertical, NukeSpace.sm)
                 .accessibilityIdentifier("vehicle.market")
@@ -250,9 +253,13 @@ struct VehicleMarketBlock: View {
         let row = HStack(spacing: 10) {
             VehicleSellerBubble(handle: s.handle, avatar: s.avatar)
             VStack(alignment: .leading, spacing: 1) {
-                Text("@" + s.handle).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(["Seller", Self.sellerWords(s.record)].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("@" + s.handle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text("Seller").font(.caption).foregroundStyle(.secondary)
+                }
+                if let words = Self.sellerWords(s.record) {
+                    Text(words).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
             }
             Spacer(minLength: 4)
             if s.route != nil { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
@@ -275,7 +282,6 @@ struct VehicleMarketBlock: View {
             .first { $0.id.caseInsensitiveCompare(vehicleId) == .orderedSame }
         guard !Task.isCancelled else { return }
         lot = open
-        onState(open != nil, VehicleScreenRules.venueName(listingURL: open?.listingUrl))
         seller = await who
         loaded = true
         onState(open != nil, venueName)

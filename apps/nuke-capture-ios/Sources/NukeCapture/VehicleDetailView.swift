@@ -864,6 +864,10 @@ struct VehicleDetailView: View {
                         // History belongs to the vehicle's identity. Keep the barcode and its
                         // full calendar together, directly below the hero's price claim.
                         liveAuctionBanner
+                        // The cards from the market block down to the actors sit close together: one container, so
+                        // their glass is sampled once and reads as one material.
+                        GlassEffectContainer(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 0) {
                         // Where the car stands on the market: state first (live, time left, the bid), the venue's
                         // mark once, the lot's measured figures, the seller. One block, so none of it is said twice.
                         VehicleMarketBlock(vehicleId: vehicleId, stateShownAbove: liveStripShown) { live, venue in
@@ -883,6 +887,8 @@ struct VehicleDetailView: View {
                         // The seller and the venue the market block drew are not repeated here.
                         VehicleActorLinks(vehicleId: vehicleId, sellerShownElsewhere: true, venueShownElsewhere: marketVenue)
                             .id("actors")
+                        }
+                        }
                         // Comment compass — 2D map of auction comment sentiment
                         commentCompassSection
                         recordedEvents.id("events")
@@ -920,6 +926,8 @@ struct VehicleDetailView: View {
                     }
                     Spacer(minLength: 0)
                 }
+                // Every card on this screen is Liquid Glass (owner, 2026-12-04): nukeSurface reads this.
+                .environment(\.nukeSurfaceStyle, .glass)
             }
             .background(pageBackground.ignoresSafeArea())
             .coordinateSpace(name: "vdscroll")
@@ -1692,8 +1700,7 @@ struct VehicleDetailView: View {
                     .font(.system(.caption2, design: .monospaced, weight: .semibold))
                     .foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 6)
                 VStack(spacing: 0) { ForEach(sales) { s in saleRow(s) } }
-                    .background(Color(.secondarySystemGroupedBackground),
-                                in: RoundedRectangle(cornerRadius: 12))
+                    .nukeSurface(radius: 12)
                     .padding(.horizontal, 16)
             }
             .padding(.bottom, 16)

@@ -438,7 +438,7 @@ struct VehicleActorLinks: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemBackground)))
+            .nukeSurface()
             .padding(.horizontal, 16)
         }
         Color.clear.frame(height: 0).task(id: vehicleId) { await load() }
