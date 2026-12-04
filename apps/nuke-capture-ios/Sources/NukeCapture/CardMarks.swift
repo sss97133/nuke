@@ -115,11 +115,14 @@ enum CardStatePick {
 enum CardStateMarks {
     private(set) static var table: [CardStateMark]?
     private static var loading: Task<[CardStateMark], Never>?
+    /// When the last read failed or came back empty: no card asks again for ten minutes (the built-in rows print).
+    private static var missedAt: Date?
 
     static var current: [CardStateMark] { table ?? builtIn }
 
     static func load() async -> [CardStateMark] {
         if let table { return table }
+        if let missedAt, Date().timeIntervalSince(missedAt) < 600 { return builtIn }
         if let loading { return await loading.value }
         let t = Task { () -> [CardStateMark] in
             (try? await SupabaseService.client.from("card_state_marks")
@@ -131,7 +134,7 @@ enum CardStateMarks {
         loading = t
         let rows = await t.value
         loading = nil
-        if !rows.isEmpty { table = rows }
+        if rows.isEmpty { missedAt = Date() } else { table = rows; missedAt = nil }
         return current
     }
 
@@ -167,7 +170,7 @@ enum CardStateMarks {
 
 // MARK: Analysis line
 
-/// The card's one analysis line: a lead ("Est. $48k", "14 similar sales"), a bar with the range and the amount marked
+/// The card's one analysis line: a lead ("Est. $48k", "14 sales"; short so the narrowest cell never cuts it), a bar with the range and the amount marked
 /// on it, and the range in words. Every figure is a reader's; the positions only place it on the bar.
 struct CardAnalysis: Equatable {
     enum Basis: Equatable { case estimate, band, ask }
@@ -198,13 +201,13 @@ struct CardAnalysis: Equatable {
                              low: e.low, high: e.high, mid: e.estimate, at: at)
             }
             if let b = item.band, b.p10 > 0, b.p90 >= b.p10 {
-                return build(.band, lead: b.comps > 0 ? "\(b.comps.formatted()) similar sales" : "Similar sales",
+                return build(.band, lead: b.comps > 0 ? "\(b.comps.formatted()) sales" : "Sold range",
                              low: b.p10, high: b.p90, mid: b.p50 > 0 ? b.p50 : nil, at: at)
             }
             return nil
         case .classified:
             guard let s = ExploreAnalytics.soldBracket(item.position) else { return nil }
-            return build(.ask, lead: "\(s.n.formatted()) similar sales", low: s.p25, high: s.p75,
+            return build(.ask, lead: "\(s.n.formatted()) sales", low: s.p25, high: s.p75,
                          mid: s.p50.flatMap { $0 > 0 ? $0 : nil }, at: at)
         }
     }
@@ -224,13 +227,15 @@ struct CardAnalysis: Equatable {
     var rangeName: String {
         switch basis {
         case .estimate: return "80% range"
-        case .band: return "similar sales, 10th to 90th percentile"
-        case .ask: return "similar sales, middle half"
+        case .band: return "10th to 90th percentile"
+        case .ask: return "middle half"
         }
     }
 
     var accessibility: String {
-        var parts = [lead, "\(rangeName) \(AskPlacement.dollars(low)) to \(AskPlacement.dollars(high))"]
+        // Spoken in full: the printed "14 sales" is "14 similar sales".
+        let spoken = basis == .estimate ? lead : lead.replacingOccurrences(of: " sales", with: " similar sales")
+        var parts = [spoken, "\(rangeName) \(AskPlacement.dollars(low)) to \(AskPlacement.dollars(high))"]
         if let at { parts.append("\(basis == .ask ? "asking" : "current bid") \(AskPlacement.dollars(at))") }
         return parts.joined(separator: ", ")
     }
@@ -312,7 +317,9 @@ extension CardKit {
 
     /// The make's wordmark; a tap opens the make zone.
     func makeMark(_ make: String, height: CGFloat, maxWidth: CGFloat) -> some View {
-        zone("make", MakeIdentityView(make: make, height: mm(height), maxWidth: mm(maxWidth)))
+        // A make with no wordmark asset prints its name in the line's font: it shrinks to fit, never "Dat…".
+        zone("make", MakeIdentityView(make: make, height: mm(height), maxWidth: mm(maxWidth))
+            .lineLimit(1).minimumScaleFactor(0.4))
     }
 
     /// The analysis line, or nothing. Label beside value, one line, the frame's own inks; a tap opens the why sheet.
@@ -341,5 +348,33 @@ extension CardKit {
             }
         }
         .lineLimit(1)
+    }
+}
+
+/// The make zone's reader: get_make_market_stats(p_make) (anon). The panel prints the listing count, the share sold
+/// and the make's most-listed models; no price figure from this reader prints (its averages mix every year and trim).
+struct MakeMarketStats: Decodable, Equatable {
+    struct Model: Decodable, Equatable {
+        let model: String
+        let count: Int
+    }
+    let total_listings: Int?
+    let sell_through_pct: Double?
+    let top_models: [Model]?
+
+    /// "708 listings · 78% sold"; either half alone when the other is missing; nil with neither.
+    var line: String? {
+        let listings = total_listings.flatMap { $0 > 0 ? "\($0.formatted()) listing\($0 == 1 ? "" : "s")" : nil }
+        // sell_through_pct is a fraction (0…1).
+        let sold = sell_through_pct.flatMap { $0.isFinite && $0 >= 0 && $0 <= 1 ? "\(Int(($0 * 100).rounded()))% sold" : nil }
+        return NukeDisplay.joined([listings, sold])
+    }
+
+    /// The most-listed models, most first (ties by name), blank names and zero counts left out.
+    func models(_ limit: Int = 5) -> [Model] {
+        (top_models ?? [])
+            .filter { $0.count > 0 && !$0.model.trimmingCharacters(in: .whitespaces).isEmpty }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.model < $1.model }
+            .prefix(limit).map { $0 }
     }
 }

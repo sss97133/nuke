@@ -571,11 +571,13 @@ struct CardKit {
     /// A zone of the card: a tap goes where the key's route says (CardKit.action); for most zones that is its panel in
     /// place (the value, its rule row, its source and grade). `stat` names the one spec a bar cell prints, so the panel
     /// cites that field.
-    @ViewBuilder func zone<L: View>(_ key: String, stat: CardFace.Stat? = nil, _ label: L) -> some View {
+    /// `panel` opens the zone's panel whatever the key's route (the creature's evidence letters explain the move; they
+    /// do not open the price).
+    @ViewBuilder func zone<L: View>(_ key: String, stat: CardFace.Stat? = nil, panel: Bool = false, _ label: L) -> some View {
         #if DEBUG
         let _ = Self.checkDeclared(key, frame: frame)
         #endif
-        if let act = action(key, stat: stat) {
+        if let act = panel ? onZone.map({ open in { open(CardZoneTap(zone: key, stat: stat)) } }) : action(key, stat: stat) {
             Button {
                 Haptics.drill(depth: 1)
                 act()
@@ -905,7 +907,7 @@ private struct CreatureFrame: View {
             // Move one: the price, with its evidence as the cost, and the analysis line under it.
             HStack(alignment: .center, spacing: k.mm(1.2)) {
                 let evidence = moveOneEvidence(p)
-                if !evidence.isEmpty { k.zone("move", costDots(evidence)) }
+                if !evidence.isEmpty { k.zone("move", panel: true, costDots(evidence)) }
                 VStack(alignment: .leading, spacing: k.mm(0.4)) {
                     k.price(
                         HStack(alignment: .center, spacing: k.mm(1.2)) {
@@ -1139,10 +1141,13 @@ private struct BattleFrame: View {
             }
 
             // The phase tab on the left edge: the state mark (card_state_marks).
+            // The longest mark ("STATUS UNKNOWN") is wider than the 20 mm plate: it is laid out across the plate's length
+            // and scales down to fit, never past the plate's ends.
             k.stateMark(uppercased: true)
                 .font(k.font(1.5, .black, width: .expanded))
                 .foregroundStyle(CardInk.black)
-                .fixedSize()
+                .minimumScaleFactor(0.5)
+                .frame(width: k.mm(19), height: k.mm(3.4))
                 .rotationEffect(.degrees(-90))
                 .frame(width: k.mm(3.4), height: k.mm(20))
                 .background(Rectangle().fill(metal.sheen).printMetal(k, angle: 90, w: 3.4, h: 20))
@@ -1214,7 +1219,8 @@ private struct BattleFrame: View {
                 k.rule(metal.mid.opacity(0.45), weight: 0.1)
                 // The specs: a 2 x 2 grid, one type size, each its own zone; on an ask the seller and title take the place
                 // of drive and transmission (TradingCardPrint.cells).
-                let specs = p.cells(4, claims: 2)
+                // With the analysis line the plate holds one spec row (17.6 mm: bid, amount, analysis, specs).
+                let specs = p.cells(p.analysis == nil ? 4 : 2, claims: 2)
                 if specs.isEmpty {
                     if let note = p.note ?? p.item.location {
                         k.zone("flavor", Text(note).font(k.font(1.65)).foregroundStyle(.white.opacity(0.75)).lineLimit(2))
@@ -2169,7 +2175,9 @@ enum CardZoneSource: Equatable {
             case let b? where b.hasPrefix("vehicles."): return .record(field: String(b.dropFirst("vehicles.".count)))
             default: return .record(field: "year")
             }
-        case "state": return face?.trim != nil ? .record(field: "trim") : .record(field: "canonical_body_style")
+        // The state tab prints the card_state_marks row (Live, No reserve, For sale…), not a column of the vehicle:
+        // its source is that row's reader, never a body-style or trim provenance.
+        case "state": return .reader
         case "cost", "mana": return .record(field: "year")
         case "combo": return .record(field: "torque")
         case "pt": return .record(field: "horsepower")
@@ -2238,6 +2246,10 @@ struct CardZonePanel: View {
     @State private var prov: FieldProvenance?
     @State private var provFailed = false
     @State private var loaded = false
+    /// The make zone's reader (get_make_market_stats); nil until read or when the read fails.
+    @State private var makeStats: MakeMarketStats?
+    /// Explore's search, when the panel sits inside Explore: a model row searches the make and model.
+    @Environment(\.exploreSearch) private var exploreSearch
 
     private var source: CardZoneSource { CardZoneSource.of(tap, face: face) }
     private var value: String? { tap.stat.map { "\($0.label) \($0.value)" } ?? printed(tap.zone) }
@@ -2283,7 +2295,6 @@ struct CardZonePanel: View {
                 .accessibilityElement(children: .combine)
                 line("When", m.rule)
                 line("Why", m.reasoning)
-                Text(m.reader).font(.caption2.monospaced()).foregroundStyle(.tertiary)
                 Divider()
             }
             sourceBlock
@@ -2345,7 +2356,8 @@ struct CardZonePanel: View {
             }
         case .reader:
             VStack(alignment: .leading, spacing: 4) {
-                line("Source", rule?.reader ?? "The card's reader")
+                line("Source", mark?.reader ?? rule?.reader ?? "The card's reader")
+                if tap.zone == "make", let stats = makeStats { makeMarket(stats) }
                 if let link = sourceLink {
                     Button { openURL(link) } label: {
                         Label("Open the source", systemImage: "arrow.up.right.square").font(.footnote.weight(.semibold))
@@ -2396,11 +2408,42 @@ struct CardZonePanel: View {
         return d?.formatted(date: .abbreviated, time: .omitted)
     }
 
+    /// The make's market from its reader: listings and share sold, then its most-listed models, each a search for the
+    /// make and model in Explore when the panel sits there (otherwise plain rows).
+    @ViewBuilder private func makeMarket(_ stats: MakeMarketStats) -> some View {
+        if let market = stats.line { line("Market", market) }
+        let make = printed("make") ?? ""
+        ForEach(stats.models(), id: \.model) { m in
+            let row = HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(m.model).font(.footnote.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 8)
+                Text("\(m.count.formatted()) listed").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+            }
+            .padding(.leading, 60)
+            .frame(minHeight: 28)
+            if let exploreSearch, !make.isEmpty {
+                Button { close(); exploreSearch("\(make) \(m.model)") } label: { row.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("\(m.model), \(m.count) listed"))
+                    .accessibilityHint(Text("Searches \(make) \(m.model) in Explore."))
+                    .accessibilityIdentifier("card-make-model")
+            } else {
+                row.accessibilityElement(children: .combine)
+            }
+        }
+    }
+
     private func load() async {
         loaded = false
         prov = nil
         provFailed = false
+        makeStats = nil
         rule = CardZoneRules.rule(tap.zone, frame: frame, in: await CardZoneRules.all())
+        if tap.zone == "make", let make = printed("make"), !make.isEmpty {
+            makeStats = try? await SupabaseService.client
+                .rpc("get_make_market_stats", params: ["p_make": make])
+                .execute().value
+        }
         if case .record(let field) = source, let vid = vehicleId {
             do {
                 prov = try await SupabaseService.client

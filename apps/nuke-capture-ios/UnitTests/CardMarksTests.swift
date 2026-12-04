@@ -98,11 +98,11 @@ final class CardAnalysisTests: XCTestCase {
     func testBandWhenThereIsNoEstimate() {
         let a = CardAnalysis.make(item: feedItem(band: band), estimate: nil)
         XCTAssertEqual(a?.basis, .band)
-        XCTAssertEqual(a?.lead, "14 similar sales")
+        XCTAssertEqual(a?.lead, "14 sales")
         XCTAssertEqual(a?.range, "$30k–$60k")
-        // A band read with no comp count never says "0 similar sales".
+        // A band read with no comp count never says "0 sales".
         let bare = LiveAuction.Band(p10: 30_000, p50: 42_000, p90: 60_000, tier: "", comps: 0)
-        XCTAssertEqual(CardAnalysis.make(item: feedItem(band: bare), estimate: nil)?.lead, "Similar sales")
+        XCTAssertEqual(CardAnalysis.make(item: feedItem(band: bare), estimate: nil)?.lead, "Sold range")
     }
 
     func testNoBidStillShowsTheRangeWithoutAMarker() {
@@ -122,7 +122,7 @@ final class CardAnalysisTests: XCTestCase {
     func testAskAgainstItsSoldSlice() {
         let a = CardAnalysis.make(item: feedItem(kind: .classified, amount: 18_000, position: soldPosition()), estimate: nil)
         XCTAssertEqual(a?.basis, .ask)
-        XCTAssertEqual(a?.lead, "12 similar sales")
+        XCTAssertEqual(a?.lead, "12 sales")
         XCTAssertEqual(a?.range, "$20k–$40k")
         // Under the slice: the marker sits left of the band.
         if let a, let m = a.marker { XCTAssertLessThan(m, a.bandStart) } else { XCTFail("no marker") }
@@ -191,6 +191,10 @@ final class CardZoneRoutingTests: XCTestCase {
         kit(feedItem(), frame: .house, doors: false) { hits.append($0) }.action("analysis")?()
         kit(feedItem(unavailable: true), frame: .house, doors: true) { hits.append($0) }.action("move2")?()
         XCTAssertEqual(hits, ["panel:move2", "panel:analysis", "panel:move2"])
+        // The creature's evidence letters open the move panel, not the price (zone(_:panel:)).
+        XCTAssertTrue(try! String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../Sources/NukeCapture/TradingCard.swift").standardized, encoding: .utf8)
+            .contains(#"k.zone("move", panel: true, costDots(evidence))"#))
     }
 
     /// The frames' source matches their declarations: every zone key a frame's body prints is one it declares, and
@@ -231,5 +235,35 @@ final class CardZoneRoutingTests: XCTestCase {
         }
         XCTAssertNil(CardZoneKey(rawValue: "pages"))
         XCTAssertNil(CardZoneKey(rawValue: "counter"))
+    }
+}
+
+final class MakeMarketStatsTests: XCTestCase {
+    private func decode(_ json: String) -> MakeMarketStats {
+        try! JSONDecoder().decode(MakeMarketStats.self, from: Data(json.utf8))
+    }
+
+    func testLineIsListingsAndShareSoldNeverAPrice() {
+        let s = decode(#"{"total_listings":708,"sell_through_pct":0.78,"median_price":20250,"avg_price":24488,"top_models":[]}"#)
+        XCTAssertEqual(s.line, "708 listings · 78% sold")
+        XCTAssertFalse(s.line!.contains("$"))
+        XCTAssertEqual(decode(#"{"total_listings":1}"#).line, "1 listing")
+        XCTAssertEqual(decode(#"{"sell_through_pct":0.5}"#).line, "50% sold")
+        // A share outside 0…1 is not a fraction: it is left out, never printed as 7800%.
+        XCTAssertNil(decode(#"{"total_listings":0,"sell_through_pct":78}"#).line)
+    }
+
+    func testModelsAreMostListedFirstAndCleaned() {
+        let s = decode(#"{"top_models":[{"model":"280z","count":122,"avg_price":1},{"model":"240z","count":256},{"model":" ","count":9},{"model":"510","count":0},{"model":"260z","count":35},{"model":"1600","count":35},{"model":"620","count":10},{"model":"2000","count":22}]}"#)
+        XCTAssertEqual(s.models().map(\.model), ["240z", "280z", "1600", "260z", "2000"])
+        XCTAssertEqual(s.models(2).map(\.count), [256, 122])
+        XCTAssertEqual(decode("{}").models(), [])
+    }
+
+    func testFixtureBackendAnswersTheMakeReader() {
+        // The make panel's read has a fixture answer: the panel never waits on the network in a fixture launch.
+        let src = try! String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../Sources/NukeCapture/Debug/FixtureBackend.swift").standardized, encoding: .utf8)
+        XCTAssertTrue(src.contains(#"case "get_make_market_stats":"#))
     }
 }
