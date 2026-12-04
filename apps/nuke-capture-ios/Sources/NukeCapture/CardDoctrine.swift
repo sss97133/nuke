@@ -159,7 +159,7 @@ extension CardAnalysis {
     private var cohort: String {
         switch basis {
         case .estimate: return "model 32"
-        case .band, .ask: return lead.replacingOccurrences(of: " similar sales", with: "") + " similar sales"
+        case .band, .ask: return lead.replacingOccurrences(of: " similar sales", with: "").replacingOccurrences(of: " sales", with: "") + " similar sales"
         }
     }
 

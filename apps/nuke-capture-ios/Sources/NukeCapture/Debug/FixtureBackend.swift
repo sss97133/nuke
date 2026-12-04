@@ -332,6 +332,8 @@ enum FixtureBackend {
         "vehicle_labor_segment_sources",
         // The card face (20261202214000_card_frames.sql): a STABLE reader.
         "vehicle_card_face",
+        // The card's engagement row (20261204141500) and cohort, cabinet and dress (20261204143000): STABLE readers.
+        "card_lot_engagement", "card_cohort",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that
