@@ -534,12 +534,17 @@ enum ProfileSection: Decodable {
         /// Every header token's line items (`vehicle_facet_items`), keyed by token. Location is not
         /// carried; it is read when its token opens. Missing or malformed decodes to empty.
         let tokenItems: TokenItems
+        /// The auction form the reader qualified for the existing header (`masthead.header_form`,
+        /// docs/market/VEHICLE_HEADER_FORM_RULES.md). Nil when the reader holds none; a malformed one decodes to nil
+        /// and never fails the read.
+        let headerForm: AuctionHeaderForm?
 
         private enum CodingKeys: String, CodingKey {
             case identity_source, year, make, model, price, priceLabel
             case identityMarks, identity_marks
             case facets, vehicle_facets
             case token_items
+            case header_form
         }
 
         init(from decoder: Decoder) throws {
@@ -555,6 +560,7 @@ enum ProfileSection: Decodable {
             self.facets = (try? c.decodeIfPresent(ProfileVehicleFacets.self, forKey: .facets))
                 ?? (try? c.decodeIfPresent(ProfileVehicleFacets.self, forKey: .vehicle_facets))
             self.tokenItems = TokenItems.decode(from: c, forKey: .token_items)
+            self.headerForm = (try? c.decodeIfPresent(AuctionHeaderForm.self, forKey: .header_form)) ?? nil
         }
     }
     struct Facet: Decodable {
@@ -1010,4 +1016,100 @@ struct TokenItems: Equatable {
         guard let raw = (try? c.decodeIfPresent([String: LossyList<FacetItem>].self, forKey: key)) ?? nil else { return TokenItems() }
         return TokenItems(byToken: raw.mapValues(\.items))
     }
+}
+
+// MARK: - The header's auction form (masthead.header_form)
+
+/// `vehicle_profile_read`'s `masthead.header_form` (auction_header_v1): the form the existing header takes for a
+/// source-qualified auction appearance, and its functional items. Day precision: there is no lot time, so nothing
+/// here supports a live mark or a clock in seconds. Every field is optional but `form`; an item that does not
+/// decode is left out, never a reason to lose the form or the read.
+struct AuctionHeaderForm: Decodable, Equatable {
+    struct Action: Decodable, Equatable {
+        let kind: String?
+        let route: String?
+    }
+    struct Auctioneer: Decodable, Equatable {
+        let name: String?
+        let logo_url: String?
+        let organization_id: String?
+    }
+    struct State: Decodable, Equatable {
+        let offer: String?
+        let reported: String?
+        let freshness: String?
+        let result_kind: String?
+    }
+    struct Schedule: Decodable, Equatable {
+        let lot: String?
+        let run_on: String?
+        let precision: String?
+        let days_until: Int?
+        let calendar_basis: String?
+    }
+    struct Evidence: Decodable, Equatable {
+        let source_url: String?
+        let roster_checked_at: String?
+        let source_checked_at: String?
+    }
+    struct Item: Decodable, Equatable {
+        let key: String
+        let status: String?
+        let reason: String?
+        let action: Action?
+        var auctioneer: Auctioneer? = nil
+        var state: State? = nil
+        var schedule: Schedule? = nil
+        /// For the `appearance` item of an ambiguous selection: how many equally ranked appearances it holds.
+        var candidates: Int = 0
+
+        private enum CodingKeys: String, CodingKey { case key, status, reason, action, value, candidates }
+        private struct Anything: Decodable { init(from decoder: Decoder) throws {} }
+
+        init(key: String, status: String? = nil, reason: String? = nil, action: Action? = nil,
+             auctioneer: Auctioneer? = nil, state: State? = nil, schedule: Schedule? = nil, candidates: Int = 0) {
+            self.key = key; self.status = status; self.reason = reason; self.action = action
+            self.auctioneer = auctioneer; self.state = state; self.schedule = schedule; self.candidates = candidates
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.decode(String.self, forKey: .key)
+            status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? nil
+            reason = (try? c.decodeIfPresent(String.self, forKey: .reason)) ?? nil
+            action = (try? c.decodeIfPresent(Action.self, forKey: .action)) ?? nil
+            switch key {
+            case "auctioneer": auctioneer = (try? c.decodeIfPresent(Auctioneer.self, forKey: .value)) ?? nil
+            case "auction_state": state = (try? c.decodeIfPresent(State.self, forKey: .value)) ?? nil
+            case "schedule": schedule = (try? c.decodeIfPresent(Schedule.self, forKey: .value)) ?? nil
+            case "appearance": candidates = ((try? c.decodeIfPresent([Anything].self, forKey: .candidates)) ?? nil)?.count ?? 0
+            default: break
+            }
+        }
+    }
+
+    let form: String
+    let items: [Item]
+    let evidence: Evidence?
+    let price_scope: String?
+
+    private enum CodingKeys: String, CodingKey { case form, items, evidence, price_scope }
+    private struct Lenient: Decodable {
+        let item: Item?
+        init(from decoder: Decoder) throws { item = try? Item(from: decoder) }
+    }
+
+    init(form: String, items: [Item], evidence: Evidence? = nil, price_scope: String? = nil) {
+        self.form = form; self.items = items; self.evidence = evidence; self.price_scope = price_scope
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        form = try c.decode(String.self, forKey: .form)
+        items = ((try? c.decodeIfPresent([Lenient].self, forKey: .items)) ?? nil)?.compactMap(\.item) ?? []
+        evidence = (try? c.decodeIfPresent(Evidence.self, forKey: .evidence)) ?? nil
+        price_scope = (try? c.decodeIfPresent(String.self, forKey: .price_scope)) ?? nil
+    }
+
+    func item(_ key: String) -> Item? { items.first { $0.key == key } }
 }

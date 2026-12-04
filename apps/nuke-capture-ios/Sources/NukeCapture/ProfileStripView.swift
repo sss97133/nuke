@@ -311,6 +311,9 @@ struct ProfileHeaderBlock: View {
     /// Record rows the configuration table has no token for (VIN, interior), drawn inside the same table so
     /// the screen has one table of the car's facts, not two.
     var extraRows: AnyView? = nil
+    /// The auction's measured items (an open lot's counts and estimate, or the reader's auction form items): the
+    /// table's first rows, under their own label.
+    var auctionRows: AnyView? = nil
     /// The title words above this block that open their own token's line items (year, make, model): the table
     /// does not say such a value again, because its door is up there.
     var titleTokens: [VehicleFirstScreen.TitleToken] = []
@@ -339,7 +342,7 @@ struct ProfileHeaderBlock: View {
             )
         }
         chips.append(contentsOf: read.resolvedFacets.hudChips)
-        return stating(chips, gaps: read.strip?.gaps ?? [])
+        return stating(chips, gaps: read.strip?.gaps ?? [], conflicted: conflictedTokens(read: read))
     }
 
     /// The header token a facet chip states. A series chip is the model's cohort key, not a token of its own.
@@ -354,15 +357,27 @@ struct ProfileHeaderBlock: View {
     /// One datum, one statement. Where the read lists a chip's token as not established (a gap), the chip does
     /// not print a value of its own: with the gap's lead (a reading, a claim) it prints that value whole with
     /// its status, and without one it is not drawn.
-    static func stating(_ chips: [ProfileHeaderHUDChip], gaps: [ProfileSection.Gap]) -> [ProfileHeaderHUDChip] {
+    static func stating(_ chips: [ProfileHeaderHUDChip], gaps: [ProfileSection.Gap],
+                        conflicted: Set<String> = []) -> [ProfileHeaderHUDChip] {
         chips.compactMap { chip in
             guard let token = token(for: chip.kind),
                   let gap = gaps.first(where: { tokenDimension(for: $0.dimension) == token }) else { return chip }
+            // A token whose items disagree is said by its table row ("Conflicting evidence"), whatever its lead:
+            // the chip would print one side and the row it replaces is the warning.
+            if conflicted.contains(token) { return nil }
             guard let lead = gap.lead, let value = ItemText.valueText(lead.value) else { return nil }
             let status = lead.status.flatMap { $0.isEmpty || $0 == "established" ? nil : $0 }
             return ProfileHeaderHUDChip(id: chip.id, kind: chip.kind, prefix: chip.prefix, label: value,
                                         subLabel: nil, rpoCode: nil, mark: nil, status: status)
         }
+    }
+
+    /// The header tokens with a conflicting item among their line items (`status == "conflict"`, with or without
+    /// a value). The nothing-twice filters never take such a token's row out of the table: a conflict is not
+    /// removed by deduplication.
+    static func conflictedTokens(read: ProfileRead) -> Set<String> {
+        guard let items = read.masthead?.tokenItems else { return [] }
+        return Set(items.tokens.filter { token in items[token].contains { $0.status == "conflict" } })
     }
 
     /// The table's gap rows: the gaps no chip states. A gap whose lead a chip prints is said once, by the chip.
@@ -404,16 +419,19 @@ struct ProfileHeaderBlock: View {
 
     /// The table's identity rows: the tokens whose value is not already on screen with a door.
     static func tableIdentityTokens(read: ProfileRead, titleTokens: [VehicleFirstScreen.TitleToken], chipLabels: [String]) -> [String] {
-        identityTokens(read: read).filter {
-            door(token: $0, value: identityValue($0, read: read).value, titleTokens: titleTokens, chipLabels: chipLabels) == nil
+        let conflicted = conflictedTokens(read: read)
+        return identityTokens(read: read).filter {
+            conflicted.contains($0)
+                || door(token: $0, value: identityValue($0, read: read).value, titleTokens: titleTokens, chipLabels: chipLabels) == nil
         }
     }
 
     /// The table's facet rows: the strip's facets whose value is not already on screen with a door.
     static func tableFacets(_ strip: ProfileSection.Strip, titleTokens: [VehicleFirstScreen.TitleToken],
-                            chipLabels: [String]) -> [ProfileSection.Facet] {
+                            chipLabels: [String], conflicted: Set<String> = []) -> [ProfileSection.Facet] {
         strip.facets.filter {
-            door(token: tokenDimension(for: $0.dimension), value: $0.label, titleTokens: titleTokens, chipLabels: chipLabels) == nil
+            conflicted.contains(tokenDimension(for: $0.dimension))
+                || door(token: tokenDimension(for: $0.dimension), value: $0.label, titleTokens: titleTokens, chipLabels: chipLabels) == nil
         }
     }
 
@@ -525,10 +543,11 @@ struct ProfileHeaderBlock: View {
             }
             if let strip = read.strip, Self.drawsStripCard(read: read) {
                 let tokens = Self.tableIdentityTokens(read: read, titleTokens: titleTokens, chipLabels: chipLabels)
-                let facets = Self.tableFacets(strip, titleTokens: titleTokens, chipLabels: chipLabels)
+                let facets = Self.tableFacets(strip, titleTokens: titleTokens, chipLabels: chipLabels,
+                                              conflicted: Self.conflictedTokens(read: read))
                 let gaps = Self.tableGaps(strip, chips: headerHUDChips)
                 // With every row already said above and nothing else to hold, the table is not drawn.
-                if !tokens.isEmpty || !facets.isEmpty || strip.odometer != nil || !gaps.isEmpty || extraRows != nil {
+                if !tokens.isEmpty || !facets.isEmpty || strip.odometer != nil || !gaps.isEmpty || extraRows != nil || auctionRows != nil {
                     stripCard(strip, tokens: tokens, facets: facets, gaps: gaps)
                 }
             }
@@ -752,6 +771,13 @@ struct ProfileHeaderBlock: View {
     @ViewBuilder private func stripCard(_ strip: ProfileSection.Strip, tokens: [String],
                                         facets: [ProfileSection.Facet], gaps: [ProfileSection.Gap]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
+            if let auctionRows {
+                Text("AUCTION")
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 4)
+                auctionRows.padding(.bottom, 12)
+            }
             Text("RECORDED CONFIGURATION")
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundStyle(.secondary)
@@ -1348,5 +1374,23 @@ struct IdentityMarkSheet: View {
         readFailed = newItems == nil
         artworkFailed = newArt == nil
         reading = false
+    }
+}
+
+/// The record table's card with rows of its own, for when the profile read draws no table (it failed, or the
+/// record is thin): the same label style and surface, so the rows still read as the table.
+struct VehicleItemTable<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(.caption2, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 4)
+            content()
+        }
+        .nukeCard()
     }
 }

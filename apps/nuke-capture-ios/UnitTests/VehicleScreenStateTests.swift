@@ -497,6 +497,196 @@ final class VehicleScreenStateTests: XCTestCase {
         XCTAssertEqual(ProfileHeaderBlock.tableGaps(strip, chips: []).count, 3)
     }
 
+    // MARK: A conflict is never removed by deduplication
+
+    /// A read whose trim token holds a valued lead beside a conflicting item that carries no value, whose year
+    /// token conflicts, and whose engine facet is established with a conflicting item beside it.
+    private func conflictedRead() throws -> ProfileRead {
+        let json = """
+        {"vehicle_id":"v","viewer":"anon","read_at":"2026-12-04T00:00:00Z","sections":[
+         {"kind":"masthead","year":1965,"make":"Example","model":"Coupe","identity_source":{"year":1965,"make":"Example","model":"Coupe"},
+          "token_items":{
+            "year":[{"key":"year.recorded","facet":"current","value":"1965","status":"claim","sources":[]},
+                    {"key":"year.decode","facet":"decode","value":null,"status":"conflict","sources":[]}],
+            "make":[{"key":"make.recorded","facet":"current","value":"Example","status":"established","sources":[]}],
+            "trim":[{"key":"trim.recorded","facet":"current","value":"Sport","status":"claim","sources":[]},
+                    {"key":"trim.decode","facet":"decode","value":null,"status":"conflict","sources":[]}],
+            "body_style":[{"key":"body_style.recorded","facet":"current","value":"Sport Coupe","status":"claim","sources":[]}],
+            "engine":[{"key":"engine.current.family","facet":"current","value":"V8","status":"established","sources":[]},
+                      {"key":"engine.as_built.engine","facet":"as_built","value":null,"status":"conflict","sources":[]}]}},
+         {"kind":"strip","coverage":{"n":1,"of":3,"grain":"facts attributed","as_of":null},
+          "facets":[{"dimension":"engine","label":"V8","member":{"value":"V8","source":{"kind":"legacy","label":"vehicle record"},"observed_at":null,"trust":0.3}}],
+          "gaps":[{"dimension":"trim","label":"Trim","lead":{"key":"trim.recorded","value":"Sport","status":"claim"}},
+                  {"dimension":"body_style","label":"Body style","lead":{"key":"body_style.recorded","value":"Sport Coupe","status":"claim"}}]}]}
+        """
+        return try JSONDecoder().decode(ProfileRead.self, from: Data(json.utf8))
+    }
+
+    func testAConflictedTokenKeepsItsRowWhateverTheChipsAndTitleSay() throws {
+        let read = try conflictedRead()
+        let strip = try XCTUnwrap(read.strip)
+        let conflicted = ProfileHeaderBlock.conflictedTokens(read: read)
+        XCTAssertEqual(conflicted, ["year", "trim", "engine"])
+
+        func chip(_ kind: ProfileHeaderHUDChip.Kind, _ label: String) -> ProfileHeaderHUDChip {
+            ProfileHeaderHUDChip(id: "facet:\(kind.rawValue):\(label)", kind: kind, prefix: "X", label: label,
+                                 subLabel: nil, rpoCode: nil, mark: nil)
+        }
+        // Gap rows: the trim has a valued lead and a conflicting item with no value. Its chip is not drawn, so the
+        // row that prints "Conflicting evidence" stays; the body style, with no conflict, is said by its chip.
+        let chips = ProfileHeaderBlock.stating([chip(.trimFacet, "Sport"), chip(.bodyFacet, "Coupe")], gaps: strip.gaps,
+                                               conflicted: conflicted)
+        XCTAssertEqual(chips.map(\.kind), [.bodyFacet])
+        XCTAssertEqual(chips.first?.label, "Sport Coupe")
+        XCTAssertEqual(ProfileHeaderBlock.tableGaps(strip, chips: chips).map(\.dimension), ["trim"])
+        // Without the conflict rule the same lead would have replaced the row.
+        let unruled = ProfileHeaderBlock.stating([chip(.trimFacet, "Sport")], gaps: strip.gaps)
+        XCTAssertEqual(ProfileHeaderBlock.tableGaps(strip, chips: unruled).map(\.dimension), ["body_style"])
+
+        // Identity rows: every title word is a door, yet the conflicted year keeps its row; make and model go.
+        let title = VehicleFirstScreen.titleTokens(words: ["1965", "Example", "Coupe"], year: 1965, make: "Example")
+        XCTAssertEqual(ProfileHeaderBlock.identityValue("year", read: read).value, "Conflicting evidence")
+        XCTAssertTrue(ProfileHeaderBlock.tableIdentityTokens(read: read, titleTokens: title, chipLabels: []).contains("year"))
+        XCTAssertFalse(ProfileHeaderBlock.tableIdentityTokens(read: read, titleTokens: title, chipLabels: []).contains("make"))
+
+        // Facet rows: a chip prints the engine's value, yet the conflicted engine keeps its row (and its door to
+        // the items that disagree); with no conflict the chip would have stood in for it.
+        XCTAssertEqual(ProfileHeaderBlock.tableFacets(strip, titleTokens: [], chipLabels: ["V8"], conflicted: conflicted).map(\.dimension), ["engine"])
+        XCTAssertEqual(ProfileHeaderBlock.tableFacets(strip, titleTokens: [], chipLabels: ["V8"]).map(\.dimension), [])
+    }
+
+    // MARK: The estimate row's door matches the estimate's grain
+
+    func testTheEstimateRowOpensEvidenceAtTheEstimatesOwnGrain() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let exact = estimate(at: now.addingTimeInterval(-300), bid: 21_000)
+        let vehicleLevel = estimate(at: now.addingTimeInterval(-120), bid: 21_000)
+        let analogs = [FinishAnalog(url: "https://example.org/lot/1", title: "Example Coupe", closed: "2026-11-01", bid: 20_000,
+                                    finalPrice: 31_000, outcome: "sold")]
+        // The listing-bound estimate carries the analogs its own reader returned, and opens those.
+        let bound = VehicleScreenRules.finishToDraw(episode: exact, episodeAnalogs: analogs, vehicleLevel: vehicleLevel,
+                                                    bid: 21_000, now: now)
+        XCTAssertEqual(bound.map(VehicleScreenRules.finishEvidence), .listingBound(analogs: analogs))
+        // The vehicle-level estimate never borrows the listing's analogs: it opens the heat sheet's own reading,
+        // which says the match to this auction is unconfirmed.
+        let loose = VehicleScreenRules.finishToDraw(episode: nil, episodeAnalogs: analogs, vehicleLevel: vehicleLevel,
+                                                    bid: 21_000, now: now)
+        XCTAssertEqual(loose?.analogs, [])
+        XCTAssertEqual(loose.map(VehicleScreenRules.finishEvidence), .vehicleLevel)
+        // A listing-bound estimate with no analogs is still the listing's: it does not fall to the vehicle's door.
+        XCTAssertEqual(VehicleScreenRules.finishEvidence(MarketFinish(estimate: exact, boundToListing: true)), .listingBound(analogs: []))
+    }
+
+    // MARK: The header's reader-driven auction form
+
+    /// masthead.header_form in the shape vehicle_profile_read returns (auction_header_v1), with example values.
+    private func headerForm(_ form: String, state: String = #"{"offer":"not_established","reported":"upcoming","freshness":"recheck_required","result_kind":"unestablished"}"#,
+                            daysUntil: String = "null") throws -> AuctionHeaderForm {
+        let json = """
+        {"form":"\(form)","version":"auction_header_v1","price_scope":"appearance_only","appearance_id":"a-1",
+         "evidence":{"source_url":"https://example.org/auction-cars?auctionid=1","roster_checked_at":"2026-11-16T15:28:05.379+00:00",
+                     "source_checked_at":"2026-11-16T13:59:00.098Z","source_listing_id":"example-81:1"},
+         "items":[
+          {"key":"auctioneer","origin":"vehicle_events.source_organization_id","status":"source_attributed",
+           "value":{"name":"Example Auto Auctions","role":"auctioneer","logo_url":null,"organization_id":"00000000-0000-4000-8000-0000000000B1"},
+           "action":{"kind":"organization","route":"/org/00000000-0000-4000-8000-0000000000b1"}},
+          {"key":"auction_state","origin":"vehicle_events.event_status","status":"source_reported","value":\(state),
+           "action":{"kind":"sale_inventory","route":"/org/00000000-0000-4000-8000-0000000000b1#source-inventory"}},
+          {"key":"schedule","origin":"vehicle_events.ended_at","status":"source_scheduled",
+           "value":{"lot":"452","run_on":"2026-11-22","sale_key":"example-81","precision":"day","days_until":\(daysUntil),"calendar_basis":"UTC","exact_lot_time":null},
+           "action":{"kind":"sale_inventory","route":"/org/00000000-0000-4000-8000-0000000000b1#source-inventory"}},
+          {"key":"primary_action","origin":"valuation_by_ymm","status":"available",
+           "action":{"kind":"market_comparison","route":"/valuation","parameters":{"make":"Example","year":1957,"model":"Coupe","vehicle_id":"v"}}},
+          {"key":"hammer_estimate","origin":"compute-vehicle-valuation","status":"not_established","value":null,
+           "reason":"qualified_preauction_model_not_connected","action":{"kind":"market_comparison","route":"/valuation"}},
+          {"key":42}]}
+        """
+        return try JSONDecoder().decode(AuctionHeaderForm.self, from: Data(json.utf8))
+    }
+
+    func testTheHeaderTakesTheAuctionFormTheReaderQualified() throws {
+        let zone = ProfileClock.timeZone
+        ProfileClock.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        defer { ProfileClock.timeZone = zone }
+
+        // An elapsed run day the source still reports as upcoming: no sale is inferred from the date passing.
+        let awaiting = try headerForm("auction_awaiting_result")
+        XCTAssertEqual(awaiting.items.map(\.key), ["auctioneer", "auction_state", "schedule", "primary_action", "hammer_estimate"],
+                       "an item that does not decode is left out; the rest stand")
+        let line = try XCTUnwrap(VehicleScreenRules.auctionHeaderLine(awaiting))
+        XCTAssertEqual(line.state, "Result not reported")
+        XCTAssertEqual(line.auctioneer, "Example Auto Auctions")
+        XCTAssertNil(line.logo, "a missing logo remains missing")
+        XCTAssertEqual(line.organizationId, "00000000-0000-4000-8000-0000000000B1")
+        // The run day is a calendar day on the UTC basis the reader declares: lot and day, no time, no countdown.
+        XCTAssertEqual(line.schedule, "Lot 452 · Nov 22, 2026")
+        // The roster check is its own item, with the reader's freshness word.
+        XCTAssertEqual(VehicleScreenRules.auctionRosterRow(awaiting)?.value, "Nov 16, 2026")
+        XCTAssertEqual(VehicleScreenRules.auctionRosterRow(awaiting)?.sub, "recheck required")
+        // The hammer estimate is an unresolved item: a row that opens the comparison, never a number.
+        XCTAssertTrue(VehicleAuctionFormRows.holdsRows(awaiting, canCompare: true))
+        XCTAssertEqual(awaiting.item("hammer_estimate")?.status, "not_established")
+
+        // A future run day on the current roster counts whole days, and only for that form.
+        let ahead = try headerForm("auction_acquisition", state: #"{"offer":"advertised_for_auction","reported":"upcoming","freshness":"current_roster","result_kind":"unestablished"}"#, daysUntil: "3")
+        XCTAssertEqual(VehicleScreenRules.auctionHeaderLine(ahead)?.state, "Advertised for auction")
+        XCTAssertEqual(VehicleScreenRules.auctionHeaderLine(ahead)?.schedule, "Lot 452 · Nov 22, 2026 · in 3 days")
+        XCTAssertEqual(VehicleScreenRules.auctionRosterRow(ahead)?.sub, "current roster")
+        XCTAssertEqual(VehicleScreenRules.auctionHeaderLine(try headerForm("auction_day"))?.state, "Auction day")
+        XCTAssertEqual(VehicleScreenRules.auctionHeaderLine(try headerForm("auction_day", daysUntil: "3"))?.schedule, "Lot 452 · Nov 22, 2026")
+        XCTAssertEqual(VehicleScreenRules.auctionHeaderLine(try headerForm("auction_context"))?.state, "Current offer not established")
+
+        // Reported results stay distinct, and none of them is a price.
+        func result(_ kind: String) throws -> String? {
+            VehicleScreenRules.auctionHeaderLine(try headerForm("auction_result_context",
+                state: "{\"offer\":\"not_established\",\"reported\":\"x\",\"freshness\":\"current_roster\",\"result_kind\":\"\(kind)\"}"))?.state
+        }
+        XCTAssertEqual(try result("reported_sale"), "Reported sold")
+        XCTAssertEqual(try result("reported_unsuccessful"), "Reported not sold")
+        XCTAssertEqual(try result("continued_offer"), "Offer continues")
+        XCTAssertEqual(try result("cancelled"), "Cancelled")
+        XCTAssertEqual(try result("unestablished"), "Result not established")
+
+        // Several equally ranked appearances: none is chosen, so no auctioneer, day or roster row is drawn.
+        let tied = try JSONDecoder().decode(AuctionHeaderForm.self, from: Data(#"{"form":"appearance_selection","price_scope":"withheld","items":[{"key":"appearance","status":"ambiguous","candidates":[{"id":"a"},{"id":"b"},{"id":"c"}]}]}"#.utf8))
+        XCTAssertEqual(VehicleScreenRules.auctionHeaderLine(tied), AuctionHeaderLine(state: "3 auction appearances on record"))
+        XCTAssertNil(VehicleScreenRules.auctionRosterRow(tied))
+        XCTAssertFalse(VehicleAuctionFormRows.holdsRows(tied, canCompare: true))
+
+        // No form, or one this build does not know, leaves the header as it was.
+        XCTAssertNil(VehicleScreenRules.auctionHeaderLine(nil))
+        XCTAssertNil(VehicleScreenRules.auctionHeaderLine(AuctionHeaderForm(form: "something_new", items: [])))
+    }
+
+    func testAMalformedHeaderFormNeverFailsTheProfileRead() throws {
+        let read: (String) throws -> ProfileRead = { form in
+            try JSONDecoder().decode(ProfileRead.self, from: Data("""
+            {"vehicle_id":"v","viewer":"anon","read_at":"2026-12-04T00:00:00Z","sections":[
+             {"kind":"masthead","year":null,"make":null,"model":null,"identity_source":{},"header_form":\(form)}]}
+            """.utf8))
+        }
+        XCTAssertNil(try read("null").masthead?.headerForm)
+        XCTAssertNil(try read("[1,2,3]").masthead?.headerForm)
+        XCTAssertNil(try read(#"{"items":"x"}"#).masthead?.headerForm)
+        XCTAssertEqual(try read(#"{"form":"auction_day","items":"x"}"#).masthead?.headerForm?.items, [])
+        XCTAssertEqual(try read(#"{"form":"auction_day","items":[{"key":"schedule","value":"x"}]}"#).masthead?.headerForm?.item("schedule")?.schedule, nil)
+    }
+
+    // MARK: The lot's counts as table rows
+
+    func testTheLotsCountsAreTableRowsAndNoBidsIsSaidOnce() throws {
+        let json = #"{"vehicle_id":"00000000-0000-4000-8000-0000000000a1","bids":0,"bids_24h":0,"bidders":0,"comments":2,"comments_24h":2,"questions":0,"seller_replies":0,"thread_read_at":"2026-12-04T18:00:00Z","views":273,"watchers":60,"watch_rate":0.22,"page_read_at":"2026-12-04T18:30:00Z"}"#
+        let e = try JSONDecoder().decode(CardLotEngagement.self, from: Data(json.utf8))
+        // The banner said "No bids yet": the rows do not answer with Bids 0 and Bidders 0.
+        XCTAssertEqual(VehicleMarketBlock.itemRows(e, stateSaysNoBids: true).map(\.key), ["views", "comments", "watchers"])
+        XCTAssertEqual(VehicleMarketBlock.itemRows(e, stateSaysNoBids: false).map(\.key), ["views", "bids", "bidders", "comments", "watchers"])
+        XCTAssertEqual(VehicleMarketBlock.itemRows(e, stateSaysNoBids: true).first?.value, "273")
+        // No counts and no estimate: the table gets no auction rows.
+        XCTAssertEqual(VehicleMarketBlock.itemRows(nil, stateSaysNoBids: false), [])
+        XCTAssertFalse(VehicleMarketRows.holdsRows(engagement: nil, finish: nil, bannerSaysNoBids: false))
+        XCTAssertTrue(VehicleMarketRows.holdsRows(engagement: e, finish: nil, bannerSaysNoBids: true))
+    }
+
     func testNoBidsIsSaidOnceInTheMarketBlock() throws {
         let json = #"{"vehicle_id":"00000000-0000-4000-8000-0000000000a1","bids":0,"bids_24h":0,"bidders":0,"comments":2,"comments_24h":2,"questions":0,"seller_replies":0,"thread_read_at":"2026-12-04T18:00:00Z","views":273,"watchers":60,"watch_rate":0.22,"page_read_at":"2026-12-04T18:30:00Z"}"#
         let e = try JSONDecoder().decode(CardLotEngagement.self, from: Data(json.utf8))

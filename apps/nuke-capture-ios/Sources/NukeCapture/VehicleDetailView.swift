@@ -564,9 +564,15 @@ struct VehicleDetailView: View {
     @State private var provenanceDrill: SpecDrill?          // spec value → its source
     @State private var cohortTarget: CohortDrill?           // identity chip → its market cohort
     @State private var workLaborRoute: WorkLaborRoute?
-    /// The market block's verdict: an open lot was found on the live board, and the venue it drew.
-    @State private var marketLive = false
-    @State private var marketVenue: String?
+    /// Where the car stands on the market (open lot, counts, estimate, seller): one read, drawn by the header's
+    /// banner, the seller row and the record table.
+    @State private var market = VehicleMarketRead()
+    /// An open lot was found on the live board.
+    private var marketLive: Bool { market.lot != nil }
+    /// The venue or auctioneer the banner drew, so no other row names it again.
+    private var marketVenue: String? { market.venueName ?? (auctionFormShown ? auctionLine?.auctioneer : nil) }
+    /// The auctioneer's page is open (from the header's auction form or its roster row).
+    @State private var auctioneerShown = false
     /// The title word whose line items are open.
     @State private var titleTokenDrill: TokenDrill?
     /// The header tokens the read carries line items for: the title words that are doors.
@@ -583,7 +589,7 @@ struct VehicleDetailView: View {
             year: vehicle?.year, make: vehicle?.make)
     }
     /// The day the open lot was listed (the board's listed_at): the one listing event that is not a past event.
-    @State private var marketListedDay: String?
+    private var marketListedDay: String? { market.listedDay }
     /// The arbitrated pulse row as the market block's refresh signal: a new bid, end or state reads the lot again.
     private var marketRefreshKey: String {
         guard let pulse else { return "" }
@@ -903,20 +909,14 @@ struct VehicleDetailView: View {
                         loadState
                         // History belongs to the vehicle's identity. Keep the barcode and its
                         // full calendar together, directly below the hero's price claim.
-                        liveAuctionBanner
-                        // The cards from the market block down to the actors sit close together: one container, so
+                        // Where the car stands on the market is the header's own form: live, time left, the bid and
+                        // the venue's mark once (or the reader's auction form). Its measured items are rows of the
+                        // record table below; there is no market card.
+                        liveAuctionBanner.id("market")
+                        // The cards from the price line down to the actors sit close together: one container, so
                         // their glass is sampled once and reads as one material.
                         GlassEffectContainer(spacing: 0) {
                         VStack(alignment: .leading, spacing: 0) {
-                        // Where the car stands on the market: state first (live, time left, the bid), the venue's
-                        // mark once, the lot's measured figures, the seller. One block, so none of it is said twice.
-                        VehicleMarketBlock(vehicleId: vehicleId, stateShownAbove: liveStripShown,
-                                           refreshKey: marketRefreshKey) { live, venue, listedDay in
-                            marketLive = live
-                            marketVenue = venue
-                            marketListedDay = listedDay
-                        }
-                        .id("market")
                         priceHeadline
                         buildInstrument.id("history")
                         heroActionRow
@@ -924,12 +924,24 @@ struct VehicleDetailView: View {
                             VehicleBuyerNextStep(vehicleId: vehicleId).id("buyer")
                         }
                         VehicleWorkingConceptLinks(vehicleId: vehicleId, accountID: saveSession.viewerId)
+                        // The seller heads the strip: a row on the page, so its bubble is real glass.
+                        if let seller = market.seller {
+                            VehicleSellerRow(seller: seller)
+                                .padding(.horizontal, NukeSpace.lg)
+                                .padding(.vertical, NukeSpace.sm)
+                        }
                         profileHeaderBlock
                         // The organizations behind the vehicle (owner, consigner, shop), each a door to its measures.
                         // The seller and the venue the market block drew are not repeated here.
                         VehicleActorLinks(vehicleId: vehicleId, sellerShownElsewhere: true, venueShownElsewhere: marketVenue)
                             .id("actors")
                         }
+                        }
+                        .task(id: vehicleId) { await market.follow(vehicleId) }
+                        // The first value is the load above; a later one is a live update the screen heard.
+                        .task(id: marketRefreshKey) { await market.heard() }
+                        .sheet(isPresented: $auctioneerShown) {
+                            if let route = auctioneerRoute { NavigationStack { ActorProfileView(route: route) } }
                         }
                         // Comment compass — 2D map of auction comment sentiment
                         commentCompassSection
@@ -1294,10 +1306,18 @@ struct VehicleDetailView: View {
     // its source and clock, closed by its coverage sentence. The headline price leads the first
     // screen instead (priceHeadline), so it is stated once.
     @ViewBuilder private var profileHeaderBlock: some View {
+        let rows = auctionRows
+        // The record table takes the auction's rows when it draws; a failed or thin profile read must not cost
+        // the lot its counts, so the same table is then drawn with those rows alone.
+        let tableDraws = profile.map { ProfileHeaderBlock.drawsStripCard(read: $0) } ?? false
+        if let rows, !tableDraws {
+            VehicleItemTable(title: "AUCTION") { rows }
+        }
         if let read = profile {
             ProfileHeaderBlock(vehicleId: vehicleId, read: read,
                                extraRows: detailsFolded && !foldedSpecs.isEmpty
                                    ? AnyView(ForEach(foldedSpecs) { specRow($0) }) : nil,
+                               auctionRows: tableDraws ? rows : nil,
                                // The hero's title words that open their own line items: the table does not
                                // repeat a value that has its door up there.
                                titleTokens: heroTitleTokens.filter { titleTokenDoors.contains($0.dimension) })
@@ -1819,27 +1839,70 @@ struct VehicleDetailView: View {
                 .background(Color.red.opacity(0.06))
                 .overlay(alignment: .bottom) { Divider() }
         } else if let p = pulse, p.is_live {
-            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                HStack(spacing: 8) {
-                    Circle().fill(.red).frame(width: 8, height: 8)
-                        .opacity(Int(ctx.date.timeIntervalSinceReferenceDate) % 2 == 0 ? 1 : 0.35)
-                    Text("LIVE").font(.caption2.weight(.heavy)).foregroundStyle(.red)
-                    Text(p.headline_label ?? "Current Bid").font(.caption2).foregroundStyle(.secondary)
-                    Text(VehicleLiveBanner.bid(p.headline_amount))
-                        .font(.title3.weight(.bold)).monospacedDigit()
-                        .foregroundStyle(NukeDisplay.money(p.headline_amount) == nil ? Color.secondary : Color.primary)
-                    Spacer(minLength: 8)
-                    if let ends = p.endsAtDate {
-                        // Red always, the same pill as the Explore card's clock (d/h/m/s, never "2880:00").
-                        NukePill(text: VehicleLiveBanner.countdown(ends, now: ctx.date), icon: "clock",
-                                 textColor: Color.red)
-                    }
-                }
+            // The arbitrated pulse: its bid and end, with the venue's mark once when the market read knows it.
+            VehicleLiveStateStrip(bidText: VehicleLiveBanner.bid(p.headline_amount),
+                                  bidKnown: NukeDisplay.money(p.headline_amount) != nil,
+                                  bidLabel: (p.headline_label ?? "Current Bid").lowercased(),
+                                  ends: p.endsAtDate, venueName: market.venueName)
                 .padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.red.opacity(0.06))
                 .overlay(alignment: .bottom) { Divider() }
-            }
+        } else if let lot = market.lot {
+            // An open lot the live board holds and the pulse has not arbitrated: the same banner form.
+            // The card's own words for a lot with no bid recorded (ExplorePriceRail).
+            VehicleLiveStateStrip(bidText: NukeDisplay.money(lot.currentBid) ?? "No bids yet",
+                                  bidKnown: NukeDisplay.money(lot.currentBid) != nil,
+                                  ends: lot.endsAtDate, noReserve: lot.noReserve, venueName: market.venueName)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.red.opacity(0.06))
+                .overlay(alignment: .bottom) { Divider() }
+        } else if let line = auctionLine {
+            // The auction form the profile reader qualified (masthead.header_form): day precision, no price.
+            Button { auctioneerShown = auctioneerRoute != nil } label: { VehicleAuctionFormStrip(line: line) }
+                .buttonStyle(.plain)
+                .disabled(auctioneerRoute == nil)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(Color.secondary.opacity(0.06))
+                .overlay(alignment: .bottom) { Divider() }
+                .accessibilityIdentifier("vehicle.auction.form")
         }
+    }
+
+    /// The header's words for the reader-qualified auction form, when the read carries one this build knows.
+    private var auctionLine: AuctionHeaderLine? {
+        VehicleScreenRules.auctionHeaderLine(profile?.masthead?.headerForm)
+    }
+    /// The banner is drawing the reader's auction form (no live listing, pulse or open lot took the banner).
+    private var auctionFormShown: Bool {
+        auctionLine != nil && liveListing?.isLive != true && pulse?.is_live != true && market.lot == nil
+    }
+    private var auctioneerRoute: ActorRoute? {
+        guard let line = auctionLine, let id = line.organizationId else { return nil }
+        return ActorRoute(kind: "organization", id: id.lowercased(), name: line.auctioneer)
+    }
+    /// The banner printed "No bids yet" (the open-lot form, with no bid recorded): the table does not answer
+    /// with "Bids 0".
+    private var bannerSaysNoBids: Bool {
+        guard liveListing?.isLive != true, pulse?.is_live != true, let lot = market.lot else { return false }
+        return NukeDisplay.money(lot.currentBid) == nil
+    }
+    /// The auction's measured items for the record table: the open lot's counts and estimate, else the
+    /// reader-qualified form's items the banner does not say.
+    private var auctionRows: AnyView? {
+        if let lot = market.lot,
+           VehicleMarketRows.holdsRows(engagement: market.engagement, finish: market.finish, bannerSaysNoBids: bannerSaysNoBids) {
+            return AnyView(VehicleMarketRows(lot: lot, engagement: market.engagement, finish: market.finish,
+                                             bannerSaysNoBids: bannerSaysNoBids))
+        }
+        if market.lot == nil, let form = profile?.masthead?.headerForm,
+           VehicleAuctionFormRows.holdsRows(form, canCompare: cohortDrillAction() != nil) {
+            return AnyView(VehicleAuctionFormRows(form: form,
+                                                  onOpenAuctioneer: auctioneerRoute != nil ? { auctioneerShown = true } : nil,
+                                                  onCompare: cohortDrillAction()))
+        }
+        return nil
     }
 
     // SALE HISTORY — the real transacted record, deduped so duplicate ingest rows of the

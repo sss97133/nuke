@@ -86,9 +86,80 @@ enum VehicleScreenRules {
     /// Without one (measured 2026-12-04: it answers for the lots the vehicle-keyed board withholds, and holds no
     /// row for most others), the vehicle-keyed board's estimate is drawn, marked as not bound to the listing so
     /// the block says so, as the heat sheet does.
-    static func finishToDraw(episode: FinishEstimate?, vehicleLevel: FinishEstimate?, bid: Double?, now: Date) -> MarketFinish? {
-        if let bound = currentFinish(episode, bid: bid, now: now) { return MarketFinish(estimate: bound, boundToListing: true) }
+    static func finishToDraw(episode: FinishEstimate?, episodeAnalogs: [FinishAnalog] = [], vehicleLevel: FinishEstimate?,
+                             bid: Double?, now: Date) -> MarketFinish? {
+        if let bound = currentFinish(episode, bid: bid, now: now) {
+            return MarketFinish(estimate: bound, boundToListing: true, analogs: episodeAnalogs)
+        }
         return currentFinish(vehicleLevel, bid: bid, now: now).map { MarketFinish(estimate: $0, boundToListing: false) }
+    }
+
+    /// "2026-11-22" as "Nov 22, 2026", read and printed on the UTC calendar the reader declares for a run day.
+    static func runDayText(_ day: String?) -> String? {
+        guard let day, let n = dayNumber(day) else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        f.dateFormat = "MMM d, yyyy"
+        return f.string(from: Date(timeIntervalSince1970: Double(n) * 86_400))
+    }
+
+    /// The existing header's words for the auction form the reader qualified (masthead.header_form). The forms
+    /// are day-precision and carry no bid: no live mark, no clock in seconds, no price. An ambiguous selection
+    /// names no appearance, auctioneer or day. A form this build does not know draws nothing.
+    static func auctionHeaderLine(_ form: AuctionHeaderForm?) -> AuctionHeaderLine? {
+        guard let form else { return nil }
+        let state: String
+        switch form.form {
+        case "auction_acquisition": state = "Advertised for auction"
+        case "auction_day": state = "Auction day"
+        case "auction_awaiting_result": state = "Result not reported"
+        case "auction_result_context":
+            switch form.item("auction_state")?.state?.result_kind {
+            case "reported_sale": state = "Reported sold"
+            case "reported_unsuccessful": state = "Reported not sold"
+            case "continued_offer": state = "Offer continues"
+            case "cancelled": state = "Cancelled"
+            default: state = "Result not established"
+            }
+        case "auction_context": state = "Current offer not established"
+        case "appearance_selection":
+            let n = form.item("appearance")?.candidates ?? 0
+            return AuctionHeaderLine(state: n >= 2 ? "\(n) auction appearances on record" : "Several auction appearances on record")
+        default: return nil
+        }
+        let who = form.item("auctioneer")?.auctioneer
+        let when = form.item("schedule")?.schedule
+        var parts: [String] = []
+        if let lot = NukeDisplay.text(when?.lot) { parts.append("Lot \(lot)") }
+        if let day = runDayText(when?.run_on) { parts.append(day) }
+        if form.form == "auction_acquisition", let days = when?.days_until, days > 0 {
+            parts.append(days == 1 ? "in 1 day" : "in \(days) days")
+        }
+        return AuctionHeaderLine(state: state, auctioneer: NukeDisplay.text(who?.name),
+                                 logo: NukeDisplay.text(who?.logo_url).flatMap { URL(string: $0) },
+                                 organizationId: NukeDisplay.text(who?.organization_id),
+                                 schedule: parts.isEmpty ? nil : parts.joined(separator: " · "))
+    }
+
+    /// The roster check behind the form, as a table row: the day the auctioneer's roster was last checked and
+    /// whether the reader asks for a recheck. Nil when the form carries no check clock.
+    static func auctionRosterRow(_ form: AuctionHeaderForm?) -> (value: String, sub: String?)? {
+        guard let form, form.form != "appearance_selection",
+              let day = ProfileClock.day(form.evidence?.roster_checked_at) else { return nil }
+        let sub: String?
+        switch form.item("auction_state")?.state?.freshness {
+        case "recheck_required": sub = "recheck required"
+        case "current_roster": sub = "current roster"
+        default: sub = nil
+        }
+        return (day, sub)
+    }
+
+    /// The door behind the estimate row, chosen by the estimate's grain: a listing-bound estimate opens its own
+    /// analogs and never the vehicle-keyed ones; a vehicle-level estimate opens the heat sheet's reading.
+    static func finishEvidence(_ finish: MarketFinish) -> FinishEvidence {
+        finish.boundToListing ? .listingBound(analogs: finish.analogs) : .vehicleLevel
     }
 
     /// The seller's selling measures as one short line, from actor_profile_read's "Selling" section. Counts, not
@@ -159,9 +230,29 @@ enum VehicleScreenRules {
 }
 
 /// A finish estimate and whether its reader bound it to the open lot's listing.
-struct MarketFinish: Equatable {
+struct MarketFinish: Equatable, Identifiable {
     let estimate: FinishEstimate
     let boundToListing: Bool
+    /// The comparable finishes the listing-bound reader returned with its estimate; empty for the vehicle-level one.
+    var analogs: [FinishAnalog] = []
+    var id: String { "\(boundToListing)|\(estimate.estimate)|\(estimate.low)|\(estimate.high)" }
+}
+
+/// The header's words for a reader-qualified auction form: the reported state, the auctioneer and the run day.
+struct AuctionHeaderLine: Equatable {
+    let state: String
+    var auctioneer: String? = nil
+    var logo: URL? = nil
+    var organizationId: String? = nil
+    var schedule: String? = nil
+}
+
+/// What the estimate row opens: the evidence at the estimate's own grain.
+enum FinishEvidence: Equatable {
+    /// The listing's own estimate: its grade, comparable cutoff and the analogs that reader returned.
+    case listingBound(analogs: [FinishAnalog])
+    /// The vehicle-keyed estimate: the heat sheet, which says its match to this auction is unconfirmed.
+    case vehicleLevel
 }
 
 /// One row of get_seller_stats: a Bring a Trailer handle's sold bat_listings rows. Not every sale the ledger
@@ -174,41 +265,11 @@ struct SellerRecord: Decodable, Equatable {
     let last_sale: String?
 }
 
-// MARK: The block
+// MARK: The market read
 
-struct VehicleMarketBlock: View {
-    let vehicleId: String
-    /// The screen already draws a live strip above (the owner's own listing, or the arbitrated pulse): the state
-    /// line is not said twice.
-    var stateShownAbove = false
-    /// Changes when the screen hears of a live update for this car (its arbitrated pulse row): the lot is read again.
-    var refreshKey: String = ""
-    /// Reports whether an open lot was found, the venue this block drew (so no other row names it again) and
-    /// the day the open lot was listed (so the screen holds that one listing event out of the past events).
-    var onState: (_ live: Bool, _ venue: String?, _ listedDay: String?) -> Void = { _, _, _ in }
-
-    @State private var heldLot: LiveAuction?
-    @State private var engagement: CardLotEngagement?
-    @State private var heldFinish: MarketFinish?
-    @State private var seller: Seller?
-    @State private var loaded = false
-    /// The clock the block was last checked at; moving it redraws the block so the checks below run again.
-    @State private var checkedAt = ServerClock.now()
-    @State private var finishReadAt = Date.distantPast
-
-    /// The lot, while its end is still ahead of the clock.
-    private var lot: LiveAuction? {
-        guard let heldLot, VehicleScreenRules.lotIsOpen(endsAt: heldLot.endsAtDate, now: max(checkedAt, ServerClock.now())) else { return nil }
-        return heldLot
-    }
-    /// The estimate, while it is recent and was made at the bid shown.
-    private var finish: MarketFinish? {
-        guard let heldFinish, let lot,
-              VehicleScreenRules.currentFinish(heldFinish.estimate, bid: lot.currentBid, now: max(checkedAt, ServerClock.now())) != nil
-        else { return nil }
-        return heldFinish
-    }
-
+/// The rules and reads the market items share. The items are drawn by the screen's existing header (the live
+/// banner) and its record table: there is no market card.
+enum VehicleMarketBlock {
     struct Seller: Equatable {
         let handle: String
         let route: ActorRoute?
@@ -231,111 +292,8 @@ struct VehicleMarketBlock: View {
         VehicleScreenRules.sellingLine(selling) ?? record.flatMap(VehicleScreenRules.sellerLine)
     }
 
-    /// The venue of the open lot. A car that is not on offer gets no venue mark here: its sale price line
-    /// already carries the venue's mark.
-    private var venueName: String? {
-        guard let lot else { return nil }
-        return VehicleScreenRules.venueName(listingURL: lot.listingUrl) ?? (seller != nil ? "Bring a Trailer" : nil)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let lot {
-                VStack(alignment: .leading, spacing: 10) {
-                    if !stateShownAbove { stateLine(lot) } else if let venueName { venueMark(venueName) }
-                    if let engagement, !engagement.isEmpty { figures(engagement) }
-                    if let finish { finishLine(finish) }
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .nukeSurface()
-                .padding(.horizontal, 16)
-                .padding(.vertical, NukeSpace.sm)
-                .accessibilityIdentifier("vehicle.market")
-            }
-            // The seller is a row of its own, on the page and not inside the card's glass: glass laid on glass
-            // draws as a flat disc, and the bubble is the same glass as the action bar.
-            if let seller {
-                sellerLine(seller)
-                    .padding(.horizontal, NukeSpace.lg)
-                    .padding(.vertical, NukeSpace.sm)
-            }
-        }
-        .task(id: vehicleId) {
-            await load()
-            await keepCurrent()
-        }
-        .task(id: refreshKey) {
-            // The first value is the load above; a later one is a live update the screen heard.
-            guard loaded else { return }
-            await refreshLot(maxAge: 5)
-        }
-    }
-
-    // Live · time left · the bid, and the venue's mark once at the trailing edge.
-    private func stateLine(_ lot: LiveAuction) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { ctx in
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Circle().fill(.red).frame(width: 8, height: 8)
-                        .opacity(Int(ctx.date.timeIntervalSinceReferenceDate) % 2 == 0 ? 1 : 0.35)
-                    Text("LIVE").font(.caption2.weight(.heavy)).foregroundStyle(.red)
-                    if let ends = lot.endsAtDate {
-                        // Red always, the same pill as the Explore card's clock.
-                        NukePill(text: VehicleLiveBanner.countdown(ends, now: ServerClock.now(ctx.date)), icon: "clock",
-                                 textColor: Color.red)
-                            .accessibilityIdentifier("vehicle.market.countdown")
-                    }
-                    Spacer(minLength: 8)
-                    if let venueName { venueMark(venueName) }
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    // The card's own words for a lot with no bid recorded (ExplorePriceRail).
-                    Text(NukeDisplay.money(lot.currentBid) ?? "No bids yet")
-                        .font(.title3.weight(.bold)).monospacedDigit()
-                        .foregroundStyle(NukeDisplay.money(lot.currentBid) == nil ? Color.secondary : Color.primary)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .accessibilityIdentifier("vehicle.market.bid")
-                    if NukeDisplay.money(lot.currentBid) != nil {
-                        Text("current bid").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if lot.noReserve { Text("No reserve").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
-                }
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("vehicle.market.state")
-    }
-
-    @ViewBuilder private func venueMark(_ name: String) -> some View {
-        if let url = VehicleFirstScreen.sourceMarkURL(label: name) {
-            NukeSourceLogo(url: url, name: name, height: 22, plainFallback: true)
-                .font(.caption.weight(.semibold))
-                .accessibilityIdentifier("vehicle.market.venue")
-        } else {
-            Text(name).font(.caption.weight(.semibold)).accessibilityIdentifier("vehicle.market.venue")
-        }
-    }
-
-    // The lot's own counts, each a cell; the clock they were read at underneath.
-    private func figures(_ e: CardLotEngagement) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 0) {
-                if let views = e.views { cell("Views", views.formatted(), nil) }
-                ForEach(Self.figureCells(e, stateSaysNoBids: !stateShownAbove && lot?.currentBid == nil)) { c in
-                    cell(c.label, c.value, c.sub)
-                }
-            }
-            if let read = ProfileClock.date(e.pageReadAt ?? e.threadReadAt) {
-                Text("Read from the listing \(read.formatted(.relative(presentation: .named)))")
-                    .font(.caption2).foregroundStyle(.tertiary)
-            }
-        }
-        .accessibilityIdentifier("vehicle.market.figures")
-    }
-
-    /// The lot's cells, less the two that would repeat the state line: with "No bids yet" printed above and the
-    /// thread agreeing (no bid read), "Bids 0" and "Bidders 0" say it again.
+    /// The lot's thread and page cells, less the two that would repeat the banner: with "No bids yet" printed
+    /// above and the thread agreeing (no bid read), "Bids 0" and "Bidders 0" say it again.
     /// A cell its reader has nothing for (the card's dash) is not drawn here at all.
     static func figureCells(_ e: CardLotEngagement, stateSaysNoBids: Bool) -> [CardLotEngagement.Cell] {
         let read = e.cells.filter { $0.value != "–" }
@@ -343,111 +301,16 @@ struct VehicleMarketBlock: View {
         return read.filter { $0.key != "bids" && $0.key != "bidders" }
     }
 
-    private func cell(_ label: String, _ value: String, _ sub: String?) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit()
-            Text(label).font(.caption2).foregroundStyle(.secondary)
-            if let sub { Text(sub).font(.caption2).foregroundStyle(.tertiary).lineLimit(1).minimumScaleFactor(0.8) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func finishLine(_ drawn: MarketFinish) -> some View {
-        let f = drawn.estimate
-        let money: (Double) -> String = { $0.formatted(.currency(code: "USD").precision(.fractionLength(0))) }
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Text("Estimated finish").font(.caption).foregroundStyle(.secondary)
-                Text(money(f.estimate)).font(.subheadline.weight(.semibold)).monospacedDigit()
-                Text("\(money(f.low)) to \(money(f.high))").font(.caption).foregroundStyle(.secondary).monospacedDigit()
-            }
-            if let sentence = NukeDisplay.text(f.sentence) {
-                Text(sentence).font(.caption2).foregroundStyle(.tertiary)
-            }
-            if !drawn.boundToListing {
-                // The heat sheet's own words for the vehicle-keyed estimate (ExplorePriceRail).
-                Text("Vehicle-level estimate; its match to this auction is unconfirmed.")
-                    .font(.caption2).foregroundStyle(.tertiary)
-                    .accessibilityIdentifier("vehicle.market.finish.unbound")
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("vehicle.market.finish")
-    }
-
-    // The seller: a glass bubble, the handle, their recorded sales. The line opens the actor's page.
-    @ViewBuilder private func sellerLine(_ s: Seller) -> some View {
-        let row = HStack(spacing: 12) {
-            VehicleSellerBubble(handle: s.handle, avatar: s.avatar)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("@" + s.handle).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text("Seller").font(.caption).foregroundStyle(.secondary).layoutPriority(1)
-                }
-                if let words = Self.sellerWords(record: s.record, selling: s.selling) {
-                    // One line, whole: the line is short by rule, and shrinks before it would wrap or cut.
-                    Text(words).font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .accessibilityIdentifier("vehicle.market.seller.record")
-                }
-            }
-            Spacer(minLength: 4)
-            if s.route != nil { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
-        }
-        .contentShape(Rectangle())
-        if let route = s.route {
-            NavigationLink { ActorProfileView(route: route) } label: { row }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("vehicle.market.seller")
-        } else {
-            row.accessibilityIdentifier("vehicle.market.seller")
-        }
-    }
-
-    private func load() async {
-        heldLot = nil; engagement = nil; heldFinish = nil; seller = nil; loaded = false
-        async let board = try? LiveBoard.fetch(maxAge: 30)
-        async let who = Self.readSeller(vehicleId: vehicleId)
-        let open = (await board)?.open(at: ServerClock.now())
-            .first { $0.id.caseInsensitiveCompare(vehicleId) == .orderedSame }
-        guard !Task.isCancelled else { return }
-        heldLot = open
-        seller = await who
-        checkedAt = ServerClock.now()
-        loaded = true
-        report()
-        if let open { await readFigures(for: open) }
-        // The fuller selling measure takes a second or more; the block is already drawn when it lands.
-        if let route = seller?.route, let selling = await Self.readSelling(route), !Task.isCancelled {
-            seller?.selling = selling
-        }
-    }
-
-    private func report() {
-        onState(lot != nil, venueName, VehicleScreenRules.utcDay(lot?.listedAtDate))
+    /// The lot's counts as rows of the record table, in reading order: views first, then the cells above.
+    static func itemRows(_ e: CardLotEngagement?, stateSaysNoBids: Bool) -> [CardLotEngagement.Cell] {
+        guard let e, !e.isEmpty else { return [] }
+        let views = e.views.map { [CardLotEngagement.Cell(key: "views", label: "Views", value: $0.formatted(), sub: nil)] } ?? []
+        return views + figureCells(e, stateSaysNoBids: stateSaysNoBids)
     }
 
     /// How old the lot's counts may be on this screen. The shared reader keeps a row for an hour for the cards;
     /// a screen following a live lot asks for one no older than its own refresh.
     static let liveFiguresMaxAge: TimeInterval = 25
-
-    /// The lot's counts and its estimate, for the lot as just read. The counts carry their own read clock
-    /// (page_read_at), which is what the block prints.
-    private func readFigures(for open: LiveAuction, estimate wanted: Bool = true) async {
-        async let e = CardEngagementReads.row(UUID(uuidString: vehicleId), maxAge: Self.liveFiguresMaxAge)
-        if wanted {
-            async let f = Self.readFinish(for: open)
-            let estimate = await f
-            guard !Task.isCancelled else { return }
-            heldFinish = estimate
-            finishReadAt = ServerClock.now()
-        }
-        let figures = await e
-        guard !Task.isCancelled else { return }
-        if let figures { engagement = figures }
-        checkedAt = ServerClock.now()
-    }
 
     /// The estimate for this lot: the listing-bound reader's when the lot's link is one it reads and it holds
     /// one, else the vehicle-keyed board's (marked as not bound to the listing).
@@ -455,53 +318,13 @@ struct VehicleMarketBlock: View {
         // No estimate is current for a lot with no bid: nothing to ask for.
         guard let bid = open.currentBid, bid.isFinite, bid > 0 else { return nil }
         async let board = FinishBoard.fetch()
-        var episode: FinishEstimate?
+        var episode: EpisodeFinish?
         if let url = open.listingUrl, EpisodeFinish.canonicalListing(url) != nil {
-            episode = (try? await EpisodeFinish.read(vehicleId: open.id, listingURL: url))?.estimate
+            episode = try? await EpisodeFinish.read(vehicleId: open.id, listingURL: url)
         }
         let vehicleLevel = (await board)?.currentEstimate(for: open.id, bid: bid)
-        return VehicleScreenRules.finishToDraw(episode: episode, vehicleLevel: vehicleLevel, bid: bid, now: ServerClock.now())
-    }
-
-    /// For a car opened with an open lot: read it again every half minute and at its recorded end, so a new bid,
-    /// a moved end or a close reaches the block (and the screen's own state) without the screen being reopened.
-    /// The board can record a late-bid extension after the old end has passed, so the reads go on for ten minutes
-    /// after the lot was last seen open; a lot that reappears is drawn as open again.
-    private func keepCurrent() async {
-        guard heldLot != nil else { return }
-        var lastOpen = ServerClock.now()
-        while !Task.isCancelled {
-            let now = ServerClock.now()
-            if lot != nil { lastOpen = now } else if now.timeIntervalSince(lastOpen) > 600 { return }
-            let untilEnd = lot?.endsAtDate.map { $0.timeIntervalSince(now) + 1 } ?? 30
-            try? await Task.sleep(for: .seconds(min(30, max(1, untilEnd))))
-            guard !Task.isCancelled else { return }
-            await refreshLot(maxAge: 10)
-        }
-    }
-
-    /// Reads the board again. A board that answers without this car as an open lot closes the block's lot; a
-    /// read that fails keeps the snapshot, whose open state is still decided by the clock when drawn.
-    private func refreshLot(maxAge: TimeInterval) async {
-        let board = try? await LiveBoard.fetch(maxAge: maxAge)
-        guard !Task.isCancelled else { return }
-        let now = ServerClock.now()
-        if let board {
-            let open = board.open(at: now).first { $0.id.caseInsensitiveCompare(vehicleId) == .orderedSame }
-            let changed = open?.currentBid != heldLot?.currentBid || open?.endsAtDate != heldLot?.endsAtDate
-            heldLot = open
-            if open == nil { heldFinish = nil }
-            checkedAt = now
-            report()
-            // A new bid or end reads the figures again; so does an estimate that has gone stale at the same bid,
-            // at most every two minutes.
-            let stale = finish == nil && (open?.currentBid ?? 0) > 0 && now.timeIntervalSince(finishReadAt) > 120
-            // The counts (bids, bidders, comments, watchers) move without the bid moving: read on every pass.
-            if let open { await readFigures(for: open, estimate: changed || stale) }
-        } else {
-            checkedAt = now
-            report()
-        }
+        return VehicleScreenRules.finishToDraw(episode: episode?.estimate, episodeAnalogs: episode?.analogs ?? [],
+                                               vehicleLevel: vehicleLevel, bid: bid, now: ServerClock.now())
     }
 
     /// The Bring a Trailer seller handle the record carries, the identity it opens, and its recorded sales.
@@ -547,6 +370,355 @@ struct VehicleMarketBlock: View {
             if case .measures(let m) = section, m.title == "Selling" { return m }
         }
         return nil
+    }
+}
+
+/// Where the car stands on the market, read once for the vehicle screen and kept current: the open lot, its
+/// counts, its estimate and the seller. The screen's header and record table draw from this one holder.
+@MainActor @Observable final class VehicleMarketRead {
+    typealias Seller = VehicleMarketBlock.Seller
+
+    private(set) var heldLot: LiveAuction?
+    private(set) var engagement: CardLotEngagement?
+    private(set) var heldFinish: MarketFinish?
+    private(set) var seller: Seller?
+    private(set) var loaded = false
+    /// The clock the read was last checked at; moving it redraws its views so the checks below run again.
+    private(set) var checkedAt = ServerClock.now()
+    @ObservationIgnored private var finishReadAt = Date.distantPast
+    @ObservationIgnored private var vehicleId = ""
+
+    /// The lot, while its end is still ahead of the clock.
+    var lot: LiveAuction? {
+        guard let heldLot, VehicleScreenRules.lotIsOpen(endsAt: heldLot.endsAtDate, now: max(checkedAt, ServerClock.now())) else { return nil }
+        return heldLot
+    }
+    /// The estimate, while it is recent and was made at the bid shown.
+    var finish: MarketFinish? {
+        guard let heldFinish, let lot,
+              VehicleScreenRules.currentFinish(heldFinish.estimate, bid: lot.currentBid, now: max(checkedAt, ServerClock.now())) != nil
+        else { return nil }
+        return heldFinish
+    }
+    /// The venue of the open lot. A car that is not on offer gets no venue mark: its sale price line already
+    /// carries the venue's mark.
+    var venueName: String? {
+        guard let lot else { return nil }
+        return VehicleScreenRules.venueName(listingURL: lot.listingUrl) ?? (seller != nil ? "Bring a Trailer" : nil)
+    }
+    /// The day the open lot was listed: the one listing event that is not a past event.
+    var listedDay: String? { VehicleScreenRules.utcDay(lot?.listedAtDate) }
+
+    /// Reads the car's market state, then keeps it current until the task is cancelled.
+    func follow(_ vehicleId: String) async {
+        await load(vehicleId)
+        await keepCurrent()
+    }
+
+    /// The screen heard of a live update for this car (its arbitrated pulse row): the lot is read again.
+    func heard() async {
+        guard loaded else { return }
+        await refreshLot(maxAge: 5)
+    }
+
+    private func load(_ id: String) async {
+        vehicleId = id
+        heldLot = nil; engagement = nil; heldFinish = nil; seller = nil; loaded = false
+        async let board = try? LiveBoard.fetch(maxAge: 30)
+        async let who = VehicleMarketBlock.readSeller(vehicleId: id)
+        let open = (await board)?.open(at: ServerClock.now())
+            .first { $0.id.caseInsensitiveCompare(id) == .orderedSame }
+        guard !Task.isCancelled else { return }
+        heldLot = open
+        seller = await who
+        checkedAt = ServerClock.now()
+        loaded = true
+        if let open { await readFigures(for: open) }
+        // The fuller selling measure takes a second or more; the row is already drawn when it lands.
+        if let route = seller?.route, let selling = await VehicleMarketBlock.readSelling(route), !Task.isCancelled {
+            seller?.selling = selling
+        }
+    }
+
+    /// The lot's counts and its estimate, for the lot as just read. The counts carry their own read clock
+    /// (page_read_at), which is what the table prints.
+    private func readFigures(for open: LiveAuction, estimate wanted: Bool = true) async {
+        async let e = CardEngagementReads.row(UUID(uuidString: vehicleId), maxAge: VehicleMarketBlock.liveFiguresMaxAge)
+        if wanted {
+            async let f = VehicleMarketBlock.readFinish(for: open)
+            let estimate = await f
+            guard !Task.isCancelled else { return }
+            heldFinish = estimate
+            finishReadAt = ServerClock.now()
+        }
+        let figures = await e
+        guard !Task.isCancelled else { return }
+        if let figures { engagement = figures }
+        checkedAt = ServerClock.now()
+    }
+
+    /// For a car opened with an open lot: read it again every half minute and at its recorded end, so a new bid,
+    /// a moved end or a close reaches the header (and the screen's own state) without the screen being reopened.
+    /// The board can record a late-bid extension after the old end has passed, so the reads go on for ten minutes
+    /// after the lot was last seen open; a lot that reappears is drawn as open again.
+    private func keepCurrent() async {
+        guard heldLot != nil else { return }
+        var lastOpen = ServerClock.now()
+        while !Task.isCancelled {
+            let now = ServerClock.now()
+            if lot != nil { lastOpen = now } else if now.timeIntervalSince(lastOpen) > 600 { return }
+            let untilEnd = lot?.endsAtDate.map { $0.timeIntervalSince(now) + 1 } ?? 30
+            try? await Task.sleep(for: .seconds(min(30, max(1, untilEnd))))
+            guard !Task.isCancelled else { return }
+            await refreshLot(maxAge: 10)
+        }
+    }
+
+    /// Reads the board again. A board that answers without this car as an open lot closes the lot; a read that
+    /// fails keeps the snapshot, whose open state is still decided by the clock when drawn.
+    private func refreshLot(maxAge: TimeInterval) async {
+        let board = try? await LiveBoard.fetch(maxAge: maxAge)
+        guard !Task.isCancelled else { return }
+        let now = ServerClock.now()
+        guard let board else { checkedAt = now; return }
+        let open = board.open(at: now).first { $0.id.caseInsensitiveCompare(vehicleId) == .orderedSame }
+        let changed = open?.currentBid != heldLot?.currentBid || open?.endsAtDate != heldLot?.endsAtDate
+        heldLot = open
+        if open == nil { heldFinish = nil }
+        checkedAt = now
+        // A new bid or end reads the figures again; so does an estimate that has gone stale at the same bid,
+        // at most every two minutes.
+        let stale = finish == nil && (open?.currentBid ?? 0) > 0 && now.timeIntervalSince(finishReadAt) > 120
+        // The counts (bids, bidders, comments, watchers) move without the bid moving: read on every pass.
+        if let open { await readFigures(for: open, estimate: changed || stale) }
+    }
+}
+
+// MARK: The header's live form
+
+/// The existing live banner's words for an open lot: live, the time left and the venue's mark once; under them
+/// the bid, or the card's own words when none is recorded. Drawn inside the screen's banner strip, not a card.
+struct VehicleLiveStateStrip: View {
+    let bidText: String
+    let bidKnown: Bool
+    var bidLabel: String? = "current bid"
+    let ends: Date?
+    var noReserve = false
+    var venueName: String?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Circle().fill(.red).frame(width: 8, height: 8)
+                        .opacity(Int(ctx.date.timeIntervalSinceReferenceDate) % 2 == 0 ? 1 : 0.35)
+                    Text("LIVE").font(.caption2.weight(.heavy)).foregroundStyle(.red)
+                    if let ends {
+                        // Red always, the same pill as the Explore card's clock (d/h/m/s, never "2880:00").
+                        NukePill(text: VehicleLiveBanner.countdown(ends, now: ServerClock.now(ctx.date)), icon: "clock",
+                                 textColor: Color.red)
+                            .accessibilityIdentifier("vehicle.market.countdown")
+                    }
+                    Spacer(minLength: 8)
+                    if let venueName { VehicleVenueMark(name: venueName) }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(bidText)
+                        .font(.title3.weight(.bold)).monospacedDigit()
+                        .foregroundStyle(bidKnown ? Color.primary : Color.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .accessibilityIdentifier("vehicle.market.bid")
+                    if bidKnown, let bidLabel { Text(bidLabel).font(.caption).foregroundStyle(.secondary) }
+                    if noReserve { Text("No reserve").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("vehicle.market.state")
+    }
+}
+
+/// A venue's mark where nuke.ag hosts one, its name otherwise: one or the other, never both.
+struct VehicleVenueMark: View {
+    let name: String
+
+    var body: some View {
+        if let url = VehicleFirstScreen.sourceMarkURL(label: name) {
+            NukeSourceLogo(url: url, name: name, height: 22, plainFallback: true)
+                .font(.caption.weight(.semibold))
+                .accessibilityIdentifier("vehicle.market.venue")
+        } else {
+            Text(name).font(.caption.weight(.semibold)).accessibilityIdentifier("vehicle.market.venue")
+        }
+    }
+}
+
+// MARK: The record table's market rows
+
+/// The open lot's measured items as rows of the existing record table: each count opens the listing it was read
+/// from, the estimate opens the evidence for the estimate shown. The counts' read clock is printed once.
+struct VehicleMarketRows: View {
+    let lot: LiveAuction
+    let engagement: CardLotEngagement?
+    let finish: MarketFinish?
+    /// The banner above printed "No bids yet": the table does not answer with "Bids 0".
+    let bannerSaysNoBids: Bool
+    @Environment(\.openURL) private var openURL
+    @State private var finishOpen: MarketFinish?
+
+    static func holdsRows(engagement: CardLotEngagement?, finish: MarketFinish?, bannerSaysNoBids: Bool) -> Bool {
+        finish != nil || !VehicleMarketBlock.itemRows(engagement, stateSaysNoBids: bannerSaysNoBids).isEmpty
+    }
+
+    var body: some View {
+        let rows = VehicleMarketBlock.itemRows(engagement, stateSaysNoBids: bannerSaysNoBids)
+        let listing = lot.listingUrl.flatMap { URL(string: $0) }
+        VStack(spacing: 0) {
+        ForEach(rows) { row in
+            RootedValueView(label: row.label, value: row.value, status: .attributed, decay: row.sub,
+                            onDrill: listing.map { url in { openURL(url) } })
+                .accessibilityIdentifier("vehicle.market.item.\(row.key)")
+            Divider()
+        }
+        if !rows.isEmpty, let read = ProfileClock.date(engagement?.pageReadAt ?? engagement?.threadReadAt) {
+            Text("Read from the listing \(read.formatted(.relative(presentation: .named)))")
+                .font(.caption2).foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+                .accessibilityIdentifier("vehicle.market.figures.read")
+            Divider()
+        }
+        if let finish {
+            let f = finish.estimate
+            let money: (Double) -> String = { $0.formatted(.currency(code: "USD").precision(.fractionLength(0))) }
+            RootedValueView(label: "Estimated finish", value: money(f.estimate), status: .projected,
+                            decay: "\(money(f.low)) to \(money(f.high))", onDrill: { finishOpen = finish })
+                .accessibilityIdentifier("vehicle.market.finish")
+            if !finish.boundToListing {
+                // The heat sheet's own words for the vehicle-keyed estimate (ExplorePriceRail).
+                Text("Vehicle-level estimate; its match to this auction is unconfirmed.")
+                    .font(.caption2).foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 6)
+                    .accessibilityIdentifier("vehicle.market.finish.unbound")
+            }
+            Divider()
+        }
+        }
+        .sheet(item: $finishOpen) { shown in
+            switch VehicleScreenRules.finishEvidence(shown) {
+            case .listingBound(let analogs):
+                HeatReadingSheet(lot: lot, heat: nil, finishEstimate: shown.estimate, now: ServerClock.now(),
+                                 showsCurrentBid: false, listingBoundAnalogs: analogs)
+            case .vehicleLevel:
+                HeatReadingSheet(lot: lot, heat: nil, finishEstimate: shown.estimate, now: ServerClock.now(),
+                                 showsCurrentBid: false)
+            }
+        }
+    }
+}
+
+/// The seller: a glass bubble, the handle, their recorded sales. A row on the page at the head of the strip, not
+/// inside a card's glass (glass laid on glass draws as a flat disc). The row opens the actor's page.
+struct VehicleSellerRow: View {
+    let seller: VehicleMarketBlock.Seller
+
+    var body: some View {
+        let s = seller
+        let row = HStack(spacing: 12) {
+            VehicleSellerBubble(handle: s.handle, avatar: s.avatar)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("@" + s.handle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text("Seller").font(.caption).foregroundStyle(.secondary).layoutPriority(1)
+                }
+                if let words = VehicleMarketBlock.sellerWords(record: s.record, selling: s.selling) {
+                    // One line, whole: the line is short by rule, and shrinks before it would wrap or cut.
+                    Text(words).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .accessibilityIdentifier("vehicle.market.seller.record")
+                }
+            }
+            Spacer(minLength: 4)
+            if s.route != nil { Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary) }
+        }
+        .contentShape(Rectangle())
+        if let route = s.route {
+            NavigationLink { ActorProfileView(route: route) } label: { row }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("vehicle.market.seller")
+        } else {
+            row.accessibilityIdentifier("vehicle.market.seller")
+        }
+    }
+}
+
+// MARK: The header's reader-driven auction form
+
+/// The existing banner's form for an auction appearance the profile reader qualified (masthead.header_form):
+/// the reported state, the auctioneer's mark or name once, the lot and run day. Day precision, no price.
+struct VehicleAuctionFormStrip: View {
+    let line: AuctionHeaderLine
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(line.state).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .accessibilityIdentifier("vehicle.auction.state")
+                Spacer(minLength: 8)
+                if let name = line.auctioneer {
+                    Group {
+                        if let logo = line.logo {
+                            NukeSourceLogo(url: logo, name: name, height: 22, plainFallback: true)
+                        } else {
+                            Text(name).lineLimit(1).minimumScaleFactor(0.8)
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .accessibilityIdentifier("vehicle.auction.auctioneer")
+                }
+            }
+            if let schedule = line.schedule {
+                Text(schedule).font(.title3.weight(.bold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .accessibilityIdentifier("vehicle.auction.schedule")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The auction form's items the banner does not say, as rows of the existing record table: the roster check
+/// (opens the auctioneer's page, where its inventory is) and the unresolved hammer estimate (opens the market
+/// comparison). No number is drawn for an estimate the reader has not established.
+struct VehicleAuctionFormRows: View {
+    let form: AuctionHeaderForm
+    var onOpenAuctioneer: (() -> Void)?
+    var onCompare: (() -> Void)?
+
+    static func holdsRows(_ form: AuctionHeaderForm?, canCompare: Bool) -> Bool {
+        guard let form, VehicleScreenRules.auctionHeaderLine(form) != nil else { return false }
+        return VehicleScreenRules.auctionRosterRow(form) != nil
+            || (canCompare && form.item("hammer_estimate")?.status == "not_established")
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let roster = VehicleScreenRules.auctionRosterRow(form) {
+                RootedValueView(label: "Roster checked", value: roster.value, status: .attributed, decay: roster.sub,
+                                onDrill: onOpenAuctioneer)
+                    .accessibilityIdentifier("vehicle.auction.item.roster")
+                Divider()
+            }
+            if form.item("hammer_estimate")?.status == "not_established", let onCompare {
+                RootedValueView(label: "Hammer estimate", value: "Not established", status: .pending, onDrill: onCompare)
+                    .accessibilityIdentifier("vehicle.auction.item.hammer_estimate")
+                Divider()
+            }
+        }
     }
 }
 
