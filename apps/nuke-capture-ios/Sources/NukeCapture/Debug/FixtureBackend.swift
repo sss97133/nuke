@@ -811,6 +811,7 @@ enum FixtureBackend {
         case "vehicle_work_orders_read":
             let access = scenario == "post-job" ? #""vehicle_access":{"role":"owner","can_post_work_request":true},"# : ""
             return ok(JobFixtures.vehicleWorkOrders.replacingOccurrences(of: #""viewer":{"#, with: #""viewer":{\#(access)"#))
+        case "vehicle_work_now_read": return ok(VehicleWorkNowFixtures.owner)
         case "work_order_job_path_read" where scenario == "work-pagination":
             guard args["p_work_order_id"] as? String == JobFixtures.workOrderId else {
                 return (400, Data(#"{"message":"wrong active job"}"#.utf8))

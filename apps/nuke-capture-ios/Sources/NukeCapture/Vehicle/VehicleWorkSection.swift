@@ -49,23 +49,48 @@ struct VehicleWorkCard: View {
     /// Signed in: "Post a job" for your own vehicle, else "Order an inspection instead".
     var postEntry: PostEntry = .none
     var vehicleTitle: String? = nil
+    /// The car's work now (vehicle_work_now_read). Fixtures pass it; on a live screen the card reads it itself so
+    /// the section's own read and plan stay as they are.
+    var now: VehicleWorkNow? = nil
+    @State private var loadedNow: VehicleWorkNow?
+
+    private var shownNow: VehicleWorkNow? { now ?? loadedNow }
 
     var body: some View {
+        content.task(id: vehicleId) {
+            guard now == nil else { return }
+            loadedNow = await VehicleWorkNow.load(vehicleId: vehicleId)
+        }
+    }
+
+    /// Open jobs before finished ones (completion recorded), newest clock first within each.
+    static func ordered(_ rows: [JobRow]) -> [JobRow] {
+        rows.enumerated().sorted { a, b in
+            let da = a.element.stageStates[.completion] == .recorded, db = b.element.stageStates[.completion] == .recorded
+            if da != db { return !da }
+            let ta = ProfileClock.date(a.element.asOf), tb = ProfileClock.date(b.element.asOf)
+            if ta != tb { return EventTime.newestFirst(ta, tb, tie: (a.element.workOrderId, b.element.workOrderId)) }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+
+    @ViewBuilder private var content: some View {
         switch jobs {
         case .loading:
-            if planEntry || postEntry != .none { card { entries } } else { EmptyView() }
+            if planEntry || postEntry != .none || shownNow != nil { card { nowBlock; entries } } else { EmptyView() }
         case .refused(let refusal) where refusal.kind == .unavailable:
-            if planEntry || postEntry != .none { card { entries } } else { EmptyView() }
+            if planEntry || postEntry != .none || shownNow != nil { card { nowBlock; entries } } else { EmptyView() }
         case .refused(let refusal):
-            card { JobRefusalRow(refusal: refusal) }
+            card { nowBlock; JobRefusalRow(refusal: refusal) }
         case .loaded(let page):
             card {
+                nowBlock
                 if planEntry || postEntry != .none { entries.padding(.bottom, 6) }
                 if page.rows.isEmpty {
                     Text("No work orders shown for this vehicle.").font(.footnote).foregroundStyle(.secondary)
                         .padding(.vertical, 5)
                 }
-                ForEach(page.rows) { row in
+                ForEach(Self.ordered(page.rows)) { row in
                     NavigationLink {
                         JobView(workOrderId: row.workOrderId, titleHint: row.headline,
                                 vehicleHint: row.vehicleLabel?.text ?? page.vehicleLabel?.text)
@@ -94,6 +119,10 @@ struct VehicleWorkCard: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private var nowBlock: some View {
+        if let shownNow { VehicleWorkNowBlock(now: shownNow) }
     }
 
     @ViewBuilder private var entries: some View {
