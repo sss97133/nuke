@@ -14,15 +14,18 @@
 --
 -- WHAT.
 --   1. Rule rows, each citing the listing that carries the string (run_id treemap_make_resolve_v1_20261203):
---      191 canonical_makes rows with canonical_make_citations, 36 make_alias_ref rows, 23 canonical_make_model_rules
---      rows (truncated compounds: Isotta + Fraschini, Can + Am, Rauch + & Lang...), 15 make_placeholder_ref rows.
+--      186 canonical_makes rows with canonical_make_citations, 32 make_alias_ref rows ('can am' already existed),
+--      25 canonical_make_model_rules rows (truncated compounds: Isotta + Fraschini, Can + Am, Rauch + & Lang, SRT + Viper,
+--      Sportsman + Whizzer...), 15 make_placeholder_ref rows.
 --      Class table of the 331 tiles (tiles / priced sales / USD):
---        1 marque with no canonical row       170 / 1,692 / $104,958,293
---        2 misspelling, model-in-make, split   59 /   468 / $32,199,634
+--        1 marque with no canonical row       165 / 1,650 / $102,852,165
+--        2 misspelling, model-in-make, split   58 /   462 / $32,089,550
 --        3 placeholder (names no maker)        16 /   201 / $6,027,227
 --        4 non-vehicle lot                     30 /   201 / $2,108,548
---        A ambiguous bare word, left alone     56 /   506 / $13,999,152
---      Steyr-Puch and Pinzgauer stay unresolved: model rule 396 holds them for a separate identity decision.
+--        A ambiguous or mixed, left alone      62 /   554 / $16,215,364
+--      Steyr-Puch and Pinzgauer stay unresolved: model rule 396 holds them for a separate identity decision. Puma,
+--      Scarab, Monark, ATC, Wanderer and CMC stay unresolved: outside the auction rows the same text names RV trailers,
+--      boats or Honda three-wheelers (live sample 2026-12-04).
 --   2. canonical_make_model_rule_match: same rows, make-text filter fenced before the regex.
 --   3. resync_vehicle_canonical_make(uuid[], boolean): the id-list form of the existing writer (same resolution
 --      order, same superseded_rows receipt), with the name and spelling-key maps built once per call.
@@ -35,7 +38,9 @@
 --      caption's population still reconciles. No view is redefined (mv_treemap_outcomes has 8 dependents).
 --
 -- Non-vehicle lots (class 4) are not reclassified here: listing_kind rules apply only at INSERT
--- (trg_zz_apply_listing_kind_rules), and the capability map routes non-vehicle lots to assets/record_asset_lots.
+-- (trg_zz_apply_listing_kind_rules); repair_junk_make_vehicles selects none of these makes and writes no supersession;
+-- the capability map routes non-vehicle lots to assets/record_asset_lots. Do-not-map model rules (canonical_make_id
+-- NULL, e.g. 13 Corvette memorabilia, 34 John Deere literature) keep such rows unresolved; the readers now leave them off.
 BEGIN;
 SET LOCAL statement_timeout = '60s';
 SET LOCAL lock_timeout = '5s';
@@ -271,7 +276,6 @@ $function$;
 -- 1. Rule rows.
 INSERT INTO public.canonical_makes (canonical_name, display_name, aliases, make_ref_key, make_ref_pool_key, make_ref_relation)
 SELECT v.cn, v.dn, v.al, v.k, v.k, 'self' FROM (VALUES
-  ('ATC', 'ATC', ARRAY[]::text[], 'atc'),
   ('ACADIAN', 'Acadian', ARRAY[]::text[], 'acadian'),
   ('ACE', 'Ace', ARRAY[]::text[], 'ace'),
   ('ADLER', 'Adler', ARRAY[]::text[], 'adler'),
@@ -384,7 +388,6 @@ SELECT v.cn, v.dn, v.al, v.k, v.k, 'self' FROM (VALUES
   ('MITCHELL', 'Mitchell', ARRAY[]::text[], 'mitchell'),
   ('MITSUOKA', 'Mitsuoka', ARRAY[]::text[], 'mitsuoka'),
   ('MODENA', 'Modena', ARRAY[]::text[], 'modena'),
-  ('MONARK', 'Monark', ARRAY[]::text[], 'monark'),
   ('MONTEVERDI', 'Monteverdi', ARRAY[]::text[], 'monteverdi'),
   ('MOSLER', 'Mosler', ARRAY[]::text[], 'mosler'),
   ('MOTO MORINI', 'Moto Morini', ARRAY[]::text[], 'moto-morini'),
@@ -408,7 +411,6 @@ SELECT v.cn, v.dn, v.al, v.k, v.k, 'self' FROM (VALUES
   ('POLESTAR', 'Polestar', ARRAY[]::text[], 'polestar'),
   ('POPE-HARTFORD', 'Pope-Hartford', ARRAY[]::text[], 'pope-hartford'),
   ('PULSE', 'Pulse', ARRAY[]::text[], 'pulse'),
-  ('PUMA', 'Puma', ARRAY[]::text[], 'puma'),
   ('QVALE', 'Qvale', ARRAY[]::text[], 'qvale'),
   ('RAILTON', 'Railton', ARRAY[]::text[], 'railton'),
   ('RAUCH & LANG', 'Rauch & Lang', ARRAY[]::text[], 'rauch-lang'),
@@ -427,7 +429,6 @@ SELECT v.cn, v.dn, v.al, v.k, v.k, 'self' FROM (VALUES
   ('SALSBURY', 'Salsbury', ARRAY[]::text[], 'salsbury'),
   ('SAMCO', 'Samco', ARRAY[]::text[], 'samco'),
   ('SBARRO', 'Sbarro', ARRAY[]::text[], 'sbarro'),
-  ('SCARAB', 'Scarab', ARRAY[]::text[], 'scarab'),
   ('SCOTT', 'Scott', ARRAY[]::text[], 'scott'),
   ('SHERP', 'Sherp', ARRAY[]::text[], 'sherp'),
   ('STANDARD', 'Standard', ARRAY[]::text[], 'standard'),
@@ -448,7 +449,6 @@ SELECT v.cn, v.dn, v.al, v.k, v.k, 'self' FROM (VALUES
   ('VANDEN PLAS', 'Vanden Plas', ARRAY[]::text[], 'vanden-plas'),
   ('VINTAGE SPEEDSTERS', 'Vintage Speedsters', ARRAY[]::text[], 'vintage-speedsters'),
   ('VÉLOSOLEX', 'VéloSoleX', ARRAY['Velosolex']::text[], 'velosolex'),
-  ('WANDERER', 'Wanderer', ARRAY[]::text[], 'wanderer'),
   ('WATERCAR', 'WaterCar', ARRAY[]::text[], 'watercar'),
   ('WATSON', 'Watson', ARRAY[]::text[], 'watson'),
   ('WEST COAST CHOPPERS', 'West Coast Choppers', ARRAY[]::text[], 'west-coast-choppers'),
@@ -467,7 +467,6 @@ WHERE NOT EXISTS (SELECT 1 FROM public.canonical_makes c WHERE upper(c.canonical
 
 INSERT INTO public.canonical_make_citations (canonical_make_id, make_text, claim, source_url, run_id)
 SELECT c.id, v.mt, v.claim, v.url, 'treemap_make_resolve_v1_20261203' FROM (VALUES
-  ('ATC', 'Atc', 'make text Atc names the marque ATC in the listing title', 'https://barrett-jackson.com/2026-scottsdale/docket/vehicle/2017-atc-stacker-st405-custom-car-trailer-295227'),
   ('ACADIAN', 'Acadian', 'make text Acadian names the marque Acadian in the listing title', 'https://barrett-jackson.com/reno-2015/docket/vehicle/1966-acadian-canso-custom-185612'),
   ('ACE', 'Ace', 'make text Ace names the marque Ace in the listing title', 'https://www.mecum.com/lots/545795/1922-ace-sporting-solo/'),
   ('ADLER', 'Adler', 'make text Adler names the marque Adler in the listing title', 'https://www.bonhams.com/auction/16246/lot/537/1910-adler-12hp-four-seat-tourer-chassis-no-2908-engine-no-2911k'),
@@ -580,7 +579,6 @@ SELECT c.id, v.mt, v.claim, v.url, 'treemap_make_resolve_v1_20261203' FROM (VALU
   ('MITCHELL', 'Mitchell', 'make text Mitchell names the marque Mitchell in the listing title', 'https://www.goodingco.com/lot/1910-mitchell-model-s-touring-car'),
   ('MITSUOKA', 'Mitsuoka', 'make text Mitsuoka names the marque Mitsuoka in the listing title', 'https://bringatrailer.com/listing/1996-mitsuoka-zero1/'),
   ('MODENA', 'Modena', 'make text Modena names the marque Modena in the listing title', 'https://mecum.com/lots/336645/1985-modena-gt-spyder-california'),
-  ('MONARK', 'Monark', 'make text Monark names the marque Monark in the listing title', 'https://www.mecum.com/lots/1102859/1971-monark-125mx/'),
   ('MONTEVERDI', 'Monteverdi', 'make text Monteverdi names the marque Monteverdi in the listing title', 'https://goodingco.com/lot/1970-monteverdi-hai-450-ss-prototype'),
   ('MOSLER', 'Mosler', 'make text Mosler names the marque Mosler in the listing title', 'https://bringatrailer.com/listing/2008-mosler-mt900s/'),
   ('MOTO MORINI', 'Moto Morini', 'make text Moto Morini names the marque Moto Morini in the listing title', 'https://www.mecum.com/lots/LV23-535408/1960-moto-morini-corsaro/'),
@@ -604,7 +602,6 @@ SELECT c.id, v.mt, v.claim, v.url, 'treemap_make_resolve_v1_20261203' FROM (VALU
   ('POLESTAR', 'Polestar', 'make text Polestar names the marque Polestar in the listing title', 'https://bringatrailer.com/listing/2021-polestar-1-5/'),
   ('POPE-HARTFORD', 'Pope-Hartford', 'make text Pope-Hartford names the marque Pope-Hartford in the listing title', 'https://goodingco.com/lot/1913-pope-hartford-model-29-roadster'),
   ('PULSE', 'Pulse', 'make text Pulse names the marque Pulse in the listing title', 'https://www.mecum.com/lots/1151328/1990-pulse-litestar-autocycle/'),
-  ('PUMA', 'Puma', 'make text Puma names the marque Puma in the listing title', 'https://bringatrailer.com/listing/1970-puma-gte-1600-s/'),
   ('QVALE', 'Qvale', 'make text Qvale names the marque Qvale in the listing title', 'https://bringatrailer.com/listing/2001-qvale-mangusta-8/'),
   ('RAILTON', 'Railton Eight', 'make text Railton Eight names the marque Railton in the listing title', 'https://www.bonhams.com/auction/19293/lot/426/1936-railton-eight-mkii-drophead-coupe-chassis-no-645139'),
   ('RAUCH & LANG', 'Rauch', 'make text Rauch names the marque Rauch & Lang in the listing title', 'https://rmsothebys.com/auctions/mi25/lots/r0098-1917-rauch-lang-jx7-brougham/'),
@@ -623,7 +620,6 @@ SELECT c.id, v.mt, v.claim, v.url, 'treemap_make_resolve_v1_20261203' FROM (VALU
   ('SALSBURY', 'Salsbury', 'make text Salsbury names the marque Salsbury in the listing title', 'https://bringatrailer.com/listing/1947-salsbury-model-85-4'),
   ('SAMCO', 'Samco', 'make text Samco names the marque Samco in the listing title', 'https://bringatrailer.com/listing/1970-cord-warrior/'),
   ('SBARRO', 'Sbarro', 'make text Sbarro names the marque Sbarro in the listing title', 'https://www.mecum.com/lots/1155570/1938-sbarro-bmw-328-replica-roadster/'),
-  ('SCARAB', 'Scarab', 'make text Scarab names the marque Scarab in the listing title', 'https://mecum.com/lots/1118589/1960-scarab-formula-1'),
   ('SCOTT', 'Scott', 'make text Scott names the marque Scott in the listing title', 'https://www.mecum.com/lots/1088747/1930-scott-flying-squirrel/'),
   ('SHERP', 'Sherp', 'make text Sherp names the marque Sherp in the listing title', 'https://bringatrailer.com/listing/2020-sherp-n-1200-sherp-pro-2/'),
   ('STANDARD', 'Standard', 'make text Standard names the marque Standard in the listing title', 'https://www.bonhams.com/auction/31857/lot/271/1933-standard-10hp-coupe-chassis-no-159801'),
@@ -644,7 +640,6 @@ SELECT c.id, v.mt, v.claim, v.url, 'treemap_make_resolve_v1_20261203' FROM (VALU
   ('VANDEN PLAS', 'Vanden Plas', 'make text Vanden Plas names the marque Vanden Plas in the listing title', 'https://www.bonhams.com/auction/25455/lot/718/1929-vanden-plas-open-four-seater-tourer-coachwork'),
   ('VINTAGE SPEEDSTERS', 'Vintage Speedsters', 'make text Vintage Speedsters names the marque Vintage Speedsters in the listing title', 'https://bringatrailer.com/listing/1957-vintage-speedsters-outlaw-356-replica/'),
   ('VÉLOSOLEX', 'Velosolex', 'make text Velosolex names the marque VéloSoleX in the listing title', 'https://bringatrailer.com/listing/1954-velosolex-solex-330/'),
-  ('WANDERER', 'Wanderer', 'make text Wanderer names the marque Wanderer in the listing title', 'https://goodingco.com/lot/1937-auto-union-wanderer-w25k-roadster'),
   ('WATERCAR', 'Watercar', 'make text Watercar names the marque WaterCar in the listing title', 'https://bringatrailer.com/listing/2017-watercar-panther'),
   ('WATSON', 'Watson', 'make text Watson names the marque Watson in the listing title', 'https://www.mecum.com/lots/397406/1954-watson-16-bob-estes-special-indy-car/'),
   ('WEST COAST CHOPPERS', 'West', 'make text West names the marque West Coast Choppers in the listing title', 'https://cars.bonhams.com/auction/30560/lot/102/2008-west-coast-choppers-cflii-kiehls-custom-engine-no-hc02004/'),
@@ -665,7 +660,6 @@ INSERT INTO public.make_alias_ref (alias_text, canonical_make, kind, evidence_co
 SELECT v.a, v.c, v.k, v.n, v.url, v.vid, v.rule, 'treemap_make_resolve_v1_20261203', 'same_make', v.url, 'listing carrying the make text' FROM (VALUES
   ('lister-chevrolet', 'lister', 'alias', 6, 'https://goodingco.com/lot/1958-lister-chevrolet-sports-racer', '8225ad2d-ebea-4c24-9b64-5d1c85d95e30'::uuid, 'identity_lex_v1: stored make is another written form of this marque'),
   ('pope-hartford-model', 'pope-hartford', 'model_as_make', 8, 'https://www.bonhams.com/auction/27509/lot/67/1910-pope-hartford-model-w-50hp-racer-chassis-no-8098-engine-no-8098', '623fdd24-4eee-4046-8ca3-3bd8b418dad9'::uuid, 'model_as_make_ref_v1: stored make is the marque with a model word attached, or a model line of this marque'),
-  ('srt', 'dodge', 'brand_relation', 7, 'https://bringatrailer.com/listing/2013-dodge-srt-viper-gts-39', 'b4dc5d7c-c1cd-41bb-9e1a-921eda8158f2'::uuid, 'brand_relation_ref_v1: stored make is the builder or badge of this marque as the listing shows it'),
   ('peerless model', 'peerless', 'model_as_make', 5, 'https://www.bonhams.com/auction/22530/lot/168/ex-craven-foundation-car-collection-the-largest-engine-ever-fitted-to-an-american-production-car-1912-peerless-model-60-runabout-engine-no-12970', 'bf50e254-ae04-4f8d-8ddc-740ef3bf7a09'::uuid, 'model_as_make_ref_v1: stored make is the marque with a model word attached, or a model line of this marque'),
   ('autokraft', 'ac', 'brand_relation', 9, 'https://bringatrailer.com/listing/1982-autokraft-ac-mk-iv/', '88ca08e5-5f73-44cb-8b1e-0a170000acd9'::uuid, 'brand_relation_ref_v1: stored make is the builder or badge of this marque as the listing shows it'),
   ('knox model', 'knox', 'model_as_make', 8, 'https://www.bonhams.com/auction/25593/lot/424/1899-knox-model-a-5hp-single-cylinder-three-wheel-runabout-engine-no-16', '58bbb8b5-0b8a-4597-a12b-3626d04a461d'::uuid, 'model_as_make_ref_v1: stored make is the marque with a model word attached, or a model line of this marque'),
@@ -690,11 +684,9 @@ SELECT v.a, v.c, v.k, v.n, v.url, v.vid, v.rule, 'treemap_make_resolve_v1_202612
   ('metropolitan', 'nash', 'model_as_make', 12, 'https://barrett-jackson.com/palm-beach-2024/docket/vehicle/jimmy-buffetts-1958-metropolitan-convertible-276685', '19e008c4-97fd-42f3-b6c9-561006c217d5'::uuid, 'model_as_make_ref_v1: stored make is the marque with a model word attached, or a model line of this marque'),
   ('hupmobile model', 'hupmobile', 'model_as_make', 10, 'https://www.bonhams.com/auction/20498/lot/403/1913-hupmobile-model-32-two-seater-chassis-no-h37154-engine-no-36720', '03d1e04c-d990-4115-bba7-3d479ff29f8c'::uuid, 'model_as_make_ref_v1: stored make is the marque with a model word attached, or a model line of this marque'),
   ('rupp', 'rupp', 'alias', 11, 'https://bringatrailer.com/listing/1966-rupp-chaparral-dart-kart/', '8bfc198b-5a9b-4df8-a535-7e82456cdb79'::uuid, 'identity_lex_v1: stored make is another written form of this marque'),
-  ('cmc', 'classic motor carriages', 'alias', 11, 'https://mecum.com/lots/395891/1971-cmc-roadster', 'b18ceca9-9dc2-4c6a-b99b-7287b2f6765f'::uuid, 'identity_lex_v1: stored make is another written form of this marque'),
   ('london taxi', 'lti', 'alias', 5, 'https://mecum.com/lots/395655/2003-london-taxi', 'fbf73612-3b33-42c9-aa11-a6efafb3293f'::uuid, 'identity_lex_v1: stored make is another written form of this marque'),
   ('reo model', 'reo', 'model_as_make', 5, 'https://www.bonhams.com/auction/25718/lot/97/1906-reo-model-b-8hp-runabout-engine-no-sk3488pa', '30da23a2-a9b3-4dc8-8b82-7002ba36f243'::uuid, 'model_as_make_ref_v1: stored make is the marque with a model word attached, or a model line of this marque'),
   ('infinity', 'infiniti', 'misspelled_make', 8, 'https://mecum.com/lots/519606/1992-infinity-m30-convertible', '257ab00d-d33a-4d55-9d5e-0ebd804c88cd'::uuid, 'misspelled_make_ref_v1: stored make is a misspelling of this marque'),
-  ('sportsman', 'whizzer', 'model_as_make', 6, 'https://www.mecum.com/lots/456531/1950-sportsman-whizzer-motorbike/', 'e8d3978d-f5b1-4130-b126-5731d858aeb6'::uuid, 'model_as_make_ref_v1: stored make is the marque with a model word attached, or a model line of this marque'),
   ('schwinn sting ray', 'schwinn', 'model_as_make', 10, 'https://www.mecum.com/lots/563328/1971-schwinn-sting-ray-cotton-picker-krate-bicycle/', '07290e0a-bc15-4cd7-aff7-6c3f9e6d6026'::uuid, 'model_as_make_ref_v1: stored make is the marque with a model word attached, or a model line of this marque'),
   ('indian/royal enfield', 'indian', 'brand_relation', 8, 'https://www.mecum.com/lots/1155836/1959-indian-royal-enfield-tomahawk/', '6c5b0aca-80ce-4a80-ab25-26e916319b23'::uuid, 'brand_relation_ref_v1: stored make is the builder or badge of this marque as the listing shows it'),
   ('ferrai', 'ferrari', 'misspelled_make', 1, 'https://goodingco.com/lot/1959-ferrai-250-gt-california', 'b37aafe2-b802-4ddc-bf67-d0e353be6496'::uuid, 'misspelled_make_ref_v1: stored make is a misspelling of this marque'),
@@ -706,6 +698,7 @@ INSERT INTO public.canonical_make_model_rules (make_text, model_pattern, canonic
 SELECT v.mt, v.pat, c.id, v.rule, v.url, 'treemap_make_resolve_v1_20261203' FROM (VALUES
   ('Isotta', '^fraschini\M', 'ISOTTA FRASCHINI', 'make text Isotta with a model beginning with the rest of the name is the marque Isotta Fraschini, split at the space', 'https://barrett-jackson.com/scottsdale-2012/docket/vehicle/1930-isotta-fraschini-tipo-cabriolet-115979'),
   ('General', '^motors\M', 'GENERAL MOTORS', 'make text General with a model beginning with the rest of the name is the marque General Motors, split at the space', 'https://barrett-jackson.com/scottsdale-2015/docket/vehicle/1950-general-motors-futurliner-parade-of-progress-tour-bus-178574'),
+  ('Srt', '^viper\M', 'DODGE', 'make text Srt with a model beginning with the rest of the name is the marque Dodge, split at the space', 'https://bringatrailer.com/listing/2013-dodge-srt-viper-gts-39'),
   ('Falcon', '^(motorsports )?f7\M', 'FALCON MOTORSPORTS', 'make text Falcon with a model beginning with the rest of the name is the marque Falcon Motorsports, split at the space', 'https://bringatrailer.com/listing/2014-falcon-f7-3'),
   ('Local', '^motors\M', 'LOCAL MOTORS', 'make text Local with a model beginning with the rest of the name is the marque Local Motors, split at the space', 'https://sbxcars.com/listing/182/2013-local-motors-rally-fighter'),
   ('Wolf', '^(racing car )?gb ?0?8\M', 'WOLF', 'make text Wolf with a model beginning with the rest of the name is the marque Wolf, split at the space', 'https://bringatrailer.com/listing/2014-wolf-gb08-f1/'),
@@ -726,6 +719,7 @@ SELECT v.mt, v.pat, c.id, v.rule, v.url, 'treemap_make_resolve_v1_20261203' FROM
   ('Classic', '^motor carriages\M', 'CLASSIC MOTOR CARRIAGES', 'make text Classic with a model beginning with the rest of the name is the marque Classic Motor Carriages, split at the space', 'https://bringatrailer.com/listing/classic-motor-carriages-classic-speedster-c-2'),
   ('Can', '^-?am\M', 'CAN-AM', 'make text Can with a model beginning with the rest of the name is the marque Can-Am, split at the space', 'https://bringatrailer.com/listing/2025-can-am-defender-max'),
   ('Carter', '^brothers\M', 'CARTER BROTHERS', 'make text Carter with a model beginning with the rest of the name is the marque Carter Brothers, split at the space', 'https://bringatrailer.com/listing/1995-carter-brothers-grave-digger'),
+  ('Sportsman', '^whizzer\M', 'WHIZZER', 'make text Sportsman with a model beginning with the rest of the name is the marque Whizzer, split at the space', 'https://www.mecum.com/lots/456531/1950-sportsman-whizzer-motorbike/'),
   ('Mccormick', '^-?deering\M', 'MCCORMICK-DEERING', 'make text Mccormick with a model beginning with the rest of the name is the marque McCormick-Deering, split at the space', 'https://bringatrailer.com/listing/1949-mccormick-deering-0-6-orchard')
 ) v(mt, pat, cn, rule, url) JOIN public.canonical_makes c ON c.canonical_name = v.cn
 WHERE NOT EXISTS (SELECT 1 FROM public.canonical_make_model_rules x WHERE lower(x.make_text) = lower(v.mt) AND x.model_pattern = v.pat);
