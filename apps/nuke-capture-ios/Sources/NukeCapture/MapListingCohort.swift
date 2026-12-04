@@ -205,7 +205,7 @@ struct MapListingPage: Decodable {
                   ["https", "http"].contains(url.scheme?.lowercased() ?? "") else { return nil }
             return url
         }
-        var location: String? { NukeDisplay.joined([city, state], separator: ", ") }
+        var location: String? { NukeDisplay.joined([city, state ?? "US · state unrecorded"], separator: ", ") }
     }
     let total, coarse_count: Int
     let area_level: String?

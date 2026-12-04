@@ -32,6 +32,7 @@ struct MapSaleTiming: View {
         snapshot = nil
         response = nil
         failed = false
+        retry += 1
     }
 
     var body: some View {
@@ -70,7 +71,7 @@ struct MapSaleTiming: View {
                     Button("Refresh") { retry += 1 }
                 case "changed":
                     Text("The matching records changed.")
-                    Button("Reload results") { firstPage(bucket); retry += 1 }
+                    Button("Reload results") { firstPage(bucket) }
                 default:
                     Text("Sale timing unavailable.")
                 }
@@ -115,8 +116,8 @@ struct MapSaleTiming: View {
             Section("\(label(bucket)) · \(metric.title)") {
                 ForEach(reply.records ?? []) { row in
                     VStack(alignment: .leading, spacing: 4) {
-                        if let url = URL(string: "https://nuke.ag/vehicle/" + row.id.uuidString.lowercased()) {
-                            Link(row.title.isEmpty ? "Vehicle record" : row.title, destination: url)
+                        NavigationLink(value: row.id) {
+                            Text(row.title.isEmpty ? "Vehicle record" : row.title)
                         }
                         Text([row.group_day ?? "Date unknown",
                               row.outcome ?? "Outcome unknown"].joined(separator: " · "))
