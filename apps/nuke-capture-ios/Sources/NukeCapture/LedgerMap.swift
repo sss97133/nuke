@@ -2001,6 +2001,9 @@ enum LedgerMap {
             if let p_exact { try values.encode(p_exact, forKey: .p_exact) }
         }
     }
+    /// The whole family (migration 20261203193000: p_limit clamps at 3000; the largest family, Porsche 911,
+    /// had 1,859 models on 2026-12-03), so every model is a cell and none is a remainder.
+    private struct FamilyModelsParams: Encodable { let p_brand: String; let p_family_key: String; let p_limit = 3000 }
     private struct SalesParams: Encodable { let p_make: String; let p_model: String; let p_year: Int? }
     /// treemap_sales with p_exact (migration 20261203183000): the model alone, the rows behind its year cell.
     private struct ExactSalesParams: Encodable { let p_make: String; let p_model: String; let p_year: Int?; let p_exact = true }
@@ -2091,9 +2094,19 @@ enum LedgerMap {
     }
 
     static func familyModels(brand: String, familyKey: String) async throws -> [LedgerNode] {
-        let rows: [FamilyModelRow] = try await SupabaseService.client
-            .rpc("treemap_family_models", params: FamilyParams(p_brand: brand, p_family_key: familyKey))
-            .execute().value
+        // PostgREST answers at most 1,000 rows, so read the family in pages (offset/limit; the reader orders
+        // by usd desc, model_key, so pages do not overlap). Porsche 911, 2026-12-03: 1,000 + 859 rows =
+        // $2,184,403,625 / 18,733 sold, the family row.
+        let page = 1000
+        var rows: [FamilyModelRow] = []
+        while rows.count < 3000 {
+            let next: [FamilyModelRow] = try await SupabaseService.client
+                .rpc("treemap_family_models", params: FamilyModelsParams(p_brand: brand, p_family_key: familyKey))
+                .range(from: rows.count, to: rows.count + page - 1)
+                .execute().value
+            rows += next
+            if next.count < page { break }
+        }
         return rows.map { $0.toLedgerNode() }
     }
 
@@ -2531,7 +2544,7 @@ struct LedgerMapView: View {
                     .accessibilityIdentifier("ledger.treemap")
             } else {
             GlassTreemapView(nodes: children, scope: scopeDatum, root: level == .brands,
-                             loading: loading, onOpen: openDatum, onZoomOut: { withAnimation(ExploreGlassMotion.curve) { goBack() } })
+                             loading: loading, market: level == .brands ? nil : marketDatum, onOpen: openDatum, onZoomOut: { withAnimation(ExploreGlassMotion.curve) { goBack() } })
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("ledger.treemap")
                 .overlay {
@@ -3448,6 +3461,15 @@ struct LedgerMapView: View {
 
     /// What the map divides: the market, or the make, family or model that was opened. Its value comes
     /// from that row's own reader (the parent level), so the cells' shares are shares of a stated total.
+    /// Every make's confirmed-sale dollars (treemap_by_brand rows), when the map has read them and the
+    /// cells are measured the same way (all-sales ledger, no era filter).
+    private var marketDatum: TreemapDatum? {
+        guard mapBasis == .ledger, selectedEra == nil, !brandNodesCache.isEmpty else { return nil }
+        let v = brandNodesCache.reduce(0) { $0 + dollars($1, brandOrFamily: true) }
+        return v > 0 ? TreemapDatum(id: "market", label: "the market", value: v,
+                                    count: brandNodesCache.reduce(0) { $0 + $1.count }) : nil
+    }
+
     private var scopeDatum: TreemapDatum {
         let make = selectedMake ?? ""
         func sum() -> (Double, Int) {
