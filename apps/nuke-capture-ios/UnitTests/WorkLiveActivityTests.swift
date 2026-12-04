@@ -119,4 +119,37 @@ final class WorkLiveActivityTests: XCTestCase {
         XCTAssertEqual(NukeWorkFormat.short(1240), "1.2k")
         XCTAssertEqual(NukeWorkFormat.short(29_749), "29k")
     }
+
+    func testVehicleMarkSplitsYearMakeModel() {
+        let m = WorkLatestFrame.mark("1977 Chevrolet K5 Blazer")
+        XCTAssertEqual(m?.year, 1977)
+        XCTAssertEqual(m?.makeName, "Chevrolet")
+        XCTAssertEqual(m?.model, "K5 Blazer")
+        XCTAssertEqual(m?.art, [], "the fallback never invents artwork")
+        XCTAssertNil(WorkLatestFrame.mark(nil))
+    }
+
+    /// A bound cut becomes a gray mask that fits its budget, and the state stays under ActivityKit's cap.
+    func testMaskMarkFitsTheInlineBudget() throws {
+        let size = CGSize(width: 800, height: 114)
+        let cut = UIGraphicsImageRenderer(size: size).image { _ in
+            UIColor.black.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 10, y: 20, width: 780, height: 74), cornerRadius: 30).fill()
+        }.cgImage!
+        let mark = try XCTUnwrap(WorkLatestFrame.maskMark(cut, role: "model", budget: NukeWorkAttributes.ContentState.markByteBudget))
+        XCTAssertLessThanOrEqual(mark.mask.count, NukeWorkAttributes.ContentState.markByteBudget)
+        XCTAssertEqual(mark.aspect, 800.0 / 114.0, accuracy: 0.01)
+        XCTAssertNil(WorkLatestFrame.maskMark(cut, role: "model", budget: 10))
+        var state = NukeWorkAttributes.ContentState(phase: .analyzing, completed: 3, total: 17, toUpload: 0,
+                                                    failed: 0, etaMinutes: nil, detail: nil)
+        state.marks = [mark]
+        state.photo = Data(count: NukeWorkAttributes.ContentState.inlineByteCap - mark.mask.count)
+        state.year = 1977; state.makeName = "Chevrolet"; state.model = "K5 Blazer"; state.caption = "Engine bay"; state.beat = 99
+        XCTAssertLessThan(try JSONEncoder().encode(state).count, 4_096)
+    }
+
+    func testSceneCaption() {
+        XCTAssertEqual(WorkLatestFrame.caption(scene: "engine_bay"), "Engine bay")
+        XCTAssertNil(WorkLatestFrame.caption(scene: ""))
+    }
 }
