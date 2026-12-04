@@ -7,6 +7,17 @@ import XCTest
 final class ExploreBrowseGridTests: XCTestCase {
     private let floor = ExploreBrowseFloor.builtIn   // 2.86 pt per card mm: a card 180 pt wide
 
+    func testAFixtureRunStartsOneAcrossAndAnOrdinaryLaunchKeepsTheChoice() throws {
+        let suite = "ExploreBrowseGridTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(2, forKey: ExploreBrowseDensity.key)
+        ExploreBrowseDensity.startFixtureRunOneAcross(fixtureRun: false, defaults: defaults)
+        XCTAssertEqual(defaults.integer(forKey: ExploreBrowseDensity.key), 2)
+        ExploreBrowseDensity.startFixtureRunOneAcross(fixtureRun: true, defaults: defaults)
+        XCTAssertNil(defaults.persistentDomain(forName: suite)?[ExploreBrowseDensity.key])
+    }
+
     func testCellWidthSharesTheScreenLessItsGaps() {
         // iPhone 17 Pro upright, 402 pt: two across leaves three 8 pt gaps.
         XCTAssertEqual(ExploreBrowseDensity.cellWidth(width: 402, columns: 2), 189, accuracy: 0.01)

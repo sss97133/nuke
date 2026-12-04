@@ -25,6 +25,14 @@ enum ExploreBrowseDensity {
     /// The printed card's width in millimetres (TradingCard draws in these units).
     static let cardMM: CGFloat = 63
 
+    /// A fixture UI test relaunches the same simulator, and a two across stored there (a pinch by hand, or an earlier
+    /// test) would hand a one-across test the grid. A fixture run starts one across unless its own launch arguments
+    /// set the count ("-exploreBrowseColumns 2"). Called from the app's init, before the feed reads the choice.
+    static func startFixtureRunOneAcross(fixtureRun: Bool, defaults: UserDefaults = .standard) {
+        guard fixtureRun, defaults.volatileDomain(forName: UserDefaults.argumentDomain)[key] == nil else { return }
+        defaults.removeObject(forKey: key)
+    }
+
     /// The width of one card when `columns` share a scroll `width` points wide.
     static func cellWidth(width: CGFloat, columns: Int) -> CGFloat {
         let n = CGFloat(max(columns, 1))
