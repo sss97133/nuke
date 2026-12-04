@@ -422,7 +422,7 @@ export default function MapListings() {
         {q.p_viewed && (
           <p className='lm-caption'>
             Viewed in this browser · {num(localMembers?.length ?? 0)}{' '}
-            vehicles in its retained history for these dates (up to 500 visits).{' '}
+            {localMembers?.length === 1 ? 'vehicle' : 'vehicles'} in its retained history for these dates (up to 500 visits).{' '}
             <button onClick={() => remove('p_viewed', 'p_viewed_from', 'p_viewed_before')}>
               Show all matching listings
             </button>
