@@ -182,7 +182,7 @@ export interface CardReport {
   refused_before: number;
   /** Same year, make, model word, price and state as a held Craigslist ask: landed with no vehicle (cross-post). */
   twin_held: number;
-  /** Same key as another card on this page: left for a later page, when the first one is held. */
+  /** Same key as another card on this page (cards with no state are keyed by their search site): landed after the first as its twin. */
   twin_in_page: number;
   /** Models clipped at the first word that is no model or trim word. */
   model_clipped: number;
@@ -334,9 +334,10 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
       const clip = clipCardModel(t.model, catalogs.get(t.make.toLowerCase()), trims);
       if (clip.clipped) rep.model_clipped++;
       t.model = clip.model;
-      t.key = keyOf(t.c.region, t.c.price, t.year, t.make, t.model);
+      // A card with no state (its JSON-LD was not paired, as for two cards with one title) is keyed by its search site.
+      t.key = keyOf(t.c.region ?? `site:${new URL(page.listing_url).hostname}`, t.c.price, t.year, t.make, t.model);
     }
-    const keyed = toLand.filter((t) => t.key);
+    const keyed = toLand.filter((t) => t.key && t.c.region);
     if (keyed.length) {
       const held = must("held asks", await sb.from("classified_asks_live").select("vehicle_id, region_code, current_price, year, mk:card->>make, md:card->>model")
         .eq("source_platform", "craigslist").in("region_code", [...new Set(keyed.map((t) => t.c.region!))])
@@ -350,11 +351,12 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
         t.twins = [...new Set([...(heldByKey.get(t.key!) ?? []), ...(landedKeys.has(t.key!) ? [landedKeys.get(t.key!)!] : [])])].slice(0, 10);
       }
     }
-    // Two cards on one page with one key: the first lands, the rest wait for a later page.
+    // Two cards on one page with one key: the first lands; the rest land after it as its twins (no vehicle).
     const pageKeys = new Set<string>();
+    const deferred: typeof toLand = [];
     const firsts = toLand.filter((t) => {
       if (!t.key || t.twins.length) return true;
-      if (pageKeys.has(t.key)) { rep.twin_in_page++; return false; }
+      if (pageKeys.has(t.key)) { rep.twin_in_page++; deferred.push(t); return false; }
       pageKeys.add(t.key); return true;
     });
     toLand.length = 0; toLand.push(...firsts);
@@ -380,7 +382,7 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
     landBudget -= lands.length;
     const tland = now();
     let episodeFailed = false;
-    await pool(lands, cfg.concurrency, async ({ c, year, make, model, key, twins }) => {
+    const landOne = async ({ c, year, make, model, key, twins }: typeof toLand[number]) => {
       try {
         const r = await deps.ingest({
           url: c.url, text: c.title, enrich: false, year, make, model,
@@ -411,7 +413,11 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
           if (r.status === "error") rep.errors.push(`ingest ${c.token}: ${String(r.error ?? r.reason ?? "").slice(0, 120)}`);
         }
       } catch (e) { rep.errors.push(`ingest ${c.token}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 160)); }
-    });
+    };
+    await pool(lands, cfg.concurrency, landOne);
+    // Same-page twins of a card that just landed: each lands with no vehicle, naming it.
+    const twinsNow = episodeFailed ? [] : deferred.filter((t) => landedKeys.has(t.key!)).map((t) => ({ ...t, twins: [landedKeys.get(t.key!)!] }));
+    await pool(twinsNow, cfg.concurrency, landOne);
     rep.ms.land += now() - tland;
     rep.pages++;
     if (episodeFailed) { landBudget = 0; rep.status = "error"; }

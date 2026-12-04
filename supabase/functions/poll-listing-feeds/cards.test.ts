@@ -149,7 +149,7 @@ Deno.test("run: the model stops at the catalog; a held twin lands with no vehicl
     li(T3, "2012 Honda Civic LX", "$5,000", null),
     li(T5, "2012 Honda civic coupe", "$5,000", null),
   ], [ldItem("2014 Kia SORENTO IN PERFECT", "6500"), ldItem("2015 Ford F150 XLT crew", "9000"),
-    ldItem("2012 Honda Civic LX", "5000"), ldItem("2012 Honda civic coupe", "5000")]);
+  ]);  // the Civics carry no JSON-LD place: keyed by their search site
   const rows: Rows = {
     system_state: [], vehicle_events: [], import_queue: [],
     canonical_makes: [...MAKES, { canonical_name: "kia", display_name: "Kia", short_name: null, aliases: [] }],
@@ -177,9 +177,9 @@ Deno.test("run: the model stops at the catalog; a held twin lands with no vehicl
   assertEquals(by(T1).craigslist_card.twins, undefined);
   assertEquals(by(T2).model, "F150 XLT");
   assertEquals(by(T2).craigslist_card.twins, ["vheld"]);
-  // Two Civics at one price in one state on one page: the first lands, the second waits.
-  assertEquals([!!by(T3), !!by(T5)], [true, false]);
-  assertEquals([rep.landed, rep.twin_held, rep.twin_in_page, rep.model_clipped], [2, 1, 1, 3]);
+  // Two Civics at one price on one search page: the first lands, the second lands after it as its twin.
+  assertEquals([by(T3).craigslist_card.twins, by(T5).craigslist_card.twins], [undefined, [`v-${T3}`]]);
+  assertEquals([rep.landed, rep.twin_held, rep.twin_in_page, rep.model_clipped], [2, 2, 1, 3]);
 });
 
 Deno.test("run: a title with no identity is left for the detail ingest; a refusal is not sent again", async () => {
