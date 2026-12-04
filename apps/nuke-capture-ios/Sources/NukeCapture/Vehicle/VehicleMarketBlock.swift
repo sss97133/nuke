@@ -7,9 +7,14 @@
 // their own with their recorded sales. Every figure comes from a reader the app already had:
 //   market_pulse_live (LiveBoard)      the open lot: bid, end
 //   card_lot_engagement                bids, bidders, comments, views, watchers, and page_read_at
-//   live_finish_estimates (FinishBoard) the finish estimate, only while it is current for this bid
-//   get_seller_stats                   the seller handle's recorded sales
-// A figure its reader does not return is not drawn. get_platform_vehicle_stats is not read: on 2026-12-04 it
+//   live_finish_episode_estimates      the finish estimate bound to this lot's listing (EpisodeFinish); the
+//                                      vehicle-keyed board when that reader holds none, and then with the same
+//                                      "match unconfirmed" line the heat sheet prints
+//   actor_profile_read                 the seller's listings and sell-through (auction_events_canonical), the
+//                                      measure the row opens; get_seller_stats (sold bat_listings only) stands in
+//                                      when it has a sale, and its zero is never printed
+// A figure its reader does not return is not drawn. The lot, its figures and the estimate are read again while
+// the lot is open, and what depends on the clock (open, estimate current for this bid) is checked when drawn. get_platform_vehicle_stats is not read: on 2026-12-04 it
 // returned nulls for every field (its sources, external_listings and market_trends, hold nothing current).
 
 import SwiftUI
@@ -26,12 +31,17 @@ enum VehicleScreenRules {
     /// An owner's section (work, labor) draws for the owner, and for anyone when it has something to show.
     static func showsOwnerSection(isOwner: Bool, hasContent: Bool) -> Bool { isOwner || hasContent }
 
-    /// The dated past events: the reader's days, less the open lot's own listing event while the lot is live
-    /// (the latest day that holds one). A day left with no event is dropped.
-    static func pastDays(_ days: [ProfileSection.TimelineDay], live: Bool) -> [ProfileSection.TimelineDay] {
-        guard live,
-              let at = days.indices.filter({ (days[$0].kinds[liveEpisodeKind] ?? 0) > 0 })
-                  .max(by: { days[$0].day < days[$1].day })
+    /// The dated past events: the reader's days, less the open lot's own listing event. That event is the one
+    /// dated the day the open lot was listed (the board's listed_at), or the day either side of it (the timeline
+    /// keeps a date, the board an instant). With no open lot, no listed date or no listing event on those days,
+    /// nothing is held out: an earlier listing is history. A day left with no event is dropped.
+    static func pastDays(_ days: [ProfileSection.TimelineDay], openLotListedDay: String?) -> [ProfileSection.TimelineDay] {
+        guard let listed = openLotListedDay.flatMap(dayNumber),
+              let at = days.indices
+                  .filter({ (days[$0].kinds[liveEpisodeKind] ?? 0) > 0 })
+                  .compactMap({ i in dayNumber(days[i].day).map { (i, abs($0 - listed)) } })
+                  .filter({ $0.1 <= 1 })
+                  .min(by: { $0.1 < $1.1 })?.0
         else { return days }
         var out = days
         var kinds = out[at].kinds
@@ -39,6 +49,63 @@ enum VehicleScreenRules {
         kinds[liveEpisodeKind] = left > 0 ? left : nil
         if kinds.isEmpty { out.remove(at: at) } else { out[at] = ProfileSection.TimelineDay(day: out[at].day, kinds: kinds) }
         return out
+    }
+
+    /// A "yyyy-MM-dd…" day as a day count, so two days can be compared across a month's end.
+    static func dayNumber(_ day: String) -> Int? {
+        let parts = day.prefix(10).split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        guard let date = utc.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return nil }
+        return Int((date.timeIntervalSince1970 / 86_400).rounded(.down))
+    }
+
+    /// The UTC day of an instant, in the timeline's own form.
+    static func utcDay(_ date: Date?) -> String? {
+        guard let date else { return nil }
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC") ?? .gmt
+        let c = utc.dateComponents([.year, .month, .day], from: date)
+        guard let y = c.year, let m = c.month, let d = c.day else { return nil }
+        return String(format: "%04d-%02d-%02d", y, m, d)
+    }
+
+    /// A lot is open while its recorded end is ahead of the clock (LiveBoard.open's rule), asked again each time
+    /// the block is drawn: a snapshot read while the lot was open does not stay open.
+    static func lotIsOpen(endsAt: Date?, now: Date) -> Bool { endsAt.map { $0 > now } ?? false }
+
+    /// An estimate is this bid's while it is recent and was made at the bid now shown (FinishBoard's rule).
+    static func currentFinish(_ f: FinishEstimate?, bid: Double?, now: Date) -> FinishEstimate? {
+        guard let f, FinishBoard.isRecent(f.estimatedAt, now: now),
+              let bid, bid.isFinite, bid > 0, let at = f.bidAtEstimate, at.isFinite, at == bid else { return nil }
+        return f
+    }
+
+    /// The estimate the block may print for the open lot. The listing-bound reader's estimate is this lot's.
+    /// Without one (measured 2026-12-04: it answers for the lots the vehicle-keyed board withholds, and holds no
+    /// row for most others), the vehicle-keyed board's estimate is drawn, marked as not bound to the listing so
+    /// the block says so, as the heat sheet does.
+    static func finishToDraw(episode: FinishEstimate?, vehicleLevel: FinishEstimate?, bid: Double?, now: Date) -> MarketFinish? {
+        if let bound = currentFinish(episode, bid: bid, now: now) { return MarketFinish(estimate: bound, boundToListing: true) }
+        return currentFinish(vehicleLevel, bid: bid, now: now).map { MarketFinish(estimate: $0, boundToListing: false) }
+    }
+
+    /// The seller's selling measures as one line, from actor_profile_read's "Selling" section: listings, the
+    /// sell-through, and the population it was counted on. Nil when the section holds no measure.
+    static func sellingLine(_ section: ProfileSection.Measures?) -> String? {
+        guard let section, !section.items.isEmpty else { return nil }
+        var parts: [String] = []
+        if let listings = section.items.first(where: { $0.unit == "listings" }), listings.value.isFinite {
+            let n = Int(listings.value.rounded())
+            parts.append("\(n.formatted()) listing\(n == 1 ? "" : "s")")
+        }
+        if section.coverage.n > 0, let rate = section.items.first(where: { $0.unit == "%" }) {
+            parts.append("\(rate.valueText) sold")
+        }
+        guard !parts.isEmpty else { return nil }
+        parts.append("\(section.coverage.n.formatted()) of \(section.coverage.of.formatted()) with a recorded outcome")
+        return parts.joined(separator: " · ")
     }
 
     /// A buyer's next step is offered on a car that is on offer and is not the viewer's.
@@ -80,7 +147,14 @@ enum VehicleScreenRules {
     }
 }
 
-/// One row of get_seller_stats: a Bring a Trailer handle's recorded sales.
+/// A finish estimate and whether its reader bound it to the open lot's listing.
+struct MarketFinish: Equatable {
+    let estimate: FinishEstimate
+    let boundToListing: Bool
+}
+
+/// One row of get_seller_stats: a Bring a Trailer handle's sold bat_listings rows. Not every sale the ledger
+/// holds is in that table, so a zero here is "none in that table", never "no sale".
 struct SellerRecord: Decodable, Equatable {
     let sales_count: Int?
     let total_hammer_usd: Double?
@@ -96,29 +170,54 @@ struct VehicleMarketBlock: View {
     /// The screen already draws a live strip above (the owner's own listing, or the arbitrated pulse): the state
     /// line is not said twice.
     var stateShownAbove = false
-    /// Reports whether an open lot was found (so the screen keeps its event out of the past-events list) and
-    /// the venue this block drew (so no other row names it again).
-    var onState: (_ live: Bool, _ venue: String?) -> Void = { _, _ in }
+    /// Changes when the screen hears of a live update for this car (its arbitrated pulse row): the lot is read again.
+    var refreshKey: String = ""
+    /// Reports whether an open lot was found, the venue this block drew (so no other row names it again) and
+    /// the day the open lot was listed (so the screen holds that one listing event out of the past events).
+    var onState: (_ live: Bool, _ venue: String?, _ listedDay: String?) -> Void = { _, _, _ in }
 
-    @State private var lot: LiveAuction?
+    @State private var heldLot: LiveAuction?
     @State private var engagement: CardLotEngagement?
-    @State private var finish: FinishEstimate?
+    @State private var heldFinish: MarketFinish?
     @State private var seller: Seller?
     @State private var loaded = false
+    /// The clock the block was last checked at; moving it redraws the block so the checks below run again.
+    @State private var checkedAt = ServerClock.now()
+    @State private var finishReadAt = Date.distantPast
+
+    /// The lot, while its end is still ahead of the clock.
+    private var lot: LiveAuction? {
+        guard let heldLot, VehicleScreenRules.lotIsOpen(endsAt: heldLot.endsAtDate, now: max(checkedAt, ServerClock.now())) else { return nil }
+        return heldLot
+    }
+    /// The estimate, while it is recent and was made at the bid shown.
+    private var finish: MarketFinish? {
+        guard let heldFinish, let lot,
+              VehicleScreenRules.currentFinish(heldFinish.estimate, bid: lot.currentBid, now: max(checkedAt, ServerClock.now())) != nil
+        else { return nil }
+        return heldFinish
+    }
 
     struct Seller: Equatable {
         let handle: String
         let route: ActorRoute?
         var avatar: URL?
-        /// The handle's row from get_seller_stats; nil when the read failed, which is not "no sales".
+        /// The handle's row from get_seller_stats; nil when the read failed.
         var record: SellerRecord?
+        /// The "Selling" measures of actor_profile_read for the handle's identity; nil until read, or when it has none.
+        var selling: ProfileSection.Measures?
+
+        static func == (a: Seller, b: Seller) -> Bool {
+            a.handle == b.handle && a.route == b.route && a.avatar == b.avatar && a.record == b.record
+                && VehicleScreenRules.sellingLine(a.selling) == VehicleScreenRules.sellingLine(b.selling)
+        }
     }
 
-    /// The words under the handle: the measured record, "no sale on record" when the reader answered with none,
-    /// and nothing when the reader did not answer.
-    static func sellerWords(_ record: SellerRecord?) -> String? {
-        guard let record else { return nil }
-        return VehicleScreenRules.sellerLine(record) ?? "No sale on record"
+    /// The words under the handle: the actor read's selling measures (the fuller population, and what the row
+    /// opens); else the sold-lot table's count when it holds a sale. That table does not hold every sale, so its
+    /// zero prints nothing: no reader here can say a seller has no sale.
+    static func sellerWords(record: SellerRecord?, selling: ProfileSection.Measures?) -> String? {
+        VehicleScreenRules.sellingLine(selling) ?? record.flatMap(VehicleScreenRules.sellerLine)
     }
 
     /// The venue of the open lot. A car that is not on offer gets no venue mark here: its sale price line
@@ -148,7 +247,15 @@ struct VehicleMarketBlock: View {
                 .accessibilityIdentifier("vehicle.market")
             }
         }
-        .task(id: vehicleId) { await load() }
+        .task(id: vehicleId) {
+            await load()
+            await keepCurrent()
+        }
+        .task(id: refreshKey) {
+            // The first value is the load above; a later one is a live update the screen heard.
+            guard loaded else { return }
+            await refreshLot(maxAge: 5)
+        }
     }
 
     // Live · time left · the bid, and the venue's mark once at the trailing edge.
@@ -232,7 +339,8 @@ struct VehicleMarketBlock: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func finishLine(_ f: FinishEstimate) -> some View {
+    private func finishLine(_ drawn: MarketFinish) -> some View {
+        let f = drawn.estimate
         let money: (Double) -> String = { $0.formatted(.currency(code: "USD").precision(.fractionLength(0))) }
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
@@ -242,6 +350,12 @@ struct VehicleMarketBlock: View {
             }
             if let sentence = NukeDisplay.text(f.sentence) {
                 Text(sentence).font(.caption2).foregroundStyle(.tertiary)
+            }
+            if !drawn.boundToListing {
+                // The heat sheet's own words for the vehicle-keyed estimate (ExplorePriceRail).
+                Text("Vehicle-level estimate; its match to this auction is unconfirmed.")
+                    .font(.caption2).foregroundStyle(.tertiary)
+                    .accessibilityIdentifier("vehicle.market.finish.unbound")
             }
         }
         .accessibilityElement(children: .combine)
@@ -257,7 +371,7 @@ struct VehicleMarketBlock: View {
                     Text("@" + s.handle).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text("Seller").font(.caption).foregroundStyle(.secondary)
                 }
-                if let words = Self.sellerWords(s.record) {
+                if let words = Self.sellerWords(record: s.record, selling: s.selling) {
                     Text(words).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
@@ -275,21 +389,92 @@ struct VehicleMarketBlock: View {
     }
 
     private func load() async {
-        lot = nil; engagement = nil; finish = nil; seller = nil
+        heldLot = nil; engagement = nil; heldFinish = nil; seller = nil; loaded = false
         async let board = try? LiveBoard.fetch(maxAge: 30)
         async let who = Self.readSeller(vehicleId: vehicleId)
         let open = (await board)?.open(at: ServerClock.now())
             .first { $0.id.caseInsensitiveCompare(vehicleId) == .orderedSame }
         guard !Task.isCancelled else { return }
-        lot = open
+        heldLot = open
         seller = await who
+        checkedAt = ServerClock.now()
         loaded = true
-        onState(open != nil, venueName)
-        guard let open else { return }
+        report()
+        if let open { await readFigures(for: open) }
+        // The fuller selling measure takes a second or more; the block is already drawn when it lands.
+        if let route = seller?.route, let selling = await Self.readSelling(route), !Task.isCancelled {
+            seller?.selling = selling
+        }
+    }
+
+    private func report() {
+        onState(lot != nil, venueName, VehicleScreenRules.utcDay(lot?.listedAtDate))
+    }
+
+    /// The lot's counts and its estimate, for the lot as just read.
+    private func readFigures(for open: LiveAuction) async {
         async let e = CardEngagementReads.row(UUID(uuidString: vehicleId))
-        async let f = FinishBoard.fetch()
-        engagement = await e
-        finish = (await f)?.currentEstimate(for: open.id, bid: open.currentBid)
+        async let f = Self.readFinish(for: open)
+        let (figures, estimate) = (await e, await f)
+        guard !Task.isCancelled else { return }
+        if let figures { engagement = figures }
+        heldFinish = estimate
+        checkedAt = ServerClock.now()
+        finishReadAt = checkedAt
+    }
+
+    /// The estimate for this lot: the listing-bound reader's when the lot's link is one it reads and it holds
+    /// one, else the vehicle-keyed board's (marked as not bound to the listing).
+    static func readFinish(for open: LiveAuction) async -> MarketFinish? {
+        // No estimate is current for a lot with no bid: nothing to ask for.
+        guard let bid = open.currentBid, bid.isFinite, bid > 0 else { return nil }
+        async let board = FinishBoard.fetch()
+        var episode: FinishEstimate?
+        if let url = open.listingUrl, EpisodeFinish.canonicalListing(url) != nil {
+            episode = (try? await EpisodeFinish.read(vehicleId: open.id, listingURL: url))?.estimate
+        }
+        let vehicleLevel = (await board)?.currentEstimate(for: open.id, bid: bid)
+        return VehicleScreenRules.finishToDraw(episode: episode, vehicleLevel: vehicleLevel, bid: bid, now: ServerClock.now())
+    }
+
+    /// For a car opened with an open lot: read it again every half minute and at its recorded end, so a new bid,
+    /// a moved end or a close reaches the block (and the screen's own state) without the screen being reopened.
+    /// The board can record a late-bid extension after the old end has passed, so the reads go on for ten minutes
+    /// after the lot was last seen open; a lot that reappears is drawn as open again.
+    private func keepCurrent() async {
+        guard heldLot != nil else { return }
+        var lastOpen = ServerClock.now()
+        while !Task.isCancelled {
+            let now = ServerClock.now()
+            if lot != nil { lastOpen = now } else if now.timeIntervalSince(lastOpen) > 600 { return }
+            let untilEnd = lot?.endsAtDate.map { $0.timeIntervalSince(now) + 1 } ?? 30
+            try? await Task.sleep(for: .seconds(min(30, max(1, untilEnd))))
+            guard !Task.isCancelled else { return }
+            await refreshLot(maxAge: 10)
+        }
+    }
+
+    /// Reads the board again. A board that answers without this car as an open lot closes the block's lot; a
+    /// read that fails keeps the snapshot, whose open state is still decided by the clock when drawn.
+    private func refreshLot(maxAge: TimeInterval) async {
+        let board = try? await LiveBoard.fetch(maxAge: maxAge)
+        guard !Task.isCancelled else { return }
+        let now = ServerClock.now()
+        if let board {
+            let open = board.open(at: now).first { $0.id.caseInsensitiveCompare(vehicleId) == .orderedSame }
+            let changed = open?.currentBid != heldLot?.currentBid || open?.endsAtDate != heldLot?.endsAtDate
+            heldLot = open
+            if open == nil { heldFinish = nil }
+            checkedAt = now
+            report()
+            // A new bid or end reads the figures again; so does an estimate that has gone stale at the same bid,
+            // at most every two minutes.
+            let stale = finish == nil && (open?.currentBid ?? 0) > 0 && now.timeIntervalSince(finishReadAt) > 120
+            if let open, changed || stale { await readFigures(for: open) }
+        } else {
+            checkedAt = now
+            report()
+        }
     }
 
     /// The Bring a Trailer seller handle the record carries, the identity it opens, and its recorded sales.
@@ -306,6 +491,7 @@ struct VehicleMarketBlock: View {
         async let ids: [Identity]? = try? SupabaseService.client.from("external_identities")
             .select("id,handle").eq("platform", value: "bat").in("handle", values: spellings)
             .limit(2).execute().value
+        // Sold bat_listings rows only: a count when it has one, never the seller's whole record.
         async let stats: [SellerRecord]? = try? SupabaseService.client
             .rpc("get_seller_stats", params: ["p_handle": handle]).execute().value
         let identity = (await ids).flatMap { found in found.first(where: { $0.handle == handle }) ?? found.first }
@@ -324,6 +510,16 @@ struct VehicleMarketBlock: View {
             out.avatar = URL(string: raw)
         }
         return out
+    }
+
+    /// The "Selling" measures of the actor read for the seller's identity (auction_events_canonical), the same
+    /// document the seller row opens. Nil when the read fails or carries no such section.
+    static func readSelling(_ route: ActorRoute) async -> ProfileSection.Measures? {
+        guard let read = try? await ActorRead.fetch(kind: route.kind, id: route.id) else { return nil }
+        for section in read.sections {
+            if case .measures(let m) = section, m.title == "Selling" { return m }
+        }
+        return nil
     }
 }
 

@@ -69,16 +69,19 @@ final class VehicleScreenStateTests: XCTestCase {
     private func day(_ d: String, _ kinds: [String: Int]) -> ProfileSection.TimelineDay { .init(day: d, kinds: kinds) }
 
     func testTheLiveEpisodeIsNotAPastEvent() {
-        // One event on record, and it is the open lot's own listing: the list holds nothing.
+        // One event on record, and it is the open lot's own listing (listed that day): the list holds nothing.
         let only = [day("2026-11-28", ["auction_listed": 1])]
-        XCTAssertTrue(VehicleScreenRules.pastDays(only, live: true).isEmpty)
+        XCTAssertTrue(VehicleScreenRules.pastDays(only, openLotListedDay: "2026-11-28").isEmpty)
+        // The board keeps an instant and the timeline a date: the day either side is the same listing.
+        XCTAssertTrue(VehicleScreenRules.pastDays(only, openLotListedDay: "2026-11-29").isEmpty)
+        XCTAssertTrue(VehicleScreenRules.pastDays([day("2026-12-01", ["auction_listed": 1])], openLotListedDay: "2026-11-30").isEmpty)
         // The same record once the lot has closed: it is a past event.
-        XCTAssertEqual(VehicleScreenRules.pastDays(only, live: false).map(\.day), ["2026-11-28"])
+        XCTAssertEqual(VehicleScreenRules.pastDays(only, openLotListedDay: nil).map(\.day), ["2026-11-28"])
 
-        // An earlier sale stays; only the latest listing is held out, and other events on its day stay.
+        // An earlier listing stays; only the open lot's listing is held out, and other events on its day stay.
         let history = [day("2026-11-28", ["auction_listed": 1, "comment": 3]),
                        day("2019-05-02", ["auction_listed": 1, "sale": 1])]
-        let past = VehicleScreenRules.pastDays(history, live: true)
+        let past = VehicleScreenRules.pastDays(history, openLotListedDay: "2026-11-28")
         XCTAssertEqual(past.map(\.day), ["2026-11-28", "2019-05-02"])
         XCTAssertNil(past[0].kinds["auction_listed"])
         XCTAssertEqual(past[0].kinds["comment"], 3)
@@ -86,7 +89,64 @@ final class VehicleScreenStateTests: XCTestCase {
 
         // A live lot whose listing the reader did not carry removes nothing.
         let other = [day("2020-01-01", ["sale": 1])]
-        XCTAssertEqual(VehicleScreenRules.pastDays(other, live: true).map(\.day), ["2020-01-01"])
+        XCTAssertEqual(VehicleScreenRules.pastDays(other, openLotListedDay: "2026-11-28").map(\.day), ["2020-01-01"])
+    }
+
+    func testAnEarlierListingStaysWhenTheOpenLotIsNotMatchedToIt() {
+        // The only timeline event is a 2019 listing; a 2026 lot is open and its own event has not landed.
+        let old = [day("2019-05-02", ["auction_listed": 1])]
+        XCTAssertEqual(VehicleScreenRules.pastDays(old, openLotListedDay: "2026-12-04").map(\.day), ["2019-05-02"])
+        XCTAssertEqual(VehicleScreenRules.pastDays(old, openLotListedDay: "2026-12-04")[0].kinds["auction_listed"], 1)
+        // An open lot with no listed date on the board establishes no match either.
+        XCTAssertEqual(VehicleScreenRules.pastDays(old, openLotListedDay: nil).count, 1)
+        XCTAssertEqual(VehicleScreenRules.pastDays(old, openLotListedDay: "not a day").count, 1)
+        XCTAssertEqual(VehicleScreenRules.utcDay(ProfileClock.date("2026-12-04T18:43:53.302343+00:00")), "2026-12-04")
+        XCTAssertEqual(VehicleScreenRules.utcDay(ProfileClock.date("2026-12-04T23:30:00-05:00")), "2026-12-05")
+    }
+
+    // MARK: Market state over time
+
+    private func estimate(at: Date, bid: Double?) -> FinishEstimate {
+        FinishEstimate(vehicleId: "00000000-0000-0000-0000-0000000000a1", estimate: 30_000, low: 26_000, high: 35_000,
+                       grade: "B", coverage: 0.8, sentence: nil, estimatedAt: at, bidAtEstimate: bid, compsThrough: nil)
+    }
+
+    func testOpenAndEstimateAreDecidedByTheClockWhenDrawn() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // A lot read while open is not open once its end has passed, and a lot with no end is not open.
+        XCTAssertTrue(VehicleScreenRules.lotIsOpen(endsAt: now.addingTimeInterval(1), now: now))
+        XCTAssertFalse(VehicleScreenRules.lotIsOpen(endsAt: now, now: now))
+        XCTAssertFalse(VehicleScreenRules.lotIsOpen(endsAt: now.addingTimeInterval(-60), now: now))
+        XCTAssertFalse(VehicleScreenRules.lotIsOpen(endsAt: nil, now: now))
+
+        // An estimate made at the bid shown, ten minutes ago, is current; two hours on it is not.
+        let made = estimate(at: now.addingTimeInterval(-600), bid: 21_000)
+        XCTAssertEqual(VehicleScreenRules.currentFinish(made, bid: 21_000, now: now), made)
+        XCTAssertNil(VehicleScreenRules.currentFinish(made, bid: 21_000, now: now.addingTimeInterval(2 * 60 * 60)))
+        // A new bid withdraws it; so does a lot with no bid, and an estimate with no bid recorded.
+        XCTAssertNil(VehicleScreenRules.currentFinish(made, bid: 22_000, now: now))
+        XCTAssertNil(VehicleScreenRules.currentFinish(made, bid: nil, now: now))
+        XCTAssertNil(VehicleScreenRules.currentFinish(estimate(at: now, bid: nil), bid: 21_000, now: now))
+        XCTAssertNil(VehicleScreenRules.currentFinish(nil, bid: 21_000, now: now))
+    }
+
+    func testTheEstimateIsThisLotsOnlyWhenItsReaderBoundItToTheListing() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let exact = estimate(at: now.addingTimeInterval(-300), bid: 21_000)
+        let vehicleLevel = estimate(at: now.addingTimeInterval(-120), bid: 21_000)
+        // The listing-bound reader holds an estimate: it is drawn as this lot's, ahead of the vehicle-keyed one.
+        XCTAssertEqual(VehicleScreenRules.finishToDraw(episode: exact, vehicleLevel: vehicleLevel, bid: 21_000, now: now),
+                       MarketFinish(estimate: exact, boundToListing: true))
+        // It holds none: the vehicle-keyed estimate is drawn, marked as not bound to the listing, never as this lot's.
+        XCTAssertEqual(VehicleScreenRules.finishToDraw(episode: nil, vehicleLevel: vehicleLevel, bid: 21_000, now: now),
+                       MarketFinish(estimate: vehicleLevel, boundToListing: false))
+        XCTAssertNil(VehicleScreenRules.finishToDraw(episode: nil, vehicleLevel: nil, bid: 21_000, now: now))
+        // A listing-bound estimate made at an earlier bid gives way to a vehicle-keyed one made at this bid, marked.
+        let earlier = estimate(at: now.addingTimeInterval(-300), bid: 19_000)
+        XCTAssertEqual(VehicleScreenRules.finishToDraw(episode: earlier, vehicleLevel: vehicleLevel, bid: 21_000, now: now),
+                       MarketFinish(estimate: vehicleLevel, boundToListing: false))
+        // Either one is withdrawn by a later bid.
+        XCTAssertNil(VehicleScreenRules.finishToDraw(episode: exact, vehicleLevel: vehicleLevel, bid: 23_000, now: now))
     }
 
     // MARK: Identity row
@@ -229,10 +289,44 @@ final class VehicleScreenStateTests: XCTestCase {
         XCTAssertEqual(VehicleScreenRules.sellerLine(SellerRecord(sales_count: 14, total_hammer_usd: 420_000, avg_hammer_usd: 30_000,
                                                                   first_sale: "2019-06-11", last_sale: "2026-02-20")),
                        "14 sales on record · average $30,000 · 2019 to 2026")
-        // A read that failed is not "no sales": the handle stands alone.
-        XCTAssertNil(VehicleMarketBlock.sellerWords(nil))
-        XCTAssertEqual(VehicleMarketBlock.sellerWords(SellerRecord(sales_count: 0, total_hammer_usd: nil, avg_hammer_usd: nil,
-                                                                   first_sale: nil, last_sale: nil)), "No sale on record")
+        XCTAssertEqual(VehicleScreenRules.initials("@old_iron"), "OI")
+        XCTAssertEqual(VehicleScreenRules.initials("Sample"), "SA")
+    }
+
+    func testAZeroFromTheSoldLotTableIsNotPrintedAsNoSale() {
+        let none = SellerRecord(sales_count: 0, total_hammer_usd: nil, avg_hammer_usd: nil, first_sale: nil, last_sale: nil)
+        let one = SellerRecord(sales_count: 1, total_hammer_usd: 12_500, avg_hammer_usd: 12_500,
+                               first_sale: "2020-09-03", last_sale: "2020-09-03")
+        // No reader answered, or the sold-lot table holds none for the handle: the handle stands alone. That
+        // table is not every sale on record, so its zero is unknown, not "no sale".
+        XCTAssertNil(VehicleMarketBlock.sellerWords(record: nil, selling: nil))
+        XCTAssertNil(VehicleMarketBlock.sellerWords(record: none, selling: nil))
+        // With only that table answering, its count is printed when it has one.
+        XCTAssertEqual(VehicleMarketBlock.sellerWords(record: one, selling: nil), "1 sale on record · $12,500 · 2020")
+
+        // The actor read's selling measures are the line when they are there, with their population.
+        func measure(_ label: String, _ value: Double, _ unit: String) -> Measure {
+            Measure(label: label, value: value, unit: unit, method: "",
+                    coverage: Coverage(n: 2, of: 3, grain: "listings with a recorded outcome", as_of: nil), rank: nil)
+        }
+        let selling = ProfileSection.Measures(
+            stack: "selling", title: "Selling",
+            coverage: Coverage(n: 2, of: 3, grain: "listings with a recorded outcome", as_of: nil),
+            items: [measure("Listings", 3, "listings"), measure("Sell-through", 100, "%")])
+        XCTAssertEqual(VehicleScreenRules.sellingLine(selling), "3 listings · 100% sold · 2 of 3 with a recorded outcome")
+        XCTAssertEqual(VehicleMarketBlock.sellerWords(record: none, selling: selling),
+                       "3 listings · 100% sold · 2 of 3 with a recorded outcome")
+        XCTAssertEqual(VehicleMarketBlock.sellerWords(record: one, selling: selling),
+                       "3 listings · 100% sold · 2 of 3 with a recorded outcome")
+        // A listing with no outcome yet has no sell-through to print; a section with no measure prints nothing.
+        let open = ProfileSection.Measures(
+            stack: "selling", title: "Selling",
+            coverage: Coverage(n: 0, of: 1, grain: "listings with a recorded outcome", as_of: nil),
+            items: [measure("Listings", 1, "listings"), measure("Sell-through", 0, "%")])
+        XCTAssertEqual(VehicleScreenRules.sellingLine(open), "1 listing · 0 of 1 with a recorded outcome")
+        XCTAssertNil(VehicleScreenRules.sellingLine(ProfileSection.Measures(
+            stack: "selling", title: "Selling",
+            coverage: Coverage(n: 0, of: 0, grain: "listings with a recorded outcome", as_of: nil), items: [])))
         XCTAssertEqual(VehicleScreenRules.initials("@old_iron"), "OI")
         XCTAssertEqual(VehicleScreenRules.initials("Sample"), "SA")
     }

@@ -567,6 +567,13 @@ struct VehicleDetailView: View {
     /// The market block's verdict: an open lot was found on the live board, and the venue it drew.
     @State private var marketLive = false
     @State private var marketVenue: String?
+    /// The day the open lot was listed (the board's listed_at): the one listing event that is not a past event.
+    @State private var marketListedDay: String?
+    /// The arbitrated pulse row as the market block's refresh signal: a new bid, end or state reads the lot again.
+    private var marketRefreshKey: String {
+        guard let pulse else { return "" }
+        return "\(pulse.is_live)|\(pulse.live_state)|\(pulse.live_bid.map { String($0) } ?? "")|\(pulse.ends_at ?? "")|\(pulse.bid_count)"
+    }
     @Environment(\.vehicleListingContext) private var listingContext
 
     private struct WorkLaborRoute: Identifiable, Hashable {
@@ -888,9 +895,11 @@ struct VehicleDetailView: View {
                         VStack(alignment: .leading, spacing: 0) {
                         // Where the car stands on the market: state first (live, time left, the bid), the venue's
                         // mark once, the lot's measured figures, the seller. One block, so none of it is said twice.
-                        VehicleMarketBlock(vehicleId: vehicleId, stateShownAbove: liveStripShown) { live, venue in
+                        VehicleMarketBlock(vehicleId: vehicleId, stateShownAbove: liveStripShown,
+                                           refreshKey: marketRefreshKey) { live, venue, listedDay in
                             marketLive = live
                             marketVenue = venue
+                            marketListedDay = listedDay
                         }
                         .id("market")
                         priceHeadline
@@ -2006,9 +2015,10 @@ struct VehicleDetailView: View {
 
     @ViewBuilder private var recordedEvents: some View {
         // A list of dated past events, open. An auction that is still running is the car's state (the market
-        // block above), not a past event, so its listing is not a row here; with no past event there is no list.
+        // block above), not a past event, so the listing event dated the day that lot was listed is not a row
+        // here. A listing the open lot is not matched to stays: it is history. With no past event there is no list.
         if let timeline = profile?.timeline {
-            let days = VehicleScreenRules.pastDays(timeline.days, live: marketLive || liveStripShown)
+            let days = VehicleScreenRules.pastDays(timeline.days, openLotListedDay: marketLive ? marketListedDay : nil)
             if !days.isEmpty {
                 // The reader's count is of every event it returned; with one held out it would miscount.
                 let events: ([ProfileSection.TimelineDay]) -> Int = { $0.reduce(0) { $0 + $1.kinds.values.reduce(0, +) } }
