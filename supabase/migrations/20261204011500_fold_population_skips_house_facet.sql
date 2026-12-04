@@ -50,16 +50,5 @@ BEGIN
   END IF;
 END $chk$;
 
--- Fold today's row again so the board reads the new population now, not at tomorrow's 10:47 UTC run. Same statement as
--- cron job market-source-days (measured 51-109 s on 2026-12-01..03).
-BEGIN;
-SET LOCAL statement_timeout = '180s';
-DO $fold$
-BEGIN
-  -- A disposable contract database has no fold tables; production does.
-  IF to_regclass('public.market_source_days') IS NOT NULL THEN
-    PERFORM set_config('app.writer', 'market-source-days', true);
-    PERFORM public.record_market_source_day();
-  END IF;
-END $fold$;
-COMMIT;
+-- No re-fold here: the next cron run of market-source-days (10:47 UTC daily) folds with the patched body.
+-- A migration never raises statement_timeout (.claude/rules/db-safety.md).
