@@ -289,11 +289,12 @@ struct ExploreFeedView: View {
     var body: some View {
         // The filter button sits in Explore's bar beside search; the chips of active filters ride at the top
         // of the scroll, so they roll away with the bars.
-        ExploreBrowseScroll(jump: $browseJump) { content }
+        ExploreBrowseScroll(jump: $browseJump, anchors: browseAnchors) { content }
         .task { browseFloor = await ExploreBrowseFloor.load() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                ExploreBrowseDensityButton(shown: browseColumns, max: browseMax, columns: $browseStored)
+                ExploreBrowseDensityButton(shown: browseColumns, max: browseMax, columns: $browseStored,
+                                           ids: feed.map(\.id), anchors: browseAnchors, jump: $browseJump)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
@@ -427,10 +428,14 @@ struct ExploreFeedView: View {
                                 ExploreBrowseCell(item: item,
                                                   finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
                                                   finishFresh: finish?.fresh == true, onOpen: openProfile)
-                                    .exploreBrowseAnchor(item.id, in: browseAnchors)
+                                    .exploreBrowseAnchor(item.id, columns: browseColumns, in: browseAnchors)
                                     .onAppear {
+                                        // Paging only: a cell shows its 600 px cover, so the pager's
+                                        // 1,080 px look-ahead is not fetched here.
                                         recordShown(item)
-                                        prefetch(after: idx)
+                                        if ExploreFeedPaging.shouldLoadMore(appeared: idx, count: feed.count) {
+                                            Task { await loadMore() }
+                                        }
                                     }
                             }
                         } else {
@@ -442,7 +447,7 @@ struct ExploreFeedView: View {
                                              onDrill: openDrill, onOpenProfile: openProfile,
                                              onOpenDiscussion: { discussion = $0 }, onChoice: choose,
                                              onWhy: openWhy)
-                                .exploreBrowseAnchor(item.id, in: browseAnchors)
+                                .exploreBrowseAnchor(item.id, columns: 1, in: browseAnchors)
                                 .onAppear {
                                     recordShown(item)
                                     prefetch(after: idx)
@@ -482,6 +487,11 @@ struct ExploreFeedView: View {
                     if next.hidden != chromeHidden.wrappedValue { chromeHidden.wrappedValue = next.hidden }
                 }
                 .onScrollPhaseChange { _, phase in feedDragging = phase == .interacting }
+                // A change of columns moves the scroll with no finger on it; the bars hold as they are, so the
+                // density button stays under the thumb (ExploreChromeScroll.settle).
+                .onChange(of: browseJump) { _, jump in
+                    if jump != nil { chromeFlippedAt = ProcessInfo.processInfo.systemUptime }
+                }
                 .sheet(item: $drill) { d in ExploreCardDrillSheet(drill: d, lot: lots[d.item.id]) }
                 .navigationDestination(item: $openVehicle) { v in
                     // The same push Explore's other cards make (ExploreView's VehicleHeaderRow destination).

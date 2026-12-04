@@ -102,68 +102,139 @@ enum ExploreBrowseFloor {
     }
 }
 
-// MARK: The card under the fingers
+// MARK: Keeping the feed's place
 
-/// Where each drawn card sits in the scroll's content, so a pinch can name the card it started on. A plain object:
-/// writing a frame never redraws the feed.
+/// Where each drawn card sits on the screen, so a change of columns can name the card to keep: the one a pinch
+/// started on, else the one in the middle. A plain object: writing a frame never redraws the feed.
+///
+/// Frames are screen frames and are rewritten as the feed scrolls. A frame in the content's own space is not: a
+/// row the lazy stack kept and scrolled back to never reported again, so two cards on screen were missing from
+/// the map (measured 2026-12-04).
 final class ExploreBrowseAnchors {
-    static let space = "explore-browse-content"
-    var frames: [String: CGRect] = [:]
+    /// A card's last screen frame, with the columns it was drawn at (the pager card and the grid cell share an id).
+    var frames: [String: (columns: Int, rect: CGRect)] = [:]
+    /// The feed content's origin on the screen: a pinch reports its place in the content.
+    var origin: CGPoint = .zero
+    /// The scroll's frame on the screen.
+    var viewport: CGRect = .zero
 
-    /// The card that holds `point`, else the nearest one by its centre.
-    func card(at point: CGPoint) -> String? { Self.card(at: point, in: frames) }
+    /// The frames drawn at `columns` that are on screen now (a card scrolled away keeps its last frame).
+    private func shown(columns: Int) -> [String: CGRect] {
+        frames.filter { $0.value.columns == columns && (viewport.isEmpty || $0.value.rect.intersects(viewport)) }
+            .mapValues(\.rect)
+    }
 
+    /// The card to keep when `shown` columns change: the one under `pinch` (a point in the content), else the
+    /// one in the middle of the screen.
+    func card(pinch: CGPoint?, columns shown: Int) -> String? {
+        let at = pinch.map { CGPoint(x: origin.x + $0.x, y: origin.y + $0.y) }
+            ?? CGPoint(x: viewport.midX, y: viewport.midY)
+        return Self.card(at: at, in: self.shown(columns: shown))
+    }
+
+    /// The jump that keeps the feed's place when `shown` columns become `next` (`ids` is the feed in order).
+    /// With no card frame known, the feed returns to its top rather than to an empty stretch. The bar button
+    /// (no pinch) keeps the top while the feed's first card is on the screen, so stepping 1, 2, 1 there ends
+    /// where it began (it ended two cards down: measured 2026-12-04).
+    func jump(from shown: Int, to next: Int, pinch: CGPoint? = nil, ids: [String]) -> ExploreBrowseJump? {
+        let top = pinch == nil ? ids.first.flatMap { self.shown(columns: shown)[$0] == nil ? nil : $0 } : nil
+        let kept = top ?? card(pinch: pinch, columns: shown) ?? ids.first
+        // The cards of the layout being left are torn down where they stand, on the screen: their frames would
+        // answer the next pinch (measured 2026-12-04: a squeeze on one card kept another, long scrolled away).
+        frames.removeAll()
+        guard let card = kept else { return nil }
+        return ExploreBrowseJump(card: card, columns: next,
+                                 target: ExploreBrowseDensity.scrollTarget(card: card, ids: ids, columns: next))
+    }
+
+    /// Whether `card`, drawn at `columns`, has landed in the middle half of the screen.
+    func landed(_ card: String, columns: Int) -> Bool {
+        guard let frame = frames[card], frame.columns == columns else { return false }
+        return Self.landed(frame.rect, in: viewport)
+    }
+
+    static func landed(_ card: CGRect, in viewport: CGRect) -> Bool {
+        !viewport.isEmpty && abs(card.midY - viewport.midY) <= viewport.height / 4
+    }
+
+    /// The card that holds `point`, else the nearest one by its centre; of two equally near (a point in the gap
+    /// between two cards of a row), the leading one.
     static func card(at point: CGPoint, in frames: [String: CGRect]) -> String? {
         if let hit = frames.first(where: { $0.value.contains(point) }) { return hit.key }
+        func far(_ r: CGRect) -> CGFloat { hypot(r.midX - point.x, r.midY - point.y).rounded() }
         return frames.min { a, b in
-            hypot(a.value.midX - point.x, a.value.midY - point.y) < hypot(b.value.midX - point.x, b.value.midY - point.y)
+            (far(a.value), a.value.minX, a.value.minY, a.key) < (far(b.value), b.value.minX, b.value.minY, b.key)
         }?.key
     }
 }
 
 extension View {
-    /// Reports this card's frame in the feed's content while it is on screen.
-    func exploreBrowseAnchor(_ id: String, in anchors: ExploreBrowseAnchors) -> some View {
-        onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(ExploreBrowseAnchors.space)) }) { anchors.frames[id] = $0 }
-            .onDisappear { anchors.frames[id] = nil }
+    /// Reports this card's screen frame, drawn at `columns`, and withdraws it when the card goes (a feed that
+    /// reloads tears its cards down on the screen). Only its own: the cell that replaces a pager card under the
+    /// same id may report before the pager card has gone.
+    func exploreBrowseAnchor(_ id: String, columns: Int, in anchors: ExploreBrowseAnchors) -> some View {
+        onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { anchors.frames[id] = (columns, $0) }
+            .onDisappear { if anchors.frames[id]?.columns == columns { anchors.frames[id] = nil } }
     }
 
-    /// The pinch on the feed's content: steps `columns` and asks in `jump` for the card it started on (`ids` is
-    /// the feed in order). With no card frame known, the feed returns to its top rather than to an empty stretch.
+    /// The pinch on the feed's content: steps `columns` and asks in `jump` for the card it started on.
+    ///
+    /// The stack is a new one at each column count (`id`). Changed in place, a lazy stack placed a far card from
+    /// the heights of the layout before it: card 11 asked for, the feed stopped 615 pt past it; as a new stack, a
+    /// card six swipes down landed in the middle and stayed there (both measured 2026-12-04).
+    ///
+    /// The pinch outranks the cards' own buttons: run beside them, a squeeze that began with one finger on the
+    /// card's listing button also opened the listing (measured 2026-12-04, the feed left for Safari). It needs two
+    /// fingers, so one-finger taps, the photo swipe and the scroll are untouched.
     func exploreBrowsePinch(columns: Binding<Int>, shown: Int, max: Int, ids: [String],
                             anchors: ExploreBrowseAnchors, jump: Binding<ExploreBrowseJump?>) -> some View {
-        coordinateSpace(.named(ExploreBrowseAnchors.space))
-            .simultaneousGesture(MagnifyGesture().onEnded { value in
+        id(shown)
+            .onGeometryChange(for: CGPoint.self, of: { $0.frame(in: .global).origin }) { anchors.origin = $0 }
+            .highPriorityGesture(MagnifyGesture().onEnded { value in
                 let next = ExploreBrowseDensity.step(from: shown, magnification: value.magnification, max: max)
                 guard next != shown else { return }
-                let card = anchors.card(at: value.startLocation) ?? ids.first
+                let keep = anchors.jump(from: shown, to: next, pinch: value.startLocation, ids: ids)
                 columns.wrappedValue = next
-                if let card {
-                    jump.wrappedValue = ExploreBrowseJump(
-                        target: ExploreBrowseDensity.scrollTarget(card: card, ids: ids, columns: next))
-                }
+                jump.wrappedValue = keep
             })
     }
 }
 
 /// One request to bring a card back on screen; a new value each time, so the same card can be asked for twice.
 struct ExploreBrowseJump: Equatable {
+    let card: String
+    /// The columns the feed is drawn at after the change.
+    let columns: Int
     /// A card's id one across, a row's id in the grid (ExploreBrowseDensity.scrollTarget).
     let target: String
     let at = UUID()
+
+    /// How long the feed is given to draw before the landing is checked.
+    static let settle: Duration = .milliseconds(80)
 }
 
-/// Wraps the feed so a jump can scroll it, on the next turn of the run loop, after the feed has reflowed.
+/// Wraps the feed so a jump can scroll it once the feed has reflowed. The landing is checked once, a moment
+/// later, and the scroll sent again if the card is not in the middle of the screen; it is never sent after that,
+/// so it cannot pull against a finger (a loop that kept correcting for half a second did: measured 2026-12-04).
+/// The jump is then cleared, so it is sent for one change of columns and never for a return to the feed.
 struct ExploreBrowseScroll<Content: View>: View {
     @Binding var jump: ExploreBrowseJump?
+    let anchors: ExploreBrowseAnchors
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ScrollViewReader { proxy in
             content()
-                .onChange(of: jump) { _, now in
-                    guard let now else { return }
-                    DispatchQueue.main.async { proxy.scrollTo(now.target, anchor: .center) }
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { anchors.viewport = $0 }
+                .task(id: jump) {
+                    guard let sent = jump else { return }
+                    proxy.scrollTo(sent.target, anchor: .center)
+                    try? await Task.sleep(for: ExploreBrowseJump.settle)
+                    guard !Task.isCancelled else { return }
+                    if !anchors.landed(sent.card, columns: sent.columns) { proxy.scrollTo(sent.target, anchor: .center) }
+                    // Spent. This task runs again each time the feed comes back on screen; a jump still held
+                    // threw the feed back to its card on the way back from a vehicle (measured 2026-12-04).
+                    jump = nil
                 }
         }
     }
@@ -254,15 +325,21 @@ struct ExploreBrowseCell: View {
     }
 }
 
-/// The same ladder without a gesture, beside the filter button.
+/// The same ladder without a gesture, beside the filter button. It keeps the card in the middle of the screen.
 struct ExploreBrowseDensityButton: View {
     let shown: Int
     let max: Int
     @Binding var columns: Int
+    let ids: [String]
+    let anchors: ExploreBrowseAnchors
+    @Binding var jump: ExploreBrowseJump?
 
     var body: some View {
         Button {
-            columns = ExploreBrowseDensity.next(after: shown, max: max)
+            let next = ExploreBrowseDensity.next(after: shown, max: max)
+            let keep = anchors.jump(from: shown, to: next, ids: ids)
+            columns = next
+            jump = keep
         } label: {
             Image(systemName: shown <= 1 ? "rectangle.portrait" : shown == 2 ? "square.grid.2x2" : "square.grid.3x3")
         }

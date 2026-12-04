@@ -85,6 +85,70 @@ final class ExploreBrowseGridTests: XCTestCase {
         XCTAssertNil(ExploreBrowseAnchors.card(at: .zero, in: [:]))
     }
 
+    /// Two across, scrolled 1,000 pt: the content's origin is above the screen.
+    private func squeezedAnchors() -> ExploreBrowseAnchors {
+        let anchors = ExploreBrowseAnchors()
+        anchors.viewport = CGRect(x: 0, y: 0, width: 402, height: 874)
+        anchors.origin = CGPoint(x: 0, y: -1000)
+        anchors.frames = [
+            "a": (2, CGRect(x: 8, y: 60, width: 189, height: 264)),
+            "b": (2, CGRect(x: 205, y: 60, width: 189, height: 264)),
+            "c": (2, CGRect(x: 8, y: 332, width: 189, height: 264)),
+            "d": (2, CGRect(x: 205, y: 332, width: 189, height: 264)),
+            // A pager card's frame, where "d" is now: another layout's.
+            "old": (1, CGRect(x: 41, y: 300, width: 320, height: 447)),
+            // A cell that scrolled away keeps its last frame, off the screen.
+            "gone": (2, CGRect(x: 205, y: -400, width: 189, height: 264)),
+        ]
+        return anchors
+    }
+
+    func testAChangeOfColumnsKeepsThePinchedCardElseTheMiddleOne() {
+        let ids = ["gone", "a", "b", "c", "d"]
+        // A pinch at content (300, 1400) is screen (300, 400): card "d", not the old pager card.
+        XCTAssertEqual(squeezedAnchors().card(pinch: CGPoint(x: 300, y: 1400), columns: 2), "d")
+        XCTAssertEqual(squeezedAnchors().jump(from: 2, to: 1, pinch: CGPoint(x: 300, y: 1400), ids: ids)?.target, "d")
+        // The bar button has no pinch: the card nearest the middle of the screen; in the gap between c and d,
+        // the leading one.
+        XCTAssertEqual(squeezedAnchors().card(pinch: nil, columns: 2), "c")
+        // Squeezing to three across asks for the row that holds the card.
+        XCTAssertEqual(squeezedAnchors().jump(from: 2, to: 3, ids: ids)?.target, ExploreBrowseDensity.rowID("c"))
+        // No frame known: the top of the feed.
+        XCTAssertEqual(ExploreBrowseAnchors().jump(from: 1, to: 2, ids: ids)?.card, "gone")
+        XCTAssertNil(ExploreBrowseAnchors().jump(from: 1, to: 2, ids: []))
+    }
+
+    func testTheBarButtonKeepsTheTopWhileTheFirstCardIsOnTheScreen() {
+        // "a" is the feed's first card and on the screen: the button keeps it, though "c" is nearer the middle.
+        XCTAssertEqual(squeezedAnchors().jump(from: 2, to: 1, ids: ["a", "b", "c", "d"])?.card, "a")
+        // A pinch still keeps the card under the fingers.
+        XCTAssertEqual(squeezedAnchors().jump(from: 2, to: 1, pinch: CGPoint(x: 300, y: 1400), ids: ["a", "b", "c", "d"])?.card, "d")
+        // The first card scrolled away: the middle one.
+        XCTAssertEqual(squeezedAnchors().jump(from: 2, to: 1, ids: ["gone", "a", "b", "c", "d"])?.card, "c")
+    }
+
+    func testAChangeOfColumnsForgetsTheFramesOfTheLayoutItLeaves() {
+        let anchors = squeezedAnchors()
+        _ = anchors.jump(from: 2, to: 1, ids: ["a", "b", "c", "d"])
+        // Those cells are torn down on the screen; kept, their frames would answer the next pinch.
+        XCTAssertTrue(anchors.frames.isEmpty)
+    }
+
+    func testAJumpHasLandedWhenItsCardIsInTheMiddleHalfOfTheScreen() {
+        let anchors = ExploreBrowseAnchors()
+        anchors.viewport = CGRect(x: 0, y: 0, width: 402, height: 874)
+        anchors.frames = ["a": (1, CGRect(x: 41, y: 213, width: 320, height: 447)),
+                          "b": (1, CGRect(x: 41, y: -402, width: 320, height: 447)),
+                          "c": (2, CGRect(x: 8, y: 305, width: 189, height: 264))]
+        XCTAssertTrue(anchors.landed("a", columns: 1))
+        // 615 pt above the middle: the miss measured on the phone-sized simulator.
+        XCTAssertFalse(anchors.landed("b", columns: 1))
+        // A frame from the layout before the change says nothing about this one.
+        XCTAssertFalse(anchors.landed("c", columns: 1))
+        XCTAssertFalse(anchors.landed("zz", columns: 1))
+        XCTAssertFalse(ExploreBrowseAnchors.landed(CGRect(x: 0, y: 0, width: 10, height: 10), in: .zero))
+    }
+
     func testTheFeedIsCutIntoRows() {
         XCTAssertEqual(ExploreBrowseDensity.rows(count: 5, columns: 2), [0..<2, 2..<4, 4..<5])
         XCTAssertEqual(ExploreBrowseDensity.rows(count: 6, columns: 3), [0..<3, 3..<6])
