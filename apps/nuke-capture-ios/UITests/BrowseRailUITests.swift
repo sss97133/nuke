@@ -21,9 +21,12 @@ final class BrowseRailUITests: XCTestCase {
         let comments = app.buttons["Comments"].firstMatch
         // The actions sit off the art (beside the card, or a row beneath it); a status banner above the card can push that
         // row below the fold, so scroll the feed (from the trailing gutter, not the art, which pages photos) to reach it.
-        for _ in 0..<3 where !(save.isHittable && comments.isHittable) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.8))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.6)))
+        // Only as far as the row needs (a held, slow drag has no momentum), so the art stays on screen for the strokes.
+        if !(save.isHittable && comments.isHittable) {
+            let lift = save.frame.maxY - (app.frame.maxY - 140)
+            let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.width - 12, dy: app.frame.height * 0.75))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -lift)),
+                       withVelocity: .slow, thenHoldForDuration: 0.5)
         }
         XCTAssertTrue(save.isHittable && comments.isHittable, app.debugDescription)
         // The card itself; its art window is the upper part of the face, where the photos page.
