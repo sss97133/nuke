@@ -82,7 +82,7 @@ function Comparison({ filterJSON }: { filterJSON: string }) {
     {reply?.status === 'indexing' && <p>Listing coverage is updating. <button onClick={() => setRetry(r => r + 1)}>Refresh</button></p>}
     {reply?.status === 'changed' && <p>The matching records changed. <button onClick={resetPage}>Reload results</button></p>}
     {ready && <>
-      <p>{ready.total.toLocaleString()} matching listings · {metrics[metric]}</p>
+      <p>{ready.total.toLocaleString()} matching {ready.total===1?'listing':'listings'} · {metrics[metric]}</p>
       {ready.total > 0 && <table className="lm-timing-table"><thead>
         <tr><th scope="col">{clock === 'posted' ? 'Posted' : 'Closed'}</th><th scope="col">{metrics[metric]}</th><th scope="col">Records</th></tr>
       </thead><tbody>{ready.buckets.map(row => {
@@ -90,7 +90,7 @@ function Comparison({ filterJSON }: { filterJSON: string }) {
         return <tr key={row.bucket}><th scope="row">{label}</th>
           <td>{value != null && <meter aria-hidden="true" min={0} max={max} value={value} />}
             {format(value, metric)}</td>
-          <td>{count > 0 ? <button aria-label={label + ', open ' + count + ' records'} onClick={() => { setBucket(row.bucket); resetPage(); }}>
+          <td>{count > 0 ? <button aria-label={label + ', open ' + count + (count===1 ? ' record' : ' records')} onClick={() => { setBucket(row.bucket); resetPage(); }}>
             {count.toLocaleString()}</button> : '0'}</td></tr>;
       })}</tbody></table>}
       {bucket !== null && <div>
