@@ -670,10 +670,21 @@ struct VehicleDetailView: View {
         // action routes to the SAME AnalyzedEvidenceView (after the viewer closes) so the
         // atom drill survives — one analysis surface, reachable from any swiped photo.
         .fullScreenCover(item: $viewerStart, onDismiss: {
+            viewerPhotoID = nil
             if let p = pendingAnalyze { pendingAnalyze = nil; selectedPhoto = p }
         }) { start in
+            // Opened from the grid, the viewer zooms out of the tapped cell, the grid follows the photo being
+            // shown, and closing lands on that photo's cell. Opened from the hero it is a plain cover.
             FullScreenGalleryView(photos: images, startIndex: start.index,
-                                  onAnalyze: { img in pendingAnalyze = img; viewerStart = nil })
+                                  onAnalyze: { img in pendingAnalyze = img; viewerStart = nil },
+                                  onIndexChange: start.fromGrid ? { i in
+                                      guard images.indices.contains(i) else { return }
+                                      viewerPhotoID = images[i].id
+                                      if i >= images.count - 3 { Task { await loadGalleryPage() } }
+                                  } : nil)
+                .modifier(VehicleGalleryZoom(
+                    source: start.fromGrid ? (viewerPhotoID ?? (images.indices.contains(start.index) ? images[start.index].id : nil)) : nil,
+                    namespace: galleryZoom))
         }
         #if DEBUG
         // Verify the rendered share card on-screen (NUKE_DEBUG_SHARECARD=1) — proves
@@ -695,6 +706,11 @@ struct VehicleDetailView: View {
             if n > 0, viewerStart == nil,
                ProcessInfo.processInfo.environment["NUKE_DEBUG_VIEWER"] == "1" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { viewerStart = GalleryStart(index: 0) }
+            }
+            // Screenshot loop: NUKE_DEBUG_GALLERY_COLUMNS=<2|3|4|6> starts the grid at that density.
+            if n > 0, let raw = ProcessInfo.processInfo.environment["NUKE_DEBUG_GALLERY_COLUMNS"], let columns = Int(raw),
+               VehicleGalleryDensity.steps.contains(columns), galleryColumnCount != columns {
+                galleryColumnCount = columns
             }
         }
         #endif
@@ -948,18 +964,26 @@ struct VehicleDetailView: View {
             .onChange(of: voiceOverEnabled) { _, enabled in
                 if enabled { headerScroll.reveal() }
             }
-            .onChange(of: galleryColumnCount) { _, _ in
-                if let id = galleryPinchAnchor {
-                    proxy.scrollTo(id, anchor: .top)
-                }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { galleryPlace.viewportHeight = $0 }
+            .onChange(of: galleryColumnCount) { _, columns in
+                if let anchor = galleryAnchor { holdGalleryAnchor(anchor, columns: columns, proxy: proxy) }
+                if !galleryPinchActive { galleryAnchor = nil }
             }
             .onChange(of: galleryPinchActive) { _, active in
                 // GestureState also resets when another recognizer wins or the
                 // app is interrupted; cancellation need not call onEnded.
                 if !active {
                     galleryGestureStart = nil
-                    galleryPinchAnchor = nil
+                    galleryAnchor = nil
                 }
+            }
+            .onChange(of: viewerPhotoID) { old, new in
+                // While the viewer pages, keep the cell of the photo it shows on screen behind it, so closing
+                // has a cell to land on. The opening tap itself moves nothing.
+                guard old != nil, let new, let index = images.firstIndex(where: { $0.id == new }),
+                      let target = VehicleGalleryGeometry.scrollTarget(index: index, ids: images.map(\.id), columns: galleryColumnCount)
+                else { return }
+                proxy.scrollTo(target, anchor: .center)
             }
             // Identity chip → the vehicle's market cohort, PUSHED (native back
             // chevron) so it's part of the navigable system, not a dead-end sheet.
@@ -1641,36 +1665,106 @@ struct VehicleDetailView: View {
     @State private var galleryColumnCount = 3
     @GestureState private var galleryPinchActive = false
     @State private var galleryGestureStart: Int?
-    @State private var galleryPinchAnchor: UUID?
-    @State private var visibleGalleryPhotos: Set<UUID> = []
+    /// The photo a change of density keeps in place, and how far down the viewport it sits.
+    @State private var galleryAnchor: GalleryAnchor?
+    @State private var galleryWidth: CGFloat = 0
+    @State private var galleryPlace = VehicleGalleryPlace()
+    @Namespace private var galleryZoom
+    /// The photo the viewer is showing, when it was opened from the grid: the cell it closes back onto.
+    @State private var viewerPhotoID: UUID?
+    @Environment(\.displayScale) private var displayScale
     private let galleryDensitySteps = VehicleGalleryDensity.steps
-    private var galleryColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 2, alignment: .top), count: galleryColumnCount)
+
+    /// What a change of density keeps: a photo, the height of the scroll view the fingers were at, and how far
+    /// down that photo's row they were.
+    private struct GalleryAnchor: Equatable {
+        let index: Int
+        let height: CGFloat
+        let within: CGFloat
     }
 
-    /// The Library's logarithmic density steps: spread for larger photos, pinch for
-    /// more photos. Keep the first visible photo in view when the grid reflows.
+    private var galleryPitch: CGFloat {
+        VehicleGalleryGeometry.cellSide(width: galleryWidth, columns: galleryColumnCount, scale: displayScale) + VehicleGalleryGeometry.gap
+    }
+
+    /// The photo under a point of the photo section, read from the rows as they are laid out.
+    private func galleryAnchor(atSectionPoint point: CGPoint) -> GalleryAnchor? {
+        galleryAnchor(height: galleryPlace.minY + point.y, x: point.x)
+    }
+
+    private func galleryAnchor(height: CGFloat, x: CGFloat) -> GalleryAnchor? {
+        let pitch = galleryPitch
+        guard galleryWidth > 0, pitch > 0, let row = galleryPlace.row(at: height, pitch: pitch),
+              let photos = galleryRows.first(where: { $0.id == row.id })?.photos else { return nil }
+        let column = VehicleGalleryGeometry.index(at: CGPoint(x: x, y: 0), width: galleryWidth, columns: galleryColumnCount,
+                                                  scale: displayScale, count: photos.count) ?? 0
+        return GalleryAnchor(index: photos.lowerBound + column, height: height,
+                             within: min(max((height - row.minY) / pitch, 0), 1))
+    }
+
+    /// The Library's logarithmic density steps: spread for larger photos, pinch for more photos. The photo
+    /// under the fingers when the pinch began stays at the fingers' height as the grid reflows.
     private var galleryDensityPinch: some Gesture {
         MagnifyGesture()
             .updating($galleryPinchActive) { _, active, _ in active = true }
             .onChanged { value in
                 if galleryGestureStart == nil {
                     galleryGestureStart = galleryColumnCount
-                    galleryPinchAnchor = images.first { visibleGalleryPhotos.contains($0.id) }?.id
+                    galleryAnchor = galleryAnchor(atSectionPoint: value.startLocation)
                 }
-                galleryColumnCount = VehicleGalleryDensity.columns(
+                let next = VehicleGalleryDensity.columns(
                     start: galleryGestureStart ?? galleryColumnCount, magnification: value.magnification
                 )
+                if next != galleryColumnCount {
+                    withAnimation(.snappy(duration: 0.28)) { galleryColumnCount = next }
+                }
             }
             .onEnded { _ in
                 galleryGestureStart = nil
-                galleryPinchAnchor = nil
+                galleryAnchor = nil
             }
     }
 
+    /// The menu's change keeps the first whole row in view where it is.
     private func setGalleryDensity(_ count: Int) {
-        galleryPinchAnchor = images.first { visibleGalleryPhotos.contains($0.id) }?.id
-        galleryColumnCount = count
+        guard count != galleryColumnCount else { return }
+        let top = galleryPlace.rowMinY.values.filter { $0 >= 0 }.min() ?? galleryPlace.rowMinY.values.min()
+        galleryAnchor = top.flatMap { galleryAnchor(height: $0, x: 0) }
+        withAnimation(.snappy(duration: 0.28)) { galleryColumnCount = count }
+    }
+
+    /// After the density changed: send the scroll view to the row that now holds the anchored photo, then read
+    /// where that row landed and correct, until the photo is back at the height the fingers were at.
+    private func holdGalleryAnchor(_ anchor: GalleryAnchor, columns: Int, proxy: ScrollViewProxy) {
+        guard let target = VehicleGalleryGeometry.scrollTarget(index: anchor.index, ids: images.map(\.id), columns: columns) else { return }
+        let pitch = galleryPitch
+        var landing = VehicleGalleryLanding(wanted: anchor.height - anchor.within * pitch, rowHeight: pitch - VehicleGalleryGeometry.gap,
+                                            viewportHeight: galleryPlace.viewportHeight)
+        var fraction = landing.first
+        proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: fraction))
+        Task { @MainActor in
+            for _ in 0..<4 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard galleryColumnCount == columns else { return }
+                if let at = galleryPlace.rowMinY[target] {
+                    guard let next = landing.next(after: fraction, landed: at) else { return }
+                    fraction = next
+                }
+                proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: fraction))
+            }
+        }
+    }
+
+    /// One row of the grid: an id the scroll view can be sent to, and the photos in it.
+    private struct GalleryRow: Identifiable {
+        let id: String
+        let photos: Range<Int>
+    }
+
+    private var galleryRows: [GalleryRow] {
+        VehicleGalleryGeometry.rows(count: images.count, columns: galleryColumnCount).map {
+            GalleryRow(id: VehicleGalleryGeometry.rowID(images[$0.lowerBound].id), photos: $0)
+        }
     }
 
     // ─── The build in two frames — earliest vs latest by capture date. Honest
@@ -1957,16 +2051,20 @@ struct VehicleDetailView: View {
         return out
     }
 
-    // One continuous contact sheet: date boundaries never force a half-empty row.
-    // Each boundary has a quiet caption outside the image, and every photo retains
-    // its full capture/listing date in its accessibility label and evidence viewer.
+    // One even grid, the Photos idiom: square cells that the photo fills, one 2 pt gap across and down, edge
+    // to edge. Rows are direct children of the lazy stack, so a change of density can scroll to a row. A
+    // photo's date is in its accessibility label and in the viewer, not between the rows.
     @ViewBuilder private var photoStrip: some View {
         if !images.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 8) {
+            let side = VehicleGalleryGeometry.cellSide(width: galleryWidth, columns: galleryColumnCount, scale: displayScale)
+            let inset = VehicleGalleryGeometry.inset(width: galleryWidth, columns: galleryColumnCount, scale: displayScale)
+            LazyVStack(alignment: .leading, spacing: VehicleGalleryGeometry.gap) {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Photos").font(.nukeCardTitle)
-                        Text(photosCountLine).font(.caption).foregroundStyle(.secondary)
+                        Text(VehicleGalleryGeometry.countLine(loaded: images.count, total: galleryTotal, reachedEnd: reachedEnd))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("vehicle.gallery-count")
                     }
                     Spacer()
                     Menu {
@@ -1982,36 +2080,35 @@ struct VehicleDetailView: View {
                     .buttonStyle(.glass)
                     .accessibilityIdentifier("vehicle.gallery-density")
                     .accessibilityValue("\(galleryColumnCount) columns")
+                    .accessibilityHint("Pinch the photos for smaller photos, spread for larger.")
                 }
                 .padding(.horizontal, 16)
+                .padding(.bottom, 6)
 
-                LazyVGrid(columns: galleryColumns, spacing: 2) {
-                    ForEach(Array(images.enumerated()), id: \.element.id) { index, img in
-                        VStack(alignment: .leading, spacing: 2) {
-                            photoTile(img)
-                            // Keep dates outside the image and let them wrap at larger text sizes.
-                            Text(index == 0 || images[index - 1].galleryGroup != img.galleryGroup
-                                 ? compactGalleryDay(img.galleryGroup) : " ")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 2)
-                                .accessibilityHidden(true)
+                if galleryWidth > 0 {
+                    ForEach(galleryRows) { row in
+                        HStack(spacing: VehicleGalleryGeometry.gap) {
+                            ForEach(images[row.photos]) { img in photoTile(img, side: side) }
                         }
-                        .id(img.id)
-                        .onScrollVisibilityChange(threshold: 0.5) { visible in
-                            if visible { visibleGalleryPhotos.insert(img.id) }
-                            else { visibleGalleryPhotos.remove(img.id) }
+                        .padding(.leading, inset)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named("vdscroll")).minY }) {
+                            galleryPlace.rowMinY[row.id] = $0
                         }
+                        .onDisappear { galleryPlace.rowMinY[row.id] = nil }
                     }
                 }
-                .simultaneousGesture(galleryDensityPinch)
-                .accessibilityHint("Pinch for smaller photos. Spread for larger photos. Photo size is also available in the menu.")
 
-                if loadingMore && !reachedEnd {
+                // The end of the grid asks for the next page by itself; a new page moves the end, so it asks again.
+                if !reachedEnd {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+                        .id("gallery-more:\(images.count)")
+                        .onAppear { Task { await loadGalleryPage() } }
                 }
             }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { galleryWidth = $0 }
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named("vdscroll")).minY }) { galleryPlace.minY = $0 }
+            .simultaneousGesture(galleryDensityPinch)
             .padding(.bottom, 16)
         } else if galleryError {
             sectionError("photos") { Task { await loadGalleryPage(reset: true) } }
@@ -2027,35 +2124,6 @@ struct VehicleDetailView: View {
         }
     }
 
-    /// "n of N" only while a load is partial, against the same predicate the rows came from
-    /// (web #1051); the whole count alone once every eligible frame is loaded.
-    private var photosCountLine: String {
-        let loaded = images.count.formatted()
-        if let total = galleryTotal, total > images.count {
-            return "\(loaded) of \(total.formatted()) eligible" + (reachedEnd ? "" : " · more pages")
-        }
-        return loaded + (reachedEnd ? "" : "+")
-    }
-
-    private func compactGalleryDay(_ day: String) -> String {
-        guard day != "Listing photos" else { return galleryColumnCount > 3 ? "Listing" : day }
-        guard day != "undated" else { return "Undated" }
-        let input = DateFormatter()
-        input.locale = Locale(identifier: "en_US_POSIX")
-        input.timeZone = TimeZone(secondsFromGMT: 0)
-        input.dateFormat = "yyyy-MM-dd"
-        guard let date = input.date(from: day) else { return day }
-        let output = DateFormatter()
-        output.timeZone = TimeZone(secondsFromGMT: 0)
-        if dynamicTypeSize.isAccessibilitySize {
-            // Keep the year together when large captions occupy a narrow photo cell.
-            output.dateFormat = galleryColumnCount > 3 ? "MMM d\n’yy" : "MMM d,\nyyyy"
-        } else {
-            output.dateFormat = galleryColumnCount > 3 ? "M/d/yy" : "MMM d, yyyy"
-        }
-        return output.string(from: date)
-    }
-
     private func prettyDay(_ s: String) -> String {
         guard s != "undated" else { return "Undated" }
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
@@ -2064,24 +2132,27 @@ struct VehicleDetailView: View {
         return out.string(from: d)
     }
 
-    @ViewBuilder private func photoTile(_ img: VehicleGalleryImage) -> some View {
+    @ViewBuilder private func photoTile(_ img: VehicleGalleryImage, side: CGFloat) -> some View {
         Button {
             // A slow pan can release over a photo and also trigger its Button.
             // Open only for a tap; recognized scrolling and pinching already own
             // that interaction. Tracking still permits the normal touch-up tap.
             guard scrollPhase == .idle || scrollPhase == .tracking,
                   !galleryPinchActive else { return }
-            viewerStart = GalleryStart(index: images.firstIndex { $0.id == img.id } ?? 0)
+            viewerPhotoID = img.id
+            viewerStart = GalleryStart(index: images.firstIndex { $0.id == img.id } ?? 0, fromGrid: true)
         } label: {
             Color(.secondarySystemFill)
-                .aspectRatio(1, contentMode: .fit)
+                .frame(width: side, height: side)
                 .overlay {
-                    CachedAsyncImage(url: NukeImage.thumb(img.image_url, width: galleryColumnCount == 2 ? 600 : 300)) { i in
+                    CachedAsyncImage(url: NukeImage.thumb(img.image_url, width: VehicleGalleryGeometry.thumbWidth(columns: galleryColumnCount))) { i in
                         i.resizable().scaledToFill()
                     } placeholder: { Image(systemName: "car.side").foregroundStyle(.secondary) }
                 }
                 .clipped().contentShape(Rectangle())
         }
+        // The viewer zooms out of this cell, and back into the cell of the photo it ends on.
+        .matchedTransitionSource(id: img.id, in: galleryZoom)
         .buttonStyle(.plain)
         .accessibilityLabel("Photo · \(img.galleryGroup == "Listing photos" ? "Listing photo; capture date unknown" : prettyDay(img.galleryGroup))")
         .accessibilityIdentifier("vehicle.photo.\(img.id.uuidString.lowercased())")
@@ -2094,9 +2165,6 @@ struct VehicleDetailView: View {
                     Label("Set as the 'after' shot", systemImage: "flag.checkered.2.crossed")
                 }
             }
-        }
-        .onAppear {
-            if img.id == images.last?.id { Task { await loadGalleryPage() } }
         }
     }
 
@@ -2734,7 +2802,12 @@ private struct VehicleWorkLaborDetail: View {
 // ─── Full-screen gallery — in-app, full-res originals. A paged TabView; every
 // CTA resolves in-app (C10 dead-link rule). Carries its own dismiss.
 /// Drives the swipeable viewer's `.fullScreenCover(item:)` — the index to open at.
-private struct GalleryStart: Identifiable { let index: Int; var id: Int { index } }
+private struct GalleryStart: Identifiable {
+    let index: Int
+    /// Opened by a tap on a grid cell (not the hero): the viewer zooms out of that cell and back into one.
+    var fromGrid = false
+    var id: Int { index }
+}
 
 // ─── DAY DRILL ────────────────────────────────────────────────────────────────
 /// A calendar cell → that day's real evidence. The build calendar shows EVERY
