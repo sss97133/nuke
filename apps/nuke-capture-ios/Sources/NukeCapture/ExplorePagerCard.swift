@@ -199,6 +199,7 @@ struct ExplorePagerCard: View {
     @State private var showFrames = false
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.exploreCardMaxHeight) private var cardMaxHeight
     @EnvironmentObject private var session: SessionStore
     /// The Liquid Glass card (ExploreGlassCard.swift). Off by default; iOS 26 only.
     @AppStorage(ExploreGlassCardFlag.key) private var glassFlag = false
@@ -303,7 +304,10 @@ struct ExplorePagerCard: View {
                 TradingCard(frame: frame, print: cardPrint, onOpen: openProfile, onPrice: whyAction ?? bidAction,
                             onDrill: onDrill) { framedPager }
                     .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
+                    // 63:88, so the width that keeps the whole card inside the visible height.
+                    .frame(maxWidth: cardMaxHeight.map { max(0, $0) * 63 / 88 })
             }
+            .frame(maxWidth: .infinity)
         } else {
             NukeVehicleCard(size: .feed, name: item.title, year: item.year, make: item.make,
                             detail: item.location, vehicleId: item.vehicleId?.uuidString, showsClaims: true,
