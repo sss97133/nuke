@@ -87,6 +87,9 @@ struct ExploreView: View {
     // The Worklight: report the stage, never a blank spinner; a stall reads as an
     // honest failure with retry, never "nothing here".
     @State private var feedStage = "Reading the market…"
+    /// Browse rolls its bars away while the person scrolls down the cards and brings them back on the way up
+    /// (ExploreFeedView reports the direction through `exploreChromeHidden`).
+    @State private var chromeHidden = false
     // Landing has two lenses on the SAME market: the metro list (where) and the
     // treemap (what, by volume). Both drill into the cohort terminal.
     @State private var landingMode: LandingMode = {
@@ -303,6 +306,9 @@ struct ExploreView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .searchable(text: $query, placement: .toolbar, prompt: "Search cars: year, make or model")
                     .searchToolbarBehavior(.minimize)
+                    .toolbarVisibility(chromeHidden && !isSearching ? .hidden : .visible, for: .navigationBar, .tabBar)
+                    .onChange(of: landingMode) { _, _ in chromeHidden = false }
+                    .onChange(of: isSearching) { _, _ in chromeHidden = false }
                 }
             }
             .navigationDestination(for: VehicleHeaderRow.self) { v in
@@ -422,6 +428,10 @@ struct ExploreView: View {
                 // Means "a wide landscape screen" to the map's controls (RecordedZIPSearch), not "the rail is shown":
                 // the rail now also sits in a narrow screen's trailing column (iPhone Duo, 466 pt).
                 .environment(\.exploreHasSideRail, rail && geometry.size.width >= 600)
+                .environment(\.exploreChromeHidden, Binding(get: { chromeHidden }, set: { hidden in
+                    guard hidden != chromeHidden else { return }
+                    withAnimation(ExploreGlassMotion.curve) { chromeHidden = hidden }
+                }))
                 .padding(.trailing, rail && !inColumn ? 58 : 0)
 
                 if rail {
@@ -959,4 +969,6 @@ fileprivate func withMarketTimeout<T: Sendable>(
 
 extension EnvironmentValues {
     @Entry var exploreHasSideRail = false
+    /// Set by a scrolling section to roll Explore's top bar and the tab bar away (true) or back (false).
+    @Entry var exploreChromeHidden: Binding<Bool> = .constant(false)
 }
