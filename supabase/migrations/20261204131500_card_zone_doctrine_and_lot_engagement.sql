@@ -91,7 +91,7 @@ ON CONFLICT (role_key) DO NOTHING;
 CREATE TABLE IF NOT EXISTS public.card_zone_palettes (
   palette_key text NOT NULL CHECK (palette_key ~ '^[a-z0-9_]+$'),
   case_key    text NOT NULL CHECK (case_key ~ '^[a-z0-9_]+$'),
-  fill_hex    text CHECK (fill_hex ~ '^#[0-9A-F]{6}$' OR fill_hex IN ('make_ink','stock')),
+  fill_hex    text CHECK (fill_hex ~ '^#[0-9A-F]{6}$' OR fill_hex IN ('make_ink','venue_ink','stock')),
   ink_hex     text NOT NULL CHECK (ink_hex ~ '^#[0-9A-F]{6}$' OR ink_hex = 'make_ink'),
   accent_hex  text CHECK (accent_hex ~ '^#[0-9A-F]{6}$' OR accent_hex = 'make_ink'),
   gradient    text NOT NULL CHECK (gradient IN ('none','radial_ink','linear_fade','bevel')),
@@ -103,14 +103,14 @@ CREATE TABLE IF NOT EXISTS public.card_zone_palettes (
   PRIMARY KEY (palette_key, case_key)
 );
 COMMENT ON TABLE public.card_zone_palettes IS
-  'The inks a zone takes per case. palette state: one case per card_state_marks.state_key plus final_day (a live lot inside its last 24 hours). palette band: one case per position of the bid in the similar-sales band. make_ink is the make''s foil ink (vehicle_card_foil.ink); stock is the frame''s card stock.';
+  'The inks a zone takes per case. palette state: one case per card_state_marks.state_key plus final_day (a live lot inside its last 24 hours). palette band: one case per position of the bid in the similar-sales band. make_ink is the make''s foil ink (vehicle_card_foil.ink); venue_ink is the venue''s (card_venue_inks), falling back to make_ink; stock is the frame''s card stock.';
 
 INSERT INTO public.card_zone_palettes (palette_key, case_key, fill_hex, ink_hex, accent_hex, gradient, texture, rule, run_id) VALUES
   ('state','live',            '#B3261E', '#FFFFFF', '#FFB4A9', 'bevel', 'mottle', 'An open lot: red plate, white type, the clock in the same plate.', 'card-zone-doctrine-20261204'),
   ('state','final_day',       '#E8590C', '#FFFFFF', '#FFE066', 'bevel', 'mottle', 'An open lot with under 24 hours left: the plate turns to signal orange and the clock to yellow.', 'card-zone-doctrine-20261204'),
   ('state','live_no_reserve', '#B3261E', '#FFFFFF', '#FFE066', 'bevel', 'mottle', 'No reserve: the live plate with the bolt mark in yellow; the bid at the close is the sale.', 'card-zone-doctrine-20261204'),
   ('state','ended',           '#3A3A3C', '#FFFFFF', '#AEAEB2', 'bevel', 'none',   'The clock has passed and no result is on the row: grey plate, no clock.', 'card-zone-doctrine-20261204'),
-  ('state','for_sale',        'make_ink','#FFFFFF', '#FFFFFF', 'bevel', 'mottle', 'An ask: the make''s ink; the plate carries days on market where the row has a listed date.', 'card-zone-doctrine-20261204'),
+  ('state','for_sale',        'venue_ink','#FFFFFF','#FFFFFF', 'bevel', 'mottle', 'An ask: the venue''s ink (card_venue_inks), else the make''s; the plate carries days on market where the row has a listed date.', 'card-zone-doctrine-20261204'),
   ('state','status_unknown',  '#3A3A3C', '#FFFFFF', '#FFD60A', 'bevel', 'none',   'The live status could not be read: grey plate with the question mark in yellow; no clock is printed.', 'card-zone-doctrine-20261204'),
   ('band','below_low',        NULL,      '#FFFFFF', '#64D2FF', 'none',  'none',   'Bid under the band''s p10.', 'card-zone-doctrine-20261204'),
   ('band','low_half',         NULL,      '#FFFFFF', '#5AC8FA', 'none',  'none',   'Bid between p10 and the median.', 'card-zone-doctrine-20261204'),
