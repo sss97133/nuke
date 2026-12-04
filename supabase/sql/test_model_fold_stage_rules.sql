@@ -4,7 +4,7 @@
 -- stage_ms keys; with rule rows for one reason only the ruled stages run; a second reason with no rule row, a retired
 -- rule row, an empty reasons array, a missing work row and a changed logic key each run every stage; a skipped
 -- membership stage leaves membership_run_id null; anon cannot read the rules; the migration is idempotent.
--- Run: psql -v ON_ERROR_STOP=1 -v mig=supabase/migrations/20261204221500_model_fold_stage_rules.sql -f <this file>
+-- Run: psql -X -v ON_ERROR_STOP=1 -d <empty db> -f supabase/sql/test_model_fold_stage_rules.sql
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF to_regclass('public.model_fold_work') IS NOT NULL THEN RAISE EXCEPTION 'Requires an empty disposable database'; END IF;
@@ -137,7 +137,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 
-\i :mig
+\ir ../migrations/20261204221500_model_fold_stage_rules.sql
 
 -- 1. No rule row: every stage runs; the run row carries reasons, six stages and seven stage_ms keys.
 DO $$
@@ -243,7 +243,7 @@ END $$;
 
 -- 9. Idempotent: a second run changes nothing in the body.
 SELECT md5(pg_get_functiondef('public.model_fold_one(uuid,uuid,jsonb,uuid[])'::regprocedure)) AS body_md5 \gset
-\i :mig
+\ir ../migrations/20261204221500_model_fold_stage_rules.sql
 SELECT (md5(pg_get_functiondef('public.model_fold_one(uuid,uuid,jsonb,uuid[])'::regprocedure)) = :'body_md5') AS idempotent \gset
 \if :idempotent
 \else
