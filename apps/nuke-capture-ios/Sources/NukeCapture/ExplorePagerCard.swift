@@ -301,14 +301,22 @@ struct ExplorePagerCard: View {
     }
 
     /// Life size (63 × 88 mm on the glass), smaller only where the screen can't hold it whole.
+    /// When the action row has to go beneath the card, the card leaves the row's height on the screen too.
     private var cardWidth: CGFloat {
-        ExploreCardSize.width(box: cardBox ?? .zero,
-                              pointsPerMM: ExploreCardSize.pointsPerMM(idiom: UIDevice.current.userInterfaceIdiom,
-                                                                       nativeScale: displayScale))
+        let ppm = ExploreCardSize.pointsPerMM(idiom: UIDevice.current.userInterfaceIdiom, nativeScale: displayScale)
+        let box = cardBox ?? .zero
+        let full = ExploreCardSize.width(box: box, pointsPerMM: ppm)
+        guard isFramed, box.height > 0, box.width - full < ExploreCardSize.perimeterColumn else { return full }
+        return ExploreCardSize.width(box: CGSize(width: box.width, height: box.height - ExploreCardSize.actionRow),
+                                     pointsPerMM: ppm)
     }
     /// The screen's width beyond the card.
     private var sideRoom: CGFloat { (cardBox?.width ?? 0) - cardWidth }
-    private var actionsBeside: Bool { isFramed && sideRoom >= ExploreCardSize.perimeterColumn }
+    private var actionsBeside: Bool {
+        guard isFramed, let box = cardBox else { return false }
+        let ppm = ExploreCardSize.pointsPerMM(idiom: UIDevice.current.userInterfaceIdiom, nativeScale: displayScale)
+        return box.width - ExploreCardSize.width(box: box, pointsPerMM: ppm) >= ExploreCardSize.perimeterColumn
+    }
     /// Room for the card's back beside the action capsule, and a price to analyse.
     private var backBeside: Bool {
         actionsBeside && whyAction != nil

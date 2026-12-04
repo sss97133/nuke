@@ -19,6 +19,12 @@ final class BrowseRailUITests: XCTestCase {
         XCTAssertTrue(follow.waitForExistence(timeout: 25), app.debugDescription)
         let save = app.buttons["Save to collection"].firstMatch
         let comments = app.buttons["Comments"].firstMatch
+        // The actions sit off the art (beside the card, or a row beneath it); a status banner above the card can push that
+        // row below the fold, so scroll the feed (from the trailing gutter, not the art, which pages photos) to reach it.
+        for _ in 0..<3 where !(save.isHittable && comments.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.8))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.6)))
+        }
         XCTAssertTrue(save.isHittable && comments.isHittable, app.debugDescription)
         // The card itself; its art window is the upper part of the face, where the photos page.
         let card = app.otherElements["trading-card-\(frame)"].firstMatch
@@ -28,11 +34,12 @@ final class BrowseRailUITests: XCTestCase {
         }
         func swipe(_ dx: CGFloat = -180) {
             // Start on the art's trailing side, where the page marks ride, leaving room for the 180 pt drag.
-            let at = CGVector(dx: dx < 0 ? 0.85 : 0.3, dy: 0.35)
-            let startPoint = CGPoint(x: card.frame.minX + card.frame.width * at.dx, y: card.frame.minY + card.frame.height * at.dy)
+            let pager = app.descendants(matching: .any)["explore-card-pager"].firstMatch
+            let at = CGVector(dx: dx < 0 ? 0.85 : 0.3, dy: 0.5)
+            let startPoint = CGPoint(x: pager.frame.minX + pager.frame.width * at.dx, y: pager.frame.midY)
             let endPoint = CGPoint(x: startPoint.x + dx, y: startPoint.y)
             XCTAssertTrue(app.frame.contains(startPoint) && app.frame.contains(endPoint), "The rail stroke must stay inside the app window.")
-            let start = card.coordinate(withNormalizedOffset: at)
+            let start = pager.coordinate(withNormalizedOffset: at)
             if dx > 0 {
                 start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)),
                             withVelocity: .fast, thenHoldForDuration: 0)

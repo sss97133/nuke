@@ -27,6 +27,8 @@ enum ExploreCardSize {
 
     /// The least room beside the card for the actions' glass capsule (50 pt and its gap); narrower, they go beneath it.
     static let perimeterColumn: CGFloat = 64
+    /// The action row beneath the card (44 pt buttons and the gap above them), when there is no room beside it.
+    static let actionRow: CGFloat = 52
     /// The least further room for the card's back (its price analysis) beside the capsule.
     static let perimeterTiles: CGFloat = 240
 
