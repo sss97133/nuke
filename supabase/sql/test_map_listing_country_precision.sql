@@ -2,16 +2,19 @@
 -- follow-up, including a catalog that has already completed its first sweep.
 \i supabase/sql/test_map_listing_cohort.sql
 ALTER TABLE public.vehicle_location_observations ADD COLUMN location_text_raw text, ADD COLUMN postal_code text, ADD COLUMN metadata jsonb;
+CREATE FUNCTION public.resolve_platform_slug(raw text) RETURNS text LANGUAGE sql STABLE AS $$
+ SELECT CASE raw WHEN 'mecum-checkpoint-discover' THEN 'mecum' ELSE raw END
+$$;
 CREATE TABLE public.us_zctas(zcta text PRIMARY KEY,county_fips text,state_fips text);
 INSERT INTO public.us_zctas VALUES ('80904','08041','08');
 \i supabase/migrations/20261205003000_map_listing_country_precision.sql
 SELECT pg_temp.ok('parsed US suffix keeps state and ZIP',
  map_listing_stated_place('Colorado Springs, CO 80904, United States')=ARRAY['Colorado Springs','CO','80904','US']);
 INSERT INTO public.vehicles(id,year,make,model,listing_location,listing_source,listing_url,country) VALUES
- ('60000000-0000-0000-0000-000000000006',1976,'GMC','Truck','Calverton, United States','classified','https://list.test/6','USA'),
+ ('60000000-0000-0000-0000-000000000006',1976,'GMC','Truck','Calverton, United States','mecum-checkpoint-discover','https://list.test/6','USA'),
  ('70000000-0000-0000-0000-000000000007',1976,'GMC','Truck','United States','classified','https://list.test/7','USA'),
  ('80000000-0000-0000-0000-000000000008',1976,'GMC','Truck',null,'classified','https://list.test/8','USA'),
- ('90000000-0000-0000-0000-000000000009',1976,'GMC','Truck','Las Vegas, CA, United States','classified','https://list.test/9','USA'),
+ ('90000000-0000-0000-0000-000000000009',1976,'GMC','Truck','Las Vegas, CA, United States','auction-extractor','https://list.test/9','USA'),
  ('a0000000-0000-0000-0000-00000000000a',1976,'GMC','Truck',null,'classified','https://list.test/a','USA');
 INSERT INTO public.vehicle_location_observations(id,vehicle_id,source_type,confidence,country_code,region_code,county_fips,zcta,city,precision,
  source_url,source_platform,observed_at,location_text_raw,metadata) VALUES
@@ -28,6 +31,9 @@ SELECT pg_temp.ok('real US text shapes share the national unresolved bucket',
  EXISTS(SELECT FROM map_listing_members() WHERE id='80000000-0000-0000-0000-000000000008' AND state IS NULL AND place_precision='country'));
 SELECT pg_temp.ok('city point cannot establish county or ZIP',
  EXISTS(SELECT FROM map_listing_members() WHERE id='a0000000-0000-0000-0000-00000000000a' AND state='CO' AND city='Colorado Springs' AND county_fips IS NULL AND zip IS NULL));
+SELECT pg_temp.ok('registered source aliases normalize and generic sources use the listing host',
+ EXISTS(SELECT FROM map_listing_members() WHERE city='Calverton' AND source='mecum' AND listing_url='https://list.test/6') AND
+ EXISTS(SELECT FROM map_listing_members() WHERE city='Las Vegas' AND source='list.test' AND listing_url='https://list.test/9'));
 SELECT pg_temp.ok('country suffix preserves a stated state',
  EXISTS(SELECT FROM map_listing_members('CA') WHERE id='90000000-0000-0000-0000-000000000009' AND city='Las Vegas'));
 UPDATE public.vehicle_location_observations SET location_text_raw='Colorado Springs, CO 80904',zcta='80904' WHERE id='a1000000-0000-0000-0000-00000000000a';

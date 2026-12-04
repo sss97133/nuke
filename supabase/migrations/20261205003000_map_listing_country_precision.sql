@@ -119,7 +119,9 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
       public.map_listing_public_city(CASE WHEN use_obs THEN s.place_city ELSE s.text_city END) AS city,
       CASE WHEN use_obs THEN coalesce(s.place_precision,'region') WHEN s.stated[3] IS NOT NULL THEN 'zip' WHEN public.map_listing_public_city(s.text_city) IS NULL THEN CASE WHEN s.text_state IS NULL THEN 'country' ELSE 'region' END ELSE 'city' END AS place_precision,
       CASE WHEN use_obs THEN 'listing_observation' ELSE 'listing_location_text' END AS place_basis,
-      CASE WHEN use_obs THEN s.source_platform ELSE s.listing_source END AS source,
+      CASE WHEN canonical.slug IS NULL OR canonical.slug IN ('auction-extractor','listing-extractor')
+        THEN lower(substring(CASE WHEN use_obs THEN s.observed_url ELSE s.listing_url END FROM '(?i)^https?://(?:www[.])?([^/:?#]+)'))
+        ELSE canonical.slug END AS source,
       CASE WHEN use_obs THEN s.observed_url ELSE s.listing_url END AS listing_url,
       coalesce(CASE WHEN NOT use_obs OR same_url THEN s.listing_posted_at END, clocks.posted_at) AS posted_at,
       CASE WHEN use_obs THEN s.observed_at ELSE s.listing_location_observed_at END AS observed_at,
@@ -132,6 +134,7 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
         OR coalesce(lower(s.model) ~ '\m(pickup|truck)\M',false)) AS truck,
       CASE WHEN use_obs THEN s.observation_id END AS place_observation_id
     FROM selected s
+    CROSS JOIN LATERAL (SELECT nullif(public.resolve_platform_slug(CASE WHEN use_obs THEN s.source_platform ELSE s.listing_source END),'') AS slug) canonical
     LEFT JOIN public.us_states region ON region.usps=CASE WHEN use_obs THEN s.state_code ELSE s.text_state END
     LEFT JOIN LATERAL (
       SELECT CASE WHEN min(t)=max(t) THEN min(t) END AS posted_at
@@ -152,11 +155,12 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
 $project$;
 -- Recheck earlier pages for newly supported country text using the bounded walker.
 -- County keys also became stricter, so a completed previous sweep is no longer a
--- completion witness under this rule. Narrow queries can still read all source rows.
+-- completion witness under this rule. Prioritized cohorts can be resumed under the new rule.
 -- A previous centroid-based county can never remain public while being revisited.
 -- The rows are derived and the writer restores the keys supported by source ZIPs.
 UPDATE public.map_listing_catalog SET county_fips=NULL,zip=NULL
 WHERE coalesce(place_precision,'') NOT IN ('county','address','street','exact','gps','point')
   AND (county_fips IS NOT NULL OR zip IS NOT NULL);
+DELETE FROM public.map_listing_priority;
 UPDATE public.map_listing_walk SET next_block=0,ready_at=NULL WHERE singleton;
 COMMIT;
