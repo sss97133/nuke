@@ -15,11 +15,11 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role BYPASSRLS; END IF;
 END $$;
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, vin text, year int, make text, model text);
-CREATE TABLE public.model_fold_work (vehicle_id uuid PRIMARY KEY, state text NOT NULL DEFAULT 'pending',
+CREATE TABLE public.model_fold_work (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles (id), state text NOT NULL DEFAULT 'pending',
   reasons text[] NOT NULL DEFAULT '{}', folded_key text);
 CREATE TABLE public.model_fold_scopes (scope text PRIMARY KEY, decode boolean NOT NULL DEFAULT false);
 INSERT INTO public.model_fold_scopes VALUES ('pontiac_f_body', true);
-CREATE TABLE public.model_fold_tick_runs (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, tick_id uuid, vehicle_id uuid,
+CREATE TABLE public.model_fold_tick_runs (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, tick_id uuid, vehicle_id uuid REFERENCES public.vehicles (id),
   decode_run_id uuid, membership_run_id uuid, invalidated_reading_ids uuid[], readings_added int, members_applied int,
   members_superseded int, ms int, at timestamptz DEFAULT now());
 CREATE TABLE public.stage_log (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, stage text);
