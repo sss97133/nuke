@@ -18,7 +18,7 @@ import { Text } from '../kit';
 import { MakeIdentity } from '../components/common/MakeIdentity';
 import LoadingSkeleton from '../components/common/LoadingSkeleton';
 import FamilyMovers from './market/FamilyMovers';
-import BrandFamilyMap, { MapViewSwitch } from './market/BrandFamilyMap';
+import BrandFamilyMap, { MapViewSwitch, readBrandFamilyMap } from './market/BrandFamilyMap';
 import FamilySalesChart, { FamilyViewSwitch, matchesSaleSubModel, useFamilySales, type Sale } from './market/FamilySalesChart';
 import { getDefinedFamilyEras, getFamilyEraCohorts, matchesEraRange } from '../lib/market/familyEras';
 import { buildMarketScopeUrl, resolveMarketScopeQuery } from '../lib/search/marketScopeResolver';
@@ -1446,6 +1446,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     updater: DrillLevel[] | ((prev: DrillLevel[]) => DrillLevel[]),
     axisOverride?: FamilyFacetAxis,
     viewOverride?: 'sales' | 'names',
+    replace = false,
   ) => {
     if (axisOverride !== undefined) {
       facetAxisRef.current = axisOverride;
@@ -1461,7 +1462,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       if (viewOverride === 'sales' && params.get('family')) params.set('family_view', 'sales');
       else params.delete('family_view');
       return params;
-    }, { preventScrollReset: true });
+    }, { preventScrollReset: true, replace });
   }, [setSearchParams]);
   const currentLevel = drillStack[drillStack.length - 1];
   const selectedEra = searchParams.get('era');
@@ -1584,7 +1585,20 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     currentLevel.model ? currentLevel.model ?? null : null
   );
   // The top level as brands, or as brands with their families inside (finviz's map of the market).
-  const [brandView, setBrandView] = useState<'brands' | 'nested'>('brands');
+  // Since 2026-12-03 the default is the zoom canvas over the families-inside map ("i wanna pinch and see stuff i dont
+  // like the snapping"): makes and their families are one canvas, and the URL's make follows the camera.
+  const [brandView, setBrandView] = useState<'brands' | 'nested'>('nested');
+  // The makes the canvas holds (its reader's top 60): undefined while reading, null when it could not be read, so the
+  // stepped map stands in rather than a blank canvas.
+  const [canvasRows, setCanvasRows] = useState<Awaited<ReturnType<typeof readBrandFamilyMap>> | undefined>(undefined);
+  useEffect(() => {
+    if (brandView !== 'nested' || canvasRows !== undefined) return;
+    let live = true;
+    readBrandFamilyMap().then((rows) => { if (live) setCanvasRows(rows); });
+    return () => { live = false; };
+  }, [brandView, canvasRows]);
+  // A make opened whole (its header once you are in it, or its "more families"): the stepped family map for it.
+  const [flatMake, setFlatMake] = useState<string | null>(null);
   // A family keeps its model names as clickable treemap tiles; the sales chart is shown below when embedded (or via the switch).
   const urlFamilyView = searchParams.get('family_view') === 'sales' ? 'sales' : 'names';
   const [familyView, setFamilyViewState] = useState<'sales' | 'names'>(urlFamilyView);
@@ -1969,6 +1983,17 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     currentLevel.model ? 'years' :
     currentLevel.family ? 'models' :
     currentLevel.make ? 'families' : 'brands';
+  // The zoom canvas shows the market and a make inside it; below a make (a family and deeper) the stepped drill takes
+  // over, as on iOS. A make outside the canvas's reader, or one opened whole, uses the stepped map.
+  // Only makes the canvas draws under the current size basis (a make with no 12-month dollars is not on the BaT map).
+  const canvasMakes = useMemo(() => canvasRows === undefined ? undefined : !canvasRows?.length ? null
+    : new Set(canvasRows.filter((r) => (basis === 'bat12' ? r.usd_12m ?? 0 : r.usd ?? 0) > 0).map((r) => r.brand.toLowerCase())),
+  [canvasRows, basis]);
+  const canvasMode = brandView === 'nested' && canvasMakes !== null && !truckMode && !phoneList
+    && (levelType === 'brands' || (levelType === 'families' && !!currentLevel.make
+      && (canvasMakes === undefined || canvasMakes.has(currentLevel.make.toLowerCase()))
+      && flatMake?.toLowerCase() !== currentLevel.make.toLowerCase()));
+  useEffect(() => { if (flatMake && flatMake.toLowerCase() !== currentLevel.make?.toLowerCase()) setFlatMake(null); }, [flatMake, currentLevel.make]);
 
   const activeData = useMemo(() => {
     if (truckMode) return truckRead.data ? truckNodes : null;
@@ -2102,6 +2127,13 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   const tileMove = useCallback((n: TreemapNode) => relativeMove(n, baseline, basis === 'ledger', gateMin, houses), [baseline, basis, gateMin, houses]);
   // The callouts read exactly the tiles drawn, by the % each prints.
   const mapCallouts = useMemo(() => (marketLevel ? callouts(rects.map((r) => r.node), tileMove, gateMin) : []), [marketLevel, rects, tileMove, gateMin]);
+  // On the zoom canvas the callouts stay the market's (makes) inside a make too: the canvas is one surface, and the
+  // chrome above it must not change height when the camera's make reaches the URL, or the map jumps under the pointer.
+  const canvasMakeNodes = useMemo(() => (canvasMode && levelType === 'families' && brandsData
+    ? brandsData.filter((n) => n.count > 0 && (basis === 'bat12' ? n.usd_12m ?? 0 : n.usd ?? n.value) > 0) : null),
+  [canvasMode, levelType, brandsData, basis]);
+  const shownCallouts = useMemo(() => (canvasMakeNodes ? callouts(canvasMakeNodes, tileMove, gateMin) : mapCallouts),
+    [canvasMakeNodes, mapCallouts, tileMove, gateMin]);
   // The clock of the counts the tiles color by: the brand or family reader's own as_of at 12 months, the movers
   // reader's when its window counts replace them (owner, 2026-12-03: one refresh clock stood over three reads).
   const countsAsOf = horizon === '1y' && !isCustomBase ? activeData?.find((n) => n.as_of)?.as_of ?? null : moversData?.as_of ?? null;
@@ -2258,7 +2290,12 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   const prevLevelRef = useRef(levelType);
   const prevStackLen = useRef(drillStack.length);
   useEffect(() => {
-    if (prevLevelRef.current !== levelType) {
+    // On the zoom canvas the market and a make are one surface: the camera moves, the map is not swapped.
+    const onCanvas = canvasMode && (prevLevelRef.current === 'brands' || prevLevelRef.current === 'families');
+    if (prevLevelRef.current !== levelType && onCanvas) {
+      prevLevelRef.current = levelType;
+      prevStackLen.current = drillStack.length;
+    } else if (prevLevelRef.current !== levelType) {
       setZoomDir(drillStack.length > prevStackLen.current ? 'in' : 'out');
       setTransitioning(true);
       const t = setTimeout(() => setTransitioning(false), 180);
@@ -2266,7 +2303,19 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       prevStackLen.current = drillStack.length;
       return () => clearTimeout(t);
     }
-  }, [levelType, drillStack.length]);
+  }, [levelType, drillStack.length, canvasMode]);
+
+  // The camera came to rest on a make, or back at the whole market: the URL's scope follows it. Leaving or reaching
+  // the market is a step (a history entry); sliding from one make to the next replaces it.
+  const onCanvasFocus = useCallback((brand: string | null, how: 'click' | 'gesture') => {
+    const cur = drillStackRef.current;
+    if (cur.length > 2) return;
+    const curMake = cur[1]?.make ?? null;
+    if ((brand ?? '').toLowerCase() === (curMake ?? '').toLowerCase()) return;
+    if (brand && how === 'click') recordInterest('make', brand);
+    setDrillStack(brand ? [{ label: 'ALL MAKES' }, { label: brand, make: brand }] : [{ label: 'ALL MAKES' }], undefined, undefined,
+      how === 'gesture' && !!brand && !!curMake);
+  }, [setDrillStack, recordInterest]);
 
   const browseKind = truckMode ? (truckNavigation.axis === 'vehicles' ? 'vehicle' : TRUCK_AXIS_LABELS[truckNavigation.axis].toLowerCase()) : levelType === 'brands' ? 'make' : levelType === 'families' ? 'family'
     : levelType === 'models' ? (facetAxis === 'series' ? 'series' : facetAxis === 'trim' ? 'trim' : facetAxis === 'body' ? 'body style' : 'model')
@@ -2429,9 +2478,12 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         style={{
           display: 'flex',
           alignItems: 'center',
-          flexWrap: 'wrap',
+          // On the phone's zoom canvas the row stays one line (the caption truncates) for the same reason.
+          flexWrap: canvasMode && isNarrow ? 'nowrap' : 'wrap',
           padding: '2px 16px',
-          minHeight: 32,
+          // On the zoom canvas the row keeps the market's height (the view switch's) inside a make too, so the map
+          // does not move under the pointer when the camera's make reaches the URL.
+          minHeight: canvasMode && !isNarrow ? 36.5 : 32,
           borderBottom: '2px solid var(--border)',
           background: 'var(--surface)',
           flexShrink: 0,
@@ -2479,7 +2531,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         })}
 
         {/* Level indicator + feed shortcut; wraps under itself on a phone rather than pushing the caption off screen */}
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', justifyContent: 'flex-end', rowGap: 6, minWidth: 0 }}>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12, flexWrap: canvasMode && isNarrow ? 'nowrap' : 'wrap', justifyContent: 'flex-end', rowGap: 6, minWidth: 0,
+          ...(canvasMode && isNarrow ? { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } : {}) }}>
           {truckMode ? <Text role="caption">{truckRead.isError ? 'Truck membership could not be read' : truckRead.isLoading ? 'Reading Truck membership…' : `${truckMembers.length.toLocaleString()} priced sale records · all years`}</Text> : activeData && marketLevel && basis === 'bat12' ? (
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
               {isNarrow ? `${bat12Totals.sold.toLocaleString('en-US')} BaT sold, 12 mo`
@@ -2519,7 +2572,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
               COHORT TERMINAL →
             </Link>
           )}
-          {currentLevel.make && (
+          {currentLevel.make && !(canvasMode && isNarrow) && (
             <button
               onClick={() => {
                 const params = new URLSearchParams();
@@ -2557,7 +2610,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           {!isNarrow && levelType === 'brands' && <MapViewSwitch label="Map view" value={brandView} onChange={setBrandView}
             options={[{ value: 'brands', label: 'Brands' }, { value: 'nested', label: 'Families inside' }]} />}
           {!isNarrow && !truckMode && levelType === 'models' && currentLevel.family && <FamilyViewSwitch value={familyView} onChange={setFamilyView} />}
-          <span style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-disabled)' }}>
+          <span style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-disabled)', display: canvasMode && isNarrow ? 'none' : undefined }}>
             {truckMode ? (truckNavigation.axis === 'vehicles' ? 'VEHICLES' : TRUCK_AXIS_LABELS[truckNavigation.axis].toUpperCase()) : levelType === 'brands' ? 'MAKES' : levelType === 'families' ? (familiesData ? 'FAMILIES' : 'MODELS') : levelType === 'models' ? 'MODELS' : levelType === 'years' ? 'YEARS' : 'VEHICLES'}
           </span>
         </div>
@@ -2592,7 +2645,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 
       {/* ─── BRAND FAMILY PILLS: 1-click navigation across a brand's factory model families at any depth ─── */}
       {(() => {
-        if (!currentLevel.make || !familiesData) return null;
+        // On the zoom canvas the families are on the map itself.
+        if (!currentLevel.make || !familiesData || canvasMode) return null;
         const namedFamilies = familiesData.filter((f) => f.familyKey && f.familyKey !== 'other');
         if (namedFamilies.length < 2) return null;
         return (
@@ -2914,9 +2968,11 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       </details>
 
       {/* ─── CALLOUTS: the clearest gain and loss against BaT and the largest tile, each a way into its tile ─── */}
-      {!phoneList && marketLevel && !(levelType === 'brands' && brandView === 'nested') && activeData && (
-        <MapCallouts items={mapCallouts} windowLabel={horizonWindowLabel} clock={countsClock}
-          floor={`among ${levelType === 'families' ? 'families' : 'makes'} with ${calloutFloor(gateMin)}+ sales in both windows`} onPick={(name) => {
+      {!phoneList && (canvasMakeNodes || marketLevel) && activeData && (
+        <MapCallouts items={shownCallouts} windowLabel={horizonWindowLabel} clock={countsClock}
+          floor={`among ${levelType === 'families' && !canvasMakeNodes ? 'families' : 'makes'} with ${calloutFloor(gateMin)}+ sales in both windows`} onPick={(name) => {
+          const make = canvasMakeNodes?.find((n) => n.name === name);
+          if (make) { setDrillStack([{ label: 'ALL MAKES' }, { label: make.name, make: make.name }]); return; }
           const node = activeData.find((n) => n.name === name);
           if (node) { if (coarse) setSheet(node); else drillInto(node); }
         }} />
@@ -2945,7 +3001,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         }}
         onMouseLeave={() => setTooltip(null)}
       >
-        {isLoading && !activeData && (
+        {isLoading && !activeData && !canvasMode && (
           <div style={{
             position: 'absolute', inset: 0, display: 'flex',
             alignItems: 'center', justifyContent: 'center',
@@ -2957,7 +3013,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         )}
 
         {/* Loading overlay for transitions */}
-        {isLoading && activeData && (
+        {isLoading && activeData && !canvasMode && (
           <div style={{
             position: 'absolute', inset: 0, background: 'color-mix(in srgb, var(--bg) 60%, transparent)',
             zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -2992,14 +3048,16 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
             position: 'relative',
           }}
         >
-          {levelType === 'brands' && brandView === 'nested' && dims.w > 0 ? (
+          {canvasMode && dims.w > 0 ? (
             <BrandFamilyMap width={dims.w} height={dims.h} baseline={baseline} basis={basis}
+              focusMake={levelType === 'families' ? currentLevel.make ?? null : null}
+              onFocusChange={onCanvasFocus}
               familyMoves={horizon === '1y' && !isCustomBase ? undefined : moversData?.family_moves}
               gateMin={gateMin}
               houses={houses}
               windowLabel={horizonWindowLabel}
               horizonShortLabel={horizon === '1y' && !isCustomBase ? '12 mo' : horizonMeta.label}
-              onPickBrand={(brand, focusAfterPick) => { focusAfterDrill.current = !!focusAfterPick; recordInterest('make', brand); setDrillStack([{ label: 'ALL MAKES' }, { label: brand, make: brand }]); }}
+              onPickBrand={(brand, focusAfterPick) => { focusAfterDrill.current = !!focusAfterPick; recordInterest('make', brand); setFlatMake(brand); setDrillStack([{ label: 'ALL MAKES' }, { label: brand, make: brand }]); }}
               onPickFamily={(brand, key, family, focusAfterPick) => { focusAfterDrill.current = !!focusAfterPick; recordInterest('make', brand); setDrillStack([{ label: 'ALL MAKES' }, { label: brand, make: brand }, { label: family, make: brand, family: key }]); }} />
           ) : !truckMode && levelType === 'models' && currentLevel.family && currentLevel.make && familyView === 'sales' && dims.w > 0 ? (
             <FamilySalesChart brand={currentLevel.make} familyKey={currentLevel.family} family={currentLevel.label}
@@ -3082,7 +3140,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         </div>}
 
         {/* Empty state */}
-        {!isLoading && activeData && activeData.length === 0 && (
+        {!isLoading && !canvasMode && activeData && activeData.length === 0 && (
           <div className="home-empty-state">
             <div className="home-empty-state-label">
               NO DATA
