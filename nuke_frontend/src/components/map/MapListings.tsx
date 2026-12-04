@@ -385,7 +385,12 @@ export default function MapListings() {
           {expanded ? 'Expand map' : 'Expand results'}
         </button>
         <header>
-          <h1>{data ? num(data.total) + ' ' + (data.total === 1 ? 'vehicle' : 'vehicles') : 'Listing map'}</h1>
+          <h1>
+            {data
+              ? num(data.total) + (data.coverage_ready === false ? ' indexed ' : ' ') +
+                (data.total === 1 ? 'vehicle' : 'vehicles')
+              : 'Listing map'}
+          </h1>
           <Link to={'/map?' + activityParams} state={{ listingMap: location.pathname + location.search }}>
             Area activity ↗
           </Link>

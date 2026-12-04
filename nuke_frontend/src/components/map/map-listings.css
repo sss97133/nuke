@@ -1,4 +1,10 @@
 .lm {
+  --lm-fill-0: #c3e9ea;
+  --lm-fill-1: #94d5de;
+  --lm-fill-2: #61bacf;
+  --lm-fill-3: #308fae;
+  --lm-fill-4: #176991;
+  --lm-fill-5: #133e67;
   position: absolute;
   inset: 0;
   display: grid;
@@ -332,16 +338,22 @@
 }
 
 .lm-band-0 {
-  background: #a4dce7;
+  background: var(--lm-fill-0);
 }
 .lm-band-1 {
-  background: #68c0d6;
+  background: var(--lm-fill-1);
 }
 .lm-band-2 {
-  background: #2b94b6;
+  background: var(--lm-fill-2);
 }
 .lm-band-3 {
-  background: #11628e;
+  background: var(--lm-fill-3);
+}
+.lm-band-4 {
+  background: var(--lm-fill-4);
+}
+.lm-band-5 {
+  background: var(--lm-fill-5);
 }
 .lm-timing-controls {
   display: flex;

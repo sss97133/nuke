@@ -9,14 +9,22 @@ import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './maplibreWorker';
-import { BANDS, zipBounds } from './oneMapService';
+import { zipBounds } from './oneMapService';
 import { type CohortQuery, type ListingArea, type ListingCohort, states } from './listingQuery';
 
 import { areaBaseStyle } from './areaBaseStyle';
 
 const layers = { state: 'states', county: 'counties', zip: 'zctas' } as const;
 const fields = { state: 'usps', county: 'fips', zip: 'zcta' } as const;
-const fills = ['#a4dce7', '#68c0d6', '#2b94b6', '#11628e'];
+// A national count can be tens of thousands, while a narrow ZIP cohort can contain one.
+const countBands = [
+  { label: '1–4', max: 5 },
+  { label: '5–19', max: 20 },
+  { label: '20–99', max: 100 },
+  { label: '100–999', max: 1000 },
+  { label: '1k–9.9k', max: 10000 },
+  { label: '10k+', max: Infinity },
+];
 function listingStyle(container: HTMLElement): StyleSpecification {
   const base = areaBaseStyle(container);
   return {
@@ -190,6 +198,9 @@ export default function ListingCanvas(props: Props) {
     const map = mapRef.current;
     if (!map || map !== loadedMap) return;
     const data = props.data;
+    const palette = getComputedStyle(map.getContainer());
+    const fills = countBands.map((_, i) => palette.getPropertyValue('--lm-fill-' + i).trim());
+    const fillFor = (count: number) => fills[countBands.findIndex((b) => count < b.max)];
     const level = data?.area_level ?? (p_zip ? 'zip' : p_county ? 'county' : 'state');
     for (const key of Object.keys(layers)) {
       const v = key === level ? 'visible' : 'none';
@@ -217,7 +228,7 @@ export default function ListingCanvas(props: Props) {
       map.setLayoutProperty(level + '-count', 'text-field', labels as ExpressionSpecification);
       const match: unknown[] = ['match', key];
       for (const area of data.areas) {
-        match.push(area.key, fills[area.count < 5 ? 0 : area.count < 20 ? 1 : area.count < 100 ? 2 : 3]);
+        match.push(area.key, fillFor(area.count));
       }
       match.push('#f3f6f6');
       color = match as ExpressionSpecification;
@@ -225,7 +236,7 @@ export default function ListingCanvas(props: Props) {
       color = [
         'case',
         ['==', key, selected],
-        fills[data.total < 5 ? 0 : data.total < 20 ? 1 : data.total < 100 ? 2 : 3],
+        fillFor(data.total),
         '#f3f6f6',
       ] as ExpressionSpecification;
     }
@@ -237,7 +248,7 @@ export default function ListingCanvas(props: Props) {
       {warning && <p className='lm-map-note' role='status'>{warning}</p>}
       {props.data?.area_level && (
         <div className='lm-legend' aria-label='Listing vehicle counts per area'>
-          {BANDS.map((label, i) => (
+          {countBands.map(({ label }, i) => (
             <span key={label}>
               <i className={'lm-band-' + i} />
               {label}
