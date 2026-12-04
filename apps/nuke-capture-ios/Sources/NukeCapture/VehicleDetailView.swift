@@ -1275,7 +1275,11 @@ struct VehicleDetailView: View {
         if let read = profile {
             ProfileHeaderBlock(vehicleId: vehicleId, read: read,
                                extraRows: detailsFolded && !foldedSpecs.isEmpty
-                                   ? AnyView(ForEach(foldedSpecs) { specRow($0) }) : nil)
+                                   ? AnyView(ForEach(foldedSpecs) { specRow($0) }) : nil,
+                               // The hero's own title words, so the table does not repeat them.
+                               titleWords: VehicleFirstScreen.titleWords(
+                                   year: vehicle?.year, make: vehicle?.make, model: vehicle?.model, trim: vehicle?.trim,
+                                   tokens: read.masthead.map { VehicleIdentity.tokens($0.identity_source).all }))
         } else if profileError {
             sectionError("the record header") { Task { await loadProfileRead() } }
         }

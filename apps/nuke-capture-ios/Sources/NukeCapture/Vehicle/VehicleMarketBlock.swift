@@ -91,20 +91,31 @@ enum VehicleScreenRules {
         return currentFinish(vehicleLevel, bid: bid, now: now).map { MarketFinish(estimate: $0, boundToListing: false) }
     }
 
-    /// The seller's selling measures as one line, from actor_profile_read's "Selling" section: listings, the
-    /// sell-through, and the population it was counted on. Nil when the section holds no measure.
+    /// The seller's selling measures as one short line, from actor_profile_read's "Selling" section. Counts, not
+    /// a percent, while fewer than ten listings have an outcome ("3 listings · 2 sold · 1 no result yet"): the
+    /// counts are the population. From ten on, the percent with its denominator ("42 listings · 86% of 40 sold").
+    /// The reader's sell-through is sold ÷ (sold + ended without a sale), to one decimal, so the sold count is
+    /// that percent of the listings with an outcome. A listing with no recorded outcome may be open or may have
+    /// ended without its result being recorded; the reader does not say which, so the line does not either.
+    /// Nil when the section holds no listing count.
     static func sellingLine(_ section: ProfileSection.Measures?) -> String? {
-        guard let section, !section.items.isEmpty else { return nil }
-        var parts: [String] = []
-        if let listings = section.items.first(where: { $0.unit == "listings" }), listings.value.isFinite {
-            let n = Int(listings.value.rounded())
-            parts.append("\(n.formatted()) listing\(n == 1 ? "" : "s")")
+        guard let section,
+              let listings = section.items.first(where: { $0.unit == "listings" }), listings.value.isFinite, listings.value >= 1
+        else { return nil }
+        let total = Int(listings.value.rounded())
+        let withOutcome = min(max(section.coverage.n, 0), total)
+        let rate = section.items.first(where: { $0.unit == "%" })?.value
+        var parts = ["\(total.formatted()) listing\(total == 1 ? "" : "s")"]
+        if withOutcome > 0, let rate, rate.isFinite {
+            if withOutcome >= 10 {
+                parts.append("\(Int(rate.rounded()))% of \(withOutcome.formatted()) sold")
+            } else {
+                let sold = min(withOutcome, max(0, Int((rate * Double(withOutcome) / 100).rounded())))
+                if sold > 0 { parts.append("\(sold) sold") }
+                if withOutcome - sold > 0 { parts.append("\(withOutcome - sold) not sold") }
+            }
         }
-        if section.coverage.n > 0, let rate = section.items.first(where: { $0.unit == "%" }) {
-            parts.append("\(rate.valueText) sold")
-        }
-        guard !parts.isEmpty else { return nil }
-        parts.append("\(section.coverage.n.formatted()) of \(section.coverage.of.formatted()) with a recorded outcome")
+        if total - withOutcome > 0 { parts.append("\((total - withOutcome).formatted()) no result yet") }
         return parts.joined(separator: " · ")
     }
 
@@ -229,15 +240,11 @@ struct VehicleMarketBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if lot != nil || seller != nil {
+            if let lot {
                 VStack(alignment: .leading, spacing: 10) {
-                    if let lot, !stateShownAbove { stateLine(lot) } else if let venueName { venueMark(venueName) }
-                    if let engagement, lot != nil, !engagement.isEmpty { figures(engagement) }
+                    if !stateShownAbove { stateLine(lot) } else if let venueName { venueMark(venueName) }
+                    if let engagement, !engagement.isEmpty { figures(engagement) }
                     if let finish { finishLine(finish) }
-                    if let seller {
-                        if lot != nil || engagement != nil { Divider() }
-                        sellerLine(seller)
-                    }
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -245,6 +252,13 @@ struct VehicleMarketBlock: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, NukeSpace.sm)
                 .accessibilityIdentifier("vehicle.market")
+            }
+            // The seller is a row of its own, on the page and not inside the card's glass: glass laid on glass
+            // draws as a flat disc, and the bubble is the same glass as the action bar.
+            if let seller {
+                sellerLine(seller)
+                    .padding(.horizontal, NukeSpace.lg)
+                    .padding(.vertical, NukeSpace.sm)
             }
         }
         .task(id: vehicleId) {
@@ -364,15 +378,18 @@ struct VehicleMarketBlock: View {
 
     // The seller: a glass bubble, the handle, their recorded sales. The line opens the actor's page.
     @ViewBuilder private func sellerLine(_ s: Seller) -> some View {
-        let row = HStack(spacing: 10) {
+        let row = HStack(spacing: 12) {
             VehicleSellerBubble(handle: s.handle, avatar: s.avatar)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("@" + s.handle).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text("Seller").font(.caption).foregroundStyle(.secondary)
+                    Text("Seller").font(.caption).foregroundStyle(.secondary).layoutPriority(1)
                 }
                 if let words = Self.sellerWords(record: s.record, selling: s.selling) {
-                    Text(words).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    // One line, whole: the line is short by rule, and shrinks before it would wrap or cut.
+                    Text(words).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .accessibilityIdentifier("vehicle.market.seller.record")
                 }
             }
             Spacer(minLength: 4)
@@ -523,32 +540,33 @@ struct VehicleMarketBlock: View {
     }
 }
 
-/// The seller's bubble: their picture when a profile has one, else their initials, on glass.
+/// The seller's bubble: Liquid Glass, the same surface as the action bar. Their picture when a profile has one,
+/// set inside the glass so its rim shows; else their initials on the glass.
 struct VehicleSellerBubble: View {
     let handle: String
     var avatar: URL?
-    var size: CGFloat = 36
+    var size: CGFloat = 44
 
     var body: some View {
         ZStack {
             if let avatar {
-                CachedAsyncImage(url: avatar, maxPixel: 120) { image in
+                CachedAsyncImage(url: avatar, maxPixel: 160) { image in
                     image.resizable().scaledToFill()
                 } placeholder: { initials }
-                .frame(width: size, height: size)
+                .frame(width: size - 6, height: size - 6)
                 .clipShape(Circle())
             } else {
                 initials
             }
         }
         .frame(width: size, height: size)
-        .glassEffect(.regular, in: .circle)
+        .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityHidden(true)
     }
 
     private var initials: some View {
         Text(VehicleScreenRules.initials(handle))
-            .font(.system(.caption, design: .rounded, weight: .semibold))
+            .font(.system(.footnote, design: .rounded, weight: .semibold))
             .foregroundStyle(.primary)
     }
 }

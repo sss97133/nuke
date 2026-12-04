@@ -251,7 +251,7 @@ extension ProfileVehicleFacets {
                 id: "facet:series:\(series)",
                 kind: .series,
                 prefix: "SERIES",
-                label: series,
+                label: ProfileVehicleFacets.joinDistinct([series]),
                 subLabel: nil,
                 rpoCode: nil,
                 mark: nil
@@ -262,7 +262,7 @@ extension ProfileVehicleFacets {
                 id: "facet:trim_facet:\(trim_facet)",
                 kind: .trimFacet,
                 prefix: "TRIM",
-                label: trim_facet,
+                label: ProfileVehicleFacets.joinDistinct([trim_facet]),
                 subLabel: nil,
                 rpoCode: nil,
                 mark: nil
@@ -273,13 +273,21 @@ extension ProfileVehicleFacets {
                 id: "facet:body_facet:\(body_facet)",
                 kind: .bodyFacet,
                 prefix: "BODY",
-                label: body_facet,
+                label: ProfileVehicleFacets.joinDistinct([body_facet]),
                 subLabel: nil,
                 rpoCode: nil,
                 mark: nil
             ))
         }
-        return chips
+        // A facet whose every word an earlier facet's chip already holds is not a second chip: a trim recorded
+        // as the series' own words, or a body of "Coupe" after "Impala SS Coupe", is said once.
+        var seen = Set<String>()
+        return chips.filter { chip in
+            let w = ProfileVehicleFacets.words(chip.label)
+            guard !w.isEmpty, !w.allSatisfy(seen.contains) else { return false }
+            seen.formUnion(w)
+            return true
+        }
     }
 }
 
@@ -301,6 +309,8 @@ struct ProfileHeaderBlock: View {
     /// Record rows the configuration table has no token for (VIN, interior), drawn inside the same table so
     /// the screen has one table of the car's facts, not two.
     var extraRows: AnyView? = nil
+    /// The words the screen's title draws above this block (year, make, model): the table does not say them again.
+    var titleWords: [String] = []
 
     @State private var drill: ClaimDrill?
     @State private var tokenDrill: TokenDrill?
@@ -327,6 +337,36 @@ struct ProfileHeaderBlock: View {
         }
         chips.append(contentsOf: read.resolvedFacets.hudChips)
         return chips
+    }
+
+    /// A value already on screen: its words run together in the title, or it is a chip's label (or one field
+    /// of a chip that joins two). Such a value is not drawn again in the table.
+    static func isOnScreen(_ value: String, titleWords: [String], chipLabels: [String]) -> Bool {
+        let v = ProfileVehicleFacets.words(value)
+        guard !v.isEmpty else { return false }
+        let title = titleWords.flatMap(ProfileVehicleFacets.words)
+        if title.count >= v.count, (0...(title.count - v.count)).contains(where: { Array(title[$0..<($0 + v.count)]) == v }) {
+            return true
+        }
+        return chipLabels.flatMap { [$0] + $0.components(separatedBy: " · ") }
+            .contains { ProfileVehicleFacets.words($0) == v }
+    }
+
+    /// The table's identity rows: the tokens the title and the chips have not already drawn.
+    static func tableIdentityTokens(read: ProfileRead, titleWords: [String], chipLabels: [String]) -> [String] {
+        identityTokens(read: read).filter {
+            !isOnScreen(identityValue($0, read: read).value, titleWords: titleWords, chipLabels: chipLabels)
+        }
+    }
+
+    /// The table's facet rows: the strip's facets the title and the chips have not already drawn.
+    static func tableFacets(_ strip: ProfileSection.Strip, titleWords: [String], chipLabels: [String]) -> [ProfileSection.Facet] {
+        strip.facets.filter { !isOnScreen($0.label, titleWords: titleWords, chipLabels: chipLabels) }
+    }
+
+    /// What the chips row draws, as the table's rule reads it: each chip's label, and the make's own name.
+    private var chipLabels: [String] {
+        headerHUDChips.map(\.label) + (headerHUDChips.contains { Self.isMakeChip($0, make: recordedMake) } ? [recordedMake].compactMap { $0 } : [])
     }
 
     /// The recorded-configuration table draws when the strip has a fact, a reading, a gap or an identity token.
@@ -426,7 +466,12 @@ struct ProfileHeaderBlock: View {
                 vehicleBadgeStrip
             }
             if let strip = read.strip, Self.drawsStripCard(read: read) {
-                stripCard(strip)
+                let tokens = Self.tableIdentityTokens(read: read, titleWords: titleWords, chipLabels: chipLabels)
+                let facets = Self.tableFacets(strip, titleWords: titleWords, chipLabels: chipLabels)
+                // With every row already said above and nothing else to hold, the table is not drawn.
+                if !tokens.isEmpty || !facets.isEmpty || strip.odometer != nil || !strip.gaps.isEmpty || extraRows != nil {
+                    stripCard(strip, tokens: tokens, facets: facets)
+                }
             }
             if let desc = read.description, !desc.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 descriptionCard(desc)
@@ -643,15 +688,17 @@ struct ProfileHeaderBlock: View {
         .nukeCard()
     }
 
-    @ViewBuilder private func stripCard(_ strip: ProfileSection.Strip) -> some View {
+    @ViewBuilder private func stripCard(_ strip: ProfileSection.Strip, tokens: [String],
+                                        facets: [ProfileSection.Facet]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("RECORDED CONFIGURATION")
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .padding(.bottom, 4)
             VStack(spacing: 0) {
-                // Identity tokens (year, make, model, trim): each opens its line items.
-                ForEach(Self.identityTokens(read: read), id: \.self) { token in
+                // Identity tokens (year, make, model, trim) the title and chips have not drawn: each opens its
+                // line items. The table starts at the first fact not yet on screen.
+                ForEach(tokens, id: \.self) { token in
                     let name = Self.name(for: token)
                     let shown = Self.identityValue(token, read: read)
                     RootedValueView(
@@ -668,7 +715,7 @@ struct ProfileHeaderBlock: View {
                              spec: SpecDrill(label: "Odometer", value: Self.odometer(odo), field: "mileage"))
                     Divider()
                 }
-                ForEach(strip.facets, id: \.dimension) { f in
+                ForEach(facets, id: \.dimension) { f in
                     let name = Self.name(for: f.dimension)
                     let spec = Self.field(for: f.dimension).map { SpecDrill(label: name, value: f.label, field: $0) }
                     if opensItems(f.dimension) {

@@ -304,31 +304,98 @@ final class VehicleScreenStateTests: XCTestCase {
         // With only that table answering, its count is printed when it has one.
         XCTAssertEqual(VehicleMarketBlock.sellerWords(record: one, selling: nil), "1 sale on record · $12,500 · 2020")
 
-        // The actor read's selling measures are the line when they are there, with their population.
-        func measure(_ label: String, _ value: Double, _ unit: String) -> Measure {
-            Measure(label: label, value: value, unit: unit, method: "",
-                    coverage: Coverage(n: 2, of: 3, grain: "listings with a recorded outcome", as_of: nil), rank: nil)
+        // The actor read's selling measures are the line when they are there: counts while fewer than ten
+        // listings have an outcome, so the counts are the population.
+        func selling(listings: Double, rate: Double?, withOutcome: Int) -> ProfileSection.Measures {
+            let coverage = Coverage(n: withOutcome, of: Int(listings), grain: "listings with a recorded outcome", as_of: nil)
+            var items = [Measure(label: "Listings", value: listings, unit: "listings", method: "", coverage: coverage, rank: nil)]
+            if let rate { items.append(Measure(label: "Sell-through", value: rate, unit: "%", method: "", coverage: coverage, rank: nil)) }
+            return ProfileSection.Measures(stack: "performance", title: "Selling", coverage: coverage, items: items)
         }
-        let selling = ProfileSection.Measures(
-            stack: "selling", title: "Selling",
-            coverage: Coverage(n: 2, of: 3, grain: "listings with a recorded outcome", as_of: nil),
-            items: [measure("Listings", 3, "listings"), measure("Sell-through", 100, "%")])
-        XCTAssertEqual(VehicleScreenRules.sellingLine(selling), "3 listings · 100% sold · 2 of 3 with a recorded outcome")
-        XCTAssertEqual(VehicleMarketBlock.sellerWords(record: none, selling: selling),
-                       "3 listings · 100% sold · 2 of 3 with a recorded outcome")
-        XCTAssertEqual(VehicleMarketBlock.sellerWords(record: one, selling: selling),
-                       "3 listings · 100% sold · 2 of 3 with a recorded outcome")
-        // A listing with no outcome yet has no sell-through to print; a section with no measure prints nothing.
-        let open = ProfileSection.Measures(
-            stack: "selling", title: "Selling",
-            coverage: Coverage(n: 0, of: 1, grain: "listings with a recorded outcome", as_of: nil),
-            items: [measure("Listings", 1, "listings"), measure("Sell-through", 0, "%")])
-        XCTAssertEqual(VehicleScreenRules.sellingLine(open), "1 listing · 0 of 1 with a recorded outcome")
+        XCTAssertEqual(VehicleScreenRules.sellingLine(selling(listings: 1, rate: 100, withOutcome: 1)), "1 listing · 1 sold")
+        XCTAssertEqual(VehicleScreenRules.sellingLine(selling(listings: 3, rate: 100, withOutcome: 2)),
+                       "3 listings · 2 sold · 1 no result yet")
+        XCTAssertEqual(VehicleScreenRules.sellingLine(selling(listings: 2, rate: 0, withOutcome: 1)),
+                       "2 listings · 1 not sold · 1 no result yet")
+        XCTAssertEqual(VehicleScreenRules.sellingLine(selling(listings: 9, rate: 66.7, withOutcome: 9)),
+                       "9 listings · 6 sold · 3 not sold")
+        // A listing with no outcome yet has no sold count to print.
+        XCTAssertEqual(VehicleScreenRules.sellingLine(selling(listings: 1, rate: nil, withOutcome: 0)), "1 listing · 1 no result yet")
+        // From ten listings with an outcome, the percent with its denominator.
+        XCTAssertEqual(VehicleScreenRules.sellingLine(selling(listings: 42, rate: 85.7, withOutcome: 40)),
+                       "42 listings · 86% of 40 sold · 2 no result yet")
+        XCTAssertEqual(VehicleScreenRules.sellingLine(selling(listings: 10, rate: 90, withOutcome: 10)), "10 listings · 90% of 10 sold")
+        // No line is long enough to wrap beside the bubble.
+        XCTAssertLessThanOrEqual(VehicleScreenRules.sellingLine(selling(listings: 1_420, rate: 85.7, withOutcome: 1_398))?.count ?? 0, 56)
+        // The fuller measure wins over the sold-lot table, whatever that table says.
+        XCTAssertEqual(VehicleMarketBlock.sellerWords(record: none, selling: selling(listings: 3, rate: 100, withOutcome: 2)),
+                       "3 listings · 2 sold · 1 no result yet")
+        XCTAssertEqual(VehicleMarketBlock.sellerWords(record: one, selling: selling(listings: 3, rate: 100, withOutcome: 2)),
+                       "3 listings · 2 sold · 1 no result yet")
+        // A section with no listing count prints nothing.
         XCTAssertNil(VehicleScreenRules.sellingLine(ProfileSection.Measures(
-            stack: "selling", title: "Selling",
+            stack: "performance", title: "Selling",
             coverage: Coverage(n: 0, of: 0, grain: "listings with a recorded outcome", as_of: nil), items: [])))
-        XCTAssertEqual(VehicleScreenRules.initials("@old_iron"), "OI")
-        XCTAssertEqual(VehicleScreenRules.initials("Sample"), "SA")
+    }
+
+    // MARK: Nothing twice: title, chips, table
+
+    func testAChipNeverJoinsTwoFieldsThatHoldTheSameWord() {
+        XCTAssertEqual(ProfileVehicleFacets.joinDistinct(["Impala SS Coupe", "Coupe"]), "Impala SS Coupe")
+        XCTAssertEqual(ProfileVehicleFacets.joinDistinct(["Impala SS Coupe · Coupe"]), "Impala SS Coupe")
+        XCTAssertEqual(ProfileVehicleFacets.joinDistinct(["K10", "Cheyenne Super", "Stepside"]), "K10 · Cheyenne Super · Stepside")
+        XCTAssertEqual(ProfileVehicleFacets.joinDistinct(["F-350", "Lariat", "f-350 lariat"]), "F-350 · Lariat")
+        XCTAssertEqual(ProfileVehicleFacets.joinDistinct(["K10 (1/2-Ton 4x4)"]), "K10 (1/2-Ton 4x4)")
+        XCTAssertEqual(ProfileVehicleFacets(series: "Impala SS Coupe · Coupe", trim_facet: nil, body_facet: nil).hudChips.map(\.label),
+                       ["Impala SS Coupe"])
+        // Nor do two chips say one thing: a trim recorded as the series' own words, a body the series already names.
+        XCTAssertEqual(ProfileVehicleFacets(series: "Impala 327 4-Speed", trim_facet: "Impala 327 4-Speed", body_facet: nil)
+                        .hudChips.map(\.kind), [.series])
+        XCTAssertEqual(ProfileVehicleFacets(series: "Impala SS Coupe", trim_facet: "SS (Super Sport)", body_facet: "Coupe")
+                        .hudChips.map(\.label), ["Impala SS Coupe", "SS (Super Sport)"])
+        XCTAssertEqual(ProfileVehicleFacets(series: "K10 (1/2-Ton 4x4)", trim_facet: "Cheyenne Super", body_facet: "Stepside / Flareside")
+                        .hudChips.map(\.kind), [.series, .trimFacet, .bodyFacet])
+    }
+
+    func testTheTableDoesNotRepeatTheTitleOrAChip() throws {
+        // The screen shows "1965 Chevrolet Impala" and the chips Chevrolet, Impala SS Coupe, SS (Super Sport).
+        let title = ["1965", "Chevrolet", "Impala"]
+        let chips = ["Chevrolet", "Impala SS Coupe", "SS (Super Sport)"]
+        let on: (String) -> Bool = { ProfileHeaderBlock.isOnScreen($0, titleWords: title, chipLabels: chips) }
+        // Year, make and the model are already said; the table starts at the first fact that is not.
+        XCTAssertTrue(on("1965"))
+        XCTAssertTrue(on("chevrolet"))
+        XCTAssertTrue(on("Impala"))
+        XCTAssertTrue(on("Chevrolet Impala"))
+        XCTAssertTrue(on("Impala SS Coupe"))
+        XCTAssertTrue(on("SS (Super Sport)"))
+        XCTAssertFalse(on("Blue Over White"))
+        XCTAssertFalse(on("Impala 327 4-Speed"), "a fuller model than the title's is a different value: it stays")
+        XCTAssertFalse(on("19"), "part of a word is not the word")
+        XCTAssertFalse(on(""))
+        // A chip that joins two fields covers each of them.
+        XCTAssertTrue(ProfileHeaderBlock.isOnScreen("Stepside", titleWords: [], chipLabels: ["K10 · Stepside"]))
+
+        // The strip's rows, given that title and those chips: only what is not yet on screen.
+        let json = """
+        {"coverage": {"n": 3, "of": 3, "grain": "facts attributed", "as_of": "2026-10-01T00:00:00Z"},
+         "odometer": null,
+         "facets": [
+           {"dimension": "trim", "label": "SS (Super Sport)",
+            "member": {"value": "SS", "unit": null, "source": {"kind": "listing", "label": "BRING A TRAILER"}, "observed_at": "2026-10-01T00:00:00Z", "trust": 0.8}},
+           {"dimension": "color", "label": "Blue Over White",
+            "member": {"value": "Blue", "unit": null, "source": {"kind": "listing", "label": "BRING A TRAILER"}, "observed_at": "2026-10-01T00:00:00Z", "trust": 0.8}},
+           {"dimension": "body_style", "label": "Coupe",
+            "member": {"value": "Coupe", "unit": null, "source": {"kind": "listing", "label": "BRING A TRAILER"}, "observed_at": "2026-10-01T00:00:00Z", "trust": 0.8}}
+         ]}
+        """
+        let strip = try JSONDecoder().decode(ProfileSection.Strip.self, from: Data(json.utf8))
+        XCTAssertEqual(ProfileHeaderBlock.tableFacets(strip, titleWords: title, chipLabels: chips).map(\.label),
+                       ["Blue Over White", "Coupe"])
+        XCTAssertEqual(ProfileHeaderBlock.tableFacets(strip, titleWords: title, chipLabels: chips + ["Coupe"]).map(\.label),
+                       ["Blue Over White"])
+        // With no title and no chips passed, every row is drawn.
+        XCTAssertEqual(ProfileHeaderBlock.tableFacets(strip, titleWords: [], chipLabels: []).count, 3)
     }
 
     func testNoBidsIsSaidOnceInTheMarketBlock() throws {

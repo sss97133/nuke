@@ -451,6 +451,25 @@ struct ProfileVehicleFacets: Decodable, Equatable {
         }
         return trimmed
     }
+
+    /// A value's words, lowercased, for telling whether two fields hold the same token.
+    static func words(_ value: String) -> [String] {
+        value.lowercased().split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    }
+
+    /// Fields joined with " · ", less any field whose every word an earlier field already holds: a model of
+    /// "Impala SS Coupe" and a body of "Coupe" read "Impala SS Coupe", not "Impala SS Coupe · Coupe".
+    static func joinDistinct(_ parts: [String]) -> String {
+        var kept: [String] = []
+        var seen = Set<String>()
+        for part in parts.flatMap({ $0.components(separatedBy: " · ") }) {
+            let w = words(part)
+            guard !w.isEmpty, !w.allSatisfy(seen.contains) else { continue }
+            kept.append(part.trimmingCharacters(in: .whitespaces))
+            seen.formUnion(w)
+        }
+        return kept.joined(separator: " · ")
+    }
 }
 
 /// The masthead as the read ships it: raw identity columns for the client's display hygiene.
@@ -762,14 +781,14 @@ struct ProfileRead: Decodable {
         let stripBodyFacet = strip?.facets.first(where: { $0.dimension == "body_facet" || $0.dimension == "body_style_facet" })?.label
         let stripBodyStyle = strip?.facets.first(where: { $0.dimension == "body_style" })?.label
 
-        let descriptor = [
+        let descriptorParts = [
             m?.model ?? idSrc?.model,
             idSrc?.series,
             idSrc?.trim,
             idSrc?.canonical_body_style ?? idSrc?.body_style ?? stripBodyStyle
         ]
             .compactMap { ProfileVehicleFacets.clean($0) }
-            .joined(separator: " · ")
+        let descriptor = ProfileVehicleFacets.joinDistinct(descriptorParts)
 
         let classified: VehicleFacetClassification? = {
             guard let brand, !descriptor.isEmpty else { return nil }
