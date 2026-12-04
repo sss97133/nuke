@@ -162,6 +162,21 @@ struct ExplorePagerCard: View {
     /// Opens the cohort page from the card's back (the price stack beside the card on a wide screen).
     var onCohort: (CohortTarget) -> Void = { _ in }
 
+    /// Seeds the foil and the face from the rows the feed's prefetch already read (as CachedAsyncImage seeds its
+    /// bitmap), so a card that scrolls in draws its final frame first instead of a bare one it then replaces.
+    init(item: ExploreFeedItem, position: Int, hasBidReading: Bool = false, finish: FinishEstimate? = nil,
+         finishFresh: Bool = false, onDrill: @escaping (ExploreCardDrill) -> Void,
+         onOpenProfile: @escaping (ExploreFeedItem) -> Void, onOpenDiscussion: @escaping (ExploreFeedItem) -> Void,
+         onChoice: @escaping (ExploreSignalEvent.Choice, ExploreFeedItem) -> Void,
+         onWhy: @escaping (ExploreFeedItem) -> Void, onCohort: @escaping (CohortTarget) -> Void = { _ in }) {
+        self.item = item; self.position = position; self.hasBidReading = hasBidReading
+        self.finish = finish; self.finishFresh = finishFresh
+        self.onDrill = onDrill; self.onOpenProfile = onOpenProfile; self.onOpenDiscussion = onOpenDiscussion
+        self.onChoice = onChoice; self.onWhy = onWhy; self.onCohort = onCohort
+        _foil = State(initialValue: CardFoilReads.cached(item.vehicleId))
+        _face = State(initialValue: CardFaceReads.cached(item.vehicleId))
+    }
+
     private enum PageID: Hashable {
         case photo(Int), location, analytics, listing
 
@@ -193,13 +208,9 @@ struct ExplorePagerCard: View {
     @State private var followTick = 0
     /// The car's foil (vehicle_card_foil: set by era, ink by make, cut by model, parallel by cited scarcity), nil
     /// until read or when the car has no model year.
-    @State private var readFoil: CardFoilRecipe?
+    @State private var foil: CardFoilRecipe?
     /// The printed face (vehicle_card_face: the frame the rule picked, the headline number, the stats).
-    @State private var readFace: CardFace?
-    /// What the card draws: its own read, else the row the feed's prefetch already cached. Without the cached row a
-    /// prefetched card drew bare on its first frame and redrew twice (foil, then face) as it scrolled in.
-    private var foil: CardFoilRecipe? { readFoil ?? CardFoilReads.cached(item.vehicleId) }
-    private var face: CardFace? { readFace ?? CardFaceReads.cached(item.vehicleId) }
+    @State private var face: CardFace?
     /// "rule" (the frame card_frames picks), a frame's key pinned for every car, or "classic" (the 4:3 card).
     @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.rule
     @State private var showFrames = false
@@ -290,13 +301,14 @@ struct ExplorePagerCard: View {
         .sensoryFeedback(.success, trigger: followTick)
         // The foil and the face are read once per car (batched across the feed), for every card shape.
         .task(id: item.vehicleId) {
-            // One state change for both reads, so a card that was not prefetched redraws once, not twice.
+            // One pass for both reads, and no write when the seeded row is already the answer: a prefetched card
+            // draws once, a card that was not prefetched redraws once (not once per read).
             async let f = CardFoilReads.recipe(item.vehicleId)
             async let c = CardFaceReads.face(item.vehicleId)
             let (recipe, printed) = await (f, c)
             guard !Task.isCancelled else { return }
-            if readFoil != recipe { readFoil = recipe }
-            if readFace != printed { readFace = printed }
+            if foil != recipe { foil = recipe }
+            if face != printed { face = printed }
         }
         .sheet(isPresented: $showFrames) {
             NavigationStack {
