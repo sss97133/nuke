@@ -277,12 +277,24 @@ struct ExploreFeedView: View {
     /// The scroll's visible size with the bars shown (ExploreView's exploreCardMaxHeight); held while they roll
     /// away so the cards don't resize mid-scroll, re-read when the width changes (a rotation or an unfold).
     @State private var viewport: CGSize = .zero
+    /// How many cards across (ExploreBrowseGrid): the stored choice, the smallest size a card may be drawn at, the
+    /// frames of the cards on screen, and the card a pinch asks to bring back.
+    @AppStorage(ExploreBrowseDensity.key) private var browseStored = 1
+    @State private var browseFloor = ExploreBrowseFloor.current
+    @State private var browseAnchors = ExploreBrowseAnchors()
+    @State private var browseJump: ExploreBrowseJump?
+    private var browseMax: Int { ExploreBrowseDensity.maxColumns(width: viewport.width, floor: browseFloor) }
+    private var browseColumns: Int { ExploreBrowseDensity.columns(stored: browseStored, width: viewport.width, floor: browseFloor) }
 
     var body: some View {
         // The filter button sits in Explore's bar beside search; the chips of active filters ride at the top
         // of the scroll, so they roll away with the bars.
-        content
+        ExploreBrowseScroll(jump: $browseJump) { content }
+        .task { browseFloor = await ExploreBrowseFloor.load() }
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ExploreBrowseDensityButton(shown: browseColumns, max: browseMax, columns: $browseStored)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
             }
@@ -409,6 +421,19 @@ struct ExploreFeedView: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                                 .accessibilityIdentifier("browse-new-since")
                         }
+                        if browseColumns > 1 {
+                            // Squeezed: more cards on the screen, each the printed card at the cell's width.
+                            ExploreBrowseGrid(columns: browseColumns, items: feed) { idx, item in
+                                ExploreBrowseCell(item: item,
+                                                  finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
+                                                  finishFresh: finish?.fresh == true, onOpen: openProfile)
+                                    .exploreBrowseAnchor(item.id, in: browseAnchors)
+                                    .onAppear {
+                                        recordShown(item)
+                                        prefetch(after: idx)
+                                    }
+                            }
+                        } else {
                         ForEach(Array(feed.enumerated()), id: \.element.id) { idx, item in
                             ExplorePagerCard(item: item, position: idx,
                                              hasBidReading: !item.liveStatusUnavailable && lots[item.id] != nil,
@@ -417,10 +442,12 @@ struct ExploreFeedView: View {
                                              onDrill: openDrill, onOpenProfile: openProfile,
                                              onOpenDiscussion: { discussion = $0 }, onChoice: choose,
                                              onWhy: openWhy)
+                                .exploreBrowseAnchor(item.id, in: browseAnchors)
                                 .onAppear {
                                     recordShown(item)
                                     prefetch(after: idx)
                                 }
+                        }
                         }
                         pagingFooter
                         if !footer.isEmpty {
@@ -431,6 +458,8 @@ struct ExploreFeedView: View {
                         }
                     }
                     .padding(.top, NukeSpace.sm)
+                    .exploreBrowsePinch(columns: $browseStored, shown: browseColumns, max: browseMax,
+                                        anchors: browseAnchors, jump: $browseJump)
                 }
                 .refreshable { await load(bypassCache: true) }
                 .onGeometryChange(for: CGSize.self, of: {
