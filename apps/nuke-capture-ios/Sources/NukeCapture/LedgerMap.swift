@@ -536,7 +536,8 @@ enum LedgerMapScale {
         }
     }
 
-    static let calloutFloor = 100
+    /// Five times the colour gate (the web map uses the same multiple of its window's gate).
+    static let calloutFloor = 5 * gateMin
     static var calloutFloorText: String { "among makes with \(calloutFloor)+ sales in both windows" }
 
     static func callouts(_ nodes: [LedgerNode], base: Baseline?) -> [Callout] {
@@ -2635,7 +2636,7 @@ struct LedgerMapView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Toggle("Compare sales activity", isOn: $comparisonEnabled).font(.headline)
                             if comparisonEnabled {
-                                Text("Shows how much of the selling happens here, not whether prices went up. Based on the sales we track, not every sale.")
+                                Text("Shows how the number of sales changed against the 12 months before, not whether prices went up. Based on the sales we track, not every sale.")
                                     .font(.footnote).foregroundStyle(.secondary)
                                 Text(comparisonScopeText).font(.caption).foregroundStyle(.secondary)
                                 segmentedPill(options: LedgerMapScale.MapBasis.allCases, selection: $basis, label: \.label)
@@ -3640,7 +3641,7 @@ struct LedgerMapView: View {
     private var legendFooter: some View {
         let baseText: String = {
             guard let b = baseline else { return "" }
-            return " (\(LedgerMapScale.pct(b.move)), \(b.prior.formatted()) → \(b.sold.formatted()))"
+            return " (the market \(LedgerMapScale.pct(b.move)), \(b.prior.formatted()) → \(b.sold.formatted()))"
         }()
         let clock = receipt?.refreshClock() ?? ""
         return VStack(alignment: .leading, spacing: 6) {
@@ -3655,7 +3656,7 @@ struct LedgerMapView: View {
             Text(presentation == .list
                  ? "Confirmed sales grouped within this selection · all held venues and years\(clock)."
                  : mapComparisonEnabled
-                 ? "Color: sales activity share against the measured cohort\(baseText), not price or appreciation. Size: \(mapBasis == .bat12 ? "measured dollars, selected comparison window" : "confirmed-sale dollars across all held venues and years")\(clock)."
+                 ? "Color: change in sales, last 12 months against the 12 before\(baseText), not price or appreciation. Size: \(mapBasis == .bat12 ? "measured dollars, selected comparison window" : "confirmed-sale dollars across all held venues and years")\(clock)."
                  : "Neutral color. Size: confirmed-sale dollars across all held venues and years; labels show recorded sales. \(clock)")
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundStyle(.secondary)

@@ -260,7 +260,17 @@ struct ZoomTreemapView: View {
     }
 
     private func buildKey(_ size: CGSize) -> String {
-        "\(Int(size.width))x\(Int(size.height))|\(roll)|\(groups.count)|\(groups.map(\.id).joined(separator: ","))|\(Int(groups.reduce(0) { $0 + $1.value }))"
+        "\(Int(size.width))x\(Int(size.height))|\(roll)|\(groups.count)|\(groups.map(\.id).joined(separator: ","))|\(Int(groups.reduce(0) { $0 + $1.value }))|\(Self.styleKey(groups))"
+    }
+
+    /// Turning the comparison on changes only notes and tints, not ids or values; the canvas must still redraw.
+    static func styleKey(_ items: [TreemapDatum]) -> Int {
+        var h = Hasher()
+        func walk(_ ds: [TreemapDatum]) {
+            for d in ds { h.combine(d.note); h.combine(d.tint != nil); walk(d.children) }
+        }
+        walk(items)
+        return h.finalize()
     }
 
     private func rebuild(_ key: String, size: CGSize) {
