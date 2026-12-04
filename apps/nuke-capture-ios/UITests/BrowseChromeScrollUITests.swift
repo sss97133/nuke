@@ -10,7 +10,9 @@ final class BrowseChromeScrollUITests: XCTestCase {
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor",
                                "-explore.tuning.v1", "reset", "-explore.preferences.v1", "reset",
                                "-explore.signals.upload", "NO"]
-        app.launchEnvironment = ["NUKE_DEBUG_EXPLORE_MODE": "feed", "NUKE_FIXTURE_SCENARIO": "browse-paging"]
+        // "app" roots on the tab view directly: a fresh simulator would otherwise open on Welcome.
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "app", "NUKE_DEBUG_EXPLORE_MODE": "feed",
+                                 "NUKE_FIXTURE_SCENARIO": "browse-paging"]
         app.launch()
         waitForForeground(app)
         XCTAssertTrue(app.staticTexts["Fixture page 0"].waitForExistence(timeout: 20), app.debugDescription)
