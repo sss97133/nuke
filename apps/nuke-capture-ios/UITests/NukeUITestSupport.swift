@@ -24,9 +24,15 @@ extension XCTestCase {
 
     /// Wait until `element` is hittable. A feed that is still laying out its first card reports a present button as
     /// not hittable for a moment; swiping then pages past it.
+    /// Polled, not a `hittable` predicate: XCTest records "Failed to determine hittability" as a test failure when
+    /// the element leaves the tree mid-check (BrowseDiscussionUITests, #4414 CI, 2026-12-03), so ask only once it exists.
     @discardableResult
     func waitForHittable(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
-        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: element)
-        return XCTWaiter().wait(for: [hittable], timeout: timeout) == .completed
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if element.exists, !element.frame.isEmpty, element.isHittable { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        return false
     }
 }

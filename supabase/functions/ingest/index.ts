@@ -33,7 +33,7 @@ import { type CraigslistCapture, pickCapture } from "../_shared/craigslistAttrib
 import { type CaptureLanding, landCraigslistCapture, ledgerFields } from "./craigslistCapture.ts";
 import { vinMakeConflict } from "./vinGate.ts";
 import { classifiedListingId, classifiedPlatform, landClassifiedListing } from "./classifiedEvent.ts";
-import { type CardLanding, landCraigslistCard, validCard } from "./craigslistCard.ts";
+import { type CardLanding, landCardTwin, landCraigslistCard, validCard } from "./craigslistCard.ts";
 import { findCraigslistRepost } from "./repostMatch.ts";
 import { slugStubRejection } from "./slugStub.ts";
 import { parseVehicleTitle, type ParsedVehicle } from "./vehicleTitle.ts";
@@ -1357,6 +1357,19 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       if (!parsed.year) parsed.year = input.year || null;
       if (!parsed.make) parsed.make = input.make || null;
       if (!parsed.model) parsed.model = input.model || null;
+    }
+
+    if (craigslistCard) {
+      // A card states its model only in its title: the vehicle says so (poll-listing-feeds/cardModel.ts clips it).
+      if (parsed.model) (parsed as any).modelSource = "title_only_card";
+      if (craigslistCard.twins?.length) {
+        const twin = await landCardTwin({ supabase: supabaseAdmin, writeObservation }, {
+          listingUrl: input.url ?? "", card: craigslistCard, year: parsed.year ?? null, make: parsed.make ?? null,
+          model: parsed.model ?? null, price: input.price ?? null, imageUrls: input.image_urls ?? null,
+        });
+        if (twin.observation === "error") return { status: "error", error: `craigslist_card_twin: ${twin.errors.join("; ")}`, source: "craigslist" };
+        return { status: "unresolved", reason: "craigslist_card_twin", blip: twin, source: "craigslist" } as any;
+      }
     }
 
     // Duplicate check: same user + same source URL = return existing discovery

@@ -498,3 +498,18 @@ SELECT pg_temp.ok('fold: vacuumed at 2% of rows, analyzed at 5%',
 \ir ../migrations/20261203195100_craigslist_cards_canary_pages.sql
 SELECT pg_temp.ok('cards: 12 pages, 3 landings a run',
   (SELECT config_value->>'max_pages' = '12' AND config_value->>'max_land' = '3' FROM public.platform_config WHERE config_key = 'craigslist_cards'));
+
+-- 20261203210500: the card run lands up to 30 a run under the same IO ceiling.
+\ir ../migrations/20261203210500_craigslist_cards_land_budget.sql
+SELECT pg_temp.ok('cards: 30 landings, 200 stamps, IO ceiling 3',
+  (SELECT config_value->>'max_land' = '30' AND config_value->>'max_stamps' = '200' AND config_value->>'max_io_waiters' = '3'
+   FROM public.platform_config WHERE config_key = 'craigslist_cards'));
+
+-- 20261203221500: the card lander is paused.
+\ir ../migrations/20261203221500_craigslist_cards_pause.sql
+SELECT pg_temp.ok('cards: paused', (SELECT config_value->>'enabled' = 'false' FROM public.platform_config WHERE config_key = 'craigslist_cards'));
+
+-- 20261203231500: the card lander resumes at 30 landings a run.
+\ir ../migrations/20261203231500_craigslist_cards_resume.sql
+SELECT pg_temp.ok('cards: resumed at 30 a run', (SELECT config_value->>'enabled' = 'true' AND config_value->>'max_land' = '30'
+  FROM public.platform_config WHERE config_key = 'craigslist_cards'));

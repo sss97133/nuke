@@ -92,6 +92,7 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
             XCTAssertTrue(button.isHittable, app.debugDescription)
             button.tap()
         }
+        tap(app.buttons["explore.sections"].firstMatch)
         tap(app.buttons["Auctions"].firstMatch)
         tap(app.buttons["Calendar"].firstMatch)
         tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Fixture sale")).firstMatch)

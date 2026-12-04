@@ -103,3 +103,29 @@ BEGIN
 END
 $t$;
 \echo canonical_model_alias_retirements: ok
+
+-- 20261203232500: five Kia models leave the Stinger's alias array and get rows of their own; twice is a no-op.
+INSERT INTO public.canonical_models (id, make, canonical_model, aliases) VALUES
+  ('00000000-0000-4000-f000-000000000574', 'Kia', 'Stinger', ARRAY['stinger', 'ev6', 'k900', 'telluride', 'soul', 'sorento']),
+  ('10000000-0000-0000-0000-000000000007', 'Kia', 'Soul', ARRAY['soul']);
+\ir ../migrations/20261203232500_kia_stinger_alias_bucket.sql
+\ir ../migrations/20261203232500_kia_stinger_alias_bucket.sql
+DO $t$
+BEGIN
+  IF (SELECT aliases FROM public.canonical_models WHERE id = '00000000-0000-4000-f000-000000000574') <> ARRAY['stinger'] THEN
+    RAISE EXCEPTION 'Stinger aliases not cut to its own name'; END IF;
+  IF (SELECT count(*) FROM public.canonical_model_alias_retirements WHERE model_id = '00000000-0000-4000-f000-000000000574') <> 5 THEN
+    RAISE EXCEPTION 'expected five retirement rows'; END IF;
+  IF (SELECT count(*) FROM public.canonical_models WHERE make = 'Kia') <> 6 THEN
+    RAISE EXCEPTION 'expected Stinger, the existing Soul and four new Kia rows'; END IF;
+  IF (SELECT aliases FROM public.canonical_models WHERE make = 'Kia' AND canonical_model = 'Sorento') <> ARRAY['sorento'] THEN
+    RAISE EXCEPTION 'Sorento row missing'; END IF;
+  BEGIN
+    UPDATE public.canonical_models SET aliases = aliases || ARRAY['sorento'] WHERE id = '00000000-0000-4000-f000-000000000574';
+    RAISE EXCEPTION 'guard let a retired alias back';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM = 'guard let a retired alias back' THEN RAISE; END IF;
+  END;
+END
+$t$;
+\echo kia_stinger_alias_bucket: ok

@@ -64,6 +64,8 @@ function json(body: unknown, status = 200): Response {
       }
       if (url.pathname === "/rest/v1/vehicle_events") {
         if (isRead) {
+          // A .single() read (Tier 2b) gets one object, as PostgREST answers it.
+          if (wantsObject) return clWorld.event ? json(clWorld.event) : json({ code: "PGRST116", details: "The result contains 0 rows", hint: null, message: "JSON object requested, multiple (or no) rows returned" }, 406);
           const response = json(clWorld.event ? [clWorld.event] : []);
           if (url.searchParams.get("select")?.includes("metadata")) {
             clWorld.afterEventRead?.();
@@ -222,6 +224,56 @@ Deno.test({
       equal(extractorCalls(), ["extract-craigslist"]);
       assert(!seen.some(r => { const host = new URL(r.url).hostname; return (host === "craigslist.org" || host.endsWith(".craigslist.org")) && r.url !== SHARE_URL; }), "no manufactured regional source request");
     } finally { publicPage = null; }
+  },
+});
+
+Deno.test({
+  name: "Craigslist card mints one vehicle; the detail pass on the same share URL adopts it and mints none",
+  sanitizeOps: false, sanitizeResources: false,
+  fn: async () => {
+    clWorld = {};
+    try {
+      const card = await ingest({
+        url: SHARE_URL, text: "1993 Chevrolet Corvette", enrich: false, year: 1993, make: "Chevrolet", model: "Corvette", price: 2345,
+        craigslist_card: { token: "FixtureShareToken", snapshot_id: "8b5c032b-0498-4724-a5e7-449bdfb4bcdf", observed_at: "2026-12-03T18:00:00Z",
+          title: "1993 Chevrolet Corvette", sighting_live_hours: 72 },
+      });
+      equal(card.result.status, "created");
+      equal(vehicleInserts().length, 1);
+      const minted = JSON.parse(vehicleInserts()[0].body!);
+      equal([minted.listing_url, minted.model_source], [undefined, "title_only_card"]);
+      equal(clWorld.event?.source_url, SHARE_URL);
+      equal(clWorld.event?.source_listing_id, "card:FixtureShareToken");
+      const vehicleId = card.result.vehicle_id;
+
+      publicPage = () => new Response(SHARE_HTML);
+      extractor = (name, body) => {
+        equal(name, "extract-craigslist"); equal(body.url, SHARE_URL);
+        return json({ success: true, extracted: extractFromHtml(SHARE_HTML, SHARE_URL) });
+      };
+      const detail = await ingest({ url: SHARE_URL });
+      equal(detail.result.vehicle_id, vehicleId);
+      equal(detail.result.status === "created", false);
+      equal(vehicleInserts().length, 0);
+    } finally { clWorld = null; persistedVehicle = null; publicPage = null; }
+  },
+});
+
+Deno.test({
+  name: "Craigslist card with held twins lands an unresolved listing observation and mints no vehicle",
+  sanitizeOps: false, sanitizeResources: false,
+  fn: async () => {
+    clWorld = {};
+    try {
+      const { result } = await ingest({
+        url: SHARE_URL, text: "1993 Chevrolet Corvette", enrich: false, year: 1993, make: "Chevrolet", model: "Corvette", price: 2345,
+        craigslist_card: { token: "FixtureShareToken", snapshot_id: "8b5c032b-0498-4724-a5e7-449bdfb4bcdf", observed_at: "2026-12-03T18:00:00Z",
+          title: "1993 Chevrolet Corvette", sighting_live_hours: 72, twins: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"] },
+      });
+      equal([result.status, result.reason, result.blip.observation], ["unresolved", "craigslist_card_twin", "written"]);
+      equal(vehicleInserts(), []);
+      equal(writes().filter(r => r.path === "/rest/v1/vehicle_events").length, 0);
+    } finally { clWorld = null; persistedVehicle = null; }
   },
 });
 

@@ -3,11 +3,12 @@
  * measure centered on the right baseline, "too few" and "no data" never look like "no change", labels fit their tile
  * whole or stay silent).
  *
- * Color: a brand's or family's Bring a Trailer sales over the last 12 months against the 12 before, relative to BaT's
- * own move over the same two years ((1 + move) / (1 + BaT move) - 1), so the map shows who gained or lost share of the
- * venue rather than the venue's own growth (+12.4%, 34,598 -> 38,879 sales, read 2026-10-15). Seven stops from -50%
- * to +50%, clamped; past the clamp a tile keeps the end color and its label prints the real value.
- * Gate: at least 20 BaT sales in each year, and BaT dated sales at least half of the tile's sales; else hatched.
+ * Color: a brand's or family's sales at the measured houses over the window against the window before, plainly
+ * (sold / prior - 1), the same old -> new counts the tile and its card print (owner, 2026-12-03: a tile read ▼7% where its
+ * own counts fell 0.8%). The move against the market ((1 + move) / (1 + market move) - 1) stays on the Move as `rel`
+ * and is printed only on the card, labelled "vs market". Seven stops from -50% to +50%, clamped; past the clamp a tile
+ * keeps the end color and its label prints the real value.
+ * Gate: at least 20 measured sales in each year, and measured sales at least half of the tile's sales; else hatched.
  */
 export interface MarketCounts {
   count: number;
@@ -86,7 +87,7 @@ export function relativeMove(n: MarketCounts, base: Baseline | null, allVenues =
   return { kind: 'move', raw, rel: base ? (1 + raw) / (1 + base.move) - 1 : raw, sold, prior, ...at };
 }
 
-/** The fill for a relative move: a CSS color between the two stops around it (tokens --map-1 .. --map-7). */
+/** The fill for a move: a CSS color between the two stops around it (tokens --map-1 .. --map-7). */
 export function moveFill(rel: number): string {
   const v = Math.max(STOPS[0], Math.min(STOPS[STOPS.length - 1], rel));
   for (let i = 0; i < STOPS.length - 1; i++) {
@@ -103,16 +104,16 @@ export function moveFill(rel: number): string {
 
 export const pct = (v: number) => (Math.round(v * 100) === 0 ? '0%' : `${v > 0 ? '▲' : '▼'}${Math.abs(Math.round(v * 100))}%`);
 
-/** What a tile says about its move: the relative move, why it is too few to say (in words), or nothing. */
+/** What a tile says about its move: the plain change of its own counts, why it is too few to say (in words), or nothing. */
 export function moveText(m: Move): string {
-  if (m.kind === 'move') return pct(m.rel);
+  if (m.kind === 'move') return pct(m.raw);
   if (m.kind === 'few') return m.why === 'share' ? 'mostly unmeasured houses' : 'too few sales';
   return '';
 }
 
 /** The same words for a tile too narrow for them: the percentage, or the reason in two words. */
 export function moveTextShort(m: Move): string {
-  if (m.kind === 'move') return pct(m.rel);
+  if (m.kind === 'move') return pct(m.raw);
   if (m.kind === 'few') return m.why === 'share' ? 'unmeasured' : 'few sales';
   return '';
 }
@@ -173,38 +174,39 @@ export function fitName(name: string, w: number, h: number, measure: (t: string)
   return size >= NAME_MIN[cls] ? size : null;
 }
 
-/** A gain or a loss must carry this share of the level's window dollars and twice the color's sales gate in each
- *  window. Without it the clearest move was a small cell's (owner, 2026-10-17: "Biggest drop: Kawasaki ... who
- *  cares"); on 2026-10-17 the share kept 28 of 84 gated brands, down to Lexus and Rolls-Royce. */
-export const CALLOUT_MIN_DOLLAR_SHARE = 0.005;
-export const CALLOUT_MIN_SALES_FACTOR = 2;
+/** A callout's sales floor, as a multiple of the color's gate (20 at 12 months, 5 at one month): the callouts name
+ *  only tiles with at least this many sales in both windows, and print the floor. It is the only filter besides the
+ *  tile's own gate, so a callout never names a move the map hides or skips one it shows (owner, 2026-12-03: "Biggest
+ *  drop Volkswagen ▼13%" beside a Nissan tile at ▼36%, picked by an unprinted dollar-share test). Measured on the
+ *  2026-12-03 09:10 brand read: at 100 the 12-month gain is Ferrari 678 -> 1,065 and the drop Nissan 478 -> 324; at 20
+ *  they were BSA 23 -> 88 and Austin 54 -> 34. */
+export const CALLOUT_MIN_SALES_FACTOR = 5;
+export function calloutFloor(gateMin = GATE_MIN): number {
+  return CALLOUT_MIN_SALES_FACTOR * gateMin;
+}
 
-/** The map's three counted callouts (annotation layer, map design study): the clearest gain against BaT, the clearest
- *  loss, and the largest tile's move. "Clear" is the movers' test: |ln(1 + move)| at least 2 standard errors
- *  (Poisson, sqrt(1/sold + 1/prior)); a gain or loss must also clear the dollar and sales floor above. Each carries
- *  its counts; none is prose. */
-export interface Callout { kind: 'gain' | 'loss' | 'largest'; name: string; rel: number; sold: number; prior: number }
+/** The map's counted callouts (annotation layer, map design study): the largest gain, the largest drop and the tile
+ *  with the most window dollars, each by the plain change its tile prints (`raw`), each with its counts. `moveOf` is the
+ *  tile's own move (the same call the tile makes), so a hatched tile never wins. A gain is above zero and a drop below
+ *  it; with none, that callout is left out. */
+export interface Callout { kind: 'gain' | 'loss' | 'largest'; name: string; change: number; sold: number; prior: number }
 export function callouts<T extends MarketCounts & { name: string; usd_12m?: number | null }>(
   nodes: readonly T[],
-  base: Baseline | null,
+  moveOf: (n: T) => Move,
   gateMin = GATE_MIN,
 ): Callout[] {
-  const moved = nodes.map((n) => ({ n, m: relativeMove(n, base, false, gateMin) }))
-    .filter((x): x is { n: T; m: Extract<Move, { kind: 'move' }> } => x.m.kind === 'move');
-  const dollars = nodes.reduce((sum, n) => sum + Math.max(0, n.usd_12m ?? 0), 0);
-  const minSales = CALLOUT_MIN_SALES_FACTOR * gateMin;
-  const clear = moved
-    .filter(({ n, m }) => m.sold >= minSales && m.prior >= minSales
-      && (dollars <= 0 || (n.usd_12m ?? 0) >= CALLOUT_MIN_DOLLAR_SHARE * dollars))
-    .filter(({ m }) => Math.abs(Math.log(1 + m.rel)) >= 2 * Math.sqrt(1 / m.sold + 1 / m.prior));
+  const floor = calloutFloor(gateMin);
+  const moved = nodes.map((n) => ({ n, m: moveOf(n) }))
+    .filter((x): x is { n: T; m: Extract<Move, { kind: 'move' }> } => x.m.kind === 'move' && x.m.sold >= floor && x.m.prior >= floor);
+  const shown = (v: number) => Math.round(v * 100);
   const out: Callout[] = [];
-  const gain = clear.filter(({ m }) => m.rel > 0).sort((a, b) => b.m.rel - a.m.rel)[0];
-  const loss = clear.filter(({ m }) => m.rel < 0).sort((a, b) => a.m.rel - b.m.rel)[0];
+  const gain = moved.filter(({ m }) => shown(m.raw) > 0).sort((a, b) => b.m.raw - a.m.raw)[0];
+  const loss = moved.filter(({ m }) => shown(m.raw) < 0).sort((a, b) => a.m.raw - b.m.raw)[0];
   const largest = [...moved].sort((a, b) => (b.n.usd_12m ?? 0) - (a.n.usd_12m ?? 0))[0];
-  if (gain) out.push({ kind: 'gain', name: gain.n.name, rel: gain.m.rel, sold: gain.m.sold, prior: gain.m.prior });
-  if (loss) out.push({ kind: 'loss', name: loss.n.name, rel: loss.m.rel, sold: loss.m.sold, prior: loss.m.prior });
+  if (gain) out.push({ kind: 'gain', name: gain.n.name, change: gain.m.raw, sold: gain.m.sold, prior: gain.m.prior });
+  if (loss) out.push({ kind: 'loss', name: loss.n.name, change: loss.m.raw, sold: loss.m.sold, prior: loss.m.prior });
   if (largest && largest.n.name !== gain?.n.name && largest.n.name !== loss?.n.name) {
-    out.push({ kind: 'largest', name: largest.n.name, rel: largest.m.rel, sold: largest.m.sold, prior: largest.m.prior });
+    out.push({ kind: 'largest', name: largest.n.name, change: largest.m.raw, sold: largest.m.sold, prior: largest.m.prior });
   }
   return out;
 }
