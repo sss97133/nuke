@@ -477,7 +477,7 @@ struct ZoomTreemapCanvas: View, Animatable {
                     let n = model.nodes[item.i]
                     let bandH = n.band * vp.scale
                     if wordmarkShown(n, item.r), let make = n.datum.wordmark {
-                        MakeIdentityView(make: make, height: min(26, max(12, bandH * 0.55)), maxWidth: min(item.r.width * 0.55, 200))
+                        MakeIdentityView(make: make, height: min(26, max(12, bandH * 0.55)), maxWidth: min(item.r.width * 0.55, 200)).markGroundFollowsScheme()
                             .font(.system(size: min(20, max(12, bandH * 0.55)), weight: .semibold))
                             .lineLimit(1)
                             .frame(height: bandH)

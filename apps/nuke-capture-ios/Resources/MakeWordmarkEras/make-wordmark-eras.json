@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "about": "The first year each bundled make wordmark (Resources/MakeIdentity) applies to. Hand-kept; the wordmark generator does not write this file. firstYear is the calendar year the cited page gives for the introduction of the wordmark design that is bundled, not a model-year decode. Where two pages disagree the later year is kept. A make with no row has no citable year: MakeWordmarkCatalogue.entry(for:year:) returns nil for it and the make's name prints as text. Jaguar's 2024 device mark has a debut date (JLR, 19 November 2024) but no page names a model year that wears it, so it has no row.",
+  "checkedOn": "2026-12-04",
+  "checkedWithoutACitableYear": [
+    "alfa-romeo",
+    "aston-martin",
+    "audi",
+    "bentley",
+    "buick",
+    "chevrolet",
+    "chrysler",
+    "ferrari",
+    "gmc",
+    "jaguar",
+    "land-rover",
+    "lincoln",
+    "maserati",
+    "mercedes-benz",
+    "nissan",
+    "porsche",
+    "rolls-royce",
+    "subaru",
+    "tesla",
+    "volkswagen",
+    "volvo"
+  ],
+  "eras": {
+    "acura": {
+      "firstYear": 1986,
+      "source": "https://logos.fandom.com/wiki/Acura",
+      "basis": "Logopedia (fan wiki): the caliper symbol \"was introduced in 1989 to accompany the 1986 wordmark\"."
+    },
+    "cadillac": {
+      "firstYear": 2021,
+      "source": "https://logos.fandom.com/wiki/Cadillac",
+      "basis": "Logopedia (fan wiki), section 2021-present, dated October 1, 2021: a new logo by Mother Design with a custom typeface (Cadillac Gothic) by Colophon Foundry."
+    },
+    "dodge": {
+      "firstYear": 2010,
+      "source": "https://en.wikipedia.org/wiki/Dodge",
+      "basis": "Wikipedia: \"In 2010, with the separation of the Ram brand, Dodge introduced a new logo ... consisting of a wordmark with two diagonal racing stripes.\" The bundled mark is that wordmark without the stripes."
+    },
+    "ford": {
+      "firstYear": 1976,
+      "source": "https://logos.fandom.com/wiki/Ford",
+      "basis": "Logopedia (fan wiki): the script-in-oval badge \"began to replace a block-letter 'FORD' wordmark as the primary logo on cars themselves, beginning with the 1976 international and 1976 North American models\". The script itself dates to 1912 (https://www.philpottford.com/history-of-ford-logo.htm); the later year is kept, so earlier script-era Fords print the name as text."
+    },
+    "honda": {
+      "firstYear": 2000,
+      "source": "https://logos.fandom.com/wiki/Honda",
+      "basis": "Logopedia (fan wiki): the Clarendon wordmark was revealed in September 2000 with the seventh-generation Civic and \"became the official logo on December 21, 2000\"."
+    },
+    "hummer": {
+      "firstYear": 1992,
+      "source": "https://logos.fandom.com/wiki/Hummer",
+      "basis": "Logopedia (fan wiki): the HUMMER wordmark logo is listed under 1992-2010, dated January 22, 1992."
+    },
+    "jeep": {
+      "firstYear": 1976,
+      "source": "https://logos.fandom.com/wiki/Jeep",
+      "basis": "Logopedia (fan wiki): the Helvetica Black wordmark is listed under 1976-present, launched 1976."
+    },
+    "lexus": {
+      "firstYear": 1987,
+      "source": "https://huntercommunications.com/success-stories/lexus-logo",
+      "basis": "Hunter Communications (a firm on the logo's design): the logo, including \"the stylized Lexus logo typeface\", \"was introduced on December 31, 1987\"."
+    },
+    "lotus": {
+      "firstYear": 2019,
+      "source": "https://logos.fandom.com/wiki/Lotus_Cars",
+      "basis": "Logopedia (fan wiki): \"In 2019, the logo was heavily modernized ... the text itself changed to a more modern font ... and is no longer arched.\""
+    },
+    "mazda": {
+      "firstYear": 1975,
+      "source": "https://www.mazda.com/en/about/history/mark/",
+      "basis": "Mazda Motor Corporation: \"Established in 1975 as the corporate symbol at the core of communications.\" Logopedia: \"The current Mazda wordmark was introduced in 1975.\""
+    },
+    "mini": {
+      "firstYear": 2001,
+      "source": "https://www.thedrive.com/article/16963/mini-makes-new-logo-official",
+      "basis": "The Drive, quoting BMW Group's release: the logo style \"has existed since the relaunch of the brand in 2001\", with \"the brand name printed in capital letters at the center\"."
+    },
+    "mitsubishi": {
+      "firstYear": 2017,
+      "source": "https://logos.fandom.com/wiki/Mitsubishi_Motors",
+      "basis": "Logopedia (fan wiki): \"In 2017, Mitsubishi Motors adopted its new typeface\"; \"the old wordmark was still used on the back of some Mitsubishi cars until 2021\"."
+    },
+    "toyota": {
+      "firstYear": 1978,
+      "source": "https://www.kalispelltoyota.com/blog/history-of-toyota-logo/",
+      "basis": "Toyota dealer history page: the 1978 change resulted \"in a wordmark very similar to what we see today\". Logopedia gives an October 1977 debut in Japan; the later year is kept."
+    }
+  }
+}

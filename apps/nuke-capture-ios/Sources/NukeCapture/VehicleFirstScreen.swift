@@ -127,7 +127,8 @@ struct VehicleIdentityTitle: View {
     /// ledger has answered, a car shows no mark rather than one from the wrong era.
     var makeLettering: VehicleEraLettering? = nil
     var onScrim = true
-    /// The car's year, for telling the year's word from the others.
+    /// The car's model year: it tells the year's word from the others, and the bundled wordmark is one that was
+    /// in use by then.
     var year: Int? = nil
     /// The tokens that have line items to open. A word whose token is here is its own tap target.
     var tokenDoors: Set<String> = []
