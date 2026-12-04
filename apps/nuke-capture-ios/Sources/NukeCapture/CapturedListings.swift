@@ -568,6 +568,8 @@ struct AskBoard: Decodable, Equatable {
         let p_before_listed_at: String?
         let p_before_id: String?
         let p_new_since: String?
+        /// card_dress_tiers.cabinet 1..5, or 0 for asks with no card_cohort row yet; nil (not sent) is every cabinet.
+        let p_cabinet: Int?
     }
 
     /// `lat`, `lng` and `radiusMiles` narrow the read to a place (the RPC's p_lat / p_lng / p_radius_mi); all
@@ -575,7 +577,8 @@ struct AskBoard: Decodable, Equatable {
     /// `regions` keeps asks listed in those region codes; `newSince` asks the board to count asks first seen after it.
     static func fetch(hours: Int = 72, tier: AskTier? = nil, band: Bool = false, sort: AskSort = .newest, limit: Int = 60, offset: Int = 0,
                       lat: Double? = nil, lng: Double? = nil, radiusMiles: Int? = nil,
-                      regions: [String]? = nil, before: AskCursor? = nil, newSince: Date? = nil) async throws -> AskBoard {
+                      regions: [String]? = nil, before: AskCursor? = nil, newSince: Date? = nil,
+                      cabinet: Int? = nil) async throws -> AskBoard {
         try await SupabaseService.client
             .rpc("classified_ask_board", params: Params(
                 p_hours: hours,
@@ -590,7 +593,8 @@ struct AskBoard: Decodable, Equatable {
                 p_regions: regions.flatMap { $0.isEmpty ? nil : $0 },
                 p_before_listed_at: before?.listed_at,
                 p_before_id: before?.id,
-                p_new_since: newSince.map { ISO8601DateFormatter().string(from: $0) }
+                p_new_since: newSince.map { ISO8601DateFormatter().string(from: $0) },
+                p_cabinet: cabinet
             ))
             .execute()
             .value

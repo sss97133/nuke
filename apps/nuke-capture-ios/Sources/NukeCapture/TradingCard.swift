@@ -611,6 +611,9 @@ struct CardKit {
         case .source:
             guard let onDrill else { return panel }
             return { onDrill(ExploreCardDrill(kind: .source, item: item)) }
+        case .county:
+            guard let onDrill, item.vehicleId != nil else { return panel }
+            return { onDrill(ExploreCardDrill(kind: .county, item: item)) }
         case .panel: return panel
         }
     }
@@ -1588,7 +1591,7 @@ private struct TechFrame: View {
                     if k.prints("specs"), e != nil, !cells.isEmpty {
                         specRow(p).frame(height: k.mm(3.6), alignment: .leading).padding(.horizontal, k.mm(1))
                     } else if k.prints("location"), let loc = p.item.location {
-                        k.zone("move2", Label { Text(loc) } icon: { Image(systemName: "mappin.and.ellipse") }
+                        k.zone("location", Label { Text(loc) } icon: { Image(systemName: "mappin.and.ellipse") }
                             .labelStyle(.titleAndIcon).lineLimit(1).minimumScaleFactor(0.85))
                             .font(k.font(1.4, .semibold, width: .condensed)).foregroundStyle(.white.opacity(0.78))
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1942,7 +1945,7 @@ private struct HouseFrame: View {
 
             k.doubleRule(CardInk.black.opacity(0.3)).box(k, 3.6, 68.8 + dy, 55.8, 0.6)
             if let flavor {
-                k.zone("move2", Label { Text(flavor) } icon: { Image(systemName: "mappin.and.ellipse") }
+                k.zone("location", Label { Text(flavor) } icon: { Image(systemName: "mappin.and.ellipse") }
                     .font(k.font(1.8)).foregroundStyle(CardInk.black.opacity(0.68)).lineLimit(2))
                     .box(k, 3.6, 70, 55.8, 9, .leading)
             }
@@ -2391,6 +2394,7 @@ extension TradingCardPrint {
             let f = face?.listingFacts().first { CardFace.zone(of: $0) == zone }
             return f.map { "\($0.label) \($0.value)" }
         case "flavor": return note ?? item.location
+        case "location": return item.location
         case "set": return NukeDisplay.joined([setLine, face?.cardNumber, builtLine])
         case "cost", "mana": return year
         case "combo": return face?.torque.map { "\($0) lb-ft" }
