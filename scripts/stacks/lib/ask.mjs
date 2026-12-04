@@ -107,7 +107,7 @@ export function classifyOdyFailure({ code, stdout = '', stderr = '', timedOut = 
   return { kind: 'ok', fatal: false, hint: '' };
 }
 
-export function createOdyAsker({ runDir, model = process.env.ODYSSEUS_MODEL || 'qwen3.5:9b' } = {}) {
+export function createOdyAsker({ runDir, model = process.env.ODYSSEUS_MODEL || 'gemma4:26b-a4b' } = {}) {
   const odyBin = odyBinary();
   const haveToken = Boolean(process.env.ODYSSEUS_API_TOKEN);
   const cwd = haveToken || !existsSync(NUKE_DIR) ? process.cwd() : NUKE_DIR; // dotenvx reads the environment from ~/nuke
@@ -169,7 +169,7 @@ function postJson({ host, port, path, body, timeoutMs }) {
 }
 
 export function createOllamaAsker({
-  model = process.env.STACKS_OLLAMA_MODEL || 'qwen3.5:9b', host = '127.0.0.1', port = 11434,
+  model = process.env.STACKS_OLLAMA_MODEL || 'gemma4:26b-a4b', host = '127.0.0.1', port = 11434,
   numCtx = 16384, numPredict = 6000, temperature = 0.7,
 } = {}) {
   return {
