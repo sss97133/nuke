@@ -357,16 +357,28 @@ final class VehicleScreenStateTests: XCTestCase {
                         .hudChips.map(\.kind), [.series, .trimFacet, .bodyFacet])
     }
 
+    private typealias TitleToken = VehicleFirstScreen.TitleToken
+
+    func testEachTitleWordStatesItsOwnToken() {
+        XCTAssertEqual(VehicleFirstScreen.titleTokens(words: ["1965", "Chevrolet", "Impala"], year: 1965, make: "Chevrolet"),
+                       [TitleToken(text: "1965", dimension: "year"), TitleToken(text: "Chevrolet", dimension: "make"),
+                        TitleToken(text: "Impala", dimension: "model")])
+        // Differentiators after the model: a trim, and a transmission where the title carries one.
+        XCTAssertEqual(VehicleFirstScreen.titleTokens(words: ["1987", "Porsche", "911", "Carrera", "5-speed manual"],
+                                                      year: 1987, make: "porsche").map(\.dimension),
+                       ["year", "make", "model", "trim", "transmission"])
+        // With no year or make on record the first word is the model.
+        XCTAssertEqual(VehicleFirstScreen.titleTokens(words: ["Roadster", " "], year: nil, make: nil).map(\.dimension), ["model"])
+    }
+
     func testTheTableDoesNotRepeatTheTitleOrAChip() throws {
-        // The screen shows "1965 Chevrolet Impala" and the chips Chevrolet, Impala SS Coupe, SS (Super Sport).
-        let title = ["1965", "Chevrolet", "Impala"]
-        let chips = ["Chevrolet", "Impala SS Coupe", "SS (Super Sport)"]
-        let on: (String) -> Bool = { ProfileHeaderBlock.isOnScreen($0, titleWords: title, chipLabels: chips) }
-        // Year, make and the model are already said; the table starts at the first fact that is not.
+        // The screen shows "1965 Chevrolet Impala", each word a door, and the chips Impala SS Coupe, SS (Super Sport).
+        let title = VehicleFirstScreen.titleTokens(words: ["1965", "Chevrolet", "Impala"], year: 1965, make: "Chevrolet")
+        let chips = ["Impala SS Coupe", "SS (Super Sport)"]
+        let on: (String) -> Bool = { ProfileHeaderBlock.isOnScreen($0, titleTokens: title, chipLabels: chips) }
         XCTAssertTrue(on("1965"))
         XCTAssertTrue(on("chevrolet"))
         XCTAssertTrue(on("Impala"))
-        XCTAssertTrue(on("Chevrolet Impala"))
         XCTAssertTrue(on("Impala SS Coupe"))
         XCTAssertTrue(on("SS (Super Sport)"))
         XCTAssertFalse(on("Blue Over White"))
@@ -374,7 +386,7 @@ final class VehicleScreenStateTests: XCTestCase {
         XCTAssertFalse(on("19"), "part of a word is not the word")
         XCTAssertFalse(on(""))
         // A chip that joins two fields covers each of them.
-        XCTAssertTrue(ProfileHeaderBlock.isOnScreen("Stepside", titleWords: [], chipLabels: ["K10 · Stepside"]))
+        XCTAssertTrue(ProfileHeaderBlock.isOnScreen("Stepside", titleTokens: [], chipLabels: ["K10 · Stepside"]))
 
         // The strip's rows, given that title and those chips: only what is not yet on screen.
         let json = """
@@ -390,12 +402,87 @@ final class VehicleScreenStateTests: XCTestCase {
          ]}
         """
         let strip = try JSONDecoder().decode(ProfileSection.Strip.self, from: Data(json.utf8))
-        XCTAssertEqual(ProfileHeaderBlock.tableFacets(strip, titleWords: title, chipLabels: chips).map(\.label),
+        XCTAssertEqual(ProfileHeaderBlock.tableFacets(strip, titleTokens: title, chipLabels: chips).map(\.label),
                        ["Blue Over White", "Coupe"])
-        XCTAssertEqual(ProfileHeaderBlock.tableFacets(strip, titleWords: title, chipLabels: chips + ["Coupe"]).map(\.label),
+        XCTAssertEqual(ProfileHeaderBlock.tableFacets(strip, titleTokens: title, chipLabels: chips + ["Coupe"]).map(\.label),
                        ["Blue Over White"])
-        // With no title and no chips passed, every row is drawn.
-        XCTAssertEqual(ProfileHeaderBlock.tableFacets(strip, titleWords: [], chipLabels: []).count, 3)
+        // With no title door and no chip, every row is drawn.
+        XCTAssertEqual(ProfileHeaderBlock.tableFacets(strip, titleTokens: [], chipLabels: []).count, 3)
+    }
+
+    func testAValueLeftOutOfTheTableStillHasADoor() {
+        // The table's rows for a car, as (token, value), with the title and the chips that are on screen.
+        let rows: [(token: String, value: String)] = [
+            ("year", "1965"), ("make", "Chevrolet"), ("model", "Impala SS Coupe"), ("trim", "SS (Super Sport)"),
+            ("paint", "Blue"), ("transmission", "4-speed Manual"), ("body_style", "Coupe"),
+        ]
+        let title = VehicleFirstScreen.titleTokens(words: ["1965", "Chevrolet", "Impala"], year: 1965, make: "Chevrolet")
+        let chips = ["Impala SS Coupe", "SS (Super Sport)"]
+        let door: (String, String) -> ProfileHeaderBlock.Door? = {
+            ProfileHeaderBlock.door(token: $0, value: $1, titleTokens: title, chipLabels: chips)
+        }
+        // Every row the rule leaves out has somewhere on screen that opens it; every other row stays in the table.
+        var leftOut: [String] = []
+        for row in rows {
+            let d = door(row.token, row.value)
+            let onScreen = ProfileHeaderBlock.isOnScreen(row.value, titleTokens: title, chipLabels: chips)
+            XCTAssertEqual(d != nil, onScreen, "\(row.token): a value on screen is left out exactly when it has a door")
+            if d != nil { leftOut.append(row.token) }
+        }
+        XCTAssertEqual(leftOut, ["year", "make", "model", "trim"])
+        // The title word opens the row's own token; a value only a chip prints is opened by that chip.
+        XCTAssertEqual(door("year", "1965"), .title("year"))
+        XCTAssertEqual(door("make", "Chevrolet"), .title("make"))
+        XCTAssertEqual(door("model", "Impala SS Coupe"), .title("model"))
+        XCTAssertEqual(door("trim", "SS (Super Sport)"), .chip("SS (Super Sport)"))
+
+        // A title that is not a door (the read carries no line items for the word, or the screen has no token
+        // sheet) leaves nothing out: the row stays, with its own door.
+        XCTAssertNil(ProfileHeaderBlock.door(token: "year", value: "1965", titleTokens: [], chipLabels: []))
+        let makeOnly = title.filter { $0.dimension == "make" }
+        XCTAssertNil(ProfileHeaderBlock.door(token: "year", value: "1965", titleTokens: makeOnly, chipLabels: []))
+        XCTAssertEqual(ProfileHeaderBlock.door(token: "make", value: "Chevrolet", titleTokens: makeOnly, chipLabels: []), .title("make"))
+        // A mark chip opens its artwork, not the car's evidence, so the block passes facet chips only: with the
+        // make's word in no title door and no facet chip, the Make row stays.
+        XCTAssertNil(ProfileHeaderBlock.door(token: "make", value: "Chevrolet", titleTokens: [], chipLabels: ["Impala SS Coupe"]))
+    }
+
+    func testAChipDoesNotStateWhatTheReadCallsNotEstablished() {
+        func chip(_ kind: ProfileHeaderHUDChip.Kind, _ prefix: String, _ label: String) -> ProfileHeaderHUDChip {
+            ProfileHeaderHUDChip(id: "facet:\(kind.rawValue):\(label)", kind: kind, prefix: prefix, label: label,
+                                 subLabel: nil, rpoCode: nil, mark: nil)
+        }
+        let chips = [chip(.series, "SERIES", "Impala 327 4-Speed"), chip(.trimFacet, "TRIM", "327"), chip(.bodyFacet, "BODY", "Coupe / Hardtop")]
+        // The read lists body style and trim as not established, with nothing to go on: neither chip prints a value.
+        let bare = [ProfileSection.Gap(dimension: "trim", label: "Trim"), ProfileSection.Gap(dimension: "body_style", label: "Body style")]
+        XCTAssertEqual(ProfileHeaderBlock.stating(chips, gaps: bare).map(\.kind), [.series])
+        // With a lead (a seller's word, a reading), the chip prints that value whole, with its status.
+        let lead = ProfileSection.Gap.Lead(key: "body_style", value: .string("Sport Coupe"), status: "claim")
+        let led = [ProfileSection.Gap(dimension: "body_style", label: "Body style", lead: lead)]
+        let stated = ProfileHeaderBlock.stating(chips, gaps: led)
+        XCTAssertEqual(stated.map(\.label), ["Impala 327 4-Speed", "327", "Sport Coupe"])
+        XCTAssertEqual(stated.last?.status, "claim")
+        XCTAssertNil(stated.first?.status)
+        // With no gap for its token (the read states it, or says nothing either way) a chip is unchanged.
+        XCTAssertEqual(ProfileHeaderBlock.stating(chips, gaps: []), chips)
+        XCTAssertEqual(ProfileHeaderBlock.stating(chips, gaps: [ProfileSection.Gap(dimension: "drivetrain", label: "Drivetrain")]), chips)
+    }
+
+    func testAGapAChipStatesIsNotARowToo() throws {
+        let json = """
+        {"coverage": {"n": 0, "of": 3, "grain": "facts attributed", "as_of": "2026-10-01T00:00:00Z"}, "odometer": null, "facets": [],
+         "gaps": [{"dimension": "trim", "label": "Trim"},
+                  {"dimension": "body_style", "label": "Body style", "lead": {"key": "body_style", "value": "Sport Coupe", "status": "claim"}},
+                  {"dimension": "drivetrain", "label": "Drivetrain"}]}
+        """
+        let strip = try JSONDecoder().decode(ProfileSection.Strip.self, from: Data(json.utf8))
+        let body = ProfileHeaderHUDChip(id: "facet:body_facet:x", kind: .bodyFacet, prefix: "BODY", label: "Coupe / Hardtop",
+                                        subLabel: nil, rpoCode: nil, mark: nil)
+        let chips = ProfileHeaderBlock.stating([body], gaps: strip.gaps)
+        XCTAssertEqual(chips.map(\.label), ["Sport Coupe"])
+        // The body's lead is said by its chip; the gaps no chip states stay as rows.
+        XCTAssertEqual(ProfileHeaderBlock.tableGaps(strip, chips: chips).map(\.dimension), ["trim", "drivetrain"])
+        XCTAssertEqual(ProfileHeaderBlock.tableGaps(strip, chips: []).count, 3)
     }
 
     func testNoBidsIsSaidOnceInTheMarketBlock() throws {

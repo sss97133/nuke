@@ -567,6 +567,21 @@ struct VehicleDetailView: View {
     /// The market block's verdict: an open lot was found on the live board, and the venue it drew.
     @State private var marketLive = false
     @State private var marketVenue: String?
+    /// The title word whose line items are open.
+    @State private var titleTokenDrill: TokenDrill?
+    /// The header tokens the read carries line items for: the title words that are doors.
+    private var titleTokenDoors: Set<String> {
+        guard let items = profile?.masthead?.tokenItems else { return [] }
+        return Set(items.tokens.filter { !items[$0].isEmpty })
+    }
+    /// The hero's title words with their tokens, as the hero draws them.
+    private var heroTitleTokens: [VehicleFirstScreen.TitleToken] {
+        VehicleFirstScreen.titleTokens(
+            words: VehicleFirstScreen.titleWords(
+                year: vehicle?.year, make: vehicle?.make, model: vehicle?.model, trim: vehicle?.trim,
+                tokens: profile?.masthead.map { VehicleIdentity.tokens($0.identity_source).all }),
+            year: vehicle?.year, make: vehicle?.make)
+    }
     /// The day the open lot was listed (the board's listed_at): the one listing event that is not a past event.
     @State private var marketListedDay: String?
     /// The arbitrated pulse row as the market block's refresh signal: a new bid, end or state reads the lot again.
@@ -1059,11 +1074,18 @@ struct VehicleDetailView: View {
             // transmission), the web's getVehicleIdentityTokens; the row's fields only before the read lands.
             identityTokens: profile?.masthead.map { VehicleIdentity.tokens($0.identity_source).all },
             makeLettering: heroMakeLettering,
+            titleTokenDoors: titleTokenDoors,
+            onTitleToken: { token in titleTokenDrill = TokenDrill(dimension: token.dimension, title: token.text) },
             takenAt: heroImage?.isImported == true ? nil : heroImage?.taken_at,
             loaded: loaded,
             onOpenPhoto: { i in openHeroPhoto(i) },
             onDrillCohort: cohortDrillAction()
         )
+        // A title word opens its token's line items: the sheet the table's row opened before the title's
+        // values stopped being repeated there.
+        .sheet(item: $titleTokenDrill) { d in
+            TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: profile?.masthead?.tokenItems[d.dimension] ?? [])
+        }
         // What the artwork reader selected for this car's make, for the title: a dated mark is drawn only when
         // it has a source and its years cover the car's year (VehicleEraMarks).
         .task(id: heroMarkKey) {
@@ -1276,10 +1298,9 @@ struct VehicleDetailView: View {
             ProfileHeaderBlock(vehicleId: vehicleId, read: read,
                                extraRows: detailsFolded && !foldedSpecs.isEmpty
                                    ? AnyView(ForEach(foldedSpecs) { specRow($0) }) : nil,
-                               // The hero's own title words, so the table does not repeat them.
-                               titleWords: VehicleFirstScreen.titleWords(
-                                   year: vehicle?.year, make: vehicle?.make, model: vehicle?.model, trim: vehicle?.trim,
-                                   tokens: read.masthead.map { VehicleIdentity.tokens($0.identity_source).all }))
+                               // The hero's title words that open their own line items: the table does not
+                               // repeat a value that has its door up there.
+                               titleTokens: heroTitleTokens.filter { titleTokenDoors.contains($0.dimension) })
         } else if profileError {
             sectionError("the record header") { Task { await loadProfileRead() } }
         }

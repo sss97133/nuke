@@ -70,7 +70,10 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
 @MainActor
 enum CardEngagementReads {
     private static let reader = VehicleBatchRead<CardLotEngagement>(rpc: "card_lot_engagement") { $0.vehicleId }
-    static func row(_ vehicleId: UUID?) async -> CardLotEngagement? { await reader.row(vehicleId?.uuidString) }
+    /// `maxAge` is how old a cached row may be: an hour for a card, seconds for a screen following a live lot.
+    static func row(_ vehicleId: UUID?, maxAge: TimeInterval = 3600) async -> CardLotEngagement? {
+        await reader.row(vehicleId?.uuidString, maxAge: maxAge)
+    }
     static func prefetch(_ vehicleIds: [UUID]) { reader.prefetch(vehicleIds.map(\.uuidString)) }
 }
 

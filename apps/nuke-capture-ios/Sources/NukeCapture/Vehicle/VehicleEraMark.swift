@@ -145,7 +145,8 @@ struct VehicleEraLetteringView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(make)
         case .text(let word):
-            Text(word).lineLimit(1)
+            // No line limit here: the title sets its own, and a chip prints its word whole.
+            Text(word)
         }
     }
 }

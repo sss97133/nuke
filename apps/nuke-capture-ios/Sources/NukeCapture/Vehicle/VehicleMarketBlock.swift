@@ -428,16 +428,25 @@ struct VehicleMarketBlock: View {
         onState(lot != nil, venueName, VehicleScreenRules.utcDay(lot?.listedAtDate))
     }
 
-    /// The lot's counts and its estimate, for the lot as just read.
-    private func readFigures(for open: LiveAuction) async {
-        async let e = CardEngagementReads.row(UUID(uuidString: vehicleId))
-        async let f = Self.readFinish(for: open)
-        let (figures, estimate) = (await e, await f)
+    /// How old the lot's counts may be on this screen. The shared reader keeps a row for an hour for the cards;
+    /// a screen following a live lot asks for one no older than its own refresh.
+    static let liveFiguresMaxAge: TimeInterval = 25
+
+    /// The lot's counts and its estimate, for the lot as just read. The counts carry their own read clock
+    /// (page_read_at), which is what the block prints.
+    private func readFigures(for open: LiveAuction, estimate wanted: Bool = true) async {
+        async let e = CardEngagementReads.row(UUID(uuidString: vehicleId), maxAge: Self.liveFiguresMaxAge)
+        if wanted {
+            async let f = Self.readFinish(for: open)
+            let estimate = await f
+            guard !Task.isCancelled else { return }
+            heldFinish = estimate
+            finishReadAt = ServerClock.now()
+        }
+        let figures = await e
         guard !Task.isCancelled else { return }
         if let figures { engagement = figures }
-        heldFinish = estimate
         checkedAt = ServerClock.now()
-        finishReadAt = checkedAt
     }
 
     /// The estimate for this lot: the listing-bound reader's when the lot's link is one it reads and it holds
@@ -487,7 +496,8 @@ struct VehicleMarketBlock: View {
             // A new bid or end reads the figures again; so does an estimate that has gone stale at the same bid,
             // at most every two minutes.
             let stale = finish == nil && (open?.currentBid ?? 0) > 0 && now.timeIntervalSince(finishReadAt) > 120
-            if let open, changed || stale { await readFigures(for: open) }
+            // The counts (bids, bidders, comments, watchers) move without the bid moving: read on every pass.
+            if let open { await readFigures(for: open, estimate: changed || stale) }
         } else {
             checkedAt = now
             report()

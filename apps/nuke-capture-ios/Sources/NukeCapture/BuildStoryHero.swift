@@ -32,6 +32,9 @@ struct BuildStoryHero: View {
     /// What the make draws for this car's year (VehicleEraMarks); nil until the ledger has answered, and the
     /// make is its name until then, so a car never flashes a mark from the wrong era.
     var makeLettering: VehicleEraLettering? = nil
+    /// The header tokens that have line items, and what opens them: each title word is then its own door.
+    var titleTokenDoors: Set<String> = []
+    var onTitleToken: ((VehicleFirstScreen.TitleToken) -> Void)? = nil
     /// When the lead photo was taken; shown on the lead page only.
     let takenAt: String?
     let loaded: Bool
@@ -62,14 +65,14 @@ struct BuildStoryHero: View {
                     }
                     .overlay(alignment: .bottomLeading) {
                         if !dynamicTypeSize.isAccessibilitySize {
-                            VehicleIdentityTitle(words: words, make: make, makeLettering: makeLettering, onScrim: true, onDrill: onDrillCohort)
+                            VehicleIdentityTitle(words: words, make: make, makeLettering: makeLettering, onScrim: true, year: year, tokenDoors: titleTokenDoors, onToken: onTitleToken, onDrill: onDrillCohort)
                                 .padding(.horizontal, NukeSpace.lg)
                                 .padding(.bottom, pages.count > 1 ? NukeSpace.xl : NukeSpace.sm)
                         }
                     }
                 if dynamicTypeSize.isAccessibilitySize {
                     // Large text needs its own height instead of competing with the photo.
-                    VehicleIdentityTitle(words: words, make: make, makeLettering: makeLettering, onScrim: false, onDrill: onDrillCohort)
+                    VehicleIdentityTitle(words: words, make: make, makeLettering: makeLettering, onScrim: false, year: year, tokenDoors: titleTokenDoors, onToken: onTitleToken, onDrill: onDrillCohort)
                         .padding(NukeSpace.lg)
                 }
             }
@@ -78,7 +81,7 @@ struct BuildStoryHero: View {
             // Loaded, no image — a flat plate, never a broken frame.
             VStack(spacing: NukeSpace.sm) {
                 Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.secondary)
-                VehicleIdentityTitle(words: words, make: make, makeLettering: makeLettering, onScrim: false, onDrill: onDrillCohort)
+                VehicleIdentityTitle(words: words, make: make, makeLettering: makeLettering, onScrim: false, year: year, tokenDoors: titleTokenDoors, onToken: onTitleToken, onDrill: onDrillCohort)
                 Text("No photo yet")
                     .font(.footnote).foregroundStyle(.secondary)
             }

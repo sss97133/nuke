@@ -232,6 +232,8 @@ struct ProfileHeaderHUDChip: Identifiable, Equatable {
     let subLabel: String?
     let rpoCode: String?
     let mark: VehicleIdentityMark?
+    /// The value's status when it is not established (a reading, a claim): printed with it. nil for a recorded value.
+    var status: String? = nil
 
     /// Formatted HUD label matching web `VehicleBadgeBar` (e.g. `"CUSTOM DELUXE 10"` or `"SERIES · C10 (1/2-Ton 2WD)"`).
     var displayText: String {
@@ -309,8 +311,9 @@ struct ProfileHeaderBlock: View {
     /// Record rows the configuration table has no token for (VIN, interior), drawn inside the same table so
     /// the screen has one table of the car's facts, not two.
     var extraRows: AnyView? = nil
-    /// The words the screen's title draws above this block (year, make, model): the table does not say them again.
-    var titleWords: [String] = []
+    /// The title words above this block that open their own token's line items (year, make, model): the table
+    /// does not say such a value again, because its door is up there.
+    var titleTokens: [VehicleFirstScreen.TitleToken] = []
 
     @State private var drill: ClaimDrill?
     @State private var tokenDrill: TokenDrill?
@@ -336,37 +339,92 @@ struct ProfileHeaderBlock: View {
             )
         }
         chips.append(contentsOf: read.resolvedFacets.hudChips)
-        return chips
+        return stating(chips, gaps: read.strip?.gaps ?? [])
     }
 
-    /// A value already on screen: its words run together in the title, or it is a chip's label (or one field
-    /// of a chip that joins two). Such a value is not drawn again in the table.
-    static func isOnScreen(_ value: String, titleWords: [String], chipLabels: [String]) -> Bool {
+    /// The header token a facet chip states. A series chip is the model's cohort key, not a token of its own.
+    static func token(for kind: ProfileHeaderHUDChip.Kind) -> String? {
+        switch kind {
+        case .trimFacet: return "trim"
+        case .bodyFacet: return "body_style"
+        case .identityMark, .series: return nil
+        }
+    }
+
+    /// One datum, one statement. Where the read lists a chip's token as not established (a gap), the chip does
+    /// not print a value of its own: with the gap's lead (a reading, a claim) it prints that value whole with
+    /// its status, and without one it is not drawn.
+    static func stating(_ chips: [ProfileHeaderHUDChip], gaps: [ProfileSection.Gap]) -> [ProfileHeaderHUDChip] {
+        chips.compactMap { chip in
+            guard let token = token(for: chip.kind),
+                  let gap = gaps.first(where: { tokenDimension(for: $0.dimension) == token }) else { return chip }
+            guard let lead = gap.lead, let value = ItemText.valueText(lead.value) else { return nil }
+            let status = lead.status.flatMap { $0.isEmpty || $0 == "established" ? nil : $0 }
+            return ProfileHeaderHUDChip(id: chip.id, kind: chip.kind, prefix: chip.prefix, label: value,
+                                        subLabel: nil, rpoCode: nil, mark: nil, status: status)
+        }
+    }
+
+    /// The table's gap rows: the gaps no chip states. A gap whose lead a chip prints is said once, by the chip.
+    static func tableGaps(_ strip: ProfileSection.Strip, chips: [ProfileHeaderHUDChip]) -> [ProfileSection.Gap] {
+        let stated = Set(chips.compactMap { token(for: $0.kind) })
+        return strip.gaps.filter { !stated.contains(tokenDimension(for: $0.dimension)) }
+    }
+
+    /// Where a value the table leaves out can still be opened.
+    enum Door: Equatable {
+        /// The title word for this token: it opens the token's line items.
+        case title(String)
+        /// A chip that prints the value: it opens its own sheet.
+        case chip(String)
+    }
+
+    /// A value already on screen: a title word's own text, or a chip's label (or one field of a chip that
+    /// joins two).
+    static func isOnScreen(_ value: String, titleTokens: [VehicleFirstScreen.TitleToken], chipLabels: [String]) -> Bool {
         let v = ProfileVehicleFacets.words(value)
         guard !v.isEmpty else { return false }
-        let title = titleWords.flatMap(ProfileVehicleFacets.words)
-        if title.count >= v.count, (0...(title.count - v.count)).contains(where: { Array(title[$0..<($0 + v.count)]) == v }) {
-            return true
-        }
+        if titleTokens.contains(where: { ProfileVehicleFacets.words($0.text) == v }) { return true }
         return chipLabels.flatMap { [$0] + $0.components(separatedBy: " · ") }
             .contains { ProfileVehicleFacets.words($0) == v }
     }
 
-    /// The table's identity rows: the tokens the title and the chips have not already drawn.
-    static func tableIdentityTokens(read: ProfileRead, titleWords: [String], chipLabels: [String]) -> [String] {
+    /// The door a table row keeps if the row is left out: the title word of the row's own token, else the chip
+    /// that prints the row's value. nil when the value is not on screen, or is on screen with nothing to open.
+    /// A row is left out of the table only when this is not nil, so no value loses its evidence by being said once.
+    static func door(token: String, value: String, titleTokens: [VehicleFirstScreen.TitleToken],
+                     chipLabels: [String]) -> Door? {
+        guard isOnScreen(value, titleTokens: titleTokens, chipLabels: chipLabels) else { return nil }
+        if titleTokens.contains(where: { $0.dimension == token }) { return .title(token) }
+        let v = ProfileVehicleFacets.words(value)
+        return chipLabels.first(where: { label in
+            ([label] + label.components(separatedBy: " · ")).contains { ProfileVehicleFacets.words($0) == v }
+        }).map(Door.chip)
+    }
+
+    /// The table's identity rows: the tokens whose value is not already on screen with a door.
+    static func tableIdentityTokens(read: ProfileRead, titleTokens: [VehicleFirstScreen.TitleToken], chipLabels: [String]) -> [String] {
         identityTokens(read: read).filter {
-            !isOnScreen(identityValue($0, read: read).value, titleWords: titleWords, chipLabels: chipLabels)
+            door(token: $0, value: identityValue($0, read: read).value, titleTokens: titleTokens, chipLabels: chipLabels) == nil
         }
     }
 
-    /// The table's facet rows: the strip's facets the title and the chips have not already drawn.
-    static func tableFacets(_ strip: ProfileSection.Strip, titleWords: [String], chipLabels: [String]) -> [ProfileSection.Facet] {
-        strip.facets.filter { !isOnScreen($0.label, titleWords: titleWords, chipLabels: chipLabels) }
+    /// The table's facet rows: the strip's facets whose value is not already on screen with a door.
+    static func tableFacets(_ strip: ProfileSection.Strip, titleTokens: [VehicleFirstScreen.TitleToken],
+                            chipLabels: [String]) -> [ProfileSection.Facet] {
+        strip.facets.filter {
+            door(token: tokenDimension(for: $0.dimension), value: $0.label, titleTokens: titleTokens, chipLabels: chipLabels) == nil
+        }
     }
 
-    /// What the chips row draws, as the table's rule reads it: each chip's label, and the make's own name.
+    /// The chips that print a value and open its line items: the facet chips. A mark chip opens the mark's own
+    /// sheet (its artwork), which is not the car's evidence, so it is not a door for a table row.
     private var chipLabels: [String] {
-        headerHUDChips.map(\.label) + (headerHUDChips.contains { Self.isMakeChip($0, make: recordedMake) } ? [recordedMake].compactMap { $0 } : [])
+        headerHUDChips.filter { chip in
+            chip.mark == nil && !(chip.kind == .trimFacet && identityMarks.contains {
+                $0.trimPackage?.localizedCaseInsensitiveCompare(chip.label) == .orderedSame
+            })
+        }.map(\.label)
     }
 
     /// The recorded-configuration table draws when the strip has a fact, a reading, a gap or an identity token.
@@ -466,11 +524,12 @@ struct ProfileHeaderBlock: View {
                 vehicleBadgeStrip
             }
             if let strip = read.strip, Self.drawsStripCard(read: read) {
-                let tokens = Self.tableIdentityTokens(read: read, titleWords: titleWords, chipLabels: chipLabels)
-                let facets = Self.tableFacets(strip, titleWords: titleWords, chipLabels: chipLabels)
+                let tokens = Self.tableIdentityTokens(read: read, titleTokens: titleTokens, chipLabels: chipLabels)
+                let facets = Self.tableFacets(strip, titleTokens: titleTokens, chipLabels: chipLabels)
+                let gaps = Self.tableGaps(strip, chips: headerHUDChips)
                 // With every row already said above and nothing else to hold, the table is not drawn.
-                if !tokens.isEmpty || !facets.isEmpty || strip.odometer != nil || !strip.gaps.isEmpty || extraRows != nil {
-                    stripCard(strip, tokens: tokens, facets: facets)
+                if !tokens.isEmpty || !facets.isEmpty || strip.odometer != nil || !gaps.isEmpty || extraRows != nil {
+                    stripCard(strip, tokens: tokens, facets: facets, gaps: gaps)
                 }
             }
             if let desc = read.description, !desc.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -548,11 +607,10 @@ struct ProfileHeaderBlock: View {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 8) { identityButtons }
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .center, spacing: 8) { identityButtons }
-                        .padding(.vertical, 4)
-                }
-                .scrollClipDisabled()
+                // The chips wrap onto a further line: a chip is never cut by the screen's edge.
+                FlowLayout(spacing: 8) { identityButtons }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
             }
         }
         .padding(.horizontal, NukeSpace.lg)
@@ -605,7 +663,10 @@ struct ProfileHeaderBlock: View {
                     }
                 } label: {
                     identityChipLabel(VehicleEraMarks.chipLettering(mark: matched, label: chip.label, year: recordedYear, candidates: eraCandidates),
-                                      caption: chip.prefix.map { "Recorded \($0.lowercased())" })
+                                      caption: chip.prefix.map { prefix in
+                                          // A value that is not established says so beside its name.
+                                          chip.status.map { "\(prefix.capitalized) · \($0)" } ?? "Recorded \(prefix.lowercased())"
+                                      })
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.roundedRectangle(radius: 16))
@@ -689,7 +750,7 @@ struct ProfileHeaderBlock: View {
     }
 
     @ViewBuilder private func stripCard(_ strip: ProfileSection.Strip, tokens: [String],
-                                        facets: [ProfileSection.Facet]) -> some View {
+                                        facets: [ProfileSection.Facet], gaps: [ProfileSection.Gap]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("RECORDED CONFIGURATION")
                 .font(.system(.caption2, design: .monospaced))
@@ -729,7 +790,7 @@ struct ProfileHeaderBlock: View {
                     Divider()
                 }
                 // Gaps: tokens with no established member, muted, opening what would establish them.
-                ForEach(strip.gaps, id: \.dimension) { g in
+                ForEach(gaps, id: \.dimension) { g in
                     // A gap with a lead shows it ("RWD · reading"); the row still opens the token's items.
                     let conflict = read.masthead?.tokenItems[Self.tokenDimension(for: g.dimension)]
                         .first(where: { $0.status == "conflict" })
