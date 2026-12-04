@@ -23,7 +23,11 @@ struct MarketMapView: View {
 
     var body: some View {
         if selectedZIP != nil || (typedZIP != nil && listingScope == MapListingQuery()) {
-            CountyZIPDrill(query: $query, selectedZIP: $selectedZIP, searchingArea: searchingArea, searchAll: searchAll)
+            CountyZIPDrill(query: $query, selectedZIP: $selectedZIP, searchingArea: searchingArea, searchAll: searchAll,
+                           showListings: { zip in
+                               listingScope.zip = zip; listingScope.coarseOnly = false
+                               selectedZIP = nil; query = zip
+                           })
                 .onAppear { if selectedZIP == nil, let typedZIP, CountyEvidenceSummary.zipCounties[typedZIP] != nil { selectedZIP = typedZIP } }
         } else {
             ListingMapView(scope: $listingScope, submission: listingSubmission) { zip in
@@ -917,6 +921,7 @@ struct CountyZIPDrill: View {
     @Binding var selectedZIP: String?
     let searchingArea: Bool
     let searchAll: () -> Void
+    let showListings: (String) -> Void
     @State private var showInfo = false
     @State private var inspectingSearchMap = false
     @State private var showGaps = false
@@ -1027,10 +1032,12 @@ struct CountyZIPDrill: View {
         return MKMapRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
     }
 
-    init(query: Binding<String>, selectedZIP: Binding<String?>, searchingArea: Bool, searchAll: @escaping () -> Void) {
+    init(query: Binding<String>, selectedZIP: Binding<String?>, searchingArea: Bool, searchAll: @escaping () -> Void,
+         showListings: @escaping (String) -> Void) {
         _selectedZIP = selectedZIP
         self.searchingArea = searchingArea
         self.searchAll = searchAll
+        self.showListings = showListings
         _query = query
         #if DEBUG
         if let fips = ProcessInfo.processInfo.environment["NUKE_DEBUG_COUNTY"] {
@@ -1307,6 +1314,7 @@ struct CountyZIPDrill: View {
                 Button { showGaps = true } label: { Label("Location coverage", systemImage: "info.circle") }
             }
             if let zip = selectedZIP {
+                Button("Seller listings in ZIP \(zip)", systemImage: "car.2") { showListings(zip) }
                 Button("Clear ZIP \(zip)", systemImage: "xmark") {
                     requestedZIP = nil
                     selectedZIP = nil

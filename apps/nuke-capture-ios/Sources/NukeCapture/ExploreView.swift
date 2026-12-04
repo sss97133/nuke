@@ -362,7 +362,7 @@ struct ExploreView: View {
         guard !term.isEmpty else { return }
         if CountyLocationRow.zip(term) != nil && (mapZIP != nil || mapListingScope == MapListingQuery()) { return }
         switch MapListingQuery.parse(term, within: mapListingScope) {
-        case .filters(let filters) where mapZIP == nil || filters.state != mapListingScope.state:
+        case .filters(let filters, let namesPlace) where mapZIP == nil || namesPlace:
             allAreas = false; mapZIP = nil; mapListingScope = filters; mapListingSubmission += 1
         default:
             // A selected ZIP retains its original source-qualified vehicle search.

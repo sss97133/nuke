@@ -4,7 +4,7 @@ import XCTest
 final class MapListingQueryTests: XCTestCase {
     private let friday = ISO8601DateFormatter().date(from: "2026-12-04T23:45:00Z")!
     private func parse(_ text: String, in query: MapListingQuery = .init()) throws -> MapListingQuery {
-        guard case .filters(let result) = MapListingQuery.parse(text, within: query, now: friday) else {
+        guard case .filters(let result, _) = MapListingQuery.parse(text, within: query, now: friday) else {
             throw NSError(domain: "MapListingQueryTests", code: 1, userInfo: [NSLocalizedDescriptionKey: text])
         }
         return result

@@ -165,16 +165,18 @@ struct ListingMapView: View {
                             Text(title).lineLimit(1)
                             Image(systemName: "chevron.down").font(.caption2)
                         }.font(.subheadline.weight(.semibold))
-                        Text(countLabel).font(.caption2).monospacedDigit()
+                        Text(countWithClock(short: true)).font(.caption2).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.8)
                     }
                     .frame(minHeight: 44)
                 }
-                .accessibilityLabel("\(title), \(countLabel)")
+                .accessibilityLabel("\(title), \(countWithClock(short: false))")
                 .accessibilityIdentifier("explore.map.listings.scope")
             }
         }
+        .onAppear { if scope.zip != nil { openSheet() } }
         .onChange(of: submission) { _, _ in
-            gestureFloor = nil
+            gestureFloor = nil; pagingScope = nil; offset = 0; revision = 0
             if scope.state != nil || scope.requestedViewPeriod != nil { openSheet() }
         }
         .task(id: cameraRevision) {
@@ -199,6 +201,15 @@ struct ListingMapView: View {
         return results.failed ? "Listings unavailable" : "Reading listings…"
     }
 
+    private func countWithClock(short: Bool) -> String {
+        guard let page else { return countLabel }
+        guard let date = ProfileClock.date(page.as_of) else { return countLabel + " · clock unknown" }
+        if short {
+            return countLabel + " · " + date.formatted(.dateTime.month(.abbreviated).day())
+        }
+        return countLabel + " · as of " + date.formatted(date: .abbreviated, time: .shortened)
+    }
+
     private var inspector: some View {
         NavigationStack(path: $path) {
             List {
@@ -206,7 +217,7 @@ struct ListingMapView: View {
                     Section {
                         Text(results.historyIssue ?? "Opened in Explore " + period + " · profiles and original listings recorded by this account.")
                         Button("Use posted dates") {
-                            if case .filters(let next) = MapListingQuery.parse("posted " + period, within: scope) { change(next) }
+                            if case .filters(let next, _) = MapListingQuery.parse("posted " + period, within: scope) { change(next) }
                         }
                     }
                 }
@@ -219,7 +230,7 @@ struct ListingMapView: View {
                     }
                     ForEach(["last week", "last 7 days"], id: \.self) { period in
                         Button("Posted " + period) {
-                            if case .filters(let next) = MapListingQuery.parse("posted " + period, within: scope) { change(next) }
+                            if case .filters(let next, _) = MapListingQuery.parse("posted " + period, within: scope) { change(next) }
                         }
                     }
                 } label: { Label("Listing filters", systemImage: "slider.horizontal.3") }
@@ -271,7 +282,7 @@ struct ListingMapView: View {
                     if let zip = scope.zip {
                         Button("Recorded ZIP activity", systemImage: "map") { sheet = false; showZIPActivity(zip) }
                     }
-                    Section(countLabel) {
+                    Section(countWithClock(short: false)) {
                         if results.vehicles.isEmpty && page.total == 0 {
                             Text(page.coverage_ready ? "No listed vehicles match these filters." : "Listing coverage is updating.").foregroundStyle(.secondary)
                         }

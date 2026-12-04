@@ -109,7 +109,7 @@ struct MapListingQuery: Hashable {
     static let codeByFIPS = Dictionary(uniqueKeysWithValues: states.map { ($0.fips, $0.code) })
 
     enum ParseResult {
-        case filters(MapListingQuery), other
+        case filters(MapListingQuery, namesPlace: Bool), other
     }
 
     /// Understand complete map expressions only. Keep unsupported model/vehicle searches on Explore's normal route.
@@ -121,6 +121,7 @@ struct MapListingQuery: Hashable {
         guard !text.isEmpty else { return .other }
         var result = text.hasPrefix("show me all ") ? Self() : scope
         var used = false
+        var namesPlace = false
         func take(_ pattern: String) -> String? {
             guard let match = text.range(of: pattern, options: .regularExpression) else { return nil }
             let value = String(text[match])
@@ -132,7 +133,7 @@ struct MapListingQuery: Hashable {
             result.postedFrom = nil; result.postedBefore = nil; used = true
         }
         if take(#"\b(united states(?: of america)?|usa|u s a|nationwide|us(?!\s+virgin))\b"#) != nil {
-            result.state = nil; result.county = nil; result.zip = nil; result.coarseOnly = false; used = true
+            result.state = nil; result.county = nil; result.zip = nil; result.coarseOnly = false; used = true; namesPlace = true
         }
         for region in states.sorted(by: { $0.name.count > $1.name.count }) {
             let code = region.code.lowercased()
@@ -142,7 +143,7 @@ struct MapListingQuery: Hashable {
             let name = NSRegularExpression.escapedPattern(for: region.name.lowercased().replacingOccurrences(of: ".", with: ""))
             let codeAlternative = placeCode ? "|" + code : ""
             if take(#"\b(?:"# + name + codeAlternative + #")\b"#) != nil {
-                result.state = region.code; result.county = nil; result.zip = nil; result.coarseOnly = false; used = true; break
+                result.state = region.code; result.county = nil; result.zip = nil; result.coarseOnly = false; used = true; namesPlace = true; break
             }
         }
         if let postal = take(#"\b[0-9]{5}\b"#) { result.zip = postal; result.coarseOnly = false; used = true }
@@ -181,7 +182,7 @@ struct MapListingQuery: Hashable {
         }
         let ignore = Set(["show", "me", "all", "the", "in", "from", "of", "and", "listings", "vehicles", "listed", "for"])
         guard used, text.split(whereSeparator: \.isWhitespace).allSatisfy({ ignore.contains(String($0)) }) else { return .other }
-        return .filters(result)
+        return .filters(result, namesPlace: namesPlace)
     }
 }
 
@@ -220,7 +221,7 @@ struct MapListingPage: Decodable {
     /// The on-device upload queue has no account key. Only account-scoped, RLS-protected Explore opens qualify.
     static func openedVehicles(_ period: String, viewer: String?) async throws -> [UUID] {
         guard let viewer, ExploreSignalLog.uploadEnabled(), SupabaseService.currentUserId == viewer,
-              case .filters(let dates) = MapListingQuery.parse("posted " + period, within: .init()),
+              case .filters(let dates, _) = MapListingQuery.parse("posted " + period, within: .init()),
               let start = dates.postedFrom, let end = dates.postedBefore else { throw HistoryError.unavailable }
         struct Open: Decodable { let id: UUID; let vehicle_id: UUID }
         var ids = Set<UUID>()

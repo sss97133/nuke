@@ -17,7 +17,7 @@ final class MapSearchControlsUITests: XCTestCase {
         let card = app.buttons["listing.vehicle.00000000-0000-4000-8000-00000000e275"]
         XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
         app.buttons["Done"].tap()
-        openMapSearch(app).typeText("1975-76 GM trucks\\n")
+        openMapSearch(app).typeText("1975-76 GM trucks\n")
         XCTAssertTrue(app.staticTexts["GM · Trucks · 1975–1976"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.navigationBars["Colorado"].exists)
         XCTAssertTrue(card.exists)
