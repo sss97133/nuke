@@ -29,7 +29,7 @@ const getArg = (name, def) => { const i = args.indexOf(`--${name}`); return i >=
 const VEHICLE_ID = getArg('vehicle-id', null);
 const PASS = getArg('pass', 'both'); // blind, contextual, both
 const MAX_IMAGES = parseInt(getArg('max-images', '10'));
-const MODEL = getArg('model', 'qwen2.5vl:7b'); // multimodal model
+const MODEL = getArg('model', process.env.LOCAL_VISION_MODEL || 'gemma4:26b-a4b'); // multimodal model
 
 function log(msg) { console.log(msg); }
 function section(msg) { log(`\n── ${msg} ──`); }
