@@ -231,7 +231,9 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
       if (!el) continue;
       const n = nodes[i];
       const s = screenRect(v, n.rect);
-      const shown = s.x < w.w && s.y < w.h && s.x + s.w > 0 && s.y + s.h > 0 && Math.min(s.w, s.h) >= 0.75;
+      // The focused cell is never culled: focus would fall to the page and the keys (+, -, Escape) with it.
+      const shown = (s.x < w.w && s.y < w.h && s.x + s.w > 0 && s.y + s.h > 0 && Math.min(s.w, s.h) >= 0.75)
+        || (typeof document !== 'undefined' && el === document.activeElement);
       if (!shown) { if (el.style.display !== 'none') el.style.display = 'none'; continue; }
       if (el.style.display === 'none') el.style.display = '';
       const bandPx = n.band * v.scale;
@@ -413,6 +415,8 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
     const onTouchMove = (e: TouchEvent) => {
       if (!touch) return;
       const p = points(e);
+      // A second finger that landed outside the map never sent its touchstart here: the pinch starts now.
+      if (p.length >= 2 && touch.mode !== 'pinch' && touch.mode !== 'page') { begin(); dragged.current = true; touch = pinchFrom(p); return; }
       if (touch.mode === 'pinch') {
         // Once the browser is scrolling the page this move cannot be held; leave it to the page.
         if (p.length < 2 || !e.cancelable) return;
@@ -490,8 +494,9 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
     el.addEventListener('pointercancel', onPointerUp);
     el.addEventListener('touchstart', onTouchStart, { passive: true });
     el.addEventListener('touchmove', onTouchMove, held);
-    el.addEventListener('touchend', onTouchEnd);
-    el.addEventListener('touchcancel', onTouchEnd);
+    // A finger that started outside the map lifts outside it too: hear every lift while a touch is live.
+    document.addEventListener('touchend', onTouchEnd);
+    document.addEventListener('touchcancel', onTouchEnd);
     el.addEventListener('gesturestart', onGestureStart, held);
     el.addEventListener('gesturechange', onGestureChange, held);
     el.addEventListener('gestureend', onGestureEnd, held);
@@ -505,8 +510,8 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
       el.removeEventListener('pointercancel', onPointerUp);
       el.removeEventListener('touchstart', onTouchStart);
       el.removeEventListener('touchmove', onTouchMove, held);
-      el.removeEventListener('touchend', onTouchEnd);
-      el.removeEventListener('touchcancel', onTouchEnd);
+      document.removeEventListener('touchend', onTouchEnd);
+      document.removeEventListener('touchcancel', onTouchEnd);
       el.removeEventListener('gesturestart', onGestureStart, held);
       el.removeEventListener('gesturechange', onGestureChange, held);
       el.removeEventListener('gestureend', onGestureEnd, held);
@@ -588,13 +593,16 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
 
   if (rows === undefined) return <div className="brand-family-map__empty"><Text role="caption">Reading the map…</Text></div>;
   if (!built) return <div className="brand-family-map__empty"><Text role="caption">The map with families inside could not be read.</Text></div>;
-  return <div ref={rootEl} className="brand-family-map" onMouseLeave={() => setTooltip(null)} onKeyDown={onKeyDown}>
-    {cells}
+  // The card and the sheet sit outside the gesture root, so its touch, wheel, click and key handling never reach them.
+  return <>
+    <div ref={rootEl} className="brand-family-map" onMouseLeave={() => setTooltip(null)} onKeyDown={onKeyDown}>
+      {cells}
+    </div>
     {tooltip && createPortal(<MarketCard id={tooltipId} node={inspected(tooltip.row)} move={moveFor(tooltip.row)} base={baseline}
       x={tooltip.x} y={tooltip.y} windowLabel={windowLabel} gateMin={gateMin} />, document.body)}
     {sheet && <MarketSheet node={inspected(sheet)} move={moveFor(sheet)} base={baseline} windowLabel={windowLabel} gateMin={gateMin}
       onClose={() => setSheet(null)} onOpen={() => { const r = sheet; setSheet(null); pick(r, true); }} />}
-  </div>;
+  </>;
 }
 
 // A two-way view switch for the map's header.

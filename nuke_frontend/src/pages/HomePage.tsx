@@ -1590,13 +1590,13 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   const [brandView, setBrandView] = useState<'brands' | 'nested'>('nested');
   // The makes the canvas holds (its reader's top 60): undefined while reading, null when it could not be read, so the
   // stepped map stands in rather than a blank canvas.
-  const [canvasMakes, setCanvasMakes] = useState<Set<string> | null | undefined>(undefined);
+  const [canvasRows, setCanvasRows] = useState<Awaited<ReturnType<typeof readBrandFamilyMap>> | undefined>(undefined);
   useEffect(() => {
-    if (brandView !== 'nested' || canvasMakes !== undefined) return;
+    if (brandView !== 'nested' || canvasRows !== undefined) return;
     let live = true;
-    readBrandFamilyMap().then((rows) => { if (live) setCanvasMakes(rows?.length ? new Set(rows.map((r) => r.brand.toLowerCase())) : null); });
+    readBrandFamilyMap().then((rows) => { if (live) setCanvasRows(rows); });
     return () => { live = false; };
-  }, [brandView, canvasMakes]);
+  }, [brandView, canvasRows]);
   // A make opened whole (its header once you are in it, or its "more families"): the stepped family map for it.
   const [flatMake, setFlatMake] = useState<string | null>(null);
   // A family keeps its model names as clickable treemap tiles; the sales chart is shown below when embedded (or via the switch).
@@ -1985,7 +1985,11 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     currentLevel.make ? 'families' : 'brands';
   // The zoom canvas shows the market and a make inside it; below a make (a family and deeper) the stepped drill takes
   // over, as on iOS. A make outside the canvas's reader, or one opened whole, uses the stepped map.
-  const canvasMode = brandView === 'nested' && canvasMakes !== null && !truckMode
+  // Only makes the canvas draws under the current size basis (a make with no 12-month dollars is not on the BaT map).
+  const canvasMakes = useMemo(() => canvasRows === undefined ? undefined : !canvasRows?.length ? null
+    : new Set(canvasRows.filter((r) => (basis === 'bat12' ? r.usd_12m ?? 0 : r.usd ?? 0) > 0).map((r) => r.brand.toLowerCase())),
+  [canvasRows, basis]);
+  const canvasMode = brandView === 'nested' && canvasMakes !== null && !truckMode && !phoneList
     && (levelType === 'brands' || (levelType === 'families' && !!currentLevel.make
       && (canvasMakes === undefined || canvasMakes.has(currentLevel.make.toLowerCase()))
       && flatMake?.toLowerCase() !== currentLevel.make.toLowerCase()));
@@ -2474,9 +2478,12 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         style={{
           display: 'flex',
           alignItems: 'center',
-          flexWrap: 'wrap',
+          // On the phone's zoom canvas the row stays one line (the caption truncates) for the same reason.
+          flexWrap: canvasMode && isNarrow ? 'nowrap' : 'wrap',
           padding: '2px 16px',
-          minHeight: 32,
+          // On the zoom canvas the row keeps the market's height (the view switch's) inside a make too, so the map
+          // does not move under the pointer when the camera's make reaches the URL.
+          minHeight: canvasMode && !isNarrow ? 36.5 : 32,
           borderBottom: '2px solid var(--border)',
           background: 'var(--surface)',
           flexShrink: 0,
@@ -2524,7 +2531,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         })}
 
         {/* Level indicator + feed shortcut; wraps under itself on a phone rather than pushing the caption off screen */}
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', justifyContent: 'flex-end', rowGap: 6, minWidth: 0 }}>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12, flexWrap: canvasMode && isNarrow ? 'nowrap' : 'wrap', justifyContent: 'flex-end', rowGap: 6, minWidth: 0,
+          ...(canvasMode && isNarrow ? { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } : {}) }}>
           {truckMode ? <Text role="caption">{truckRead.isError ? 'Truck membership could not be read' : truckRead.isLoading ? 'Reading Truck membership…' : `${truckMembers.length.toLocaleString()} priced sale records · all years`}</Text> : activeData && marketLevel && basis === 'bat12' ? (
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
               {isNarrow ? `${bat12Totals.sold.toLocaleString('en-US')} BaT sold, 12 mo`
@@ -2602,7 +2610,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           {!isNarrow && levelType === 'brands' && <MapViewSwitch label="Map view" value={brandView} onChange={setBrandView}
             options={[{ value: 'brands', label: 'Brands' }, { value: 'nested', label: 'Families inside' }]} />}
           {!isNarrow && !truckMode && levelType === 'models' && currentLevel.family && <FamilyViewSwitch value={familyView} onChange={setFamilyView} />}
-          <span style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-disabled)' }}>
+          <span style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-disabled)', display: canvasMode && isNarrow ? 'none' : undefined }}>
             {truckMode ? (truckNavigation.axis === 'vehicles' ? 'VEHICLES' : TRUCK_AXIS_LABELS[truckNavigation.axis].toUpperCase()) : levelType === 'brands' ? 'MAKES' : levelType === 'families' ? (familiesData ? 'FAMILIES' : 'MODELS') : levelType === 'models' ? 'MODELS' : levelType === 'years' ? 'YEARS' : 'VEHICLES'}
           </span>
         </div>
