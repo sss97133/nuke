@@ -541,13 +541,16 @@ struct ProfileHeaderBlock: View {
             if !headerHUDChips.isEmpty {
                 vehicleBadgeStrip
             }
-            if let strip = read.strip, Self.drawsStripCard(read: read) {
-                let tokens = Self.tableIdentityTokens(read: read, titleTokens: titleTokens, chipLabels: chipLabels)
-                let facets = Self.tableFacets(strip, titleTokens: titleTokens, chipLabels: chipLabels,
-                                              conflicted: Self.conflictedTokens(read: read))
-                let gaps = Self.tableGaps(strip, chips: headerHUDChips)
+            // The auction's rows are rows of this table, so the table also draws for them alone when the strip
+            // has nothing of its own to state. There is no second card for them.
+            let strip = Self.drawsStripCard(read: read) ? read.strip : nil
+            if strip != nil || auctionRows != nil {
+                let tokens = strip == nil ? [] : Self.tableIdentityTokens(read: read, titleTokens: titleTokens, chipLabels: chipLabels)
+                let facets = strip.map { Self.tableFacets($0, titleTokens: titleTokens, chipLabels: chipLabels,
+                                                          conflicted: Self.conflictedTokens(read: read)) } ?? []
+                let gaps = strip.map { Self.tableGaps($0, chips: headerHUDChips) } ?? []
                 // With every row already said above and nothing else to hold, the table is not drawn.
-                if !tokens.isEmpty || !facets.isEmpty || strip.odometer != nil || !gaps.isEmpty || extraRows != nil || auctionRows != nil {
+                if !tokens.isEmpty || !facets.isEmpty || strip?.odometer != nil || !gaps.isEmpty || extraRows != nil || auctionRows != nil {
                     stripCard(strip, tokens: tokens, facets: facets, gaps: gaps)
                 }
             }
@@ -768,20 +771,24 @@ struct ProfileHeaderBlock: View {
         .nukeCard()
     }
 
-    @ViewBuilder private func stripCard(_ strip: ProfileSection.Strip, tokens: [String],
+    /// `strip` is nil when the read's strip states nothing; the table then holds the auction's rows alone.
+    @ViewBuilder private func stripCard(_ strip: ProfileSection.Strip?, tokens: [String],
                                         facets: [ProfileSection.Facet], gaps: [ProfileSection.Gap]) -> some View {
+        let holdsConfiguration = !tokens.isEmpty || !facets.isEmpty || strip?.odometer != nil || !gaps.isEmpty || extraRows != nil
         VStack(alignment: .leading, spacing: 0) {
             if let auctionRows {
                 Text("AUCTION")
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .padding(.bottom, 4)
-                auctionRows.padding(.bottom, 12)
+                auctionRows.padding(.bottom, holdsConfiguration ? 12 : 0)
             }
-            Text("RECORDED CONFIGURATION")
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 4)
+            if holdsConfiguration {
+                Text("RECORDED CONFIGURATION")
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 4)
+            }
             VStack(spacing: 0) {
                 // Identity tokens (year, make, model, trim) the title and chips have not drawn: each opens its
                 // line items. The table starts at the first fact not yet on screen.
@@ -797,7 +804,7 @@ struct ProfileHeaderBlock: View {
                     .accessibilityIdentifier("header-token-\(token)")
                     Divider()
                 }
-                if let odo = strip.odometer {
+                if let odo = strip?.odometer {
                     claimRow(label: "Odometer", value: Self.odometer(odo), claim: odo,
                              spec: SpecDrill(label: "Odometer", value: Self.odometer(odo), field: "mileage"))
                     Divider()
@@ -829,10 +836,12 @@ struct ProfileHeaderBlock: View {
                 if let extraRows { extraRows }
             }
             // The denominator, always last and always present: a strip without coverage does not exist.
-            Text(strip.coverage.sentence)
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(.tertiary)
-                .padding(.top, 8)
+            if let strip {
+                Text(strip.coverage.sentence)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 8)
+            }
         }
         .nukeCard()
     }
@@ -1374,23 +1383,5 @@ struct IdentityMarkSheet: View {
         readFailed = newItems == nil
         artworkFailed = newArt == nil
         reading = false
-    }
-}
-
-/// The record table's card with rows of its own, for when the profile read draws no table (it failed, or the
-/// record is thin): the same label style and surface, so the rows still read as the table.
-struct VehicleItemTable<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 4)
-            content()
-        }
-        .nukeCard()
     }
 }

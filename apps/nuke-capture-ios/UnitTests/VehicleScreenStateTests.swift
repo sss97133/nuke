@@ -652,10 +652,107 @@ final class VehicleScreenStateTests: XCTestCase {
         XCTAssertEqual(VehicleScreenRules.auctionHeaderLine(tied), AuctionHeaderLine(state: "3 auction appearances on record"))
         XCTAssertNil(VehicleScreenRules.auctionRosterRow(tied))
         XCTAssertFalse(VehicleAuctionFormRows.holdsRows(tied, canCompare: true))
+        // A chosen appearance opens its auctioneer, by the organization the reader names.
+        XCTAssertEqual(VehicleScreenRules.auctionBannerDoor(awaiting),
+                       .auctioneer(ActorRoute(kind: "organization", id: "00000000-0000-4000-8000-0000000000b1", name: "Example Auto Auctions")))
+        XCTAssertEqual(VehicleScreenRules.auctionBannerDoor(nil), AuctionBannerDoor.none)
 
         // No form, or one this build does not know, leaves the header as it was.
         XCTAssertNil(VehicleScreenRules.auctionHeaderLine(nil))
         XCTAssertNil(VehicleScreenRules.auctionHeaderLine(AuctionHeaderForm(form: "something_new", items: [])))
+    }
+
+    func testSeveralAppearancesOpenAListWithOneRowEachAndNoneIsChosen() throws {
+        let json = """
+        {"version":"auction_header_v1","form":"appearance_selection","price_scope":"withheld","items":[
+         {"key":"appearance","status":"ambiguous","origin":"vehicle_events.id","candidates":[
+          {"event_id":"00000000-0000-4000-8000-0000000000e1","source_listing_id":"example-81:1",
+           "source_url":"https://example.org/auction-cars?auctionid=1",
+           "source_organization_id":"00000000-0000-4000-8000-0000000000B1","run_on":"2026-11-22",
+           "action":{"kind":"sale_inventory","route":"/org/00000000-0000-4000-8000-0000000000b1#source-inventory"}},
+          {"event_id":"00000000-0000-4000-8000-0000000000e2","source_listing_id":"sample-12:7",
+           "source_url":"https://sample.example/lots/7",
+           "source_organization_id":"00000000-0000-4000-8000-0000000000C2","run_on":"2026-11-22",
+           "action":{"kind":"sale_inventory","route":"/org/00000000-0000-4000-8000-0000000000c2#source-inventory"}},
+          {"event_id":42,"source_url":"https://third.example/lot/9","run_on":"not a day"},
+          "not an object"]}]}
+        """
+        let form = try JSONDecoder().decode(AuctionHeaderForm.self, from: Data(json.utf8))
+        // Every candidate the reader returned is kept, a thin or malformed one included: the count is the reader's.
+        XCTAssertEqual(form.item("appearance")?.candidates.count, 4)
+        let line = try XCTUnwrap(VehicleScreenRules.auctionHeaderLine(form))
+        XCTAssertEqual(line.state, "4 auction appearances on record")
+        // None is chosen: the line names no auctioneer, organization or day.
+        XCTAssertNil(line.auctioneer); XCTAssertNil(line.organizationId); XCTAssertNil(line.schedule)
+
+        // The line's one door is enabled and lists them, one row per candidate, in the reader's order.
+        guard case .appearances(let rows) = VehicleScreenRules.auctionBannerDoor(form) else {
+            return XCTFail("an ambiguous selection opens the list of its appearances")
+        }
+        XCTAssertNotEqual(VehicleScreenRules.auctionBannerDoor(form), AuctionBannerDoor.none)
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(rows.map(\.id), ["00000000-0000-4000-8000-0000000000e1", "00000000-0000-4000-8000-0000000000e2",
+                                        "candidate-2", "candidate-3"])
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+        // Each row opens its own inventory action: its own organization, never the first row's.
+        XCTAssertEqual(rows[0].inventory, ActorRoute(kind: "organization", id: "00000000-0000-4000-8000-0000000000b1", name: nil))
+        XCTAssertEqual(rows[1].inventory, ActorRoute(kind: "organization", id: "00000000-0000-4000-8000-0000000000c2", name: nil))
+        XCTAssertEqual(rows[0].title, "Nov 22, 2026")
+        XCTAssertEqual(rows[0].detail, "Listing example-81:1 · example.org")
+        // A candidate with no inventory action falls back to its source page; one with nothing is still a row.
+        XCTAssertNil(rows[2].inventory)
+        XCTAssertEqual(rows[2].source, URL(string: "https://third.example/lot/9"))
+        XCTAssertEqual(rows[2].title, "Run day not recorded")
+        XCTAssertNil(rows[3].inventory); XCTAssertNil(rows[3].source)
+        // The rows belong to that form only; the table still holds no rows of its own for it.
+        XCTAssertEqual(VehicleScreenRules.appearanceRows(try headerForm("auction_day")), [])
+        XCTAssertFalse(VehicleAuctionFormRows.holdsRows(form, canCompare: true))
+        // A selection with no candidate to list has no door.
+        let empty = AuctionHeaderForm(form: "appearance_selection", items: [.init(key: "appearance", status: "ambiguous")])
+        XCTAssertEqual(VehicleScreenRules.auctionBannerDoor(empty), AuctionBannerDoor.none)
+    }
+
+    // MARK: The first read of the live board
+
+    /// Runs the follow rule over a sequence of read outcomes, the way `VehicleMarketRead.follow` does: read,
+    /// then retry while the rule says so. Returns the waits taken and where it ended.
+    private func followPlan(_ outcomes: [MarketBoardOutcome]) -> (waits: [TimeInterval], reads: Int, end: MarketFollowStep) {
+        var waits: [TimeInterval] = []
+        var reads = 1
+        var outcome = outcomes[0]
+        var step = VehicleScreenRules.marketFollowStep(outcome, retries: 0)
+        while case .retry(let wait) = step {
+            waits.append(wait)
+            outcome = outcomes[min(reads, outcomes.count - 1)]
+            reads += 1
+            step = VehicleScreenRules.marketFollowStep(outcome, retries: waits.count)
+        }
+        return (waits, reads, step)
+    }
+
+    func testAFailedFirstBoardReadIsRetriedAndAnEmptyAnswerIsNot() {
+        // Failed, failed, then the lot: two waits, each longer than the last, then the lot is followed.
+        let recovered = followPlan([.failed, .failed, .open])
+        XCTAssertEqual(recovered.waits, [2, 5])
+        XCTAssertEqual(recovered.reads, 3)
+        XCTAssertEqual(recovered.end, .follow)
+        // The board answered with no open lot: that is an answer. No wait, no second read, no loop.
+        let empty = followPlan([.noOpenLot])
+        XCTAssertEqual(empty.waits, [])
+        XCTAssertEqual(empty.reads, 1)
+        XCTAssertEqual(empty.end, .rest)
+        // A retry that answers "no open lot" ends the retries too.
+        XCTAssertEqual(followPlan([.failed, .noOpenLot]).waits, [2])
+        XCTAssertEqual(followPlan([.failed, .noOpenLot]).end, .rest)
+        // A board that never answers is asked a bounded number of times, with waits that never shrink.
+        let never = followPlan([.failed])
+        XCTAssertEqual(never.waits, VehicleScreenRules.marketRetryWaits)
+        XCTAssertEqual(never.waits, never.waits.sorted())
+        XCTAssertEqual(never.reads, VehicleScreenRules.marketRetryWaits.count + 1)
+        XCTAssertEqual(never.end, .rest)
+        // An open lot on the first read is followed at once.
+        XCTAssertEqual(followPlan([.open]).waits, [])
+        XCTAssertEqual(followPlan([.open]).end, .follow)
     }
 
     func testAMalformedHeaderFormNeverFailsTheProfileRead() throws {

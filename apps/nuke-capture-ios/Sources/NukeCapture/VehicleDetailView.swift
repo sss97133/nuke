@@ -573,6 +573,7 @@ struct VehicleDetailView: View {
     private var marketVenue: String? { market.venueName ?? (auctionFormShown ? auctionLine?.auctioneer : nil) }
     /// The auctioneer's page is open (from the header's auction form or its roster row).
     @State private var auctioneerShown = false
+    @State private var appearancesShown = false
     /// The title word whose line items are open.
     @State private var titleTokenDrill: TokenDrill?
     /// The header tokens the read carries line items for: the title words that are doors.
@@ -943,6 +944,7 @@ struct VehicleDetailView: View {
                         .sheet(isPresented: $auctioneerShown) {
                             if let route = auctioneerRoute { NavigationStack { ActorProfileView(route: route) } }
                         }
+                        .sheet(isPresented: $appearancesShown) { VehicleAppearanceList(rows: appearanceRows) }
                         // Comment compass — 2D map of auction comment sentiment
                         commentCompassSection
                         recordedEvents.id("events")
@@ -1306,18 +1308,13 @@ struct VehicleDetailView: View {
     // its source and clock, closed by its coverage sentence. The headline price leads the first
     // screen instead (priceHeadline), so it is stated once.
     @ViewBuilder private var profileHeaderBlock: some View {
-        let rows = auctionRows
-        // The record table takes the auction's rows when it draws; a failed or thin profile read must not cost
-        // the lot its counts, so the same table is then drawn with those rows alone.
-        let tableDraws = profile.map { ProfileHeaderBlock.drawsStripCard(read: $0) } ?? false
-        if let rows, !tableDraws {
-            VehicleItemTable(title: "AUCTION") { rows }
-        }
+        // The auction's rows are rows of the record table and of nothing else: they draw when the profile read
+        // has landed, inside its table, and there is no card of their own before that.
         if let read = profile {
             ProfileHeaderBlock(vehicleId: vehicleId, read: read,
                                extraRows: detailsFolded && !foldedSpecs.isEmpty
                                    ? AnyView(ForEach(foldedSpecs) { specRow($0) }) : nil,
-                               auctionRows: tableDraws ? rows : nil,
+                               auctionRows: auctionRows,
                                // The hero's title words that open their own line items: the table does not
                                // repeat a value that has its door up there.
                                titleTokens: heroTitleTokens.filter { titleTokenDoors.contains($0.dimension) })
@@ -1860,9 +1857,19 @@ struct VehicleDetailView: View {
                 .overlay(alignment: .bottom) { Divider() }
         } else if let line = auctionLine {
             // The auction form the profile reader qualified (masthead.header_form): day precision, no price.
-            Button { auctioneerShown = auctioneerRoute != nil } label: { VehicleAuctionFormStrip(line: line) }
+            // One door: the auctioneer's page, or for several equally ranked appearances the list of them.
+            let door = auctionDoor
+            Button {
+                switch door {
+                case .auctioneer: auctioneerShown = true
+                case .appearances: appearancesShown = true
+                case .none: break
+                }
+            } label: {
+                VehicleAuctionFormStrip(line: line, opensList: { if case .appearances = door { true } else { false } }())
+            }
                 .buttonStyle(.plain)
-                .disabled(auctioneerRoute == nil)
+                .disabled(door == .none)
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .background(Color.secondary.opacity(0.06))
                 .overlay(alignment: .bottom) { Divider() }
@@ -1870,17 +1877,32 @@ struct VehicleDetailView: View {
         }
     }
 
+    /// The auction form the profile reader qualified for this car.
+    private var headerForm: AuctionHeaderForm? {
+        #if DEBUG
+        // Screenshot loop: NUKE_DEBUG_HEADER_FORM=<header_form json> draws that form (DEBUG only), for the
+        // forms no live record holds today.
+        if let raw = ProcessInfo.processInfo.environment["NUKE_DEBUG_HEADER_FORM"],
+           let form = try? JSONDecoder().decode(AuctionHeaderForm.self, from: Data(raw.utf8)) { return form }
+        #endif
+        return profile?.masthead?.headerForm
+    }
     /// The header's words for the reader-qualified auction form, when the read carries one this build knows.
     private var auctionLine: AuctionHeaderLine? {
-        VehicleScreenRules.auctionHeaderLine(profile?.masthead?.headerForm)
+        VehicleScreenRules.auctionHeaderLine(headerForm)
     }
     /// The banner is drawing the reader's auction form (no live listing, pulse or open lot took the banner).
     private var auctionFormShown: Bool {
         auctionLine != nil && liveListing?.isLive != true && pulse?.is_live != true && market.lot == nil
     }
+    private var auctionDoor: AuctionBannerDoor { VehicleScreenRules.auctionBannerDoor(headerForm) }
     private var auctioneerRoute: ActorRoute? {
-        guard let line = auctionLine, let id = line.organizationId else { return nil }
-        return ActorRoute(kind: "organization", id: id.lowercased(), name: line.auctioneer)
+        if case .auctioneer(let route) = auctionDoor { return route }
+        return nil
+    }
+    private var appearanceRows: [AuctionAppearanceRow] {
+        if case .appearances(let rows) = auctionDoor { return rows }
+        return []
     }
     /// The banner printed "No bids yet" (the open-lot form, with no bid recorded): the table does not answer
     /// with "Bids 0".
@@ -1896,7 +1918,7 @@ struct VehicleDetailView: View {
             return AnyView(VehicleMarketRows(lot: lot, engagement: market.engagement, finish: market.finish,
                                              bannerSaysNoBids: bannerSaysNoBids))
         }
-        if market.lot == nil, let form = profile?.masthead?.headerForm,
+        if market.lot == nil, let form = headerForm,
            VehicleAuctionFormRows.holdsRows(form, canCompare: cohortDrillAction() != nil) {
             return AnyView(VehicleAuctionFormRows(form: form,
                                                   onOpenAuctioneer: auctioneerRoute != nil ? { auctioneerShown = true } : nil,

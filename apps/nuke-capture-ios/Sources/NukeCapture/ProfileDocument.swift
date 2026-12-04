@@ -1052,6 +1052,34 @@ struct AuctionHeaderForm: Decodable, Equatable {
         let roster_checked_at: String?
         let source_checked_at: String?
     }
+    /// One of several equally ranked appearances (`appearance_selection`). Every field is read on its own, so
+    /// an entry is never dropped for one field it does not carry: the reader's count is the count drawn.
+    struct Candidate: Decodable, Equatable {
+        var event_id: String? = nil
+        var source_listing_id: String? = nil
+        var source_url: String? = nil
+        var source_organization_id: String? = nil
+        var run_on: String? = nil
+        var action: Action? = nil
+
+        private enum CodingKeys: String, CodingKey { case event_id, source_listing_id, source_url, source_organization_id, run_on, action }
+
+        init(event_id: String? = nil, source_listing_id: String? = nil, source_url: String? = nil,
+             source_organization_id: String? = nil, run_on: String? = nil, action: Action? = nil) {
+            self.event_id = event_id; self.source_listing_id = source_listing_id; self.source_url = source_url
+            self.source_organization_id = source_organization_id; self.run_on = run_on; self.action = action
+        }
+
+        init(from decoder: Decoder) throws {
+            guard let c = try? decoder.container(keyedBy: CodingKeys.self) else { return }
+            event_id = (try? c.decodeIfPresent(String.self, forKey: .event_id)) ?? nil
+            source_listing_id = (try? c.decodeIfPresent(String.self, forKey: .source_listing_id)) ?? nil
+            source_url = (try? c.decodeIfPresent(String.self, forKey: .source_url)) ?? nil
+            source_organization_id = (try? c.decodeIfPresent(String.self, forKey: .source_organization_id)) ?? nil
+            run_on = (try? c.decodeIfPresent(String.self, forKey: .run_on)) ?? nil
+            action = (try? c.decodeIfPresent(Action.self, forKey: .action)) ?? nil
+        }
+    }
     struct Item: Decodable, Equatable {
         let key: String
         let status: String?
@@ -1060,14 +1088,14 @@ struct AuctionHeaderForm: Decodable, Equatable {
         var auctioneer: Auctioneer? = nil
         var state: State? = nil
         var schedule: Schedule? = nil
-        /// For the `appearance` item of an ambiguous selection: how many equally ranked appearances it holds.
-        var candidates: Int = 0
+        /// For the `appearance` item of an ambiguous selection: the equally ranked appearances, in the reader's
+        /// order. None of them is the chosen one.
+        var candidates: [Candidate] = []
 
         private enum CodingKeys: String, CodingKey { case key, status, reason, action, value, candidates }
-        private struct Anything: Decodable { init(from decoder: Decoder) throws {} }
 
         init(key: String, status: String? = nil, reason: String? = nil, action: Action? = nil,
-             auctioneer: Auctioneer? = nil, state: State? = nil, schedule: Schedule? = nil, candidates: Int = 0) {
+             auctioneer: Auctioneer? = nil, state: State? = nil, schedule: Schedule? = nil, candidates: [Candidate] = []) {
             self.key = key; self.status = status; self.reason = reason; self.action = action
             self.auctioneer = auctioneer; self.state = state; self.schedule = schedule; self.candidates = candidates
         }
@@ -1082,7 +1110,7 @@ struct AuctionHeaderForm: Decodable, Equatable {
             case "auctioneer": auctioneer = (try? c.decodeIfPresent(Auctioneer.self, forKey: .value)) ?? nil
             case "auction_state": state = (try? c.decodeIfPresent(State.self, forKey: .value)) ?? nil
             case "schedule": schedule = (try? c.decodeIfPresent(Schedule.self, forKey: .value)) ?? nil
-            case "appearance": candidates = ((try? c.decodeIfPresent([Anything].self, forKey: .candidates)) ?? nil)?.count ?? 0
+            case "appearance": candidates = ((try? c.decodeIfPresent([Candidate].self, forKey: .candidates)) ?? nil) ?? []
             default: break
             }
         }

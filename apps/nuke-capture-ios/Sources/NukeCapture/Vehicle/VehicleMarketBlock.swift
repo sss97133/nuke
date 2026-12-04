@@ -124,7 +124,7 @@ enum VehicleScreenRules {
             }
         case "auction_context": state = "Current offer not established"
         case "appearance_selection":
-            let n = form.item("appearance")?.candidates ?? 0
+            let n = form.item("appearance")?.candidates.count ?? 0
             return AuctionHeaderLine(state: n >= 2 ? "\(n) auction appearances on record" : "Several auction appearances on record")
         default: return nil
         }
@@ -140,6 +140,56 @@ enum VehicleScreenRules {
                                  logo: NukeDisplay.text(who?.logo_url).flatMap { URL(string: $0) },
                                  organizationId: NukeDisplay.text(who?.organization_id),
                                  schedule: parts.isEmpty ? nil : parts.joined(separator: " · "))
+    }
+
+    /// The equally ranked appearances of an ambiguous selection, one row each, in the reader's order. A row's
+    /// door is that appearance's own inventory action (its auctioneer's page, where the source inventory is);
+    /// its source page is the fallback. None is ranked above another and none is chosen.
+    static func appearanceRows(_ form: AuctionHeaderForm?) -> [AuctionAppearanceRow] {
+        guard let form, form.form == "appearance_selection" else { return [] }
+        return (form.item("appearance")?.candidates ?? []).enumerated().map { index, c in
+            // `/org/<id>#source-inventory`: the organization the action names, else the candidate's own.
+            let routed: String? = c.action?.kind == "sale_inventory"
+                ? NukeDisplay.text(c.action?.route).flatMap { route in
+                    route.hasPrefix("/org/") ? String(route.dropFirst(5).prefix { $0 != "#" && $0 != "/" && $0 != "?" }) : nil
+                }
+                : nil
+            let org = [routed, NukeDisplay.text(c.source_organization_id)].compactMap { $0 }
+                .first { UUID(uuidString: $0) != nil }
+            let source = NukeDisplay.text(c.source_url).flatMap { URL(string: $0) }
+                .flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
+            let detail = [NukeDisplay.text(c.source_listing_id).map { "Listing \($0)" }, source?.host()]
+                .compactMap { $0 }.joined(separator: " · ")
+            return AuctionAppearanceRow(id: NukeDisplay.text(c.event_id) ?? "candidate-\(index)",
+                                        title: runDayText(c.run_on) ?? "Run day not recorded",
+                                        detail: detail.isEmpty ? nil : detail,
+                                        inventory: org.map { ActorRoute(kind: "organization", id: $0.lowercased(), name: nil) },
+                                        source: source)
+        }
+    }
+
+    /// The banner's one door for the reader's auction form: the auctioneer's page for a chosen appearance, the
+    /// list of appearances for an ambiguous selection. An ambiguous selection never opens one auctioneer.
+    static func auctionBannerDoor(_ form: AuctionHeaderForm?) -> AuctionBannerDoor {
+        guard let form, let line = auctionHeaderLine(form) else { return .none }
+        if form.form == "appearance_selection" {
+            let rows = appearanceRows(form)
+            return rows.isEmpty ? .none : .appearances(rows)
+        }
+        guard let id = line.organizationId else { return .none }
+        return .auctioneer(ActorRoute(kind: "organization", id: id.lowercased(), name: line.auctioneer))
+    }
+
+    /// What follows a read of the live board for this car. A read that failed is tried again after a wait, a
+    /// bounded number of times; a read that answered with no open lot is an answer and is not asked again; an
+    /// open lot is followed. `retries` is how many retries have already been made.
+    static let marketRetryWaits: [TimeInterval] = [2, 5, 10, 20, 30]
+    static func marketFollowStep(_ outcome: MarketBoardOutcome, retries: Int) -> MarketFollowStep {
+        switch outcome {
+        case .open: return .follow
+        case .noOpenLot: return .rest
+        case .failed: return retries >= 0 && retries < marketRetryWaits.count ? .retry(after: marketRetryWaits[retries]) : .rest
+        }
     }
 
     /// The roster check behind the form, as a table row: the day the auctioneer's roster was last checked and
@@ -246,6 +296,28 @@ struct AuctionHeaderLine: Equatable {
     var organizationId: String? = nil
     var schedule: String? = nil
 }
+
+/// One equally ranked appearance in the banner's list, with its own door.
+struct AuctionAppearanceRow: Equatable, Identifiable {
+    let id: String
+    let title: String
+    var detail: String? = nil
+    /// The appearance's inventory action: its auctioneer's page.
+    var inventory: ActorRoute? = nil
+    /// The appearance's source page, opened when it carries no inventory action.
+    var source: URL? = nil
+}
+
+/// The one door behind the reader-driven auction banner.
+enum AuctionBannerDoor: Equatable {
+    case auctioneer(ActorRoute)
+    case appearances([AuctionAppearanceRow])
+    case none
+}
+
+/// How a read of the live board for one car came back. A failure is not an answer.
+enum MarketBoardOutcome: Equatable { case failed, noOpenLot, open }
+enum MarketFollowStep: Equatable { case retry(after: TimeInterval), follow, rest }
 
 /// What the estimate row opens: the evidence at the estimate's own grain.
 enum FinishEvidence: Equatable {
@@ -363,9 +435,21 @@ enum VehicleMarketBlock {
     }
 
     /// The "Selling" measures of the actor read for the seller's identity (auction_events_canonical), the same
-    /// document the seller row opens. Nil when the read fails or carries no such section.
+    /// document the seller row opens. Nil when the read fails or carries no such section. A read that fails is
+    /// asked once more: the reader's first answer for an actor can fail where the next one succeeds, and the
+    /// row would otherwise state a different measure for the same seller from one opening to the next.
     static func readSelling(_ route: ActorRoute) async -> ProfileSection.Measures? {
-        guard let read = try? await ActorRead.fetch(kind: route.kind, id: route.id) else { return nil }
+        var answer: ActorRead?
+        for attempt in 0..<2 {
+            do {
+                answer = try await ActorRead.fetch(kind: route.kind, id: route.id)
+                break
+            } catch {
+                guard attempt == 0, !Task.isCancelled else { return nil }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        guard let read = answer else { return nil }
         for section in read.sections {
             if case .measures(let m) = section, m.title == "Selling" { return m }
         }
@@ -411,8 +495,40 @@ enum VehicleMarketBlock {
 
     /// Reads the car's market state, then keeps it current until the task is cancelled.
     func follow(_ vehicleId: String) async {
-        await load(vehicleId)
+        var outcome = await load(vehicleId)
+        // A first read that failed is not "no open lot": it is asked again after a wait, a bounded number of
+        // times, until the board answers. The task is cancelled when the screen goes away, which ends this.
+        var retries = 0
+        while !Task.isCancelled, case .retry(let wait) = VehicleScreenRules.marketFollowStep(outcome, retries: retries) {
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            retries += 1
+            let read = await readBoard(maxAge: 0)
+            guard !Task.isCancelled else { return }
+            outcome = read.outcome
+            if case .open(let open) = read {
+                heldLot = open
+                checkedAt = ServerClock.now()
+                await readFigures(for: open)
+            }
+        }
         await keepCurrent()
+    }
+
+    private enum BoardRead {
+        case failed, noOpenLot, open(LiveAuction)
+        var outcome: MarketBoardOutcome {
+            switch self { case .failed: .failed; case .noOpenLot: .noOpenLot; case .open: .open }
+        }
+    }
+
+    /// The live board's answer for this car: its open lot, no open lot, or a read that did not answer.
+    private func readBoard(maxAge: TimeInterval) async -> BoardRead {
+        guard let board = try? await LiveBoard.fetch(maxAge: maxAge) else { return .failed }
+        let id = vehicleId
+        guard let open = board.open(at: ServerClock.now()).first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame })
+        else { return .noOpenLot }
+        return .open(open)
     }
 
     /// The screen heard of a live update for this car (its arbitrated pulse row): the lot is read again.
@@ -421,14 +537,16 @@ enum VehicleMarketBlock {
         await refreshLot(maxAge: 5)
     }
 
-    private func load(_ id: String) async {
+    private func load(_ id: String) async -> MarketBoardOutcome {
         vehicleId = id
         heldLot = nil; engagement = nil; heldFinish = nil; seller = nil; loaded = false
-        async let board = try? LiveBoard.fetch(maxAge: 30)
+        async let board = readBoard(maxAge: 30)
         async let who = VehicleMarketBlock.readSeller(vehicleId: id)
-        let open = (await board)?.open(at: ServerClock.now())
-            .first { $0.id.caseInsensitiveCompare(id) == .orderedSame }
-        guard !Task.isCancelled else { return }
+        let read = await board
+        // Cancelled: nothing follows, whatever the read said.
+        guard !Task.isCancelled else { return .noOpenLot }
+        var open: LiveAuction?
+        if case .open(let lot) = read { open = lot }
         heldLot = open
         seller = await who
         checkedAt = ServerClock.now()
@@ -438,6 +556,7 @@ enum VehicleMarketBlock {
         if let route = seller?.route, let selling = await VehicleMarketBlock.readSelling(route), !Task.isCancelled {
             seller?.selling = selling
         }
+        return read.outcome
     }
 
     /// The lot's counts and its estimate, for the lot as just read. The counts carry their own read clock
@@ -659,6 +778,8 @@ struct VehicleSellerRow: View {
 /// the reported state, the auctioneer's mark or name once, the lot and run day. Day precision, no price.
 struct VehicleAuctionFormStrip: View {
     let line: AuctionHeaderLine
+    /// The line opens a list (several appearances): a chevron says so, since no auctioneer is named.
+    var opensList = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -677,6 +798,9 @@ struct VehicleAuctionFormStrip: View {
                     }
                     .font(.caption.weight(.semibold))
                     .accessibilityIdentifier("vehicle.auction.auctioneer")
+                } else if opensList {
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
                 }
             }
             if let schedule = line.schedule {
@@ -688,6 +812,49 @@ struct VehicleAuctionFormStrip: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The door behind "N auction appearances on record": every equally ranked appearance, each row opening its own
+/// inventory action. The list states that none is chosen.
+struct VehicleAppearanceList: View {
+    let rows: [AuctionAppearanceRow]
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(rows) { row in
+                        Group {
+                            if let route = row.inventory {
+                                NavigationLink { ActorProfileView(route: route) } label: { label(row) }
+                            } else if let url = row.source {
+                                Link(destination: url) { label(row) }
+                            } else {
+                                label(row)
+                            }
+                        }
+                        .accessibilityIdentifier("vehicle.auction.appearance.\(row.id)")
+                    }
+                } footer: {
+                    Text("These appearances rank equally in the record. None is chosen as this car's auction, so no auctioneer, day or price is shown for it.")
+                }
+            }
+            .navigationTitle("Auction appearances")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .accessibilityIdentifier("vehicle.auction.appearances")
+    }
+
+    private func label(_ row: AuctionAppearanceRow) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(row.title).font(.body.weight(.semibold)).monospacedDigit()
+            if let detail = row.detail {
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+        }
     }
 }
 
