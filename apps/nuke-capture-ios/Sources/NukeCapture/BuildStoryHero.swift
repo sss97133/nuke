@@ -6,13 +6,15 @@
 // render-thumb (never the raw original — that was a measured 2.9MB main-thread decode). Falls
 // back to a flat plate when there's no image.
 //
-// The identity sits on the scrim as ONE line and ONE door (VehicleIdentityTitle) into the
-// vehicle's real market cohort (CohortTerminalView), with the make's wordmark in place. It is
+// The identity is one door (VehicleIdentityTitle) into the vehicle's real market cohort,
+// on the scrim at ordinary sizes and below the photo at accessibility sizes. The make's wordmark
+// stays in place. It is
 // only tappable when the cohort node is real (make+model+year present).
 
 import SwiftUI
 
 struct BuildStoryHero: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The photos to page through, lead first. Each carries its gallery row id so a tap can open
     /// the gallery at that exact photo.
     struct Page: Identifiable, Equatable {
@@ -45,36 +47,42 @@ struct BuildStoryHero: View {
 
     var body: some View {
         if !pages.isEmpty {
-            // The title is an OVERLAY sized to the pager (screen width), so it can never force the
-            // hero wider than the photo (the old left-clip bug). It sits on top of the pager, so a
-            // tap on the title goes to the cohort and a tap anywhere else opens the photo.
-            pager
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.height)
-                .overlay(alignment: .bottom) { heroScrim.allowsHitTesting(false) }
-                .overlay(alignment: .topLeading) {
-                    if index == 0 { decayBadge.allowsHitTesting(false) }
+            // The ordinary title is an overlay sized to the pager, so it cannot widen the photo.
+            // At accessibility sizes it flows below. Its tap opens the cohort; photo taps open the gallery.
+            VStack(alignment: .leading, spacing: 0) {
+                pager
+                    .frame(maxWidth: .infinity)
+                    .frame(height: Self.height)
+                    .overlay(alignment: .bottom) { heroScrim.allowsHitTesting(false) }
+                    .overlay(alignment: .topLeading) {
+                        if index == 0 { decayBadge.allowsHitTesting(false) }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if !dynamicTypeSize.isAccessibilitySize {
+                            VehicleIdentityTitle(words: words, make: make, onScrim: true, onDrill: onDrillCohort)
+                                .padding(.horizontal, NukeSpace.lg)
+                                .padding(.bottom, pages.count > 1 ? NukeSpace.xl : NukeSpace.sm)
+                        }
+                    }
+                if dynamicTypeSize.isAccessibilitySize {
+                    // Large text needs its own height instead of competing with the photo.
+                    VehicleIdentityTitle(words: words, make: make, onScrim: false, onDrill: onDrillCohort)
+                        .padding(NukeSpace.lg)
                 }
-                .overlay(alignment: .bottomLeading) {
-                    VehicleIdentityTitle(words: words, make: make, onScrim: true, onDrill: onDrillCohort)
-                        .padding(.horizontal, NukeSpace.lg)
-                        .padding(.bottom, pages.count > 1 ? NukeSpace.xl : NukeSpace.sm)
-                }
-                .onChange(of: pages.count) { _, n in if index >= n { index = 0 } }
+            }
+            .onChange(of: pages.count) { _, n in if index >= n { index = 0 } }
         } else if loaded {
             // Loaded, no image — a flat plate, never a broken frame.
-            Color(.secondarySystemFill)
+            VStack(spacing: NukeSpace.sm) {
+                Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.secondary)
+                VehicleIdentityTitle(words: words, make: make, onScrim: false, onDrill: onDrillCohort)
+                Text("No photo yet")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+                .padding(NukeSpace.lg)
                 .frame(maxWidth: .infinity)
-                .frame(height: 160)
-                .overlay {
-                    VStack(spacing: NukeSpace.sm) {
-                        Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.secondary)
-                        VehicleIdentityTitle(words: words, make: make, onScrim: false, onDrill: onDrillCohort)
-                        Text("No photo yet")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, NukeSpace.lg)
-                }
+                .frame(minHeight: 160)
+                .background(Color(.secondarySystemFill))
         } else {
             // Still loading: a shimmering photo-shaped block, never a blank gap.
             Color(.tertiarySystemFill)

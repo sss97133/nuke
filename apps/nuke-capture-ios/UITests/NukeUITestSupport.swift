@@ -1,6 +1,20 @@
 import XCTest
 
 extension XCTestCase {
+    /// The loaded hero combines its year, make and model in one cohort button.
+    /// Verify the complete expected identity, independent of its text/wordmark children.
+    func waitForVehicleIdentity(_ app: XCUIApplication, year: Int, make: String, model: String) {
+        let identity = app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@ AND label CONTAINS[c] %@",
+            String(year), make, model)).firstMatch
+        waitForForegroundAndElement(app, identity)
+        func words(_ value: String) -> String {
+            value.split { !$0.isLetter && !$0.isNumber }.map { $0.lowercased() }.joined(separator: " ")
+        }
+        XCTAssertEqual(words(identity.label), words("\(year) \(make) \(model)"),
+                       "The profile must load the expected vehicle identity, not merely mount a destination")
+    }
+
     /// Wait until the app is in the foreground, then until `element` exists.
     /// A slow simulator can still be launching or have missed an idle
     /// notification; never accept a different value.
