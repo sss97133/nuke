@@ -403,6 +403,7 @@ struct NukeSourceLogo: View {
 
 private struct NukePhotoWholeSubjectKey: EnvironmentKey { static let defaultValue = false }
 private struct NukePhotoMatteKey: EnvironmentKey { static let defaultValue: Color? = nil }
+private struct NukePhotoInsetKey: EnvironmentKey { static let defaultValue = EdgeInsets() }
 extension EnvironmentValues {
     /// Card art (card_zone_doctrine 'art', photo_fit = 'fit'): the whole photo is drawn inside its box, centred, and
     /// the card stock shows in what is left over. Nothing is cut off the car, whichever way the photo is longer than
@@ -416,6 +417,13 @@ extension EnvironmentValues {
         get { self[NukePhotoMatteKey.self] }
         set { self[NukePhotoMatteKey.self] = newValue }
     }
+    /// How far a card frame's own parts reach in over the photo's box (a bevel, a name plate, a slanted foot). A
+    /// whole-subject photo is drawn inside what is left, while its box, and so the stock and the foil printed over
+    /// it, still span the whole window. Zero everywhere else.
+    var nukePhotoInset: EdgeInsets {
+        get { self[NukePhotoInsetKey.self] }
+        set { self[NukePhotoInsetKey.self] = newValue }
+    }
 }
 
 /// Whether a photo is fitted or fills. A photo within `slack` of the box's shape fills it (a hairline of stock on two
@@ -428,6 +436,12 @@ enum NukePhotoFit {
         guard whole, shot > 0, box > 0 else { return false }
         return shot > box * slack || shot < box / slack
     }
+
+    /// The part of a box a frame leaves open. An inset that would leave nothing is ignored.
+    static func open(_ size: CGSize, inset: EdgeInsets) -> CGSize {
+        let w = size.width - inset.leading - inset.trailing, h = size.height - inset.top - inset.bottom
+        return w > 1 && h > 1 ? CGSize(width: w, height: h) : size
+    }
 }
 
 /// A cached photo that fills its frame. A failed read is not left shimmering
@@ -439,6 +453,7 @@ struct NukePhoto: View {
     @State private var image: UIImage?
     @Environment(\.nukePhotoWholeSubject) private var wholeSubject
     @Environment(\.nukePhotoMatte) private var matte
+    @Environment(\.nukePhotoInset) private var inset
     @State private var loadedURL: URL?
     @State private var failedURL: URL?
 
@@ -471,19 +486,23 @@ struct NukePhoto: View {
                     }
                 } else if let url, loadedURL == url, let image {
                     GeometryReader { g in
-                        let box = g.size.width / max(g.size.height, 1)
+                        // What the frame leaves open of the box; the whole box when the photo need not be whole.
+                        let open = wholeSubject ? NukePhotoFit.open(g.size, inset: inset) : g.size
+                        let edges = open == g.size ? EdgeInsets() : inset
                         let shot = image.size.width / max(image.size.height, 1)
-                        if NukePhotoFit.fits(whole: wholeSubject, shot: shot, box: box) {
-                            ZStack {
-                                // The card's stock, then the whole photo on it.
-                                if let matte { matte }
+                        ZStack {
+                            // The card's stock across the whole box, then the photo in the open part of it.
+                            if wholeSubject, let matte { matte }
+                            let box = open.width / max(open.height, 1)
+                            if NukePhotoFit.fits(whole: wholeSubject, shot: shot, box: box) {
                                 Image(uiImage: image).resizable().scaledToFit()
+                                    .frame(width: open.width, height: open.height).padding(edges)
+                            } else {
+                                Image(uiImage: image).resizable().scaledToFill()
+                                    .frame(width: open.width, height: open.height).clipped().padding(edges)
                             }
-                            .frame(width: g.size.width, height: g.size.height)
-                        } else {
-                            Image(uiImage: image).resizable().scaledToFill()
-                                .frame(width: g.size.width, height: g.size.height).clipped()
                         }
+                        .frame(width: g.size.width, height: g.size.height)
                     }
                     .accessibilityLabel("Photo")
                     .accessibilityIdentifier("nuke-photo-loaded")

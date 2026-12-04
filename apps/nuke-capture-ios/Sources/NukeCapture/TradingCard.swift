@@ -1154,7 +1154,7 @@ private struct BattleFrame: View {
             // The art, its foot cut on a slant, sunk under the band. The photo is laid into the square part of the
             // window, above the slant's rise, so a fitted photo keeps its lower corner.
             art
-                .padding(.bottom, k.mm(4.5))
+                .environment(\.nukePhotoInset, EdgeInsets(top: 0, leading: 0, bottom: k.mm(4.5), trailing: 0))
                 .frame(width: k.mm(56.2), height: k.mm(45))
                 .overlay(CardWindowShade(u: k.u))
                 .clipShape(FootSlant(rise: k.mm(4.5)))
@@ -1595,8 +1595,8 @@ private struct TechFrame: View {
                 // art: the whole car, in the height the zones leave; the name plate rides its lower edge. The photo is
                 // laid into what the frame leaves open (clear of the bevel at the sides and top, and of the name plate
                 // at the foot), so a fitted photo is whole where it can be seen; the stock shows in the rest.
-                art.padding(.horizontal, k.mm(TechFrame.bevel)).padding(.top, k.mm(TechFrame.bevel))
-                    .padding(.bottom, k.mm(TechFrame.namePlate))
+                art.environment(\.nukePhotoInset, EdgeInsets(top: k.mm(TechFrame.bevel), leading: k.mm(TechFrame.bevel),
+                                                              bottom: k.mm(TechFrame.namePlate), trailing: k.mm(TechFrame.bevel)))
                     .frame(width: k.mm(63)).frame(maxHeight: .infinity).clipped()
                     .overlay(alignment: .bottom) {
                         LinearGradient(colors: [.clear, stock.opacity(0.7), stock], startPoint: .top, endPoint: .bottom)

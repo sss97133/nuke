@@ -38,6 +38,16 @@ final class CardArtFitTests: XCTestCase {
     }
 
     /// Fitted whichever way the photo is longer than the window; a photo within 6% of the window's shape fills it.
+    /// A frame's own parts (bevel, name plate, slanted foot) take their reach out of the open part; the box does not shrink.
+    func testAFramesReachComesOutOfTheOpenPart() {
+        let box = CGSize(width: 630, height: 500)
+        XCTAssertEqual(NukePhotoFit.open(box, inset: EdgeInsets()), box)
+        XCTAssertEqual(NukePhotoFit.open(box, inset: EdgeInsets(top: 29, leading: 29, bottom: 104, trailing: 29)),
+                       CGSize(width: 572, height: 367))
+        // A reach that would leave nothing is not believed.
+        XCTAssertEqual(NukePhotoFit.open(box, inset: EdgeInsets(top: 300, leading: 0, bottom: 300, trailing: 0)), box)
+    }
+
     func testWhenAPhotoIsFitted() {
         let box: CGFloat = 1.5
         XCTAssertTrue(NukePhotoFit.fits(whole: true, shot: 16.0 / 9.0, box: box))   // wider: nose and tail kept
