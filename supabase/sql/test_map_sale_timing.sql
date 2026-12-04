@@ -64,6 +64,9 @@ DO $$ DECLARE r jsonb; b jsonb; BEGIN
  IF (r->>'total')::int IS DISTINCT FROM 6 OR (b->>'listings')::int IS DISTINCT FROM 5 OR (b->>'known')::int<>3 OR (b->>'sold')::int<>2
  OR (b->>'priced')::int<>1 OR (b->>'hammer')::numeric<>50000 OR (b->>'days')::numeric<>7
  OR (b->>'sold_share')::numeric<>66.7 THEN RAISE EXCEPTION 'cohort mismatch %',r; END IF;
+ IF map_sale_timing('{"p_state":"CO","p_city":"Alamosa","p_coarse_only":true}')->>'total' IS DISTINCT FROM '0'
+ OR map_sale_timing('{"p_state":"CO","p_zip":"80904","p_coarse_only":true}')->>'total' IS DISTINCT FROM '0'
+ THEN RAISE EXCEPTION 'a terminal area has no smaller-area bucket'; END IF;
  r:=map_sale_timing('{}','weekday',NULL,'sold_share',1);
  IF jsonb_array_length(r->'records')<>3 THEN RAISE EXCEPTION 'wrong denominator records %',r; END IF;
  r:=map_sale_timing('{}','month','classified','listings',11);

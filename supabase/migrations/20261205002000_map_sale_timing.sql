@@ -50,7 +50,7 @@ BEGIN
     JOIN public.vehicles v ON v.id=m.id
     WHERE v.is_public IS TRUE AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
       AND coalesce(v.status,'') NOT IN ('deleted','merged','rejected','duplicate') AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item'
-      AND (NOT coarse_only OR CASE WHEN zip_code IS NOT NULL OR p_query->>'p_city' IS NOT NULL THEN true
+      AND (NOT coarse_only OR CASE WHEN zip_code IS NOT NULL OR p_query->>'p_city' IS NOT NULL THEN false
                                   WHEN county IS NOT NULL THEN m.zip IS NULL
                                   WHEN area_state IS NOT NULL THEN m.county_fips IS NULL ELSE m.state IS NULL END)
     LIMIT 2001
