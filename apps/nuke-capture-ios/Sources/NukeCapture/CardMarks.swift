@@ -319,7 +319,8 @@ extension CardKit {
     /// The make's wordmark; a tap opens the make zone.
     func makeMark(_ make: String, height: CGFloat, maxWidth: CGFloat) -> some View {
         // A make with no wordmark asset prints its name in the line's font: it shrinks to fit, never "Dat…".
-        zone("make", MakeIdentityView(make: make, height: mm(height), maxWidth: mm(maxWidth))
+        // The car's year picks the mark: a wordmark newer than the car is not printed on its card.
+        zone("make", MakeIdentityView(make: make, year: print.item.year, height: mm(height), maxWidth: mm(maxWidth))
             .lineLimit(1).minimumScaleFactor(0.4))
     }
 

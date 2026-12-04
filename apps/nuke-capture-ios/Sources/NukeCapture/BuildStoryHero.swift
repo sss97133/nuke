@@ -59,14 +59,18 @@ struct BuildStoryHero: View {
                     }
                     .overlay(alignment: .bottomLeading) {
                         if !dynamicTypeSize.isAccessibilitySize {
-                            VehicleIdentityTitle(words: words, make: make, onScrim: true, onDrill: onDrillCohort)
+                            // The title sits on the scrim, which is dark whatever the photo: the make mark takes
+                            // its dark-ground body (light all through, only the horizon line dark).
+                            VehicleIdentityTitle(words: words, make: make, year: year, onScrim: true, onDrill: onDrillCohort)
+                                .markGround(.dark)
                                 .padding(.horizontal, NukeSpace.lg)
                                 .padding(.bottom, pages.count > 1 ? NukeSpace.xl : NukeSpace.sm)
                         }
                     }
                 if dynamicTypeSize.isAccessibilitySize {
                     // Large text needs its own height instead of competing with the photo.
-                    VehicleIdentityTitle(words: words, make: make, onScrim: false, onDrill: onDrillCohort)
+                    VehicleIdentityTitle(words: words, make: make, year: year, onScrim: false, onDrill: onDrillCohort)
+                        .markGroundFollowsScheme()
                         .padding(NukeSpace.lg)
                 }
             }
@@ -75,7 +79,8 @@ struct BuildStoryHero: View {
             // Loaded, no image — a flat plate, never a broken frame.
             VStack(spacing: NukeSpace.sm) {
                 Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.secondary)
-                VehicleIdentityTitle(words: words, make: make, onScrim: false, onDrill: onDrillCohort)
+                VehicleIdentityTitle(words: words, make: make, year: year, onScrim: false, onDrill: onDrillCohort)
+                        .markGroundFollowsScheme()
                 Text("No photo yet")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -119,8 +124,10 @@ struct BuildStoryHero: View {
     }
 
     // Scrim — carries the title's legibility on the photo.
+    /// The scrim's darkest stop: black at this opacity along the photo's bottom edge.
+    static let scrimOpacity = 0.7
     private var heroScrim: some View {
-        LinearGradient(colors: [.clear, .black.opacity(0.7)],
+        LinearGradient(colors: [.clear, .black.opacity(Self.scrimOpacity)],
                        startPoint: .center, endPoint: .bottom)
     }
 
@@ -181,7 +188,7 @@ struct IdentityChips: View {
         Group {
             if let make, word.trimmingCharacters(in: .whitespacesAndNewlines)
                 .caseInsensitiveCompare(make.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame {
-                MakeIdentityView(make: make, height: 22, maxWidth: 150)
+                MakeIdentityView(make: make, year: year, height: 22, maxWidth: 150)
             } else {
                 Text(word)
             }
