@@ -591,11 +591,24 @@ private struct DebugVehicleDeepLink: View {
     let vehicleId: String
     let field: String?
     @State private var ready = false
+    @State private var vehiclePresented = false
+
+    private var usesPresentation: Bool {
+        ProcessInfo.processInfo.environment["NUKE_DEBUG_PRESENT_VEHICLE"] == "1"
+    }
 
     var body: some View {
         Group {
             if ready {
-                VehicleDetailView(vehicleId: vehicleId, debugOpenField: field)
+                if usesPresentation {
+                    Button("Open vehicle") { vehiclePresented = true }
+                        .accessibilityIdentifier("debug.open-vehicle")
+                        .sheet(isPresented: $vehiclePresented) {
+                            VehicleDetailView(vehicleId: vehicleId, debugOpenField: field)
+                        }
+                } else {
+                    VehicleDetailView(vehicleId: vehicleId, debugOpenField: field)
+                }
             } else {
                 Color(.systemBackground).overlay { ProgressView() }
             }
@@ -614,6 +627,7 @@ private struct DebugVehicleDeepLink: View {
                       SupabaseService.currentUserId ?? "nil")
             }
             ready = true
+            if usesPresentation { vehiclePresented = true }
         }
     }
 }

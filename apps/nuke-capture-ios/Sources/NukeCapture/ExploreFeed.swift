@@ -263,6 +263,8 @@ struct ExploreFeedView: View {
     @Environment(\.exploreChromeHidden) private var chromeHidden
     /// The scroll offset the current direction started from (ExploreChromeScroll).
     @State private var scrollAnchor: CGFloat = 0
+    /// When the bars last flipped (system uptime, seconds); they hold for ExploreChromeScroll.settle after it.
+    @State private var chromeFlippedAt: TimeInterval = -.infinity
 
     var body: some View {
         // The filter row rides at the top of the scroll, so it rolls away with Explore's bars.
@@ -416,11 +418,11 @@ struct ExploreFeedView: View {
                 .onScrollGeometryChange(for: ExploreChromeScroll.Reading.self, of: {
                     .init(offset: $0.contentOffset.y + $0.contentInsets.top, inset: $0.contentInsets.top)
                 }) { old, new in
-                    // Hiding or showing the bars changes the scroll's top inset, which moves the offset with no
-                    // finger on the glass; re-anchor there instead of reading it as a scroll (no flapping).
-                    guard old.inset == new.inset else { scrollAnchor = new.offset; return }
-                    let next = ExploreChromeScroll.step(hidden: chromeHidden.wrappedValue, anchor: scrollAnchor, offset: new.offset)
+                    let next = ExploreChromeScroll.read(hidden: chromeHidden.wrappedValue, anchor: scrollAnchor,
+                                                        lastFlip: chromeFlippedAt, old: old, new: new,
+                                                        now: ProcessInfo.processInfo.systemUptime)
                     scrollAnchor = next.anchor
+                    chromeFlippedAt = next.lastFlip
                     if next.hidden != chromeHidden.wrappedValue { chromeHidden.wrappedValue = next.hidden }
                 }
                 .sheet(item: $drill) { d in ExploreCardDrillSheet(drill: d, lot: lots[d.item.id]) }
@@ -1014,6 +1016,20 @@ enum ExploreChromeScroll {
     struct Reading: Equatable {
         let offset: CGFloat
         let inset: CGFloat
+    }
+
+    /// How long the bars hold after a flip. Hiding or showing them changes the scroll's insets and moves its
+    /// offset with no finger on the glass, in as many geometry callbacks as the system sends (on a slow CI
+    /// simulator the bars flipped back and forth until the main thread was busy for 30 s). Holding re-anchors
+    /// on every reading instead, so the bars change at most twice a second whatever the scroll view reports.
+    static let settle: TimeInterval = 0.5
+
+    /// One scroll geometry reading: the bars' next state, the anchor, and when they last flipped.
+    static func read(hidden: Bool, anchor: CGFloat, lastFlip: TimeInterval, old: Reading, new: Reading,
+                     now: TimeInterval) -> (hidden: Bool, anchor: CGFloat, lastFlip: TimeInterval) {
+        guard old.inset == new.inset, now - lastFlip >= settle else { return (hidden, new.offset, lastFlip) }
+        let next = step(hidden: hidden, anchor: anchor, offset: new.offset)
+        return (next.hidden, next.anchor, next.hidden == hidden ? lastFlip : now)
     }
 
     static func step(hidden: Bool, anchor: CGFloat, offset: CGFloat) -> (hidden: Bool, anchor: CGFloat) {

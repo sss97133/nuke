@@ -82,11 +82,11 @@ struct ExplorePagerCard: View {
     let onWhy: (ExploreFeedItem) -> Void
 
     private enum PageID: Hashable {
-        case photo(Int), waiting, location, analytics, listing
+        case photo(Int), location, analytics, listing
 
         var kind: ExplorePageKind {
             switch self {
-            case .photo, .waiting: return .photos
+            case .photo: return .photos
             case .location: return .location
             case .analytics: return .analytics
             case .listing: return .listing
@@ -133,13 +133,13 @@ struct ExplorePagerCard: View {
 
     private var photoURLs: [String] { ExplorePhotos.urls(cover: item.image, reel: reel ?? []) }
 
-    /// One waiting page after the cover until the reel is read (the first swipe onto it reads the reel).
+    /// Reserve the next photo's stable page identity while its reel is read.
+    /// Replacing a selected loading-page ID can make TabView jump back to the cover.
     private var awaitingReel: Bool { reel == nil && !reelFailed && item.vehicleId != nil }
 
     private var pageIDs: [PageID] {
         let count = photoURLs.count
-        var out: [PageID] = (0..<max(count, 1)).map { PageID.photo($0) }
-        if awaitingReel { out.append(.waiting) }
+        var out: [PageID] = (0..<max(count, awaitingReel ? 2 : 1)).map { PageID.photo($0) }
         for kind in ExplorePagePlan.kinds(for: item) {
             switch kind {
             case .photos: break
@@ -421,11 +421,14 @@ struct ExplorePagerCard: View {
 
     @ViewBuilder private func page(_ id: PageID) -> some View {
         switch id {
-        case .photo(let i): photoPage(i)
-        case .waiting:
-            Color(.tertiarySystemFill)
-                .overlay { ProgressView() }
-                .accessibilityLabel(Text("More photos"))
+        case .photo(let i):
+            if i > 0 && awaitingReel && i >= photoURLs.count {
+                Color(.tertiarySystemFill)
+                    .overlay { ProgressView() }
+                    .accessibilityLabel(Text("More photos"))
+            } else {
+                photoPage(i)
+            }
         case .location: locationPage
         case .analytics: analyticsPage
         case .listing: listingPage
@@ -792,7 +795,7 @@ struct ExplorePagerCard: View {
             tracker.maxPageIndex = idx
             tracker.maxPageKind = now.kind
         }
-        if case .photo(let i) = now {
+        if case .photo(let i) = now, i < photoURLs.count {
             if i > tracker.maxPhoto { tracker.maxPhoto = i }
             prefetchPhotos(after: i)
         }
@@ -818,9 +821,21 @@ struct ExplorePagerCard: View {
         Task {
             let rows = await ExploreCardReads.photos(vid)
             guard epoch == reelEpoch, reader == viewer, reader == SupabaseService.currentUserId else { return }
-            guard let rows else { reelFailed = true; return }
+            guard let rows else {
+                reelFailed = true
+                if case .photo(let i) = selected, i >= photoURLs.count { selected = .photo(0) }
+                return
+            }
             reel = rows
-            if selected == .waiting { selected = photoURLs.count > 1 ? .photo(1) : .photo(0) }
+            if case .photo(let i) = selected {
+                if i >= photoURLs.count {
+                    selected = .photo(0)
+                } else {
+                    // The reserved page has become a real photo without changing
+                    // its ID, so account for the loaded photo here as well.
+                    selectionChanged(selected)
+                }
+            }
             prefetchPhotos(after: 0)
         }
     }

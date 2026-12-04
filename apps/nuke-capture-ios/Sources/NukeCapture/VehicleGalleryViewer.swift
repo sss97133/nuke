@@ -131,6 +131,8 @@ private struct ZoomableImage: View {
         GeometryReader { geo in
             CachedAsyncImage(url: NukeImage.thumb(url, width: 2048)) { image in
                 image.resizable().scaledToFit()
+                    .accessibilityLabel("Photo")
+                    .accessibilityIdentifier("gallery.loaded-image")
             } placeholder: {
                 Color.black.overlay { ProgressView().tint(.white) }
             }
