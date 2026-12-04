@@ -26,7 +26,7 @@ struct MarketMapView: View {
             CountyZIPDrill(query: $query, selectedZIP: $selectedZIP, searchingArea: searchingArea, searchAll: searchAll,
                            showListings: { zip in
                                listingScope.zip = zip; listingScope.coarseOnly = false
-                               selectedZIP = nil; query = zip
+                               selectedZIP = nil; query = ""
                            })
                 .onAppear { if selectedZIP == nil, let typedZIP, CountyEvidenceSummary.zipCounties[typedZIP] != nil { selectedZIP = typedZIP } }
         } else {

@@ -32,6 +32,14 @@ final class MapListingQueryTests: XCTestCase {
         XCTAssertNil(viewed.postedFrom)
         XCTAssertEqual(viewed.requestedViewPeriod, "last week")
         XCTAssertEqual(viewed.state, "CO")
+        for phrase in ["I saw a 1975-6 GM truck last week in Colorado",
+                       "Last week I saw a 1975-6 GM truck in Colorado"] {
+            XCTAssertEqual(try parse(phrase), viewed)
+        }
+        let remembered = try parse("I know I saw this truck last week and it was posted in Colorado")
+        XCTAssertEqual(remembered.requestedViewPeriod, "last week")
+        XCTAssertNil(remembered.postedFrom)
+        XCTAssertEqual(remembered.state, "CO")
     }
 
     func testARecognizedWordCannotDropAnUnsupportedConstraint() {

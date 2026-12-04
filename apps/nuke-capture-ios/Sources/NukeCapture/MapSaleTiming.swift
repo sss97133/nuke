@@ -92,7 +92,8 @@ struct MapSaleTiming: View {
     @ViewBuilder private func comparison(_ reply: TimingReply) -> some View {
         let rows = reply.buckets ?? []
         let maximum = max(1, rows.compactMap { $0.value(metric) }.max() ?? 0)
-        Section("\((reply.total ?? 0).formatted()) matching listings · \(metric.title)") {
+        let total = reply.total ?? 0
+        Section {
             ForEach(rows, id: \.bucket) { row in
                 Button {
                     firstPage(row.bucket)
@@ -106,10 +107,18 @@ struct MapSaleTiming: View {
                         }
                         VStack(alignment: .trailing) {
                             Text(metric.format(row.value(metric))).monospacedDigit()
-                            Text("\(row.support(metric)) records").font(.caption).foregroundStyle(.secondary)
+                            Text(row.support(metric) == 1 ? "1 record" : "\(row.support(metric)) records").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }.disabled(row.support(metric) == 0)
+            }
+        } header: {
+            Text("\(total.formatted()) matching \(total == 1 ? "listing" : "listings") · \(metric.title)")
+        } footer: {
+            if let date = ProfileClock.date(reply.as_of) {
+                Text("Calculated " + date.formatted(.iso8601).prefix(16).replacingOccurrences(of: "T", with: " ") + " UTC")
+            } else {
+                Text("Calculation time unrecorded")
             }
         }
         if let bucket {
@@ -191,6 +200,7 @@ private struct TimingReply: Decodable {
     let buckets: [TimingBucket]?
     let records: [TimingRecord]?
     let total: Int?
+    let as_of: String?
     let next_offset: Int?
     let snapshot: String?
 }

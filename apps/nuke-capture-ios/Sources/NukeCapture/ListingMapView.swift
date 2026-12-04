@@ -36,6 +36,7 @@ private enum ListingBoundaries {
     private struct NationalSummary: Codable {
         var at: Date
         var total: Int
+        var coarseCount: Int?
         var areas: [MapListingPage.Area]
         var asOf: String?
     }
@@ -46,7 +47,8 @@ private enum ListingBoundaries {
               let stored = try? JSONDecoder().decode(NationalSummary.self, from: data),
               Date().timeIntervalSince(stored.at) < 86400 else { return }
         displayed = MapListingQuery()
-        page = MapListingPage(total: stored.total, coarse_count: 0, area_level: "state", areas: stored.areas,
+        let coarseCount = stored.coarseCount ?? max(0, stored.total - stored.areas.reduce(0) { $0 + $1.count })
+        page = MapListingPage(total: stored.total, coarse_count: coarseCount, area_level: "state", areas: stored.areas,
                               vehicles: [], next_offset: nil, coverage_ready: true, as_of: stored.asOf)
         snapshotTime = stored.at
     }
@@ -89,7 +91,8 @@ private enum ListingBoundaries {
                 vehicles.append(contentsOf: result.vehicles)
             }
             if query == MapListingQuery(), result.coverage_ready, result.area_level == "state" {
-                let snapshot = NationalSummary(at: Date(), total: result.total, areas: result.areas, asOf: result.as_of)
+                let snapshot = NationalSummary(at: Date(), total: result.total, coarseCount: result.coarse_count,
+                                               areas: result.areas, asOf: result.as_of)
                 if let data = try? JSONEncoder().encode(snapshot) { UserDefaults.standard.set(data, forKey: Self.nationalKey) }
             }
             page = result; loading = false; snapshotTime = nil
@@ -184,10 +187,11 @@ struct ListingMapView: View {
         }
         .task(id: request) { await results.load(request) }
         .task(id: geography) { await updateGeometry() }
-        .task(id: page?.as_of) {
-            guard page?.coverage_ready == false else { return }
-            do { try await Task.sleep(for: .seconds(20)) } catch { return }
-            if page?.coverage_ready == false { revision += 1 }
+        .task(id: page?.coverage_ready) {
+            while page?.coverage_ready == false {
+                do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                if !results.loading, !results.failed, request.offset == 0 { revision += 1 }
+            }
         }
         .sheet(isPresented: $sheet) { inspector }
     }
@@ -247,8 +251,8 @@ struct ListingMapView: View {
                         }
                     }
                 }
-                if scope.state != nil || scope.coarseOnly {
-                    Button(scope.county != nil || scope.coarseOnly ? "Broader area" : "All US states", systemImage: "arrow.up.left") {
+                if scope.state != nil || scope.zip != nil || scope.coarseOnly {
+                    Button(scope.county != nil || scope.zip != nil && scope.state != nil || scope.coarseOnly ? "Broader area" : "All US states", systemImage: "arrow.up.left") {
                         var next = scope
                         if next.coarseOnly { next.coarseOnly = false }
                         else if next.zip != nil { next.zip = nil }
@@ -382,6 +386,7 @@ struct ListingMapView: View {
         guard !Task.isCancelled, !sheet, next != scope else { return }
         gestureFloor = floor; countyLabel = nil
         gestureGeography = .init(state: next.state, county: next.county, zip: next.zip, coarse: next.coarseOnly)
+        wantsRows = false
         offset = 0; pagingScope = nil; revision = 0; scope = next
     }
 

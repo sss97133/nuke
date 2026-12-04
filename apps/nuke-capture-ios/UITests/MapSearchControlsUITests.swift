@@ -24,6 +24,27 @@ final class MapSearchControlsUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["listing.source.00000000-0000-4000-8000-00000000e275"].exists)
     }
 
+    func testSellerListingsFromTypedZIPReturnToNationalListingMap() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map",
+                                 "NUKE_FIXTURE_SCENARIO": "zip-search-controls"]
+        app.launch()
+        waitForForegroundAndElement(app, app.buttons["explore.sections"])
+        openMapSearch(app).typeText("89005\n")
+        let filters = app.buttons["explore.map.filters"]
+        XCTAssertTrue(filters.waitForExistence(timeout: 10))
+        filters.tap()
+        app.buttons["Seller listings in ZIP 89005"].tap()
+        XCTAssertTrue(app.navigationBars["ZIP 89005"].waitForExistence(timeout: 10))
+        app.buttons["All US states"].tap()
+        XCTAssertTrue(app.navigationBars["United States"].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["explore.map.listings.scope"].waitForExistence(timeout: 10))
+    }
+
     func testMapSwitcherOpensEveryExploreDestination() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

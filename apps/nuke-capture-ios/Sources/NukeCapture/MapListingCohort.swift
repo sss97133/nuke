@@ -128,7 +128,15 @@ struct MapListingQuery: Hashable {
             text.replaceSubrange(match, with: " ")
             return value
         }
-        if let phrase = take(#"\b(?:that\s+)?(?:i(?:'d)?\s+)?(?:saw|viewed|opened)(?:\s+it)?\s+(?:in\s+the\s+)?(?:last week|(?:last|past) (?:7|seven) days)\b"#) {
+        if take(#"\b(?:that\s+)?(?:i(?:'d)?\s+)?(?:saw|viewed|opened)(?:\s+it)?\b"#) != nil {
+            // The vehicle can sit between “I saw” and its date. An explicitly seller-posted
+            // date in the same sentence cannot supply the missing date of a personal open.
+            let period = #"\b(?:last week|(?:last|past) (?:7|seven) days)\b"#
+            guard text.range(of: #"\bposted\s+"# + period, options: .regularExpression) == nil,
+                  let phrase = take(period) else { return .other }
+            _ = take(#"\bi know\b"#)
+            _ = take(#"\b(?:in|on) (?:nuke|explore)\b"#)
+            _ = take(#"\b(?:it was |was )?posted(?=\s+in\b)"#)
             result.requestedViewPeriod = phrase.contains("week") ? "last week" : "last 7 days"
             result.postedFrom = nil; result.postedBefore = nil; used = true
         }
@@ -180,7 +188,7 @@ struct MapListingQuery: Hashable {
             result.requestedViewPeriod = nil
             result.postedFrom = range.start.ISO8601Format(); result.postedBefore = range.end.ISO8601Format(); used = true
         }
-        let ignore = Set(["show", "me", "all", "the", "in", "from", "of", "and", "listings", "vehicles", "listed", "for"])
+        let ignore = Set(["show", "me", "all", "the", "in", "from", "of", "and", "listings", "vehicles", "listed", "for", "a", "an", "this"])
         guard used, text.split(whereSeparator: \.isWhitespace).allSatisfy({ ignore.contains(String($0)) }) else { return .other }
         return .filters(result, namesPlace: namesPlace)
     }
