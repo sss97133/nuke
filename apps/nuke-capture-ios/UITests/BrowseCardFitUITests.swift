@@ -53,7 +53,9 @@ final class BrowseCardFitUITests: XCTestCase {
         // Never above life size (6.04 pt/mm × 63 mm on a 460 ppi, 3× phone), and pinned to the leading edge.
         XCTAssertLessThanOrEqual(card.frame.width, 381)
         // (A status column may sit on the leading side of a screen turned the other way, so measure by halves.)
-        XCTAssertLessThan(card.frame.midX, screen.midX, "the card is not on the leading side: \(card.frame)")
+        // A card that fills a phone's width has equal gaps; otherwise the space it leaves is on the trailing side.
+        XCTAssertLessThanOrEqual(card.frame.minX - screen.minX, screen.maxX - card.frame.maxX + 1,
+                                 "the card is not on the leading side: \(card.frame)")
     }
 
     private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
