@@ -41,7 +41,7 @@ CREATE TABLE public.vehicles (id uuid PRIMARY KEY, listing_url text, discovery_u
   deleted_at timestamptz);
 CREATE INDEX idx_vehicles_listing_url ON public.vehicles (listing_url);
 CREATE UNIQUE INDEX vehicles_discovery_url_unique ON public.vehicles (discovery_url) WHERE discovery_url IS NOT NULL;
-CREATE TABLE public.vehicle_events (id bigserial PRIMARY KEY, vehicle_id uuid, source_platform text,
+CREATE TABLE public.vehicle_events (id bigserial PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), source_platform text,
   source_listing_id text, source_url text);
 CREATE INDEX idx_vehicle_events_source_url ON public.vehicle_events (source_url);
 GRANT SELECT ON public.vehicles, public.vehicle_events TO anon, authenticated, service_role;
@@ -63,7 +63,7 @@ INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_listing_i
   ('00000000-0000-4000-8000-00000000000f', 'craigslist', '8010914250', 'https://www.craigslist.org/view/d/las-vegas-1972-chevy-k10/tokenFFFFFFF');
 -- filler so the planner has a table to choose an index over
 INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_listing_id, source_url)
-SELECT gen_random_uuid(), (ARRAY['bat', 'craigslist', 'cars_and_bids'])[1 + g % 3], (7000000000 + g)::text,
+SELECT NULL::uuid, (ARRAY['bat', 'craigslist', 'cars_and_bids'])[1 + g % 3], (7000000000 + g)::text,
        'https://example.invalid/' || g FROM generate_series(1, 20000) g;
 ANALYZE public.vehicle_events;
 
