@@ -57,6 +57,21 @@ or wrong, correct this table in your next pull request.
 | Profile readers | `vehicle_profile_read`, `vehicle_build_log_public`; #3393, #3429, #3433 | readers that show what the lanes above land, on web and phone |
 | Gates and scoreboards | #3365, #3373, #3405, #3410, #3436, #3443, #3470 | the two readers above; refusals that name their legal move |
 
+## The model fold on this vehicle (2026-12-04)
+
+`model_fold_tick` folds this vehicle through `model_fold_one`. Read 2026-12-04 22:02 UTC from `model_fold_tick_runs`:
+24 completed folds in 48 hours, every one between 7.4 and 9.7 s against the 10 s statement limit, and the vehicle's
+`model_fold_work` row was the only one carrying `last_error` (attempts 4 of 5). Migration `20261204221500` adds:
+
+- `model_fold_stage_rules (reason, stage)`: a rule row says a signal reason needs a stage (decode, membership, grade,
+  facet, labor, harness). A reason with no live row runs every stage. No row is seeded yet.
+- `model_fold_tick_runs.reasons`, `.stages`, `.stage_ms`: what each fold was asked for, what it ran and the ms per stage.
+
+Before a rule row that skips a stage is written, read `stage_ms` for this vehicle, and note that `model_fold_work.reasons`
+is not cleared by a successful fold (146 of 92,362 rows held more than one reason at that reading), so a row's reasons
+are every reason since it was created, not the ones pending. Both readers above were unchanged by this migration
+(32 of 34 records failing; 577 photos, 452 keyed).
+
 ## Open collisions, each needing one decision
 
 1. **Two places for a part.** The gate reads `part_key` on a cost line (text, a `subject_taxonomy.subject_key`).
