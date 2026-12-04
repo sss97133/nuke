@@ -151,9 +151,11 @@ it('keeps unknown brand names and fitted dollars whole, with complete identity w
   expect(header().querySelector('.make-identity strong')?.textContent).toBe('Nimbus Co');
   expect(header().querySelector('.brand-family-map__dollars')).toBeNull();
   await act(async () => root.render(<UnknownBrandMap width={130} height={100} onPickBrand={vi.fn()} onPickFamily={vi.fn()} />));
-  expect(header().querySelector('.brand-family-map__head')).toBeNull();
+  // No room for the name: no band is drawn (no blank header), and its families take the cell's whole height.
+  expect(header().style.visibility).toBe('hidden');
   expect(header().getAttribute('aria-label')).toBe('Nimbus Co: $124M');
-  expect(header().style.height).toBe('16px');
+  const fam = container.querySelector<HTMLElement>('button.market-tile[aria-label^="Nimbus Co"]')!;
+  expect(parseFloat(fam.style.top)).toBeLessThan(3);
 });
 
 it('reads every GM family before grouping and drills Truck through the complete umbrella key', async () => {

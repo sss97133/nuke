@@ -148,3 +148,26 @@ describe('zoomViewport', () => {
     expect(restoreAnchor(b, anchorOf(a, FIT, desk), taller)).toEqual(FIT);
   });
 });
+
+describe('header bands', () => {
+  it('reserves a band only where the name fits at fit, and lays a header over a small make once zoom gives it room', async () => {
+    const { buildZoomModel, headBand, screenRect } = await import('./zoomViewport');
+    const groups = [
+      { id: 'b:Big', value: 900, headW: 60, children: [{ id: 'f:Big|a', value: 600 }, { id: 'f:Big|b', value: 300 }] },
+      { id: 'b:Tiny', value: 30, headW: 200, children: [{ id: 'f:Tiny|a', value: 30 }] },
+    ];
+    const m = buildZoomModel(groups, { w: 400, h: 300 });
+    const big = m.nodes[m.byId.get('b:Big')!], tiny = m.nodes[m.byId.get('b:Tiny')!];
+    expect(big.band).toBeGreaterThanOrEqual(10);
+    expect(tiny.band).toBe(0);
+    // Its family fills the whole cell (inside the 1 px gutter).
+    const fam = m.nodes[tiny.children[0]];
+    expect(fam.rect.y - tiny.rect.y).toBeLessThanOrEqual(1.01);
+    // At fit the tiny make's header does not draw; zoomed until its cell is wide and tall enough, it does.
+    const at = (scale: number) => headBand(tiny, screenRect({ scale, x: -tiny.rect.x * scale, y: -tiny.rect.y * scale }, tiny.rect), scale);
+    expect(at(1).alpha).toBe(0);
+    const s = Math.max(200 / tiny.rect.w, 13 / 0.3 / tiny.rect.h) * 1.01;
+    expect(at(s).alpha).toBe(1);
+    expect(headBand(big, screenRect({ scale: 1, x: 0, y: 0 }, big.rect), 1)).toEqual({ px: big.band, alpha: 1 });
+  });
+});

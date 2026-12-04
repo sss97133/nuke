@@ -9,7 +9,7 @@ import { MarketCard, MarketSheet, MarketTile, money as moneyShort, tileFill, typ
 import type { HorizonMoveCounts } from './FamilyMovers';
 import { consolidateBrandPickupFamilies, isGmTruckBrand } from '../familyFacetsAndEmblems';
 import {
-  AT_FIT, FIT, HEAD, anchorOf, buildZoomModel, clamped, fitting, focusMakeOf, lerpViewport, panned, ramp, restoreAnchor,
+  AT_FIT, FIT, HEAD, anchorOf, headBand, buildZoomModel, clamped, fitting, focusMakeOf, lerpViewport, panned, ramp, restoreAnchor,
   sameViewport, screenRect, tapNode, zoomOutStep, zoomedAbout, type Rect, type Size, type Viewport, type ZoomModel,
 } from './zoomViewport';
 import './BrandFamilyMap.css';
@@ -192,7 +192,8 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
     const rowOf = new Map<string, MapRow>();
     const groups = [...brands.values()].filter((b) => b.usd > 0).map((b) => {
       brandOf.set(`b:${b.brand}`, b);
-      return { id: `b:${b.brand}`, value: b.usd, children: b.rows.map((r) => {
+      // The name's width in the header (headerParts' test at 11 px, plus the 4 px move edge).
+      return { id: `b:${b.brand}`, value: b.usd, headW: textWidth(b.brand.toUpperCase()) * 11 + 16, children: b.rows.map((r) => {
         rowOf.set(`f:${b.brand}|${r.family_key}`, r);
         return { id: `f:${b.brand}|${r.family_key}`, value: area(r) };
       }) };
@@ -248,7 +249,8 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
         || (typeof document !== 'undefined' && el === document.activeElement);
       if (!shown) { if (el.style.display !== 'none') el.style.display = 'none'; continue; }
       if (el.style.display === 'none') el.style.display = '';
-      const bandPx = n.band * v.scale;
+      const head = headBand(n, s, v.scale);
+      const bandPx = head.px;
       const r = box(n.depth === 0 ? { x: s.x, y: s.y, w: s.w, h: bandPx } : s);
       el.style.left = `${r.x}px`; el.style.top = `${r.y}px`; el.style.width = `${r.w}px`; el.style.height = `${r.h}px`;
       // Names were fitted at rest; a cell shrinking under that size fades them, the next rest refits them.
@@ -257,7 +259,10 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
         el.style.setProperty('--head-k', String(headScale(bandPx)));
         // The name rides the map's leading edge while its make runs off it, as a map keeps a street name in view.
         el.style.setProperty('--head-shift', `${Math.round(Math.min(Math.max(0, -s.x), Math.max(0, s.w - 160)))}px`);
-        el.style.opacity = String(ramp(bandPx, 4, 10));
+        const a = head.alpha * ramp(bandPx, 4, 10);
+        el.style.opacity = String(a);
+        // A hidden header takes no clicks: the families under an unshown header answer them.
+        el.style.visibility = a > 0 ? '' : 'hidden';
       } else {
         el.style.opacity = String(ramp(Math.min(s.w, s.h), 0.75, 6));
       }
@@ -570,15 +575,18 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
       const n = model.nodes[ri];
       const b = built.brandOf.get(n.id)!;
       const s = screenRect(rest, n.rect);
-      const hb = box({ x: s.x, y: s.y, w: s.w, h: n.band * rest.scale });
+      const head = headBand(n, s, rest.scale);
+      const hb = box({ x: s.x, y: s.y, w: s.w, h: head.px });
       const mm = makeMoves?.[b.brand];
       const mv = mm ? moveTextShort(mm) : '';
       const show = headerParts(b.brand.toUpperCase(), moneyShort(b.usd), mv, hb.w / headScale(hb.h));
       return <div key={b.brand}>
         <button ref={(el) => { els.current[ri] = el; }} type="button" className="brand-family-map__brand" onClick={(e) => tap(ri, true, e)}
           aria-label={`${b.brand}: ${money(b.usd)}`}
-          style={{ left: hb.x, top: hb.y, width: hb.w, height: hb.h }} title={`${b.brand}: ${money(b.usd)}${mm?.kind === 'move' ? ` · ${horizonShortLabel}: sales ${signedPct(mm.raw)} (${mm.prior.toLocaleString('en-US')} → ${mm.sold.toLocaleString('en-US')})` : ''}`}>
-          {show.name && <span className="brand-family-map__head">
+          style={{ left: hb.x, top: hb.y, width: hb.w, height: hb.h, opacity: head.alpha * ramp(head.px, 4, 10),
+            visibility: head.alpha * ramp(head.px, 4, 10) > 0 ? undefined : 'hidden', borderLeftColor: mm ? tileFill(mm) : undefined }} title={`${b.brand}: ${money(b.usd)}${mm?.kind === 'move' ? ` · ${horizonShortLabel}: sales ${signedPct(mm.raw)} (${mm.prior.toLocaleString('en-US')} → ${mm.sold.toLocaleString('en-US')})` : ''}`}>
+          {/* The name always: a header only shows where its name fits (headBand), at rest or mid-zoom. */}
+          {<span className="brand-family-map__head">
             <MakeIdentity make={b.brand} inverse compact />
             {show.move && mm && <span className={`brand-family-map__move brand-family-map__move--${mm.kind}`} style={{ backgroundColor: tileFill(mm) }}>{mv}</span>}
             {show.dollars && <span className="brand-family-map__dollars">{moneyShort(b.usd)}</span>}
@@ -590,7 +598,8 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
           const t = box(screenRect(rest, c.rect));
           // "more families" and "other models" are not a family: never colored.
           const move = moveFor(r);
-          return <div key={c.id} ref={(el) => { els.current[ci] = (el?.firstElementChild as HTMLElement | null) ?? null; }}
+          return <div key={c.id} className={r.family_key === 'more' || r.family_key === 'other' ? 'brand-family-map__rest' : undefined}
+            ref={(el) => { els.current[ci] = (el?.firstElementChild as HTMLElement | null) ?? null; }}
             onFocus={(e) => { const bounds = e.target.getBoundingClientRect(); setFocusedTile(c.id); setTooltip({ row: r, x: bounds.left, y: bounds.bottom }); }}
             onBlur={() => { setFocusedTile(null); setTooltip(null); }}
             onMouseLeave={() => setTooltip(null)}
