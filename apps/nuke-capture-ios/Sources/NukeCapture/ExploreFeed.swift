@@ -260,12 +260,13 @@ struct ExploreFeedView: View {
     @State private var moreFailure: String?
     @State private var morePaused = false
     @State private var generation = 0
+    @Environment(\.exploreChromeHidden) private var chromeHidden
+    /// The scroll offset the current direction started from (ExploreChromeScroll).
+    @State private var scrollAnchor: CGFloat = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            if loaded { tuneBar }
-            content
-        }
+        // The filter row rides at the top of the scroll, so it rolls away with Explore's bars.
+        content
         .sheet(isPresented: $showTune) {
             ExploreTuningSheet(current: tuning, sample: rawLoaded, onApply: applyTuning)
         }
@@ -297,6 +298,7 @@ struct ExploreFeedView: View {
                 NukeFeedSkeleton(message: "Finding cars for you…")
             } else if feed.isEmpty {
                 ScrollView {
+                tuneBar
                 if loadingMore {
                     ProgressView("Looking for more cars…")
                 } else if liveFailed && askFailed {
@@ -364,6 +366,7 @@ struct ExploreFeedView: View {
                 .refreshable { await load(bypassCache: true) }
             } else {
                 ScrollView {
+                    tuneBar
                     LazyVStack(spacing: NukeSpace.xl) {
                         if let missingSource {
                             HStack(spacing: NukeSpace.sm) {
@@ -410,6 +413,16 @@ struct ExploreFeedView: View {
                     .padding(.top, NukeSpace.sm)
                 }
                 .refreshable { await load(bypassCache: true) }
+                .onScrollGeometryChange(for: ExploreChromeScroll.Reading.self, of: {
+                    .init(offset: $0.contentOffset.y + $0.contentInsets.top, inset: $0.contentInsets.top)
+                }) { old, new in
+                    // Hiding or showing the bars changes the scroll's top inset, which moves the offset with no
+                    // finger on the glass; re-anchor there instead of reading it as a scroll (no flapping).
+                    guard old.inset == new.inset else { scrollAnchor = new.offset; return }
+                    let next = ExploreChromeScroll.step(hidden: chromeHidden.wrappedValue, anchor: scrollAnchor, offset: new.offset)
+                    scrollAnchor = next.anchor
+                    if next.hidden != chromeHidden.wrappedValue { chromeHidden.wrappedValue = next.hidden }
+                }
                 .sheet(item: $drill) { d in ExploreCardDrillSheet(drill: d, lot: lots[d.item.id]) }
                 .navigationDestination(item: $openVehicle) { v in
                     // The same push Explore's other cards make (ExploreView's VehicleHeaderRow destination).
@@ -988,5 +1001,28 @@ struct ExploreSourceDoor: View {
         ExploreDoor(kind: .source, item: item, open: onDrill) {
             if let url = item.sourceLogoURL { NukeSourceLogo(url: url, name: item.source) } else { NukePill(text: item.source) }
         }
+    }
+}
+
+/// When Browse's scroll rolls Explore's bars away. Scrolling down 12 pt or more past the top band hides them;
+/// scrolling up 12 pt or more from the deepest point, or returning to the top band, brings them back. The anchor
+/// is the turning point the current direction is measured from, so slow scrolls count the same as fast ones.
+enum ExploreChromeScroll {
+    static let topBand: CGFloat = 60
+    static let threshold: CGFloat = 12
+
+    struct Reading: Equatable {
+        let offset: CGFloat
+        let inset: CGFloat
+    }
+
+    static func step(hidden: Bool, anchor: CGFloat, offset: CGFloat) -> (hidden: Bool, anchor: CGFloat) {
+        if offset <= topBand { return (false, offset) }
+        if hidden {
+            let deepest = max(anchor, offset)
+            return deepest - offset >= threshold ? (false, offset) : (true, deepest)
+        }
+        let shallowest = min(anchor, offset)
+        return offset - shallowest >= threshold ? (true, offset) : (false, shallowest)
     }
 }

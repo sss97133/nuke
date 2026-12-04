@@ -1,0 +1,50 @@
+import XCTest
+
+/// Browse rolls Explore's top bar and the tab bar away while scrolling down the cards and brings them back on the
+/// way up (ExploreChromeScroll). Read-only local fixtures.
+final class BrowseChromeScrollUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
+
+    func testBarsRollAwayOnScrollDownAndReturnOnScrollUp() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor",
+                               "-explore.tuning.v1", "reset", "-explore.preferences.v1", "reset",
+                               "-explore.signals.upload", "NO"]
+        app.launchEnvironment = ["NUKE_DEBUG_EXPLORE_MODE": "feed", "NUKE_FIXTURE_SCENARIO": "browse-paging"]
+        app.launch()
+        waitForForeground(app)
+        XCTAssertTrue(app.staticTexts["Fixture page 0"].waitForExistence(timeout: 20), app.debugDescription)
+
+        let sections = app.buttons["explore.sections"]
+        let tab = app.tabBars.buttons["Explore"]
+        XCTAssertTrue(sections.waitForExistence(timeout: 5) && sections.isHittable, app.debugDescription)
+        XCTAssertTrue(tab.exists && tab.isHittable, app.debugDescription)
+        shot(app, "1-top")
+
+        app.swipeUp()
+        XCTAssertTrue(waitUntil { !(sections.exists && sections.isHittable) }, "top bar stayed after scrolling down")
+        XCTAssertTrue(waitUntil { !(tab.exists && tab.isHittable) }, "tab bar stayed after scrolling down")
+        shot(app, "2-scrolled-down")
+
+        app.swipeDown()
+        XCTAssertTrue(waitUntil { sections.exists && sections.isHittable }, "top bar did not come back on scroll up")
+        XCTAssertTrue(waitUntil { tab.exists && tab.isHittable }, "tab bar did not come back on scroll up")
+        shot(app, "3-scrolled-up")
+    }
+
+    private func waitUntil(_ timeout: TimeInterval = 3, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        return condition()
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+}
