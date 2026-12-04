@@ -6,15 +6,19 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
     /// Save is in the vehicle's shared action rail and, after scrolling, its
     /// native actions menu. Neither route may change which vehicle is being saved.
     private func profileSave(in app: XCUIApplication) -> XCUIElement {
-        let save = app.buttons["Save to collection"].firstMatch
+        let save = app.buttons["vehicle.save"].firstMatch
         for _ in 0..<5 {
-            if save.waitForExistence(timeout: 2), save.isHittable { return save }
+            if waitForHittable(save, timeout: 2) { return save }
+            let reveal = app.buttons["vehicle.reveal-controls"]
+            if reveal.exists, reveal.isHittable { reveal.tap() }
             let actions = app.buttons["vehicle.actions-menu"].firstMatch
             if actions.exists, actions.isHittable {
                 actions.tap()
-                if save.waitForExistence(timeout: 2), save.isHittable { return save }
+                if waitForHittable(save, timeout: 2) { return save }
             }
-            app.swipeDown()
+            // The shared action rail is below the hero. At the top, swiping
+            // downward cannot reveal it and never exposes the compact menu.
+            app.swipeUp()
         }
         XCTFail("The current vehicle's Save action was not reachable", file: #filePath, line: #line)
         return save

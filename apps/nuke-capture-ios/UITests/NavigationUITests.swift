@@ -27,15 +27,17 @@ final class NavigationUITests: XCTestCase {
         let vehicle = app.staticTexts["1973 Fixture Coupe"].firstMatch
         waitForForegroundAndElement(app, vehicle)
         vehicle.tap()
-        let timeline = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Build timeline")).firstMatch
-        for _ in 0..<12 {
-            if timeline.exists && timeline.isHittable { break }
-            app.swipeUp()
-        }
-        XCTAssertTrue(timeline.isHittable); timeline.tap()
+        // The barcode now sits below the hero. Wait for its asynchronous read
+        // before scrolling, otherwise the first swipe passes its new position.
+        let timeline = app.buttons["vehicle.history-barcode"]
+        waitForForegroundAndElement(app, timeline)
+        XCTAssertTrue(waitForHittable(timeline)); timeline.tap()
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0)
-        let day = app.descendants(matching: .any).matching(identifier: "timeline.day.\(f.string(from: Date()))").firstMatch
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar.current; f.timeZone = TimeZone.current
+        // Only populated, in-range days have the button trait. An inactive
+        // future square must not count as successful day navigation.
+        let day = app.buttons["timeline.day.\(f.string(from: Date()))"]
         waitForForegroundAndElement(app, day, retap: timeline)
         day.tap()
         return app
@@ -256,7 +258,7 @@ final class NavigationUITests: XCTestCase {
         row.tap()
         let profile = app.descendants(matching: .any).matching(identifier: "garage.vehicle.profile.00000000-0000-4000-8000-00000000c001").firstMatch
         XCTAssertTrue(profile.waitForExistence(timeout: 10), "the primary row must open the actual vehicle profile")
-        XCTAssertTrue(app.staticTexts["1973 FIXTURE COUPE"].firstMatch.waitForExistence(timeout: 10), "the profile must load the vehicle identity, not only mount its destination")
+        waitForVehicleIdentity(app, year: 1973, make: "Fixture", model: "Coupe")
         XCTAssertTrue(app.staticTexts["No photos available on this profile"].waitForExistence(timeout: 5), "a successful empty gallery must explain why uploaded photos may not appear here yet")
         XCTAssertFalse(app.staticTexts["Couldn't load photos"].exists, "an empty gallery is a successful read, not a load failure")
         XCTAssertFalse(app.buttons["Open the vehicle profile"].exists, "the Garage must not insert a jobs screen before the profile")

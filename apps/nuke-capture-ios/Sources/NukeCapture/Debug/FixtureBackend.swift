@@ -39,7 +39,10 @@ enum FixtureBackend {
     static let dayMode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_DAY_MODE"] ?? ""
     static let journeyDay: String = {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0)
+        // Match the calendar's local day; UTC tomorrow can still be an inactive
+        // future square on a simulator west of UTC.
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar.current; f.timeZone = TimeZone.current
         return f.string(from: Date())
     }()
     private static let dayReadLock = NSLock()
@@ -312,6 +315,8 @@ enum FixtureBackend {
         "work_order_facility_reservations_read", "work_order_operations_read", "vehicle_work_orders_read",
         "listing_work_plan_read", "open_requirements_read", "provider_profile_read", "provider_job_record_read",
         "compute_vehicle_investment_proof", "vehicle_testimony_summary", "resolve_vehicle_identity_marks",
+        // Cited identity artwork is an invoker-rights reader, not testimony intake.
+        "vehicle_identity_artwork",
         "my_contact_requests", "contact_thread_read", "my_signature_queue", "my_work_orders", "my_identity_read",
         "work_order_statement_read", "facility_read", "my_vouches_read", "user_org_relations",
         // The vehicle screen's Comment summary section: a stable read-only SQL function, never a write.
@@ -596,6 +601,7 @@ enum FixtureBackend {
     private static func reader(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         let signedIn = persona != .visitor
         switch name {
+        case "vehicle_identity_artwork": return ok(#"{"marks":[]}"#)
         case "vehicle_working_concept_media": return (200, WorkingConceptFixtures.manifest(args))
         case "vehicle_working_concepts":
             let conceptVehicle = (args["p_vehicle_id"] as? String)?.lowercased()

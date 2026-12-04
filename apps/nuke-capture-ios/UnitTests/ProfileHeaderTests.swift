@@ -9,6 +9,18 @@ import XCTest
 @testable import NukeCapture
 
 final class ProfileHeaderTests: XCTestCase {
+    func testIdentityArtworkFixtureIsReadOnlyAndDecodes() throws {
+        XCTAssertTrue(FixtureBackend.isReader("vehicle_identity_artwork"))
+        XCTAssertFalse(FixtureBackend.isReader("vehicle_unknown_write"))
+        var request = URLRequest(url: FixtureBackend.baseURL.appendingPathComponent("rest/v1/rpc/vehicle_identity_artwork"))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["p_vehicle_id": FixtureBackend.navigationVehicleId])
+        let (status, body) = FixtureBackend.respond(request)
+        XCTAssertEqual(status, 200)
+        let artwork = try JSONDecoder().decode(IdentityArtworkRead.self, from: body)
+        XCTAssertTrue(artwork.marks.isEmpty)
+    }
+
     private func signals(_ json: String) throws -> ProducerSignals {
         try JSONDecoder().decode(ProducerSignals.self, from: Data(json.utf8))
     }

@@ -7,7 +7,7 @@ final class InvestmentEvidenceUITests: XCTestCase {
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": scenario, "NUKE_DEBUG_VEHICLE_ID": "00000000-0000-4000-8000-00000000c001"]
         app.launch()
-        waitForForegroundAndElement(app, app.staticTexts["1973 FIXTURE COUPE"].firstMatch)
+        waitForVehicleIdentity(app, year: 1973, make: "Fixture", model: "Coupe")
         return app
     }
     private func reveal(_ element: XCUIElement, app: XCUIApplication) {
