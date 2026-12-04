@@ -30,13 +30,13 @@ final class BrowseCardFitUITests: XCTestCase {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "browse-\(landscape ? "side" : "upright")"; shot.lifetime = .keepAlways; add(shot)
 
-        // The filter is in the bar, grouped with search (side by side, or stacked in a trailing column), above the card.
+        // The filter is grouped with search (in the bar, the system column or Explore's rail), never on its own row.
         let search = app.buttons["Search"].firstMatch
         if search.exists {
             XCTAssertLessThan(hypot(tune.frame.midX - search.frame.midX, tune.frame.midY - search.frame.midY), 80,
                               "filter \(tune.frame) is not beside search \(search.frame)")
         }
-        XCTAssertLessThanOrEqual(tune.frame.maxY, card.frame.minY + 1, "the filter sits on a row under the bar")
+        XCTAssertFalse(tune.frame.intersects(card.frame), "the filter sits on the card: \(tune.frame)")
 
         // A whole card fits between the bar and the tab bar.
         let screen = window.frame
@@ -52,7 +52,8 @@ final class BrowseCardFitUITests: XCTestCase {
         if save.exists { XCTAssertFalse(card.frame.intersects(save.frame), "Save over the card: \(save.frame)") }
         // Never above life size (6.04 pt/mm × 63 mm on a 460 ppi, 3× phone), and pinned to the leading edge.
         XCTAssertLessThanOrEqual(card.frame.width, 381)
-        XCTAssertLessThan(card.frame.minX - screen.minX, 40, "the card is not on the leading edge: \(card.frame)")
+        // (A status column may sit on the leading side of a screen turned the other way, so measure by halves.)
+        XCTAssertLessThan(card.frame.midX, screen.midX, "the card is not on the leading side: \(card.frame)")
     }
 
     private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {

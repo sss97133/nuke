@@ -20,18 +20,19 @@ final class BrowseRailUITests: XCTestCase {
         let save = app.buttons["Save to collection"].firstMatch
         let comments = app.buttons["Comments"].firstMatch
         XCTAssertTrue(save.isHittable && comments.isHittable, app.debugDescription)
-        let pager = app.descendants(matching: .any)["explore-card-pager"].firstMatch
-        XCTAssertTrue(pager.exists, app.debugDescription)
+        // The card itself; its art window is the upper part of the face, where the photos page.
+        let card = app.otherElements["trading-card-\(frame)"].firstMatch
+        XCTAssertTrue(card.exists, app.debugDescription)
         for action in [save, comments, follow] {
-            XCTAssertFalse(pager.frame.intersects(action.frame), "Actions sit off the art: \(action.frame) over \(pager.frame)")
+            XCTAssertFalse(card.frame.intersects(action.frame), "Actions sit off the card: \(action.frame) over \(card.frame)")
         }
         func swipe(_ dx: CGFloat = -180) {
             // Start on the art's trailing side, where the page marks ride, leaving room for the 180 pt drag.
-            let at = CGVector(dx: dx < 0 ? 0.85 : 0.3, dy: 0.5)
-            let startPoint = CGPoint(x: pager.frame.minX + pager.frame.width * at.dx, y: pager.frame.midY)
+            let at = CGVector(dx: dx < 0 ? 0.85 : 0.3, dy: 0.35)
+            let startPoint = CGPoint(x: card.frame.minX + card.frame.width * at.dx, y: card.frame.minY + card.frame.height * at.dy)
             let endPoint = CGPoint(x: startPoint.x + dx, y: startPoint.y)
             XCTAssertTrue(app.frame.contains(startPoint) && app.frame.contains(endPoint), "The rail stroke must stay inside the app window.")
-            let start = pager.coordinate(withNormalizedOffset: at)
+            let start = card.coordinate(withNormalizedOffset: at)
             if dx > 0 {
                 start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)),
                             withVelocity: .fast, thenHoldForDuration: 0)

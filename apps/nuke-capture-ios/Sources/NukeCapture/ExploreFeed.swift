@@ -261,6 +261,7 @@ struct ExploreFeedView: View {
     @State private var morePaused = false
     @State private var generation = 0
     @Environment(\.exploreChromeHidden) private var chromeHidden
+    @Environment(\.exploreTuneRequests) private var tuneRequests
     /// The scroll offset the current direction started from (ExploreChromeScroll).
     @State private var scrollAnchor: CGFloat = 0
     /// When the bars last flipped (system uptime, seconds); they hold for ExploreChromeScroll.settle after it.
@@ -280,6 +281,7 @@ struct ExploreFeedView: View {
                 ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
             }
         }
+        .onChange(of: tuneRequests) { _, _ in showTune = true }
         .sheet(isPresented: $showTune) {
             ExploreTuningSheet(current: tuning, sample: rawLoaded, onApply: applyTuning)
         }
@@ -411,7 +413,7 @@ struct ExploreFeedView: View {
                                              finishFresh: finish?.fresh == true,
                                              onDrill: openDrill, onOpenProfile: openProfile,
                                              onOpenDiscussion: { discussion = $0 }, onChoice: choose,
-                                             onWhy: openWhy)
+                                             onWhy: openWhy, onCohort: { openCohort = $0 })
                                 .onAppear {
                                     recordShown(item)
                                     prefetch(after: idx)

@@ -25,8 +25,10 @@ enum ExploreCardSize {
         ppi(idiom: idiom, nativeScale: nativeScale) / max(nativeScale, 1) / 25.4
     }
 
-    /// The least room beside the card that holds the actions as a labelled column; narrower, they go beneath it.
-    static let perimeterColumn: CGFloat = 72
+    /// The least room beside the card for the actions' glass capsule (50 pt and its gap); narrower, they go beneath it.
+    static let perimeterColumn: CGFloat = 64
+    /// The least further room for the card's back (its price analysis) beside the capsule.
+    static let perimeterTiles: CGFloat = 240
 
     /// The card's width in points inside `box` (the visible space between the bars, less the row's margins):
     /// life size when the box holds it, otherwise the largest whole card that fits. Height is width × 88/63.
