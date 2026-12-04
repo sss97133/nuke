@@ -10,21 +10,19 @@ import type { GeometryCollection, Topology } from 'topojson-specification';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './maplibreWorker';
 import { zipBounds } from './oneMapService';
-import { type CohortQuery, type ListingArea, type ListingCohort, states } from './listingQuery';
+import {
+  type CohortQuery,
+  countBand,
+  countBands,
+  type ListingArea,
+  type ListingCohort,
+  states,
+} from './listingQuery';
 
 import { areaBaseStyle } from './areaBaseStyle';
 
 const layers = { state: 'states', county: 'counties', zip: 'zctas' } as const;
 const fields = { state: 'usps', county: 'fips', zip: 'zcta' } as const;
-// A national count can be tens of thousands, while a narrow ZIP cohort can contain one.
-const countBands = [
-  { label: '1–4', max: 5 },
-  { label: '5–19', max: 20 },
-  { label: '20–99', max: 100 },
-  { label: '100–999', max: 1000 },
-  { label: '1k–9.9k', max: 10000 },
-  { label: '10k+', max: Infinity },
-];
 function listingStyle(container: HTMLElement): StyleSpecification {
   const base = areaBaseStyle(container);
   return {
@@ -115,6 +113,7 @@ type Props = {
   data: ListingCohort | null;
   initialCamera?: Camera;
   onCamera: (camera: Camera) => void;
+  onPainted: () => void;
   onArea: (level: NonNullable<ListingCohort['area_level']>, area: ListingArea) => void;
 };
 export default function ListingCanvas(props: Props) {
@@ -147,6 +146,14 @@ export default function ListingCanvas(props: Props) {
     mapRef.current = map;
     map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
     map.on('style.load', () => setLoadedMap(map));
+    const firstGeography = () => {
+      if (
+        mapRef.current !== map || !map.getLayer('land') || !map.queryRenderedFeatures({ layers: ['land'] }).length
+      ) return;
+      map.off('render', firstGeography);
+      callbacks.current.onPainted();
+    };
+    map.on('render', firstGeography);
     map.on('moveend', () => {
       const c = map.getCenter();
       callbacks.current.onCamera({ lng: c.lng, lat: c.lat, zoom: map.getZoom() });
@@ -200,7 +207,7 @@ export default function ListingCanvas(props: Props) {
     const data = props.data;
     const palette = getComputedStyle(map.getContainer());
     const fills = countBands.map((_, i) => palette.getPropertyValue('--lm-fill-' + i).trim());
-    const fillFor = (count: number) => fills[countBands.findIndex((b) => count < b.max)];
+    const fillFor = (count: number) => fills[countBand(count)];
     const level = data?.area_level ?? (p_zip ? 'zip' : p_county ? 'county' : 'state');
     for (const key of Object.keys(layers)) {
       const v = key === level ? 'visible' : 'none';
@@ -243,7 +250,7 @@ export default function ListingCanvas(props: Props) {
     map.setPaintProperty(level + '-fill', 'fill-color', color);
   }, [loadedMap, props.data, p_state, p_county, p_zip]);
   return (
-    <div className='lm-map'>
+    <div className='lm-map-content'>
       <div className='lm-canvas' ref={container} aria-label='Map of listing areas' />
       {warning && <p className='lm-map-note' role='status'>{warning}</p>}
       {props.data?.area_level && (

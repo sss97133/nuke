@@ -357,3 +357,14 @@ export async function readListingCohort(
   cache.set(key, { expires: Date.now() + 60_000, value });
   return value;
 }
+
+// A national count can be tens of thousands, while a narrow ZIP cohort can contain one.
+export const countBands = [
+  { label: '1–4', max: 5 },
+  { label: '5–19', max: 20 },
+  { label: '20–99', max: 100 },
+  { label: '100–999', max: 1000 },
+  { label: '1k–9.9k', max: 10000 },
+  { label: '10k+', max: Infinity },
+];
+export const countBand = (count: number) => countBands.findIndex((b) => count < b.max);

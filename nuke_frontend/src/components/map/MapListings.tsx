@@ -20,6 +20,7 @@ import {
 } from './listingQuery';
 import { useViewHistory } from '../../hooks/useViewHistory';
 import { viewedMembers } from './listingQuery';
+import StateOverview from './StateOverview';
 import type { Camera } from './ListingCanvas';
 import './map-listings.css';
 const ListingCanvas = lazy(() => import('./ListingCanvas'));
@@ -86,6 +87,7 @@ const dateString = (s: string) => s.slice(0, 10);
 export default function MapListings() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
+  const viewKey = location.key + location.search;
   const decoded = useMemo(() => {
     try {
       return { query: listingQueryFromParams(params), error: '' };
@@ -105,6 +107,7 @@ export default function MapListings() {
   const [searchError, setSearchError] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [canvasPainted, setCanvasPainted] = useState(false);
   const data = key && receipt?.key === key ? receipt.data : null;
   const failure = decoded.error || (key && error?.key === key ? error.message : '');
   const queryRef = useRef(query);
@@ -124,18 +127,18 @@ export default function MapListings() {
       });
     return () => ctl.abort();
   }, [key, offset, attempt, localMembers]);
-  const camera = useMemo(() => restoreCamera(location.key), [location.key]);
+  const camera = useMemo(() => restoreCamera(viewKey), [viewKey]);
   const [lastCamera, setLastCamera] = useState<{ key: string; camera: Camera } | null>(null);
-  const activityCamera = lastCamera?.key === location.key ? lastCamera.camera : camera;
+  const activityCamera = lastCamera?.key === viewKey ? lastCamera.camera : camera;
   useEffect(() => {
     if (!data || !scroll.current) return;
     try {
       const saved = JSON.parse(sessionStorage.getItem('map-listing-scroll') ?? 'null');
-      scroll.current.scrollTop = saved?.key === location.key ? saved.top : 0;
+      scroll.current.scrollTop = saved?.key === viewKey ? saved.top : 0;
     } catch {
       scroll.current.scrollTop = 0;
     }
-  }, [location.key, data]);
+  }, [viewKey, data]);
   function apply(q: CohortQuery, page = 0) {
     setSearchError('');
     setSearch('');
@@ -354,20 +357,30 @@ export default function MapListings() {
           {q.p_coarse_only && <button onClick={() => remove('p_coarse_only')}>{subset} ×</button>}
         </div>
       </div>
-      <Suspense fallback={<div className='lm-map' />}>
-        <ListingCanvas
-          query={q}
-          data={data}
-          initialCamera={camera}
-          onArea={chooseArea}
-          onCamera={(c) => {
-            setLastCamera({ key: location.key, camera: c });
-            try {
-              sessionStorage.setItem('map-listing-camera', JSON.stringify({ key: location.key, camera: c }));
-            } catch { /* Optional. */ }
-          }}
-        />
-      </Suspense>
+      <div className='lm-map'>
+        <Suspense fallback={null}>
+          <ListingCanvas
+            query={q}
+            data={data}
+            initialCamera={camera}
+            onPainted={() => setCanvasPainted(true)}
+            onArea={chooseArea}
+            onCamera={(c) => {
+              setLastCamera({ key: viewKey, camera: c });
+              try {
+                sessionStorage.setItem('map-listing-camera', JSON.stringify({ key: viewKey, camera: c }));
+              } catch { /* Optional. */ }
+            }}
+          />
+        </Suspense>
+        {!canvasPainted && !q.p_state && !q.p_county && !q.p_zip && !q.p_city && !q.p_coarse_only && !camera &&
+          (
+            <StateOverview
+              areas={data?.areas}
+              onChoose={(area) => chooseArea('state', area)}
+            />
+          )}
+      </div>
       <section
         className='lm-results'
         aria-label='Listing results'
@@ -376,7 +389,7 @@ export default function MapListings() {
           try {
             sessionStorage.setItem(
               'map-listing-scroll',
-              JSON.stringify({ key: location.key, top: e.currentTarget.scrollTop }),
+              JSON.stringify({ key: viewKey, top: e.currentTarget.scrollTop }),
             );
           } catch { /* Optional. */ }
         }}
