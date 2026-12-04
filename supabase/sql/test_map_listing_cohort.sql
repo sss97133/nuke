@@ -18,17 +18,17 @@ CREATE TABLE public.vehicles(
  is_public boolean DEFAULT true,deleted_at timestamptz,merged_into_vehicle_id uuid,status text,listing_kind text,
  listing_url text,listing_source text,listing_location text,listing_location_source text,listing_location_confidence numeric,listing_location_observed_at timestamptz,
  listing_posted_at timestamptz,country text,primary_image_url text,asking_price numeric);
-CREATE TABLE public.vehicle_location_observations(id uuid PRIMARY KEY, vehicle_id uuid,source_type text,confidence numeric,country_code text,region_code text,county_fips text,zcta text,city text,precision text,source_url text,source_platform text,observed_at timestamptz);
+CREATE TABLE public.vehicle_location_observations(id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id),source_type text,confidence numeric,country_code text,region_code text,county_fips text,zcta text,city text,precision text,source_url text,source_platform text,observed_at timestamptz);
 CREATE TABLE public.vehicle_events AS
  SELECT '50000000-0000-0000-0000-000000000005'::uuid AS vehicle_id,'https://list.test/5'::text AS source_url,
    '{"listing_posted_at":"2026-11-26T11:04:00Z"}'::jsonb AS metadata,false AS source_suspect,NULL::uuid AS duplicate_of_event_id;
-CREATE TABLE public.vehicle_place_search(vehicle_id uuid PRIMARY KEY,observation_id uuid, state_code text, county_fips text,
+CREATE TABLE public.vehicle_place_search(vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id),observation_id uuid REFERENCES public.vehicle_location_observations(id), state_code text, county_fips text,
  zcta text,city text,place_precision text,listing_url text,source_platform text,observed_at timestamptz);
 CREATE TABLE public.us_states(usps text PRIMARY KEY,fips text,name text);
 CREATE TABLE public.us_county_boundaries(fips text PRIMARY KEY,name text);
 CREATE TABLE public.mv_model_family_names(make_l text,model_l text,family text,family_id uuid,PRIMARY KEY(make_l,model_l));
 CREATE TABLE public.canonical_models(id uuid PRIMARY KEY,year_start int,year_end int,body_styles text[]);
-CREATE TABLE public.vehicle_images_public(id uuid PRIMARY KEY,vehicle_id uuid,thumbnail_url text,medium_url text,image_url text,
+CREATE TABLE public.vehicle_images_public(id uuid PRIMARY KEY,vehicle_id uuid REFERENCES public.vehicles(id),thumbnail_url text,medium_url text,image_url text,
  is_external boolean,user_id uuid,is_sensitive boolean,eligible boolean,source_url text);
 CREATE FUNCTION public.vehicle_image_gallery_eligible(public.vehicle_images_public) RETURNS boolean LANGUAGE sql AS $$SELECT ($1).eligible$$;
 INSERT INTO public.us_states VALUES ('CO','08','Colorado'),('CA','06','California');
