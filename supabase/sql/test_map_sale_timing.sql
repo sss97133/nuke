@@ -1,0 +1,78 @@
+-- Run in an EMPTY disposable database. Local fixture views supply synthetic testimony.
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+ IF to_regclass('public.vehicles') IS NOT NULL OR current_database()='postgres' THEN
+   RAISE EXCEPTION 'This fixture requires an empty disposable database';
+ END IF;
+END $$;
+DO $$ DECLARE r text; BEGIN
+ FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+   IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=r) THEN EXECUTE format('CREATE ROLE %I',r); END IF;
+ END LOOP;
+END $$;
+CREATE TABLE fixture_options(ready_at timestamptz, conflict boolean, quantity int);
+INSERT INTO fixture_options VALUES (null,false,7);
+CREATE VIEW public.vehicles AS SELECT md5(i::text)::uuid AS id,1975 AS year,'Chevrolet'::text AS make,
+ 'Pickup '||i AS model,i<>6 AS is_public,NULL::timestamptz AS deleted_at,NULL::text AS listing_kind,
+ NULL::uuid AS merged_into_vehicle_id,NULL::text AS status FROM fixture_options,generate_series(1,quantity) i;
+CREATE VIEW public.map_listing_walk AS SELECT true AS singleton,ready_at FROM fixture_options;
+CREATE VIEW public.timing_fixture AS SELECT md5(i::text)::uuid AS id,'CO'::text AS state,NULL::text AS county_fips,
+ NULL::text AS zip,'Alamosa'::text AS city,'city'::text AS place_precision,'listing_location_text'::text AS place_basis,
+ CASE WHEN i=7 THEN 'classified' ELSE 'bat' END AS source,'https://lot.test/item/'||i AS listing_url,
+ CASE WHEN i<>5 THEN '2020-11-23 13:05Z'::timestamptz END AS posted_at,NULL::timestamptz AS observed_at
+ FROM fixture_options,generate_series(1,quantity) i;
+CREATE FUNCTION public.map_listing_members(text,text,text,text,text,text,int,int,timestamptz,timestamptz)
+RETURNS SETOF public.timing_fixture LANGUAGE sql AS $$
+ SELECT * FROM public.timing_fixture WHERE ($1 IS NULL OR state=$1) AND ($9 IS NULL OR posted_at>=$9)
+ AND ($10 IS NULL OR posted_at<$10)
+$$;
+CREATE FUNCTION public.map_listing_url_key(text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+ SELECT regexp_replace(regexp_replace($1,'^https?://(www\.)?','','i'),'/+$','')
+$$;
+CREATE VIEW public.auction_events_canonical AS SELECT md5(('a'||i)::text)::uuid AS id,md5(i::text)::uuid AS vehicle_id,
+ 'bat'::text AS source,CASE WHEN i=7 THEN 'https://lot.test/other' ELSE 'https://www.lot.test/item/'||i||'/' END AS source_url,
+ '2020-11-30 12:00Z'::timestamptz AS auction_end_date,
+ CASE WHEN i=2 THEN 'reserve_not_met' WHEN i=3 THEN 'no_sale' ELSE 'sold' END AS outcome,
+ 50000::numeric AS winning_bid,CASE WHEN i=4 THEN 'CAD' ELSE 'USD' END AS currency_code,
+ false AS price_basis_conflict,50000::numeric AS hammer_price FROM generate_series(1,7) i;
+CREATE VIEW public.vehicle_events AS SELECT md5('conflict')::uuid AS id,md5('1')::uuid AS vehicle_id,
+ 'https://lot.test/item/1'::text AS source_url,NULL::uuid AS duplicate_of_event_id,NULL::text AS identity_check,
+ NULL::text[] AS source_suspect,'no_sale'::text AS sale_outcome,'https://lot.test/item/1'::text AS sale_outcome_source_url,
+ null::text AS sale_truth_role,'unsold'::text AS event_status,NULL::text AS price_verification,NULL::numeric AS final_price,NULL::timestamptz AS sold_at,
+ NULL::text AS sold_at_precision,NULL::text AS currency_code,NULL::boolean AS price_basis_conflict,NULL::numeric AS hammer_price
+ FROM fixture_options WHERE conflict;
+CREATE FUNCTION public.vehicle_event_comp_excluded(uuid,text[]) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+CREATE FUNCTION public.record_is_quarantined(text,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+CREATE FUNCTION public.vehicle_event_low_trust(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+\ir ../migrations/20261205002000_map_sale_timing.sql
+SET ROLE anon;
+DO $$ BEGIN IF map_sale_timing()->>'status'<>'indexing' THEN RAISE EXCEPTION 'unfinished index'; END IF; END $$;
+RESET ROLE;
+UPDATE fixture_options SET ready_at=now();
+SET ROLE anon;
+DO $$ DECLARE r jsonb; b jsonb; BEGIN
+ r:=map_sale_timing('{"p_state":"CO","p_coarse_only":true}');
+ SELECT value INTO b FROM jsonb_array_elements(r->'buckets') WHERE value->>'bucket'='1';
+ IF (r->>'total')::int IS DISTINCT FROM 6 OR (b->>'listings')::int IS DISTINCT FROM 5 OR (b->>'known')::int<>3 OR (b->>'sold')::int<>2
+ OR (b->>'priced')::int<>1 OR (b->>'hammer')::numeric<>50000 OR (b->>'days')::numeric<>7
+ OR (b->>'sold_share')::numeric<>66.7 THEN RAISE EXCEPTION 'cohort mismatch %',r; END IF;
+ r:=map_sale_timing('{}','weekday',NULL,'sold_share',1);
+ IF jsonb_array_length(r->'records')<>3 THEN RAISE EXCEPTION 'wrong denominator records %',r; END IF;
+ r:=map_sale_timing('{}','month','classified','listings',11);
+ IF r->>'total'<>'1' OR r#>>'{records,0,outcome}' IS NOT NULL THEN RAISE EXCEPTION 'wrong sale borrowed'; END IF;
+ IF map_sale_timing('{}','weekday',NULL,'listings',1,0,'old')->>'status'<>'changed' THEN RAISE EXCEPTION 'stale snapshot'; END IF;
+ r:=map_sale_timing('{"p_posted_from":"2020-12-01"}');
+ IF r->>'total'<>'0' THEN RAISE EXCEPTION 'wrong posted window'; END IF;
+END $$;
+RESET ROLE;
+UPDATE fixture_options SET conflict=true;
+SET ROLE anon;
+DO $$ DECLARE r jsonb; BEGIN
+ r:=map_sale_timing('{}','weekday',NULL,'hammer',1);
+ IF jsonb_array_length(r->'records')<>0 THEN RAISE EXCEPTION 'contradicted result leaked'; END IF;
+END $$;
+RESET ROLE;
+UPDATE fixture_options SET quantity=2005;
+SET ROLE anon;
+DO $$ BEGIN IF map_sale_timing()->>'status'<>'narrow_search' THEN RAISE EXCEPTION 'truncated comparison'; END IF; END $$;
+RESET ROLE;
