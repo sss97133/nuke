@@ -15,3 +15,12 @@ UPDATE public.card_frame_zones
        reasoning = 'Whether bidding is open, closed or an ask changes what every figure on the face means; the mark says it before the number is read.',
        run_id = 'card-state-zone-reads-marks-20261204'
  WHERE frame_key = '*' AND zone_key = 'state';
+
+-- The make zone (20261204093000) named hero_make_heat as its reader, which anon cannot select (42501, 2026-12-04), so
+-- the panel could print no figure. get_make_market_stats(p_make) is anon-executable (0.26 s for Pontiac) and returns
+-- the make's listing count, sell-through and its models by count.
+UPDATE public.card_frame_zones
+   SET conversion = 'The make''s wordmark; a tap opens the make: how many of its listings Nuke holds, the share that sold, and its models by count, each opening that model.',
+       reader = 'vehicles.make; get_make_market_stats(p_make) (total_listings, sell_through_pct, top_models[].count)',
+       run_id = 'card-state-zone-reads-marks-20261204'
+ WHERE frame_key = '*' AND zone_key = 'make';
