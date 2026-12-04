@@ -67,6 +67,9 @@ or wrong, correct this table in your next pull request.
   facet, labor, harness). A reason with no live row runs every stage. No row is seeded yet.
 - `model_fold_tick_runs.reasons`, `.stages`, `.stage_ms`: what each fold was asked for, what it ran and the ms per stage.
 
+First rule row (`20261204234500`): reason `labor_logic_key` (written only by `vehicle_labor_appraisal_enqueue`) runs the labor
+stage only. This vehicle went `dead` at 23:29 UTC on its fifth attempt under that reason, before the row landed.
+
 Before a rule row that skips a stage is written, read `stage_ms` for this vehicle. `model_fold_absorb_signals` replaces
 `reasons` when it re-pends a `done` or `dead` row and merges them while the row is still pending, so during a fold the
 array holds the reasons since the last completed fold; on a `done` row it is the last fold's reasons, not pending work.

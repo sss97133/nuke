@@ -249,4 +249,16 @@ SELECT (md5(pg_get_functiondef('public.model_fold_one(uuid,uuid,jsonb,uuid[])'::
 \else
   DO $$ BEGIN RAISE EXCEPTION '9: second run changed the body'; END $$;
 \endif
+-- 10. The first seeded rule (20261204234500): labor_logic_key alone runs invalidate and labor; with another reason, every stage.
+\ir ../migrations/20261204234500_model_fold_stage_rule_labor_logic_key.sql
+\ir ../migrations/20261204234500_model_fold_stage_rule_labor_logic_key.sql
+UPDATE public.model_fold_work SET reasons = '{labor_logic_key}' WHERE vehicle_id = '00000000-0000-0000-0000-000000000001';
+DO $$ DECLARE s text; BEGIN
+  s := public.t_fold('00000000-0000-0000-0000-000000000001');
+  IF s <> 'invalidate,labor' THEN RAISE EXCEPTION '10: stages %', s; END IF;
+  UPDATE public.model_fold_work SET reasons = '{labor_logic_key,vehicle_observations_insert}' WHERE vehicle_id = '00000000-0000-0000-0000-000000000001';
+  s := public.t_fold('00000000-0000-0000-0000-000000000001');
+  IF s <> 'invalidate,decode,membership,grade,facet,labor,harness' THEN RAISE EXCEPTION '10b: stages %', s; END IF;
+  IF (SELECT count(*) FROM public.model_fold_stage_rules WHERE retired_at IS NULL) <> 1 THEN RAISE EXCEPTION '10c: live rule rows'; END IF;
+END $$;
 \echo 'test_model_fold_stage_rules: all assertions passed'
