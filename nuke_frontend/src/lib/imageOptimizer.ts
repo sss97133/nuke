@@ -4,6 +4,7 @@
  * Automatically resizes images from supported sources to reduce bandwidth:
  * - Bring a Trailer (BaT): Uses WordPress Photon CDN (?w=X parameter)
  * - Supabase Storage: Uses render API with width/quality
+ * - Basta (assets.basta.app): ?width=X
  * - Other sources: Returns original URL
  */
 
@@ -78,6 +79,12 @@ export function optimizeImageUrl(url: string | null | undefined, size: ImageSize
       return `${baseUrl}?w=${width}`;
     }
 
+    // Basta (auction-house asset CDN) - originals run to 8,000px+; ?width= returns a proportional resize
+    if (urlHasHost(normalizedUrl, 'assets.basta.app')) {
+      const baseUrl = normalizedUrl.split('?')[0];
+      return `${baseUrl}?width=${width}`;
+    }
+
     // Craigslist - images are typically already small
     // Return as-is
     if (urlHasHost(normalizedUrl, 'craigslist.org')) {
@@ -140,6 +147,7 @@ export function isOptimizableUrl(url: string | null | undefined): boolean {
   return (
     urlHasHost(url, 'bringatrailer.com') ||
     urlHasHost(url, 'carsandbids.com') ||
+    urlHasHost(url, 'assets.basta.app') ||
     url.includes('/storage/v1/')
   );
 }

@@ -1,0 +1,203 @@
+-- Revert 20261204220000: restore the deal-gate feed definition (20261202010100) exactly --
+-- the WHERE stale filter returns (a stale v1 estimate drops the vehicle from the feed again)
+-- and the estimate selector takes stale v1 rows again. nuke_estimates was never changed.
+begin;
+set local lock_timeout = '10s';
+set local statement_timeout = '900s';
+set local work_mem = '256MB';
+DROP MATERIALIZED VIEW IF EXISTS public.vehicle_valuation_feed;
+CREATE MATERIALIZED VIEW public.vehicle_valuation_feed AS
+WITH cfg AS (
+         SELECT COALESCE(max(pricing_config.value) FILTER (WHERE pricing_config.key = 'active_estimate_model'), 'v1') AS model,
+                COALESCE(NULLIF(max(pricing_config.value) FILTER (WHERE pricing_config.key = 'active_v2_run'), ''),
+                         NULLIF(max(pricing_config.value) FILTER (WHERE pricing_config.key = 'scoring_v2_run'), '')) AS v2_run,
+                COALESCE(max(pricing_config.value) FILTER (WHERE pricing_config.key = 'deal_min_confidence'), '0.6')::double precision AS min_conf
+           FROM pricing_config
+        )
+ SELECT v.id AS vehicle_id,
+    v.year,
+    COALESCE(cm.canonical_name, v.make) AS make,
+    v.model,
+    v.series,
+    v."trim",
+    v.transmission,
+    v.drivetrain,
+    v.body_style,
+    v.canonical_body_style,
+    v.mileage,
+    v.vin,
+    v.is_for_sale,
+    v.sale_status,
+    v.sale_date,
+    v.created_at,
+    v.updated_at,
+    ae.auction_end_at,
+    COALESCE(v.sale_date::timestamp with time zone, ae.auction_end_at, v.created_at) AS event_at,
+    v.discovery_url,
+    COALESCE(v.platform_source, v.discovery_source) AS discovery_source,
+    v.profile_origin,
+    v.origin_organization_id,
+    v.city,
+    v.state,
+    v.listing_location,
+    v.canonical_vehicle_type,
+    v.has_photos,
+    v.primary_image_url,
+    NULL::text AS thumbnail_url,
+    NULL::text AS medium_url,
+    v.primary_image_url AS full_image_url,
+    NULL::text AS description_snippet,
+    COALESCE(v.observation_count, 0)::bigint AS observation_count,
+    NULL::bigint AS source_count,
+    NULL::bigint AS photo_count,
+    cvp.best_price AS display_price,
+    cvp.price_source,
+    cvp.is_sold,
+    v.asking_price,
+        CASE
+            WHEN uu.vehicle_id IS NOT NULL THEN NULL::numeric
+            WHEN COALESCE(v.sale_price_currency, 'USD'::text) = 'USD'::text THEN v.sale_price::numeric
+            ELSE round(v.sale_price_usd)
+        END::integer AS sale_price,
+    v.current_value,
+    est.value AS nuke_estimate,
+    est.value_low AS nuke_estimate_low,
+    est.value_high AS nuke_estimate_high,
+    est.confidence_int AS nuke_estimate_confidence,
+    est.price_tier,
+    dl.deal_score,
+    dl.deal_score_label,
+    ne.heat_score,
+    ne.heat_score_label,
+    est.model_version,
+    est.calculated_at AS valuation_calculated_at,
+        CASE
+            WHEN rp.record_vehicle_id = v.id THEN true
+            ELSE false
+        END AS is_record_price,
+    rp.record_price AS segment_record_price,
+    COALESCE(dl.deal_score, 50::numeric) *
+        CASE
+            WHEN COALESCE(v.sale_date::timestamp with time zone, ae.auction_end_at, v.created_at) > (now() - '1 day'::interval) THEN 1.0
+            WHEN COALESCE(v.sale_date::timestamp with time zone, ae.auction_end_at, v.created_at) > (now() - '3 days'::interval) THEN 0.95
+            WHEN COALESCE(v.sale_date::timestamp with time zone, ae.auction_end_at, v.created_at) > (now() - '7 days'::interval) THEN 0.85
+            WHEN COALESCE(v.sale_date::timestamp with time zone, ae.auction_end_at, v.created_at) > (now() - '30 days'::interval) THEN 0.50
+            ELSE 0.30
+        END + COALESCE(ne.heat_score, 0::numeric) * 0.3 +
+        CASE
+            WHEN v.sale_status = 'auction_live'::text THEN 200
+            WHEN v.is_for_sale = true THEN 80
+            ELSE 0
+        END::numeric +
+        CASE
+            WHEN COALESCE(v.platform_source, v.discovery_source) = ANY (ARRAY['bringatrailer'::text, 'bat'::text]) THEN 100
+            WHEN COALESCE(v.platform_source, v.discovery_source) = ANY (ARRAY['cars-and-bids'::text, 'cars_and_bids'::text, 'collecting-cars'::text, 'collecting_cars'::text, 'mecum'::text, 'barrett-jackson'::text, 'barrett_jackson'::text, 'rmsothebys'::text, 'gooding'::text, 'bonhams'::text]) THEN 80
+            WHEN COALESCE(v.platform_source, v.discovery_source) = ANY (ARRAY['pcarmarket'::text, 'hagerty'::text, 'hemmings'::text]) THEN 60
+            WHEN COALESCE(v.platform_source, v.discovery_source) = ANY (ARRAY['facebook_marketplace'::text, 'facebook'::text]) THEN '-30'::integer
+            ELSE 20
+        END::numeric +
+        CASE
+            WHEN v.has_photos THEN 20
+            ELSE 0
+        END::numeric AS feed_rank_score,
+    est.estimate_model,
+    est.channel,
+    est.channel_value,
+    est.channel_value_low,
+    est.channel_value_high,
+    g.deal_gate_reason
+   FROM vehicles v
+     CROSS JOIN LATERAL ( SELECT
+                CASE
+                    WHEN v.auction_end_date IS NULL THEN NULL::timestamp with time zone
+                    ELSE safe_to_timestamptz(v.auction_end_date)
+                END AS auction_end_at) ae
+     LEFT JOIN canonical_makes cm ON v.canonical_make_id = cm.id
+     LEFT JOIN vehicle_sale_price_untrusted_ids uu ON uu.vehicle_id = v.id
+     LEFT JOIN clean_vehicle_prices cvp ON cvp.vehicle_id = v.id
+     LEFT JOIN nuke_estimates ne ON ne.vehicle_id = v.id
+     LEFT JOIN nuke_estimate_supersessions ns ON ns.estimate_id = ne.id
+     CROSS JOIN cfg
+     LEFT JOIN nuke_estimates_v2 e2 ON e2.vehicle_id = v.id AND e2.run_id = cfg.v2_run AND cfg.model = 'v2'
+     LEFT JOIN pricing_channel_map chm ON chm.source = COALESCE(v.platform_source, v.discovery_source)
+     LEFT JOIN pricing_channel_adjustments ca1 ON ca1.run_id = cfg.v2_run AND ca1.channel = chm.channel
+           AND ca1.band = pricing_price_band(ne.estimated_value)
+     CROSS JOIN LATERAL ( SELECT
+                CASE WHEN e2.vehicle_id IS NOT NULL THEN 'v2'::text
+                     WHEN ne.id IS NOT NULL AND ns.estimate_id IS NULL AND ne.estimated_value > 0::numeric THEN 'v1'::text
+                END AS estimate_model) sel
+     CROSS JOIN LATERAL ( SELECT
+                sel.estimate_model,
+                CASE sel.estimate_model WHEN 'v2' THEN e2.value_auction WHEN 'v1' THEN ne.estimated_value END AS value,
+                CASE sel.estimate_model WHEN 'v2' THEN e2.value_low WHEN 'v1' THEN ne.value_low END AS value_low,
+                CASE sel.estimate_model WHEN 'v2' THEN e2.value_high WHEN 'v1' THEN ne.value_high END AS value_high,
+                CASE sel.estimate_model WHEN 'v2' THEN round(e2.confidence * 100::numeric)::integer WHEN 'v1' THEN ne.confidence_score END AS confidence_int,
+                CASE sel.estimate_model WHEN 'v2' THEN e2.confidence END AS confidence_calibrated,
+                CASE sel.estimate_model WHEN 'v1' THEN ne.price_tier END AS price_tier,
+                CASE sel.estimate_model WHEN 'v2' THEN 'v2:'::text || e2.run_id WHEN 'v1' THEN ne.model_version END AS model_version,
+                CASE sel.estimate_model WHEN 'v2' THEN e2.computed_at WHEN 'v1' THEN ne.calculated_at END AS calculated_at,
+                chm.channel,
+                CASE WHEN chm.channel = 'auction' THEN 1::double precision
+                     WHEN sel.estimate_model = 'v2' AND e2.terms ->> 'channel_band_ratio_source' = 'pricing_channel_adjustments' THEN e2.channel_ratio
+                     WHEN sel.estimate_model = 'v1' THEN ca1.ratio
+                END AS channel_ratio,
+                CASE sel.estimate_model WHEN 'v2' THEN e2.value_channel WHEN 'v1' THEN round(ne.estimated_value * ca1.ratio::numeric) END AS channel_value,
+                CASE sel.estimate_model WHEN 'v2' THEN e2.value_channel_low WHEN 'v1' THEN round(ne.value_low * ca1.ratio::numeric) END AS channel_value_low,
+                CASE sel.estimate_model WHEN 'v2' THEN e2.value_channel_high WHEN 'v1' THEN round(ne.value_high * ca1.ratio::numeric) END AS channel_value_high) est
+     CROSS JOIN LATERAL ( SELECT
+                CASE WHEN (v.is_for_sale OR v.sale_status = 'for_sale'::text)
+                       AND v.sale_status IS DISTINCT FROM 'sold'::text AND v.sale_status IS DISTINCT FROM 'auction_live'::text
+                       AND v.asking_price > 0::numeric THEN v.asking_price END AS ask,
+                CASE WHEN COALESCE(v.mileage, v.mileage_normalized_miles) BETWEEN 1 AND 1999999
+                       AND COALESCE(v.mileage, v.mileage_normalized_miles) <> ALL (ARRAY[999999, 99999, 123456, 111111, 1234567])
+                     THEN COALESCE(v.mileage, v.mileage_normalized_miles) END AS miles) a
+     CROSS JOIN LATERAL ( SELECT
+                CASE WHEN a.ask IS NULL THEN 'no_active_ask'::text
+                     WHEN est.estimate_model IS NULL THEN 'no_estimate'::text
+                     WHEN est.channel IS NULL THEN 'unknown_channel'::text
+                     WHEN est.channel = 'auction' THEN 'auction_bid_not_ask'::text
+                     WHEN est.channel_ratio IS NULL OR est.channel_value IS NULL OR est.channel_value_low IS NULL THEN 'no_channel_adjustment'::text
+                     WHEN est.estimate_model = 'v1' THEN 'v1_uncalibrated'::text
+                     WHEN a.ask < 500::numeric THEN 'implausible_ask'::text
+                     WHEN a.miles IS NULL THEN 'mileage_unknown'::text
+                     WHEN est.confidence_calibrated IS NULL OR est.confidence_calibrated < cfg.min_conf THEN 'low_confidence'::text
+                END AS deal_gate_reason) g
+     CROSS JOIN LATERAL ( SELECT
+                CASE WHEN g.deal_gate_reason IS NULL AND est.channel_value > 0::numeric
+                     THEN round((est.channel_value - a.ask) / est.channel_value * 100::numeric, 2) END AS deal_score,
+                CASE WHEN g.deal_gate_reason IS DISTINCT FROM 'low_confidence'::text AND g.deal_gate_reason IS NOT NULL THEN NULL::text
+                     WHEN NOT est.channel_value > 0::numeric THEN NULL::text
+                     WHEN a.ask < est.channel_value_low THEN
+                        CASE WHEN g.deal_gate_reason IS NOT NULL THEN NULL::text
+                             WHEN (est.channel_value - a.ask) / est.channel_value >= 0.25 THEN 'plus_3'::text
+                             WHEN (est.channel_value - a.ask) / est.channel_value >= 0.15 THEN 'plus_2'::text
+                             ELSE 'plus_1'::text END
+                     WHEN a.ask <= est.channel_value_high THEN 'fair'::text
+                     WHEN (a.ask - est.channel_value) / est.channel_value >= 0.25 THEN 'minus_3'::text
+                     WHEN (a.ask - est.channel_value) / est.channel_value >= 0.15 THEN 'minus_2'::text
+                     ELSE 'minus_1'::text
+                END AS deal_score_label) dl
+     LEFT JOIN record_prices rp ON COALESCE(cm.canonical_name, v.make) = rp.make AND v.model = rp.model AND v.year >= rp.year_start AND v.year <= rp.year_end
+  WHERE v.deleted_at IS NULL AND (v.status <> ALL (ARRAY['deleted'::text, 'merged'::text, 'duplicate'::text])) AND (ne.is_stale IS NOT TRUE OR ne.id IS NULL) AND v.year IS NOT NULL AND v.make IS NOT NULL AND NOT (upper(COALESCE(cm.canonical_name, v.make)) IN ( SELECT upper(non_auto_makes_excluded.make) AS upper
+           FROM non_auto_makes_excluded));
+
+CREATE UNIQUE INDEX idx_vvf_vehicle_id ON public.vehicle_valuation_feed USING btree (vehicle_id);
+CREATE INDEX idx_vvf_created ON public.vehicle_valuation_feed USING btree (created_at DESC);
+CREATE INDEX idx_vvf_display_price ON public.vehicle_valuation_feed USING btree (display_price);
+CREATE INDEX idx_vvf_feed_rank ON public.vehicle_valuation_feed USING btree (feed_rank_score DESC);
+CREATE INDEX idx_vvf_feed_rank_vid ON public.vehicle_valuation_feed USING btree (feed_rank_score DESC, vehicle_id);
+CREATE INDEX idx_vvf_has_photos ON public.vehicle_valuation_feed USING btree (has_photos);
+CREATE INDEX idx_vvf_make ON public.vehicle_valuation_feed USING btree (make);
+CREATE INDEX idx_vvf_source ON public.vehicle_valuation_feed USING btree (discovery_source);
+CREATE INDEX idx_vvf_updated ON public.vehicle_valuation_feed USING btree (updated_at DESC);
+CREATE INDEX idx_vvf_vehicle_type ON public.vehicle_valuation_feed USING btree (canonical_vehicle_type);
+CREATE INDEX idx_vvf_year ON public.vehicle_valuation_feed USING btree (year);
+CREATE INDEX idx_vvf_event_at ON public.vehicle_valuation_feed USING btree (event_at DESC, vehicle_id);
+CREATE INDEX idx_vvf_deals ON public.vehicle_valuation_feed USING btree (deal_score DESC)
+  WHERE deal_score_label IN ('plus_1', 'plus_2', 'plus_3') AND deal_gate_reason IS NULL;
+
+GRANT ALL ON public.vehicle_valuation_feed TO anon, authenticated, service_role;
+COMMENT ON COLUMN public.vehicle_valuation_feed.deal_gate_reason IS
+  'Why this row has no deal score (null = scored). 20261202010100. Threshold: pricing_config.deal_min_confidence.';
+
+commit;
