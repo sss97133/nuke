@@ -97,7 +97,7 @@ export default function MapListings() {
   }, [params]);
   const query = decoded.query;
   const { getHistory } = useViewHistory();
-  const localMembers = useMemo(() => query && viewedMembers(query, getHistory()), [query, getHistory]);
+  const localMembers = useMemo(() => query?.p_viewed ? viewedMembers(query, getHistory()) : undefined, [query, getHistory]);
   const offset = Math.max(0, Number.parseInt(params.get('offset') ?? '', 10) || 0);
   const key = query && listingParams(query, offset).toString();
   const [receipt, setReceipt] = useState<{ key: string; data: ListingCohort } | null>(null);
@@ -118,7 +118,10 @@ export default function MapListings() {
     if (!q || !key) return;
     const ctl = new AbortController();
     readListingCohort(q, offset, ctl.signal, localMembers ?? undefined, attempt > 0).then((data) => {
-      if (!ctl.signal.aborted) setReceipt({ key, data });
+      if (!ctl.signal.aborted) {
+        setReceipt({ key, data });
+        setError(null);
+      }
     })
       .catch((e) => {
         if (!ctl.signal.aborted) {

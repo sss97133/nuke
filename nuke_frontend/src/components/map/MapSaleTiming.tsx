@@ -9,7 +9,7 @@ type Bucket = { bucket: number; listings: number; sold: number; known: number; p
 type RecordRow = { id: string; title: string; source: string; listing_url: string; posted_at: string | null;
   group_day: string | null; outcome: string | null; hammer_usd: number | null; days_to_sale: number | null };
 type Response = { status: 'ready'; buckets: Bucket[]; sources: string[]; records: RecordRow[]; snapshot: string;
-  next_offset: number | null; total: number } | { status: 'narrow_search' | 'changed' | 'indexing' };
+  next_offset: number | null; total: number; as_of?: string | null } | { status: 'narrow_search' | 'changed' | 'indexing' };
 
 const metrics: Record<Metric, string> = {
   listings: 'Listings', sold_share: 'Share sold', hammer: 'Median hammer (USD)', days: 'Median days to sale',
@@ -18,6 +18,10 @@ const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const utcDateTime = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  timeZone: 'UTC', timeZoneName: 'short', hourCycle: 'h23',
+});
 
 function support(row: Bucket, metric: Metric) {
   return { listings: row.listings, sold_share: row.known, hammer: row.priced, days: row.timed }[metric];
@@ -62,6 +66,7 @@ function Comparison({ filterJSON }: { filterJSON: string }) {
   }, [filterJSON, clock, grain, source, bucket, metric, page, retry]);
 
   const ready = reply?.status === 'ready' ? reply : null;
+  const asOf = ready?.as_of && Number.isFinite(Date.parse(ready.as_of)) ? ready.as_of : null;
   const max = Math.max(1, ...(ready?.buckets.map(row => row[metric] ?? 0) ?? []));
   return <section aria-label="Sale timing comparison">
     <p>Compare dates in UTC. Share sold uses known sale and no-sale outcomes. Prices use recorded USD hammer amounts.</p>
@@ -82,7 +87,9 @@ function Comparison({ filterJSON }: { filterJSON: string }) {
     {reply?.status === 'indexing' && <p>Listing coverage is updating. <button onClick={() => setRetry(r => r + 1)}>Refresh</button></p>}
     {reply?.status === 'changed' && <p>The matching records changed. <button onClick={resetPage}>Reload results</button></p>}
     {ready && <>
-      <p>{ready.total.toLocaleString()} matching {ready.total===1?'listing':'listings'} · {metrics[metric]}</p>
+      <p>{ready.total.toLocaleString()} matching {ready.total === 1 ? 'listing' : 'listings'} · {metrics[metric]}<br />
+        <small>{asOf ? <>Calculated <time dateTime={asOf}>{utcDateTime.format(new Date(asOf))}</time></> : 'Calculation time unrecorded'}</small>
+      </p>
       {ready.total > 0 && <table className="lm-timing-table"><thead>
         <tr><th scope="col">{clock === 'posted' ? 'Posted' : 'Closed'}</th><th scope="col">{metrics[metric]}</th><th scope="col">Records</th></tr>
       </thead><tbody>{ready.buckets.map(row => {
