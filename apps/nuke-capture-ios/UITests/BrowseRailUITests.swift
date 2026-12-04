@@ -1,0 +1,118 @@
+import XCTest
+
+/// Both art-window rail layouts share the pager gesture without skipping photos or tapping an action.
+final class BrowseRailUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
+
+    func testVerticalRailSwipeKeepsSecondPhotoAndAccountIsolation() { checkRail(frame: "house", vertical: true) }
+    func testHorizontalRailSwipeKeepsSecondPhotoAndAccountIsolation() { checkRail(frame: "creature", vertical: false) }
+
+    private func checkRail(frame: String, vertical: Bool) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-explore.signals.upload", "NO"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "social-browse",
+                                 "NUKE_FIXTURE_REEL_ACCOUNT": "1", "NUKE_FIXTURE_SWITCH_ACCOUNT": "1",
+                                 "NUKE_DEBUG_CARD_FRAME": frame, "NUKE_FIXTURE_RAIL_SCROLL_CONTEXT": "1"]
+        app.launch()
+        let follow = app.buttons["Follow"].firstMatch
+        XCTAssertTrue(follow.waitForExistence(timeout: 25), app.debugDescription)
+        let save = app.buttons["Save to collection"].firstMatch
+        let comments = app.buttons["Comments"].firstMatch
+        XCTAssertTrue(save.isHittable && comments.isHittable, app.debugDescription)
+        if vertical {
+            XCTAssertEqual(save.frame.midX, comments.frame.midX, accuracy: 2)
+            XCTAssertGreaterThan(comments.frame.midY - save.frame.midY, 20)
+        } else {
+            XCTAssertEqual(save.frame.midY, comments.frame.midY, accuracy: 2)
+            XCTAssertGreaterThan(comments.frame.midX - save.frame.midX, 20)
+        }
+        func swipe(_ dx: CGFloat = -180) {
+            // Start on Save for the original regression. In the horizontal rail, Follow leaves room
+            // for the same 180pt left drag without taking its endpoint offscreen.
+            let action = vertical ? save : app.buttons["Follow"].firstMatch
+            XCTAssertTrue(action.isHittable, app.debugDescription)
+            let startPoint = CGPoint(x: action.frame.midX, y: action.frame.midY)
+            let endPoint = CGPoint(x: startPoint.x + dx, y: startPoint.y)
+            XCTAssertTrue(app.frame.contains(startPoint) && app.frame.contains(endPoint), "The rail stroke must stay inside the app window.")
+            let start = action.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            if dx > 0 {
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)),
+                            withVelocity: .fast, thenHoldForDuration: 0)
+            } else {
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
+            }
+        }
+        func noAction() {
+            XCTAssertFalse(app.navigationBars["Your collection"].exists, app.debugDescription)
+            XCTAssertFalse(app.navigationBars["Comments"].exists, app.debugDescription)
+            XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes", app.debugDescription)
+        }
+        swipe()
+        noAction()
+        let source = app.staticTexts["explore-photo-source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(source.label, "Photo via eBay Motors · listing unconfirmed")
+        XCTAssertTrue(app.staticTexts["2 / 9"].waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
+        let counter = app.staticTexts["2 / 9"]
+        for action in [save, comments, follow, app.buttons["Share"].firstMatch, app.buttons["Listing"].firstMatch] {
+            XCTAssertFalse(counter.frame.intersects(action.frame), "The photo counter must remain clear of every rail action.")
+        }
+        shot(app, "one-swipe-second-photo-" + frame)
+        // Each new stroke moves one page; a short reverse returns to the prior page inside the screen edge.
+        swipe()
+        noAction()
+        XCTAssertTrue(app.staticTexts["3 / 9"].waitForExistence(timeout: 3), app.debugDescription)
+        swipe(60)
+        noAction()
+        XCTAssertTrue(app.staticTexts["2 / 9"].waitForExistence(timeout: 3), app.debugDescription)
+
+        let switchAccount = app.buttons["fixture.switch-account"]
+        shot(app, "before-account-switch-" + frame)
+        XCTAssertTrue(switchAccount.isHittable, app.debugDescription)
+        switchAccount.tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "00000000-0000-4000-8000-0000000000d3"), object: switchAccount)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
+        XCTAssertFalse(source.exists, "The previous account's photo must clear immediately.")
+        swipe()
+        noAction()
+        XCTAssertTrue(source.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(source.label, "Photo via Bring a Trailer · listing unconfirmed")
+        XCTAssertTrue(app.staticTexts["2 / 9"].waitForExistence(timeout: 3), app.debugDescription)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
+        shot(app, "new-account-second-photo-" + frame)
+
+        let name = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@", "Fixture", "Coupe")).firstMatch
+        let previousY = name.frame.minY
+        let start = save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
+        noAction()
+        XCTAssertLessThan(name.frame.minY, previousY - 40, "A vertical drag from the rail must keep scrolling Browse")
+        XCTAssertTrue(app.staticTexts["2 / 9"].exists, "A vertical drag must not page the photos")
+        // Return to the same visible card context before the next rail stroke; after a vertical fling
+        // its controls can be beneath the DEBUG account-switch overlay at the top of the screen.
+        app.scrollViews.firstMatch.swipeDown(velocity: .slow)
+        XCTAssertEqual(name.frame.minY, previousY, accuracy: 3, "Browse must return to the same card context")
+        XCTAssertTrue(app.staticTexts["2 / 9"].exists)
+        noAction()
+        swipe()
+        noAction()
+        XCTAssertTrue(app.staticTexts["3 / 9"].waitForExistence(timeout: 3), app.debugDescription)
+        swipe(60)
+        noAction()
+        XCTAssertTrue(app.staticTexts["2 / 9"].waitForExistence(timeout: 3), app.debugDescription)
+        noAction()
+        // A deliberate tap still invokes the real Save presenter after all those drags.
+        save.tap()
+        XCTAssertTrue(app.navigationBars["Your collection"].waitForExistence(timeout: 5), app.debugDescription)
+        let wrote = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "insert user_vehicle_preferences"),
+                                              object: app.descendants(matching: .any)["fixture.writes"])
+        XCTAssertEqual(XCTWaiter.wait(for: [wrote], timeout: 5), .completed, app.debugDescription)
+        app.buttons["Done"].tap()
+        XCTAssertFalse(app.navigationBars["Your collection"].exists)
+    }
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+}

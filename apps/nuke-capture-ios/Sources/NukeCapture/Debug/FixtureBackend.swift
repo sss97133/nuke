@@ -949,12 +949,18 @@ enum FixtureBackend {
               "ask":10000,"image":"http://["}]}
             """)
         case "market_pulse_live" where scenario == "social-browse":
+            // The rail regression needs enough Browse content to scroll on either OS; other social fixtures stay unchanged.
+            let scrollContext = ProcessInfo.processInfo.environment["NUKE_FIXTURE_RAIL_SCROLL_CONTEXT"] == "1" ? """
+            ,["\(comparableVehicleId)",1974,"Fixture","Sedan",5000,"2099-11-27T12:00:00Z",
+              "2026-11-27T10:00:00Z",null,"http://[",false,
+              "https://bringatrailer.com/listing/fixture-context/","Fixture Sedan",null,null,null,null,null]
+            """ : ""
             // This deliberately malformed image URL renders the static fallback; the fixture
             // must not leave an infinite loading animation or make an external image request.
             return ok("""
             {"auctions":[["\(navigationVehicleId)",1973,"Fixture","Coupe",5000,"2099-11-27T12:00:00Z",
               "2026-11-27T10:00:00Z",null,"http://[",false,
-              "https://bringatrailer.com/listing/fixture/","Fixture Coupe",null,null,null,null,null]]}
+              "https://bringatrailer.com/listing/fixture/","Fixture Coupe",null,null,null,null,null]\(scrollContext)]}
             """)
         case "live_finish_estimates" where scenario == "social-browse" && args["p_vehicle_ids"] != nil:
             if ProcessInfo.processInfo.environment["NUKE_FIXTURE_EPISODE"] == "empty-legacy-leak" {

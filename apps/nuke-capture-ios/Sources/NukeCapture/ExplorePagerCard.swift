@@ -66,6 +66,85 @@ private struct ExploreFollowReply: Decodable {
     let following: Bool?
 }
 
+/// Resolve each rail swipe from the page where it began, even if pager selection changes before the gesture ends.
+/// An account change invalidates that origin.
+struct ExploreRailSwipeOrigin<Page: Equatable> {
+    let page: Page
+    let epoch: Int
+    let viewer: String?
+
+    func target(in pages: [Page], translation: CGSize, epoch: Int, viewer: String?, authenticatedViewer: String?) -> Page? {
+        guard self.epoch == epoch, self.viewer == viewer, viewer == authenticatedViewer,
+              abs(translation.width) > abs(translation.height), abs(translation.width) >= 40,
+              let start = pages.firstIndex(of: page) else { return nil }
+        let next = start + (translation.width < 0 ? 1 : -1)
+        return pages.indices.contains(next) ? pages[next] : nil
+    }
+}
+
+/// A horizontal pan owns the rail's button touch; vertical motion fails before recognition so Browse can scroll.
+private struct ExploreRailPan<Page: Equatable>: UIGestureRecognizerRepresentable {
+    let origin: ExploreRailSwipeOrigin<Page>
+    let onEnded: (ExploreRailSwipeOrigin<Page>, CGSize) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var currentOrigin: ExploreRailSwipeOrigin<Page>
+        var capturedOrigin: ExploreRailSwipeOrigin<Page>?
+        var touchStart: CGPoint?
+
+        init(origin: ExploreRailSwipeOrigin<Page>) { currentOrigin = origin }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if gestureRecognizer.numberOfTouches == 0 {
+                capturedOrigin = currentOrigin
+                touchStart = touch.location(in: nil)
+            }
+            return true
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = pan.velocity(in: nil)
+            let horizontal = abs(velocity.x) > abs(velocity.y)
+            if !horizontal { clear() }
+            return horizontal
+        }
+
+        func clear() { capturedOrigin = nil; touchStart = nil }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(origin: origin) }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.cancelsTouchesInView = true
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.currentOrigin = origin
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .ended:
+            guard let captured = context.coordinator.capturedOrigin, let start = context.coordinator.touchStart else { return }
+            context.coordinator.clear()
+            // Native pan translation excludes recognition hysteresis. Use the full touch displacement
+            // in window coordinates to retain the rail's physical 40-point paging threshold.
+            let end = pan.location(in: nil)
+            onEnded(captured, CGSize(width: end.x - start.x, height: end.y - start.y))
+        case .cancelled, .failed:
+            context.coordinator.clear()
+        default:
+            break
+        }
+    }
+
+}
+
 struct ExplorePagerCard: View {
     let item: ExploreFeedItem
     /// The card's index in the feed, for the signal log.
@@ -264,7 +343,7 @@ struct ExplorePagerCard: View {
                     .accessibilityIdentifier("explore-photo-source")
             }
         }
-        .overlay(alignment: .bottomTrailing) {
+        .overlay(alignment: .bottomLeading) {
             if case .photo(let i) = selected,
                let text = ExplorePhotos.counter(index: i, total: photoURLs.count, reelKnown: reel != nil) {
                 Text(text)
@@ -287,7 +366,7 @@ struct ExplorePagerCard: View {
                     pageBar(onPhoto: true, vertical: true)
                     actionButtons(compact: true, vertical: true)
                 }
-                .simultaneousGesture(railSwipe)
+                .gesture(railSwipe)
                 // Clear of a full-bleed frame's border, which is printed over the art's outer edge.
                 .padding(.trailing, 18)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
@@ -296,23 +375,22 @@ struct ExplorePagerCard: View {
                     actionButtons(compact: true, vertical: false)
                     pageBar(onPhoto: true).frame(width: 80)
                 }
-                .simultaneousGesture(railSwipe)
+                .gesture(railSwipe)
                 .padding(.trailing, 6).padding(.bottom, 6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
         }
     }
 
-    /// The rail sits over the pager, not inside it, so a swipe that starts on a button would never reach the
-    /// TabView; this pages it the same way. Taps stay with the buttons (a drag must cover 20 pt first).
-    private var railSwipe: some Gesture {
-        DragGesture(minimumDistance: 20).onEnded { drag in
-            let dx = drag.translation.width
-            guard abs(dx) > abs(drag.translation.height), abs(dx) >= 40,
-                  let at = pageIDs.firstIndex(of: selected) else { return }
-            let next = at + (dx < 0 ? 1 : -1)
-            guard pageIDs.indices.contains(next) else { return }
-            withAnimation(ExploreGlassMotion.curve) { selected = pageIDs[next] }
+    private var railSwipe: some UIGestureRecognizerRepresentable {
+        ExploreRailPan(origin: .init(page: selected, epoch: reelEpoch, viewer: viewer)) { origin, delta in
+            guard let target = origin.target(in: pageIDs, translation: delta, epoch: reelEpoch,
+                                             viewer: viewer, authenticatedViewer: SupabaseService.currentUserId) else { return }
+            // The reel can expand as this selection loads. An animated programmatic transition
+            // can complete against the old page list and advance again after the reel arrives.
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { selected = target }
         }
     }
 
