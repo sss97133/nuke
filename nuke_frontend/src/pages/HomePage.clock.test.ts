@@ -47,7 +47,12 @@ describe('the ledger map legend measure', () => {
   it('puts the population and the date beside the count, from the refresh receipt', () => {
     const refresh = { refreshedAt: '2026-10-14T09:10:41+00:00', populations: { measure: 'confirmed_sale_v1', public_records: 633581, mapped_sales: 241919 } };
     const now = Date.parse('2026-10-15T02:10:00Z');
-    expect(mapCaption('brands', 241000, refresh, now)).toBe('241,919 vehicles with a confirmed sale of 633,581 public records, all time · updated 16 h ago');
+    expect(mapCaption('brands', 241000, refresh, now)).toBe('241,919 priced sales mapped · 633,581 public records, all time · updated 16 h ago');
+    // 2026-12-03 receipt: mapped_sales counts priced sales in makes with 5+ sales; confirmed_sales is every confirmed
+    // sale. The caption names the first for what it is and prints the second only because the receipt carries it.
+    const dec = { refreshedAt: '2026-12-03T09:10:00Z', populations: { measure: 'confirmed_sale_v1', public_records: 1098873, mapped_sales: 348907, confirmed_sales: 446886 } };
+    expect(mapCaption('brands', 340000, dec, Date.parse('2026-12-03T20:10:00Z'))).toBe('348,907 priced sales mapped of 446,886 confirmed sales · 1,098,873 public records, all time · updated 11 h ago');
+    expect(mapCaptionShort('brands', 340000, dec)).toBe('348,907 priced sales mapped');
     expect(mapCaption('models', 27878, refresh, now)).toBe('27,878 vehicles with a confirmed sale, all time · updated 16 h ago');
     expect(mapCaption('vehicles', 37, refresh, now)).toBe('37 confirmed sales, all time · updated 16 h ago');
     expect(mapCaption('vehicles', 200, refresh, now)).toBe('largest 200 confirmed sales, all time · updated 16 h ago');
@@ -103,7 +108,7 @@ describe('what a family level shows', () => {
 describe('the caption on a phone', () => {
   it('keeps the count and drops the sentence', () => {
     const refresh = { refreshedAt: '2026-10-14T09:10:00Z', populations: { measure: 'confirmed_sale_v1', mapped_sales: 241959, public_records: 633678 } };
-    expect(mapCaptionShort('brands', 5, refresh)).toBe('241,959 sold, all time');
+    expect(mapCaptionShort('brands', 5, refresh)).toBe('241,959 priced sales mapped');
     expect(mapCaptionShort('families', 27510, refresh)).toBe('27,510 sold, all time');
     expect(mapCaptionShort('vehicles', 200, refresh)).toBe('200 shown');
   });

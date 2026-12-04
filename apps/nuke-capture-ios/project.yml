@@ -44,6 +44,11 @@ targets:
       # App Store Connect scans for it at upload time.
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
+      # The reactor: four Icon Composer (.icon, Liquid Glass) app icons, one per activity state.
+      - path: Icons/ReactorActive.icon
+      - path: Icons/ReactorGoated.icon
+      - path: Icons/ReactorDormant.icon
+      - path: Icons/ReactorChopped.icon
       # US county polygons (FIPS-keyed GeoJSON) for the market choropleth map.
       - path: Resources
         buildPhase: resources
@@ -78,10 +83,14 @@ targets:
         CODE_SIGN_STYLE: Automatic
         # Owner sets Team in Xcode after `xcodegen generate` (see header).
         ENABLE_USER_SCRIPT_SANDBOXING: YES
-        # App icon (Sources/Assets.xcassets/AppIcon.appiconset) — single
-        # 1024px wordmark; Xcode derives every size. Upload validation
+        # App icon: the reactor (Icons/Reactor*.icon, Icon Composer / Liquid Glass; source
+        # Icons/make_reactor_icons.py). ReactorActive is primary (App Store, signed out); the
+        # other three are alternates that ReactorIcon.swift picks from get_my_reaction_state().
+        # actool renders every size and the light/dark/tinted 1024px images. Upload validation
         # rejects icon-less bundles (codes 90022/90713).
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_APPICON_NAME: ReactorActive
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: ReactorGoated ReactorDormant ReactorChopped
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
     # ── Sign in with Apple capability ──
     # XcodeGen writes this entitlements file at generate time (same lifecycle
     # as Generated/Info.plist — generated, never committed). The capability

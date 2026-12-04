@@ -44,6 +44,9 @@ Deno.test("config: defaults off, bounds enforced", () => {
   assertEquals([c.enabled, c.max_land, c.live_hours, c.max_pages], [true, 30, 72, 3]);
 });
 
+const MAKES = [{ canonical_name: "chevrolet", display_name: "Chevrolet", short_name: "Chevy", aliases: ["chevy"] },
+  { canonical_name: "ford", display_name: "Ford", short_name: null, aliases: [] }, { canonical_name: "honda", display_name: "Honda", short_name: null, aliases: [] }];
+
 // ---- a fake PostgREST client: just enough of the builder for cards.ts ----
 type Rows = Record<string, any[]>;
 function fakeClient(rows: Rows, writes: any[]) {
@@ -60,7 +63,8 @@ function fakeClient(rows: Rows, writes: any[]) {
         upsert: (v: any) => { upsert = v; writes.push({ table, upsert: v }); return b; },
         then: (res: any, rej: any) => {
           if (upsert) return Promise.resolve({ data: null, error: null }).then(res, rej);
-          const data = (rows[table] ?? []).filter((r) => f.every((p) => p(r))).slice(0, lim);
+          const src = table === "canonical_makes" && !rows[table] ? MAKES : rows[table] ?? [];
+          const data = src.filter((r) => f.every((p) => p(r))).slice(0, lim);
           return Promise.resolve({ data: single ? data[0] ?? null : data, error: null }).then(res, rej);
         },
       };
@@ -117,19 +121,65 @@ Deno.test("run: gated above the IO ceiling, disabled when off", async () => {
   assertEquals((await runCraigslistCards(locked, { enabled: true, max_io_waiters: 5 })).status, "gated");
 });
 
-Deno.test("run: a page whose landings exceed the cap stays the cursor's next page", async () => {
-  const P = "22222222-2222-2222-2222-222222222222";
-  const html = page([li(T1, "1965 el camino", "$14,000", null), li(T2, "1971 Chevrolet C10", "$9,500", null)], []);
-  const writes: any[] = [];
+Deno.test("run: newest page first; the mark is the newest page read, and cards past the cap are not held back", async () => {
+  const PNEW = "22222222-2222-2222-2222-222222222222", POLD = "22222222-2222-2222-2222-222222222221";
+  const html = (a: string, b: string) => page([li(a, "1965 Chevrolet El Camino", "$14,000", null), li(b, "1971 Chevrolet C10", "$9,500", null)], []);
+  const writes: any[] = [], ingested: any[] = [];
+  // The fake returns rows in the order given: the query orders fetched_at descending, so the newest is first.
   const rep = await runCraigslistCards({
-    supabase: fakeClient({ system_state: [], vehicle_events: [], import_queue: [],
-      listing_page_snapshots: [{ id: P, listing_url: "https://x.craigslist.org/search/cta", fetched_at: new Date(Date.now() - 60_000).toISOString(), html }] }, writes),
+    supabase: fakeClient({ system_state: [], vehicle_events: [], import_queue: [], listing_page_snapshots: [
+      { id: PNEW, listing_url: "https://x.craigslist.org/search/cta", fetched_at: new Date(Date.now() - 60_000).toISOString(), html: html(T1, T2) },
+      { id: POLD, listing_url: "https://y.craigslist.org/search/cta", fetched_at: new Date(Date.now() - 3_600_000).toISOString(), html: html(T3, T4) },
+    ] }, writes),
     gate: async () => ({ open: true }),
-    ingest: async () => ({ status: "created", vehicle_id: "v", card_landing: { event: "inserted", place: "none" } }),
+    ingest: async (input) => { ingested.push(input); return { status: "created", vehicle_id: "v", card_landing: { event: "inserted", place: "none" } }; },
   }, { enabled: true, max_land: 1 });
   assertEquals(rep.landed, 1);
+  assertEquals(ingested.map((i) => i.craigslist_card.token), [T1]);
   const state = writes.find((w) => w.table === "system_state").upsert.value;
-  assertEquals(state.cursor_id === P, false);
+  assertEquals(state.cursor_id, PNEW);
+  assertEquals(rep.cursor.lag_minutes, 1);
+});
+
+Deno.test("run: the model stops at the catalog; a held twin lands with no vehicle; one key per page", async () => {
+  const P = "44444444-4444-4444-4444-444444444444", T5 = "Zz8wVrj962hg76D6UcPAWq";
+  const html = page([
+    li(T1, "2014 Kia SORENTO IN PERFECT", "$6,500", null),
+    li(T2, "2015 Ford F150 XLT crew", "$9,000", null),
+    li(T3, "2012 Honda Civic LX", "$5,000", null),
+    li(T5, "2012 Honda civic coupe", "$5,000", null),
+  ], [ldItem("2014 Kia SORENTO IN PERFECT", "6500"), ldItem("2015 Ford F150 XLT crew", "9000"),
+    ldItem("2012 Honda Civic LX", "5000"), ldItem("2012 Honda civic coupe", "5000")]);
+  const rows: Rows = {
+    system_state: [], vehicle_events: [], import_queue: [],
+    canonical_makes: [...MAKES, { canonical_name: "kia", display_name: "Kia", short_name: null, aliases: [] }],
+    canonical_models: [
+      { make: "Kia", canonical_model: "Sorento", canonical_series: null, aliases: ["sorento"] },
+      { make: "Ford", canonical_model: "F-150", canonical_series: null, aliases: ["f150", "f 150"] },
+      { make: "Honda", canonical_model: "Civic", canonical_series: null, aliases: [] },
+    ],
+    oem_trim_levels: [{ trim_name: "XLT", trim_level: null }, { trim_name: "LX", trim_level: null }],
+    classified_asks_live: [{ vehicle_id: "vheld", source_platform: "craigslist", region_code: "CA", current_price: 9000, year: 2015, mk: "Ford", md: "f150 crew cab" }],
+    listing_page_snapshots: [{ id: P, listing_url: "https://x.craigslist.org/search/cta", fetched_at: new Date(Date.now() - 60_000).toISOString(), html }],
+  };
+  const ingested: any[] = [];
+  const rep = await runCraigslistCards({
+    supabase: fakeClient(rows, []),
+    gate: async () => ({ open: true }),
+    ingest: async (input) => {
+      ingested.push(input);
+      return input.craigslist_card.twins ? { status: "unresolved", reason: "craigslist_card_twin" }
+        : { status: "created", vehicle_id: `v-${input.craigslist_card.token}`, card_landing: { event: "inserted", place: "written" } };
+    },
+  }, { enabled: true });
+  const by = (t: string) => ingested.find((i) => i.craigslist_card.token === t);
+  assertEquals([by(T1).year, by(T1).make, by(T1).model], [2014, "Kia", "SORENTO"]);
+  assertEquals(by(T1).craigslist_card.twins, undefined);
+  assertEquals(by(T2).model, "F150 XLT");
+  assertEquals(by(T2).craigslist_card.twins, ["vheld"]);
+  // Two Civics at one price in one state on one page: the first lands, the second waits.
+  assertEquals([!!by(T3), !!by(T5)], [true, false]);
+  assertEquals([rep.landed, rep.twin_held, rep.twin_in_page, rep.model_clipped], [2, 1, 1, 3]);
 });
 
 Deno.test("run: a title with no identity is left for the detail ingest; a refusal is not sent again", async () => {
@@ -148,4 +198,17 @@ Deno.test("run: a title with no identity is left for the detail ingest; a refusa
   rows.system_state = [{ key: "craigslist_cards", value: { ...state, cursor_at: undefined, cursor_id: undefined } }];
   const second = await runCraigslistCards(deps, { enabled: true });
   assertEquals([second.refused_before, calls], [1, 1]);
+});
+
+Deno.test("run: a make that is no canonical make is left for the detail ingest", async () => {
+  const P = "44444444-4444-4444-4444-444444444444";
+  const html = page([li(T1, "1972 FJ40 Land Cruiser", "$29,500", null), li(T2, "1966 Chevy C10", "$6,500", null)], []);
+  const sent: any[] = [];
+  const rep = await runCraigslistCards({
+    supabase: fakeClient({ system_state: [], vehicle_events: [], import_queue: [],
+      listing_page_snapshots: [{ id: P, listing_url: "https://x.craigslist.org/search/cta", fetched_at: new Date(Date.now() - 60_000).toISOString(), html }] }, []),
+    gate: async () => ({ open: true }),
+    ingest: async (i) => { sent.push(i.text); return { status: "created", vehicle_id: "v", card_landing: { event: "inserted", place: "none" } }; },
+  }, { enabled: true });
+  assertEquals([rep.make_unknown, rep.landed, sent], [1, 1, ["1966 Chevy C10"]]);
 });

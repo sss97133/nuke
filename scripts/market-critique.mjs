@@ -69,9 +69,7 @@ try {
   const nodes = brands.map((n) => ({ ...n, ...(byName.get(n.name) ?? {}) }));
   const base = mapScale.batBaseline(nodes);
   const tiles = nodes.map((n) => ({ name: n.name, usd: Number(n.usd ?? 0), move: mapScale.relativeMove(n, base, true, mapScale.GATE_MIN, houses) }));
-  const items = mapScale.callouts(nodes, base, mapScale.GATE_MIN);
-  const levelDollars = nodes.reduce((s, n) => s + Math.max(0, Number(n.usd_12m ?? 0)), 0);
-  const dollarsOf = Object.fromEntries(nodes.map((n) => [n.name, Number(n.usd_12m ?? 0)]));
+  const items = mapScale.callouts(nodes, (n) => mapScale.relativeMove(n, base, true, mapScale.GATE_MIN, houses), mapScale.GATE_MIN);
   const fmt = (n) => Number(n).toLocaleString('en-US');
 
   // The Sources board's label for the scope (SourcesBoard: a family scopes it through treemap_family_sales; a make
@@ -104,10 +102,10 @@ try {
     scope: { make, family: familyName, model },
     statements: [{ fact: 'share:by-house', where: 'sources-board' }],
     headlines: [
-      { text: `${fmt(pop.mapped_sales ?? 0)} vehicles with a confirmed sale of ${fmt(pop.public_records ?? 0)} public records`, window: 'all time', where: 'map-caption' },
-      ...items.map((c) => ({ text: `${c.kind} ${c.name} ${mapScale.pct(c.rel)} (${c.prior} → ${c.sold})`, window: 'last 12 months against the 12 before', where: 'callouts' })),
+      { text: `${fmt(pop.mapped_sales ?? 0)} priced sales mapped of ${fmt(pop.confirmed_sales ?? 0)} confirmed sales`, window: 'all time', where: 'map-caption' },
+      ...items.map((c) => ({ text: `${c.kind} ${c.name} ${mapScale.pct(c.change)} (${c.prior} → ${c.sold})`, window: 'last 12 months against the 12 before', where: 'callouts' })),
     ],
-    callouts: { items, levelDollars, dollarsOf, gateMin: mapScale.GATE_MIN },
+    callouts: { items, gateMin: mapScale.GATE_MIN },
     tiles,
     sourcesBoard,
     liveBoard: { label: liveLabel, count: boardLots.length, feedOpenLots: feedLots.length, feedBySource },

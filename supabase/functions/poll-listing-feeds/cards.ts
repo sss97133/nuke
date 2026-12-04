@@ -16,12 +16,22 @@
  * ingest stays the depth pass: ingest matches it to the same vehicle by the episode's share URL (Tier 2b).
  *
  * Bounded per run: pages, landings and stamps from platform_config 'craigslist_cards'; the IO gate decides whether a run
- * starts. The cursor walks listing_page_snapshots by (fetched_at, id) and is kept in system_state 'craigslist_cards'.
+ * starts. Pages are read newest first: each run takes the newest pages past the last one it read (system_state
+ * 'craigslist_cards', by (fetched_at, id)), so the board gets fresh cards, and pages the budget never reached age out
+ * (the same searches are fetched again, so their live cards come back on a newer page).
+ *
+ * Guards (2026-12-03): the model stops where the title stops naming one (cardModel.ts, the catalogs canonical_models
+ * and oem_trim_levels), and the vehicle says its model came from a card title (vehicles.model_source
+ * 'title_only_card'). A card whose year, make, first model word, price and state match a held Craigslist ask in
+ * classified_asks_live (or a card landed earlier in the run) is a likely cross-post: it goes to ingest with `twins` and
+ * lands as an unresolved listing observation, never a new vehicle. Measured on the 244 card vehicles in the fold at
+ * 22:45Z: 5 had such a twin held before them.
  */
 import { decodeHtmlEntities } from "../_shared/normalizeVehicle.ts";
 import { stripTags } from "../_shared/craigslistAttributes.ts";
 import { vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 import { parseVehicleTitle } from "../ingest/vehicleTitle.ts";
+import { buildMakeCatalogs, buildTrimWords, clipCardModel, type MakeCatalog } from "./cardModel.ts";
 
 const writeVehicleEventByKey = vehicleEventWriterFor("poll-listing-feeds:craigslist-card");
 
@@ -166,8 +176,16 @@ export interface CardReport {
   no_price_no_photo: number;
   /** The title states no year, make and model (ingest's own title reader): left for the detail ingest. */
   no_identity: number;
+  /** The title's make is no name or alias in canonical_makes ("Fj40", "Yukon", "BLACK"): left for the detail ingest. */
+  make_unknown: number;
   /** Refused by ingest on an earlier run (kept in state, newest 2,000): not sent again. */
   refused_before: number;
+  /** Same year, make, model word, price and state as a held Craigslist ask: landed with no vehicle (cross-post). */
+  twin_held: number;
+  /** Same key as another card on this page: left for a later page, when the first one is held. */
+  twin_in_page: number;
+  /** Models clipped at the first word that is no model or trim word. */
+  model_clipped: number;
   stamped: number;
   landed: number;
   created: number;
@@ -201,7 +219,7 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
   const cfg = { ...cardConfig(rawConfig), ...override };
   const rep: CardReport = {
     action: "cards", status: "ok", pages: 0, pages_unreadable: 0, cards: 0, held_detail: 0, held_card: 0, ledger_skipped: 0,
-    no_price_no_photo: 0, no_identity: 0, refused_before: 0, stamped: 0, landed: 0, created: 0, matched: 0, rejected: 0, errors: [],
+    no_price_no_photo: 0, no_identity: 0, make_unknown: 0, refused_before: 0, twin_held: 0, twin_in_page: 0, model_clipped: 0, stamped: 0, landed: 0, created: 0, matched: 0, rejected: 0, errors: [],
     cursor: { at: null, id: null, lag_minutes: null }, ms: { pages: 0, lookup: 0, land: 0, stamp: 0, total: 0 },
   };
   const done = () => { rep.ms.total = now() - t0; return rep; };
@@ -217,21 +235,48 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
   const sb = deps.supabase;
   const stateRow = must("state read", await sb.from("system_state").select("value").eq("key", STATE_KEY).maybeSingle()) as { value?: any } | null;
   const state = (stateRow?.value ?? {}) as Record<string, any>;
+  // The newest page read so far; this run reads the newest pages past it, newest first.
   const floor = new Date(now() - cfg.lookback_hours * 3_600_000).toISOString();
-  let curAt: string = typeof state.cursor_at === "string" && state.cursor_at > floor ? state.cursor_at : floor;
-  let curId: string = typeof state.cursor_id === "string" && curAt === state.cursor_at ? state.cursor_id : "00000000-0000-0000-0000-000000000000";
+  const lastAt: string = typeof state.cursor_at === "string" && state.cursor_at > floor ? state.cursor_at : floor;
+  const lastId: string = typeof state.cursor_id === "string" && lastAt === state.cursor_at ? state.cursor_id : "00000000-0000-0000-0000-000000000000";
+  let curAt = lastAt, curId = lastId;
 
   const tp = now();
   const pages = must("pages", await sb.from("listing_page_snapshots").select("id, listing_url, fetched_at")
     .eq("platform", "craigslist").eq("success", true).like("listing_url", "https://%.craigslist.org/search/%")
-    .gte("fetched_at", curAt).or(`fetched_at.gt.${curAt},and(fetched_at.eq.${curAt},id.gt.${curId})`)
-    .order("fetched_at", { ascending: true }).order("id", { ascending: true }).limit(cfg.max_pages)) as Array<{ id: string; listing_url: string; fetched_at: string }>;
+    .gte("fetched_at", lastAt).or(`fetched_at.gt.${lastAt},and(fetched_at.eq.${lastAt},id.gt.${lastId})`)
+    .order("fetched_at", { ascending: false }).order("id", { ascending: false }).limit(cfg.max_pages)) as Array<{ id: string; listing_url: string; fetched_at: string }>;
+  // The high-water mark is the newest page this run reads; the older ones between it and the last mark age out.
+  if (pages.length) { curAt = pages[0].fetched_at; curId = pages[0].id; }
   rep.ms.pages += now() - tp;
 
   const restampBefore = now() - cfg.restamp_hours * 3_600_000;
   let landBudget = cfg.max_land, stampBudget = cfg.max_stamps;
   const refused: string[] = Array.isArray(state.refused) ? state.refused.filter((t: unknown) => typeof t === "string").slice(-2000) : [];
   const refusedSet = new Set(refused);
+  // Makes a title may mint: every name, display name, short name and alias in canonical_makes (measured 2026-12-03 on
+  // 3,450 identified cards: 3,259 named one; the other 191 parsed a model or a word as the make).
+  const makeRows = must("canonical makes", await sb.from("canonical_makes").select("canonical_name, display_name, short_name, aliases")) as any[];
+  const knownMakes = new Set<string>();
+  for (const m of makeRows ?? []) for (const n of [m.canonical_name, m.display_name, m.short_name, ...(Array.isArray(m.aliases) ? m.aliases : [])]) {
+    if (typeof n === "string" && n.trim()) knownMakes.add(n.trim().toLowerCase());
+  }
+
+  // Model catalogs, per make, loaded once per make per run; trim words once per run.
+  const trims = pages.length ? buildTrimWords(must("trim names", await sb.from("oem_trim_levels").select("trim_name, trim_level")) as any[]) : new Set<string>();
+  const catalogs = new Map<string, MakeCatalog | undefined>();
+  const catalogFor = async (makes: string[]) => {
+    const missing = [...new Set(makes.map((m) => m.toLowerCase()))].filter((m) => !catalogs.has(m) && /^[a-z0-9 .&'-]+$/.test(m));
+    if (!missing.length) return;
+    const rows = must("model catalog", await sb.from("canonical_models").select("make, canonical_model, canonical_series, aliases")
+      .or(missing.map((m) => `make.ilike.${m.replace(/[,()]/g, "")}`).join(","))) as any[];
+    const built = buildMakeCatalogs(rows);
+    for (const m of missing) catalogs.set(m, built.get(m));
+  };
+  // Cross-post keys landed this run: key -> vehicle id.
+  const landedKeys = new Map<string, string>();
+  const keyOf = (region: string | null, price: number | null, year: number | null, make: string | null, model: string | null) =>
+    region && price != null && year && make && model ? `${region}|${price}|${year}|${make.toLowerCase()}|${model.toLowerCase().split(/\s+/)[0]}` : null;
 
   for (const page of pages) {
     if (now() - t0 > cfg.budget_ms - 15_000) break;
@@ -259,7 +304,7 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
     }
     rep.ms.lookup += now() - tl;
 
-    const toLand: CraigslistCard[] = [], toStamp: Array<{ card: CraigslistCard; held: any }> = [];
+    const toLand: Array<{ c: CraigslistCard; year: number; make: string; model: string; key: string | null; twins: string[] }> = [], toStamp: Array<{ card: CraigslistCard; held: any }> = [];
     for (const c of cards) {
       rep.cards++;
       const held = byUrl.get(c.url) ?? [];
@@ -278,8 +323,42 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
       if (refusedSet.has(c.token)) { rep.refused_before++; continue; }
       const id = parseVehicleTitle(c.title);
       if (!id.year || !id.make || !id.model) { rep.no_identity++; continue; }
-      toLand.push(c);
+      if (!knownMakes.has(id.make.trim().toLowerCase())) { rep.make_unknown++; continue; }
+      toLand.push({ c, year: id.year, make: id.make, model: id.model, key: null, twins: [] });
     }
+
+    // Clip each model at the catalog, then look for a held twin: one fold read per page, by state and price.
+    const tc = now();
+    await catalogFor(toLand.map((t) => t.make));
+    for (const t of toLand) {
+      const clip = clipCardModel(t.model, catalogs.get(t.make.toLowerCase()), trims);
+      if (clip.clipped) rep.model_clipped++;
+      t.model = clip.model;
+      t.key = keyOf(t.c.region, t.c.price, t.year, t.make, t.model);
+    }
+    const keyed = toLand.filter((t) => t.key);
+    if (keyed.length) {
+      const held = must("held asks", await sb.from("classified_asks_live").select("vehicle_id, region_code, current_price, year, mk:card->>make, md:card->>model")
+        .eq("source_platform", "craigslist").in("region_code", [...new Set(keyed.map((t) => t.c.region!))])
+        .in("current_price", [...new Set(keyed.map((t) => t.c.price!))])) as any[];
+      const heldByKey = new Map<string, string[]>();
+      for (const h of held ?? []) {
+        const k = keyOf(h.region_code, Number(h.current_price), Number(h.year), h.mk, h.md);
+        if (k) heldByKey.set(k, [...(heldByKey.get(k) ?? []), h.vehicle_id]);
+      }
+      for (const t of keyed) {
+        t.twins = [...new Set([...(heldByKey.get(t.key!) ?? []), ...(landedKeys.has(t.key!) ? [landedKeys.get(t.key!)!] : [])])].slice(0, 10);
+      }
+    }
+    // Two cards on one page with one key: the first lands, the rest wait for a later page.
+    const pageKeys = new Set<string>();
+    const firsts = toLand.filter((t) => {
+      if (!t.key || t.twins.length) return true;
+      if (pageKeys.has(t.key)) { rep.twin_in_page++; return false; }
+      pageKeys.add(t.key); return true;
+    });
+    toLand.length = 0; toLand.push(...firsts);
+    rep.ms.lookup += now() - tc;
 
     const stamps = toStamp.slice(0, Math.max(0, stampBudget));
     stampBudget -= stamps.length;
@@ -301,10 +380,10 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
     landBudget -= lands.length;
     const tland = now();
     let episodeFailed = false;
-    await pool(lands, cfg.concurrency, async (c) => {
+    await pool(lands, cfg.concurrency, async ({ c, year, make, model, key, twins }) => {
       try {
         const r = await deps.ingest({
-          url: c.url, text: c.title, enrich: false,
+          url: c.url, text: c.title, enrich: false, year, make, model,
           ...(c.price != null ? { price: c.price } : {}),
           ...(c.image ? { image_urls: [c.image] } : {}),
           ...(cardLocation(c) ? { location: cardLocation(c) } : {}),
@@ -312,13 +391,18 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
             token: c.token, snapshot_id: page.id, search_url: page.listing_url, observed_at: observedAt, title: c.title, hood: c.hood,
             place: c.region || c.latitude !== null ? { locality: c.locality, region: c.region, latitude: c.latitude, longitude: c.longitude } : null,
             sighting_live_hours: cfg.live_hours,
+            ...(twins.length ? { twins } : {}),
           },
         });
         if ((r.status === "created" || r.status === "matched" || r.status === "duplicate") && r.vehicle_id && r.card_landing?.event === "error") {
           rep.errors.push(`card event ${c.token}: vehicle ${r.vehicle_id} without its episode`);
           // Never re-send it: a vehicle without its episode would be minted again on the next page that shows the card.
           refused.push(c.token); refusedSet.add(c.token); episodeFailed = true;
+        } else if (r.status === "unresolved" && r.reason === "craigslist_card_twin") {
+          // Landed with no vehicle; never sent again.
+          rep.twin_held++; refused.push(c.token); refusedSet.add(c.token);
         } else if ((r.status === "created" || r.status === "matched" || r.status === "duplicate") && r.vehicle_id) {
+          if (key && !landedKeys.has(key)) landedKeys.set(key, r.vehicle_id);
           rep.landed++;
           if (r.status === "created") rep.created++; else rep.matched++;
         } else {
@@ -332,9 +416,8 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
     rep.pages++;
     if (episodeFailed) { landBudget = 0; rep.status = "error"; }
 
-    // A page whose landings did not all fit stays the cursor's next page; the cards already landed are held next time.
-    if (toLand.length > lands.length) break;
-    curAt = page.fetched_at; curId = page.id;
+    // Cards past the landing budget are not held back: the same search shows them again on a newer page.
+    if (landBudget <= 0 && stampBudget <= 0) break;
   }
 
   rep.cursor = { at: curAt, id: curId, lag_minutes: Math.round((now() - Date.parse(curAt)) / 60_000) };

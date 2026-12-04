@@ -356,6 +356,7 @@ Standing rules the code carries:
   `NUKE_DEBUG_VEHICLE_WORK=<uuid>` hosts a vehicle's Work card alone, `NUKE_DEBUG_STATEMENT_VEHICLE=<uuid>` its statement,
   `NUKE_DEBUG_PROVIDER=<user uuid>` hosts a profile's provider face alone (no photos),
   `NUKE_DEBUG_JOBS_LOOKING=1` hosts Work's "Jobs looking for someone" alone,
+  `NUKE_DEBUG_SCREEN=workbench` opens the card workbench (`TradingCardPreviews.swift`: real lots, every frame, era set, tier, the glass set emblem and the zone map); `NUKE_DEBUG_SCREEN=emblems` shows the era-set emblems (`Sources/NukeCapture/Emblems/*.svg`) in Liquid Glass over a photo. Both are also Xcode canvas previews.
   `NUKE_DEBUG_SCREEN=cards` hosts one live lot's printed trading card (`NUKE_DEBUG_CARD_FRAME=<frame>`, `NUKE_DEBUG_CARD_INDEX=<n>`, `NUKE_DEBUG_CARD_ZONEMAP=1` lays the `card_frame_layers` zone map over it),
   `NUKE_DEBUG_WORK_PLAN=<vehicle uuid>` hosts "Plan the work" for a listed vehicle (scroll anchors plan-work, plan-checklist), `NUKE_DEBUG_SCROLL_TO=worth|proof|asset|specs|events|photos|more`,
   `NUKE_DEBUG_EXPLORE_MODE=pulse|live|listings|map`, `NUKE_DEBUG_EXPLORE_QUERY=<text>` lands on the search

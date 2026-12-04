@@ -8,18 +8,21 @@ final class MapSearchControlsUITests: XCTestCase {
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map"]
         app.launch()
-        let switcher = app.buttons["explore.map.sections"]
+        // One switcher in every section: the same menu, titled with the section it is on.
+        let switcher = app.buttons["explore.sections"]
         waitForForegroundAndElement(app, switcher)
         for title in ["Browse", "Trends", "Auctions", "For sale"] {
             switcher.tap()
             let selected = app.buttons["Map"].firstMatch
             XCTAssertTrue(selected.isSelected)
             app.buttons[title].firstMatch.tap()
-            let picker = app.segmentedControls.firstMatch
-            XCTAssertTrue(picker.waitForExistence(timeout: 8))
-            XCTAssertTrue(picker.buttons[title].isSelected)
-            picker.buttons["Map"].tap()
             XCTAssertTrue(switcher.waitForExistence(timeout: 8))
+            XCTAssertTrue(switcher.label.hasSuffix(title), switcher.label)
+            XCTAssertFalse(app.segmentedControls.firstMatch.exists, "no second row of section tabs")
+            switcher.tap()
+            app.buttons["Map"].firstMatch.tap()
+            XCTAssertTrue(switcher.waitForExistence(timeout: 8))
+            XCTAssertTrue(switcher.label.hasSuffix("Map"), switcher.label)
         }
     }
 
@@ -31,7 +34,7 @@ final class MapSearchControlsUITests: XCTestCase {
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map",
                                  "NUKE_FIXTURE_SCENARIO": "zip-search-controls"]
         app.launch()
-        waitForForegroundAndElement(app, app.buttons["explore.map.sections"])
+        waitForForegroundAndElement(app, app.buttons["explore.sections"])
         let field = openMapSearch(app)
         field.typeText("89005\n")
         let scope = app.buttons["explore.map.scope"]
@@ -160,7 +163,7 @@ final class MapSearchControlsUITests: XCTestCase {
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map",
                                  "NUKE_FIXTURE_SCENARIO": scenario]
         app.launch()
-        waitForForegroundAndElement(app, app.buttons["explore.map.sections"])
+        waitForForegroundAndElement(app, app.buttons["explore.sections"])
         openMapSearch(app).typeText("89005\n")
         let scope = app.buttons["explore.map.scope"]
         XCTAssertTrue(scope.waitForExistence(timeout: 10))

@@ -11,6 +11,7 @@
  * classified_ask_live_until, so a card no page shows again drops off the board that long after it was last seen.
  */
 import { vehicleEventWriterFor, type VehicleEventWriteResult } from "../_shared/vehicleEventWrite.ts";
+import type { ObservationInput, WriteResult } from "../_shared/observationWriter.ts";
 
 const writeVehicleEventByKey = vehicleEventWriterFor("ingest:craigslist-card");
 
@@ -23,6 +24,9 @@ export interface CraigslistCardInput {
   hood?: string | null;
   place?: { locality: string | null; region: string | null; latitude: number | null; longitude: number | null } | null;
   sighting_live_hours: number;
+  /** Held Craigslist vehicles the card lander found with the same year, make, model word, price and state: a likely
+   * cross-post. Such a card lands as an unresolved listing observation (no vehicle), never as a new vehicle. */
+  twins?: string[];
 }
 
 const SHARE = /^https:\/\/www\.craigslist\.org\/view\/d\/[a-z0-9-]+\/([A-Za-z0-9]{10,40})$/;
@@ -48,11 +52,17 @@ export function validCard(url: string | null | undefined, raw: unknown): Craigsl
     latitude: num(p.latitude, 90), longitude: num(p.longitude, 180),
   } : null;
   if (place && (place.latitude === null || place.longitude === null)) place.latitude = place.longitude = null;
+  let twins: string[] | undefined;
+  if (c.twins != null) {
+    if (!Array.isArray(c.twins) || c.twins.length > 10 || !c.twins.every((t: unknown) => typeof t === "string" && UUID.test(t))) return null;
+    if (c.twins.length) twins = [...new Set(c.twins as string[])];
+  }
   return {
     token, snapshot_id: c.snapshot_id, search_url: typeof c.search_url === "string" ? c.search_url.slice(0, 500) : null,
     observed_at: new Date(at).toISOString(), title: c.title.trim().slice(0, 300),
     hood: typeof c.hood === "string" && c.hood.trim() ? c.hood.trim().slice(0, 120) : null,
     place: place && (place.region || place.latitude !== null) ? place : null, sighting_live_hours: hours,
+    ...(twins ? { twins } : {}),
   };
 }
 
@@ -117,4 +127,55 @@ export async function landCraigslistCard(
     } catch { place = "error"; }
   }
   return { listing_event, place };
+}
+
+export interface CardTwinLanding {
+  observation: "written" | "duplicate" | "error";
+  observation_id?: string;
+  errors: string[];
+}
+
+/**
+ * A card that looks like a cross-post of a held vehicle: the post lands as a `listing` observation with no vehicle
+ * (the home vehicle_observations has for unresolved listings, as craigslistBlip.ts uses), naming the candidate
+ * vehicles. Nothing is minted. Never throws.
+ */
+export async function landCardTwin(
+  deps: { supabase: any; writeObservation: (supabase: any, input: ObservationInput) => Promise<WriteResult> },
+  a: { listingUrl: string; card: CraigslistCardInput; year: number | null; make: string | null; model: string | null;
+       price: number | null; imageUrls?: string[] | null },
+): Promise<CardTwinLanding> {
+  const c = a.card;
+  try {
+    const fields: Record<string, string | number | boolean> = {
+      listing_title: c.title, unresolved_reason: "cross_post_candidate", twin_vehicle_ids: (c.twins ?? []).join(","),
+      card_token: c.token,
+    };
+    if (a.year) fields.year_claim = a.year;
+    if (a.make) fields.make_claim = a.make;
+    if (a.model) fields.model_claim = a.model;
+    if (a.price != null && a.price > 0) fields.asking_price = a.price;
+    if (c.hood) fields.card_hood = c.hood;
+    const p = c.place;
+    if (p?.locality) fields.place_city = p.locality;
+    if (p?.region) fields.place_region = p.region;
+    if (p && p.latitude !== null) { fields.place_latitude = p.latitude; fields.place_longitude = p.longitude!; }
+    const r = await deps.writeObservation(deps.supabase, {
+      vehicleId: null,
+      unresolved: true,
+      source: { platform: "craigslist", url: a.listingUrl },
+      fields,
+      observationKind: "listing",
+      extractionMethod: "html_parse",
+      observedAt: c.observed_at,
+      rawData: {
+        source: "craigslist_search_card", card_snapshot_id: c.snapshot_id, ...(c.search_url ? { card_search_url: c.search_url } : {}),
+        twin_vehicle_ids: c.twins ?? [], ...(a.imageUrls?.length ? { image_urls: a.imageUrls } : {}),
+      },
+    });
+    if (!r.observationId) return { observation: "error", errors: r.errors.slice(0, 5) };
+    return { observation: r.duplicate ? "duplicate" : "written", observation_id: r.observationId, errors: r.errors.slice(0, 5) };
+  } catch (e) {
+    return { observation: "error", errors: [e instanceof Error ? e.message : String(e)] };
+  }
 }

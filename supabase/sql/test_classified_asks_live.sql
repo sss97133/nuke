@@ -487,3 +487,29 @@ SELECT pg_temp.ok('cards: a stated end still cuts a sighting',
   public.classified_ask_live_until(now() - interval '1 hour',
     jsonb_build_object('sighting_live_hours', 72, 'listing_ends_at', (now() + interval '5 hours')::text), 745)
   = now() + interval '5 hours');
+-- 20261203194300: the fold is vacuumed at 2% so index-only board scans stay index-only.
+\ir ../migrations/20261203194300_classified_asks_live_autovacuum.sql
+\ir ../migrations/20261203194300_classified_asks_live_autovacuum.sql
+SELECT pg_temp.ok('fold: vacuumed at 2% of rows, analyzed at 5%',
+  (SELECT reloptions @> ARRAY['autovacuum_vacuum_scale_factor=0.02', 'autovacuum_analyze_scale_factor=0.05']
+   FROM pg_class WHERE oid = 'public.classified_asks_live'::regclass));
+
+-- 20261203195100: the card run walks 12 pages, landings stay at 3.
+\ir ../migrations/20261203195100_craigslist_cards_canary_pages.sql
+SELECT pg_temp.ok('cards: 12 pages, 3 landings a run',
+  (SELECT config_value->>'max_pages' = '12' AND config_value->>'max_land' = '3' FROM public.platform_config WHERE config_key = 'craigslist_cards'));
+
+-- 20261203210500: the card run lands up to 30 a run under the same IO ceiling.
+\ir ../migrations/20261203210500_craigslist_cards_land_budget.sql
+SELECT pg_temp.ok('cards: 30 landings, 200 stamps, IO ceiling 3',
+  (SELECT config_value->>'max_land' = '30' AND config_value->>'max_stamps' = '200' AND config_value->>'max_io_waiters' = '3'
+   FROM public.platform_config WHERE config_key = 'craigslist_cards'));
+
+-- 20261203221500: the card lander is paused.
+\ir ../migrations/20261203221500_craigslist_cards_pause.sql
+SELECT pg_temp.ok('cards: paused', (SELECT config_value->>'enabled' = 'false' FROM public.platform_config WHERE config_key = 'craigslist_cards'));
+
+-- 20261203231500: the card lander resumes at 30 landings a run.
+\ir ../migrations/20261203231500_craigslist_cards_resume.sql
+SELECT pg_temp.ok('cards: resumed at 30 a run', (SELECT config_value->>'enabled' = 'true' AND config_value->>'max_land' = '30'
+  FROM public.platform_config WHERE config_key = 'craigslist_cards'));

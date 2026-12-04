@@ -395,3 +395,15 @@ it('refuses an unavailable custom baseline and lets another selection recover', 
   expect(container.querySelector('.map-movers2__rel-window')?.textContent).toBe('LAST 7D VS PRIOR 7D');
   expect(container.querySelector('[role="status"]')).toBeNull();
 });
+
+// 2026-12-03, one-month window: the reader returned no losing family (5+ sales each month, 127 eligible) and the side
+// said "no qualifying changes" beside red map tiles. An empty side now names the test the reader ran.
+it('says what was tested when a side is empty', async () => {
+  fixture.rpc.mockImplementation((fn: string) => Promise.resolve(fn === 'treemap_family_share_movers'
+    ? { data: { ...value, min_sales: 30, eligible: 150, losing: [] }, error: null } : { data: null, error: { message: 'none' } }));
+  const { default: Fresh } = await import('./FamilyMovers');
+  await act(async () => root.render(<Fresh onPick={() => {}} />));
+  expect(container.querySelector('.map-movers2__none')?.textContent)
+    .toBe('none of the 150 families with 30+ sales each year fell behind the market past the reader\'s noise test');
+  expect(container.textContent).not.toContain('no qualifying changes');
+});
