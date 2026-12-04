@@ -275,3 +275,72 @@ enum CardVenueInks {
         .init(mark_file: "hemmings", ink_hex: "#006341"),
     ]
 }
+
+// MARK: Density (card_density_steps × card_zone_doctrine.density_rank)
+
+/// One size step: a card drawn at `min_pt_per_mm` or more (width in pt / 63) prints zones ranked up to
+/// `max_density_rank`; `compact_analysis` prints the band as its bar alone.
+struct CardDensityStep: Decodable, Equatable, Sendable {
+    let step_key: String
+    let min_pt_per_mm: Double
+    let max_density_rank: Int
+    let compact_analysis: Bool
+}
+
+private struct CardZoneRankRow: Decodable, Sendable {
+    let zone_key: String
+    let density_rank: Int
+}
+
+@MainActor
+enum CardDensity {
+    struct Rules: Sendable, Equatable {
+        var steps: [CardDensityStep]
+        var ranks: [String: Int]
+    }
+    private(set) static var table: Rules?
+    private static var loading: Task<Rules?, Never>?
+
+    static func load() async -> Rules {
+        if let table { return table }
+        if let loading { return await loading.value ?? builtIn }
+        let t = Task { () -> Rules? in
+            async let s: [CardDensityStep]? = try? await SupabaseService.client.from("card_density_steps")
+                .select("step_key,min_pt_per_mm,max_density_rank,compact_analysis").execute().value
+            async let r: [CardZoneRankRow]? = try? await SupabaseService.client.from("card_zone_doctrine")
+                .select("zone_key,density_rank").execute().value
+            guard let steps = await s, !steps.isEmpty, let ranks = await r, !ranks.isEmpty else { return nil }
+            return Rules(steps: steps, ranks: Dictionary(ranks.map { ($0.zone_key, $0.density_rank) }, uniquingKeysWith: min))
+        }
+        loading = t
+        let rules = await t.value
+        loading = nil
+        if let rules { table = rules }
+        return table ?? builtIn
+    }
+
+    /// The step for a card `u` points to the millimetre wide: the largest step whose floor it meets.
+    nonisolated static func step(u: CGFloat, in rules: Rules) -> CardDensityStep {
+        rules.steps.filter { Double(u) >= $0.min_pt_per_mm }.max { $0.min_pt_per_mm < $1.min_pt_per_mm }
+            ?? rules.steps.min { $0.min_pt_per_mm < $1.min_pt_per_mm }
+            ?? builtIn.steps[0]
+    }
+
+    /// The rows of migrations 20261204131500 and 20261204150500, value for value.
+    nonisolated static let builtIn = Rules(
+        steps: [
+            .init(step_key: "full", min_pt_per_mm: 4.6, max_density_rank: 9, compact_analysis: false),
+            .init(step_key: "mid", min_pt_per_mm: 3.6, max_density_rank: 5, compact_analysis: false),
+            .init(step_key: "thumb", min_pt_per_mm: 0, max_density_rank: 2, compact_analysis: true),
+        ],
+        ranks: ["art": 1, "state": 1, "name": 1, "price": 1, "analysis": 2, "source": 2, "engagement": 3, "figure": 3,
+                "make": 4, "location": 5, "specs": 6, "set": 7]
+    )
+}
+
+extension CardKit {
+    /// The size step this card is drawn at.
+    var densityStep: CardDensityStep { CardDensity.step(u: u, in: density) }
+    /// Whether a doctrine zone prints at this card's size (an unranked zone prints only on a full-size card).
+    func prints(_ zone: String) -> Bool { (density.ranks[zone] ?? 9) <= densityStep.max_density_rank }
+}

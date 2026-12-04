@@ -468,6 +468,7 @@ struct TradingCard<Art: View>: View {
     /// card_zone_palettes: the built-in rows until the table's arrive.
     @State private var palettes: [CardZonePalette] = CardZonePalettes.builtIn
     @State private var venueInks: [CardVenueInk] = CardVenueInks.builtIn
+    @State private var density: CardDensity.Rules = CardDensity.builtIn
 
     var body: some View {
         Color.clear
@@ -479,7 +480,7 @@ struct TradingCard<Art: View>: View {
                                       openURL: { openURL($0) },
                                       onZone: { tap in withAnimation(ExploreGlassMotion.curve) { openZone = tap } },
                                       frame: frame, onWhy: onWhy, marks: marks, engagement: engagement,
-                                      palettes: palettes, venueInks: venueInks)
+                                      palettes: palettes, venueInks: venueInks, density: density)
                     ZStack(alignment: .topLeading) {
                         switch frame {
                         case .creature: CreatureFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
@@ -524,6 +525,7 @@ struct TradingCard<Art: View>: View {
             .task { marks = await CardStateMarks.load() }
             .task { palettes = await CardZonePalettes.load() }
             .task { venueInks = await CardVenueInks.load() }
+            .task { density = await CardDensity.load() }
             .task(id: print.item.vehicleId) {
                 guard print.item.kind == .live, let id = print.item.vehicleId else { engagement = nil; return }
                 engagement = await CardEngagementReads.row(id)
@@ -560,6 +562,8 @@ struct CardKit {
     var palettes: [CardZonePalette] = CardZonePalettes.builtIn
     /// card_venue_inks rows (the built-in copy until the table's arrive).
     var venueInks: [CardVenueInk] = CardVenueInks.builtIn
+    /// card_density_steps and the doctrine's density ranks (the built-in copy until the tables' arrive).
+    var density: CardDensity.Rules = CardDensity.builtIn
 
     func mm(_ v: CGFloat) -> CGFloat { v * u }
 
@@ -1552,43 +1556,52 @@ private struct TechFrame: View {
                             .allowsHitTesting(false)
                     }
                     .overlay(alignment: .bottom) {
-                        namePlate(p).frame(height: k.mm(10.4)).padding(.horizontal, k.mm(3.4))
+                        // 10.4 mm, or the height the type floor needs on a small card: the name is never cut.
+                        namePlate(p).frame(minHeight: k.mm(10.4)).fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, k.mm(3.4))
                     }
                 Group {
                     // spec_row (3.6 mm): whole specs while the lower row prints engagement; otherwise where the car is.
-                    if e != nil, !cells.isEmpty {
+                    if k.prints("specs"), e != nil, !cells.isEmpty {
                         specRow(p).frame(height: k.mm(3.6), alignment: .leading).padding(.horizontal, k.mm(1))
-                    } else if let loc = p.item.location {
+                    } else if k.prints("location"), let loc = p.item.location {
                         k.zone("move2", Label { Text(loc) } icon: { Image(systemName: "mappin.and.ellipse") }
                             .labelStyle(.titleAndIcon).lineLimit(1).minimumScaleFactor(0.85))
                             .font(k.font(1.4, .semibold, width: .condensed)).foregroundStyle(.white.opacity(0.78))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .frame(height: k.mm(3.6)).padding(.horizontal, k.mm(1))
                     }
-                    // market_panel (12 mm with a band, 7.2 mm without).
-                    marketPanel(p).frame(height: k.mm(p.analysis != nil ? 12 : 7.2))
+                    // market_panel (12 mm with a band, 7.2 mm without); a compact step sizes it to its one line and bar.
+                    if k.densityStep.compact_analysis {
+                        marketPanel(p).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        marketPanel(p).frame(height: k.mm(p.analysis != nil ? 12 : 7.2))
+                    }
                     // engagement_row (8.8 mm): the lot's engagement; with none, the specs as cells; with neither, nothing.
-                    if let e {
+                    if k.prints("engagement"), let e {
                         CardEngagementRow(k: k, e: e, labelInk: p.ink.mix(with: .white, by: 0.5), stroke: metal.mid.opacity(0.55))
                             .frame(height: k.mm(8.8))
-                    } else if !cells.isEmpty {
+                    } else if k.prints("specs"), !cells.isEmpty {
                         specCells(p).frame(height: k.mm(8.8))
                     }
                 }
                 .padding(.horizontal, k.mm(3.4))
                 // Footer: rarity (tier and cited production, always printed, opens the set panel) and the venue's mark.
                 HStack(spacing: k.mm(0.8)) {
+                    // Below the set's rank the words drop and the rarity mark (it opens the set panel) stays.
                     k.zone("set", HStack(spacing: k.mm(0.8)) {
                         CardSetMark(k: k, size: 2.5)
-                        Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine ?? rarityAbsent(p)]) ?? "Rarity not rated")
-                            .lineLimit(1).minimumScaleFactor(0.9).monospacedDigit()
+                        if k.prints("set") {
+                            Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine ?? rarityAbsent(p)]) ?? "Rarity not rated")
+                                .lineLimit(1).minimumScaleFactor(0.9).monospacedDigit()
+                        }
                     })
                     Spacer(minLength: k.mm(1))
                     k.sourceMark(height: 2.4)
                 }
                 .font(k.font(1.4, .bold, width: .condensed))
                 .foregroundStyle(.white.opacity(0.78))
-                .frame(height: k.mm(3.2))
+                .frame(minHeight: k.mm(3.2))
                 .padding(.horizontal, k.mm(5))
             }
             .padding(.bottom, k.mm(3.6))
@@ -1603,7 +1616,7 @@ private struct TechFrame: View {
                 .box(k, 2.55, 2.55, 57.9, 82.9)
 
             // level (2.6, 2.6): horsepower only; displacement is the engine spec's, the year the name's (doctrine: figure).
-            if let h = p.headline, h.label == "HP" {
+            if k.prints("figure"), let h = p.headline, h.label == "HP" {
                 k.zone("figure", VStack(spacing: -k.mm(0.4)) {
                     Text(h.value).font(k.font(2.6, .black, width: .condensed)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.8)
@@ -1621,7 +1634,7 @@ private struct TechFrame: View {
             }
             // state_plate: the mark and the clock on one plate (doctrine: state); an ask's plate takes the venue's ink.
             statePlate(p, venue: venue)
-                .box(k, p.headline?.label == "HP" ? 13.5 : 3.6, 3.9, 40, 4.6, .leading)
+                .box(k, k.prints("figure") && p.headline?.label == "HP" ? 13.5 : 3.6, 3.9, 40, 4.6, .leading)
         }
     }
 
@@ -1641,7 +1654,7 @@ private struct TechFrame: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             )
-            if let m = p.make { k.makeMark(m, height: 3, maxWidth: 15) }
+            if k.prints("make"), let m = p.make { k.makeMark(m, height: 3, maxWidth: 15) }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, k.mm(2.2)).padding(.vertical, k.mm(0.8))
@@ -1692,7 +1705,28 @@ private struct TechFrame: View {
         let caseKey = a?.position?.rawValue ?? (a == nil ? "no_band" : "low_half")
         let accent = CardZonePalettes.color(CardZonePalettes.row("band", caseKey, in: k.palettes)?.accent_hex, makeInk: p.ink)
             ?? p.ink.mix(with: .white, by: 0.45)
-        return VStack(alignment: .leading, spacing: k.mm(0.6)) {
+        if k.densityStep.compact_analysis {
+            // Compact step: the label and the amount on one line, the bar under it in the band's accent.
+            return AnyView(VStack(alignment: .leading, spacing: k.mm(0.6)) {
+                k.price(
+                    HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
+                        CardPriceLabel(item: p.item).font(k.font(1.3, .semibold)).foregroundStyle(.white.opacity(0.65))
+                        Text(k.amountText).font(k.font(2.4, .heavy, width: .condensed)).monospacedDigit().foregroundStyle(.white)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                )
+                if let a {
+                    CardAnalysisBar(a: a, u: k.u, ink: .white, band: accent.opacity(0.8))
+                        .frame(height: max(k.mm(1.9), 6))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(a.accessibility))
+                }
+            }
+            .padding(.horizontal, k.mm(1.8)).padding(.vertical, k.mm(1))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cell))
+        }
+        return AnyView(VStack(alignment: .leading, spacing: k.mm(0.6)) {
             HStack(alignment: .top, spacing: k.mm(1.6)) {
                 k.price(
                     VStack(alignment: .leading, spacing: 0) {
@@ -1736,7 +1770,7 @@ private struct TechFrame: View {
         }
         .padding(.horizontal, k.mm(1.8)).padding(.vertical, k.mm(1))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: a == nil ? .leading : .topLeading)
-        .background(cell)
+        .background(cell))
     }
 
     /// Whole specs, as many as fit, then "+n" for the ones in the panel (doctrine: specs, overflow to_panel).
@@ -1825,19 +1859,24 @@ private struct HouseFrame: View {
                 }
                 .foregroundStyle(CardInk.black)
             )
-            .box(k, 3.6, 3.2, 43.8, 6.4, .leading)
-            if let m = p.make {
+            .box(k, 3.6, 3.2, k.prints("make") ? 43.8 : 55.8, 6.4, .leading)
+            if k.prints("make"), let m = p.make {
                 k.makeMark(m, height: 3.2, maxWidth: 12).foregroundStyle(CardInk.black.opacity(0.88))
                     .box(k, 47.4, 4.6, 12, 3.4, .trailing)
             }
             k.doubleRule(p.ink.mix(with: .black, by: 0.25).opacity(0.85)).box(k, 3.6, 9.5, 55.8, 0.6)
 
+            // The lower row prints the specs (doctrine rank 6) or, with none, where the car is (rank 5); a card drawn
+            // too small for either (card_density_steps) has no row, and the art window takes its 10.4 mm.
+            let cells = k.prints("specs") ? specs(p) : []
+            let flavor = cells.isEmpty && k.prints("location") ? p.item.location : nil
+            let dy: CGFloat = cells.isEmpty && flavor == nil ? 10.4 : 0
             // The analysis line takes the art window's foot when there is one.
             let analysed = p.analysis != nil
-            k.window(art, 3.6, 10.6, 55.8, analysed ? 43.6 : 47.4)
+            k.window(art, 3.6, 10.6, 55.8, (analysed ? 43.6 : 47.4) + dy)
             if analysed {
                 k.analysis(ink: CardInk.black, soft: CardInk.black.opacity(0.6), band: p.ink.mix(with: .black, by: 0.2).opacity(0.6), size: 1.6)
-                    .box(k, 3.6, 54.7, 55.8, 3.9, .leading)
+                    .box(k, 3.6, 54.7 + dy, 55.8, 3.9, .leading)
             }
 
             k.price(
@@ -1847,7 +1886,7 @@ private struct HouseFrame: View {
                         HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
                             Text(k.amountText).font(k.font(!p.hasAmountNumber ? 2.4 : 4.0, .bold)).monospacedDigit()
                                 .lineLimit(1).minimumScaleFactor(0.6)
-                            if let phrase = p.phrase {
+                            if !k.densityStep.compact_analysis, let phrase = p.phrase {
                                 Text(phrase).font(k.font(1.7)).foregroundStyle(CardInk.black.opacity(0.62)).lineLimit(1)
                             }
                         }
@@ -1856,7 +1895,7 @@ private struct HouseFrame: View {
                 }
                 .foregroundStyle(CardInk.black)
             )
-            .box(k, 3.6, 59, 40, 9.4, .leading)
+            .box(k, 3.6, 59 + dy, 40, 9.4, .leading)
             // The corner: the state mark (card_state_marks) over the clock; on an ask, over the claims (seller, title,
             // cylinders), one a line.
             VStack(alignment: .trailing, spacing: k.mm(0.2)) {
@@ -1872,16 +1911,15 @@ private struct HouseFrame: View {
                         .foregroundStyle(CardInk.clockRed)
                     )
                 } else {
-                    k.facts(Array(p.facts(besides: counts(p)).prefix(2)), label: CardInk.black.opacity(0.55),
+                    k.facts(Array(p.facts(besides: cells).prefix(2)), label: CardInk.black.opacity(0.55),
                             value: CardInk.black, labelSize: 1.25, valueSize: 1.6, stacked: true)
                 }
             }
-            .box(k, 40, 59, 19.4, 9.4, .trailing)
+            .box(k, 40, 59 + dy, 19.4, 9.4, .trailing)
 
-            k.doubleRule(CardInk.black.opacity(0.3)).box(k, 3.6, 68.8, 55.8, 0.6)
-            let cells = counts(p)
-            if cells.isEmpty {
-                k.zone("flavor", Text(p.note ?? p.item.location ?? p.phase)
+            k.doubleRule(CardInk.black.opacity(0.3)).box(k, 3.6, 68.8 + dy, 55.8, 0.6)
+            if let flavor {
+                k.zone("move2", Label { Text(flavor) } icon: { Image(systemName: "mappin.and.ellipse") }
                     .font(k.font(1.8)).foregroundStyle(CardInk.black.opacity(0.68)).lineLimit(2))
                     .box(k, 3.6, 70, 55.8, 9, .leading)
             }
@@ -1899,12 +1937,18 @@ private struct HouseFrame: View {
             }
             .box(k, 3.6, 70, 55.8, 9)
 
+            // The venue's mark (no "Photo" before it: the mark is the source) and the rarity: tier and cited
+            // production, never the era's name; below the set's rank only its mark.
             HStack(spacing: k.mm(0.8)) {
-                k.sourceMark(height: 2.8, prefix: "Photo")
+                k.sourceMark(height: 2.8)
                 Spacer(minLength: k.mm(1))
                 k.built(HStack(spacing: k.mm(0.6)) {
-                    Text(NukeDisplay.joined([p.setLine, p.face?.cardNumber, p.builtLine]) ?? p.inkName ?? p.phase)
-                        .lineLimit(1).minimumScaleFactor(0.8).monospacedDigit()
+                    if k.prints("set") {
+                        Text(NukeDisplay.joined([p.face?.cardNumber,
+                                                 p.builtLine ?? p.foil.map { $0.tierLabel + " · production not on record" }])
+                             ?? "Rarity not rated")
+                            .lineLimit(1).minimumScaleFactor(0.8).monospacedDigit()
+                    }
                     CardSetMark(k: k, size: 2.6)
                 })
             }
@@ -1914,9 +1958,9 @@ private struct HouseFrame: View {
         }
     }
 
-    /// Z8: the working group's three counts (Photos · Seen · VIN) when the reader has them; else the row's specs.
-    private func counts(_ p: TradingCardPrint) -> [CardFace.Stat] {
-        if let c = p.face?.counts, !c.isEmpty { return c }
+    /// Three specs. The photo and seen counts are not printed (Skylar, 2026-12-04: "photos 1 seen 1 is not good data");
+    /// the photos are the art, and the seen date is not the car's.
+    private func specs(_ p: TradingCardPrint) -> [CardFace.Stat] {
         var out = Array(p.stats.prefix(3))
         if out.isEmpty, let h = p.headline, h.label != "YR" { out.append(.init(label: h.label, value: h.value)) }
         return out
