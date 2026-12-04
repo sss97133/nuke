@@ -122,7 +122,7 @@ struct VehicleWorkCard: View {
     }
 
     @ViewBuilder private var nowBlock: some View {
-        if let shownNow { VehicleWorkNowBlock(now: shownNow) }
+        if let shownNow { VehicleWorkNowBlock(now: shownNow, vehicleId: vehicleId) }
     }
 
     @ViewBuilder private var entries: some View {

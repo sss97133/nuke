@@ -18,8 +18,10 @@ final class VehicleWorkNowTests: XCTestCase {
         XCTAssertEqual(now.state, "live_listing")
         XCTAssertEqual(now.liveListing?.platform, "bat")
         XCTAssertEqual(now.questions?.total, 10)
+        XCTAssertEqual(now.questions?.open.first?.confidenceLabel, "Needs you")
         XCTAssertEqual(now.questions?.answered, 9)
-        XCTAssertEqual(now.questions?.open.first?.author, "HeldForRansom")
+        XCTAssertEqual(now.questions?.open.first?.author, "pontvtt")
+        XCTAssertEqual(now.questions?.open.first?.posted_at, "2026-12-01T17:12:35+00:00")
         XCTAssertEqual(now.workDays?.first?.covers.count, 4)
         XCTAssertEqual(now.workDayTotal, 31)
         XCTAssertNotNil(ProfileClock.date(now.clocks?.newestCaptureAt))
@@ -43,14 +45,21 @@ final class VehicleWorkNowTests: XCTestCase {
 
     func testDayWords() {
         let now = ProfileClock.date("2026-12-04T20:00:00+00:00")!
-        XCTAssertEqual(VehicleWorkNowBlock.dayLabel("2026-12-04", now: now), "Today")
-        XCTAssertEqual(VehicleWorkNowBlock.dayLabel("2026-12-03", now: now), "Yesterday")
-        XCTAssertEqual(VehicleWorkNowBlock.dayLabel("2026-11-30", now: now), "Nov 30")
-        XCTAssertEqual(VehicleWorkNowBlock.dayLabel("2025-06-20", now: now), "Jun 20, 2025")
-        let day = VehicleWorkNow.WorkDay(sessionId: "s", date: "2026-12-04", imageCount: 42, durationMinutes: 191,
-                                         title: nil, confirmedAt: nil, covers: [])
-        XCTAssertEqual(VehicleWorkNowBlock.frames(day), "42 frames")
-        XCTAssertEqual(VehicleWorkNowBlock.span(day), "3h 11m")
+        let utc = TimeZone(identifier: "UTC")!
+        func day(_ ymd: String, start: String? = nil) -> VehicleWorkNow.WorkDay {
+            VehicleWorkNow.WorkDay(sessionId: "s", date: ymd, startTime: start, imageCount: 42, durationMinutes: 191,
+                                   title: nil, confirmedAt: nil, covers: [])
+        }
+        XCTAssertEqual(VehicleWorkNowBlock.dayLabel(day("2026-12-04"), now: now, timeZone: utc), "Today")
+        XCTAssertEqual(VehicleWorkNowBlock.dayLabel(day("2026-12-03"), now: now, timeZone: utc), "Yesterday")
+        XCTAssertEqual(VehicleWorkNowBlock.dayLabel(day("2026-11-30"), now: now, timeZone: utc), "Nov 30")
+        XCTAssertEqual(VehicleWorkNowBlock.dayLabel(day("2025-06-20"), now: now, timeZone: utc), "Jun 20, 2025")
+        // A Las Vegas afternoon: 01:30 UTC on Dec 4 is 5:30 PM Dec 3 on the phone.
+        let vegas = TimeZone(identifier: "America/Los_Angeles")!
+        XCTAssertEqual(VehicleWorkNowBlock.dayLabel(day("2026-12-04", start: "2026-12-04T01:30:00+00:00"), now: now, timeZone: vegas),
+                       "Yesterday")
+        XCTAssertEqual(VehicleWorkNowBlock.frames(day("2026-12-04")), "42 frames")
+        XCTAssertEqual(VehicleWorkNowBlock.span(day("2026-12-04")), "3h 11m")
     }
 
     func testOpenJobsBeforeFinishedOnes() throws {
