@@ -287,6 +287,7 @@ struct ExplorePagerCard: View {
                     pageBar(onPhoto: true, vertical: true)
                     actionButtons(compact: true, vertical: true)
                 }
+                .simultaneousGesture(railSwipe)
                 // Clear of a full-bleed frame's border, which is printed over the art's outer edge.
                 .padding(.trailing, 18)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
@@ -295,9 +296,23 @@ struct ExplorePagerCard: View {
                     actionButtons(compact: true, vertical: false)
                     pageBar(onPhoto: true).frame(width: 80)
                 }
+                .simultaneousGesture(railSwipe)
                 .padding(.trailing, 6).padding(.bottom, 6)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
+        }
+    }
+
+    /// The rail sits over the pager, not inside it, so a swipe that starts on a button would never reach the
+    /// TabView; this pages it the same way. Taps stay with the buttons (a drag must cover 20 pt first).
+    private var railSwipe: some Gesture {
+        DragGesture(minimumDistance: 20).onEnded { drag in
+            let dx = drag.translation.width
+            guard abs(dx) > abs(drag.translation.height), abs(dx) >= 40,
+                  let at = pageIDs.firstIndex(of: selected) else { return }
+            let next = at + (dx < 0 ? 1 : -1)
+            guard pageIDs.indices.contains(next) else { return }
+            withAnimation(ExploreGlassMotion.curve) { selected = pageIDs[next] }
         }
     }
 
