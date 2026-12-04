@@ -402,13 +402,31 @@ struct NukeSourceLogo: View {
 // MARK: Photos
 
 private struct NukePhotoWholeSubjectKey: EnvironmentKey { static let defaultValue = false }
+private struct NukePhotoMatteKey: EnvironmentKey { static let defaultValue: Color? = nil }
 extension EnvironmentValues {
-    /// Card art (card_zone_doctrine 'art'): show the whole car. A photo wider than its box is fitted over a dimmed,
-    /// screened-back copy of itself instead of being cropped at the nose and tail; a taller photo still fills (it loses sky
-    /// and ground, not the car).
+    /// Card art (card_zone_doctrine 'art', photo_fit = 'fit'): the whole photo is drawn inside its box, centred, and
+    /// the card stock shows in what is left over. Nothing is cut off the car, whichever way the photo is longer than
+    /// the window. Off (everywhere outside a trading card), a photo fills its box.
     var nukePhotoWholeSubject: Bool {
         get { self[NukePhotoWholeSubjectKey.self] }
         set { self[NukePhotoWholeSubjectKey.self] = newValue }
+    }
+    /// The stock a fitted photo sits on (the card frame's own); nil leaves the photo's plain ground.
+    var nukePhotoMatte: Color? {
+        get { self[NukePhotoMatteKey.self] }
+        set { self[NukePhotoMatteKey.self] = newValue }
+    }
+}
+
+/// Whether a photo is fitted or fills. A photo within `slack` of the box's shape fills it (a hairline of stock on two
+/// sides would read as a misprint, and it loses 3% a side at most); any other photo is fitted whole.
+enum NukePhotoFit {
+    static let slack: CGFloat = 1.06
+
+    /// `shot` and `box` are width over height.
+    static func fits(whole: Bool, shot: CGFloat, box: CGFloat) -> Bool {
+        guard whole, shot > 0, box > 0 else { return false }
+        return shot > box * slack || shot < box / slack
     }
 }
 
@@ -420,6 +438,7 @@ struct NukePhoto: View {
     var emptyIcon = "car.side"
     @State private var image: UIImage?
     @Environment(\.nukePhotoWholeSubject) private var wholeSubject
+    @Environment(\.nukePhotoMatte) private var matte
     @State private var loadedURL: URL?
     @State private var failedURL: URL?
 
@@ -454,13 +473,10 @@ struct NukePhoto: View {
                     GeometryReader { g in
                         let box = g.size.width / max(g.size.height, 1)
                         let shot = image.size.width / max(image.size.height, 1)
-                        if wholeSubject, shot > box * 1.06 {
+                        if NukePhotoFit.fits(whole: wholeSubject, shot: shot, box: box) {
                             ZStack {
-                                // The same photo, filled and screened back, behind the fitted one: the window reads
-                                // as one photo, and the car is whole.
-                                Image(uiImage: image).resizable().scaledToFill()
-                                    .frame(width: g.size.width, height: g.size.height).clipped()
-                                    .opacity(0.28)
+                                // The card's stock, then the whole photo on it.
+                                if let matte { matte }
                                 Image(uiImage: image).resizable().scaledToFit()
                             }
                             .frame(width: g.size.width, height: g.size.height)

@@ -270,6 +270,16 @@ enum TradingCardFrame: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// The frame's stock, which a fitted photo sits on (card_zone_palettes 'cell' / 'stock'): the light frames print
+    /// on paper, the others on night stock, and the Tech frame's night takes the venue's ink (card_venue_inks).
+    func stock(venue: Color?) -> Color {
+        switch self {
+        case .creature, .house: return CardInk.paper
+        case .tech: return venue.map { CardInk.night.mix(with: $0, by: 0.3) } ?? CardInk.night
+        case .battle, .stages, .arcane: return CardInk.night
+        }
+    }
+
     var name: String {
         switch self {
         case .creature: return "Creature"
@@ -491,6 +501,8 @@ struct TradingCard<Art: View>: View {
     @State private var venueInks: [CardVenueInk] = CardVenueInks.builtIn
     @State private var density: CardDensity.Rules = CardDensity.builtIn
     @State private var cohort: CardCohort?
+    /// card_zone_doctrine 'art' photo_fit: the built-in row until the table's arrives.
+    @State private var artFit: CardArtFit = CardArtFit.builtIn
 
     var body: some View {
         Color.clear
@@ -503,14 +515,16 @@ struct TradingCard<Art: View>: View {
                                       onZone: { tap in withAnimation(ExploreGlassMotion.curve) { openZone = tap } },
                                       frame: frame, onWhy: onWhy, marks: marks, engagement: engagement,
                                       palettes: palettes, venueInks: venueInks, density: density, cohort: cohort)
+                    // The art slot: every photo in it follows the art zone's doctrine (fit: whole, on the stock).
+                    let slot = AnyView(art().cardArt(artFit, stock: frame.stock(venue: CardVenueInks.ink(for: print.item, in: venueInks))))
                     ZStack(alignment: .topLeading) {
                         switch frame {
-                        case .creature: CreatureFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
-                        case .battle: BattleFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
-                        case .stages: StagesFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
-                        case .tech: TechFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
-                        case .house: HouseFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
-                        case .arcane: ArcaneFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
+                        case .creature: CreatureFrame(k: kit, art: slot)
+                        case .battle: BattleFrame(k: kit, art: slot)
+                        case .stages: StagesFrame(k: kit, art: slot)
+                        case .tech: TechFrame(k: kit, art: slot)
+                        case .house: HouseFrame(k: kit, art: slot)
+                        case .arcane: ArcaneFrame(k: kit, art: slot)
                         }
                     }
                     .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
@@ -548,6 +562,7 @@ struct TradingCard<Art: View>: View {
             .task { palettes = await CardZonePalettes.load() }
             .task { venueInks = await CardVenueInks.load() }
             .task { density = await CardDensity.load() }
+            .task { artFit = await CardArtFit.load() }
             .task(id: print.item.vehicleId) {
                 guard print.item.kind == .live, let id = print.item.vehicleId else { engagement = nil; return }
                 engagement = await CardEngagementReads.row(id)
@@ -1136,8 +1151,10 @@ private struct BattleFrame: View {
                 .cardFoil(p.foil, sheet: 97, moves: true)
                 .box(k, 0.8, 0.8, 61.4, 86.4)
 
-            // The art, its foot cut on a slant, sunk under the band.
+            // The art, its foot cut on a slant, sunk under the band. The photo is laid into the square part of the
+            // window, above the slant's rise, so a fitted photo keeps its lower corner.
             art
+                .padding(.bottom, k.mm(4.5))
                 .frame(width: k.mm(56.2), height: k.mm(45))
                 .overlay(CardWindowShade(u: k.u))
                 .clipShape(FootSlant(rise: k.mm(4.5)))
@@ -1554,6 +1571,10 @@ private struct StagesFrame: View {
 private struct TechFrame: View {
     let k: CardKit
     let art: AnyView
+    /// Where the bevel's inner keyline ends, in mm from the card's edge (the band at 1 to 2.5, the keyline to 2.9).
+    static let bevel: CGFloat = 2.9
+    /// The name plate's least height in mm; it rides the art's lower edge.
+    static let namePlate: CGFloat = 10.4
 
     // The zones stack from the foot up in the doctrine's order (card_frame_layers 'tech', run card-zone-doctrine-20261204,
     // gives each zone's height in mm); a zone with nothing to print is not drawn and its height goes back to the art
@@ -1564,15 +1585,19 @@ private struct TechFrame: View {
         let e = k.engagement.flatMap { $0.isEmpty ? nil : $0 }
         let venue = CardVenueInks.ink(for: p.item, in: k.venueInks)
         // The stock takes the venue's ink (card_venue_inks); a monochrome mark keeps the night stock.
-        let stock = venue.map { CardInk.night.mix(with: $0, by: 0.3) } ?? CardInk.night
+        let stock = TradingCardFrame.tech.stock(venue: venue)
         let cells = p.cells(4, claims: 2)
         ZStack(alignment: .topLeading) {
             stock
                 .printField(k, contrast: -0.06, center: CGPoint(x: 31.5, y: 70))
                 .printInk(k, mottle: 0.05, tooth: 0.06)
             VStack(spacing: k.mm(0.8)) {
-                // art: the whole car, in the height the zones leave; the name plate rides its lower edge.
-                art.frame(width: k.mm(63)).frame(maxHeight: .infinity).clipped()
+                // art: the whole car, in the height the zones leave; the name plate rides its lower edge. The photo is
+                // laid into what the frame leaves open (clear of the bevel at the sides and top, and of the name plate
+                // at the foot), so a fitted photo is whole where it can be seen; the stock shows in the rest.
+                art.padding(.horizontal, k.mm(TechFrame.bevel)).padding(.top, k.mm(TechFrame.bevel))
+                    .padding(.bottom, k.mm(TechFrame.namePlate))
+                    .frame(width: k.mm(63)).frame(maxHeight: .infinity).clipped()
                     .overlay(alignment: .bottom) {
                         LinearGradient(colors: [.clear, stock.opacity(0.7), stock], startPoint: .top, endPoint: .bottom)
                             .frame(height: k.mm(12))
@@ -1580,7 +1605,7 @@ private struct TechFrame: View {
                     }
                     .overlay(alignment: .bottom) {
                         // 10.4 mm, or the height the type floor needs on a small card: the name is never cut.
-                        namePlate(p).frame(minHeight: k.mm(10.4)).fixedSize(horizontal: false, vertical: true)
+                        namePlate(p).frame(minHeight: k.mm(TechFrame.namePlate)).fixedSize(horizontal: false, vertical: true)
                             .padding(.horizontal, k.mm(3.4))
                     }
                 Group {
