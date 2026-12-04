@@ -15,7 +15,7 @@ CREATE FUNCTION pg_temp.ok(label text, x boolean) RETURNS void LANGUAGE plpgsql 
 BEGIN IF x IS NOT TRUE THEN RAISE EXCEPTION 'failed: %',label; END IF; END $$;
 CREATE TABLE public.vehicles(
  id uuid PRIMARY KEY,year int,make text,model text,canonical_body_style text,body_style text,vehicle_category text,
- is_public boolean DEFAULT true,deleted_at timestamptz,merged_into_vehicle_id uuid,status text,listing_kind text,
+ is_public boolean DEFAULT true,deleted_at timestamptz,merged_into_vehicle_id uuid REFERENCES public.vehicles(id),status text,listing_kind text,
  listing_url text,listing_source text,listing_location text,listing_location_source text,listing_location_confidence numeric,listing_location_observed_at timestamptz,
  listing_posted_at timestamptz,country text,primary_image_url text,asking_price numeric);
 CREATE TABLE public.vehicle_location_observations(id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id),source_type text,confidence numeric,country_code text,region_code text,county_fips text,zcta text,city text,precision text,source_url text,source_platform text,observed_at timestamptz);
