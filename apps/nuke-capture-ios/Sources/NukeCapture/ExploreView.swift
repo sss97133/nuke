@@ -971,4 +971,7 @@ extension EnvironmentValues {
     @Entry var exploreHasSideRail = false
     /// Set by a scrolling section to roll Explore's top bar and the tab bar away (true) or back (false).
     @Entry var exploreChromeHidden: Binding<Bool> = .constant(false)
+    /// The height Browse's scroll shows between its bars; a framed card is never taller than this, so the
+    /// whole card is on screen in any orientation (a wide screen would otherwise size it by width, off the bottom).
+    @Entry var exploreCardMaxHeight: CGFloat? = nil
 }
