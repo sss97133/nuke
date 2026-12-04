@@ -59,14 +59,15 @@ struct BuildStoryHero: View {
                     }
                     .overlay(alignment: .bottomLeading) {
                         if !dynamicTypeSize.isAccessibilitySize {
-                            VehicleIdentityTitle(words: words, make: make, onScrim: true, onDrill: onDrillCohort)
+                            VehicleIdentityTitle(words: words, make: make, year: year, onScrim: true, onDrill: onDrillCohort)
                                 .padding(.horizontal, NukeSpace.lg)
                                 .padding(.bottom, pages.count > 1 ? NukeSpace.xl : NukeSpace.sm)
                         }
                     }
                 if dynamicTypeSize.isAccessibilitySize {
                     // Large text needs its own height instead of competing with the photo.
-                    VehicleIdentityTitle(words: words, make: make, onScrim: false, onDrill: onDrillCohort)
+                    VehicleIdentityTitle(words: words, make: make, year: year, onScrim: false, onDrill: onDrillCohort)
+                        .markGroundFollowsScheme()
                         .padding(NukeSpace.lg)
                 }
             }
@@ -75,7 +76,8 @@ struct BuildStoryHero: View {
             // Loaded, no image — a flat plate, never a broken frame.
             VStack(spacing: NukeSpace.sm) {
                 Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.secondary)
-                VehicleIdentityTitle(words: words, make: make, onScrim: false, onDrill: onDrillCohort)
+                VehicleIdentityTitle(words: words, make: make, year: year, onScrim: false, onDrill: onDrillCohort)
+                        .markGroundFollowsScheme()
                 Text("No photo yet")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -181,7 +183,7 @@ struct IdentityChips: View {
         Group {
             if let make, word.trimmingCharacters(in: .whitespacesAndNewlines)
                 .caseInsensitiveCompare(make.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame {
-                MakeIdentityView(make: make, height: 22, maxWidth: 150)
+                MakeIdentityView(make: make, year: year, height: 22, maxWidth: 150)
             } else {
                 Text(word)
             }
