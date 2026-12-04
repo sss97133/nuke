@@ -16,7 +16,7 @@ BEGIN IF x IS NOT TRUE THEN RAISE EXCEPTION 'failed: %',label; END IF; END $$;
 CREATE TABLE public.vehicles(
  id uuid PRIMARY KEY,year int,make text,model text,canonical_body_style text,body_style text,vehicle_category text,
  is_public boolean DEFAULT true,deleted_at timestamptz,merged_into_vehicle_id uuid,status text,listing_kind text,
- listing_url text,listing_source text,listing_location text,listing_location_confidence numeric,listing_location_observed_at timestamptz,
+ listing_url text,listing_source text,listing_location text,listing_location_source text,listing_location_confidence numeric,listing_location_observed_at timestamptz,
  listing_posted_at timestamptz,country text,primary_image_url text,asking_price numeric);
 CREATE TABLE public.vehicle_location_observations(id uuid PRIMARY KEY, vehicle_id uuid,source_type text,confidence numeric,country_code text,region_code text,county_fips text,zcta text,city text,precision text,source_url text,source_platform text,observed_at timestamptz);
 CREATE TABLE public.vehicle_events AS
@@ -108,3 +108,8 @@ SELECT pg_temp.ok('refold checks the current source row after withdrawal',(map_l
 
 SELECT pg_temp.ok('same-episode event supplies a missing source posting date',
  (map_listing_cohort(p_posted_from=>'2026-11-26',p_posted_before=>'2026-11-27')->>'total')::int=1);
+
+UPDATE public.vehicles SET listing_location_source='https://market.test/item/other' WHERE model='Scottsdale 20';
+SELECT walk_map_listing_catalog(20);
+SELECT pg_temp.ok('explicit place URL never places a different source listing',
+ (map_listing_cohort(p_city=>'Alamosa',p_state=>'CO')->>'total')::int=0);

@@ -59,15 +59,15 @@ CREATE TRIGGER map_listing_bootstrap_page_move AFTER UPDATE ON public.vehicles
 FOR EACH ROW WHEN (OLD.ctid>NEW.ctid) EXECUTE FUNCTION public.mark_map_listing_dirty();
 CREATE TRIGGER map_listing_vehicle_change AFTER UPDATE OF is_public,deleted_at,merged_into_vehicle_id,status,listing_kind,
   listing_url,listing_source,listing_location,listing_location_confidence,listing_location_observed_at,listing_posted_at,
-  country,year,make,model,body_style,canonical_body_style,vehicle_category ON public.vehicles
+  country,year,make,model,body_style,canonical_body_style,vehicle_category,listing_location_source ON public.vehicles
 FOR EACH ROW WHEN (
   (OLD.is_public,OLD.deleted_at,OLD.merged_into_vehicle_id,OLD.status,OLD.listing_kind,OLD.listing_url,OLD.listing_source,
    OLD.listing_location,OLD.listing_location_confidence,OLD.listing_location_observed_at,OLD.listing_posted_at,
-   OLD.country,OLD.year,OLD.make,OLD.model,OLD.body_style,OLD.canonical_body_style,OLD.vehicle_category)
+   OLD.country,OLD.year,OLD.make,OLD.model,OLD.body_style,OLD.canonical_body_style,OLD.vehicle_category,OLD.listing_location_source)
   IS DISTINCT FROM
   (NEW.is_public,NEW.deleted_at,NEW.merged_into_vehicle_id,NEW.status,NEW.listing_kind,NEW.listing_url,NEW.listing_source,
    NEW.listing_location,NEW.listing_location_confidence,NEW.listing_location_observed_at,NEW.listing_posted_at,
-   NEW.country,NEW.year,NEW.make,NEW.model,NEW.body_style,NEW.canonical_body_style,NEW.vehicle_category))
+   NEW.country,NEW.year,NEW.make,NEW.model,NEW.body_style,NEW.canonical_body_style,NEW.vehicle_category,NEW.listing_location_source))
 EXECUTE FUNCTION public.mark_map_listing_dirty();
 -- A confidence withdrawal/reattribution or location correction may leave an older
 -- vehicle_place_search snapshot until its own walker runs. Read the source row's
@@ -123,6 +123,7 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
     SELECT v.id,v.year,v.make,v.model,v.canonical_body_style,v.body_style,v.vehicle_category,
       v.listing_url,v.listing_source,v.listing_location,v.listing_posted_at,v.listing_location_observed_at,
       CASE WHEN coalesce(upper(btrim(v.country)),'US') IN ('US','USA','UNITED STATES','UNITED STATES OF AMERICA')
+        AND (coalesce(v.listing_location_source,'') !~* '^https?://' OR public.map_listing_url_key(v.listing_location_source)=public.map_listing_url_key(v.listing_url))
         AND coalesce(v.listing_location_confidence,1)>=0.5 AND v.listing_url ~* '^https?://[^/[:space:]@]+/[^[:space:]]+'
         THEN coalesce(regexp_match(btrim(v.listing_location),
           '^([^,;|/]{1,80}),[[:space:]]*([A-Za-z][A-Za-z ]{1,25}?)(?:[[:space:]]+([0-9]{5})(?:-[0-9]{4})?)?$'), ARRAY[NULL::text, btrim(v.listing_location), NULL::text]) END AS stated
@@ -262,7 +263,7 @@ LANGUAGE sql STABLE AS $$
    UNION ALL
    SELECT x.* FROM public.project_map_listing_catalog(ARRAY(
      SELECT v.id FROM public.vehicles v WHERE (SELECT enabled FROM live) AND v.is_public AND v.deleted_at IS NULL
-       AND v.year BETWEEN p_year_min AND p_year_max AND lower(v.make)=ANY(
+       AND v.year BETWEEN p_year_min AND p_year_max AND lower(btrim(v.make))=ANY(
          CASE WHEN lower(btrim(p_make))='gm' THEN ARRAY['chevrolet','gmc'] ELSE ARRAY[lower(btrim(p_make))] END)
    )) x WHERE (SELECT enabled FROM live)
  )
@@ -272,7 +273,8 @@ LANGUAGE sql STABLE AS $$
    AND (p_state IS NULL OR m.state=upper(btrim(p_state)) OR m.state=(SELECT s.usps FROM public.us_states s WHERE lower(s.name)=lower(btrim(p_state))))
    AND (p_county IS NULL OR m.county_fips=p_county) AND (p_zip IS NULL OR m.zip=p_zip)
    AND (p_city IS NULL OR (p_state IS NOT NULL AND lower(m.city)=lower(btrim(p_city))))
-   AND (p_make IS NULL OR (lower(btrim(p_make))='gm' AND m.make_key IN ('chevrolet','gmc')) OR m.make_key=lower(btrim(p_make)))
+   AND (p_make IS NULL OR CASE WHEN lower(btrim(p_make))='gm' THEN m.make_key IN ('chevrolet','gmc')
+                              ELSE m.make_key=lower(btrim(p_make)) END)
    AND (p_body IS NULL OR (lower(btrim(p_body))='truck' AND m.truck))
    AND (p_year_min IS NULL OR m.year>=p_year_min) AND (p_year_max IS NULL OR m.year<=p_year_max)
    AND (p_posted_from IS NULL OR m.posted_at>=p_posted_from) AND (p_posted_before IS NULL OR m.posted_at<p_posted_before)
@@ -299,7 +301,7 @@ BEGIN
     SELECT m.*,CASE lvl WHEN 'state' THEN m.state WHEN 'county' THEN m.county_fips WHEN 'zip' THEN m.zip END AS area
     FROM public.map_listing_members(p_state,p_county,p_zip,p_city,p_make,p_body,p_year_min,p_year_max,p_posted_from,p_posted_before) m
   ), requested AS NOT MATERIALIZED (
-    SELECT * FROM members WHERE (p_coarse_only IS NOT TRUE OR area IS NULL) AND (p_vehicle_ids IS NULL OR id=ANY(p_vehicle_ids))
+    SELECT * FROM members WHERE (p_coarse_only IS NOT TRUE OR (lvl IS NOT NULL AND area IS NULL)) AND (p_vehicle_ids IS NULL OR id=ANY(p_vehicle_ids))
   ), bins AS MATERIALIZED (
     SELECT area,count(*) AS n FROM requested GROUP BY area
   ), totals AS (
