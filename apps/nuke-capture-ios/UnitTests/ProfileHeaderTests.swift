@@ -92,6 +92,40 @@ final class ProfileHeaderTests: XCTestCase {
 /// photo density must stay navigable, and an older spec reader must not repeat or
 /// contradict fields the header already owns.
 final class VehicleProfileInteractionTests: XCTestCase {
+    func testToolbarInsetFeedbackCannotUndoTheGestureDecision() {
+        var state = VehicleHeaderScrollState()
+        state.observe(from: 400, to: 432, interacting: true, accessible: false)
+        XCTAssertTrue(state.isHidden)
+        // A bar transition changes offset/inset in separate callbacks. These
+        // recorded-size layout movements are not a second finger gesture.
+        state.observe(from: 432, to: 362, interacting: true, accessible: false)
+        XCTAssertTrue(state.isHidden)
+
+        state.beginGesture() // A new drag can also interrupt deceleration before idle.
+        state.observe(from: 362, to: 350, interacting: true, accessible: false)
+        XCTAssertFalse(state.isHidden)
+        let feedback: [(CGFloat, CGFloat)] = [(350, 419), (419, 350), (350, 421), (421, 350)]
+        for (old, new) in feedback {
+            state.observe(from: old, to: new, interacting: true, accessible: false)
+            XCTAssertFalse(state.isHidden, "Toolbar layout cannot hide controls restored by this stroke")
+        }
+
+        state.beginGesture()
+        state.observe(from: 350, to: 382, interacting: true, accessible: false)
+        XCTAssertTrue(state.isHidden, "A new deliberate forward stroke can hide the controls again")
+    }
+
+    func testMovementWithoutAVisibilityChangeDoesNotConsumeTheGesture() {
+        var state = VehicleHeaderScrollState()
+        state.observe(from: 400, to: 388, interacting: true, accessible: false)
+        state.observe(from: 388, to: 420, interacting: true, accessible: false)
+        XCTAssertTrue(state.isHidden)
+        state.beginGesture()
+        state.observe(from: 420, to: 460, interacting: true, accessible: false)
+        state.observe(from: 460, to: 448, interacting: true, accessible: false)
+        XCTAssertFalse(state.isHidden)
+    }
+
     func testSlowReverseRestoresControlsWithoutReturningToTop() {
         var state = VehicleHeaderScrollState()
         // Many one-point updates model a slow drag, not a velocity-triggered flick.

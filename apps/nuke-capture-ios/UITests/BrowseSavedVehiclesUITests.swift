@@ -204,6 +204,7 @@ final class VehicleProfileNativeInteractionUITests: XCTestCase {
         let reverseEnd = reverseStart.withOffset(CGVector(dx: 0, dy: 24))
         reverseStart.press(forDuration: 0.05, thenDragTo: reverseEnd,
                            withVelocity: XCUIGestureVelocity(rawValue: 24), thenHoldForDuration: 0.1)
+        attach(app, "profile-navigation-after-slow-reverse")
         XCTAssertFalse(app.buttons["Close"].firstMatch.exists, "The slow reverse must scroll the profile without opening a photo")
         XCTAssertTrue(wait { done.exists && done.isHittable }, "A small, slow reverse gesture must restore Done without returning to the top")
         let samePhoto = app.buttons[anchorID]
@@ -289,7 +290,13 @@ final class VehicleProfileNativeInteractionUITests: XCTestCase {
     func testIdentityArtworkAndCitedLinksRemainReachable() throws {
         let app = try openRealProfile()
         let mark = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vehicle-identity-mark-")).firstMatch
-        XCTAssertTrue(wait(30) { mark.isHittable }, "A real identity card must be reachable from the vehicle profile")
+        XCTAssertTrue(mark.waitForExistence(timeout: 30), "The actual vehicle profile must expose its identity card")
+        for _ in 0..<8 {
+            if mark.isHittable { break }
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(mark.isHittable, "A real identity card must be reachable by scrolling the vehicle profile")
+        attach(app, "identity-profile-entry")
         mark.tap()
         let artwork = app.buttons["identity-mark-artwork"]
         XCTAssertTrue(wait { artwork.isHittable })
@@ -346,6 +353,13 @@ final class VehicleProfileNativeInteractionUITests: XCTestCase {
         openCitation("identity-mark-reference", captureName: "identity-original-document-handoff")
         openCitation("identity-mark-replacement", captureName: "identity-replacement-source", replacement: true)
         app.navigationBars["Identity"].buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["vehicle.done"].waitForExistence(timeout: 10))
+        XCTAssertTrue(wait { mark.exists && mark.isHittable }, "Closing the identity sheet must return to the same vehicle mark")
+        let done = app.buttons["vehicle.done"]
+        if !done.isHittable {
+            let reveal = app.buttons["vehicle.reveal-controls"]
+            XCTAssertTrue(wait { reveal.isHittable }, "A scrolled profile must retain its control-reveal target")
+            reveal.tap()
+        }
+        XCTAssertTrue(wait { done.exists && done.isHittable })
     }
 }

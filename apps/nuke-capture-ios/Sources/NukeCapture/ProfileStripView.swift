@@ -285,6 +285,7 @@ struct ClaimDrill: Identifiable {
 /// The header block: identity marks, the recorded configuration and the description. The headline
 /// price is not here: it leads the page's first screen (`VehiclePriceHeadline`), stated once.
 struct ProfileHeaderBlock: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let vehicleId: String
     let read: ProfileRead
 
@@ -479,61 +480,92 @@ struct ProfileHeaderBlock: View {
     @ViewBuilder private var vehicleBadgeStrip: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Identity").font(.headline)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(headerHUDChips) { chip in
-                        if let mark = chip.mark {
-                            Button { selectedIdentityMark = mark } label: {
-                                HStack(spacing: 12) {
-                                    let sourceAssets = identityArtwork?.marks.first(where: { $0.identity_mark_id == mark.id })?.assets ?? []
-                                    if let asset = IdentityArtworkAsset.preferredVisual(in: sourceAssets), let url = asset.imageURL {
-                                        CachedAsyncImage(url: url, maxPixel: 400) { image in
-                                            image.renderingMode(.original).resizable().scaledToFit()
-                                        }
-                                        placeholder: { Color.clear }
-                                        .frame(width: 88, height: 66)
-                                    }
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(chip.label).font(.subheadline.weight(.semibold))
-                                        Text("Reference & evidence").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    .frame(maxWidth: 180, alignment: .leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                                }
-                                .frame(minHeight: 66)
-                                .padding(12)
-                            }
-                            .buttonStyle(.plain)
-                            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
-                            .accessibilityIdentifier("vehicle-identity-mark-\(mark.id)")
-                        } else {
-                            Button {
-                                if chip.kind == .trimFacet,
-                                   let mark = identityMarks.first(where: { $0.trimPackage?.localizedCaseInsensitiveCompare(chip.label) == .orderedSame }) {
-                                    selectedIdentityMark = mark
-                                } else {
-                                    let dimension = chip.kind == .bodyFacet ? "body_style" : "trim"
-                                    openToken(dimension, title: chip.label)
-                                }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    if let prefix = chip.prefix { Text("Recorded \(prefix.lowercased())").font(.caption).foregroundStyle(.secondary) }
-                                    Text(chip.label).font(.subheadline.weight(.medium))
-                                }.padding(4)
-                            }
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.roundedRectangle(radius: 16))
-                            .accessibilityIdentifier("vehicle-facet-\(chip.kind.rawValue)")
-                        }
-                    }
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 12) { identityButtons }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 12) { identityButtons }
+                        .padding(.vertical, 4)
                 }
-                .padding(.vertical, 4)
+                .scrollClipDisabled()
             }
-            .scrollClipDisabled()
         }
         .padding(.horizontal, NukeSpace.lg)
         .padding(.vertical, NukeSpace.md)
+    }
+
+    @ViewBuilder private var identityButtons: some View {
+        ForEach(headerHUDChips) { chip in
+            if let mark = chip.mark {
+                Button { selectedIdentityMark = mark } label: {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                identityPreview(mark)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                            }
+                            identityCaption(chip)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        HStack(spacing: 12) {
+                            identityPreview(mark)
+                            identityCaption(chip)
+                                .frame(maxWidth: 180, alignment: .leading)
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                        }
+                        .frame(minHeight: 66)
+                        .padding(12)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
+                .accessibilityIdentifier("vehicle-identity-mark-\(mark.id)")
+            } else {
+                Button {
+                    if chip.kind == .trimFacet,
+                       let mark = identityMarks.first(where: { $0.trimPackage?.localizedCaseInsensitiveCompare(chip.label) == .orderedSame }) {
+                        selectedIdentityMark = mark
+                    } else {
+                        let dimension = chip.kind == .bodyFacet ? "body_style" : "trim"
+                        openToken(dimension, title: chip.label)
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let prefix = chip.prefix { Text("Recorded \(prefix.lowercased())").font(.caption).foregroundStyle(.secondary) }
+                        Text(chip.label).font(.subheadline.weight(.medium))
+                    }
+                    .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
+                    .padding(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.roundedRectangle(radius: 16))
+                .accessibilityIdentifier("vehicle-facet-\(chip.kind.rawValue)")
+            }
+        }
+    }
+
+    @ViewBuilder private func identityPreview(_ mark: VehicleIdentityMark) -> some View {
+        let sourceAssets = identityArtwork?.marks.first(where: { $0.identity_mark_id == mark.id })?.assets ?? []
+        if let asset = IdentityArtworkAsset.preferredVisual(in: sourceAssets), let url = asset.imageURL {
+            CachedAsyncImage(url: url, maxPixel: 400) { image in
+                image.renderingMode(.original).resizable().scaledToFit()
+            } placeholder: { Color.clear }
+                .frame(width: 88, height: 66)
+        }
+    }
+
+    private func identityCaption(_ chip: ProfileHeaderHUDChip) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(chip.label).font(.subheadline.weight(.semibold))
+            Text("Reference & evidence").font(.caption).foregroundStyle(.secondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private func descriptionCard(_ desc: ProfileDescription) -> some View {

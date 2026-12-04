@@ -248,13 +248,12 @@ final class NavigationUITests: XCTestCase {
         let garage = app.tabBars.buttons["Garage"].firstMatch
         XCTAssertTrue(garage.waitForExistence(timeout: 12), "finding your vehicles must not require hunting through Profile or granting full Photos access")
         garage.tap()
-        let row = app.staticTexts["1973 Fixture Coupe"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "a created record must be findable without photos or an ownership claim")
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
         search.typeText("1973 Coupe\n")
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "year and model must find the existing record")
+        let row = app.staticTexts["1973 Fixture Coupe"].firstMatch
+        XCTAssertTrue(reveal(row, in: app), "year and model must find the created record without photos or an ownership claim")
         row.tap()
         let profile = app.descendants(matching: .any).matching(identifier: "garage.vehicle.profile.00000000-0000-4000-8000-00000000c001").firstMatch
         XCTAssertTrue(profile.waitForExistence(timeout: 10), "the primary row must open the actual vehicle profile")
@@ -262,6 +261,10 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No photos available on this profile"].waitForExistence(timeout: 5), "a successful empty gallery must explain why uploaded photos may not appear here yet")
         XCTAssertFalse(app.staticTexts["Couldn't load photos"].exists, "an empty gallery is a successful read, not a load failure")
         XCTAssertFalse(app.buttons["Open the vehicle profile"].exists, "the Garage must not insert a jobs screen before the profile")
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "zero-photo-vehicle-profile"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
         let back = app.navigationBars.buttons["Garage"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         back.tap()

@@ -357,21 +357,31 @@ struct VehiclePulse: Decodable {
 struct VehicleHeaderScrollState {
     private(set) var isHidden = false
     private var travel: CGFloat = 0
+    private var changedVisibilityInGesture = false
 
     mutating func observe(from old: CGFloat, to new: CGFloat, interacting: Bool, accessible: Bool) {
         guard !accessible else { reveal(); return }
         if new < 80 { reveal(); return }
-        guard interacting else { return }
+        // Native toolbar transitions adjust offset and inset in separate callbacks.
+        // Keep this stroke's decision through that layout movement; a new stroke
+        // can make the next decision without a velocity requirement.
+        guard interacting, !changedVisibilityInGesture else { return }
         let delta = new - old
         guard delta.isFinite, delta != 0 else { return }
         if (delta > 0) != (travel > 0) { travel = 0 }
         travel += delta
-        if travel < -8 { reveal() }
-        else if travel > 28 { isHidden = true; travel = 0 }
+        if travel < -8 {
+            if isHidden { isHidden = false; changedVisibilityInGesture = true }
+            travel = 0
+        } else if travel > 28 {
+            if !isHidden { isHidden = true; changedVisibilityInGesture = true }
+            travel = 0
+        }
     }
 
-    mutating func endGesture() { travel = 0 }
-    mutating func reveal() { isHidden = false; travel = 0 }
+    mutating func beginGesture() { travel = 0; changedVisibilityInGesture = false }
+    mutating func endGesture() { beginGesture() }
+    mutating func reveal() { isHidden = false; beginGesture() }
 }
 
 enum VehicleGalleryDensity {
@@ -483,6 +493,7 @@ struct VehicleDetailView: View {
     @State private var profileSaveHost = UUID()
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var headerScroll = VehicleHeaderScrollState()
     @State private var forceNavigationVisible = false
     @State private var profileContentVisible = true
@@ -894,13 +905,14 @@ struct VehicleDetailView: View {
             .background(pageBackground.ignoresSafeArea())
             .coordinateSpace(name: "vdscroll")
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top
+                return geometry.contentOffset.y + geometry.contentInsets.top
             } action: { old, new in
                 scrollY = -max(0, new)
                 updateNavigationChrome(from: old, to: new)
             }
-            .onScrollPhaseChange { _, phase in
+            .onScrollPhaseChange { old, phase in
                 scrollPhase = phase
+                if phase == .interacting, old != .interacting { headerScroll.beginGesture() }
                 if phase == .idle { headerScroll.endGesture() }
             }
             .modifier(VehicleStableScrollViewport(enabled: mapContext == nil, navigationHidden: headerScroll.isHidden))
@@ -989,8 +1001,6 @@ struct VehicleDetailView: View {
             onOpenPhoto: { i in openHeroPhoto(i) },
             onDrillCohort: cohortDrillAction()
         )
-        .frame(height: BuildStoryHero.height)
-        .clipped()
     }
 
     // ─── Hero — sized render thumb (NOT the raw original), tap → full gallery.
@@ -1567,7 +1577,7 @@ struct VehicleDetailView: View {
     @State private var visibleGalleryPhotos: Set<UUID> = []
     private let galleryDensitySteps = VehicleGalleryDensity.steps
     private var galleryColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 2), count: galleryColumnCount)
+        Array(repeating: GridItem(.flexible(), spacing: 2, alignment: .top), count: galleryColumnCount)
     }
 
     /// The Library's logarithmic density steps: spread for larger photos, pinch for
@@ -1910,13 +1920,12 @@ struct VehicleDetailView: View {
                     ForEach(Array(images.enumerated()), id: \.element.id) { index, img in
                         VStack(alignment: .leading, spacing: 2) {
                             photoTile(img)
-                            // Keep the same caption baseline in a row; the image itself
-                            // is never covered by a date label.
+                            // Keep dates outside the image and let them wrap at larger text sizes.
                             Text(index == 0 || images[index - 1].galleryGroup != img.galleryGroup
                                  ? compactGalleryDay(img.galleryGroup) : " ")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .padding(.horizontal, 2)
                                 .accessibilityHidden(true)
                         }
@@ -1969,7 +1978,12 @@ struct VehicleDetailView: View {
         guard let date = input.date(from: day) else { return day }
         let output = DateFormatter()
         output.timeZone = TimeZone(secondsFromGMT: 0)
-        output.dateFormat = galleryColumnCount > 3 ? "M/d/yy" : "MMM d, yyyy"
+        if dynamicTypeSize.isAccessibilitySize {
+            // Keep the year together when large captions occupy a narrow photo cell.
+            output.dateFormat = galleryColumnCount > 3 ? "MMM d\n’yy" : "MMM d,\nyyyy"
+        } else {
+            output.dateFormat = galleryColumnCount > 3 ? "M/d/yy" : "MMM d, yyyy"
+        }
         return output.string(from: date)
     }
 
