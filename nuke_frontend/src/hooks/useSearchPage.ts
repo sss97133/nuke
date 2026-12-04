@@ -298,10 +298,22 @@ export function useSearchPage() {
     }
 
     // A URL is an import preview. Only the explicit action below may start ingestion.
+    // First it asks universal-search (the same door iOS asks) whether Nuke already holds the listing: a held one
+    // shows as its vehicle, with no import offered; otherwise, or if the door fails, the preview stays.
     if (looksLikeUrl(q)) {
       const url = URL_RE.test(q) ? q : `https://${q}`;
       setLoading(false);
       setUrlExtraction({ status: 'ready', url, platform: detectPlatform(url) });
+      Promise.resolve(supabase.functions.invoke('universal-search', { body: { query: url, limit: 5 } }))
+        .then(({ data, error }: { data: any; error: unknown }) => {
+          if (!isCurrent() || error || data?.query_type !== 'url' || !Array.isArray(data.results)) return;
+          const held: SearchResult[] = data.results.filter((r: any) => r?.type === 'vehicle').map(mapRawResult);
+          if (!held.length) return;
+          setUrlExtraction(null);
+          setResults(held);
+          setSearchSummary(`This listing is in the ledger: ${held.length} vehicle${held.length === 1 ? '' : 's'}.`);
+          track('search_results', { q, loaded_count: held.length, total: held.length });
+        }, () => { /* the preview stays */ });
       return cleanup;
     }
 
