@@ -10,8 +10,9 @@ DO $$ DECLARE r text; BEGIN
    IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=r) THEN EXECUTE format('CREATE ROLE %I',r); END IF;
  END LOOP;
 END $$;
-CREATE TABLE fixture_options(ready_at timestamptz, conflict boolean, quantity int);
-INSERT INTO fixture_options VALUES (null,false,7);
+CREATE TABLE fixture_options(ready_at timestamptz, conflict boolean, quantity int, extra_results boolean DEFAULT false);
+INSERT INTO fixture_options(ready_at,conflict,quantity) VALUES (null,false,7);
+CREATE TYPE public.sale_outcome_t AS ENUM ('bid_to','no_sale','sold','unknown','withdrawn');
 CREATE VIEW public.vehicles AS SELECT md5(i::text)::uuid AS id,1975 AS year,'Chevrolet'::text AS make,
  'Pickup '||i AS model,i<>6 AS is_public,NULL::timestamptz AS deleted_at,NULL::text AS listing_kind,
  NULL::uuid AS merged_into_vehicle_id,NULL::text AS status FROM public.fixture_options,generate_series(1,quantity) i;
@@ -40,10 +41,23 @@ CREATE VIEW public.auction_events_canonical AS SELECT md5(('a'||i)::text)::uuid 
  false AS price_basis_conflict,50000::numeric AS hammer_price FROM generate_series(1,7) i;
 CREATE VIEW public.vehicle_events AS SELECT md5('conflict')::uuid AS id,md5('1')::uuid AS vehicle_id,
  'https://lot.test/item/1'::text AS source_url,NULL::uuid AS duplicate_of_event_id,NULL::text AS identity_check,
- NULL::text[] AS source_suspect,'no_sale'::text AS sale_outcome,'https://lot.test/item/1'::text AS sale_outcome_source_url,
+ NULL::text[] AS source_suspect,'no_sale'::public.sale_outcome_t AS sale_outcome,'https://lot.test/item/1'::text AS sale_outcome_source_url,
  null::text AS sale_truth_role,'unsold'::text AS event_status,NULL::text AS price_verification,NULL::numeric AS final_price,NULL::timestamptz AS sold_at,
- NULL::text AS sold_at_precision,NULL::text AS currency_code,NULL::boolean AS price_basis_conflict,NULL::numeric AS hammer_price
- FROM public.fixture_options WHERE conflict;
+ NULL::text AS sold_at_precision,NULL::text AS currency_code,NULL::boolean AS price_basis_conflict,NULL::numeric AS hammer_price,
+ NULL::text AS price_kind,NULL::jsonb AS metadata,NULL::timestamptz AS ended_at
+ FROM public.fixture_options WHERE conflict
+ UNION ALL
+ SELECT md5('event'||n)::uuid,md5(n::text)::uuid,'https://lot.test/item/'||n,NULL::uuid,NULL::text,
+   CASE WHEN n=8 THEN ARRAY['sold_at']::text[] END,
+   CASE WHEN n IN (7,9) THEN 'bid_to'::public.sale_outcome_t WHEN n=8 THEN 'sold'::public.sale_outcome_t END,
+   'https://lot.test/item/'||n,NULL::text,CASE WHEN n=8 THEN 'sold' ELSE 'unsold' END,'verified',
+   CASE WHEN n=8 THEN 25000::numeric END,CASE WHEN n=8 THEN '2020-12-03T14:00Z'::timestamptz END,
+   'day','USD',false,CASE WHEN n=8 THEN 25000::numeric END,
+   CASE WHEN n=3 THEN 'high_bid_unsold' END,
+   CASE WHEN n=3 THEN '{"no_sale_corrections":[{"house_citation":"https://lot.test/item/3"}]}'::jsonb
+        WHEN n=9 THEN '{"ended_at_precision":"month"}'::jsonb END,
+   CASE WHEN n=3 THEN '2020-12-01'::timestamptz ELSE '2020-12-02'::timestamptz END
+ FROM public.fixture_options CROSS JOIN unnest(ARRAY[3,7,8,9]) AS n WHERE extra_results;
 CREATE FUNCTION public.vehicle_event_comp_excluded(uuid,text[]) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 CREATE FUNCTION public.record_is_quarantined(text,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 CREATE FUNCTION public.vehicle_event_low_trust(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
@@ -60,6 +74,7 @@ UPDATE fixture_options SET ready_at=now();
 SET ROLE anon;
 DO $$ DECLARE r jsonb; b jsonb; BEGIN
  r:=map_sale_timing('{"p_state":"CO","p_coarse_only":true}');
+ IF (r->>'as_of')::timestamptz IS DISTINCT FROM statement_timestamp() THEN RAISE EXCEPTION 'missing calculation clock'; END IF;
  SELECT value INTO b FROM jsonb_array_elements(r->'buckets') WHERE value->>'bucket'='1';
  IF (r->>'total')::int IS DISTINCT FROM 6 OR (b->>'listings')::int IS DISTINCT FROM 5 OR (b->>'known')::int<>3 OR (b->>'sold')::int<>2
  OR (b->>'priced')::int<>1 OR (b->>'hammer')::numeric<>50000 OR (b->>'days')::numeric<>7
@@ -84,6 +99,23 @@ SET ROLE anon;
 DO $$ DECLARE r jsonb; BEGIN
  r:=map_sale_timing('{}','weekday',NULL,'hammer',1);
  IF jsonb_array_length(r->'records')<>0 THEN RAISE EXCEPTION 'contradicted result leaked'; END IF;
+END $$;
+RESET ROLE;
+UPDATE fixture_options SET quantity=9,extra_results=true,conflict=false;
+SET ROLE anon;
+DO $$ DECLARE r jsonb; BEGIN
+ r:=map_sale_timing('{}','weekday',NULL,'sold_share',2,0,NULL,'result');
+ IF r#>>'{records,0,id}' IS DISTINCT FROM md5('3')::uuid::text OR r#>>'{records,0,outcome}' IS DISTINCT FROM 'unsold'
+ THEN RAISE EXCEPTION 'missed house-cited no-sale with no published bid %',r; END IF;
+ r:=map_sale_timing('{}','weekday',NULL,'sold_share',3,0,NULL,'result');
+ IF jsonb_array_length(r->'records')<>1 OR r#>>'{records,0,id}' IS DISTINCT FROM md5('7')::uuid::text
+ THEN RAISE EXCEPTION 'qualified closing day for typed no-sale %',r; END IF;
+ r:=map_sale_timing('{}','weekday',NULL,'hammer',0,0,NULL,'result');
+ IF r#>>'{records,0,id}' IS DISTINCT FROM md5('8')::uuid::text OR r#>>'{records,0,hammer_usd}' IS DISTINCT FROM '25000'
+ OR r#>>'{records,0,days_to_sale}' IS NOT NULL THEN RAISE EXCEPTION 'suspect close must preserve independent sale and price %',r; END IF;
+ r:=map_sale_timing('{}','weekday',NULL,'sold_share',0,0,NULL,'result');
+ IF NOT EXISTS(SELECT FROM jsonb_array_elements(r->'records') AS e WHERE e->>'id'=md5('9')::uuid::text AND e->>'group_day' IS NULL)
+ THEN RAISE EXCEPTION 'month-grain no-sale placed on a weekday'; END IF;
 END $$;
 RESET ROLE;
 UPDATE fixture_options SET quantity=2005;

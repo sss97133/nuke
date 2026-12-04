@@ -73,11 +73,20 @@ BEGIN
     SELECT m.id,e.id,
       CASE WHEN e.sale_outcome='withdrawn' THEN 'withdrawn'
            WHEN e.sale_outcome IN ('bid_to','no_sale') AND e.sale_outcome_source_url=e.source_url THEN 'unsold'
-           WHEN (e.sale_outcome='sold' OR (e.sale_outcome IS NULL AND e.event_status='sold'))
-             AND e.event_status='sold' AND e.price_verification='verified'
-             AND e.final_price>0 AND e.final_price<'Infinity'::numeric THEN 'sold' END,
+           WHEN e.event_status='unsold' AND coalesce(e.sale_outcome,'unknown')='unknown'
+             AND e.price_kind='high_bid_unsold' AND e.price_verification='verified'
+             AND e.metadata#>>'{no_sale_corrections,-1,house_citation}' ~* 'https?://' THEN 'unsold'
+           WHEN e.event_status='sold' AND (e.sale_outcome='sold' OR e.sale_outcome IS NULL)
+             AND ((e.sale_outcome='sold' AND e.sale_outcome_source_url=e.source_url)
+               OR (e.price_verification='verified' AND NOT ('final_price'=ANY(coalesce(e.source_suspect,'{}'::text[])))
+                 AND e.final_price>0 AND e.final_price<'Infinity'::numeric)) THEN 'sold' END,
       CASE WHEN e.event_status='sold' AND e.sold_at<=statement_timestamp()
-             AND e.sold_at_precision IN ('day','date','timestamp','exact') THEN e.sold_at::date END,
+             AND NOT ('sold_at'=ANY(coalesce(e.source_suspect,'{}'::text[])))
+             AND e.sold_at_precision IN ('day','date','timestamp','exact') THEN e.sold_at::date
+           WHEN e.event_status='unsold' AND e.ended_at<=statement_timestamp()
+             AND NOT ('sold_at'=ANY(coalesce(e.source_suspect,'{}'::text[])))
+             AND coalesce(e.metadata->>'ended_at_precision','day') IN ('day','date','timestamp','exact')
+             THEN e.ended_at::date END,
       CASE WHEN e.event_status='sold' AND e.price_verification='verified' AND e.currency_code='USD'
              AND NOT ('final_price'=ANY(coalesce(e.source_suspect,'{}'::text[])))
              AND e.price_basis_conflict IS NOT TRUE AND e.hammer_price>0 AND e.hammer_price<'Infinity'::numeric
@@ -126,7 +135,7 @@ BEGIN
   stamp AS (SELECT md5(coalesce(string_agg(md5(to_jsonb(f)::text),'' ORDER BY id),'')) AS key FROM facts f)
   SELECT CASE WHEN (SELECT n FROM size)>2000 THEN jsonb_build_object('status','narrow_search')
     WHEN p_snapshot IS NOT NULL AND p_snapshot<>(SELECT key FROM stamp) THEN jsonb_build_object('status','changed')
-    ELSE jsonb_build_object('status','ready','snapshot',(SELECT key FROM stamp),'total',(SELECT count(*) FROM facts),
+    ELSE jsonb_build_object('status','ready','as_of',statement_timestamp(),'snapshot',(SELECT key FROM stamp),'total',(SELECT count(*) FROM facts),
       'sources',coalesce((SELECT jsonb_agg(source ORDER BY source) FROM (SELECT DISTINCT source FROM members WHERE source IS NOT NULL) s),'[]'),
       'buckets',coalesce((SELECT jsonb_agg(to_jsonb(s) ORDER BY bucket) FROM summary s),'[]'),
       'records',coalesce((SELECT jsonb_agg(to_jsonb(p) ORDER BY posted_at DESC NULLS LAST,id) FROM page p),'[]'),
