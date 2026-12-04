@@ -38,3 +38,6 @@
 .brand-family-map__head .make-identity strong { flex-shrink: 0; font: inherit; letter-spacing: 0; text-transform: uppercase; overflow-wrap: normal; }
 .brand-family-map__dollars { flex-shrink: 0; letter-spacing: 0; }
 .brand-family-map__brand:focus-visible::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--bg); pointer-events: none; }
+/* A make's own move in its header (2026-12-03): the % the flat Makes map prints, on the fill it colours that tile with. */
+.brand-family-map__move { flex-shrink: 0; padding: 0 4px; color: var(--map-ink); letter-spacing: 0; line-height: 12px; font-variant-numeric: tabular-nums; }
+.brand-family-map__move--few { background-image: var(--map-hatch); }

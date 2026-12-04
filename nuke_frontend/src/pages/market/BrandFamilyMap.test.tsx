@@ -269,3 +269,16 @@ describe('the zoom canvas', () => {
     void calls;
   });
 });
+
+it("prints each make's own move and its colour in the header, as the flat Makes map does", async () => {
+  await act(async () => root.render(<BrandFamilyMap width={1000} height={600} onPickBrand={vi.fn()} onPickFamily={vi.fn()}
+    makeMoves={{ Porsche: { kind: 'move', raw: 0.57, rel: 0.5, sold: 1065, prior: 678 } as never }} />));
+  const header = container.querySelector<HTMLButtonElement>('.brand-family-map__brand[aria-label^="Porsche:"]')!;
+  const chip = header.querySelector<HTMLElement>('.brand-family-map__move')!;
+  expect(chip.textContent).toBe('▲57%');
+  expect(chip.style.backgroundColor).not.toBe('');
+  expect(header.title).toContain('sales ▲57% (678 → 1,065)');
+  expect(header.querySelector('.brand-family-map__dollars')?.textContent).toBe('$3K');
+  // A make without a move prints no chip.
+  expect(container.querySelector('.brand-family-map__brand[aria-label^="Ferrari:"] .brand-family-map__move')).toBeNull();
+});
