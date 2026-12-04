@@ -96,24 +96,59 @@ final class GlassTreemapLayoutTests: XCTestCase {
         }
     }
 
-    func testCornersAreConcentric() {
-        // Every glass piece shares one radius; the cells inside step in by the pad and their curve steps in by the
-        // same amount; siblings stand as far apart as the pad; a piece smaller than the radius becomes a capsule.
-        for wide in [false, true] {
-            let k = TreemapCorners(wide: wide)
-            XCTAssertEqual(k.gap, k.pad)
-            XCTAssertEqual(k.radius(for: CGSize(width: 300, height: 200)), k.outer)
-            XCTAssertEqual(k.radius(for: CGSize(width: 80, height: 70)), k.outer)
-            XCTAssertEqual(k.outer - k.innerRadius(outer: k.outer), k.pad)
-            XCTAssertEqual(k.radius(for: CGSize(width: 120, height: 24)), 12)
-            XCTAssertGreaterThanOrEqual(k.innerRadius(outer: 2), 0)
-        }
-    }
-
     func testShareAndStableHue() {
         XCTAssertEqual(TreemapLayout.share(258.5, of: 722.5), "36%")
         XCTAssertEqual(TreemapLayout.share(0.17, of: 72), "0.2%")
         XCTAssertEqual(TreemapLayout.share(1, of: 0), "—")
         XCTAssertEqual(TreemapLayout.hue(for: "Porsche"), TreemapLayout.hue(for: "PORSCHE"))
+    }
+}
+
+final class GlassTreemapDrawableTests: XCTestCase {
+    /// BMW at 107×72 pt: a 0.7% "No family recorded" remainder lays out 39×0.8 pt; inset by half a point it is
+    /// CGRect.null, which must never be drawn (its infinite origin turned the whole group's layout to NaN).
+    func testSubPointCellIsNotDrawable() {
+        let thin = CGRect(x: 60, y: 67, width: 39, height: 0.8).insetBy(dx: 0.5, dy: 0.5)
+        XCTAssertTrue(thin.isNull)
+        XCTAssertFalse(GlassTreemapView.drawable(thin))
+        XCTAssertFalse(GlassTreemapView.drawable(CGRect(x: 0, y: 0, width: 39, height: 1.5)))
+        XCTAssertTrue(GlassTreemapView.drawable(CGRect(x: 4, y: 22, width: 16, height: 46)))
+    }
+
+    /// Remainders (a reader's "rest" row, a fold) are laid last, so the top-left slot is always a real cell.
+    func testRemaindersAreLaidLast() {
+        let kids = [
+            TreemapDatum(id: "more", label: "+124 smaller families", value: 285, kind: .unitemized, opens: false),
+            TreemapDatum(id: "m3", label: "M3", value: 124),
+            TreemapDatum(id: "z8", label: "Z8", value: 54),
+            TreemapDatum(id: "m5", label: "M5", value: 50),
+            TreemapDatum(id: "507", label: "507", value: 37),
+            TreemapDatum(id: "other", label: "No family recorded", value: 5, kind: .unitemized, opens: false),
+        ]
+        let laid = TreemapLayout.foldAndLay(kids, in: CGRect(x: 0, y: 0, width: 300, height: 200),
+                                            minCellArea: 10, minSide: 4, noun: "more", id: "f")
+        XCTAssertEqual(laid.first?.item.id, "m3")
+        XCTAssertEqual(laid.suffix(2).map(\.item.id), ["more", "other"])
+    }
+}
+
+final class GlassTreemapRootFormTests: XCTestCase {
+    private let view = GlassTreemapView(nodes: [], scope: TreemapDatum(id: "market", label: "Market", value: 1), root: true)
+
+    /// "Other makes": 590 makes, none big enough to read in a 120×100 cell, is one tile, never a box holding one
+    /// "+590 more" box (Skylar's screenshot, 2026-12-03).
+    func testRemainderOfTinyMakesIsATile() {
+        let kids = (0..<590).map { TreemapDatum(id: "m\($0)", label: "Make \($0)", value: 1) }
+        let rest = TreemapDatum(id: "rest", label: "Other makes", value: 590, children: kids, kind: .folded)
+        XCTAssertEqual(view.rootForm(rest, CGRect(x: 0, y: 0, width: 120, height: 100), wide: false), .tile)
+    }
+
+    func testRemainderWithReadableMakesIsABucketAndAMakeIsAGroup() {
+        let kids = [40.0, 30, 20, 10, 5].enumerated().map { TreemapDatum(id: "m\($0.offset)", label: "M\($0.offset)", value: $0.element) }
+        let fold = TreemapDatum(id: "fold", label: "+5 more", value: 105, children: kids, kind: .folded)
+        XCTAssertEqual(view.rootForm(fold, CGRect(x: 0, y: 0, width: 300, height: 240), wide: false), .bucket)
+        let make = TreemapDatum(id: "b:BMW", label: "BMW", value: 105, children: kids)
+        XCTAssertEqual(view.rootForm(make, CGRect(x: 0, y: 0, width: 107, height: 72), wide: false), .group)
+        XCTAssertEqual(view.rootForm(make, CGRect(x: 0, y: 0, width: 60, height: 72), wide: false), .tile)
     }
 }

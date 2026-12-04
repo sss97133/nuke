@@ -1,5 +1,5 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_brand_family_map -f this-file.sql
--- Contract for 20261015223000_brand_family_map.sql. Synthetic rows only; never production.
+-- Contract for 20261015223000_brand_family_map.sql and 20261203200000_treemap_brand_family_map_min_share.sql. Synthetic rows only; never production.
 -- treemap_brand_family_map returns the largest brands, each with its largest named families, one "more" row for the
 -- rest and "other" for unkeyed names, so a brand's rows add up to the brand; brands and families are bounded; the
 -- 12-month columns are BaT only; anon executes it, PUBLIC does not; the migration applies twice.
@@ -78,6 +78,8 @@ FROM public.vehicles v;
 \ir ../migrations/20261015131500_family_market_fold.sql
 \ir ../migrations/20261015223000_brand_family_map.sql
 \ir ../migrations/20261015223000_brand_family_map.sql
+\ir ../migrations/20261203200000_treemap_brand_family_map_min_share.sql
+\ir ../migrations/20261203200000_treemap_brand_family_map_min_share.sql
 
 CREATE TEMP VIEW m AS SELECT * FROM public.treemap_brand_family_map(2, 1);
 
@@ -96,6 +98,14 @@ SELECT pg_temp.ok('the 12-month columns are BaT only, and families counts the na
 SELECT pg_temp.ok('bounds: brands and families',
   (SELECT count(DISTINCT brand) FROM public.treemap_brand_family_map(500, 1)) = 3
   AND (SELECT count(*) FROM public.treemap_brand_family_map(1, 99) WHERE brand = 'Ferrari') = 1);
+SELECT pg_temp.ok('p_min_share also names every family at or above that share of its make (Boxster: 60,000 of 380,000)',
+  (SELECT array_agg(coalesce(family, family_key) ORDER BY usd DESC) FROM public.treemap_brand_family_map(2, 1, 0.10) WHERE brand = 'Porsche')
+    = ARRAY['911', 'Boxster', 'other']
+  AND (SELECT array_agg(coalesce(family, family_key) ORDER BY usd DESC) FROM public.treemap_brand_family_map(2, 1, 0.20) WHERE brand = 'Porsche')
+    = ARRAY['911', 'more', 'other']);
+SELECT pg_temp.ok('without p_min_share it reads as before (the web market page calls it with two arguments)',
+  (SELECT count(*) FROM public.treemap_brand_family_map(2, 1)) = (SELECT count(*) FROM m)
+  AND (SELECT count(*) FROM pg_proc WHERE proname = 'treemap_brand_family_map') = 1);
 SELECT pg_temp.ok('PUBLIC cannot execute it; anon can',
-  NOT has_function_privilege('public', 'public.treemap_brand_family_map(integer,integer)', 'execute')
-  AND has_function_privilege('anon', 'public.treemap_brand_family_map(integer,integer)', 'execute'));
+  NOT has_function_privilege('public', 'public.treemap_brand_family_map(integer,integer,numeric)', 'execute')
+  AND has_function_privilege('anon', 'public.treemap_brand_family_map(integer,integer,numeric)', 'execute'));

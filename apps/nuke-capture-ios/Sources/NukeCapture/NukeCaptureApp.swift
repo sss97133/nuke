@@ -53,6 +53,9 @@ struct NukeCaptureApp: App {
         Self.registerBackgroundRefresh()
         Self.registerBackgroundBackfill()
         Self.registerRecentUploads()
+        #if DEBUG
+        WorkLiveActivitySample.startIfAsked()
+        #endif
         // The removed "What brings you here?" screen left its answers on the phone: clear them once.
         LegacyPersonaCleanup.run()
         // Existing installs ran the pre-ignition app: they keep the
@@ -83,6 +86,10 @@ struct NukeCaptureApp: App {
                     // Explore is anon/self-contained (its own NavigationStack) — root
                     // straight on it for the market-pulse screenshot. DEBUG only.
                     ExploreView()
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "workbench" {
+                    TradingCardWorkbench()
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "emblems" {
+                    GlassEmblemSheet()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "cards" {
                     // One live lot's printed card, pinned frame, optional zone map (DebugCardHost). DEBUG only.
                     DebugCardHost()
@@ -584,11 +591,24 @@ private struct DebugVehicleDeepLink: View {
     let vehicleId: String
     let field: String?
     @State private var ready = false
+    @State private var vehiclePresented = false
+
+    private var usesPresentation: Bool {
+        ProcessInfo.processInfo.environment["NUKE_DEBUG_PRESENT_VEHICLE"] == "1"
+    }
 
     var body: some View {
         Group {
             if ready {
-                VehicleDetailView(vehicleId: vehicleId, debugOpenField: field)
+                if usesPresentation {
+                    Button("Open vehicle") { vehiclePresented = true }
+                        .accessibilityIdentifier("debug.open-vehicle")
+                        .sheet(isPresented: $vehiclePresented) {
+                            VehicleDetailView(vehicleId: vehicleId, debugOpenField: field)
+                        }
+                } else {
+                    VehicleDetailView(vehicleId: vehicleId, debugOpenField: field)
+                }
             } else {
                 Color(.systemBackground).overlay { ProgressView() }
             }
@@ -607,6 +627,7 @@ private struct DebugVehicleDeepLink: View {
                       SupabaseService.currentUserId ?? "nil")
             }
             ready = true
+            if usesPresentation { vehiclePresented = true }
         }
     }
 }

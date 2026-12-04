@@ -3,6 +3,27 @@ import XCTest
 final class BrowseSavedVehiclesUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
+    /// Save is in the vehicle's shared action rail and, after scrolling, its
+    /// native actions menu. Neither route may change which vehicle is being saved.
+    private func profileSave(in app: XCUIApplication) -> XCUIElement {
+        let save = app.buttons["vehicle.save"].firstMatch
+        for _ in 0..<5 {
+            if waitForHittable(save, timeout: 2) { return save }
+            let reveal = app.buttons["vehicle.reveal-controls"]
+            if reveal.exists, reveal.isHittable { reveal.tap() }
+            let actions = app.buttons["vehicle.actions-menu"].firstMatch
+            if actions.exists, actions.isHittable {
+                actions.tap()
+                if waitForHittable(save, timeout: 2) { return save }
+            }
+            // The shared action rail is below the hero. At the top, swiping
+            // downward cannot reveal it and never exposes the compact menu.
+            app.swipeUp()
+        }
+        XCTFail("The current vehicle's Save action was not reachable", file: #filePath, line: #line)
+        return save
+    }
+
     private func openCard(_ persona: String, paging: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", persona]
@@ -52,7 +73,7 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
         let comp = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Coupe Touring")).firstMatch
         for _ in 0..<5 where !comp.isHittable { app.swipeUp() }
         XCTAssertTrue(comp.isHittable, app.debugDescription); comp.tap()
-        let save = app.navigationBars.buttons["Save to collection"].firstMatch
+        let save = profileSave(in: app)
         XCTAssertTrue(save.waitForExistence(timeout: 15), app.debugDescription); save.tap()
         XCTAssertTrue(viewSaved.waitForExistence(timeout: 15), app.debugDescription); viewSaved.tap()
         XCTAssertTrue(original.waitForExistence(timeout: 15))
@@ -92,11 +113,12 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
             XCTAssertTrue(button.isHittable, app.debugDescription)
             button.tap()
         }
+        tap(app.buttons["explore.sections"].firstMatch)
         tap(app.buttons["Auctions"].firstMatch)
         tap(app.buttons["Calendar"].firstMatch)
         tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Fixture sale")).firstMatch)
         tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "1973 Fixture Coupe")).firstMatch)
-        tap(app.navigationBars.buttons["Save to collection"].firstMatch)
+        tap(profileSave(in: app))
         XCTAssertTrue(app.buttons["Sign in to save"].waitForExistence(timeout: 10))
     }
 
@@ -108,5 +130,236 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
         let log = app.descendants(matching: .any)["fixture.writes"]
         XCTAssertTrue(log.waitForExistence(timeout: 5))
         XCTAssertEqual(log.label, "no writes")
+    }
+}
+
+/// Opt-in acceptance on a real profile. The selected record is supplied by the
+/// local test runner, never embedded in this public test file. CI skips this
+/// class without NUKE_UI_REAL_VEHICLE_ID; these tests perform navigation only.
+final class VehicleProfileNativeInteractionUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false }
+
+    private func openRealProfile(at section: String? = nil, identityMark: Bool = false) throws -> XCUIApplication {
+        let env = ProcessInfo.processInfo.environment
+        guard let vehicleID = env["NUKE_UI_REAL_VEHICLE_ID"], UUID(uuidString: vehicleID) != nil else {
+            throw XCTSkip("Supply NUKE_UI_REAL_VEHICLE_ID through the local test-runner environment to verify a real profile")
+        }
+        let app = XCUIApplication()
+        app.launchEnvironment = ["NUKE_DEBUG_VEHICLE_ID": vehicleID, "NUKE_DEBUG_PRESENT_VEHICLE": "1"]
+        if let section { app.launchEnvironment["NUKE_DEBUG_SCROLL_TO"] = section }
+        if identityMark { app.launchEnvironment["NUKE_DEBUG_IDENTITY_MARK"] = "1" }
+        // Optional existing account context; never log or persist these tokens.
+        for key in ["NUKE_DEBUG_ACCESS_TOKEN", "NUKE_DEBUG_REFRESH_TOKEN"] {
+            if let value = env[key] { app.launchEnvironment[key] = value }
+        }
+        app.launch()
+        let ready = app.buttons[identityMark ? "identity-mark-artwork" : "vehicle.done"]
+        XCTAssertTrue(ready.waitForExistence(timeout: 45), "The actual profile must load its requested surface before navigation is tested")
+        return app
+    }
+
+    @discardableResult private func wait(_ seconds: TimeInterval = 8, until condition: @escaping () -> Bool) -> Bool {
+        let expected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+        return XCTWaiter.wait(for: [expected], timeout: seconds) == .completed
+    }
+
+    private func visiblePhoto(in app: XCUIApplication) throws -> XCUIElement {
+        let photos = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vehicle.photo."))
+        XCTAssertTrue(wait(35) { photos.count > 0 })
+        let viewport = app.frame
+        return try XCTUnwrap(photos.allElementsBoundByIndex.first {
+            $0.isHittable && $0.frame.minY > viewport.minY + 120 && $0.frame.maxY < viewport.maxY - 80
+        }, "A full photo must be visible to measure navigation without confusing it with an offscreen element")
+    }
+
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    func testSmallSlowReverseRestoresNativeControlsAndDoneDismisses() throws {
+        let app = try openRealProfile(at: "photos")
+        let density = app.buttons["vehicle.gallery-density"]
+        XCTAssertTrue(wait(45) { density.exists && density.isHittable })
+        let window = app.windows.firstMatch
+        let initialNavigationFrame = app.navigationBars.firstMatch.frame
+        // Use a standard scroll for setup. A press/drag beginning on a photo can
+        // become a photo tap in UI automation; a missing Done is not by itself
+        // evidence that the profile's navigation minimized.
+        app.scrollViews.firstMatch.swipeUp()
+        XCTAssertFalse(app.buttons["Close"].firstMatch.exists, "Browsing must remain in the profile, not enter the full-screen viewer")
+        let anchor = try visiblePhoto(in: app)
+        let done = app.buttons["vehicle.done"]
+        XCTAssertTrue(wait { !done.exists || !done.isHittable }, "Browsing forward should yield the navigation space")
+        attach(app, "profile-navigation-minimized")
+
+        let anchorID = anchor.identifier
+        let beforeY = anchor.frame.minY
+        // The date-caption baseline is part of the scrolling record, outside the
+        // photo button. This isolates a slow pan from the viewer's tap gesture.
+        let reverseStart = window.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: anchor.frame.midX, dy: anchor.frame.maxY + 8))
+        let reverseEnd = reverseStart.withOffset(CGVector(dx: 0, dy: 24))
+        reverseStart.press(forDuration: 0.05, thenDragTo: reverseEnd,
+                           withVelocity: XCUIGestureVelocity(rawValue: 24), thenHoldForDuration: 0.1)
+        attach(app, "profile-navigation-after-slow-reverse")
+        XCTAssertFalse(app.buttons["Close"].firstMatch.exists, "The slow reverse must scroll the profile without opening a photo")
+        XCTAssertTrue(wait { done.exists && done.isHittable }, "A small, slow reverse gesture must restore Done without returning to the top")
+        let samePhoto = app.buttons[anchorID]
+        XCTAssertTrue(samePhoto.isHittable, "Restoring navigation must retain the current evidence in view")
+        XCTAssertLessThan(abs(samePhoto.frame.minY - beforeY), 60, "The bar must not add a layout jump to a 24pt reverse gesture")
+        attach(app, "profile-navigation-restored")
+
+        // A quiet header tap is the second restoration route, with no scrolling
+        // or return to the top. Check the real native bar on iOS 27 and the
+        // dedicated fallback target on older supported systems.
+        app.scrollViews.firstMatch.swipeUp()
+        XCTAssertFalse(app.buttons["Close"].firstMatch.exists)
+        let tapAnchor = try visiblePhoto(in: app)
+        let tapAnchorID = tapAnchor.identifier
+        let beforeTapY = tapAnchor.frame.minY
+        XCTAssertTrue(wait { !done.exists || !done.isHittable })
+        let reveal = app.buttons["vehicle.reveal-controls"]
+        if reveal.exists, reveal.isHittable {
+            reveal.tap()
+        } else {
+            let bar = app.navigationBars.firstMatch
+            let frame = bar.exists && bar.frame.height > 0 ? bar.frame : initialNavigationFrame
+            window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+        }
+        XCTAssertFalse(app.buttons["Close"].firstMatch.exists, "Restoring the header must not activate the evidence below it")
+        XCTAssertTrue(wait { done.exists && done.isHittable }, "Tapping the quiet minimized header must restore its controls")
+        let photoAfterTap = app.buttons[tapAnchorID]
+        XCTAssertTrue(photoAfterTap.isHittable)
+        XCTAssertLessThan(abs(photoAfterTap.frame.minY - beforeTapY), 16, "A header tap must preserve the photo's position")
+        attach(app, "profile-navigation-tap-restored")
+
+        let menu = app.buttons["vehicle.actions-menu"]
+        XCTAssertTrue(menu.isHittable)
+        menu.tap()
+        XCTAssertTrue(app.buttons["vehicle.share"].waitForExistence(timeout: 5), "The restored native actions control must respond")
+        let work = try XCTUnwrap(app.buttons.matching(identifier: "vehicle.work-labor").allElementsBoundByIndex.first(where: \.isHittable))
+        work.tap()
+        let workBar = app.navigationBars["Work & labor"]
+        XCTAssertTrue(workBar.waitForExistence(timeout: 20))
+        workBar.buttons.firstMatch.tap()
+        XCTAssertTrue(wait { done.exists && done.isHittable })
+        done.tap()
+        XCTAssertTrue(wait { app.buttons["debug.open-vehicle"].isHittable && !done.exists }, "Done must dismiss an actual presented profile")
+    }
+
+    func testPinchReflowsRealPhotosAndPreservesTapToOpen() throws {
+        let app = try openRealProfile(at: "photos")
+        XCTAssertTrue(wait(45) { app.buttons["vehicle.gallery-density"].isHittable })
+        let original = try visiblePhoto(in: app)
+        let photoID = original.identifier
+        let initialWidth = original.frame.width
+        original.pinch(withScale: 0.55, velocity: -0.35)
+        let samePhoto = app.buttons[photoID]
+        XCTAssertTrue(wait { samePhoto.isHittable && samePhoto.frame.width < initialWidth - 10 }, "Pinching inward should show smaller, denser photos without losing the selected photo")
+        let denseWidth = samePhoto.frame.width
+        attach(app, "profile-gallery-dense")
+        samePhoto.pinch(withScale: 1.8, velocity: 0.35)
+        XCTAssertTrue(wait { samePhoto.isHittable && samePhoto.frame.width > denseWidth + 10 }, "Spreading should enlarge the same evidence")
+        attach(app, "profile-gallery-enlarged")
+        samePhoto.tap()
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "The grid's magnification gesture must not steal the photo's tap")
+        close.tap()
+        XCTAssertTrue(wait { app.buttons[photoID].isHittable }, "Closing the photo returns to the same contact-sheet location")
+    }
+
+    func testProfileActionsKeepDistinctAccessibilityTargets() throws {
+        let app = try openRealProfile()
+        let work = app.buttons["vehicle.work-labor"]
+        XCTAssertTrue(wait(35) { work.exists && work.isHittable })
+        XCTAssertEqual(app.buttons.matching(identifier: "vehicle.work-labor").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "vehicle.share").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "vehicle.discussion").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "vehicle.actions").count, 0, "A container identifier must not replace every action's identity")
+        XCTAssertGreaterThanOrEqual(work.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(app.buttons["vehicle.discussion"].frame.height, 44)
+        attach(app, "profile-distinct-native-actions")
+        app.buttons["vehicle.done"].tap()
+        XCTAssertTrue(wait { app.buttons["debug.open-vehicle"].isHittable })
+    }
+
+    func testIdentityArtworkAndCitedLinksRemainReachable() throws {
+        let app = try openRealProfile()
+        let mark = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "vehicle-identity-mark-")).firstMatch
+        XCTAssertTrue(mark.waitForExistence(timeout: 30), "The actual vehicle profile must expose its identity card")
+        for _ in 0..<8 {
+            if mark.isHittable { break }
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(mark.isHittable, "A real identity card must be reachable by scrolling the vehicle profile")
+        attach(app, "identity-profile-entry")
+        mark.tap()
+        let artwork = app.buttons["identity-mark-artwork"]
+        XCTAssertTrue(wait { artwork.isHittable })
+        let markTitle = app.staticTexts["identity-mark-title"].label
+        XCTAssertFalse(markTitle.isEmpty)
+        attach(app, "identity-real-reference-artwork")
+        artwork.tap()
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "Reference artwork must open the full-screen evidence viewer")
+        XCTAssertFalse(app.navigationBars["Identity"].isHittable)
+        XCTAssertTrue(app.images["gallery.loaded-image"].firstMatch.waitForExistence(timeout: 30), "The full-screen viewer must receive and load the reference image, not present an empty gallery")
+        attach(app, "identity-artwork-fullscreen")
+        close.tap()
+        XCTAssertTrue(app.navigationBars["Identity"].waitForExistence(timeout: 10))
+
+        let factoryPage = app.buttons["identity-mark-factory-page"]
+        for _ in 0..<12 {
+            if factoryPage.exists, factoryPage.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(factoryPage.exists && factoryPage.isHittable, "The cited factory page must be available directly in the identity record")
+        factoryPage.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.images["gallery.loaded-image"].firstMatch.waitForExistence(timeout: 30), "The factory reference must open its actual document page")
+        attach(app, "identity-factory-page-fullscreen")
+        close.tap()
+        XCTAssertTrue(app.navigationBars["Identity"].waitForExistence(timeout: 10))
+
+        func openCitation(_ identifier: String, captureName: String, replacement: Bool = false) {
+            let link = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+            for _ in 0..<12 {
+                if link.exists, link.isHittable { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(link.exists && link.isHittable, "The cited reference or supplier must be reachable from this identity sheet")
+            attach(app, captureName + "-link")
+            link.tap()
+            let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+            XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 20), "The source link must hand off to the browser")
+            XCTAssertTrue(safari.webViews.firstMatch.waitForExistence(timeout: 30), "The cited document or supplier page must replace Safari's start page")
+            if replacement {
+                let product = safari.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", markTitle)).firstMatch
+                XCTAssertTrue(product.waitForExistence(timeout: 30), "The supplier must render the selected mark's product, not a previous page")
+            }
+            attach(safari, captureName + "-browser")
+            app.activate()
+            XCTAssertTrue(app.navigationBars["Identity"].waitForExistence(timeout: 10), "Returning from a source must preserve the identity sheet")
+        }
+
+        // These are read-only source/product links. No cart, ordering or payment
+        // action is exercised, and no private vehicle identifier is embedded.
+        // The native image above verifies the cited page itself. Opening the
+        // original PDF here verifies its browser handoff, not PDF rendering.
+        openCitation("identity-mark-reference", captureName: "identity-original-document-handoff")
+        openCitation("identity-mark-replacement", captureName: "identity-replacement-source", replacement: true)
+        app.navigationBars["Identity"].buttons["Done"].tap()
+        XCTAssertTrue(wait { mark.exists && mark.isHittable }, "Closing the identity sheet must return to the same vehicle mark")
+        let done = app.buttons["vehicle.done"]
+        if !done.isHittable {
+            let reveal = app.buttons["vehicle.reveal-controls"]
+            XCTAssertTrue(wait { reveal.isHittable }, "A scrolled profile must retain its control-reveal target")
+            reveal.tap()
+        }
+        XCTAssertTrue(wait { done.exists && done.isHittable })
     }
 }

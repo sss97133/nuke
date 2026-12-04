@@ -2003,6 +2003,7 @@ enum LedgerMap {
     /// treemap_sales with p_exact (migration 20261203183000): the model alone, the rows behind its year cell.
     private struct ExactSalesParams: Encodable { let p_make: String; let p_model: String; let p_year: Int?; let p_exact = true }
     private struct MapParams: Encodable { let p_brands: Int; let p_families: Int }
+    private struct ShareMapParams: Encodable { let p_brands: Int; let p_families: Int; let p_min_share: Double }
     private struct ShareMoverParams: Encodable { let p_limit: Int; let p_min_sales: Int; let p_horizon: String }
 
     static func oneDecimal(_ x: Double) -> String {
@@ -2062,7 +2063,15 @@ enum LedgerMap {
     }
 
     static func brandFamilyMap() async -> [BrandFamilyMapRow]? {
-        try? await SupabaseService.client
+        // Every family worth 0.2% of its make is named, so a make's "+N families" remainder stays under 5% of it
+        // (20261203200000): with the top 12 alone it held 36% of Ferrari and 39% of BMW.
+        if let rows: [BrandFamilyMapRow] = try? await SupabaseService.client
+            .rpc("treemap_brand_family_map", params: ShareMapParams(p_brands: 60, p_families: 12, p_min_share: 0.002))
+            .execute().value {
+            return rows
+        }
+        // A database without that migration takes two arguments.
+        return try? await SupabaseService.client
             .rpc("treemap_brand_family_map", params: MapParams(p_brands: 60, p_families: 12))
             .execute().value
     }
@@ -2361,33 +2370,31 @@ struct LedgerMapView: View {
     @State private var showDetails = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            topBar
-            mainContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .padding(.horizontal, 10)
-        .padding(.bottom, 4)
+        // One bar: the path and its measure sit in the navigation bar's title slot, the view and refine controls
+        // beside search, so the map starts right under the bar and runs to the bottom edge.
+        mainContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 6)
+            .padding(.top, 2)
+            .toolbar { ledgerToolbar }
         .offset(x: min(backSwipeTranslation, 100) * 0.3)
         .animation(.easeOut(duration: 0.15), value: backSwipeTranslation == 0)
-        .overlay(alignment: .leading) {
-            if selectedMake != nil || presentation == .chart {
-                Color.clear.frame(width: 24).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 14)
-                        .updating($backSwipeTranslation) { value, state, _ in
-                            if value.translation.width > 0 && abs(value.translation.height) < value.translation.width * 0.6 {
-                                state = value.translation.width
-                            }
-                        }
-                        .onEnded { value in
-                            let width = value.translation.width
-                            guard width > 24, abs(value.translation.height) < width * 0.6,
-                                  width > 72 || value.predictedEndTranslation.width > 150 else { return }
-                            goBack()
-                        })
-                    .accessibilityHidden(true)
+        // Back by a swipe from the leading edge. A drag, not an overlay strip: a strip took the taps meant for the
+        // leftmost cells (356 and 550 in Porsche did nothing), so only a drag that starts in the first 24 pt counts.
+        .simultaneousGesture(DragGesture(minimumDistance: 14)
+            .updating($backSwipeTranslation) { value, state, _ in
+                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24 else { return }
+                if value.translation.width > 0 && abs(value.translation.height) < value.translation.width * 0.6 {
+                    state = value.translation.width
+                }
             }
-        }
+            .onEnded { value in
+                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24 else { return }
+                let width = value.translation.width
+                guard width > 24, abs(value.translation.height) < width * 0.6,
+                      width > 72 || value.predictedEndTranslation.width > 150 else { return }
+                goBack()
+            })
         .task(id: pathKey) { await load() }
         .task(id: pathKey) {
             let requestedPath = pathKey
@@ -2511,7 +2518,9 @@ struct LedgerMapView: View {
             let listed = level == .brands ? rootGroups : treemapChildren
             let children = listed.isEmpty && loading && level == .families ? seedChildren : listed
             GlassTreemapView(nodes: children, scope: scopeDatum, root: level == .brands,
-                             loading: loading, market: level == .brands ? nil : marketDatum, onOpen: openDatum)
+                             loading: loading, market: level == .brands ? nil : marketDatum, onOpen: openDatum, onZoomOut: { withAnimation(ExploreGlassMotion.curve) { goBack() } })
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("ledger.treemap")
                 .overlay {
                     if loading && children.isEmpty && level == .brands { ProgressView() }
                 }
@@ -2522,61 +2531,57 @@ struct LedgerMapView: View {
 
     /// One glass row: back, where you are (each crumb jumps there), the view and the details sheet,
     /// then the measure line with its denominator and clock.
-    private var topBar: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                if selectedMake != nil || presentation == .chart {
-                    Button { goBack() } label: {
-                        Image(systemName: "chevron.left").font(.body.weight(.semibold))
-                            .frame(width: 30, height: 30)
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .accessibilityLabel("Back")
-                    .accessibilityHint("Returns one step in the current market selection")
-                }
-                breadcrumbsBar
-                if verticalSizeClass == .compact {
-                    // Landscape: the measure rides in the bar, so the map gets the row back.
-                    measureText.frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Spacer(minLength: 0)
-                }
-                Menu {
-                    Picker("Show as", selection: $presentation) {
-                        Label("Map", systemImage: "square.grid.2x2").tag(LedgerBrowsePresentation.map)
-                        Label("List", systemImage: "list.bullet").tag(LedgerBrowsePresentation.list)
-                        if selectedFamilyKey != nil, selectedFamilyKey != "other" {
-                            Label("Chart", systemImage: "chart.dots.scatter").tag(LedgerBrowsePresentation.chart)
+    @ToolbarContentBuilder private var ledgerToolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            let compact = verticalSizeClass == .compact
+            let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
+                HStack(spacing: 0) {
+                    if selectedMake != nil || presentation == .chart {
+                        Button { goBack() } label: {
+                            Image(systemName: "chevron.left").font(.subheadline.weight(.semibold))
+                                .frame(width: 26, height: 28)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Back")
+                        .accessibilityHint("Returns one step in the current market selection")
+                        .accessibilityIdentifier("ledger.back")
                     }
-                } label: {
-                    Image(systemName: presentation == .list ? "list.bullet" : presentation == .chart ? "chart.dots.scatter" : "square.grid.2x2")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 30, height: 30)
+                    breadcrumbsBar
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Show as \(presentation.rawValue)")
-                Button { showDetails = true } label: {
-                    Image(systemName: "slider.horizontal.3").font(.body.weight(.semibold))
-                        .frame(width: 30, height: 30)
+                // The longest form that fits on one line at full size; the whole line is always the spoken label.
+                let forms = headerMeasureForms
+                ViewThatFits(in: .horizontal) {
+                    ForEach(forms, id: \.self) { Text($0).fixedSize() }
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Refine, compare and sources")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(forms[0])
+                .accessibilityIdentifier("ledger.measure")
             }
-            if verticalSizeClass != .compact { measureText }
         }
-    }
-
-    private var measureText: some View {
-        Text(headerMeasureLine)
-            .font(.system(.caption2, design: .monospaced))
-            .foregroundStyle(.secondary)
-            .lineLimit(verticalSizeClass == .compact ? 1 : 2)
-            .minimumScaleFactor(0.85)
-            .padding(.horizontal, 6)
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Picker("Show as", selection: $presentation) {
+                    Label("Map", systemImage: "square.grid.2x2").tag(LedgerBrowsePresentation.map)
+                    Label("List", systemImage: "list.bullet").tag(LedgerBrowsePresentation.list)
+                    if selectedFamilyKey != nil, selectedFamilyKey != "other" {
+                        Label("Chart", systemImage: "chart.dots.scatter").tag(LedgerBrowsePresentation.chart)
+                    }
+                }
+                Divider()
+                Button { showDetails = true } label: {
+                    Label("Refine, compare and sources", systemImage: "slider.horizontal.3")
+                }
+            } label: {
+                Image(systemName: presentation == .list ? "list.bullet" : presentation == .chart ? "chart.dots.scatter" : "square.grid.2x2")
+            }
+            .accessibilityLabel("Show as \(presentation.rawValue), refine and sources")
+            .accessibilityIdentifier("ledger.view")
+        }
     }
 
     /// Refine, compare, movers, venue mix and the legend: everything that is not the map.
@@ -2647,6 +2652,22 @@ struct LedgerMapView: View {
             return make
         }
         return "Confirmed sales"
+    }
+
+    /// headerMeasureLine, then shorter: "sold" for "confirmed sales", no "updated", then no denominator or listing.
+    private var headerMeasureForms: [String] {
+        let full = headerMeasureLine
+        let short = full.replacingOccurrences(of: " confirmed sales of ", with: " sold of ")
+            .replacingOccurrences(of: " public records", with: "")
+            .replacingOccurrences(of: " loaded confirmed sales", with: " sold")
+            .replacingOccurrences(of: " confirmed sales", with: " sold")
+            .replacingOccurrences(of: " · updated ", with: " · ")
+        let least = short.components(separatedBy: " · ")
+            .filter { !$0.hasSuffix(" listed") && !$0.hasPrefix("reader limit") }
+            .map { p in p.range(of: " sold of ").map { String(p[..<$0.lowerBound]) + " sold" } ?? p }
+            .joined(separator: " · ")
+        var seen = Set<String>()
+        return [full, short, least].filter { seen.insert($0).inserted }
     }
 
     private var headerMeasureLine: String {
@@ -2752,8 +2773,6 @@ struct LedgerMapView: View {
             crumbRow(Array(all.suffix(2)), folded: Array(all.dropLast(2)))
             crumbRow(Array(all.suffix(1)), folded: Array(all.dropLast(1)))
         }
-        .frame(minHeight: 38)
-        .glassEffect(.regular, in: .capsule)
     }
 
     private func crumbRow(_ shown: [Crumb], folded: [Crumb]) -> some View {
@@ -3354,11 +3373,15 @@ struct LedgerMapView: View {
                 guard let v = r.usd, v > 0 else { return nil }
                 let label: String
                 switch r.family_key {
-                case "more": label = "+\(max(0, r.families - named)) families"
+                case "more": label = "+\(max(0, r.families - named)) smaller families"
                 case "other": label = "No family recorded"
                 default: label = r.family ?? r.family_key
                 }
-                var d = TreemapDatum(id: "f:\(brand)|\(r.family_key)", label: label, value: v, count: r.sold)
+                // A remainder is drawn as one (last, bottom-right, muted), never as if it were a family. Tapping it
+                // opens the make, where every family is listed.
+                let rest = r.family_key == "more" || r.family_key == "other"
+                var d = TreemapDatum(id: "f:\(brand)|\(r.family_key)", label: label, value: v, count: r.sold,
+                                     kind: rest ? .unitemized : .item)
                 comparisonStyle(&d, r.toLedgerNode())
                 return d
             }

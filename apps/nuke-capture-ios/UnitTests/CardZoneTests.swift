@@ -74,3 +74,66 @@ final class CardZoneTests: XCTestCase {
         XCTAssertNil(CardZoneRules.rule("weakness", frame: .house, in: rows))
     }
 }
+
+/// The listing's claims the card prints by name: seller, title, cylinders (card_frame_zones seller, title, cylinders).
+final class CardClaimsLineTests: XCTestCase {
+    private func face(stats: String, cylinders: String = "8", seller: String = "\"dealer\"") -> CardFace {
+        try! JSONDecoder().decode(CardFace.self, from: Data("""
+        {"vehicle_id":"01ae5121-99fb-4e47-8504-5c36c9416c35","frame_key":"house","stats":[\(stats)],
+         "photos":0,"seen":0,"vin_present":false,"cylinders":\(cylinders),"seller_type":\(seller),
+         "claim_url":"https://www.ebay.com/itm/1","claim_at":"2026-12-03T10:00:00+00:00","claim_trust":0.5}
+        """.utf8))
+    }
+    private let engineV8 = #"{"label":"Engine","value":"5.7L Gas V8","field":"engine_size","basis":"record"}"#
+    private let engineBare = #"{"label":"Engine","value":"5.7L","field":"engine_size","basis":"record"}"#
+    private let titleListing = #"{"label":"Title","value":"salvage","field":"title_status","basis":"listing"}"#
+    private let titleRecord = #"{"label":"Title","value":"Clean","field":"title_status","basis":"record"}"#
+
+    func testDecodesSellerType() {
+        XCTAssertEqual(face(stats: engineV8).sellerType, "dealer")
+        XCTAssertNil(face(stats: engineV8, seller: "null").sellerType)
+    }
+
+    func testFactsCarryFieldAndBasis() {
+        let f = face(stats: [engineBare, titleListing].joined(separator: ","))
+        let facts = f.listingFacts(engineShown: "5.7L")
+        XCTAssertEqual(facts.map(\.label), ["Seller", "Title", "Cyl"])
+        XCTAssertEqual(facts.map(\.value), ["Dealer", "Salvage", "8"])
+        XCTAssertEqual(facts.map(\.field), ["seller_type", "title_status", "cylinders"])
+        XCTAssertEqual(facts.map(\.basis), ["listing", "listing", "listing"])
+        // A title the vehicle row states keeps its record basis, so its tap cites the record, not the listing.
+        XCTAssertEqual(face(stats: titleRecord).listingFacts().first { $0.label == "Title" }?.basis, "record")
+    }
+
+    func testBlanksAreLeftOutNeverGuessed() {
+        let f = face(stats: "", cylinders: "null", seller: "\"  \"")
+        XCTAssertTrue(f.listingFacts().isEmpty)
+        // A form's "no answer" is a blank: 2,359 of 49,405 folded faces carried Title UNSPECIFIED (2026-12-03).
+        let unspecified = #"{"label":"Title","value":"UNSPECIFIED","field":"title_status","basis":"record"}"#
+        XCTAssertFalse(face(stats: unspecified).listingFacts().contains { $0.label == "Title" })
+    }
+
+    func testCylindersNotRepeatedWhereTheEngineNamesThem() {
+        let f = face(stats: engineV8)
+        XCTAssertFalse(f.listingFacts(engineShown: "5.7L Gas V8").contains { $0.label == "Cyl" })
+        XCTAssertTrue(f.listingFacts(engineShown: "5.7L").contains { $0.label == "Cyl" })
+        XCTAssertTrue(CardFace.engineNamesCylinders("INLINE 4", 4))
+        XCTAssertTrue(CardFace.engineNamesCylinders("8 cyl", 8))
+        XCTAssertTrue(CardFace.engineNamesCylinders("2.5L Gas I6", 6))
+        XCTAssertFalse(CardFace.engineNamesCylinders("6.0L Gas V8", 6))
+        XCTAssertFalse(CardFace.engineNamesCylinders(nil, 8))
+    }
+
+    func testEachClaimOpensItsOwnZoneAndSource() {
+        let f = face(stats: [engineBare, titleRecord].joined(separator: ","))
+        let facts = f.listingFacts()
+        XCTAssertEqual(facts.map(CardFace.zone(of:)), ["seller", "title", "cylinders"])
+        XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "seller", stat: facts[0]), face: f), .listing(field: "seller_type"))
+        XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "title", stat: facts[1]), face: f), .record(field: "title_status"))
+        XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "cylinders"), face: f), .listing(field: "cylinders"))
+        // A spec cell that is not a claim stays the bar's.
+        XCTAssertEqual(CardFace.zone(of: f.stats[0]), "bar")
+        // A zone the car has no value for reads from the rule's reader, never a guessed column.
+        XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "seller"), face: face(stats: "", seller: "null")), .reader)
+    }
+}

@@ -9,6 +9,7 @@
 
 import { Link } from 'react-router-dom';
 import { usePageTitle } from '../../hooks/usePageTitle';
+import { InstagramConnectRow } from '../../components/settings/InstagramConnect';
 
 interface SettingsSurface {
   path: string;
@@ -134,6 +135,7 @@ const SettingsHubPage = () => {
           </li>
         ))}
       </ul></section>)}
+      <InstagramConnectRow />
     </div>
   );
 };

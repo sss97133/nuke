@@ -39,7 +39,10 @@ enum FixtureBackend {
     static let dayMode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_DAY_MODE"] ?? ""
     static let journeyDay: String = {
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(secondsFromGMT: 0)
+        // Match the calendar's local day; UTC tomorrow can still be an inactive
+        // future square on a simulator west of UTC.
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar.current; f.timeZone = TimeZone.current
         return f.string(from: Date())
     }()
     private static let dayReadLock = NSLock()
@@ -312,6 +315,8 @@ enum FixtureBackend {
         "work_order_facility_reservations_read", "work_order_operations_read", "vehicle_work_orders_read",
         "listing_work_plan_read", "open_requirements_read", "provider_profile_read", "provider_job_record_read",
         "compute_vehicle_investment_proof", "vehicle_testimony_summary", "resolve_vehicle_identity_marks",
+        // Cited identity artwork is an invoker-rights reader, not testimony intake.
+        "vehicle_identity_artwork",
         "my_contact_requests", "contact_thread_read", "my_signature_queue", "my_work_orders", "my_identity_read",
         "work_order_statement_read", "facility_read", "my_vouches_read", "user_org_relations",
         // The vehicle screen's Comment summary section: a stable read-only SQL function, never a write.
@@ -596,6 +601,7 @@ enum FixtureBackend {
     private static func reader(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         let signedIn = persona != .visitor
         switch name {
+        case "vehicle_identity_artwork": return ok(#"{"marks":[]}"#)
         case "vehicle_working_concept_media": return (200, WorkingConceptFixtures.manifest(args))
         case "vehicle_working_concepts":
             let conceptVehicle = (args["p_vehicle_id"] as? String)?.lowercased()
@@ -755,6 +761,8 @@ enum FixtureBackend {
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)
         case "vehicle_statements": return ok("null")
         case "vehicle_card_foil": return ok("[]")
+        case "vehicle_card_face" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
+            return ok(CardClaimsFixtures.faces(args["p_vehicle_ids"] as? [String] ?? []))
         case "vehicle_card_face": return ok("[]")
         case "vehicle_labor_appraisal" where scenario == "navigation-garage" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "pending":
             return ok(#"{"status":"not_yet_computed","segments":[],"state":{"fresh":false,"computed":false,"error":null}}"#)
@@ -1083,6 +1091,8 @@ enum FixtureBackend {
 
     private static func table(_ name: String) -> (Int, Data) {
         switch name {
+        case "card_frame_zones" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
+            return ok(CardClaimsFixtures.zones)
         case "vehicle_timeline_events" where scenario == "financial-qualification":
             return ok(InvestmentEvidenceFixtures.saleEvents)
         case "receipt_vehicle_links" where scenario.hasPrefix("receipt-") || scenario == "financial-qualification":
@@ -1205,3 +1215,32 @@ struct FixtureWriteLogOverlay: View {
     }
 }
 #endif
+
+/// The listing's claims on a printed card (NUKE_FIXTURE_CARD_CLAIMS=1): every feed car's face carries a seller, a title
+/// past the four specs a battle frame prints, and a cylinder count, cited to one eBay listing; and the seller's rule row.
+enum CardClaimsFixtures {
+    static func faces(_ ids: [String]) -> String {
+        "[" + ids.map { id in
+            """
+            {"vehicle_id":"\(id)","frame_key":"battle","frame_name":"Battle","frame_rule":"fixture",
+             "headline_value":"1969","headline_label":"YR","headline_basis":"vehicles.year","horsepower":null,"torque":null,
+             "stats":[{"label":"Engine","value":"5.7L","field":"engine_size","basis":"record"},
+                      {"label":"Trans","value":"Manual","field":"transmission","basis":"record"},
+                      {"label":"Drive","value":"RWD","field":"drivetrain","basis":"record"},
+                      {"label":"Miles","value":"90,330","field":"mileage","basis":"record"},
+                      {"label":"Title","value":"clean","field":"title_status","basis":"listing"}],
+             "trim":null,"body":null,"photos":0,"seen":1,"vin_present":false,"vin_confidence":null,"card_no":null,
+             "card_total":null,"cylinders":8,"condition":null,"engine_text":null,"title_status":"clean","fuel":null,
+             "interior":null,"claim_observation_id":"00000000-0000-4000-8000-00000000c1a1",
+             "claim_url":"https://www.ebay.com/itm/100000000001","claim_at":"2026-12-03T10:00:00+00:00",
+             "claim_trust":0.5,"seller_type":"dealer"}
+            """
+        }.joined(separator: ",") + "]"
+    }
+
+    static let zones = """
+    [{"frame_key":"*","zone_key":"seller","ord":15,"school_element":"Trainer / owner line",
+      "conversion":"Who the listing says sells the car, in the seller's words.",
+      "reader":"vehicle_card_face.seller_type","reasoning":"The listing's own statement of who is selling."}]
+    """
+}

@@ -277,8 +277,12 @@ BEGIN
   ASSERT jsonb_array_length(d) = 1, format('1 one readable link: %s', d);
   ASSERT d -> 0 ->> 'vehicle_id' = '11111111-1111-4111-8111-111111111111', '1 the public car';
   ASSERT (d -> 0 ->> 'price')::numeric = 100, format('1 price from the car, not the link: %s', d -> 0 ->> 'price');
+  -- Prices are matched as whole values: a substring match on d::text also hit timestamps and ids that happen to
+  -- contain 555, 777 or 888 (PR #4450 run 47246321274 failed here on an unrelated change).
   ASSERT d::text NOT LIKE '%FIXTUREVINPRIVATE%' AND d::text NOT LIKE '%FIXTUREVINDELETED%'
-     AND d::text NOT LIKE '%555%' AND d::text NOT LIKE '%777%' AND d::text NOT LIKE '%888%', '1 nothing of the others';
+     AND NOT EXISTS (SELECT 1 FROM jsonb_path_query(d, 'strict $.**') v
+                     WHERE jsonb_typeof(v) IN ('number', 'string') AND v #>> '{}' IN ('555', '777', '888')),
+     format('1 nothing of the others: %s', d);
 END $$;
 
 -- 2. Both event paths keep every event; a private car's attributes are gone, the event's own VIN stays.

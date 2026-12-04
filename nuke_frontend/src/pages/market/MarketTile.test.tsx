@@ -2,7 +2,8 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { MapLegend, MarketCard, VenueMix, type MarketNode } from './MarketTile';
+import { MapLegend, MarketCard, VenueMix, tileFill, tileLines, type MarketNode } from './MarketTile';
+import { moveFill, relativeMove } from './mapScale';
 
 let root: Root, container: HTMLDivElement;
 beforeEach(() => {
@@ -13,7 +14,7 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 
 it('keeps the measurement key visible and discloses the scale and coverage on demand', async () => {
   await act(async () => root.render(<MapLegend base={{ sold: 110, prior: 100, move: .1 }} clock=" · updated 1 h ago" basis="ledger" />));
-  expect(container.querySelector('.map-legend__key')?.textContent).toBe('Color: sales volume vs market · Area: recorded sale dollars, all years · updated 1 h ago');
+  expect(container.querySelector('.map-legend__key')?.textContent).toBe('Color: change in measured sales, last 12 months against the 12 before · Area: recorded sale dollars, all years · updated 1 h ago');
   const method = container.querySelector<HTMLDetailsElement>('.map-legend__method')!;
   expect(method.open).toBe(false);
   expect(method.querySelectorAll('.map-legend__swatch')).toHaveLength(9);
@@ -82,6 +83,25 @@ it('retains an ordinary family’s overridden dollars for its selected window', 
   await act(async () => root.render(<MarketCard node={{ ...aggregate, familyKey: 'f911' }}
     move={{ kind: 'move', sold: 60, prior: 40, raw: 0.5, rel: 0.5 }} base={null} x={0} y={0}
     windowLabel="sales over the last 3 months against the 3 months before" />));
-  expect(container.querySelector('.market-card__move')?.textContent).toContain('▲50% against the market');
+  expect(container.querySelector('.market-card__move')?.textContent).toContain('sales ▲50% (40 → 60)');
   expect(container.querySelector('.market-card__rows')?.textContent).toContain('$3M vs $2M (▲50%)');
+});
+
+// 2026-12-03, treemap_brand_market at 09:10 UTC and the movers' market at 09:50: Chevrolet 6,663 -> 6,607 printed ▼7%
+// (its move against a market up 6%) beside counts that fell 0.8%. The tile and its color are the plain change; the
+// card gives both, the market-relative one labelled "vs market".
+it('prints a tile\'s plain change of the counts beside it, and the move against the market only on the card', async () => {
+  const base = { sold: 49_703, prior: 46_849, move: 49_703 / 46_849 - 1 };
+  const chevrolet = { name: 'Chevrolet', count: 49_791, dated: 39_345, sold_12m: 6_607, sold_prior_12m: 6_663, usd: 2.79e9 };
+  const ferrari = { name: 'Ferrari', count: 6_696, dated: 5_103, sold_12m: 1_065, sold_prior_12m: 678, usd: 3.49e9 };
+  const chevy = relativeMove(chevrolet, base, true);
+  const fer = relativeMove(ferrari, base, true);
+  expect(tileLines(chevrolet, chevy, 300, 300).move).toBe('▼1%');
+  expect(tileLines(chevrolet, chevy, 300, 300).stat).toBe('6,663 → 6,607 sold');
+  expect(tileLines(ferrari, fer, 300, 300).move).toBe('▲57%');
+  expect(tileFill(chevy)).toBe(moveFill(6_607 / 6_663 - 1));
+  await act(async () => root.render(<MarketCard node={chevrolet} move={chevy} base={base} x={0} y={0} />));
+  const card = container.querySelector('.market-card__move')!.textContent;
+  expect(card).toContain('sales ▼1% (6,663 → 6,607)');
+  expect(card).toContain('vs market ▼7% · the market ▲6% (46,849 → 49,703)');
 });

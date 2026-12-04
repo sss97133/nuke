@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- xfractor: era-set emblem. glass = silhouette (Liquid Glass), detail = engraving. -->
+  <g id="glass">
+    <path d="M50 3 L97 50 L50 97 L3 50 Z"/>
+  </g>
+  <g id="detail">
+    <path d="M8.5 44.5 L55.5 91.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M44.5 91.5 L91.5 44.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M14.5 38.5 L61.5 85.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M38.5 85.5 L85.5 38.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M20.5 32.5 L67.5 79.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M32.5 79.5 L79.5 32.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M26.5 26.5 L73.5 73.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M26.5 73.5 L73.5 26.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M32.5 20.5 L79.5 67.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M20.5 67.5 L67.5 20.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M38.5 14.5 L85.5 61.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M14.5 61.5 L61.5 14.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M44.5 8.5 L91.5 55.5" fill="none" stroke="#000" stroke-width="1.2"/>
+    <path d="M8.5 55.5 L55.5 8.5" fill="none" stroke="#000" stroke-width="1.2"/>
+  </g>
+</svg>

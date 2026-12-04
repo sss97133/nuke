@@ -103,3 +103,101 @@ BEGIN
 END
 $t$;
 \echo canonical_model_alias_retirements: ok
+
+-- 20261203232500: five Kia models leave the Stinger's alias array and get rows of their own; twice is a no-op.
+INSERT INTO public.canonical_models (id, make, canonical_model, aliases) VALUES
+  ('00000000-0000-4000-f000-000000000574', 'Kia', 'Stinger', ARRAY['stinger', 'ev6', 'k900', 'telluride', 'soul', 'sorento']),
+  ('10000000-0000-0000-0000-000000000007', 'Kia', 'Soul', ARRAY['soul']);
+\ir ../migrations/20261203232500_kia_stinger_alias_bucket.sql
+\ir ../migrations/20261203232500_kia_stinger_alias_bucket.sql
+DO $t$
+BEGIN
+  IF (SELECT aliases FROM public.canonical_models WHERE id = '00000000-0000-4000-f000-000000000574') <> ARRAY['stinger'] THEN
+    RAISE EXCEPTION 'Stinger aliases not cut to its own name'; END IF;
+  IF (SELECT count(*) FROM public.canonical_model_alias_retirements WHERE model_id = '00000000-0000-4000-f000-000000000574') <> 5 THEN
+    RAISE EXCEPTION 'expected five retirement rows'; END IF;
+  IF (SELECT count(*) FROM public.canonical_models WHERE make = 'Kia') <> 6 THEN
+    RAISE EXCEPTION 'expected Stinger, the existing Soul and four new Kia rows'; END IF;
+  IF (SELECT aliases FROM public.canonical_models WHERE make = 'Kia' AND canonical_model = 'Sorento') <> ARRAY['sorento'] THEN
+    RAISE EXCEPTION 'Sorento row missing'; END IF;
+  BEGIN
+    UPDATE public.canonical_models SET aliases = aliases || ARRAY['sorento'] WHERE id = '00000000-0000-4000-f000-000000000574';
+    RAISE EXCEPTION 'guard let a retired alias back';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM = 'guard let a retired alias back' THEN RAISE; END IF;
+  END;
+END
+$t$;
+\echo kia_stinger_alias_bucket: ok
+
+-- 20261204004500: an alias naming another model of the same make leaves its row; Saturn Sky and Honda CR-V; the guard.
+INSERT INTO public.canonical_models (id, make, canonical_model, aliases) VALUES
+  ('10000000-0000-0000-0000-000000000008', 'bmw', '328i', ARRAY['328I']),
+  ('00000000-0000-4000-f000-000000000205', 'Saturn', 'Sky', ARRAY['sky', 'sky red line', 'ion', 'ion red line', 'sc2', 'sl2', 'vue', 'l200', 'lw2', 'lw300', 'sc', 'sc1', 'sl', 'sl1', 'lw1']),
+  ('10000000-0000-0000-0000-000000000009', 'Honda', 'CR-V', ARRAY['cr-v']),
+  ('10000000-0000-0000-0000-00000000000a', 'Honda', 'CT90', ARRAY['ct90', 'cr']),
+  ('10000000-0000-0000-0000-00000000000b', 'Chevrolet', 'Chevelle', ARRAY['chevelle', 'malibu']),
+  ('10000000-0000-0000-0000-00000000000c', 'Chevrolet', 'Malibu', ARRAY['malibu']);
+\ir ../migrations/20261204004500_canonical_model_alias_collisions.sql
+\ir ../migrations/20261204004500_canonical_model_alias_collisions.sql
+DO $t$
+BEGIN
+  IF (SELECT '328i' = ANY (aliases) FROM public.canonical_models WHERE id = '10000000-0000-0000-0000-000000000001') THEN
+    RAISE EXCEPTION '3 Series still holds 328i'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.canonical_model_alias_retirements WHERE model_id = '10000000-0000-0000-0000-000000000001'
+                  AND word = '328i' AND basis LIKE '%10000000-0000-0000-0000-000000000008%') THEN
+    RAISE EXCEPTION '328i retirement does not name the 328i row'; END IF;
+  IF (SELECT aliases FROM public.canonical_models WHERE id = '10000000-0000-0000-0000-000000000008') <> ARRAY['328I', '328i'] THEN
+    RAISE EXCEPTION '328i row not matched by its own lowercased name'; END IF;
+  IF (SELECT aliases FROM public.canonical_models WHERE id = '00000000-0000-4000-f000-000000000205') <> ARRAY['sky', 'sky red line'] THEN
+    RAISE EXCEPTION 'Saturn Sky still holds other models'; END IF;
+  IF (SELECT array_agg(canonical_model ORDER BY canonical_model COLLATE "C") FROM public.canonical_models WHERE make = 'Saturn')
+     <> ARRAY['Ion', 'L-Series', 'S-Series', 'Sky', 'Vue'] THEN RAISE EXCEPTION 'Saturn rows wrong'; END IF;
+  IF (SELECT aliases FROM public.canonical_models WHERE make = 'Saturn' AND canonical_model = 'S-Series') <> ARRAY['s-series', 'sc', 'sc1', 'sc2', 'sl', 'sl1', 'sl2'] THEN
+    RAISE EXCEPTION 'S-Series aliases wrong'; END IF;
+  IF (SELECT aliases FROM public.canonical_models WHERE id = '10000000-0000-0000-0000-000000000009') <> ARRAY['cr-v', 'crv', 'cr v'] THEN
+    RAISE EXCEPTION 'CR-V aliases wrong'; END IF;
+  IF EXISTS (SELECT 1 FROM public.canonical_models a CROSS JOIN LATERAL unnest(a.aliases) x JOIN public.canonical_models b
+               ON lower(btrim(b.make)) = lower(btrim(a.make)) AND b.id <> a.id AND lower(btrim(b.canonical_model)) = lower(btrim(x))
+              WHERE lower(btrim(x)) <> lower(btrim(a.canonical_model))) THEN
+    RAISE EXCEPTION 'a colliding alias remains'; END IF;
+  BEGIN
+    UPDATE public.canonical_models SET aliases = aliases || ARRAY['vue'] WHERE make = 'Saturn' AND canonical_model = 'Ion';
+    RAISE EXCEPTION 'guard let an alias name another model';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE '%names another Saturn model row%' THEN RAISE; END IF;
+  END;
+  BEGIN
+    INSERT INTO public.canonical_models (make, canonical_model, aliases) VALUES ('BMW', 'E30', ARRAY['e30']);
+    RAISE EXCEPTION 'guard let a row be named by another row''s alias';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE '%retire it there first%' THEN RAISE; END IF;
+  END;
+  -- A row may carry its own name, and a new model with a fresh name lands.
+  INSERT INTO public.canonical_models (make, canonical_model, aliases) VALUES ('Saturn', 'Outlook', ARRAY['outlook']);
+END
+$t$;
+\echo canonical_model_alias_collisions: ok
+
+-- 20261204024500: a Chevrolet/GMC alias whose named row has no year_start is restored, and the guard lets a restored one stand.
+\ir ../migrations/20261204024500_canonical_model_alias_gm_restore.sql
+\ir ../migrations/20261204024500_canonical_model_alias_gm_restore.sql
+DO $t$
+BEGIN
+  IF NOT (SELECT 'malibu' = ANY (aliases) FROM public.canonical_models WHERE id = '10000000-0000-0000-0000-00000000000b') THEN
+    RAISE EXCEPTION 'Chevelle did not get malibu back'; END IF;
+  IF (SELECT count(*) FROM public.canonical_model_alias_retirements WHERE model_id = '10000000-0000-0000-0000-00000000000b'
+       AND word = 'malibu' AND restored_at IS NOT NULL AND restored_by = 'agent:lane-listings') <> 1 THEN
+    RAISE EXCEPTION 'malibu restore not stamped'; END IF;
+  IF (SELECT '328i' = ANY (aliases) FROM public.canonical_models WHERE id = '10000000-0000-0000-0000-000000000001') THEN
+    RAISE EXCEPTION 'a non-GM retirement was restored'; END IF;
+  UPDATE public.canonical_models SET aliases = aliases || ARRAY['chevelle ss'] WHERE id = '10000000-0000-0000-0000-00000000000b';
+  BEGIN
+    UPDATE public.canonical_models SET aliases = aliases || ARRAY['vue'] WHERE make = 'Saturn' AND canonical_model = 'Ion';
+    RAISE EXCEPTION 'guard let an alias name another model';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE '%names another Saturn model row%' THEN RAISE; END IF;
+  END;
+END
+$t$;
+\echo canonical_model_alias_gm_restore: ok
