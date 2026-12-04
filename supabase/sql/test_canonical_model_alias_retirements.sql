@@ -135,7 +135,9 @@ INSERT INTO public.canonical_models (id, make, canonical_model, aliases) VALUES
   ('10000000-0000-0000-0000-000000000008', 'bmw', '328i', ARRAY['328I']),
   ('00000000-0000-4000-f000-000000000205', 'Saturn', 'Sky', ARRAY['sky', 'sky red line', 'ion', 'ion red line', 'sc2', 'sl2', 'vue', 'l200', 'lw2', 'lw300', 'sc', 'sc1', 'sl', 'sl1', 'lw1']),
   ('10000000-0000-0000-0000-000000000009', 'Honda', 'CR-V', ARRAY['cr-v']),
-  ('10000000-0000-0000-0000-00000000000a', 'Honda', 'CT90', ARRAY['ct90', 'cr']);
+  ('10000000-0000-0000-0000-00000000000a', 'Honda', 'CT90', ARRAY['ct90', 'cr']),
+  ('10000000-0000-0000-0000-00000000000b', 'Chevrolet', 'Chevelle', ARRAY['chevelle', 'malibu']),
+  ('10000000-0000-0000-0000-00000000000c', 'Chevrolet', 'Malibu', ARRAY['malibu']);
 \ir ../migrations/20261204004500_canonical_model_alias_collisions.sql
 \ir ../migrations/20261204004500_canonical_model_alias_collisions.sql
 DO $t$
@@ -176,3 +178,26 @@ BEGIN
 END
 $t$;
 \echo canonical_model_alias_collisions: ok
+
+-- 20261204024500: a Chevrolet/GMC alias whose named row has no year_start is restored, and the guard lets a restored one stand.
+\ir ../migrations/20261204024500_canonical_model_alias_gm_restore.sql
+\ir ../migrations/20261204024500_canonical_model_alias_gm_restore.sql
+DO $t$
+BEGIN
+  IF NOT (SELECT 'malibu' = ANY (aliases) FROM public.canonical_models WHERE id = '10000000-0000-0000-0000-00000000000b') THEN
+    RAISE EXCEPTION 'Chevelle did not get malibu back'; END IF;
+  IF (SELECT count(*) FROM public.canonical_model_alias_retirements WHERE model_id = '10000000-0000-0000-0000-00000000000b'
+       AND word = 'malibu' AND restored_at IS NOT NULL AND restored_by = 'agent:lane-listings') <> 1 THEN
+    RAISE EXCEPTION 'malibu restore not stamped'; END IF;
+  IF (SELECT '328i' = ANY (aliases) FROM public.canonical_models WHERE id = '10000000-0000-0000-0000-000000000001') THEN
+    RAISE EXCEPTION 'a non-GM retirement was restored'; END IF;
+  UPDATE public.canonical_models SET aliases = aliases || ARRAY['chevelle ss'] WHERE id = '10000000-0000-0000-0000-00000000000b';
+  BEGIN
+    UPDATE public.canonical_models SET aliases = aliases || ARRAY['vue'] WHERE make = 'Saturn' AND canonical_model = 'Ion';
+    RAISE EXCEPTION 'guard let an alias name another model';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE '%names another Saturn model row%' THEN RAISE; END IF;
+  END;
+END
+$t$;
+\echo canonical_model_alias_gm_restore: ok
