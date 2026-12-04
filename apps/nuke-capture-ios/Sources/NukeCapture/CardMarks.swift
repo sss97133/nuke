@@ -65,12 +65,12 @@ extension TradingCardFrame {
         let specs: Set<CardZoneKey> = [.bar, .counts, .seller, .title, .cylinders]
         let every: Set<CardZoneKey> = [.state, .name, .art, .move, .move2, .flavor, .set, .source, .analysis, .make]
         switch self {
-        case .creature: return every.union(specs).union([.figure, .info, .credit])
-        case .battle: return every.union(specs).union([.figure, .cost, .combo])
-        case .stages: return every.union(specs).union([.level])
+        case .creature: return every.union(specs).union([.figure, .info, .credit, .engagement])
+        case .battle: return every.union(specs).union([.figure, .cost, .combo, .engagement])
+        case .stages: return every.union(specs).union([.level, .engagement])
         case .tech: return every.union(specs).union([.figure, .engagement, .specs])
         case .house: return every.union(specs)
-        case .arcane: return every.union(specs).union([.mana, .type, .pt])
+        case .arcane: return every.union(specs).union([.mana, .type, .pt, .engagement])
         }
     }
 }
