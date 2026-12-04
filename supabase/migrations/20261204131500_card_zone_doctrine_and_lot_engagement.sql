@@ -40,7 +40,7 @@
 --                          "we never should name our sets"); era names keep the foil pattern only. The cohort fold
 --                          is the next migration.
 --   card_frame_zones       '*' rows 'engagement' and 'specs' (what they hold and which reader).
---   card_lot_engagement()  new anon reader, batched by vehicle id (at most 60): the lot's own thread counts (bids,
+--   card_lot_engagement()  new anon reader, batched by vehicle id (at most 200): the lot's own thread counts (bids,
 --                          bidders, comments, questions, seller replies, the last 24 hours) with the thread's read
 --                          time, and the venue page's views and watchers with the watch rate. Counts only; no
 --                          comment text and no usernames leave it.
@@ -345,7 +345,7 @@ AS $$
   -- The lot's own thread only: a car relisted on BaT carries older threads under the same vehicle id, so rows are
   -- matched to the listing slug of vehicles.listing_url (as live_lot_temperature does). Counts only.
   WITH ids AS (
-    SELECT DISTINCT unnest(p_vehicle_ids[1:60]) AS id
+    SELECT DISTINCT unnest(p_vehicle_ids[1:200]) AS id
   ), lot AS (
     SELECT v.id,
            substring(v.listing_url FROM '/listing/([^/?#]+)') AS slug,
@@ -379,7 +379,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION public.card_lot_engagement(uuid[]) IS
-  'Per vehicle (at most 60 a call): the lot''s own BaT thread folded to counts (bids, bids in 24 h, bidders, comments, comments in 24 h, questions, seller replies, last post, the thread''s read time) and the venue page''s views and watchers with the watch rate. Counts only. Reader for the card''s engagement zone (card_zone_doctrine).';
+  'Per vehicle (at most 200 a call, the batch the phone sends): the lot''s own BaT thread folded to counts (bids, bids in 24 h, bidders, comments, comments in 24 h, questions, seller replies, last post, the thread''s read time) and the venue page''s views and watchers with the watch rate. Counts only. Reader for the card''s engagement zone (card_zone_doctrine).';
 
 -- ── Grants: rule tables read-only to the API roles (as 20261204103000) ───────────────────────────────────────────
 
