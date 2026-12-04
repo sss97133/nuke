@@ -1,0 +1,414 @@
+import SwiftUI
+@preconcurrency import MapKit
+
+/// The same MapKit canvas as the ZIP inspector, painted with the public listing reader's current grain.
+private enum ListingBoundaries {
+    // Census static geometry is independent of listing data. A cold national paint need only decode 56 features.
+    static let states = Task.detached(priority: .userInitiated) { () -> [MKOverlay] in
+        let shapes = CountyChoropleth.Coordinator.parseOverlays(resource: "us-listing-states")
+        for case let shape as MKShape in shapes {
+            shape.title = shape.title.flatMap { MapListingQuery.codeByFIPS[$0] }
+        }
+        return shapes
+    }
+    static let counties = Task.detached(priority: .userInitiated) { () -> [String: [MKOverlay]] in
+        Dictionary(grouping: CountyChoropleth.Coordinator.parseOverlays()) {
+            MapListingQuery.codeByFIPS[String((($0 as? MKShape)?.title ?? "").prefix(2))] ?? ""
+        }
+    }
+}
+
+@MainActor private final class ListingMapResults: ObservableObject {
+    struct Request: Hashable {
+        let query: MapListingQuery
+        let offset, limit, revision: Int
+        let viewer: String?
+    }
+    @Published private(set) var displayed: MapListingQuery?
+    @Published private(set) var page: MapListingPage?
+    @Published private(set) var vehicles: [MapListingPage.Vehicle] = []
+    @Published private(set) var loading = false
+    @Published private(set) var failed = false
+    @Published private(set) var historyIssue: String?
+    @Published private(set) var needsFirstPage = false
+    @Published private(set) var viewer: String?
+    @Published private(set) var snapshotTime: Date?
+    private struct NationalSummary: Codable {
+        var at: Date
+        var total: Int
+        var areas: [MapListingPage.Area]
+        var asOf: String?
+    }
+    private static let nationalKey = "map.publicListingStateCounts.v1"
+
+    init() {
+        guard let data = UserDefaults.standard.data(forKey: Self.nationalKey),
+              let stored = try? JSONDecoder().decode(NationalSummary.self, from: data),
+              Date().timeIntervalSince(stored.at) < 86400 else { return }
+        displayed = MapListingQuery()
+        page = MapListingPage(total: stored.total, coarse_count: 0, area_level: "state", areas: stored.areas,
+                              vehicles: [], next_offset: nil, coverage_ready: true, as_of: stored.asOf)
+        snapshotTime = stored.at
+    }
+    private var cache: [MapListingQuery: (date: Date, page: MapListingPage, rowsLoaded: Bool)] = [:]
+
+    func load(_ request: Request) async {
+        let query = request.query
+        if displayed != query || viewer != request.viewer {
+            displayed = query; viewer = request.viewer
+            vehicles = []; page = nil; snapshotTime = nil
+        }
+        loading = true; failed = false; historyIssue = nil; needsFirstPage = false
+        if query.requestedViewPeriod == nil, request.offset == 0, request.revision == 0,
+           let cached = cache[query], Date().timeIntervalSince(cached.date) < 60,
+           request.limit == 0 || cached.rowsLoaded {
+            page = cached.page; vehicles = cached.page.vehicles; loading = false
+            return
+        }
+        do {
+            var opened: [UUID]?
+            if let period = query.requestedViewPeriod {
+                opened = try await MapListingPage.openedVehicles(period, viewer: request.viewer)
+            }
+            try Task.checkCancellation()
+            let result = try await MapListingPage.read(query, offset: request.offset, limit: request.limit, opened: opened)
+            try Task.checkCancellation()
+            guard result.total >= 0, result.coarse_count >= 0 else { throw URLError(.cannotParseResponse) }
+            if let next = result.next_offset, request.limit > 0, next <= request.offset { throw URLError(.cannotParseResponse) }
+            if request.offset == 0 {
+                vehicles = result.vehicles
+                if cache.count >= 16 { cache = cache.filter { Date().timeIntervalSince($0.value.date) < 60 } }
+                if cache.count >= 16, let oldest = cache.min(by: { $0.value.date < $1.value.date })?.key { cache[oldest] = nil }
+                if opened == nil { cache[query] = (Date(), result, request.limit > 0) }
+            } else {
+                let previous = Set(vehicles.map(\.id))
+                guard result.total == page?.total, previous.isDisjoint(with: result.vehicles.map(\.id)) else {
+                    needsFirstPage = true
+                    throw URLError(.cannotParseResponse)
+                }
+                vehicles.append(contentsOf: result.vehicles)
+            }
+            if query == MapListingQuery(), result.coverage_ready, result.area_level == "state" {
+                let snapshot = NationalSummary(at: Date(), total: result.total, areas: result.areas, asOf: result.as_of)
+                if let data = try? JSONEncoder().encode(snapshot) { UserDefaults.standard.set(data, forKey: Self.nationalKey) }
+            }
+            page = result; loading = false; snapshotTime = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            loading = false; failed = true
+            if let history = error as? MapListingPage.HistoryError {
+                historyIssue = history == .tooBroad
+                    ? "This period contains more than 500 opened vehicles."
+                    : "Opened history requires a signed-in Explore history on this account."
+                page = nil; vehicles = []
+            }
+        }
+    }
+}
+
+struct ListingMapView: View {
+    @EnvironmentObject private var session: SessionStore
+    @Binding var scope: MapListingQuery
+    let submission: Int
+    let showZIPActivity: (String) -> Void
+    @StateObject private var results = ListingMapResults()
+    @State private var sheet = false
+    @State private var wantsRows = false
+    @State private var offset = 0
+    @State private var pagingScope: MapListingQuery?
+    @State private var revision = 0
+    @State private var geometries: [MKOverlay] = []
+    @State private var labels: [ZIPAreaLabel] = []
+    @State private var focus: MKMapRect?
+    @State private var geometryFailed = false
+    @State private var path = NavigationPath()
+    @State private var detent = PresentationDetent.medium
+    @State private var inspectAreas = false
+    @State private var countyLabel: String?
+    @State private var gestureFloor: MapListingQuery?
+    @State private var gestureGeography: Geography?
+    @State private var lastCamera: MKCoordinateRegion?
+    @State private var cameraRevision = 0
+    private var page: MapListingPage? { results.displayed == scope && results.viewer == request.viewer ? results.page : nil }
+    private var title: String {
+        scope.county == nil || scope.zip != nil || scope.coarseOnly ? scope.geographicTitle : countyLabel ?? scope.geographicTitle
+    }
+    private var request: ListingMapResults.Request {
+        .init(query: scope, offset: pagingScope == scope ? offset : 0, limit: wantsRows ? 24 : 0, revision: revision,
+              viewer: scope.requestedViewPeriod == nil ? nil : session.viewerId)
+    }
+    private struct Geography: Hashable { let state, county, zip: String?; let coarse: Bool }
+    private var geography: Geography { .init(state: scope.state, county: scope.county, zip: scope.zip, coarse: scope.coarseOnly) }
+
+    var body: some View {
+        CountyChoropleth(counts: Dictionary((page?.areas ?? []).map { ($0.key, $0.count) }, uniquingKeysWith: max),
+                         geometry: geometries, focus: focus, areaLabels: labels, listingGeography: true,
+                         onUserCamera: { region in
+                             guard !sheet else { return }
+                             lastCamera = region; cameraRevision += 1
+                         }) { key in
+            guard let area = page?.areas.first(where: { $0.key == key }) else { return }
+            drill(area); openSheet()
+        }
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Button(action: openSheet) {
+                    VStack(spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text(title).lineLimit(1)
+                            Image(systemName: "chevron.down").font(.caption2)
+                        }.font(.subheadline.weight(.semibold))
+                        Text(countLabel).font(.caption2).monospacedDigit()
+                    }
+                    .frame(minHeight: 44)
+                }
+                .accessibilityLabel("\(title), \(countLabel)")
+                .accessibilityIdentifier("explore.map.listings.scope")
+            }
+        }
+        .onChange(of: submission) { _, _ in
+            gestureFloor = nil
+            if scope.state != nil || scope.requestedViewPeriod != nil { openSheet() }
+        }
+        .task(id: cameraRevision) {
+            if let camera = lastCamera, cameraRevision > 0 { await followCamera(camera) }
+        }
+        .task(id: request) { await results.load(request) }
+        .task(id: geography) { await updateGeometry() }
+        .task(id: page?.as_of) {
+            guard page?.coverage_ready == false else { return }
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            if page?.coverage_ready == false { revision += 1 }
+        }
+        .sheet(isPresented: $sheet) { inspector }
+    }
+
+    private var countLabel: String {
+        if let page {
+            if !page.coverage_ready { return page.total == 0 ? "Indexing listings…" : "\(page.total.formatted()) indexed so far" }
+            let count = NukeDisplay.count(page.total, "listed vehicle", "listed vehicles")
+            return results.snapshotTime == nil ? count : count + " · cached"
+        }
+        return results.failed ? "Listings unavailable" : "Reading listings…"
+    }
+
+    private var inspector: some View {
+        NavigationStack(path: $path) {
+            List {
+                if let period = scope.requestedViewPeriod {
+                    Section {
+                        Text(results.historyIssue ?? "Opened in Explore " + period + " · profiles and original listings recorded by this account.")
+                        Button("Use posted dates") {
+                            if case .filters(let next) = MapListingQuery.parse("posted " + period, within: scope) { change(next) }
+                        }
+                    }
+                }
+                Menu {
+                    Button(scope.trucks ? "All vehicle types" : "Trucks") {
+                        var next = scope; next.trucks.toggle(); change(next)
+                    }
+                    Button("All posting dates") {
+                        var next = scope; next.postedFrom = nil; next.postedBefore = nil; next.requestedViewPeriod = nil; change(next)
+                    }
+                    ForEach(["last week", "last 7 days"], id: \.self) { period in
+                        Button("Posted " + period) {
+                            if case .filters(let next) = MapListingQuery.parse("posted " + period, within: scope) { change(next) }
+                        }
+                    }
+                } label: { Label("Listing filters", systemImage: "slider.horizontal.3") }
+                if !scope.filtersLabel.isEmpty {
+                    Section {
+                        HStack {
+                            Text(scope.filtersLabel).font(.subheadline)
+                            Spacer()
+                            Button("Clear") {
+                                var next = MapListingQuery()
+                                next.state = scope.state; next.county = scope.county; next.zip = scope.zip
+                                change(next)
+                            }.buttonStyle(.borderless)
+                        }
+                    }
+                }
+                if scope.state != nil || scope.coarseOnly {
+                    Button(scope.county != nil || scope.coarseOnly ? "Broader area" : "All US states", systemImage: "arrow.up.left") {
+                        var next = scope
+                        if next.coarseOnly { next.coarseOnly = false }
+                        else if next.zip != nil { next.zip = nil }
+                        else if next.county != nil { next.county = nil }
+                        else { next.state = nil }
+                        change(next)
+                    }
+                }
+                if let page {
+                    if !page.areas.isEmpty || page.coarse_count > 0 && !scope.coarseOnly {
+                        DisclosureGroup(isExpanded: $inspectAreas) {
+                            ForEach(page.areas) { area in
+                                Button { drill(area) } label: {
+                                    LabeledContent(area.label, value: area.count.formatted())
+                                }.accessibilityIdentifier("listing.area.\(area.key)")
+                            }
+                            if page.coarse_count > 0 && !scope.coarseOnly, let level = page.area_level {
+                                Button {
+                                    var next = scope; next.coarseOnly = true; change(next)
+                                } label: {
+                                    LabeledContent("\(level == "zip" ? "ZIP" : level.capitalized) unrecorded", value: page.coarse_count.formatted())
+                                }
+                            }
+                        } label: {
+                            Text(page.area_level == "state" ? "States" : page.area_level == "county" ? "Counties" : "ZIP areas")
+                        }
+                    }
+                    if scope.requestedViewPeriod == nil {
+                        NavigationLink { MapSaleTiming(query: scope.parameters) } label: { Label("Sale timing", systemImage: "calendar") }
+                    }
+                    if let zip = scope.zip {
+                        Button("Recorded ZIP activity", systemImage: "map") { sheet = false; showZIPActivity(zip) }
+                    }
+                    Section(countLabel) {
+                        if results.vehicles.isEmpty && page.total == 0 {
+                            Text(page.coverage_ready ? "No listed vehicles match these filters." : "Listing coverage is updating.").foregroundStyle(.secondary)
+                        }
+                        ForEach(results.vehicles) { vehicle in
+                            VStack(alignment: .leading, spacing: 6) {
+                                NavigationLink(value: vehicle.id) {
+                                    NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640),
+                                                    name: vehicle.title, year: vehicle.year, make: vehicle.make,
+                                                    price: NukeCardPrice("Asking", vehicle.asking_price), expandsIdentity: true) {
+                                        if let place = vehicle.location {
+                                            Text(place).font(.caption)
+                                        }
+                                        if let source = vehicle.source {
+                                            Text(source.replacingOccurrences(of: "_", with: " ").capitalized).font(.caption)
+                                        }
+                                        if let date = vehicle.posted_at.flatMap(AuctionLocationClock.day) {
+                                            Text("Posted \(AuctionLocationClock.label(date)) UTC").font(.caption)
+                                        } else {
+                                            Text("Posting date unrecorded").font(.caption)
+                                        }
+                                    }
+                                }.accessibilityIdentifier("listing.vehicle.\(vehicle.id.uuidString.lowercased())")
+                                if let url = vehicle.link {
+                                    Link(destination: url) { Label("Original listing", systemImage: "arrow.up.right.square") }
+                                        .font(.subheadline).buttonStyle(.borderless)
+                                        .accessibilityIdentifier("listing.source.\(vehicle.id.uuidString.lowercased())")
+                                }
+                            }
+                        }
+                        if let next = page.next_offset, !results.loading, !results.failed, !results.vehicles.isEmpty {
+                            Button("More vehicles") { pagingScope = scope; offset = next }
+                        }
+                    }
+                }
+                if results.loading || page == nil && !results.failed { ProgressView("Reading listings…") }
+                if results.failed {
+                    Button(results.needsFirstPage ? "Refresh changed listings" : "Retry listing search", systemImage: "arrow.clockwise") {
+                        if results.needsFirstPage { offset = 0; pagingScope = nil }
+                        revision += 1
+                    }
+                }
+                if geometryFailed {
+                    Button("Retry area outlines", systemImage: "arrow.clockwise") { Task { await updateGeometry() } }
+                }
+            }
+            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = false } } }
+            .navigationDestination(for: UUID.self) { id in
+                VehicleDetailView(vehicleId: id.uuidString.lowercased(), embedInNavigationStack: false)
+                    .environment(\.vehicleListingContext, true)
+            }
+        }
+        .onChange(of: path.isEmpty) { _, atRoot in detent = atRoot ? .medium : .large }
+        .presentationDetents([.medium, .large], selection: $detent)
+        .presentationDragIndicator(.automatic)
+    }
+
+    private func openSheet() {
+        wantsRows = true; inspectAreas = scope.state == nil; path = NavigationPath(); detent = .medium; sheet = true
+    }
+
+    private func change(_ next: MapListingQuery) {
+        gestureFloor = nil; gestureGeography = nil
+        offset = 0; pagingScope = nil; revision = 0; inspectAreas = next.state == nil; scope = next
+    }
+
+    private func drill(_ area: MapListingPage.Area) {
+        var next = scope
+        switch page?.area_level {
+        case "state": next.state = area.key; countyLabel = nil
+        case "county": next.county = area.key; countyLabel = area.label
+        case "zip": next.zip = area.key
+        default: return
+        }
+        change(next)
+    }
+
+    /// Auto-drill only within the place explicitly selected in search. A pan never moves
+    /// the camera programmatically; zooming back out recovers that original scope.
+    private func followCamera(_ camera: MKCoordinateRegion) async {
+        let floor = gestureFloor ?? scope
+        guard !sheet, floor.zip == nil, !floor.coarseOnly else { return }
+        let states = await ListingBoundaries.states.value
+        let span = camera.span.longitudeDelta
+        let center = MKMapPoint(camera.center)
+        let next = await Task.detached(priority: .userInitiated) { () -> MapListingQuery in
+            var next = floor
+            if span < 14, next.state == nil {
+                next.state = states.first { CountyChoropleth.Coordinator.contains($0, center) }.flatMap { ($0 as? MKShape)?.title }
+            }
+            if span < 2, next.county == nil, let code = next.state {
+                let counties = await ListingBoundaries.counties.value
+                next.county = counties[code]?.first { CountyChoropleth.Coordinator.contains($0, center) }.flatMap { ($0 as? MKShape)?.title }
+            }
+            return next
+        }.value
+        guard !Task.isCancelled, !sheet, next != scope else { return }
+        gestureFloor = floor; countyLabel = nil
+        gestureGeography = .init(state: next.state, county: next.county, zip: next.zip, coarse: next.coarseOnly)
+        offset = 0; pagingScope = nil; revision = 0; scope = next
+    }
+
+    private func updateGeometry() async {
+        let snapshot = scope
+        let states = await ListingBoundaries.states.value
+        guard !Task.isCancelled else { return }
+        geometryFailed = false
+        var shapes: [MKOverlay]
+        var marks: [ZIPAreaLabel]
+        var selection = states.first { ($0 as? MKShape)?.title == snapshot.state }
+        if snapshot.state == nil && snapshot.zip == nil {
+            shapes = states
+        } else if let county = snapshot.county ?? snapshot.zip.flatMap({ CountyEvidenceSummary.zipCounties[$0] }) {
+            do {
+                let boundary = try await Task.detached { try CountyZIPGeometry.county(county) }.value
+                selection = boundary.outline.first
+                let areas = try await boundary.areas(fips: county)
+                try Task.checkCancellation()
+                shapes = areas.overlays
+            } catch {
+                guard !Task.isCancelled else { return }
+                shapes = []; geometryFailed = true
+            }
+        } else {
+            let counties = await ListingBoundaries.counties.value
+            guard !Task.isCancelled else { return }
+            shapes = counties[snapshot.state ?? ""] ?? []
+        }
+        marks = shapes.compactMap { area in
+            guard let key = (area as? MKShape)?.title else { return nil }
+            return ZIPAreaLabel(zip: key, coordinate: area.coordinate)
+        }
+        let selectedZIP = snapshot.zip.flatMap { zip in shapes.first { ($0 as? MKShape)?.title == zip } }
+        if geography != gestureGeography {
+            focus = selectedZIP?.boundingMapRect ?? selection?.boundingMapRect ?? Self.nationalRect
+        }
+        if snapshot.coarseOnly || snapshot.zip != nil { shapes = []; marks = [] }
+        geometries = shapes; labels = marks
+    }
+
+    private static let nationalRect: MKMapRect = {
+        let nw = MKMapPoint(CLLocationCoordinate2D(latitude: 49.8, longitude: -126))
+        let se = MKMapPoint(CLLocationCoordinate2D(latitude: 24, longitude: -66))
+        return MKMapRect(x: nw.x, y: nw.y, width: se.x - nw.x, height: se.y - nw.y)
+    }()
+}

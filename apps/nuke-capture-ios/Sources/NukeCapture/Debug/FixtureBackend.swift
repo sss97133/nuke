@@ -340,7 +340,7 @@ enum FixtureBackend {
     /// reaches the tab bar; they must never show up as writes.
     static func isMarketRead(_ name: String) -> Bool {
         name.hasPrefix("market_") || name.hasPrefix("treemap_") || name.hasPrefix("map_zip_")
-            || ["classified_ask_board", "live_finish_estimates", "live_finish_episode_estimates", "price_histogram", "vehicles_by_filters",
+            || ["map_listing_cohort", "map_sale_timing", "classified_ask_board", "live_finish_estimates", "live_finish_episode_estimates", "price_histogram", "vehicles_by_filters",
                 "bat_listing_cohort", "bat_market_baseline", "bat_seller_profile", "vehicle_card_foil"].contains(name)
     }
 
@@ -566,6 +566,16 @@ enum FixtureBackend {
         if path.hasPrefix("/rest/v1/rpc/") {
             let name = String(path.dropFirst("/rest/v1/rpc/".count))
             let args = (FixtureURLProtocol.body(of: request)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            if name == "map_listing_cohort" {
+                let state = args["p_state"] as? String
+                let count = state == nil || state == "CO" ? 1 : 0
+                let areas = state == nil ? #"[{"key":"CO","label":"Colorado","count":1}]"# : "[]"
+                let page = (args["p_limit"] as? Int ?? 0) > 0 && count > 0
+                let rows = page ? #"[{"id":"00000000-0000-4000-8000-00000000e275","year":1975,"make":"Chevrolet","model":"K10","state":"CO","city":"Alamosa","place_precision":"city","listing_url":"https://example.com/truck"}]"# : "[]"
+                return ok("""
+                    {"coverage_ready":true,"total":\(count),"coarse_count":\(state == nil ? 0 : count),"area_level":"\(state == nil ? "state" : "county")","areas":\(areas),"vehicles":\(rows),"next_offset":null}
+                    """)
+            }
             if scenario == "garage-cards", name == "get_my_garage_owner_corrections", args["p_user_id"] != nil {
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 guard items.contains(where: { $0.name == "id" && $0.value == "eq.00000000-0000-4000-8000-00000000d301" }) else {

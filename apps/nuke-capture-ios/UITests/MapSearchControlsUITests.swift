@@ -1,6 +1,29 @@
 import XCTest
 
 final class MapSearchControlsUITests: XCTestCase {
+    func testNationalTruckSearchOpensStateCohortWithAnOriginalListing() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map"]
+        app.launch()
+        let scope = app.buttons["explore.map.listings.scope"]
+        waitForForegroundAndElement(app, scope)
+        scope.tap()
+        let state = app.buttons["listing.area.CO"]
+        XCTAssertTrue(state.waitForExistence(timeout: 10), app.debugDescription)
+        state.tap()
+        let card = app.buttons["listing.vehicle.00000000-0000-4000-8000-00000000e275"]
+        XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
+        app.buttons["Done"].tap()
+        openMapSearch(app).typeText("1975-76 GM trucks\\n")
+        XCTAssertTrue(app.staticTexts["GM · Trucks · 1975–1976"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.navigationBars["Colorado"].exists)
+        XCTAssertTrue(card.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["listing.source.00000000-0000-4000-8000-00000000e275"].exists)
+    }
+
     func testMapSwitcherOpensEveryExploreDestination() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
