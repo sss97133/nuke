@@ -2,7 +2,7 @@
 /**
  * K5 Blazer Vision Analysis — Local Ollama (FREE)
  *
- * Uses qwen2.5vl:7b locally for zone classification, component identification,
+ * Uses the local Ollama vision model (LOCAL_VISION_MODEL, default gemma4:26b-a4b) for zone classification, component identification,
  * and condition assessment of K5 build photos. Zero cost, no rate limits.
  *
  * Usage:
@@ -15,7 +15,7 @@ import { createClient } from "@supabase/supabase-js";
 
 const VEHICLE_ID = "e04bf9c5-b488-433b-be9a-3d307861d90b";
 const OLLAMA_URL = "http://localhost:11434";
-const MODEL = "qwen2.5vl:7b";
+const MODEL = process.env.LOCAL_VISION_MODEL || "gemma4:26b-a4b";
 const MAX_IMAGE_BYTES = 500_000; // Resize images > 500KB to prevent OOM
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
@@ -104,8 +104,8 @@ async function main() {
     const health = await fetch(`${OLLAMA_URL}/api/tags`);
     if (!health.ok) throw new Error("Ollama not responding");
     const tags = await health.json();
-    const hasModel = tags.models?.some(m => m.name?.startsWith("qwen2.5vl"));
-    if (!hasModel) { console.error("qwen2.5vl not loaded. Run: ollama pull qwen2.5vl:7b"); process.exit(1); }
+    const hasModel = tags.models?.some(m => m.name === MODEL || m.name?.startsWith(MODEL + ":"));
+    if (!hasModel) { console.error(`${MODEL} not loaded. Run: ollama pull ${MODEL}`); process.exit(1); }
     console.log("Ollama OK, model loaded");
   } catch (e) {
     console.error("Ollama not running:", e.message);
