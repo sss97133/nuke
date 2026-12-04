@@ -60,8 +60,8 @@ final class WelcomeCopyTests: XCTestCase {
             "Hire a tech.",
             "See what cars really sell for.",
         ])
-        XCTAssertEqual(WelcomePage.all.first?.kicker, "LinkedIn plus Uber for car guys.")
-        XCTAssertTrue(WelcomePage.all.dropFirst().allSatisfy { $0.kicker == nil })
+        // No borrowed-brand pitch (owner, 2026-12-03).
+        XCTAssertTrue(WelcomePage.all.allSatisfy { $0.kicker == nil })
         XCTAssertTrue(WelcomePage.all.allSatisfy { !$0.detail.isEmpty && $0.gradient.count >= 2 })
     }
 

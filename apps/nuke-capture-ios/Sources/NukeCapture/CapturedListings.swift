@@ -969,7 +969,7 @@ struct CapturedListingsView: View {
         NukeVehicleCard(size: .board, photoURL: NukeImage.thumb(row.image, width: 1080), name: row.headline,
                         detail: NukeDisplay.joined([CapturedListings.sourceName(row.source), row.location]),
                         price: row.ask > 0 ? NukeCardPrice(label: "Asking", amount: AskPlacement.dollars(row.ask)) : nil,
-                        vehicleId: row.vehicle_id) {
+                        vehicleId: row.vehicle_id, showsClaims: true) {
             if !facts.isEmpty {
                 Text(facts).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }

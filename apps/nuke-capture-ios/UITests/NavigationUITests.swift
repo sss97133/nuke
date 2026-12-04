@@ -541,7 +541,6 @@ final class NavigationUITests: XCTestCase {
         app.launchEnvironment["NUKE_DEBUG_SCREEN"] = "welcome"
         app.launch()
         XCTAssertTrue(app.staticTexts["Find work near you."].waitForExistence(timeout: 12))
-        XCTAssertTrue(app.staticTexts["LinkedIn plus Uber for car guys."].exists)
         XCTAssertFalse(app.buttons["welcome.lookAround"].exists, "the way in comes on the last page")
         let next = app.buttons["welcome.next"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
