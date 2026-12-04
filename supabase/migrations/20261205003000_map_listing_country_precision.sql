@@ -29,6 +29,11 @@ CREATE TRIGGER map_listing_stated_country_insert AFTER INSERT ON public.vehicle_
 WHEN (NEW.source_type='listing' AND NEW.region_code IS NULL AND NEW.county_fips IS NULL AND NEW.confidence>=0.5
   AND (public.map_listing_stated_place(NEW.location_text_raw))[4]='US')
 EXECUTE FUNCTION public.mark_map_listing_dirty();
+-- Country-only observations can be eligible without a vehicle_place_search row
+-- whose cascading deletion would ordinarily enqueue the next eligible listing.
+CREATE TRIGGER map_listing_stated_country_delete AFTER DELETE ON public.vehicle_location_observations FOR EACH ROW
+WHEN (OLD.source_type='listing' AND OLD.region_code IS NULL AND OLD.county_fips IS NULL AND OLD.confidence>=0.5)
+EXECUTE FUNCTION public.mark_map_listing_dirty();
 CREATE TRIGGER map_listing_stated_place_update AFTER UPDATE OF location_text_raw,postal_code,metadata
 ON public.vehicle_location_observations FOR EACH ROW WHEN ((OLD.source_type='listing' OR NEW.source_type='listing') AND
  (OLD.location_text_raw,OLD.postal_code,OLD.metadata->'county_key',OLD.metadata#>'{place,dispute}') IS DISTINCT FROM

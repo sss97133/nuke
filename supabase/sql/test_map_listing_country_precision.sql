@@ -48,3 +48,7 @@ INSERT INTO public.vehicles(id,year,make,model,country,listing_url) VALUES
  ('b0000000-0000-0000-0000-00000000000b',1976,'GMC','Truck','USA','https://list.test/b');
 SELECT walk_map_listing_catalog(20);
 SELECT pg_temp.ok('default country is never a source statement',NOT EXISTS(SELECT FROM map_listing_members() WHERE id='b0000000-0000-0000-0000-00000000000b'));
+DELETE FROM public.vehicle_location_observations WHERE id='81000000-0000-0000-0000-000000000008';
+SELECT pg_temp.ok('country-only observation deletion enqueues a new source choice and withdraws the old row',
+ EXISTS(SELECT FROM public.map_listing_dirty WHERE id='80000000-0000-0000-0000-000000000008') AND
+ NOT EXISTS(SELECT FROM map_listing_members() WHERE id='80000000-0000-0000-0000-000000000008'));
