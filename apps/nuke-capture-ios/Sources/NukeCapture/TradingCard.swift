@@ -335,8 +335,10 @@ struct TradingCardPrint {
     var year: String? { item.year.map(String.init) }
     var shortYear: String? { item.year.map { "'" + String(format: "%02d", $0 % 100) } }
 
+    /// The level (doctrine zone `figure`): horsepower only. The year is the name's, displacement and cylinders the
+    /// engine spec's (card_zone_datums: one owner per datum), so they never print here as a second copy.
     var headline: (value: String, label: String)? {
-        guard let v = face?.headlineValue, let l = face?.headlineLabel else { return year.map { ($0, "YR") } }
+        guard let v = face?.headlineValue, let l = face?.headlineLabel, l == "HP" else { return nil }
         return (v, l)
     }
 
@@ -360,7 +362,15 @@ struct TradingCardPrint {
         // Only what this frame printed: an engine the frame left off does not stand in for the cylinder count.
         let engine = printed.first { $0.label == "Engine" }?.value
         let engineText = face.headlineBasis == "listing.cylinders" ? "\(face.cylinders ?? 0) cyl" : engine
-        return face.listingFacts(engineShown: engineText).filter { f in !printed.contains { $0.field == f.field } }
+        return face.listingFacts(engineShown: engineText).filter { f in
+            !printed.contains { $0.field == f.field } && !Self.placeholder(f.value)
+        }
+    }
+
+    /// A listing's empty field written as a word ("unspecified", "unknown", "N/A") is not a claim: it prints nothing.
+    nonisolated static func placeholder(_ value: String) -> Bool {
+        ["unspecified", "unknown", "n/a", "na", "none", "not specified", "-", "–", ""]
+            .contains(value.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
     var amount: String? {
@@ -373,7 +383,18 @@ struct TradingCardPrint {
     /// The rail's phrase, unless the analysis line prints the range (one statement of it on the face).
     var phrase: String? { item.liveStatusUnavailable || analysis != nil ? nil : rail?.phrase }
     /// What the listing says. "No reserve" is the state mark's word on an open lot, so it is not printed again here.
-    var note: String? { NukeDisplay.joined([isLive && item.noReserve ? nil : item.facts, item.seen]) }
+    /// The listing's own claims line, less every part a spec already prints ("20,474 mi" beside MILES 20,474). The
+    /// date the row was seen is not printed: it is the crawler's clock, not the car's (Skylar, 2026-12-04).
+    var note: String? {
+        guard !(isLive && item.noReserve), let facts = item.facts else { return nil }
+        let digits = { (t: String) in t.filter(\.isNumber) }
+        let printed = stats.map { digits($0.value) }.filter { $0.count >= 2 }
+        let parts = facts.components(separatedBy: " · ").filter { part in
+            let d = digits(part)
+            return d.count < 2 || !printed.contains(d)
+        }
+        return NukeDisplay.joined(parts)
+    }
     /// The analysis line (CardAnalysis), or nil when no reader gives one.
     var analysis: CardAnalysis? { CardAnalysis.make(item: item, estimate: estimate) }
     var isLive: Bool { item.kind == .live }
@@ -469,6 +490,7 @@ struct TradingCard<Art: View>: View {
     @State private var palettes: [CardZonePalette] = CardZonePalettes.builtIn
     @State private var venueInks: [CardVenueInk] = CardVenueInks.builtIn
     @State private var density: CardDensity.Rules = CardDensity.builtIn
+    @State private var cohort: CardCohort?
 
     var body: some View {
         Color.clear
@@ -480,7 +502,7 @@ struct TradingCard<Art: View>: View {
                                       openURL: { openURL($0) },
                                       onZone: { tap in withAnimation(ExploreGlassMotion.curve) { openZone = tap } },
                                       frame: frame, onWhy: onWhy, marks: marks, engagement: engagement,
-                                      palettes: palettes, venueInks: venueInks, density: density)
+                                      palettes: palettes, venueInks: venueInks, density: density, cohort: cohort)
                     ZStack(alignment: .topLeading) {
                         switch frame {
                         case .creature: CreatureFrame(k: kit, art: AnyView(art().environment(\.nukePhotoWholeSubject, true)))
@@ -530,6 +552,7 @@ struct TradingCard<Art: View>: View {
                 guard print.item.kind == .live, let id = print.item.vehicleId else { engagement = nil; return }
                 engagement = await CardEngagementReads.row(id)
             }
+            .task(id: print.item.vehicleId) { cohort = await CardCohortReads.row(print.item.vehicleId) }
             #if DEBUG
             // Screenshot loop: NUKE_DEBUG_CARD_ZONE=<zone> opens that zone's panel on every card (bar opens its first spec).
             .task(id: print.face?.vehicleId) {
@@ -564,6 +587,8 @@ struct CardKit {
     var venueInks: [CardVenueInk] = CardVenueInks.builtIn
     /// card_density_steps and the doctrine's density ranks (the built-in copy until the tables' arrive).
     var density: CardDensity.Rules = CardDensity.builtIn
+    /// card_cohort: the car's cohort label, cabinet and earned dress; nil until read, or when not yet folded.
+    var cohort: CardCohort? = nil
 
     func mm(_ v: CGFloat) -> CGFloat { v * u }
 
@@ -1130,9 +1155,7 @@ private struct BattleFrame: View {
                 // The gem's facet glint.
                 Ellipse().fill(.white.opacity(0.45)).frame(width: k.mm(3.4), height: k.mm(1.6))
                     .rotationEffect(.degrees(-30)).offset(x: -k.mm(1.8), y: -k.mm(2.4))
-                OutlinedText(text: p.headlineIsYear ? String((p.makeName ?? "?").prefix(1)) : (p.shortYear ?? "—"),
-                             font: k.font(p.headlineIsYear ? 4.2 : 3.1, .black, width: .condensed, italic: true),
-                             stroke: CardInk.black, width: 1)
+                // The gem carries no figure: the year prints in the name line and the make beside it (no repeats).
             }
             .overlay(Circle().strokeBorder(metal.sheen, lineWidth: k.mm(0.7)))
             .overlay(CardBevel(shape: Circle(), u: k.u, raised: true, keyline: CardInk.black, depth: 0.3))
@@ -1592,8 +1615,8 @@ private struct TechFrame: View {
                     k.zone("set", HStack(spacing: k.mm(0.8)) {
                         CardSetMark(k: k, size: 2.5)
                         if k.prints("set") {
-                            Text(NukeDisplay.joined([p.face?.cardNumber, p.builtLine ?? rarityAbsent(p)]) ?? "Rarity not rated")
-                                .lineLimit(1).minimumScaleFactor(0.9).monospacedDigit()
+                            Text(NukeDisplay.joined([k.cohort?.cohortLabel, p.face?.cardNumber, p.builtLine ?? rarityAbsent(p)]) ?? "Rarity not rated")
+                                .lineLimit(2).minimumScaleFactor(0.85).monospacedDigit()
                         }
                     })
                     Spacer(minLength: k.mm(1))
@@ -1944,10 +1967,10 @@ private struct HouseFrame: View {
                 Spacer(minLength: k.mm(1))
                 k.built(HStack(spacing: k.mm(0.6)) {
                     if k.prints("set") {
-                        Text(NukeDisplay.joined([p.face?.cardNumber,
+                        Text(NukeDisplay.joined([k.cohort?.cohortLabel, p.face?.cardNumber,
                                                  p.builtLine ?? p.foil.map { $0.tierLabel + " · production not on record" }])
                              ?? "Rarity not rated")
-                            .lineLimit(1).minimumScaleFactor(0.8).monospacedDigit()
+                            .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.trailing).monospacedDigit()
                     }
                     CardSetMark(k: k, size: 2.6)
                 })
@@ -2011,7 +2034,7 @@ private struct ArcaneFrame: View {
 
             // The type line and the set mark.
             HStack(spacing: k.mm(1)) {
-                k.zone("type", Text("Vehicle — " + [p.makeName, p.headlineIsYear ? nil : p.year].compactMap { $0 }.joined(separator: " "))
+                k.zone("type", Text("Vehicle — " + (p.makeName ?? "make not recorded"))
                     .font(k.font(2.0, .bold, .serif)).lineLimit(1).minimumScaleFactor(0.6))
                 Spacer(minLength: k.mm(0.6))
                 k.stateMark().font(k.font(1.6, .semibold, .serif)).minimumScaleFactor(0.7)

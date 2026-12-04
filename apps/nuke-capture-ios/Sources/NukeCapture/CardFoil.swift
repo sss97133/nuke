@@ -107,6 +107,12 @@ enum CardFoilLive {
     }
 }
 
+extension CardFoilRecipe {
+    /// Starlight over an open lot is dress too: a card whose earned parallel is "none" (card_dress_tiers, plain) wears
+    /// none of it, however close the clock.
+    var earnsStarlight: Bool { parallelKey != "none" && strength > 0 }
+}
+
 /// Reads vehicle_card_foil. Calls made within 40 ms are sent as one read of up to 200 cars, so a grid of tiles is
 /// one round trip. A car the reader has no row for (no model year) wears no foil.
 @MainActor
@@ -242,7 +248,7 @@ struct CardFoilPrint: ViewModifier {
             let ink = r.inkRGB
             let args: (Float, Float, Float, Float, Float, Float, Float, Float, Float) = (
                 Float(r.pattern), Float(r.strength), Float(r.inkAmount), Float(r.sat), Float(r.gold),
-                Float(r.cutDeg), Float(r.cutX), Float(r.cutY), Float(live ?? 0))
+                Float(r.cutDeg), Float(r.cutX), Float(r.cutY), Float(r.earnsStarlight ? live ?? 0 : 0))
             let sheet = Float(sheet)
             content
                 .visualEffect { c, proxy in

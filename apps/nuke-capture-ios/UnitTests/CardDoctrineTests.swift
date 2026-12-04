@@ -129,3 +129,37 @@ final class CardEngagementTests: XCTestCase {
         XCTAssertTrue(e.isEmpty)
     }
 }
+
+/// No datum prints twice (card_zone_datums): the level is horsepower only, and the claims line drops what a spec
+/// already says and the crawler's seen date.
+@MainActor
+final class CardNoRepeatTests: XCTestCase {
+    private func print(facts: String?) -> TradingCardPrint {
+        let car = TradingCardFixtures.car("house")   // stats: Engine 455ci V8, Trans, Miles 13,000, …
+        let o = car.print.item
+        let item = ExploreFeedItem(id: o.id, kind: .classified, title: o.title, image: nil, amount: 12_500, amountLabel: "Asking",
+                                   endsAt: nil, source: "Craigslist", location: nil, facts: facts,
+                                   seen: "seen Dec 4, 2026", vehicleId: o.vehicleId, year: o.year, make: o.make,
+                                   model: o.model, link: nil)
+        return TradingCardPrint(item: item, face: car.print.face, foil: car.print.foil, rail: nil)
+    }
+
+    func testTheClaimsLineDropsPrintedSpecsAndTheSeenDate() {
+        XCTAssertEqual(print(facts: "13,000 mi · good").note, "good")
+        XCTAssertNil(print(facts: "13,000 mi").note)
+        XCTAssertNil(print(facts: nil).note)
+    }
+
+    func testTheLevelIsHorsepowerOnly() {
+        let hp = TradingCardFixtures.car("house").print
+        XCTAssertEqual(hp.headline?.label, "HP")
+        XCTAssertFalse(hp.headlineIsYear)
+    }
+}
+
+final class CardPlaceholderClaimTests: XCTestCase {
+    func testAnEmptyFieldWrittenAsAWordIsNotAClaim() {
+        for v in ["UNSPECIFIED", "Unknown", "n/a", " none "] { XCTAssertTrue(TradingCardPrint.placeholder(v), v) }
+        for v in ["Clean", "Dealer", "Salvage"] { XCTAssertFalse(TradingCardPrint.placeholder(v), v) }
+    }
+}

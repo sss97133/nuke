@@ -344,3 +344,29 @@ extension CardKit {
     /// Whether a doctrine zone prints at this card's size (an unranked zone prints only on a full-size card).
     func prints(_ zone: String) -> Bool { (density.ranks[zone] ?? 9) <= densityStep.max_density_rank }
 }
+
+// MARK: Cohort (card_cohort: the set the data places the car in, its cabinet and its earned dress)
+
+/// One car's cohort row. The set is never a name we give it: `cohortLabel` is the cohort's own definition (price
+/// bucket · decade · body) and changes as the car's data changes; `cabinet` 1 is the top case, 5 the commons.
+struct CardCohort: Decodable, Equatable, Sendable {
+    let vehicleId: UUID
+    let cohortKey: String
+    let cohortLabel: String
+    let cabinet: Int
+    let cabinetLabel: String
+    let dressTier: String
+    let pointsTotal: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case vehicleId = "vehicle_id", cohortKey = "cohort_key", cohortLabel = "cohort_label", cabinet
+        case cabinetLabel = "cabinet_label", dressTier = "dress_tier", pointsTotal = "points_total"
+    }
+}
+
+@MainActor
+enum CardCohortReads {
+    private static let reader = VehicleBatchRead<CardCohort>(rpc: "card_cohort") { $0.vehicleId }
+    static func row(_ vehicleId: UUID?) async -> CardCohort? { await reader.row(vehicleId?.uuidString) }
+    static func prefetch(_ vehicleIds: [UUID]) { reader.prefetch(vehicleIds.map(\.uuidString)) }
+}
