@@ -12,6 +12,7 @@
 // MarkFinishTests: at every ground luminance the body or the edge keeps 3:1 against the ground.
 
 import SwiftUI
+import UIKit
 
 /// What a mark is drawn over, as far as the place that draws it knows.
 enum MarkGround: Equatable, Sendable {
@@ -130,6 +131,58 @@ enum MarkFinishRule {
         min(1.5, max(0.5, height / 22))
     }
 
+    // MARK: Minimum size
+
+    /// The least a mark's thin strokes may render, in points: a pixel and a half on a 2x screen. On a named ground
+    /// the body carries the contrast and this is the whole rule.
+    static let minStroke = 0.75
+    /// On a photograph or an unknown ground the edge may carry the contrast, and it sits on both sides of every
+    /// stroke: a stroke must be at least this many times the edge's reach, or the edge is most of what is drawn.
+    static let strokePerEdge = 1.5
+    /// The thin stroke of the bold system face per point of font size (MarkFinishTests measures every make's name).
+    static let textThinStroke = 0.095
+    /// The font size of a name set in place of a mark, per point of the mark's height.
+    static let textSizePerHeight: CGFloat = 0.9
+
+    /// The least thin stroke, in points, for a mark or a name drawn `height` tall on this ground.
+    static func minimumStroke(height: CGFloat, ground: MarkGround) -> Double {
+        if ground == .light || ground == .dark { return minStroke }
+        return max(minStroke, strokePerEdge * Double(edgeWidth(height: height)))
+    }
+
+    /// The height a mark of this shape actually gets in a box `height` tall and at most `maxWidth` wide.
+    static func renderedHeight(height: CGFloat, maxWidth: CGFloat, aspect: CGFloat) -> CGFloat {
+        aspect > 0 ? min(height, maxWidth / aspect) : height
+    }
+
+    /// The font size a name gets in the same box: `textWidth` is its width per point of font size.
+    static func textSize(height: CGFloat, maxWidth: CGFloat, textWidth: CGFloat) -> CGFloat {
+        let size = height * textSizePerHeight
+        return textWidth > 0 ? min(size, maxWidth / textWidth) : size
+    }
+
+    /// How a make is printed in a box: its vector when the vector's thin strokes render at the minimum or more; else
+    /// its name in the same chrome when the name's strokes do; else its name as plain text in the line's own style.
+    /// (The catalogue holds one form per make, so there is no compact mark to step down to.)
+    static func form(thinStroke: Double?, aspect: CGFloat, textWidth: CGFloat, height: CGFloat, maxWidth: CGFloat,
+                     ground: MarkGround) -> MarkForm {
+        let drawn = renderedHeight(height: height, maxWidth: maxWidth, aspect: aspect)
+        if let thinStroke, thinStroke * Double(drawn) >= minimumStroke(height: drawn, ground: ground) {
+            return .vector(height: drawn)
+        }
+        let size = textSize(height: height, maxWidth: maxWidth, textWidth: textWidth)
+        if textThinStroke * Double(size) >= minimumStroke(height: size, ground: ground) { return .chromeText(size: size) }
+        return .plainText
+    }
+
+    /// The width of a name in the bold system face per point of font size. Measured at the smallest size a chrome
+    /// name is set at (minStroke / textThinStroke, about 8 pt), where the system face is spaced widest, so the name
+    /// fits its box at every larger size too.
+    static func textWidth(_ label: String) -> CGFloat {
+        let size = CGFloat(minStroke / textThinStroke)
+        return (label as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .bold)]).width / size
+    }
+
     /// The chrome's stops down the mark.
     static func stops(_ finish: MarkFinish, horizon h: Double) -> [(luminance: Double, at: Double)] {
         let line = 0.035
@@ -143,11 +196,27 @@ enum MarkFinishRule {
     }
 }
 
-/// A vector asset drawn as a chrome mask at whatever size its parent gives it (the asset keeps its own shape).
+/// How a make is printed at one size on one ground (MarkFinishRule.form).
+enum MarkForm: Equatable, Sendable {
+    case vector(height: CGFloat)
+    case chromeText(size: CGFloat)
+    case plainText
+}
+
+/// What the chrome is cut from: a vector asset, or a name set in the bold system face.
+enum MarkMask: Equatable, Sendable {
+    case asset(String)
+    case text(String, size: CGFloat)
+}
+
+/// A mask drawn in chrome at whatever size its parent gives it (an asset keeps its own shape).
 struct MarkChrome: View {
-    let asset: String
+    let shape: MarkMask
     /// The mark's printed height, which sets the edge's width and whether the reflection moves.
     let height: CGFloat
+
+    init(asset: String, height: CGFloat) { shape = .asset(asset); self.height = height }
+    init(text: String, size: CGFloat) { shape = .text(text, size: size); height = size }
 
     @Environment(\.markGround) private var ground
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -182,8 +251,13 @@ struct MarkChrome: View {
         .onDisappear { if attached { attached = false; tilt.detach() } }
     }
 
-    private var mask: some View {
-        Image(asset).renderingMode(.template).resizable().scaledToFit()
+    @ViewBuilder private var mask: some View {
+        switch shape {
+        case .asset(let asset):
+            Image(asset).renderingMode(.template).resizable().scaledToFit()
+        case .text(let label, let size):
+            Text(label).font(.system(size: size, weight: .bold)).lineLimit(1).fixedSize() // native-first-allow: a name standing in for a vector is sized by the mark's box, as the vector is
+        }
     }
 
     static func gradient(_ finish: MarkFinish, light: CGPoint) -> [Gradient.Stop] {

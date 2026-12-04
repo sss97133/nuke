@@ -23,6 +23,8 @@ struct MakeIdentityView: View {
         return trimmed.isEmpty ? "Make unrecorded" : trimmed
     }
 
+    @Environment(\.markGround) private var ground
+
     private var entry: MakeWordmarkCatalogue.Entry? {
         if let year { return MakeWordmarkCatalogue.entry(for: make, year: year) }
         return MakeWordmarkCatalogue.entry(for: make)
@@ -35,9 +37,19 @@ struct MakeIdentityView: View {
     var body: some View {
         Group {
             if let entry, UIImage(named: entry.asset) != nil {
-                MarkChrome(asset: entry.asset, height: height)
-                    .frame(maxWidth: min(maxWidth, height * entry.aspectRatio), alignment: .leading)
-                    .frame(height: height, alignment: .leading)
+                // The mark's own strokes decide whether it is drawn at this size (MarkFinishRule.form).
+                switch MarkFinishRule.form(thinStroke: MarkGeometry.of(key: entry.key, asset: entry.asset)?.thinStroke,
+                                           aspect: entry.aspectRatio, textWidth: MarkFinishRule.textWidth(label),
+                                           height: height, maxWidth: maxWidth, ground: ground) {
+                case .vector(let drawn):
+                    MarkChrome(asset: entry.asset, height: drawn)
+                        .frame(maxWidth: min(maxWidth, height * entry.aspectRatio), alignment: .leading)
+                        .frame(height: height, alignment: .leading)
+                case .chromeText(let size):
+                    MarkChrome(text: label, size: size).frame(height: height, alignment: .leading)
+                case .plainText:
+                    Text(label).lineLimit(1).minimumScaleFactor(0.5)
+                }
             } else {
                 // A make with no wordmark asset, or none for this car's year, prints its name whole: it scales into
                 // the mark's width, never cut.
