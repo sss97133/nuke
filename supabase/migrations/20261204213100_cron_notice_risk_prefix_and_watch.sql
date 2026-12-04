@@ -56,13 +56,13 @@ BEGIN
     FROM public.v_cron_notice_risk v;
   IF n > 0 THEN
     RAISE EXCEPTION 'cron notice risk: % job(s) can stall the pg_cron launcher: %', n, names
-      USING HINT = 'Prefix the cron command with SET client_min_messages = error (see 20261204213000).';
+      USING HINT = 'Prefix the cron command with SET client_min_messages = error (see 20261204213100).';
   END IF;
   RETURN jsonb_build_object('risk_rows', 0, 'at', now());
 END $$;
 
 COMMENT ON FUNCTION public.assay_cron_notice_risk() IS
-  'Raises when v_cron_notice_risk has a row (a multi-statement cron command that can send a notice mid-run and stall the pg_cron launcher). Read-only. Run hourly by cron-notice-risk-watch. 20261204213000.';
+  'Raises when v_cron_notice_risk has a row (a multi-statement cron command that can send a notice mid-run and stall the pg_cron launcher). Read-only. Run hourly by cron-notice-risk-watch. 20261204213100.';
 
 REVOKE ALL ON FUNCTION public.assay_cron_notice_risk() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.assay_cron_notice_risk() TO service_role;
