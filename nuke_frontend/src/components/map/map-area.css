@@ -1,0 +1,9 @@
+.lm,
+.om {
+  --area-water: #eaf0ee;
+  --area-land: #fafaf4;
+  --area-state-line: #7e949b;
+  --area-county-line: #a6b6b4;
+  --area-label: #48636c;
+  --area-halo: #fff;
+}

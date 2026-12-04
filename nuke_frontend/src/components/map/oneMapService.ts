@@ -35,12 +35,23 @@ export async function readCounty(fips: string, signal?: AbortSignal, onPage?: (r
   }
 }
 
-/** The selected ZIP's rows: the county's index, then the ZIP (no index on zcta; LA County answers in about 3 s). */
-export async function readZip(zip: string, countyFips: string, signal?: AbortSignal): Promise<LocationRow[]> {
-  const qs = `select=${SELECT}&county_fips=eq.${countyFips}&zcta=eq.${zip}&confidence=gte.0.5&order=observed_at.desc&limit=2000`;
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/vehicle_location_observations?${qs}`, { signal, headers });
-  if (!res.ok) throw new Error(`zip read ${res.status}`);
-  return (await res.json()) as LocationRow[];
+export type LocationCursor = { observed: string; id: string };
+
+/** A page of location history, independent of the listing, sale and shop summary grains. */
+export async function readZip(zip: string, countyFips: string, from: string, through: string, signal?: AbortSignal, cursor?: LocationCursor) {
+  const before = new Date(new Date(through + 'T00:00:00Z').getTime() + 86_400_000).toISOString();
+  const pageSize = 100;
+  const qs = new URLSearchParams({ select: SELECT, county_fips: 'eq.' + countyFips, zcta: 'eq.' + zip,
+    confidence: 'gte.0.5', order: 'observed_at.desc,id.desc', limit: String(pageSize + 1) });
+  qs.append('observed_at', 'gte.' + from + 'T00:00:00Z');
+  qs.append('observed_at', 'lt.' + before);
+  if (cursor) qs.set('or', `(observed_at.lt.${cursor.observed},and(observed_at.eq.${cursor.observed},id.lt.${cursor.id}))`);
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/vehicle_location_observations?${qs}`, {signal, headers});
+  if (!res.ok) throw new Error(`ZIP location history could not load (${res.status}).`);
+  const rows: LocationRow[] = await res.json();
+  const last = rows[pageSize - 1];
+  return { rows: rows.slice(0,pageSize), next: rows.length > pageSize && last?.observed_at
+    ? { observed:last.observed_at,id:last.id } : null };
 }
 
 /** The facts for one area, every layer (map-vehicles mode=area), and for every area at a level in view (mode=areas). */
@@ -127,7 +138,7 @@ export const makeLabel = (r: LocationRow) => [r.vehicles.year, r.vehicles.make, 
 export const platformName = (s: string | null) => ({ bat: 'Bring a Trailer', 'barrett-jackson': 'Barrett-Jackson', craigslist: 'Craigslist', facebook_marketplace: 'Facebook Marketplace', mecum: 'Mecum', carsandbids: 'Cars & Bids', 'cars-and-bids': 'Cars & Bids', ebay_motors: 'eBay Motors' } as Record<string, string>)[s ?? ''] ?? (s ?? 'Source unrecorded');
 
 /** Where a ZIP is: its county, then the county's shapes in storage. */
-export async function zipBounds(zip: string, signal?: AbortSignal): Promise<[number, number, number, number] | null> {
+export async function resolveZip(zip: string, signal?: AbortSignal): Promise<{county:string; bounds:[number, number, number, number]} | null> {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/us_zctas?select=county_fips&zcta=eq.${zip}`, { signal, headers });
   if (!res.ok) return null;
   const z = (await res.json()) as { county_fips: string }[];
@@ -140,7 +151,11 @@ export async function zipBounds(zip: string, signal?: AbortSignal): Promise<[num
   const rings = f.geometry.type === 'Polygon' ? (f.geometry.coordinates as number[][][]) : (f.geometry.coordinates as number[][][][]).flat();
   let w = 180, s = 90, e = -180, n = -90;
   for (const ring of rings) for (const [x, y] of ring) { if (x < w) w = x; if (x > e) e = x; if (y < s) s = y; if (y > n) n = y; }
-  return [w, s, e, n];
+  return {county:z[0].county_fips, bounds:[w, s, e, n]};
+}
+
+export async function zipBounds(zip: string, signal?: AbortSignal): Promise<[number, number, number, number] | null> {
+  return (await resolveZip(zip,signal))?.bounds ?? null;
 }
 
 export const BOUNDARY_TILES = `${SUPABASE_URL}/storage/v1/object/public/map-data/tiles/v1/{z}/{x}/{y}.pbf`;

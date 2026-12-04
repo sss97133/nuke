@@ -1,0 +1,361 @@
+.lm {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(325px, min(38vw,525px)) 1fr;
+  grid-template-rows: auto minmax(0,1fr);
+  background: #f7f9f9;
+  color: #17252b;
+  font: 15px/1.28 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+.lm * {
+  box-sizing: border-box;
+}
+.lm button,
+.lm input,
+.lm select {
+  font: inherit;
+  color: inherit;
+}
+.lm button,
+.lm summary,
+.lm a {
+  touch-action: manipulation;
+}
+.lm button {
+  cursor: pointer;
+}
+.lm button:focus-visible,
+.lm input:focus-visible,
+.lm a:focus-visible,
+.lm select:focus-visible,
+.lm summary:focus-visible {
+  outline: 3px solid #1780b6;
+  outline-offset: 2px;
+}
+.lm-controls,
+.lm-results {
+  background: #fff;
+  grid-column: 1;
+  border-right: 1px solid #d5dcde;
+  min-width: 0;
+}
+.lm-controls {
+  grid-row: 1;
+  z-index: 2;
+  padding: 16px 16px 10px;
+  box-shadow: 0 1px 0 #dbe1e2;
+}
+.lm-find label {
+  display: block;
+  font-weight: 650;
+  font-size: 17px;
+  letter-spacing: -.02em;
+  margin-bottom: 7px;
+}
+.lm-find > div {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.lm-find input,
+.lm-filters input,
+.lm-filters select {
+  min-width: 0;
+  border: 1px solid #c9d3d6;
+  border-radius: 8px;
+  background: #f8fafb;
+  min-height: 40px;
+  padding: 6px 8px;
+  font-size: 16px;
+}
+.lm-find input {
+  width: 100%;
+}
+.lm button,
+.lm-areas summary,
+.lm-results header > a {
+  min-height: 40px;
+  background: none;
+  border: 0;
+  padding: 5px 8px;
+  color: #126287;
+  font-weight: 550;
+}
+.lm button:hover,
+.lm a:hover,
+.lm summary:hover {
+  color: #075783;
+  text-decoration: underline;
+}
+.lm-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+.lm-filters label {
+  font-size: 13px;
+  color: #50616a;
+}
+.lm-filters label > input,
+.lm-filters label > select,
+.lm-filters label > span {
+  display: block;
+  width: 100%;
+  margin-top: 2px;
+}
+.lm-filters label span input {
+  width: 43%;
+}
+.lm-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 13px;
+}
+.lm-chips strong,
+.lm-chips button {
+  padding: 3px 6px;
+}
+.lm-chips button {
+  min-height: 29px;
+  border-radius: 5px;
+  background: #eef5f8;
+}
+.lm-map {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  position: relative;
+  min-height: 0;
+  background: #eaf0ee;
+}
+.lm-map > .lm-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.lm-legend,
+.lm-map-note {
+  position: absolute;
+  left: 10px;
+  bottom: 22px;
+  background: rgba(255,255,255,.94);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 11px;
+}
+.lm-legend {
+  display: flex;
+  gap: 8px;
+}
+.lm-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.lm-legend i {
+  width: 10px;
+  height: 10px;
+  display: inline-block;
+  border-radius: 2px;
+}
+.lm-map-note {
+  max-width: 80%;
+  bottom: 44px;
+}
+.lm-results {
+  grid-row: 2;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px 28px;
+}
+.lm-results header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.lm-results h1 {
+  font-size: clamp(21px,2.6vw,30px);
+  font-weight: 650;
+  letter-spacing: -.045em;
+  margin: 0;
+}
+.lm-results header > a {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  text-decoration: none;
+}
+.lm-caption,
+.lm-clock,
+.lm-place small {
+  color: #5b6970;
+}
+.lm-caption {
+  font-size: 13px;
+  margin: 0 0 10px;
+}
+.lm-areas {
+  margin-bottom: 12px;
+  border-block: 1px solid #dbe1e2;
+}
+.lm-areas summary {
+  cursor: pointer;
+  padding: 10px 2px;
+}
+.lm-areas summary span,
+.lm-areas button b {
+  color: #55666c;
+  font-variant-numeric: tabular-nums;
+}
+.lm-areas > div {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  max-height: 185px;
+  overflow: auto;
+}
+.lm-areas button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  font-size: 14px;
+  border-top: 1px solid #eef1f2;
+}
+.lm-grid {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 16px 10px;
+  margin-top: 12px;
+}
+.lm-vehicle {
+  min-width: 0;
+}
+.lm-photo {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.48;
+  overflow: hidden;
+  background: #eef2f2;
+  color: #58696f;
+}
+.lm-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lm-title {
+  display: block;
+  margin: 4px 0 1px;
+  color: inherit;
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 650;
+}
+.lm-title .vehicle-identity,
+.lm-title .vehicle-identity__tokens {
+  white-space: normal;
+}
+.lm-place,
+.lm-clock,
+.lm-source {
+  font-size: 12px;
+}
+.lm-source {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: #126287;
+}
+.lm-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid #dbe1e2;
+  margin-top: 14px;
+  font-size: 13px;
+}
+.lm-pages button:disabled {
+  opacity: .4;
+  cursor: default;
+}
+.lm .lm-sheet-size {
+  display: none;
+}
+@media (max-width:720px) {
+  .lm {
+    grid-template-columns: 100%;
+    grid-template-rows: auto minmax(120px,1.5fr) minmax(120px,1fr);
+  }
+  .lm.lm-expanded {
+    grid-template-rows: auto minmax(70px,.6fr) minmax(150px,1.8fr);
+  }
+  .lm .lm-sheet-size {
+    display: block;
+    float: right;
+    margin: 0 0 2px 6px;
+    font-size: 12px;
+    min-height: 40px;
+  }
+  .lm-map {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .lm-controls,
+  .lm-results {
+    border-right: 0;
+  }
+  .lm-controls {
+    padding: 8px 12px 5px;
+    max-height: 50dvh;
+    overflow: auto;
+  }
+  .lm-results {
+    grid-row: 3;
+    border-top: 1px solid #ced8dc;
+    padding: 8px 12px calc(16px + env(safe-area-inset-bottom));
+  }
+  .lm-controls .lm-find label {
+    font-size: 14px;
+    margin-bottom: 3px;
+  }
+  .lm-legend {
+    bottom: 4px;
+    left: 5px;
+  }
+}
+
+.lm-band-0 {
+  background: #a4dce7;
+}
+.lm-band-1 {
+  background: #68c0d6;
+}
+.lm-band-2 {
+  background: #2b94b6;
+}
+.lm-band-3 {
+  background: #11628e;
+}
+.lm-timing-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lm-timing-table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.lm-timing-table th[scope=row] {
+  text-align: left;
+}
+.lm-timing-table meter {
+  width: 36%;
+  margin-right: 6px;
+}

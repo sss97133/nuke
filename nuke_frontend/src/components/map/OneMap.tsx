@@ -1,13 +1,14 @@
+import { Link, useLocation } from 'react-router-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Map as MLMap, NavigationControl, type MapGeoJSONFeature, type MapMouseEvent } from 'maplibre-gl';
 import type { ExpressionSpecification } from '@maplibre/maplibre-gl-style-spec';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './maplibreWorker';
 import './one-map.css';
-import { CARTO_LIGHT } from './constants';
+import { areaBaseStyle } from './areaBaseStyle';
 import { SUPABASE_URL } from '../../lib/env';
 import { loadZipArea } from './zipAreaGeometry';
-import { BAND_RGBA, BANDS, BOUNDARY_TILES, band, eligible, makeLabel, outcome, platformName, readArea, readAreas, readBusinesses, readSellers, readZip, zipBounds, type AreaLayers, type BusinessLink, type LocationRow, type SellerLink } from './oneMapService';
+import { BAND_RGBA, BANDS, band, eligible, makeLabel, outcome, platformName, readArea, readAreas, readBusinesses, readSellers, readZip, resolveZip, type AreaLayers, type BusinessLink, type LocationRow, type LocationCursor, type SellerLink } from './oneMapService';
 
 /**
  * The web map as the iOS map, repaired by case 14 (docs/ledger/theory/data-machine-cases.md): the unit is the
@@ -29,6 +30,7 @@ const utc = (d: Date) => d.toISOString().slice(0, 10);
 export type OneMapFocus = { countyFips: string; geojsonPath?: string | null; centroid?: { lat: number; lng: number } | null; label?: string | null; selectedZip?: string | null };
 
 export default function OneMap({ focus }: { focus?: OneMapFocus } = {}) {
+  const route = useLocation();
   const p = useMemo(() => new URLSearchParams(window.location.search), []);
   const mapRef = useRef<MLMap | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -42,6 +44,11 @@ export default function OneMap({ focus }: { focus?: OneMapFocus } = {}) {
   const [dolls, setDolls] = useState<{ zip: AreaLayers | null; county: AreaLayers | null; state: AreaLayers | null; us: number | null; countyNoZip: number | null }>({ zip: null, county: null, state: null, us: null, countyNoZip: null });
   const [rows, setRows] = useState<LocationRow[] | null>(null);
   const [rowsBusy, setRowsBusy] = useState(false);
+  const [historyOpen,setHistoryOpen] = useState(p.get('history') === '1');
+  const [historyPage,setHistoryPage] = useState<{scope:string; cursors:LocationCursor[]}>({scope:'',cursors:[]});
+  const [historyNext,setHistoryNext] = useState<LocationCursor|null>(null);
+  const [historyError,setHistoryError] = useState('');
+  const [historyAttempt,setHistoryAttempt] = useState(0);
   const [pick, setPick] = useState<{ platform?: string; make?: string; seller?: string; business?: string }>({});
   const [sellers, setSellers] = useState<SellerLink[] | null>(null);
   const [businesses, setBusinesses] = useState<BusinessLink[] | null>(null);
@@ -61,18 +68,18 @@ export default function OneMap({ focus }: { focus?: OneMapFocus } = {}) {
     const m = mapRef.current;
     const url = new URL(window.location.href);
     url.searchParams.set('layer', layer); url.searchParams.set('window', windowKey);
+    if (historyOpen) url.searchParams.set('history','1'); else url.searchParams.delete('history');
     if (selected) url.searchParams.set('zip', selected.zip); else url.searchParams.delete('zip');
     if (m) { const c = m.getCenter(); url.searchParams.set('lng', c.lng.toFixed(3)); url.searchParams.set('lat', c.lat.toFixed(3)); url.searchParams.set('z', m.getZoom().toFixed(2)); }
     window.history.replaceState(null, '', url);
-  }, [layer, windowKey, selected, viewKey, focus]);
+  }, [layer, windowKey, selected, viewKey, focus, historyOpen]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
     const center: [number, number] = focus?.centroid ? [focus.centroid.lng, focus.centroid.lat] : [Number(p.get('lng')) || -115.1, Number(p.get('lat')) || 36.1];
-    const map = new MLMap({ container: containerRef.current, style: CARTO_LIGHT, center, zoom: focus ? 8.5 : Number(p.get('z')) || 9.3, minZoom: 4, maxZoom: 16, attributionControl: { compact: true } });
+    const map = new MLMap({ container: containerRef.current, style: areaBaseStyle(containerRef.current), center, zoom: focus ? 8.5 : Number(p.get('z')) || 9.3, minZoom: 4, maxZoom: 16, attributionControl: { compact: true } });
     map.addControl(new NavigationControl({ showCompass: false }), 'bottom-right');
-    map.on('load', () => {
-      map.addSource('bounds', { type: 'vector', tiles: [BOUNDARY_TILES], minzoom: 0, maxzoom: 9, attribution: 'ZIP areas: U.S. Census Bureau 2020' });
+    map.once('style.load', () => {
       const fill = ['case', ['!=', ['feature-state', 'band'], null], ['step', ['feature-state', 'band'], BAND_RGBA[0], 1, BAND_RGBA[1], 2, BAND_RGBA[2], 3, BAND_RGBA[3]], 'rgba(0,0,0,0)'] as unknown as ExpressionSpecification;
       map.addLayer({ id: 'zcta-fill', type: 'fill', source: 'bounds', 'source-layer': 'zctas', paint: { 'fill-color': fill, 'fill-opacity': 1 } });
       map.addLayer({ id: 'zcta-line', type: 'line', source: 'bounds', 'source-layer': 'zctas', paint: { 'line-color': 'rgba(0,122,255,0.20)', 'line-width': 0.5 } });
@@ -153,20 +160,31 @@ export default function OneMap({ focus }: { focus?: OneMapFocus } = {}) {
   useEffect(() => {
     if (!selected) { setDolls({ zip: null, county: null, state: null, us: null, countyNoZip: null }); setRows(null); return; }
     const ctl = new AbortController();
-    setRowsBusy(true); setPick({}); setOpen(null);
+    setDolls({ zip: null, county: null, state: null, us: null, countyNoZip: null });
     Promise.all([
       readArea('zcta', selected.zip, win.from, win.to, ctl.signal), readArea('county', selected.county, win.from, win.to, ctl.signal), readArea('state', selected.state, win.from, win.to, ctl.signal),
-      readAreas('state', layer, win.from, win.to, undefined, ctl.signal), readAreas('zcta', layer, win.from, win.to, [selected.zip], ctl.signal),
-    ]).then(([z, c, s, us]) => setDolls({ zip: z, county: c, state: s, us: us.totals.entities + us.unkeyed.entities, countyNoZip: null })).catch((e) => { if (e.name !== 'AbortError') setNote(String(e.message ?? e)); });
-    setSellers(null); setBusinesses(null);
-    readZip(selected.zip, selected.county, ctl.signal).then((r) => {
-      const ok = r.filter(eligible); setRows(ok); setRowsBusy(false);
-      const ids = [...new Set(ok.map((x) => x.vehicles.id))];
-      readSellers(ids, ctl.signal).then(setSellers).catch(() => setSellers([]));
-      readBusinesses(ids, ctl.signal).then(setBusinesses).catch(() => setBusinesses([]));
-    }).catch((e) => { if (e.name !== 'AbortError') { setNote(String(e.message ?? e)); setRowsBusy(false); } });
+      readAreas('state', layer, win.from, win.to, undefined, ctl.signal),
+    ]).then(([z, c, s, us]) => setDolls({ zip: z, county: c, state: s, us: us.totals.entities, countyNoZip: null })).catch((e) => { if (e.name !== 'AbortError') setNote(String(e.message ?? e)); });
     return () => ctl.abort();
   }, [selected, win.from, win.to, layer]);
+
+  const historyScope = [selected?.zip, selected?.county, win.from, win.to].join('/');
+  const historyCursor = historyPage.scope === historyScope ? historyPage.cursors.at(-1) : undefined;
+  useEffect(() => {
+    if (!historyOpen || !selected) return;
+    const ctl = new AbortController();
+    setRows(null); setRowsBusy(true); setPick({}); setOpen(null); setHistoryNext(null); setHistoryError('');
+    setSellers(null); setBusinesses(null);
+    readZip(selected.zip, selected.county, win.from, win.to, ctl.signal, historyCursor).then(({rows:page,next}) => {
+      if (ctl.signal.aborted) return;
+      const ok = page.filter(eligible);
+      setRows(ok); setHistoryNext(next); setRowsBusy(false);
+      const ids = [...new Set(ok.map(x => x.vehicles.id))];
+      readSellers(ids,ctl.signal).then(setSellers).catch(() => {if (!ctl.signal.aborted) setHistoryError('Seller relationships could not load.');});
+      readBusinesses(ids,ctl.signal).then(setBusinesses).catch(() => {if (!ctl.signal.aborted) setHistoryError('Business relationships could not load.');});
+    }).catch(e => { if (!ctl.signal.aborted) {setHistoryError(String(e.message ?? e));setRowsBusy(false);} });
+    return () => ctl.abort();
+  },[selected,historyOpen,win.from,win.to,historyCursor,historyAttempt]);
 
   // Tap a ZIP (its county and state come from the tiles under the tap).
   useEffect(() => {
@@ -183,18 +201,30 @@ export default function OneMap({ focus }: { focus?: OneMapFocus } = {}) {
     return () => { map.off('click', onClick); map.off('mousemove', onMove); };
   }, [ready, focus]);
 
-  const search = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = query.trim(); const map = mapRef.current; if (!q || !map) return;
-    if (!/^\d{5}$/.test(q)) { setNote('Search takes a five-digit ZIP'); return; }
-    const b = await zipBounds(q);
-    if (!b) { setNote(`ZIP ${q} has no area`); return; }
-    setNote(''); map.fitBounds(b, { padding: 60, duration: 600 });
-    map.once('idle', () => {
-      const c = map.queryRenderedFeatures(map.project([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]), { layers: ['county-fill'] })[0];
-      if (c) setSelected({ zip: q, county: String(c.properties.fips), state: String(c.properties.state) });
-    });
-  };
+  const zipSearch = useRef<AbortController | null>(null);
+  const openZip = useCallback(async (zip: string) => {
+    const map = mapRef.current;
+    if (!map || !/^\d{5}$/.test(zip)) { setNote('Search takes a five-digit ZIP'); return; }
+    zipSearch.current?.abort();
+    const ctl = new AbortController();
+    zipSearch.current = ctl;
+    try {
+      const area = await resolveZip(zip, ctl.signal);
+      if (ctl.signal.aborted) return;
+      if (!area) { setNote(`ZIP ${zip} has no area`); return; }
+      setNote('');
+      setSelected({ zip, county: area.county, state: area.county.slice(0,2) });
+      map.fitBounds(area.bounds, { padding:60, duration:0 });
+    } catch {
+      if (!ctl.signal.aborted) setNote('The ZIP area could not load. Search again to retry.');
+    }
+  },[]);
+  useEffect(() => {
+    const zip = p.get('zip');
+    if (!focus && ready && zip) void openZip(zip);
+    return () => zipSearch.current?.abort();
+  },[focus,ready,p,openZip]);
+  const search = (e: React.FormEvent) => { e.preventDefault(); void openZip(query.trim()); };
 
   // The rows folded: vehicles once, newest first; platforms and makes as filters that are buttons.
   const vehicles = useMemo(() => {
@@ -211,6 +241,9 @@ export default function OneMap({ focus }: { focus?: OneMapFocus } = {}) {
   const countyName = selected ? visible.counties.get(selected.county) ?? `County ${selected.county}` : '';
   const doll = (a: AreaLayers | null, key: string) => a?.layers.find((l) => l.layer === key);
 
+  const returnTo = route.state?.listingMap;
+  const listingTarget = typeof returnTo === 'string' && returnTo.startsWith('/map?') ? returnTo
+    : '/map?view=listings' + (selected ? '&county='+selected.county+'&zip='+selected.zip : '');
   const word = LAYER_WORD[layer];
   if (focus) return <div className="om om--focus" data-testid="one-map-focus" role="img" aria-label={focus.label ? `Map of ${focus.label}` : 'Map of the area'}>
     <div ref={containerRef} className="om-canvas" />
@@ -221,6 +254,7 @@ export default function OneMap({ focus }: { focus?: OneMapFocus } = {}) {
       <div ref={containerRef} className="om-canvas" />
 
       <div className="om-top">
+        <div className="om-row"><Link to={listingTarget} className="om-link">Listing map</Link></div>
         <div className="om-row">
           <button type="button" className="om-link" onClick={() => { setShowLayers((v) => !v); setShowWindows(false); }}>{word[0].toUpperCase() + word.slice(1)} ▾</button>
           <button type="button" className="om-link" onClick={() => { setShowWindows((v) => !v); setShowLayers(false); }}>{windowLabel} ▾</button>
@@ -269,7 +303,12 @@ export default function OneMap({ focus }: { focus?: OneMapFocus } = {}) {
           </table>
           <div className="om-muted">Counts are from the fold as of {dolls.zip?.layers[0]?.as_of?.slice(11, 16) ?? '…'} UTC. Records with no ZIP count in their county and state, not here.</div>
 
-          <h3>Sources: who sold here</h3>
+          <details open={historyOpen} onToggle={e=>setHistoryOpen(e.currentTarget.open)}>
+          <summary>Explore location history</summary>
+          {historyOpen && <>
+          <p className="om-muted">Observations dated within this window, across all activity types. Each page shows up to 100 observations. Listing, sale and shop totals above use their own event dates.</p>
+          {historyError && <p role="alert">{historyError} <button type="button" className="om-link" onClick={()=>setHistoryAttempt(n=>n+1)}>Retry</button></p>}
+          <h3>Sellers in these observations</h3>
           {sellers == null ? <div className="om-muted">{rowsBusy ? 'Reading the ZIP\'s records…' : 'Reading sellers…'}</div> : sellerRows.length ? <>
             {sellerRows.slice(0, 8).map((sr) => <button key={sr.key} type="button" className={`om-line om-row om-between om-pick ${pick.seller === sr.key ? 'on' : ''}`} onClick={() => setPick((x) => ({ ...x, seller: x.seller === sr.key ? undefined : sr.key }))}><span>{sr.handle} <a href={`https://bringatrailer.com/member/${encodeURIComponent(sr.handle)}/`} target="_blank" rel="noreferrer" className="om-link" onClick={(e) => e.stopPropagation()}>BaT</a></span><span>{fmt(sr.n)} {sr.n === 1 ? 'vehicle' : 'vehicles'}</span></button>)}
             <div className="om-muted">Sellers known for {fmt(new Set(sellers.map((l) => l.vehicle_id)).size)} of {fmt(vehicles.length)} vehicles (Bring a Trailer lots); the rest have no seller identity captured yet.</div>
@@ -279,14 +318,14 @@ export default function OneMap({ focus }: { focus?: OneMapFocus } = {}) {
             {businessRows.slice(0, 8).map((b) => <button key={b.id} type="button" className={`om-line om-row om-between om-pick ${pick.business === b.id ? 'on' : ''}`} onClick={() => setPick((x) => ({ ...x, business: x.business === b.id ? undefined : b.id }))}><span>{b.name}{b.kind ? <span className="om-muted"> · {b.kind.replace(/_/g, ' ')}</span> : null}{b.slug ? <> <a href={`/org/${b.slug}`} className="om-link" onClick={(e) => e.stopPropagation()}>open</a></> : null}</span><span>{fmt(b.n)} {b.n === 1 ? 'vehicle' : 'vehicles'}</span></button>)}
           </> : null}
 
-          <h3>Platforms represented</h3>
+          <h3>Platforms in this page</h3>
           {platforms.map(([s, n]) => <button key={s} type="button" className={`om-line om-row om-between om-pick ${pick.platform === s ? 'on' : ''}`} onClick={() => setPick((x) => ({ ...x, platform: x.platform === s ? undefined : s }))}><span>{s}</span><span>{fmt(n)} vehicles</span></button>)}
           {rowsBusy && !platforms.length && <div className="om-muted">Reading the ZIP's records…</div>}
 
           <h3>Vehicle mix</h3>
           {makes.slice(0, 10).map(([m, n]) => <button key={m} type="button" className={`om-bar om-pick ${pick.make === m ? 'on' : ''}`} onClick={() => setPick((x) => ({ ...x, make: x.make === m ? undefined : m }))}><span>{m}</span><i style={{ width: `${Math.max(4, (100 * n) / makes[0][1])}%` }} /><b>{fmt(n)}</b></button>)}
 
-          <h3>Vehicles{pick.platform || pick.make || pick.seller || pick.business ? ` · ${[pick.make, pick.platform, pick.seller && sellerRows.find((x) => x.key === pick.seller)?.handle, pick.business && businessRows.find((x) => x.id === pick.business)?.name].filter(Boolean).join(' · ')}` : ''} ({fmt(shown.length)})</h3>
+          <h3>Vehicles with location observations in this window{pick.platform || pick.make || pick.seller || pick.business ? ` · ${[pick.make, pick.platform, pick.seller && sellerRows.find((x) => x.key === pick.seller)?.handle, pick.business && businessRows.find((x) => x.id === pick.business)?.name].filter(Boolean).join(' · ')}` : ''} ({fmt(shown.length)})</h3>
           {shown.map((v) => {
             const first = v[0]; const o = outcome(first.vehicles); const isOpen = open === first.vehicles.id;
             return (
@@ -305,7 +344,13 @@ export default function OneMap({ focus }: { focus?: OneMapFocus } = {}) {
               </div>
             );
           })}
-          {rows && !shown.length && <div className="om-muted">No records here{pick.platform || pick.make ? ' for that pick' : ''}.</div>}
+          {rows && !shown.length && <div className="om-muted">No location observations in this window{pick.platform || pick.make ? ' for that pick' : ''}.</div>}
+          {(historyCursor || historyNext) && <div className="om-row">
+            {historyCursor && <button type="button" className="om-link" onClick={()=>setHistoryPage({scope:historyScope,cursors:historyPage.cursors.slice(0,-1)})}>Previous observations</button>}
+            {historyNext && <button type="button" className="om-link" onClick={()=>setHistoryPage({scope:historyScope,cursors:[...(historyPage.scope===historyScope?historyPage.cursors:[]),historyNext]})}>More observations</button>}
+          </div>}
+          </>}
+          </details>
         </div>
       )}
 
