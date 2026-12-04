@@ -49,15 +49,17 @@ CREATE VIEW public.vehicle_events AS SELECT md5('conflict')::uuid AS id,md5('1')
  UNION ALL
  SELECT md5('event'||n)::uuid,md5(n::text)::uuid,'https://lot.test/item/'||n,NULL::uuid,NULL::text,
    CASE WHEN n=8 THEN ARRAY['sold_at']::text[] END,
-   CASE WHEN n IN (7,9) THEN 'bid_to'::public.sale_outcome_t WHEN n=8 THEN 'sold'::public.sale_outcome_t END,
-   'https://lot.test/item/'||n,NULL::text,CASE WHEN n=8 THEN 'sold' ELSE 'unsold' END,'verified',
-   CASE WHEN n=8 THEN 25000::numeric END,CASE WHEN n=8 THEN '2020-12-03T14:00Z'::timestamptz END,
-   'day','USD',false,CASE WHEN n=8 THEN 25000::numeric END,
+   CASE WHEN n IN (7,9,12) THEN 'bid_to'::public.sale_outcome_t WHEN n IN (8,10,11,13) THEN 'sold'::public.sale_outcome_t END,
+   'https://lot.test/item/'||n,NULL::text,CASE WHEN n=8 OR n>=10 THEN 'sold' ELSE 'unsold' END,
+   CASE WHEN n IN (10,12) THEN 'contradicted' ELSE 'verified' END,
+   CASE WHEN n IN (8,10) THEN 25000::numeric END,CASE WHEN n=8 OR n>=10 THEN '2020-12-03T14:00Z'::timestamptz END,
+   CASE WHEN n=10 THEN 'month' ELSE 'day' END,'USD',false,CASE WHEN n IN (8,10) THEN 25000::numeric END,
    CASE WHEN n=3 THEN 'high_bid_unsold' END,
    CASE WHEN n=3 THEN '{"no_sale_corrections":[{"house_citation":"https://lot.test/item/3"}]}'::jsonb
-        WHEN n=9 THEN '{"ended_at_precision":"month"}'::jsonb END,
-   CASE WHEN n=3 THEN '2020-12-01'::timestamptz ELSE '2020-12-02'::timestamptz END
- FROM public.fixture_options CROSS JOIN unnest(ARRAY[3,7,8,9]) AS n WHERE extra_results;
+        WHEN n=9 THEN '{"ended_at_precision":"month"}'::jsonb WHEN n=10 THEN '{"sold_at_precision":"day"}'::jsonb
+        WHEN n=11 THEN '{"sold_at_precision":"month"}'::jsonb WHEN n=13 THEN '{"sold_at_method":"lot_page"}'::jsonb END,
+   CASE WHEN n=3 THEN '2020-12-01'::timestamptz WHEN n=12 THEN '2020-12-04'::timestamptz ELSE '2020-12-02'::timestamptz END
+ FROM public.fixture_options CROSS JOIN unnest(ARRAY[3,7,8,9,10,11,12,13]) AS n WHERE extra_results;
 CREATE FUNCTION public.vehicle_event_comp_excluded(uuid,text[]) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 CREATE FUNCTION public.record_is_quarantined(text,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 CREATE FUNCTION public.vehicle_event_low_trust(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
@@ -101,7 +103,7 @@ DO $$ DECLARE r jsonb; BEGIN
  IF jsonb_array_length(r->'records')<>0 THEN RAISE EXCEPTION 'contradicted result leaked'; END IF;
 END $$;
 RESET ROLE;
-UPDATE fixture_options SET quantity=9,extra_results=true,conflict=false;
+UPDATE fixture_options SET quantity=13,extra_results=true,conflict=false;
 SET ROLE anon;
 DO $$ DECLARE r jsonb; BEGIN
  r:=map_sale_timing('{}','weekday',NULL,'sold_share',2,0,NULL,'result');
@@ -116,6 +118,14 @@ DO $$ DECLARE r jsonb; BEGIN
  r:=map_sale_timing('{}','weekday',NULL,'sold_share',0,0,NULL,'result');
  IF NOT EXISTS(SELECT FROM jsonb_array_elements(r->'records') AS e WHERE e->>'id'=md5('9')::uuid::text AND e->>'group_day' IS NULL)
  THEN RAISE EXCEPTION 'month-grain no-sale placed on a weekday'; END IF;
+ IF (SELECT count(*) FROM jsonb_array_elements(r->'records') AS e WHERE e->>'id' IN (md5('11')::uuid::text,md5('13')::uuid::text)
+   AND e->>'days_to_sale' IS NULL)<>2 THEN RAISE EXCEPTION 'coarse or missing corrected precision reused the old day'; END IF;
+ r:=map_sale_timing('{}','weekday',NULL,'sold_share',4,0,NULL,'result');
+ IF r#>>'{records,0,id}' IS DISTINCT FROM md5('10')::uuid::text OR r#>>'{records,0,days_to_sale}' IS DISTINCT FROM '10'
+ OR r#>>'{records,0,hammer_usd}' IS NOT NULL THEN RAISE EXCEPTION 'corrected day or independent cited sale lost %',r; END IF;
+ r:=map_sale_timing('{}','weekday',NULL,'sold_share',5,0,NULL,'result');
+ IF r#>>'{records,0,id}' IS DISTINCT FROM md5('12')::uuid::text OR r#>>'{records,0,outcome}' IS DISTINCT FROM 'unsold'
+ THEN RAISE EXCEPTION 'disputed amount hid the independently cited no-sale %',r; END IF;
 END $$;
 RESET ROLE;
 UPDATE fixture_options SET quantity=2005;

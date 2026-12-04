@@ -70,35 +70,40 @@ BEGIN
     WHERE a.source IN ('bat','bringatrailer') AND a.auction_end_date<=statement_timestamp()
       AND NOT public.record_is_quarantined('auction_events',a.id)
     UNION ALL
-    SELECT m.id,e.id,
-      CASE WHEN e.sale_outcome='withdrawn' THEN 'withdrawn'
-           WHEN e.sale_outcome IN ('bid_to','no_sale') AND e.sale_outcome_source_url=e.source_url THEN 'unsold'
-           WHEN e.event_status='unsold' AND coalesce(e.sale_outcome,'unknown')='unknown'
-             AND e.price_kind='high_bid_unsold' AND e.price_verification='verified'
-             AND e.metadata#>>'{no_sale_corrections,-1,house_citation}' ~* 'https?://' THEN 'unsold'
-           WHEN e.event_status='sold' AND (e.sale_outcome='sold' OR e.sale_outcome IS NULL)
-             AND ((e.sale_outcome='sold' AND e.sale_outcome_source_url=e.source_url)
-               OR (e.price_verification='verified' AND NOT ('final_price'=ANY(coalesce(e.source_suspect,'{}'::text[])))
-                 AND e.final_price>0 AND e.final_price<'Infinity'::numeric)) THEN 'sold' END,
-      CASE WHEN e.event_status='sold' AND e.sold_at<=statement_timestamp()
+    SELECT m.id,e.id,proof.outcome,
+      CASE WHEN proof.outcome='sold' AND e.sold_at<=statement_timestamp()
              AND NOT ('sold_at'=ANY(coalesce(e.source_suspect,'{}'::text[])))
-             AND e.sold_at_precision IN ('day','date','timestamp','exact') THEN e.sold_at::date
-           WHEN e.event_status='unsold' AND e.ended_at<=statement_timestamp()
+             AND clocks.sold_precision IN ('day','date','timestamp','exact') THEN e.sold_at::date
+           WHEN proof.outcome='unsold' AND e.ended_at<=statement_timestamp()
              AND NOT ('sold_at'=ANY(coalesce(e.source_suspect,'{}'::text[])))
-             AND coalesce(e.metadata->>'ended_at_precision','day') IN ('day','date','timestamp','exact')
-             THEN e.ended_at::date END,
-      CASE WHEN e.event_status='sold' AND e.price_verification='verified' AND e.currency_code='USD'
+             AND clocks.end_precision IN ('day','date','timestamp','exact') THEN e.ended_at::date END,
+      CASE WHEN proof.outcome='sold' AND e.price_verification='verified' AND e.currency_code='USD'
              AND NOT ('final_price'=ANY(coalesce(e.source_suspect,'{}'::text[])))
              AND e.price_basis_conflict IS NOT TRUE AND e.hammer_price>0 AND e.hammer_price<'Infinity'::numeric
            THEN e.hammer_price END
     FROM scoped m JOIN public.vehicle_events e ON e.vehicle_id=m.id
       AND public.map_listing_url_key(e.source_url)=public.map_listing_url_key(m.listing_url)
+    CROSS JOIN LATERAL (SELECT CASE
+      WHEN e.sale_outcome='withdrawn' THEN 'withdrawn'
+      WHEN e.sale_outcome IN ('bid_to','no_sale') AND e.sale_outcome_source_url=e.source_url THEN 'unsold'
+      WHEN e.event_status='unsold' AND coalesce(e.sale_outcome,'unknown')='unknown'
+        AND e.price_kind='high_bid_unsold' AND e.price_verification='verified'
+        AND e.metadata#>>'{no_sale_corrections,-1,house_citation}' ~* 'https?://' THEN 'unsold'
+      WHEN e.sale_outcome='sold' AND e.sale_outcome_source_url=e.source_url THEN 'sold'
+      WHEN e.event_status='sold' AND (e.sale_outcome='sold' OR e.sale_outcome IS NULL)
+        AND e.price_verification='verified' AND NOT ('final_price'=ANY(coalesce(e.source_suspect,'{}'::text[])))
+        AND e.final_price>0 AND e.final_price<'Infinity'::numeric THEN 'sold' END AS outcome) proof
+    -- A superseded date carries its own precision. A corrected clock with no precision stays unknown.
+    CROSS JOIN LATERAL (SELECT
+      CASE WHEN e.metadata ?| ARRAY['sold_at_precision','sold_at_method'] THEN e.metadata->>'sold_at_precision'
+           ELSE e.sold_at_precision END AS sold_precision,
+      CASE WHEN e.metadata ?| ARRAY['ended_at_precision','ended_at_method'] THEN e.metadata->>'ended_at_precision'
+           ELSE 'day' END AS end_precision) clocks
     WHERE e.duplicate_of_event_id IS NULL AND e.identity_check IS DISTINCT FROM 'mismatch'
       AND NOT (coalesce(e.source_suspect,'{}'::text[]) && ARRAY['vehicle_id','source_url'])
       AND coalesce(e.sale_truth_role,'') NOT IN ('duplicate','ask')
       AND NOT public.vehicle_event_comp_excluded(e.id,e.source_suspect)
       AND NOT public.vehicle_event_low_trust(e.id)
-      AND e.price_verification IS DISTINCT FROM 'contradicted'
   ), agreed AS (
     SELECT id,
       CASE WHEN count(DISTINCT outcome)=1 THEN min(outcome) END AS outcome,
