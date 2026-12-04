@@ -23,7 +23,10 @@ struct MapListingQuery: Hashable {
     }
 
     var geographicTitle: String {
-        if coarseOnly { return county == nil ? "County unrecorded" : "ZIP unrecorded" }
+        if coarseOnly {
+            if state == nil { return "State unrecorded" }
+            return county == nil ? "County unrecorded" : "ZIP unrecorded"
+        }
         if let zip { return "ZIP " + zip }
         if let county { return "County " + county }
         return Self.states.first { $0.code == state }?.name ?? "United States"
