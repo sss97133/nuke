@@ -300,7 +300,6 @@ struct ExploreBrowseCell: View {
                     NukePhoto(url: cover, maxPixel: 600)
                         .cardFoil(foil, live: item.kind == .live ? CardFoilLive.strength(endsAt: item.endsAt) : nil, sheet: 0)
                 }
-                .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
             } else {
                 NukeVehicleCard(size: .tile, photoURL: cover, maxPixel: 600, name: item.title, detail: item.subtitle)
             }
