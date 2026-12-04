@@ -277,8 +277,12 @@ BEGIN
   ASSERT jsonb_array_length(d) = 1, format('1 one readable link: %s', d);
   ASSERT d -> 0 ->> 'vehicle_id' = '11111111-1111-4111-8111-111111111111', '1 the public car';
   ASSERT (d -> 0 ->> 'price')::numeric = 100, format('1 price from the car, not the link: %s', d -> 0 ->> 'price');
-  ASSERT d::text NOT LIKE '%FIXTUREVINPRIVATE%' AND d::text NOT LIKE '%FIXTUREVINDELETED%'
-     AND d::text NOT LIKE '%555%' AND d::text NOT LIKE '%777%' AND d::text NOT LIKE '%888%', '1 nothing of the others';
+  -- Compare whole field values, not substrings of the document: a timestamp or id can contain 555 (flaked 2026-12-03).
+  ASSERT NOT EXISTS (
+    SELECT 1 FROM jsonb_array_elements(d) e, jsonb_each_text(e) f
+    WHERE f.value IN ('FIXTUREVINPRIVATE', 'FIXTUREVINDELETED', '22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333')
+       OR (f.value ~ '^-?[0-9]+(\.[0-9]+)?$' AND f.value::numeric IN (555, 777, 888))
+  ), format('1 nothing of the others: %s', d);
 END $$;
 
 -- 2. Both event paths keep every event; a private car's attributes are gone, the event's own VIN stays.
