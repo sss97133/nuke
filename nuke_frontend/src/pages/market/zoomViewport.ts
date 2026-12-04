@@ -87,13 +87,16 @@ export function sameViewport(a: Viewport, b: Viewport, eps = 1e-6): boolean {
 
 // ─── The laid-out tree ───
 
-export interface ZoomGroup { id: string; value: number; children: { id: string; value: number }[] }
+/** `headW`: the reference width the make's name needs in its header (0 when unknown). */
+export interface ZoomGroup { id: string; value: number; children: { id: string; value: number }[]; headW?: number }
 export interface ZoomNode {
   id: string;
   /** The cell, in reference pixels (the map at fit). */
   rect: Rect;
-  /** Header band height in reference pixels (0 for a leaf). */
+  /** Header band height in reference pixels: reserved only when the name fits it at fit, else 0 (see headBand). */
   band: number;
+  /** Width the make's name needs in its header, in screen pixels. */
+  headW: number;
   depth: number;
   parent: number | null;
   children: number[];
@@ -103,6 +106,19 @@ export interface ZoomNode {
 export interface ZoomModel { nodes: ZoomNode[]; roots: number[]; canvas: Size; maxScale: number; byId: Map<string, number> }
 
 export const HEAD = 16;
+/** The smallest header band that holds a name. */
+export const HEAD_MIN = 10;
+
+/** A make's header on screen at viewport scale `scale`, its cell at `s` (screen): its height and how visible it is.
+ *  A make whose name fit its band at fit keeps that band. One too small at fit reserves none, so its families take
+ *  the whole cell; once zoom makes the cell big enough for its name, the header lays over the top of its families.
+ *  A band never draws without the room for its name, so no empty header shows at rest or mid-zoom. */
+export function headBand(n: ZoomNode, s: Rect, scale: number): { px: number; alpha: number } {
+  if (n.depth !== 0 || !n.children.length) return { px: 0, alpha: 0 };
+  if (n.band > 0) return { px: n.band * scale, alpha: 1 };
+  const px = Math.min(HEAD, s.h * 0.3);
+  return { px, alpha: n.headW <= s.w ? ramp(px, HEAD_MIN, HEAD_MIN + 3) : 0 };
+}
 
 /** Lay the makes out at fit, each with its families inside below a header band; built once per data set and size. */
 export function buildZoomModel(groups: readonly ZoomGroup[], canvas: Size, view: Size = canvas): ZoomModel {
@@ -113,17 +129,19 @@ export function buildZoomModel(groups: readonly ZoomGroup[], canvas: Size, view:
   for (const f of frames) {
     const g = f.node;
     const kids = g.children.filter((c) => c.value > 0);
-    const band = kids.length ? Math.min(HEAD, f.h * 0.3) : 0;
+    const fit = Math.min(HEAD, f.h * 0.3);
+    const headW = g.headW ?? 0;
+    const band = kids.length && fit >= HEAD_MIN && headW <= f.w ? fit : 0;
     const inner: Rect = { x: f.x + 1, y: f.y + band + 1, w: Math.max(0, f.w - 2), h: Math.max(0, f.h - band - 2) };
     const readAt = Math.max(1, inner.w > 0 && inner.h > 0 ? Math.min(view.w / inner.w, view.h / inner.h) : 1);
     const idx = nodes.length;
-    nodes.push({ id: g.id, rect: { x: f.x, y: f.y, w: f.w, h: f.h }, band, depth: 0, parent: null, children: [], readAt });
+    nodes.push({ id: g.id, rect: { x: f.x, y: f.y, w: f.w, h: f.h }, band, headW, depth: 0, parent: null, children: [], readAt });
     byId.set(g.id, idx);
     roots.push(idx);
     for (const t of squarify(kids.map((c) => ({ node: c, area: c.value })), inner.x, inner.y, inner.w, inner.h)) {
       if (!(t.w > 0 && t.h > 0)) continue;
       const c = nodes.length;
-      nodes.push({ id: t.node.id, rect: { x: t.x, y: t.y, w: t.w, h: t.h }, band: 0, depth: 1, parent: idx, children: [], readAt });
+      nodes.push({ id: t.node.id, rect: { x: t.x, y: t.y, w: t.w, h: t.h }, band: 0, headW: 0, depth: 1, parent: idx, children: [], readAt });
       byId.set(t.node.id, c);
       nodes[idx].children.push(c);
     }

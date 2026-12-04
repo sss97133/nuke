@@ -151,9 +151,11 @@ it('keeps unknown brand names and fitted dollars whole, with complete identity w
   expect(header().querySelector('.make-identity strong')?.textContent).toBe('Nimbus Co');
   expect(header().querySelector('.brand-family-map__dollars')).toBeNull();
   await act(async () => root.render(<UnknownBrandMap width={130} height={100} onPickBrand={vi.fn()} onPickFamily={vi.fn()} />));
-  expect(header().querySelector('.brand-family-map__head')).toBeNull();
+  // No room for the name: no band is drawn (no blank header), and its families take the cell's whole height.
+  expect(header().style.visibility).toBe('hidden');
   expect(header().getAttribute('aria-label')).toBe('Nimbus Co: $124M');
-  expect(header().style.height).toBe('16px');
+  const fam = container.querySelector<HTMLElement>('button.market-tile[aria-label^="Nimbus Co"]')!;
+  expect(parseFloat(fam.style.top)).toBeLessThan(3);
 });
 
 it('reads every GM family before grouping and drills Truck through the complete umbrella key', async () => {
@@ -268,4 +270,17 @@ describe('the zoom canvas', () => {
     expect(wheel({ deltaY: -200 }).defaultPrevented).toBe(false);
     void calls;
   });
+});
+
+it("prints each make's own move and its colour in the header, as the flat Makes map does", async () => {
+  await act(async () => root.render(<BrandFamilyMap width={1000} height={600} onPickBrand={vi.fn()} onPickFamily={vi.fn()}
+    makeMoves={{ Porsche: { kind: 'move', raw: 0.57, rel: 0.5, sold: 1065, prior: 678 } as never }} />));
+  const header = container.querySelector<HTMLButtonElement>('.brand-family-map__brand[aria-label^="Porsche:"]')!;
+  const chip = header.querySelector<HTMLElement>('.brand-family-map__move')!;
+  expect(chip.textContent).toBe('▲57%');
+  expect(chip.style.backgroundColor).not.toBe('');
+  expect(header.title).toContain('sales ▲57% (678 → 1,065)');
+  expect(header.querySelector('.brand-family-map__dollars')?.textContent).toBe('$3K');
+  // A make without a move prints no chip.
+  expect(container.querySelector('.brand-family-map__brand[aria-label^="Ferrari:"] .brand-family-map__move')).toBeNull();
 });

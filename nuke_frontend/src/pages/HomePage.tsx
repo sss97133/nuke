@@ -2132,6 +2132,9 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   const canvasMakeNodes = useMemo(() => (canvasMode && levelType === 'families' && brandsData
     ? brandsData.filter((n) => n.count > 0 && (basis === 'bat12' ? n.usd_12m ?? 0 : n.usd ?? n.value) > 0) : null),
   [canvasMode, levelType, brandsData, basis]);
+  // Each make's own move for the canvas headers: the same call the flat Makes tiles and the callouts use.
+  const canvasMoves = useMemo(() => (brandsData ? Object.fromEntries(brandsData.map((n) => [n.name, tileMove(n)])) : undefined),
+    [brandsData, tileMove]);
   const shownCallouts = useMemo(() => (canvasMakeNodes ? callouts(canvasMakeNodes, tileMove, gateMin) : mapCallouts),
     [canvasMakeNodes, mapCallouts, tileMove, gateMin]);
   // The clock of the counts the tiles color by: the brand or family reader's own as_of at 12 months, the movers
@@ -3051,6 +3054,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           {canvasMode && dims.w > 0 ? (
             <BrandFamilyMap width={dims.w} height={dims.h} baseline={baseline} basis={basis}
               focusMake={levelType === 'families' ? currentLevel.make ?? null : null}
+              makeMoves={canvasMoves}
               onFocusChange={onCanvasFocus}
               familyMoves={horizon === '1y' && !isCustomBase ? undefined : moversData?.family_moves}
               gateMin={gateMin}
