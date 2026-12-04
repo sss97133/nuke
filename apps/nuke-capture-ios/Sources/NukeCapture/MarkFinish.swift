@@ -3,13 +3,15 @@
 // accelerometer run... the blue should not even really be an option... the vector assets should never have
 // legibility issues".
 //
-// A mark is a mask, never its own colours. The mask is filled with chrome (a sky band, a horizon line, a ground band)
-// in one of two tones, and carries an edge of the opposite tone cut from the same mask, so the body or the edge
-// reads on any ground. The horizon and a highlight follow how the phone is held (FoilLight, the card foil's motion
-// source); they rest under Reduce Motion, in Low Power Mode and on small marks.
+// A mark is a mask, never its own colours. The mask is filled with chrome: a sky band, a hard horizon line and a
+// ground band, per line of lettering. Over a plain light or dark surface the whole body is the opposite tone. Over a
+// photograph, or where nothing is said, the body is a mirror: a light sky over a dark, warm ground, so one half of
+// it reads on any ground, inside a thin dark keyline with a bright specular edge at the top left. The horizon and a
+// highlight follow how the phone is held (FoilLight, the card foil's motion source); they rest under Reduce Motion,
+// in Low Power Mode and on small marks.
 //
 // The numbers here are relative luminances (0 black ... 1 white, linear light). The legibility rule is held by
-// MarkFinishTests: at every ground luminance the body or the edge keeps 3:1 against the ground.
+// MarkFinishTests: at every ground luminance the body, one of its bands, or the keyline keeps 3:1 against the ground.
 
 import SwiftUI
 import UIKit
@@ -48,7 +50,7 @@ private struct MarkGroundFollowsScheme: ViewModifier {
 
 /// One chrome tone and its edge, as luminances.
 struct MarkFinish: Equatable, Sendable {
-    enum Tone: Equatable, Sendable { case light, dark }
+    enum Tone: Equatable, Sendable { case light, dark, mirror }
     let tone: Tone
     /// The sky band: the mask's top edge, and its brightest just above the horizon.
     let skyTop: Double
@@ -56,33 +58,51 @@ struct MarkFinish: Equatable, Sendable {
     /// The ground band: just under the horizon, and the mask's bottom edge.
     let groundHigh: Double
     let groundLow: Double
-    /// The horizon line: a thin accent, dark on light chrome and a glint on dark chrome.
+    /// The horizon line: a thin hard accent, dark on light chrome and a glint on dark chrome.
     let horizon: Double
-    /// The edge cut from the same mask, in the opposite tone.
+    /// The keyline cut from the same mask, all the way round.
     let edge: Double
     /// How strong the moving highlight is (white, 0...1).
     let highlight: Double
+    /// The bright bevel edge at the top left, inside the keyline. Nil where the finish has none.
+    var specular: Double? = nil
+    /// How warm the ground band is (0 neutral ... 1): the bounce of what the mark stands on. The sky stays neutral.
+    var warmth: Double = 0
 
-    /// Reads on dark grounds by its body and on light grounds by its dark edge.
-    static let lightChrome = MarkFinish(tone: .light, skyTop: 0.78, skyLow: 0.97, groundHigh: 0.62, groundLow: 0.86,
+    /// Over a plain dark surface: the whole body is light.
+    static let lightChrome = MarkFinish(tone: .light, skyTop: 0.78, skyLow: 0.97, groundHigh: 0.58, groundLow: 0.86,
                                         horizon: 0.10, edge: 0.02, highlight: 0.9)
-    /// Reads on light grounds by its body and on dark grounds by its light edge.
+    /// Over a plain light surface: the whole body is dark.
     static let darkChrome = MarkFinish(tone: .dark, skyTop: 0.012, skyLow: 0.05, groundHigh: 0.008, groundLow: 0.04,
-                                       horizon: 0.45, edge: 0.95, highlight: 0.3)
+                                       horizon: 0.20, edge: 0.95, highlight: 0.3)
+    /// Over a photograph or an unknown ground: a mirror. The sky band reads on dark grounds, the ground band on
+    /// light ones (every stop of it is 3:1 or more against white), and the keyline in between.
+    static let chrome = MarkFinish(tone: .mirror, skyTop: 0.60, skyLow: 0.97, groundHigh: 0.03, groundLow: 0.26,
+                                   horizon: 0.012, edge: 0.012, highlight: 0.9, specular: 0.98, warmth: 0.5)
 
+    var skyBand: [Double] { [skyTop, skyLow] }
+    var groundBand: [Double] { [groundHigh, groundLow] }
     /// The bands that make up the mark's area. The horizon line and the highlight are thin accents and are left out.
-    var bands: [Double] { [skyTop, skyLow, groundHigh, groundLow] }
+    var bands: [Double] { skyBand + groundBand }
 
     /// The body's worst contrast against a ground: the band closest to the ground's luminance.
     func bodyContrast(onGround ground: Double) -> Double {
         bands.map { MarkFinishRule.contrast($0, ground) }.min() ?? 1
     }
 
+    /// The better half of the body against a ground, with no edge: the sky band's worst stop or the ground band's.
+    func bandContrast(onGround ground: Double) -> Double {
+        func worst(_ band: [Double]) -> Double { band.map { MarkFinishRule.contrast($0, ground) }.min() ?? 1 }
+        return max(worst(skyBand), worst(groundBand))
+    }
+
+    /// The keyline against a ground. The specular edge covers half the outline and is not counted.
     func edgeContrast(onGround ground: Double) -> Double { MarkFinishRule.contrast(edge, ground) }
 
-    /// What the eye gets on this ground: the body, or failing that the edge.
+    /// What the eye gets on this ground: the whole body (a mirror: its better half), or failing that the keyline.
     func legibility(onGround ground: Double) -> Double {
-        max(bodyContrast(onGround: ground), edgeContrast(onGround: ground))
+        max(tone == .mirror ? bandContrast(onGround: ground) : bodyContrast(onGround: ground),
+            edgeContrast(onGround: ground))
     }
 }
 
@@ -105,10 +125,14 @@ enum MarkFinishRule {
         groundLuminance >= turn ? .darkChrome : .lightChrome
     }
 
-    /// The finish for what the call site said about its ground. A photograph and an unknown ground take light chrome
-    /// with its dark edge: the outlined-caption method, which reads on any ground.
+    /// The finish for what the call site said about its ground. A photograph and an unknown ground take the mirror,
+    /// which reads on any ground.
     static func finish(for ground: MarkGround) -> MarkFinish {
-        ground == .light ? .darkChrome : .lightChrome
+        switch ground {
+        case .light: return .darkChrome
+        case .dark: return .lightChrome
+        case .photo, .unknown: return .chrome
+        }
     }
 
     /// Whether the reflection follows the phone.
@@ -116,9 +140,10 @@ enum MarkFinishRule {
         height >= movingHeight && !reduceMotion && !held
     }
 
-    /// Where the horizon sits down the mark (0 top ... 1 bottom) for a light position (FoilLight.vector, -1.4...1.4).
+    /// Where the horizon sits down a line of the mark (0 top ... 1 bottom) for a light position (FoilLight.vector,
+    /// -1.4...1.4). At rest it is a little under the middle.
     static func horizon(light: CGPoint) -> Double {
-        min(0.72, max(0.28, 0.5 + Double(light.y) * 0.14))
+        min(0.72, max(0.28, 0.55 + Double(light.y) * 0.14))
     }
 
     /// Where the highlight crosses the mark (0 leading ... 1 trailing) for a light position.
@@ -126,26 +151,29 @@ enum MarkFinishRule {
         min(1.1, max(-0.1, 0.5 + Double(light.x) * 0.36))
     }
 
-    /// The edge's reach in points for a mark of this height: a hairline that grows with the mark.
+    /// The keyline's reach in points for a mark of this height: a hairline that grows with the mark.
     static func edgeWidth(height: CGFloat) -> CGFloat {
-        min(1.5, max(0.5, height / 22))
+        min(1.0, max(0.5, height / 30))
     }
 
     // MARK: Minimum size
 
-    /// The least a mark's thin strokes may render, in points: a pixel and a half on a 2x screen. On a named ground
-    /// the body carries the contrast and this is the whole rule.
+    /// The least a mark's thin strokes, and the spaces between them, may render, in points: a pixel and a half on a
+    /// 2x screen. On a named ground the body carries the contrast and this is the whole rule.
     static let minStroke = 0.75
-    /// On a photograph or an unknown ground the edge may carry the contrast, and it sits on both sides of every
-    /// stroke: a stroke must be at least this many times the edge's reach, or the edge is most of what is drawn.
+    /// On a photograph or an unknown ground the keyline sits on both sides of every stroke and in every space: each
+    /// must be at least this many times the keyline's reach, or the keyline is most of what is drawn.
     static let strokePerEdge = 1.5
-    /// The thin stroke of the bold system face per point of font size (MarkFinishTests measures every make's name).
+    /// The name face (nameFont): its thin stroke, its tight spaces and its capital height, per point of font size.
+    /// MarkFinishTests measures every make's name against the first two.
     static let textThinStroke = 0.095
+    static let textThinGap = 0.07
+    static let textCapHeight: CGFloat = 0.70
     /// The font size of a name set in place of a mark, per point of the mark's height.
     static let textSizePerHeight: CGFloat = 0.9
 
-    /// The least thin stroke, in points, for a mark or a name drawn `height` tall on this ground.
-    static func minimumStroke(height: CGFloat, ground: MarkGround) -> Double {
+    /// The least thin stroke, and the least space, in points, for lettering `height` tall on this ground.
+    static func minimum(height: CGFloat, ground: MarkGround) -> Double {
         if ground == .light || ground == .dark { return minStroke }
         return max(minStroke, strokePerEdge * Double(edgeWidth(height: height)))
     }
@@ -161,38 +189,71 @@ enum MarkFinishRule {
         return textWidth > 0 ? min(size, maxWidth / textWidth) : size
     }
 
-    /// How a make is printed in a box: its vector when the vector's thin strokes render at the minimum or more; else
-    /// its name in the same chrome when the name's strokes do; else its name as plain text in the line's own style.
-    /// (The catalogue holds one form per make, so there is no compact mark to step down to.)
-    static func form(thinStroke: Double?, aspect: CGFloat, textWidth: CGFloat, height: CGFloat, maxWidth: CGFloat,
-                     ground: MarkGround) -> MarkForm {
+    /// How a make is printed in a box: its vector when the vector's thin strokes and tight spaces both render at
+    /// the minimum or more; else its name in the same chrome when the name's do; else its name as plain text in the
+    /// line's own style. (The catalogue holds one form per make, so there is no compact mark to step down to.)
+    static func form(thinStroke: Double?, thinGap: Double?, aspect: CGFloat, textWidth: CGFloat, height: CGFloat,
+                     maxWidth: CGFloat, ground: MarkGround) -> MarkForm {
         let drawn = renderedHeight(height: height, maxWidth: maxWidth, aspect: aspect)
-        if let thinStroke, thinStroke * Double(drawn) >= minimumStroke(height: drawn, ground: ground) {
+        let least = minimum(height: drawn, ground: ground)
+        if let thinStroke, thinStroke * Double(drawn) >= least, (thinGap ?? .infinity) * Double(drawn) >= least {
             return .vector(height: drawn)
         }
         let size = textSize(height: height, maxWidth: maxWidth, textWidth: textWidth)
-        if textThinStroke * Double(size) >= minimumStroke(height: size, ground: ground) { return .chromeText(size: size) }
+        let leastText = minimum(height: size * textCapHeight, ground: ground)
+        if textThinStroke * Double(size) >= leastText, textThinGap * Double(size) >= leastText {
+            return .chromeText(size: size)
+        }
         return .plainText
     }
 
-    /// The width of a name in the bold system face per point of font size. Measured at the smallest size a chrome
-    /// name is set at (minStroke / textThinStroke, about 8 pt), where the system face is spaced widest, so the name
-    /// fits its box at every larger size too.
-    static func textWidth(_ label: String) -> CGFloat {
-        let size = CGFloat(minStroke / textThinStroke)
-        return (label as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .bold)]).width / size
+    /// The face a name is set in when it stands in for a mark: the app's headline face (rounded, bold).
+    static func nameFont(size: CGFloat) -> UIFont {
+        let base = UIFont.systemFont(ofSize: size, weight: .bold)
+        return base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? base
     }
 
-    /// The chrome's stops down the mark.
-    static func stops(_ finish: MarkFinish, horizon h: Double) -> [(luminance: Double, at: Double)] {
-        let line = 0.035
-        return [
-            (finish.skyTop, 0),
-            (finish.skyLow, max(0, h - line)),
-            (finish.horizon, h),
-            (finish.groundHigh, min(1, h + line)),
-            (finish.groundLow, 1),
-        ]
+    /// The width of a name in the name face per point of font size. Measured at the smallest size a chrome name is
+    /// set at (minStroke / textThinGap), where the system face is spaced widest, so the name fits its box at every
+    /// larger size too.
+    static func textWidth(_ label: String) -> CGFloat {
+        let size = CGFloat(minStroke / min(textThinStroke, textThinGap))
+        return (label as NSString).size(withAttributes: [.font: nameFont(size: size)]).width / size
+    }
+
+    // MARK: Colour
+
+    /// The horizon line's thickness, as a share of a line of lettering.
+    static let horizonLine = 0.07
+
+    /// The chrome's stops down the mark: for each line of lettering a sky, a hard horizon and a ground. The horizon
+    /// is a step, not a ramp. `ground` marks the stops that take the finish's warmth.
+    static func stops(_ finish: MarkFinish, horizon h: Double, lines: [MarkLine] = [])
+        -> [(luminance: Double, at: Double, ground: Bool)] {
+        let spans = lines.isEmpty ? [MarkLine(top: 0, bottom: 1)] : lines
+        let half = horizonLine / 2
+        return spans.flatMap { span -> [(luminance: Double, at: Double, ground: Bool)] in
+            func at(_ t: Double) -> Double {
+                min(1, max(0, span.top + min(1, max(0, t)) * (span.bottom - span.top)))
+            }
+            return [
+                (finish.skyTop, at(0), false),
+                (finish.skyLow, at(h - half), false),
+                (finish.horizon, at(h - half), false),
+                (finish.horizon, at(h + half), false),
+                (finish.groundHigh, at(h + half), true),
+                (finish.groundLow, at(1), true),
+            ]
+        }
+    }
+
+    /// Linear-light RGB of the given relative luminance, leaning warm by `warmth` (0 is neutral grey). The lean
+    /// moves red up and blue down and keeps the luminance.
+    static func tint(luminance: Double, warmth: Double) -> (r: Double, g: Double, b: Double) {
+        let l = min(1, max(0, luminance))
+        let r = 1 + 0.30 * warmth, b = 1 - 0.50 * warmth
+        let k = l / (0.2126 * r + 0.7152 + 0.0722 * b)
+        return (min(1, k * r), min(1, k), min(1, k * b))
     }
 }
 
@@ -212,11 +273,19 @@ enum MarkMask: Equatable, Sendable {
 /// A mask drawn in chrome at whatever size its parent gives it (an asset keeps its own shape).
 struct MarkChrome: View {
     let shape: MarkMask
-    /// The mark's printed height, which sets the edge's width and whether the reflection moves.
+    /// The mark's printed height, which sets whether the reflection moves.
     let height: CGFloat
+    /// The height of the lettering, which sets the keyline's reach: the mark's height, or a name's capital height.
+    let lettering: CGFloat
+    /// The mark's lines of lettering (MarkGeometry.lines); empty for one line.
+    let lines: [MarkLine]
 
-    init(asset: String, height: CGFloat) { shape = .asset(asset); self.height = height }
-    init(text: String, size: CGFloat) { shape = .text(text, size: size); height = size }
+    init(asset: String, height: CGFloat, lines: [MarkLine] = []) {
+        shape = .asset(asset); self.height = height; lettering = height; self.lines = lines
+    }
+    init(text: String, size: CGFloat) {
+        shape = .text(text, size: size); height = size; lettering = size * MarkFinishRule.textCapHeight; lines = []
+    }
 
     @Environment(\.markGround) private var ground
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -229,18 +298,28 @@ struct MarkChrome: View {
         let held = FoilGalleryView.debugLight
         let follows = MarkFinishRule.follows(height: height, reduceMotion: reduceMotion, held: held != nil)
         let light = held ?? (follows ? tilt.vector : FoilLight.rest)
-        let reach = MarkFinishRule.edgeWidth(height: height)
+        let reach = MarkFinishRule.edgeWidth(height: lettering)
         ZStack {
-            // The edge: the same mask, set out in eight directions under the body. Not a shadow.
+            // The keyline: the same mask, set out in eight directions under the body. Not a shadow.
             ForEach(0..<8, id: \.self) { i in
                 let a = Double(i) * .pi / 4
                 mask.foregroundStyle(Self.grey(finish.edge))
                     .offset(x: cos(a) * reach, y: sin(a) * reach)
             }
+            // The bevel: a bright edge to the left, the top left and the top, half as far out, so the keyline
+            // shows whole only at the bottom right.
+            if let specular = finish.specular {
+                ForEach(4..<7, id: \.self) { i in
+                    let a = Double(i) * .pi / 4
+                    mask.foregroundStyle(Self.grey(specular))
+                        .offset(x: cos(a) * reach / 2, y: sin(a) * reach / 2)
+                }
+            }
             mask.foregroundStyle(.clear)
                 .overlay {
                     ZStack {
-                        LinearGradient(stops: Self.gradient(finish, light: light), startPoint: .top, endPoint: .bottom)
+                        LinearGradient(stops: Self.gradient(finish, light: light, lines: lines),
+                                       startPoint: .top, endPoint: .bottom)
                         LinearGradient(stops: Self.highlight(finish, light: light),
                                        startPoint: UnitPoint(x: 0, y: 0.15), endPoint: UnitPoint(x: 1, y: 0.85))
                     }
@@ -256,13 +335,13 @@ struct MarkChrome: View {
         case .asset(let asset):
             Image(asset).renderingMode(.template).resizable().scaledToFit()
         case .text(let label, let size):
-            Text(label).font(.system(size: size, weight: .bold)).lineLimit(1).fixedSize() // native-first-allow: a name standing in for a vector is sized by the mark's box, as the vector is
+            Text(label).font(.system(size: size, weight: .bold, design: .rounded)).lineLimit(1).fixedSize() // native-first-allow: a name standing in for a vector is sized by the mark's box, as the vector is
         }
     }
 
-    static func gradient(_ finish: MarkFinish, light: CGPoint) -> [Gradient.Stop] {
-        MarkFinishRule.stops(finish, horizon: MarkFinishRule.horizon(light: light))
-            .map { Gradient.Stop(color: grey($0.luminance), location: $0.at) }
+    static func gradient(_ finish: MarkFinish, light: CGPoint, lines: [MarkLine] = []) -> [Gradient.Stop] {
+        MarkFinishRule.stops(finish, horizon: MarkFinishRule.horizon(light: light), lines: lines)
+            .map { Gradient.Stop(color: colour($0.luminance, warmth: $0.ground ? finish.warmth : 0), location: $0.at) }
     }
 
     static func highlight(_ finish: MarkFinish, light: CGPoint) -> [Gradient.Stop] {
@@ -276,9 +355,12 @@ struct MarkChrome: View {
     }
 
     /// A neutral grey of the given relative luminance (sRGB transfer).
-    static func grey(_ luminance: Double) -> Color {
-        let l = min(1, max(0, luminance))
-        let v = l <= 0.0031308 ? 12.92 * l : 1.055 * pow(l, 1 / 2.4) - 0.055
-        return Color(white: v) // native-first-allow: the chrome finish's stops are the luminances MarkFinishTests holds
+    static func grey(_ luminance: Double) -> Color { colour(luminance, warmth: 0) }
+
+    /// A colour of the given relative luminance, leaning warm by `warmth` (MarkFinishRule.tint, sRGB transfer).
+    static func colour(_ luminance: Double, warmth: Double) -> Color {
+        func encoded(_ l: Double) -> Double { l <= 0.0031308 ? 12.92 * l : 1.055 * pow(l, 1 / 2.4) - 0.055 }
+        let t = MarkFinishRule.tint(luminance: luminance, warmth: warmth)
+        return Color(red: encoded(t.r), green: encoded(t.g), blue: encoded(t.b)) // native-first-allow: the chrome finish's stops are the luminances MarkFinishTests holds
     }
 }

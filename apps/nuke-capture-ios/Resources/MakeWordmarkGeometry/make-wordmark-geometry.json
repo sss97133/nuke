@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 1,
-  "about": "Each bundled make wordmark's thin stroke as a fraction of the mark's height, measured from its mask by MarkGeometry.measure (nine tenths of the ink is in strokes at least this wide, across or down). MakeIdentityView multiplies it by the height it draws at and steps down to the make's name under MarkFinishRule's minimum. MarkFinishTests re-measures every mask and fails when a row is more than one pixel off; a make with no row is measured when first drawn.",
+  "schemaVersion": 2,
+  "about": "Each bundled make wordmark's geometry, measured from its mask by MarkGeometry.measure at measuredHeight pixels tall, as fractions of the mark's height. thinStroke: nine tenths of the ink is in strokes at least this wide, across or down. thinGap: nine tenths of the space between strokes (counters and letter gaps, wherever ink bounds both ends) is at least this wide. lines: the top and bottom of each line of lettering, for marks that blank rows split into more than one. MakeIdentityView multiplies the two widths by the height it draws at and steps down to the make's name under MarkFinishRule's minimum; the chrome gives each line its own horizon. MarkFinishTests re-measures every mask and fails when a figure is more than one pixel off; a make with no row is measured when first drawn.",
   "measuredHeight": 96,
   "thinShare": 0.1,
   "thinStroke": {
@@ -38,5 +38,63 @@
     "toyota": 0.1667,
     "volkswagen": 0.1562,
     "volvo": 0.1354
+  },
+  "thinGap": {
+    "acura": 0.1562,
+    "alfa-romeo": 0.0833,
+    "aston-martin": 0.2292,
+    "audi": 0.2083,
+    "bentley": 0.2188,
+    "buick": 0.2708,
+    "cadillac": 0.4062,
+    "chevrolet": 0.1771,
+    "chrysler": 0.2708,
+    "dodge": 0.1458,
+    "ferrari": 0.0938,
+    "ford": 0.1042,
+    "gmc": 0.1562,
+    "honda": 0.1979,
+    "hummer": 0.0521,
+    "jaguar": 0.4271,
+    "jeep": 0.0729,
+    "land-rover": 0.0312,
+    "lexus": 0.1875,
+    "lincoln": 0.4375,
+    "lotus": 0.2083,
+    "maserati": 0.25,
+    "mazda": 0.0938,
+    "mercedes-benz": 0.1667,
+    "mini": 0.1458,
+    "mitsubishi": 0.0521,
+    "nissan": 0.1458,
+    "porsche": 0.1979,
+    "rolls-royce": 0.0938,
+    "subaru": 0.125,
+    "tesla": 0.1875,
+    "toyota": 0.2292,
+    "volkswagen": 0.2083,
+    "volvo": 0.2083
+  },
+  "lines": {
+    "mitsubishi": [
+      [
+        0.0104,
+        0.4375
+      ],
+      [
+        0.5625,
+        0.9896
+      ]
+    ],
+    "rolls-royce": [
+      [
+        0.0104,
+        0.5521
+      ],
+      [
+        0.8021,
+        0.9896
+      ]
+    ]
   }
 }

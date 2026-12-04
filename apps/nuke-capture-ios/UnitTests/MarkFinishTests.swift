@@ -37,16 +37,61 @@ final class MarkFinishTests: XCTestCase {
         XCTAssertEqual(MarkFinishRule.finish(groundLuminance: 1), .darkChrome)
     }
 
-    /// With nothing said about the ground, and over a photograph, the mark is light chrome with its dark edge.
+    /// With nothing said about the ground, and over a photograph, the mark is the mirror inside its keyline.
     func testTheDefaultAndPhotoFinishReadOnEveryGround() {
         for ground in [MarkGround.unknown, .photo] {
             let finish = MarkFinishRule.finish(for: ground)
-            XCTAssertEqual(finish, .lightChrome)
+            XCTAssertEqual(finish, .chrome)
             for g in grounds {
                 XCTAssertGreaterThanOrEqual(finish.legibility(onGround: g), MarkFinishRule.floor, "\(ground) on ground \(g)")
             }
         }
         XCTAssertEqual(EnvironmentValues().markGround, .unknown)
+    }
+
+    /// The mirror's body reads with the keyline and the bevel taken away: on white by its ground band (every stop of
+    /// it, not only the horizon line), on black by its sky band.
+    func testTheMirrorBodyReadsWithoutItsEdge() {
+        let mirror = MarkFinish.chrome
+        for stop in mirror.groundBand {
+            XCTAssertGreaterThanOrEqual(MarkFinishRule.contrast(stop, 1), MarkFinishRule.floor, "ground stop \(stop) on white")
+        }
+        XCTAssertGreaterThanOrEqual(MarkFinishRule.contrast(mirror.horizon, 1), MarkFinishRule.floor)
+        for stop in mirror.skyBand {
+            XCTAssertGreaterThanOrEqual(MarkFinishRule.contrast(stop, 0), MarkFinishRule.floor, "sky stop \(stop) on black")
+        }
+        XCTAssertGreaterThanOrEqual(mirror.bandContrast(onGround: 1), MarkFinishRule.floor)
+        XCTAssertGreaterThanOrEqual(mirror.bandContrast(onGround: 0), MarkFinishRule.floor)
+        // The ground band is under the horizon, which rests a little below the middle and never leaves the mark.
+        XCTAssertEqual(MarkFinishRule.horizon(light: .zero), 0.55, accuracy: 0.0001)
+        // The specular edge is half an outline and is not what the every-ground rule counts.
+        XCTAssertEqual(mirror.edgeContrast(onGround: 1), MarkFinishRule.contrast(mirror.edge, 1))
+    }
+
+    /// The horizon is a step: the sky's last stop and the horizon's first share a location, and so do the horizon's
+    /// last and the ground's first. A mark of two lines gets a sky, a horizon and a ground in each.
+    func testTheHorizonIsHardAndEachLineHasItsOwn() {
+        let one = MarkFinishRule.stops(.chrome, horizon: 0.55)
+        XCTAssertEqual(one.count, 6)
+        XCTAssertEqual(one[1].at, one[2].at); XCTAssertEqual(one[3].at, one[4].at)
+        XCTAssertEqual(one[3].at - one[2].at, MarkFinishRule.horizonLine, accuracy: 0.0001)
+        XCTAssertEqual(one.map(\.ground), [false, false, false, false, true, true])
+        let two = MarkFinishRule.stops(.chrome, horizon: 0.55, lines: [MarkLine(top: 0, bottom: 0.4), MarkLine(top: 0.6, bottom: 1)])
+        XCTAssertEqual(two.count, 12)
+        XCTAssertEqual(two.map(\.at), two.map(\.at).sorted())
+        XCTAssertEqual(two[5].at, 0.4, accuracy: 0.0001); XCTAssertEqual(two[6].at, 0.6, accuracy: 0.0001)
+        XCTAssertEqual(two[8].at, 0.6 + 0.4 * (0.55 - MarkFinishRule.horizonLine / 2), accuracy: 0.0001)
+    }
+
+    /// The ground band's warmth keeps the luminance the contrast rule is stated in.
+    func testWarmthKeepsTheLuminance() {
+        for l in MarkFinish.chrome.groundBand + [MarkFinish.chrome.horizon, 0.5] {
+            let t = MarkFinishRule.tint(luminance: l, warmth: MarkFinish.chrome.warmth)
+            XCTAssertEqual(0.2126 * t.r + 0.7152 * t.g + 0.0722 * t.b, l, accuracy: 0.0005)
+            XCTAssertGreaterThan(t.r, t.g); XCTAssertGreaterThan(t.g, t.b)
+        }
+        let grey = MarkFinishRule.tint(luminance: 0.4, warmth: 0)
+        XCTAssertEqual(grey.r, 0.4, accuracy: 0.0001); XCTAssertEqual(grey.b, 0.4, accuracy: 0.0001)
     }
 
     func testNamedGroundsTakeTheOppositeTone() {
@@ -179,39 +224,67 @@ final class MarkFinishTests: XCTestCase {
 
     private func label(_ entry: MakeWordmarkCatalogue.Entry) -> String { entry.brand ?? entry.key }
 
-    func testMeasureFindsTheThinStroke() throws {
-        // A 6 px bar (240 px of ink) and a 2 px bar (80 px): a quarter of the ink is 2 px wide.
+    /// The name face's figures, restated: thin stroke, tight space and capital height per point of font size.
+    static let nameStroke = 0.095, nameGap = 0.07, nameCap: CGFloat = 0.70
+
+    func testMeasureFindsTheThinStrokeTheTightSpaceAndTheLines() throws {
+        // A 6 px bar (240 px of ink): one line, no space bounded by ink.
         let w = 40, h = 20
         var ink = [Bool](repeating: false, count: w * h)
         for y in 2..<8 { for x in 0..<w { ink[y * w + x] = true } }
-        XCTAssertEqual(try XCTUnwrap(MarkGeometry.measure(ink: ink, width: w, height: h)).thinStroke, 0.3, accuracy: 0.0001)
+        let one = try XCTUnwrap(MarkGeometry.measure(ink: ink, width: w, height: h))
+        XCTAssertEqual(one.thinStroke, 0.3, accuracy: 0.0001)
+        XCTAssertNil(one.thinGap)
+        XCTAssertEqual(one.lines, [])
+        // Add a 2 px bar (80 px) four rows under it: a quarter of the ink is 2 px wide, the space between is 4 px,
+        // and the mark has two lines.
         for y in 12..<14 { for x in 0..<w { ink[y * w + x] = true } }
-        XCTAssertEqual(try XCTUnwrap(MarkGeometry.measure(ink: ink, width: w, height: h)).thinStroke, 0.1, accuracy: 0.0001)
+        let two = try XCTUnwrap(MarkGeometry.measure(ink: ink, width: w, height: h))
+        XCTAssertEqual(two.thinStroke, 0.1, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(two.thinGap), 0.2, accuracy: 0.0001)
+        XCTAssertEqual(two.lines, [MarkLine(top: 0.1, bottom: 0.4), MarkLine(top: 0.6, bottom: 0.7)])
+        // A 3 px slot cut through the thick bar is the tight space now (30 px of 3-wide against 160 px of 4-wide).
+        for y in 2..<8 { for x in 10..<13 { ink[y * w + x] = false } }
+        // ... but only where ink bounds both ends: the slot is open to the top, closed across.
+        XCTAssertEqual(try XCTUnwrap(MarkGeometry.measure(ink: ink, width: w, height: h)?.thinGap), 0.15, accuracy: 0.0001)
         XCTAssertNil(MarkGeometry.measure(ink: [Bool](repeating: false, count: w * h), width: w, height: h))
     }
 
     func testStoredGeometryIsTheMasksOwn() throws {
         let entries = MakeWordmarkCatalogue.allEntries
         XCTAssertEqual(entries.count, 34)
-        let pixel = 1.0 / Double(MarkGeometry.measuredHeight)
+        XCTAssertEqual(MarkGeometry.stored.count, 34)
+        let pixel = 1.0 / Double(MarkGeometry.measuredHeight) + 0.0001
         for entry in entries {
             let image = try XCTUnwrap(UIImage(named: entry.asset), "\(entry.key) has no asset")
             let measured = try XCTUnwrap(MarkGeometry.measure(image: image), "\(entry.key) has no ink")
-            let stored = try XCTUnwrap(MarkGeometry.stored[entry.key], "\(entry.key) has no stored stroke")
-            XCTAssertEqual(stored, measured.thinStroke, accuracy: pixel + 0.0001, "\(entry.key): re-measure its mask")
+            let stored = try XCTUnwrap(MarkGeometry.stored[entry.key], "\(entry.key) has no stored row")
+            XCTAssertEqual(stored.thinStroke, measured.thinStroke, accuracy: pixel, "\(entry.key): re-measure its mask")
+            XCTAssertEqual(stored.thinGap ?? -1, measured.thinGap ?? -1, accuracy: pixel, "\(entry.key): re-measure its spaces")
+            XCTAssertEqual(stored.lines.count, measured.lines.count, "\(entry.key): re-measure its lines")
+            for (a, b) in zip(stored.lines, measured.lines) {
+                XCTAssertEqual(a.top, b.top, accuracy: pixel, entry.key); XCTAssertEqual(a.bottom, b.bottom, accuracy: pixel, entry.key)
+            }
         }
+        // The two-line lockups are the ones with lines.
+        XCTAssertEqual(MarkGeometry.stored.filter { !$0.value.lines.isEmpty }.keys.sorted(), ["mitsubishi", "rolls-royce"])
     }
 
-    func testTheBoldFaceKeepsItsThinStroke() throws {
-        let font = UIFont.systemFont(ofSize: 96, weight: .bold)
+    /// The name face keeps the stroke, the space and the capital height the rule states for it.
+    func testTheNameFaceKeepsItsFigures() throws {
+        let font = MarkFinishRule.nameFont(size: 96)
+        XCTAssertTrue(font.fontName.lowercased().contains("rounded"), font.fontName)
+        XCTAssertEqual(font.capHeight / 96, MarkFinishRule.textCapHeight, accuracy: 0.02)
         for entry in MakeWordmarkCatalogue.allEntries {
             let name = label(entry) as NSString
             let size = name.size(withAttributes: [.font: font])
             let image = UIGraphicsImageRenderer(size: size).image { _ in
                 name.draw(at: .zero, withAttributes: [.font: font, .foregroundColor: UIColor.black])
             }
-            let thin = try XCTUnwrap(MarkGeometry.measure(image: image)).thinStroke * Double(size.height) / 96
-            XCTAssertGreaterThanOrEqual(thin, MarkFinishRule.textThinStroke, "\(name) in bold has a thinner stroke")
+            let per = Double(size.height) / 96   // the measure is per image height; the rule is per font size
+            let measured = try XCTUnwrap(MarkGeometry.measure(image: image))
+            XCTAssertGreaterThanOrEqual(measured.thinStroke * per, MarkFinishRule.textThinStroke, "\(name): thinner stroke")
+            XCTAssertGreaterThanOrEqual((measured.thinGap ?? 1) * per, MarkFinishRule.textThinGap, "\(name): tighter space")
         }
     }
 
@@ -219,33 +292,38 @@ final class MarkFinishTests: XCTestCase {
         let grounds: [MarkGround] = [.light, .dark, .photo, .unknown]
         let luminances = [1.0, 0.2, 0.0]   // white, mid, black
         for entry in MakeWordmarkCatalogue.allEntries {
-            let thin = try XCTUnwrap(MarkGeometry.stored[entry.key], "\(entry.key) has no stored stroke")
+            let geometry = try XCTUnwrap(MarkGeometry.stored[entry.key], "\(entry.key) has no stored row")
+            let thin = geometry.thinStroke, gap = geometry.thinGap ?? .infinity
             let textWidth = MarkFinishRule.textWidth(label(entry))
             for size in Self.drawnSizes {
                 for ground in grounds {
                     let at = "\(entry.key) at \(size.site) (\(size.height)/\(size.maxWidth)) on \(ground)"
-                    // The minimum, restated: 0.75 pt; on an unnamed ground also 1.5 times the edge's reach.
+                    // The minimum, restated: 0.75 pt; on an unnamed ground also 1.5 times the keyline's reach.
                     func least(_ height: CGFloat) -> Double {
                         if ground == .light || ground == .dark { return 0.75 }
-                        return max(0.75, 1.5 * Double(min(1.5, max(0.5, height / 22))))
+                        return max(0.75, 1.5 * Double(min(1.0, max(0.5, height / 30))))
                     }
                     let drawn = min(size.height, size.maxWidth / entry.aspectRatio)
                     let textSize = min(size.height * 0.9, size.maxWidth / textWidth)
-                    let form = MarkFinishRule.form(thinStroke: thin, aspect: entry.aspectRatio, textWidth: textWidth,
+                    let vectorReads = thin * Double(drawn) >= least(drawn) && gap * Double(drawn) >= least(drawn)
+                    let nameReads = Self.nameStroke * Double(textSize) >= least(textSize * Self.nameCap)
+                        && Self.nameGap * Double(textSize) >= least(textSize * Self.nameCap)
+                    let form = MarkFinishRule.form(thinStroke: geometry.thinStroke, thinGap: geometry.thinGap,
+                                                   aspect: entry.aspectRatio, textWidth: textWidth,
                                                    height: size.height, maxWidth: size.maxWidth, ground: ground)
                     switch form {
                     case .vector(let height):
                         XCTAssertEqual(height, drawn, accuracy: 0.001, at)
-                        XCTAssertGreaterThanOrEqual(thin * Double(height), least(height), "\(at): vector under the minimum")
+                        XCTAssertTrue(vectorReads, "\(at): vector under the minimum")
                     case .chromeText(let points):
                         XCTAssertEqual(points, textSize, accuracy: 0.001, at)
-                        XCTAssertLessThan(thin * Double(drawn), least(drawn), "\(at): the vector reads and was not drawn")
-                        XCTAssertGreaterThanOrEqual(0.095 * Double(points), least(points), "\(at): chrome text under the minimum")
-                        let set = (label(entry) as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: points, weight: .bold)])
+                        XCTAssertFalse(vectorReads, "\(at): the vector reads and was not drawn")
+                        XCTAssertTrue(nameReads, "\(at): chrome name under the minimum")
+                        let set = (label(entry) as NSString).size(withAttributes: [.font: MarkFinishRule.nameFont(size: points)])
                         XCTAssertLessThanOrEqual(set.width, size.maxWidth + 0.5, "\(at): the name is wider than its box")
                     case .plainText:
-                        XCTAssertLessThan(thin * Double(drawn), least(drawn), "\(at): the vector reads and was not drawn")
-                        XCTAssertLessThan(0.095 * Double(textSize), least(textSize), "\(at): chrome text reads and was not drawn")
+                        XCTAssertFalse(vectorReads, "\(at): the vector reads and was not drawn")
+                        XCTAssertFalse(nameReads, "\(at): the chrome name reads and was not drawn")
                     }
                     guard form != .plainText else { continue }   // plain text takes the line's own style
                     let finish = MarkFinishRule.finish(for: ground)
@@ -257,28 +335,46 @@ final class MarkFinishTests: XCTestCase {
         }
     }
 
-    func testThinMarksStepDownAtTheHeroSize() throws {
-        func form(_ key: String, _ ground: MarkGround = .unknown) throws -> MarkForm {
+    func testThinAndCrampedMarksStepDown() throws {
+        func form(_ key: String, _ ground: MarkGround = .unknown, height: CGFloat = 22, maxWidth: CGFloat = 150) throws -> MarkForm {
             let entry = try XCTUnwrap(MakeWordmarkCatalogue.entry(for: key))
-            return MarkFinishRule.form(thinStroke: MarkGeometry.stored[entry.key], aspect: entry.aspectRatio,
-                                       textWidth: MarkFinishRule.textWidth(label(entry)), height: 22, maxWidth: 150,
-                                       ground: ground)
+            let geometry = MarkGeometry.stored[entry.key]
+            return MarkFinishRule.form(thinStroke: geometry?.thinStroke, thinGap: geometry?.thinGap,
+                                       aspect: entry.aspectRatio, textWidth: MarkFinishRule.textWidth(label(entry)),
+                                       height: height, maxWidth: maxWidth, ground: ground)
         }
-        for key in ["land-rover", "rolls-royce", "mercedes-benz", "alfa-romeo", "aston-martin"] {
-            guard case .chromeText = try form(key) else { return XCTFail("\(key) is not set as chrome text at 22/150") }
+        // The vehicle title's size, default ground: the hairline marks are set as chrome names.
+        for key in ["land-rover", "rolls-royce", "mercedes-benz"] {
+            guard case .chromeText = try form(key) else { return XCTFail("\(key) is not set as a chrome name at 22/150") }
         }
-        for key in ["ford", "toyota", "chevrolet", "maserati"] {
+        for key in ["ford", "toyota", "chevrolet", "maserati", "alfa-romeo", "mitsubishi", "hummer"] {
             guard case .vector = try form(key) else { return XCTFail("\(key) lost its vector at 22/150") }
         }
-        // On a named ground the body carries the contrast, so only the finest marks step down.
+        // The filter chip's size: Mitsubishi's and Hummer's letters close up (their strokes are heavy enough), and
+        // both are set as names; two points taller and they are drawn again. Ford's script keeps its vector.
+        for key in ["mitsubishi", "hummer"] {
+            let geometry = try XCTUnwrap(MarkGeometry.stored[key])
+            XCTAssertGreaterThanOrEqual(geometry.thinStroke * 14, 0.75, "\(key)'s strokes pass at 14 pt")
+            XCTAssertLessThan(try XCTUnwrap(geometry.thinGap) * 14, 0.75, "\(key)'s spaces fail at 14 pt")
+            for ground in [MarkGround.unknown, .light] {
+                guard case .chromeText = try form(key, ground, height: 14, maxWidth: 90) else {
+                    return XCTFail("\(key) kept a cramped vector at 14/90 on \(ground)")
+                }
+            }
+            guard case .vector = try form(key, height: 16, maxWidth: 100) else { return XCTFail("\(key) lost its vector at 16/100") }
+        }
+        guard case .vector = try form("ford", height: 14, maxWidth: 90) else { return XCTFail("ford lost its vector at 14/90") }
+        // On a named ground the same two hairline marks step down at the title's size.
         for key in ["land-rover", "rolls-royce"] {
             guard case .chromeText = try form(key, .light) else { return XCTFail("\(key) kept its vector on a light ground") }
         }
-        for key in ["mercedes-benz", "alfa-romeo", "aston-martin"] {
-            guard case .vector = try form(key, .dark) else { return XCTFail("\(key) lost its vector on a dark ground") }
-        }
         // No measurement, no vector.
-        XCTAssertEqual(MarkFinishRule.form(thinStroke: nil, aspect: 5, textWidth: 4, height: 22, maxWidth: 150, ground: .light),
+        XCTAssertEqual(MarkFinishRule.form(thinStroke: nil, thinGap: nil, aspect: 5, textWidth: 4, height: 22, maxWidth: 150, ground: .light),
+                       .chromeText(size: 19.8))
+        // A mark with no bounded space is held by its strokes alone.
+        XCTAssertEqual(MarkFinishRule.form(thinStroke: 0.2, thinGap: nil, aspect: 5, textWidth: 4, height: 22, maxWidth: 150, ground: .unknown),
+                       .vector(height: 22))
+        XCTAssertEqual(MarkFinishRule.form(thinStroke: 0.2, thinGap: 0.02, aspect: 5, textWidth: 4, height: 22, maxWidth: 150, ground: .unknown),
                        .chromeText(size: 19.8))
     }
 }

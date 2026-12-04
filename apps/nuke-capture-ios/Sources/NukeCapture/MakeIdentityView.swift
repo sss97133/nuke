@@ -37,12 +37,13 @@ struct MakeIdentityView: View {
     var body: some View {
         Group {
             if let entry, UIImage(named: entry.asset) != nil {
-                // The mark's own strokes decide whether it is drawn at this size (MarkFinishRule.form).
-                switch MarkFinishRule.form(thinStroke: MarkGeometry.of(key: entry.key, asset: entry.asset)?.thinStroke,
+                // The mark's own strokes and spaces decide whether it is drawn at this size (MarkFinishRule.form).
+                let geometry = MarkGeometry.of(key: entry.key, asset: entry.asset)
+                switch MarkFinishRule.form(thinStroke: geometry?.thinStroke, thinGap: geometry?.thinGap,
                                            aspect: entry.aspectRatio, textWidth: MarkFinishRule.textWidth(label),
                                            height: height, maxWidth: maxWidth, ground: ground) {
                 case .vector(let drawn):
-                    MarkChrome(asset: entry.asset, height: drawn)
+                    MarkChrome(asset: entry.asset, height: drawn, lines: geometry?.lines ?? [])
                         .frame(maxWidth: min(maxWidth, height * entry.aspectRatio), alignment: .leading)
                         .frame(height: height, alignment: .leading)
                 case .chromeText(let size):

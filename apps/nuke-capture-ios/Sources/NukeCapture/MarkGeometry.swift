@@ -1,50 +1,88 @@
 // MarkGeometry.swift — a mark's own geometry, measured from its mask, so the size it is drawn at can be checked
-// against a minimum (MarkFinishRule.form). Nothing here is kept per make: the numbers come from the vector itself.
+// against a minimum (MarkFinishRule.form) and its chrome can follow its lines of lettering. Nothing here is kept per
+// make by hand: the numbers come from the vector itself.
 
 import SwiftUI
 import UIKit
+
+/// One line of a mark's lettering, as fractions of the mark's height (0 top ... 1 bottom).
+struct MarkLine: Equatable, Sendable {
+    let top: Double
+    let bottom: Double
+}
 
 struct MarkGeometry: Equatable, Sendable {
     /// The mark's thin strokes as a fraction of its height: nine tenths of the ink is in strokes at least this wide.
     /// A second line of small type, lettering inside a badge and a hairline script all show up here.
     let thinStroke: Double
+    /// The mark's tight spaces as a fraction of its height: nine tenths of the space between strokes (counters and
+    /// the gaps between letters, wherever ink bounds both ends) is at least this wide. Nil when no space is bounded.
+    let thinGap: Double?
+    /// The mark's lines of lettering, top to bottom, when blank rows split it into more than one. Empty for a
+    /// one-line mark. Each line takes its own sky, horizon and ground (MarkFinishRule.stops).
+    let lines: [MarkLine]
 
-    /// The share of the ink that may be thinner than `thinStroke` (dots, hyphens, a registration mark).
+    /// The share of the ink (or of the space) that may be thinner than the figure: dots, hyphens, a registration mark.
     static let thinShare = 0.10
     /// The height, in pixels, a mask is measured at.
     static let measuredHeight = 96
 
-    /// Measures a mask: `ink[y * width + x]` is true where the mark has ink. A pixel's stroke width is the shortest
-    /// run of ink through it, across or down.
+    /// Measures a mask: `ink[y * width + x]` is true where the mark has ink, row 0 at the top. A pixel's stroke width
+    /// is the shortest run of ink through it, across or down; a space's width is the shortest run of blank through
+    /// it that has ink at both ends.
     static func measure(ink: [Bool], width: Int, height: Int, share: Double = thinShare) -> MarkGeometry? {
         guard width > 0, height > 0, ink.count == width * height else { return nil }
-        var thick = [Float](repeating: .greatestFiniteMagnitude, count: ink.count)
-        // One pass per direction: walk every line, and give each ink pixel the length of the run it sits in.
-        func walk(starts: [(Int, Int)], dx: Int, dy: Int) {
-            for (sx, sy) in starts {
-                var x = sx, y = sy
-                var run: [Int] = []
-                func close() {
-                    let w = Float(run.count)
-                    for i in run where w < thick[i] { thick[i] = w }
-                    run.removeAll(keepingCapacity: true)
-                }
-                while x >= 0, x < width, y >= 0, y < height {
-                    let i = y * width + x
-                    if ink[i] { run.append(i) } else if !run.isEmpty { close() }
-                    x += dx; y += dy
-                }
-                if !run.isEmpty { close() }
-            }
-        }
+        var stroke = [Float](repeating: .greatestFiniteMagnitude, count: ink.count)
+        var gap = [Float](repeating: .greatestFiniteMagnitude, count: ink.count)
+        // One pass per direction: walk every line, and give each pixel the length of the run it sits in.
         // Across and down only: a diagonal run is short at every square stroke end, which is not a thin stroke.
         // A slanted stroke therefore measures a little wide (by 1/cos of its lean).
-        walk(starts: (0..<height).map { (0, $0) }, dx: 1, dy: 0)
-        walk(starts: (0..<width).map { ($0, 0) }, dx: 0, dy: 1)
-        let widths = thick.filter { $0 < .greatestFiniteMagnitude }.sorted()
-        guard !widths.isEmpty else { return nil }
-        let at = min(widths.count - 1, Int(Double(widths.count) * share))
-        return MarkGeometry(thinStroke: Double(widths[at]) / Double(height))
+        func walk(lines: Int, length: Int, index: (Int, Int) -> Int) {
+            for line in 0..<lines {
+                var run: [Int] = []
+                var runIsInk = false
+                var inkBefore = false
+                func close(inkAfter: Bool) {
+                    let w = Float(run.count)
+                    if runIsInk {
+                        for i in run where w < stroke[i] { stroke[i] = w }
+                        inkBefore = true
+                    } else if inkBefore && inkAfter {
+                        for i in run where w < gap[i] { gap[i] = w }
+                    }
+                    run.removeAll(keepingCapacity: true)
+                }
+                for p in 0..<length {
+                    let i = index(line, p)
+                    if !run.isEmpty, ink[i] != runIsInk { close(inkAfter: ink[i]) }
+                    if run.isEmpty { runIsInk = ink[i] }
+                    run.append(i)
+                }
+                if !run.isEmpty { close(inkAfter: false) }
+            }
+        }
+        walk(lines: height, length: width) { $0 * width + $1 }
+        walk(lines: width, length: height) { $1 * width + $0 }
+
+        func thin(_ widths: [Float]) -> Double? {
+            let sorted = widths.filter { $0 < .greatestFiniteMagnitude }.sorted()
+            guard !sorted.isEmpty else { return nil }
+            return Double(sorted[min(sorted.count - 1, Int(Double(sorted.count) * share))]) / Double(height)
+        }
+        guard let thinStroke = thin(stroke) else { return nil }
+
+        // Lines of lettering: runs of rows that hold ink.
+        var rows: [MarkLine] = []
+        var start: Int?
+        for y in 0...height {
+            let has = y < height && (0..<width).contains { ink[y * width + $0] }
+            if has, start == nil { start = y }
+            if !has, let s = start {
+                rows.append(MarkLine(top: Double(s) / Double(height), bottom: Double(y) / Double(height)))
+                start = nil
+            }
+        }
+        return MarkGeometry(thinStroke: thinStroke, thinGap: thin(gap), lines: rows.count > 1 ? rows : [])
     }
 
     /// Draws an image into a bitmap `measuredHeight` tall and measures its alpha. A template asset is drawn as its
@@ -59,6 +97,9 @@ struct MarkGeometry: Equatable, Sendable {
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { return false }
+            // UIKit draws with the origin at the top; the bitmap's first row is its top row.
+            ctx.translateBy(x: 0, y: CGFloat(h))
+            ctx.scaleBy(x: 1, y: -1)
             UIGraphicsPushContext(ctx)
             image.withRenderingMode(.alwaysOriginal).draw(in: CGRect(x: 0, y: 0, width: w, height: h))
             UIGraphicsPopContext()
@@ -72,7 +113,7 @@ struct MarkGeometry: Equatable, Sendable {
     /// The geometry of a bundled asset: its stored row (make-wordmark-geometry.json, measured by this same code and
     /// held to the masks by MarkFinishTests), or a measurement made once when the row is missing.
     @MainActor static func of(key: String, asset: String) -> MarkGeometry? {
-        if let stored = stored[key] { return MarkGeometry(thinStroke: stored) }
+        if let stored = stored[key] { return stored }
         if let hit = cache[asset] { return hit }
         let made = UIImage(named: asset).flatMap { measure(image: $0) }
         cache[asset] = .some(made)
@@ -80,10 +121,18 @@ struct MarkGeometry: Equatable, Sendable {
     }
     @MainActor private static var cache: [String: MarkGeometry?] = [:]
 
-    private struct Stored: Decodable { let thinStroke: [String: Double] }
-    static let stored: [String: Double] = {
+    private struct Stored: Decodable {
+        let thinStroke: [String: Double]
+        let thinGap: [String: Double]
+        let lines: [String: [[Double]]]
+    }
+    static let stored: [String: MarkGeometry] = {
         guard let url = Bundle.main.url(forResource: "make-wordmark-geometry", withExtension: "json"),
-              let data = try? Data(contentsOf: url) else { return [:] }
-        return (try? JSONDecoder().decode(Stored.self, from: data))?.thinStroke ?? [:]
+              let data = try? Data(contentsOf: url),
+              let file = try? JSONDecoder().decode(Stored.self, from: data) else { return [:] }
+        return file.thinStroke.reduce(into: [:]) { out, row in
+            let lines = (file.lines[row.key] ?? []).filter { $0.count == 2 }.map { MarkLine(top: $0[0], bottom: $0[1]) }
+            out[row.key] = MarkGeometry(thinStroke: row.value, thinGap: file.thinGap[row.key], lines: lines)
+        }
     }()
 }
