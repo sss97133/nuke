@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { feature } from 'topojson-client';
 import './map-area.css';
-import type { GeometryCollection, Topology } from 'topojson-specification';
+import { loadTopology } from './areaLabels';
+import type { GeometryCollection } from 'topojson-specification';
 import { countBand, type ListingArea, states } from './listingQuery';
 
 const northing = (lat: number) => -180 / Math.PI * Math.log(Math.tan(Math.PI / 4 + Math.PI * lat / 360));
@@ -9,9 +10,7 @@ type Shape = { key: string; name: string; path: string };
 let savedShapes: Promise<Shape[]> | undefined;
 function stateShapes(): Promise<Shape[]> {
   if (savedShapes) return savedShapes;
-  savedShapes = fetch('/data/us-states-10m.json').then(async (response) => {
-    if (!response.ok) throw Error('State outlines unavailable');
-    const topology: Topology = await response.json();
+  savedShapes = loadTopology('states').then((topology) => {
     const objects = topology.objects.states as GeometryCollection;
     const shapes: Shape[] = [];
     for (const geometry of objects.geometries) {

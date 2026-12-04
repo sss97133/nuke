@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   type ExpressionSpecification,
+  type GeoJSONSource,
   Map as GLMap,
   NavigationControl,
   type StyleSpecification,
 } from 'maplibre-gl';
 import { feature } from 'topojson-client';
-import type { GeometryCollection, Topology } from 'topojson-specification';
+import type { GeometryCollection } from 'topojson-specification';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './maplibreWorker';
 import { zipBounds } from './oneMapService';
@@ -19,6 +20,7 @@ import {
   states,
 } from './listingQuery';
 
+import { areaLabelPoints, loadTopology } from './areaLabels';
 import { areaBaseStyle } from './areaBaseStyle';
 
 const layers = { state: 'states', county: 'counties', zip: 'zctas' } as const;
@@ -27,6 +29,7 @@ function listingStyle(container: HTMLElement): StyleSpecification {
   const base = areaBaseStyle(container);
   return {
     ...base,
+    sources: { ...base.sources, counts: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } } },
     layers: [
       ...base.layers,
       ...Object.entries(layers).flatMap(([key, layer]) => [
@@ -47,46 +50,24 @@ function listingStyle(container: HTMLElement): StyleSpecification {
           paint: { 'line-color': '#476c78', 'line-width': 0.7, 'line-opacity': 0.65 },
         },
       ]),
-      ...Object.entries(layers).map(([key, layer]) => ({
-        id: key + '-count',
-        type: 'symbol' as const,
-        source: 'bounds',
-        'source-layer': layer,
-        layout: {
-          visibility: 'none' as const,
-          'text-field': '',
-          'text-font': ['Arial'],
-          'text-size': 13,
-          'text-padding': 5,
-        },
+      {
+        id: 'counts',
+        type: 'symbol',
+        source: 'counts',
+        layout: { 'text-field': ['get', 'label'], 'text-font': ['Arial'], 'text-size': 13, 'text-padding': 5 },
         paint: { 'text-color': '#103746', 'text-halo-color': '#fff', 'text-halo-width': 1.8 },
-      })),
+      },
     ],
   };
 }
 
 type Bounds = [number, number, number, number];
-const topologyFiles = new Map<string, Promise<Topology>>();
 async function areaBounds(scope: CohortQuery): Promise<Bounds | null> {
   if (scope.p_zip) return zipBounds(scope.p_zip);
   const id = scope.p_county ?? states.find((s) => s.code === scope.p_state)?.fips;
   if (!id) return [-125, 24, -66, 50];
   const level = scope.p_county ? 'counties' : 'states';
-  if (!topologyFiles.has(level)) {
-    topologyFiles.set(
-      level,
-      fetch('/data/us-' + level + '-10m.json')
-        .then((r) => {
-          if (!r.ok) throw new Error('Area outline is unavailable.');
-          return r.json();
-        })
-        .catch((error) => {
-          topologyFiles.delete(level);
-          throw error;
-        }),
-    );
-  }
-  const topology = await topologyFiles.get(level)!;
+  const topology = await loadTopology(level);
   const geo = (topology.objects[level] as GeometryCollection).geometries.find((g) => String(g.id) === id);
   if (!geo || (geo.type !== 'Polygon' && geo.type !== 'MultiPolygon')) return null;
   const shape = feature(topology, geo);
@@ -213,26 +194,16 @@ export default function ListingCanvas(props: Props) {
       const v = key === level ? 'visible' : 'none';
       map.setLayoutProperty(key + '-outline', 'visibility', v);
       map.setLayoutProperty(key + '-fill', 'visibility', v);
-      map.setLayoutProperty(key + '-count', 'visibility', data?.area_level === key ? 'visible' : 'none');
     }
     const key: ExpressionSpecification = ['get', fields[level]];
     const selected = level === 'zip' ? p_zip : level === 'county' ? p_county : p_state;
     const stateFips = p_state && states.find((s) => s.code === p_state)?.fips;
     if (level === 'county') {
       const restriction: ExpressionSpecification | null = stateFips ? ['==', ['get', 'state'], stateFips] : null;
-      for (const part of ['fill', 'outline', 'count']) map.setFilter('county-' + part, restriction);
+      for (const part of ['fill', 'outline']) map.setFilter('county-' + part, restriction);
     }
     let color: string | ExpressionSpecification = '#f3f6f6';
     if (data?.area_level && data.areas.length) {
-      const labels: unknown[] = ['match', key];
-      for (const area of data.areas) {
-        labels.push(
-          area.key,
-          (level === 'state' ? area.key : area.label) + '\n' + area.count.toLocaleString('en-US'),
-        );
-      }
-      labels.push('');
-      map.setLayoutProperty(level + '-count', 'text-field', labels as ExpressionSpecification);
       const match: unknown[] = ['match', key];
       for (const area of data.areas) {
         match.push(area.key, fillFor(area.count));
@@ -248,6 +219,25 @@ export default function ListingCanvas(props: Props) {
       ] as ExpressionSpecification;
     }
     map.setPaintProperty(level + '-fill', 'fill-color', color);
+    const labels = map.getSource('counts') as GeoJSONSource;
+    labels.setData({ type: 'FeatureCollection', features: [] });
+    // Area names remain visible when the cohort has no count there. A measured
+    // area gets one numeric label even if its polygon occurs in several tiles.
+    for (const [name, sourceLayer] of Object.entries(layers)) {
+      const current = name === data?.area_level && data.areas.length > 0;
+      map.setFilter(
+        'place-' + sourceLayer,
+        current ? ['!', ['in', ['get', fields[level]], ['literal', data!.areas.map((a) => a.key)]]] : null,
+      );
+    }
+    if (!data?.area_level || !data.areas.length) return;
+    const ctl = new AbortController();
+    areaLabelPoints(data.area_level, data.areas, p_county, ctl.signal).then((points) => {
+      if (!ctl.signal.aborted && mapRef.current === map) labels.setData(points);
+    }).catch(() => {
+      if (!ctl.signal.aborted) setWarning('Area counts are available in the list.');
+    });
+    return () => ctl.abort();
   }, [loadedMap, props.data, p_state, p_county, p_zip]);
   return (
     <div className='lm-map-content'>

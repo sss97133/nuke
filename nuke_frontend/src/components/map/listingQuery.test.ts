@@ -87,6 +87,18 @@ describe('listing searches and reachable records', () => {
       vi.unstubAllGlobals();
     }
   });
+  it.each([
+    'I saw a 1975-6 GM truck last week in Colorado',
+    'last week I saw a 1975-6 GM truck in Colorado',
+    'I know I saw this 1975-6 GM truck last week and it was posted in Colorado',
+  ])('uses the visit date when the driver remembers %s', (search) => {
+    const q = parseListingSearch(search, {}, now);
+    expect(q).toMatchObject({
+      p_year_min: 1975, p_year_max: 1976, p_state: 'CO', p_make: 'GM', p_body: 'truck',
+      p_viewed: true, p_viewed_from: '2026-11-23T00:00:00.000Z', p_viewed_before: '2026-11-30T00:00:00.000Z',
+    });
+    expect(q.p_posted_from).toBeUndefined();
+  });
   it('resets a prior GM/Colorado search for all US trucks, and handles Alaska, Hawaii and West Virginia', () => {
     const colorado = parseListingSearch('1975-6 GM trucks in Colorado');
     expect(parseListingSearch('all trucks in the USA', colorado)).toEqual(
