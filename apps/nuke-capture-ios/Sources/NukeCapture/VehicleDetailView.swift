@@ -557,6 +557,8 @@ struct VehicleDetailView: View {
     @State private var galleryOpen = false
     @State private var selectedPhoto: VehicleGalleryImage?  // photo→analysis drill
     @State private var dayDrill: DayRecord?                 // calendar cell → that day's evidence
+    @State private var heroArtwork: IdentityArtworkRead?    // the artwork reader's selection for the title
+    @State private var heroArtworkKey: String?              // which car and year that answer is for
     @State private var viewerStart: GalleryStart?           // grid tap → swipeable Photos-style viewer
     @State private var pendingAnalyze: VehicleGalleryImage? // viewer "Analysis" → atoms after dismiss
     @State private var provenanceDrill: SpecDrill?          // spec value → its source
@@ -1023,11 +1025,33 @@ struct VehicleDetailView: View {
             // The title from the document's identity tokens (normalized model, series, trim, a high-signal
             // transmission), the web's getVehicleIdentityTokens; the row's fields only before the read lands.
             identityTokens: profile?.masthead.map { VehicleIdentity.tokens($0.identity_source).all },
+            makeLettering: heroMakeLettering,
             takenAt: heroImage?.isImported == true ? nil : heroImage?.taken_at,
             loaded: loaded,
             onOpenPhoto: { i in openHeroPhoto(i) },
             onDrillCohort: cohortDrillAction()
         )
+        // What the artwork reader selected for this car's make, for the title: a dated mark is drawn only when
+        // it has a source and its years cover the car's year (VehicleEraMarks).
+        .task(id: heroMarkKey) {
+            heroArtwork = nil
+            heroArtworkKey = nil
+            let key = heroMarkKey
+            let read: IdentityArtworkRead? = try? await SupabaseService.client
+                .rpc("vehicle_identity_artwork", params: ["p_vehicle_id": vehicleId]).execute().value
+            guard !Task.isCancelled else { return }
+            heroArtwork = read
+            heroArtworkKey = key
+        }
+    }
+
+    private var heroMarkKey: String { "\(vehicleId)|\(vehicle?.make ?? "")|\(vehicle?.year.map(String.init) ?? "")" }
+
+    /// nil until the artwork reader has answered for this car; the make is its name until then.
+    private var heroMakeLettering: VehicleEraLettering? {
+        guard let make = NukeDisplay.text(vehicle?.make), heroArtworkKey == heroMarkKey else { return nil }
+        return VehicleEraMarks.makeLettering(make: make, year: vehicle?.year,
+                                             candidates: VehicleEraMarks.candidates(marks: [], artwork: heroArtwork))
     }
 
     // ─── Hero — sized render thumb (NOT the raw original), tap → full gallery.

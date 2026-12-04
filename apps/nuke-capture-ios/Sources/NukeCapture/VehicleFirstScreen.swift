@@ -95,8 +95,19 @@ struct VehicleIdentityTitle: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let words: [String]
     let make: String?
+    /// What the make draws for this car's year (VehicleEraMarks). nil prints the make's name: before the
+    /// ledger has answered, a car shows no mark rather than one from the wrong era.
+    var makeLettering: VehicleEraLettering? = nil
     var onScrim = true
     let onDrill: (() -> Void)?
+
+    @ViewBuilder private func makeMark(_ make: String) -> some View {
+        if let makeLettering {
+            VehicleEraLetteringView(lettering: makeLettering, height: 22, maxWidth: 150).accessibilityLabel(make)
+        } else {
+            Text(make)
+        }
+    }
 
     var body: some View {
         if let onDrill {
@@ -114,7 +125,7 @@ struct VehicleIdentityTitle: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     if !parts.before.isEmpty { Text(parts.before) }
-                    if let m = parts.make { MakeIdentityView(make: m, height: 22, maxWidth: 150) }
+                    if let m = parts.make { makeMark(m) }
                     if chevron {
                         Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).opacity(0.8)
                     }
@@ -135,7 +146,7 @@ struct VehicleIdentityTitle: View {
     private func compactLine(parts: (before: String, make: String?, after: String), chevron: Bool) -> some View {
         HStack(alignment: .center, spacing: 6) {
             if !parts.before.isEmpty { Text(parts.before) }
-            if let m = parts.make { MakeIdentityView(make: m, height: 22, maxWidth: 150) }
+            if let m = parts.make { makeMark(m) }
             if !parts.after.isEmpty { Text(parts.after) }
             if chevron {
                 Image(systemName: "chevron.right")

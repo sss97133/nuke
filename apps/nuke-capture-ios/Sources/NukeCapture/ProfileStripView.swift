@@ -45,6 +45,10 @@ struct VehicleIdentityMark: Decodable, Identifiable, Equatable {
     let svgMarkup: String
     let provenanceNote: String
     let vetted: Bool
+    /// The mark is a public reference (`public_reference`), and the source asset it was made from
+    /// (`source_asset_id`). Hand-typed rows carry neither; VehicleEraMarks draws only marks that have a source.
+    let publicReference: Bool
+    let sourceAssetId: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, brand, family, vetted
@@ -65,6 +69,8 @@ struct VehicleIdentityMark: Decodable, Identifiable, Equatable {
         case accentColor, accent_color
         case svgMarkup, svg_markup
         case provenanceNote, provenance_note
+        case publicReference, public_reference
+        case sourceAssetId, source_asset_id
     }
 
     init(from decoder: Decoder) throws {
@@ -124,6 +130,10 @@ struct VehicleIdentityMark: Decodable, Identifiable, Equatable {
             ?? (try? c.decodeIfPresent(String.self, forKey: .provenanceNote))
             ?? ""
         self.vetted = (try? c.decodeIfPresent(Bool.self, forKey: .vetted)) ?? true
+        self.publicReference = ((try? c.decodeIfPresent(Bool.self, forKey: .public_reference))
+            ?? (try? c.decodeIfPresent(Bool.self, forKey: .publicReference))) ?? false
+        self.sourceAssetId = (try? c.decodeIfPresent(String.self, forKey: .source_asset_id))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .sourceAssetId))
     }
 
     /// Drillable model facet token (`HomePage.tsx`: `mark.trimPackage ?? mark.seriesCode ?? mark.bodyStyle`).
@@ -509,11 +519,28 @@ struct ProfileHeaderBlock: View {
         NukeDisplay.text(read.masthead?.make)
     }
 
+    /// The car's year, which decides whether a dated mark may be drawn on it.
+    private var recordedYear: Int? {
+        read.masthead?.year ?? read.masthead?.identity_source.year
+    }
+
+    /// The two mark readers have answered for this car. Until then every chip is its word, so a car never
+    /// shows a mark from the wrong era while the dated one is on its way.
+    private var eraAnswered: Bool { identityVehicleId == vehicleId }
+
+    /// Every mark the two readers hold for this car, with its cut-out when there is one.
+    private var eraCandidates: [VehicleEraMarks.Candidate] {
+        guard eraAnswered else { return [] }
+        return VehicleEraMarks.candidates(marks: identityMarks, artwork: identityArtwork)
+    }
+
     @ViewBuilder private var identityButtons: some View {
         ForEach(headerHUDChips) { chip in
             if let mark = chip.mark {
                 Button { selectedIdentityMark = mark } label: {
-                    identityChipLabel(Self.chipContent(chip: chip, make: recordedMake, artwork: artworkURL(for: mark)),
+                    identityChipLabel(eraAnswered
+                                        ? Self.chipLettering(chip: chip, make: recordedMake, year: recordedYear, candidates: eraCandidates)
+                                        : .text(Self.isMakeChip(chip, make: recordedMake) ? (recordedMake ?? chip.label) : chip.label),
                                       caption: nil)
                 }
                 .buttonStyle(.glass)
@@ -532,7 +559,7 @@ struct ProfileHeaderBlock: View {
                         openToken(dimension, title: chip.label)
                     }
                 } label: {
-                    identityChipLabel(Self.chipContent(chip: chip, make: nil, artwork: matched.flatMap { artworkURL(for: $0) }),
+                    identityChipLabel(VehicleEraMarks.chipLettering(mark: matched, label: chip.label, year: recordedYear, candidates: eraCandidates),
                                       caption: chip.prefix.map { "Recorded \($0.lowercased())" })
                 }
                 .buttonStyle(.glass)
@@ -543,14 +570,6 @@ struct ProfileHeaderBlock: View {
         }
     }
 
-    /// What one identity chip draws: the make's bundled wordmark, the identity artwork Postgres bound to this
-    /// car for that value, or (when neither exists) the word.
-    enum IdentityChipContent: Equatable {
-        case makeMark(String)
-        case artwork(URL, label: String)
-        case text(String)
-    }
-
     /// The make's chip is the marque's own mark (`mark_kind = marque_emblem`), or a mark labelled with the make.
     static func isMakeChip(_ chip: ProfileHeaderHUDChip, make: String?) -> Bool {
         guard let mark = chip.mark else { return false }
@@ -559,38 +578,25 @@ struct ProfileHeaderBlock: View {
         return chip.label.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(make) == .orderedSame
     }
 
-    static func chipContent(chip: ProfileHeaderHUDChip, make: String?, artwork: URL?) -> IdentityChipContent {
-        // The make's chip draws the same bundled wordmark as the hero title; a make with no wordmark falls
-        // through to its bound artwork, then to the word.
+    /// What one identity chip draws, by the car's year (VehicleEraMarks): the make's chip takes the make's
+    /// order (source-backed dated mark, bundled wordmark when it applies to the year, the make's name); every
+    /// other chip draws a source-backed dated mark when one covers the year, else its word.
+    static func chipLettering(chip: ProfileHeaderHUDChip, make: String?, year: Int?, candidates: [VehicleEraMarks.Candidate],
+                              bundledApplies: (String, Int?) -> Bool = VehicleEraMarks.bundledWordmarkApplies) -> VehicleEraLettering {
         if isMakeChip(chip, make: make) {
             let name = NukeDisplay.text(chip.mark?.brand) ?? make ?? chip.label
-            if MakeWordmarkCatalogue.entry(for: name) != nil { return .makeMark(name) }
+            return VehicleEraMarks.makeLettering(make: name, year: year, candidates: candidates, bundledApplies: bundledApplies)
         }
-        if let artwork { return .artwork(artwork, label: chip.label) }
-        return .text(chip.label)
-    }
-
-    private func artworkURL(for mark: VehicleIdentityMark) -> URL? {
-        let assets = identityArtwork?.marks.first(where: { $0.identity_mark_id == mark.id })?.assets ?? []
-        return IdentityArtworkAsset.preferredVisual(in: assets)?.imageURL
+        return VehicleEraMarks.chipLettering(mark: chip.mark, label: chip.label, year: year, candidates: candidates)
     }
 
     /// One chip's face, at the row's single height: what the record calls the value, over the value itself (its
-    /// mark, its bound artwork, or the word).
-    @ViewBuilder private func identityChipLabel(_ content: IdentityChipContent, caption: String?) -> some View {
+    /// dated mark or wordmark in the chip's own ink, or the word).
+    @ViewBuilder private func identityChipLabel(_ lettering: VehicleEraLettering, caption: String?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
-            switch content {
-            case .makeMark(let make):
-                MakeIdentityView(make: make, height: 22, maxWidth: 120)
-            case .artwork(let url, let label):
-                CachedAsyncImage(url: url, maxPixel: 300) { image in
-                    image.renderingMode(.original).resizable().scaledToFit()
-                } placeholder: { Text(label).font(.subheadline.weight(.medium)) }
-                    .frame(maxWidth: 96, maxHeight: caption == nil ? 36 : 20)
-            case .text(let label):
-                Text(label).font(.subheadline.weight(.medium)).lineLimit(1)
-            }
+            VehicleEraLetteringView(lettering: lettering, height: caption == nil ? 22 : 16, maxWidth: 120)
+                .font(.subheadline.weight(.medium))
         }
         .frame(minHeight: Self.identityChipHeight)
         .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
@@ -920,6 +926,34 @@ struct IdentityArtworkRead: Decodable {
         let assets: [IdentityArtworkAsset]
     }
     let marks: [Mark]
+
+    /// What the reader selected for this car's year, make and model: one usable binding per role, whose
+    /// catalogue row is a public reference with a source asset and years that cover the car.
+    struct Role: Decodable {
+        struct Selected: Decodable {
+            let asset: IdentityArtworkAsset?
+            let catalogue: VehicleIdentityMark?
+            private enum CodingKeys: String, CodingKey { case asset, catalogue }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                asset = (try? c.decodeIfPresent(IdentityArtworkAsset.self, forKey: .asset)) ?? nil
+                catalogue = (try? c.decodeIfPresent(VehicleIdentityMark.self, forKey: .catalogue)) ?? nil
+            }
+        }
+        let role: String
+        let selected: Selected?
+    }
+    let roles: [Role]
+
+    private enum CodingKeys: String, CodingKey { case marks, presentation }
+    private struct Presentation: Decodable { let roles: [Role]? }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        marks = try c.decode([Mark].self, forKey: .marks)
+        // The selection is read apart from the marks: a role this build cannot read costs that role only.
+        roles = ((try? c.decodeIfPresent(Presentation.self, forKey: .presentation)) ?? nil)?.roles ?? []
+    }
 }
 
 struct IdentityArtworkAsset: Decodable, Identifiable {

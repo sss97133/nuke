@@ -105,21 +105,117 @@ final class VehicleScreenStateTests: XCTestCase {
         let unknown = chip(try mark(kind: "marque_emblem", brand: "Zzyzx Motor Works", label: "ZZYZX"), label: "ZZYZX")
         XCTAssertNil(MakeWordmarkCatalogue.entry(for: "Zzyzx Motor Works"))
         XCTAssertTrue(ProfileHeaderBlock.isMakeChip(unknown, make: "Zzyzx Motor Works"))
-        XCTAssertEqual(ProfileHeaderBlock.chipContent(chip: unknown, make: "Zzyzx Motor Works", artwork: nil), .text("ZZYZX"))
+        XCTAssertEqual(ProfileHeaderBlock.chipLettering(chip: unknown, make: "Zzyzx Motor Works", year: 1999, candidates: []),
+                       .text("Zzyzx Motor Works"))
 
-        // Any other chip draws the artwork bound to it when there is one, else the word.
+        // Any other chip with no source-backed mark draws its word.
         let series = chip(nil, label: "F-350 Super Duty", kind: .series)
         XCTAssertFalse(ProfileHeaderBlock.isMakeChip(series, make: "Ford"))
-        XCTAssertEqual(ProfileHeaderBlock.chipContent(chip: series, make: "Ford", artwork: nil), .text("F-350 Super Duty"))
-        let art = URL(string: "https://example.com/badge.png")!
-        XCTAssertEqual(ProfileHeaderBlock.chipContent(chip: series, make: "Ford", artwork: art),
-                       .artwork(art, label: "F-350 Super Duty"))
+        XCTAssertEqual(ProfileHeaderBlock.chipLettering(chip: series, make: "Ford", year: 1999, candidates: []),
+                       .text("F-350 Super Duty"))
     }
 
-    func testTheMakeChipDrawsTheBundledWordmark() throws {
-        try XCTSkipIf(MakeWordmarkCatalogue.entry(for: "Ford") == nil, "the wordmark catalogue is not bundled in this host")
+    func testTheMakeChipDrawsTheBundledWordmarkWhenTheCatalogueSaysItApplies() throws {
         let ford = chip(try mark(kind: "marque_emblem", brand: "Ford", label: "FORD"), label: "FORD")
-        XCTAssertEqual(ProfileHeaderBlock.chipContent(chip: ford, make: "Ford", artwork: nil), .makeMark("Ford"))
+        XCTAssertEqual(ProfileHeaderBlock.chipLettering(chip: ford, make: "Ford", year: 1999, candidates: [],
+                                                        bundledApplies: { _, _ in true }), .bundled("Ford"))
+        XCTAssertEqual(ProfileHeaderBlock.chipLettering(chip: ford, make: "Ford", year: 1931, candidates: [],
+                                                        bundledApplies: { _, year in (year ?? 0) >= 1976 }), .text("Ford"))
+    }
+
+    // MARK: Era lettering
+
+    private func dated(id: String = "m", kind: String = "marque_emblem", brand: String = "Chevrolet", family: String? = nil,
+                       label: String, from: Int, to: Int, vetted: Bool, isPublic: Bool, source: String?) throws -> VehicleIdentityMark {
+        var row: [String: Any] = ["id": id, "brand": brand, "year_start": from, "year_end": to, "mark_kind": kind,
+                                  "display_label": label, "vetted": vetted, "public_reference": isPublic]
+        if let family { row["family"] = family }
+        if let source { row["source_asset_id"] = source }
+        return try JSONDecoder().decode(VehicleIdentityMark.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+
+    private let cutOut = URL(string: "https://nuke.ag/stacks/makes/emblems/example-cut.png")!
+
+    func testA1965ChevroletDrawsNoDatedMarkToday() throws {
+        // The ledger's 1960-1972 Chevrolet row as it stands: vetted, hand-typed, no source, not a public reference.
+        let handTyped = try dated(label: "CHEVROLET (1960–1972)", from: 1960, to: 1972, vetted: true, isPublic: false, source: nil)
+        XCTAssertFalse(VehicleEraMarks.mayDraw(handTyped, year: 1965, hasAssetRow: false))
+        let candidates = [VehicleEraMarks.Candidate(mark: handTyped, image: cutOut)]
+        XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Chevrolet", year: 1965, candidates: candidates,
+                                                     bundledApplies: { _, _ in false }), .text("Chevrolet"))
+        // The catalogue states no years today, so it does not say its wordmark applies to a 1965 car.
+        XCTAssertFalse(VehicleEraMarks.bundledWordmarkApplies(make: "Chevrolet", year: 1965))
+        XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Chevrolet", year: 1965, candidates: candidates), .text("Chevrolet"))
+        // The bundled wordmark is the next answer only when the catalogue says it applies to the year.
+        XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Chevrolet", year: 1965, candidates: candidates,
+                                                     bundledApplies: { _, _ in true }), .bundled("Chevrolet"))
+    }
+
+    func testASourceBackedPublicMarkThatCoversTheYearIsDrawn() throws {
+        let sourced = try dated(label: "Chevrolet", from: 1960, to: 1972, vetted: false, isPublic: true, source: "asset-1")
+        let candidates = [VehicleEraMarks.Candidate(mark: sourced, image: cutOut)]
+        XCTAssertEqual(VehicleEraMarks.makeLettering(make: "chevrolet", year: 1965, candidates: candidates,
+                                                     bundledApplies: { _, _ in true }), .ledger(sourced, image: cutOut))
+        // Outside its years, with no year, for another make, or with nothing to draw, it is not the answer.
+        for year in [1959, 1973, nil] as [Int?] {
+            XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Chevrolet", year: year, candidates: candidates,
+                                                         bundledApplies: { _, _ in false }), .text("Chevrolet"))
+        }
+        XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Pontiac", year: 1965, candidates: candidates,
+                                                     bundledApplies: { _, _ in false }), .text("Pontiac"))
+        XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Chevrolet", year: 1965,
+                                                     candidates: [.init(mark: sourced, image: nil)],
+                                                     bundledApplies: { _, _ in false }), .text("Chevrolet"))
+        // A source is the row's own source asset or an asset row; a public reference with neither is not drawn.
+        let unsourced = try dated(label: "Chevrolet", from: 1960, to: 1972, vetted: true, isPublic: true, source: nil)
+        XCTAssertFalse(VehicleEraMarks.mayDraw(unsourced, year: 1965, hasAssetRow: false))
+        XCTAssertTrue(VehicleEraMarks.mayDraw(unsourced, year: 1965, hasAssetRow: true))
+    }
+
+    func testTwoMarksThatCoverAYearResolveToTheNarrowerSpan() throws {
+        let wide = try dated(id: "a", label: "Chevrolet", from: 1960, to: 1987, vetted: false, isPublic: true, source: "s1")
+        let narrow = try dated(id: "b", label: "Chevrolet", from: 1977, to: 1977, vetted: false, isPublic: true, source: "s2")
+        for order in [[wide, narrow], [narrow, wide]] {
+            let candidates = order.map { VehicleEraMarks.Candidate(mark: $0, image: cutOut) }
+            XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Chevrolet", year: 1977, candidates: candidates,
+                                                         bundledApplies: { _, _ in false }), .ledger(narrow, image: cutOut))
+        }
+    }
+
+    func testAModelChipDrawsItsSourceBackedMarkElseItsWord() throws {
+        // The resolver's hand-typed model row, and the source-backed row the artwork reader selected for the car.
+        let handTyped = try dated(id: "h", kind: "model_wordmark", brand: "Pontiac", family: "Firebird", label: "FIREBIRD",
+                                  from: 1970, to: 1981, vetted: true, isPublic: false, source: nil)
+        let sourced = try dated(id: "s", kind: "model_wordmark", brand: "Pontiac", family: "Firebird", label: "Firebird",
+                                from: 1971, to: 1981, vetted: false, isPublic: true, source: "asset-2")
+        let candidates = [VehicleEraMarks.Candidate(mark: sourced, image: cutOut), .init(mark: handTyped, image: nil)]
+        XCTAssertEqual(VehicleEraMarks.chipLettering(mark: handTyped, label: "FIREBIRD", year: 1973, candidates: candidates),
+                       .ledger(sourced, image: cutOut))
+        XCTAssertEqual(VehicleEraMarks.chipLettering(mark: handTyped, label: "FIREBIRD", year: 1970, candidates: candidates),
+                       .text("FIREBIRD"))
+        // An Impala has no model row at all: the chip is the word.
+        XCTAssertEqual(VehicleEraMarks.chipLettering(mark: nil, label: "Impala", year: 1965, candidates: candidates), .text("Impala"))
+    }
+
+    func testTheArtworkReadersSelectionBecomesACandidateWithItsCutOut() throws {
+        let json = #"""
+        {"marks":[{"identity_mark_id":"h","assets":[
+            {"id":"a0","asset_kind":"source","label":"reference photo","asset_path":"/stacks/x.jpg","mime_type":"image/jpeg"}]}],
+         "presentation":{"roles":[
+           {"role":"make","status":"selected","selected":{
+              "asset":{"id":"a1","asset_kind":"raster","label":"make reference","asset_path":"/stacks/makes/emblems/example-cut.png","mime_type":"image/png"},
+              "catalogue":{"id":"s","brand":"Pontiac","mark_kind":"marque_emblem","display_label":"PONTIAC","year_start":1970,"year_end":1973,
+                           "vetted":false,"public_reference":true,"source_asset_id":"src-1","svg_markup":null}}},
+           {"role":"model","status":"missing","selected":null}]}}
+        """#
+        let read = try JSONDecoder().decode(IdentityArtworkRead.self, from: Data(json.utf8))
+        let handTyped = try dated(id: "h", brand: "Pontiac", label: "PONTIAC (1959–)", from: 1959, to: 2010, vetted: true, isPublic: false, source: nil)
+        let candidates = VehicleEraMarks.candidates(marks: [handTyped], artwork: read)
+        XCTAssertEqual(candidates.map(\.mark.id), ["s", "h"])
+        XCTAssertEqual(candidates.first?.image, cutOut)
+        XCTAssertNil(candidates.last?.image, "a photograph of the source is not a cut-out")
+        XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Pontiac", year: 1973, candidates: candidates, bundledApplies: { _, _ in false }),
+                       .ledger(candidates[0].mark, image: cutOut))
     }
 
     // MARK: Market block
