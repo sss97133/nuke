@@ -6,7 +6,7 @@ SET LOCAL statement_timeout = '8s';
 
 DO $guard$ BEGIN
   IF to_regprocedure('public.map_listing_members(text,text,text,text,text,text,integer,integer,timestamptz,timestamptz)') IS NULL
-     OR to_regclass('public.map_listing_walk') IS NULL OR to_regprocedure('public.map_listing_url_key(text)') IS NULL THEN
+     OR to_regprocedure('public.map_listing_coverage_ready(text,integer,integer)') IS NULL OR to_regprocedure('public.map_listing_url_key(text)') IS NULL THEN
     RAISE EXCEPTION 'Deploy the shared map listing cohort before sale timing';
   END IF;
 END $guard$;
@@ -37,7 +37,7 @@ BEGIN
     RAISE EXCEPTION 'Invalid map timing filters' USING ERRCODE='22023';
   END IF;
 
-  IF NOT EXISTS (SELECT FROM public.map_listing_walk WHERE singleton AND ready_at IS NOT NULL) THEN
+  IF NOT public.map_listing_coverage_ready(p_query->>'p_make',(p_query->>'p_year_min')::int,(p_query->>'p_year_max')::int) THEN
     RETURN jsonb_build_object('status','indexing');
   END IF;
 

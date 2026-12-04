@@ -14,13 +14,16 @@ CREATE TABLE fixture_options(ready_at timestamptz, conflict boolean, quantity in
 INSERT INTO fixture_options VALUES (null,false,7);
 CREATE VIEW public.vehicles AS SELECT md5(i::text)::uuid AS id,1975 AS year,'Chevrolet'::text AS make,
  'Pickup '||i AS model,i<>6 AS is_public,NULL::timestamptz AS deleted_at,NULL::text AS listing_kind,
- NULL::uuid AS merged_into_vehicle_id,NULL::text AS status FROM fixture_options,generate_series(1,quantity) i;
-CREATE VIEW public.map_listing_walk AS SELECT true AS singleton,ready_at FROM fixture_options;
+ NULL::uuid AS merged_into_vehicle_id,NULL::text AS status FROM public.fixture_options,generate_series(1,quantity) i;
+CREATE FUNCTION public.map_listing_coverage_ready(text,int,int) RETURNS boolean LANGUAGE sql AS $$
+ SELECT ready_at IS NOT NULL OR ($1 IS NOT NULL AND $2 IS NOT NULL AND $3 BETWEEN $2 AND $2+2)
+ FROM public.fixture_options
+$$;
 CREATE VIEW public.timing_fixture AS SELECT md5(i::text)::uuid AS id,'CO'::text AS state,NULL::text AS county_fips,
  NULL::text AS zip,'Alamosa'::text AS city,'city'::text AS place_precision,'listing_location_text'::text AS place_basis,
  CASE WHEN i=7 THEN 'classified' ELSE 'bat' END AS source,'https://lot.test/item/'||i AS listing_url,
  CASE WHEN i<>5 THEN '2020-11-23 13:05Z'::timestamptz END AS posted_at,NULL::timestamptz AS observed_at
- FROM fixture_options,generate_series(1,quantity) i;
+ FROM public.fixture_options,generate_series(1,quantity) i;
 CREATE FUNCTION public.map_listing_members(text,text,text,text,text,text,int,int,timestamptz,timestamptz)
 RETURNS SETOF public.timing_fixture LANGUAGE sql AS $$
  SELECT * FROM public.timing_fixture WHERE ($1 IS NULL OR state=$1) AND ($9 IS NULL OR posted_at>=$9)
@@ -40,13 +43,18 @@ CREATE VIEW public.vehicle_events AS SELECT md5('conflict')::uuid AS id,md5('1')
  NULL::text[] AS source_suspect,'no_sale'::text AS sale_outcome,'https://lot.test/item/1'::text AS sale_outcome_source_url,
  null::text AS sale_truth_role,'unsold'::text AS event_status,NULL::text AS price_verification,NULL::numeric AS final_price,NULL::timestamptz AS sold_at,
  NULL::text AS sold_at_precision,NULL::text AS currency_code,NULL::boolean AS price_basis_conflict,NULL::numeric AS hammer_price
- FROM fixture_options WHERE conflict;
+ FROM public.fixture_options WHERE conflict;
 CREATE FUNCTION public.vehicle_event_comp_excluded(uuid,text[]) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 CREATE FUNCTION public.record_is_quarantined(text,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 CREATE FUNCTION public.vehicle_event_low_trust(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 \ir ../migrations/20261205002000_map_sale_timing.sql
 SET ROLE anon;
-DO $$ BEGIN IF map_sale_timing()->>'status'<>'indexing' THEN RAISE EXCEPTION 'unfinished index'; END IF; END $$;
+DO $$ BEGIN
+ IF map_sale_timing()->>'status'<>'indexing' THEN RAISE EXCEPTION 'unfinished index'; END IF;
+ IF map_sale_timing('{"p_make":"GM","p_year_min":1975,"p_year_max":1976}')->>'status'<>'ready' THEN
+   RAISE EXCEPTION 'complete narrow lookup withheld during catalog initialization';
+ END IF;
+END $$;
 RESET ROLE;
 UPDATE fixture_options SET ready_at=now();
 SET ROLE anon;
