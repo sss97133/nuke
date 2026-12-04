@@ -120,6 +120,15 @@ enum MarkFinishRule {
         (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
+    /// The luminance of a ground seen through a black scrim of the given opacity (sRGB compositing): what a mark on
+    /// the hero's scrim stands on when the photo under it has luminance `photo`.
+    static func scrimGround(opacity: Double, photo: Double = 1) -> Double {
+        let l = min(1, max(0, photo))
+        let encoded = l <= 0.0031308 ? 12.92 * l : 1.055 * pow(l, 1 / 2.4) - 0.055
+        let v = encoded * (1 - min(1, max(0, opacity)))
+        return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+    }
+
     /// The finish for a ground whose luminance is known.
     static func finish(groundLuminance: Double) -> MarkFinish {
         groundLuminance >= turn ? .darkChrome : .lightChrome
@@ -133,6 +142,18 @@ enum MarkFinishRule {
         case .dark: return .lightChrome
         case .photo, .unknown: return .chrome
         }
+    }
+
+    /// What a mark's motion subscription must do to match whether it should follow the phone now.
+    enum MotionChange: Equatable, Sendable { case attach, detach, none }
+
+    /// Reconciles a mark's subscription with its eligibility. It runs when the mark appears, whenever `follows`
+    /// changes while the mark stays on screen (a treemap zoom takes a mark across `movingHeight`; Reduce Motion is
+    /// switched), and with `follows` false when the mark goes away.
+    static func motionChange(follows: Bool, attached: Bool) -> MotionChange {
+        if follows && !attached { return .attach }
+        if !follows && attached { return .detach }
+        return .none
     }
 
     /// Whether the reflection follows the phone.
@@ -326,8 +347,18 @@ struct MarkChrome: View {
                     .mask(mask)
                 }
         }
-        .onAppear { if follows && !attached { attached = true; tilt.attach() } }
-        .onDisappear { if attached { attached = false; tilt.detach() } }
+        .onAppear { reconcile(follows: follows) }
+        .onChange(of: follows) { _, now in reconcile(follows: now) }
+        .onDisappear { reconcile(follows: false) }
+    }
+
+    /// Takes or gives back the motion source so the subscription matches `follows` (MarkFinishRule.motionChange).
+    private func reconcile(follows: Bool) {
+        switch MarkFinishRule.motionChange(follows: follows, attached: attached) {
+        case .attach: attached = true; tilt.attach()
+        case .detach: attached = false; tilt.detach()
+        case .none: break
+        }
     }
 
     @ViewBuilder private var mask: some View {

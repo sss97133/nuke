@@ -68,6 +68,29 @@ final class MarkFinishTests: XCTestCase {
         XCTAssertEqual(mirror.edgeContrast(onGround: 1), MarkFinishRule.contrast(mirror.edge, 1))
     }
 
+    /// The bodies read with the keyline taken away, each on the ground it is chosen for. Light ground: every stop
+    /// of the dark body, the horizon glint included, on white. Dark ground (the hero's scrim): every band of the
+    /// light body on the scrim's darkest stop over a white photo; only the horizon line is dark there.
+    func testEachBodyReadsOnItsOwnGroundWithoutItsEdge() {
+        let onLight = MarkFinishRule.finish(for: .light)
+        for stop in onLight.bands + [onLight.horizon] {
+            XCTAssertGreaterThanOrEqual(MarkFinishRule.contrast(stop, 1), MarkFinishRule.floor, "light-ground stop \(stop) on white")
+        }
+        let scrim = MarkFinishRule.scrimGround(opacity: BuildStoryHero.scrimOpacity, photo: 1)
+        XCTAssertEqual(scrim, 0.0732, accuracy: 0.0005)   // sRGB 0.3
+        XCTAssertEqual(MarkFinishRule.scrimGround(opacity: 0, photo: 0.4), 0.4, accuracy: 0.0001)
+        XCTAssertEqual(MarkFinishRule.scrimGround(opacity: 1, photo: 1), 0, accuracy: 0.0001)
+        let onDark = MarkFinishRule.finish(for: .dark)
+        for stop in onDark.bands {
+            XCTAssertGreaterThanOrEqual(MarkFinishRule.contrast(stop, scrim), MarkFinishRule.floor, "dark-ground stop \(stop) on the scrim")
+            XCTAssertGreaterThanOrEqual(MarkFinishRule.contrast(stop, 0), MarkFinishRule.floor, "dark-ground stop \(stop) on black")
+        }
+        // The ground band stays bright on a dark ground; the horizon line is the one dark stop.
+        XCTAssertGreaterThan(onDark.groundBand.min() ?? 0, 0.5)
+        XCTAssertLessThan(onDark.horizon, 0.2)
+        XCTAssertLessThan(MarkFinish.chrome.groundBand.max() ?? 1, 0.3)
+    }
+
     /// The horizon is a step: the sky's last stop and the horizon's first share a location, and so do the horizon's
     /// last and the ground's first. A mark of two lines gets a sky, a horizon and a ground in each.
     func testTheHorizonIsHardAndEachLineHasItsOwn() {
@@ -109,6 +132,30 @@ final class MarkFinishTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(MarkFinishRule.contrast(band, finish.edge), 7, "\(finish.tone) band \(band)")
             }
         }
+    }
+
+    /// The motion subscription follows eligibility in both directions while a mark stays on screen.
+    func testTheMotionSubscriptionFollowsEligibility() {
+        XCTAssertEqual(MarkFinishRule.motionChange(follows: true, attached: false), .attach)
+        XCTAssertEqual(MarkFinishRule.motionChange(follows: false, attached: true), .detach)
+        XCTAssertEqual(MarkFinishRule.motionChange(follows: true, attached: true), .none)
+        XCTAssertEqual(MarkFinishRule.motionChange(follows: false, attached: false), .none)
+        // A treemap zoom takes one mark across the moving height, both ways.
+        var attached = false
+        var log: [MarkFinishRule.MotionChange] = []
+        for height: CGFloat in [12, 15.9, 16, 26, 16, 15.9, 12] {
+            let follows = MarkFinishRule.follows(height: height, reduceMotion: false, held: false)
+            let change = MarkFinishRule.motionChange(follows: follows, attached: attached)
+            if change == .attach { attached = true }
+            if change == .detach { attached = false }
+            log.append(change)
+        }
+        XCTAssertEqual(log, [.none, .none, .attach, .none, .none, .detach, .none])
+        XCTAssertFalse(attached)
+        // Reduce Motion switched on under a large mark gives the sensor back; going away always does.
+        XCTAssertEqual(MarkFinishRule.motionChange(follows: MarkFinishRule.follows(height: 22, reduceMotion: true, held: false),
+                                                   attached: true), .detach)
+        XCTAssertEqual(MarkFinishRule.motionChange(follows: false, attached: true), .detach)
     }
 
     func testTheReflectionStaysInsideTheMark() {

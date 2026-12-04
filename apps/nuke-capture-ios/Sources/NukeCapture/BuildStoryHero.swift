@@ -59,7 +59,10 @@ struct BuildStoryHero: View {
                     }
                     .overlay(alignment: .bottomLeading) {
                         if !dynamicTypeSize.isAccessibilitySize {
+                            // The title sits on the scrim, which is dark whatever the photo: the make mark takes
+                            // its dark-ground body (light all through, only the horizon line dark).
                             VehicleIdentityTitle(words: words, make: make, year: year, onScrim: true, onDrill: onDrillCohort)
+                                .markGround(.dark)
                                 .padding(.horizontal, NukeSpace.lg)
                                 .padding(.bottom, pages.count > 1 ? NukeSpace.xl : NukeSpace.sm)
                         }
@@ -121,8 +124,10 @@ struct BuildStoryHero: View {
     }
 
     // Scrim — carries the title's legibility on the photo.
+    /// The scrim's darkest stop: black at this opacity along the photo's bottom edge.
+    static let scrimOpacity = 0.7
     private var heroScrim: some View {
-        LinearGradient(colors: [.clear, .black.opacity(0.7)],
+        LinearGradient(colors: [.clear, .black.opacity(Self.scrimOpacity)],
                        startPoint: .center, endPoint: .bottom)
     }
 
