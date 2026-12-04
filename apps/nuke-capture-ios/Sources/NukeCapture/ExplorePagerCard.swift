@@ -546,7 +546,6 @@ struct ExplorePagerCard: View {
                     .frame(maxWidth: vertical ? nil : .infinity)
             }
         }
-        .shadow(color: onPhoto ? .black.opacity(0.3) : .clear, radius: 1)
         .padding(.horizontal, onPhoto ? 0 : NukeSpace.xs)
         .allowsHitTesting(false)
         .animation(.easeOut(duration: 0.15), value: selected)
@@ -865,7 +864,7 @@ private struct ExploreActionLabel: View {
     var body: some View {
         if compact {
             Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
                 .frame(width: 34, height: 34)
                 .glassEffect(.regular.interactive(), in: .circle)
