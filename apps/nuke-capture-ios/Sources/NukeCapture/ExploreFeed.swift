@@ -278,14 +278,27 @@ struct ExploreFeedView: View {
     /// The scroll's visible size with the bars shown (ExploreView's exploreCardBox); held while they roll away so
     /// the cards don't resize mid-scroll. A width change (a rotation or an unfold) brings the bars back and re-reads.
     @State private var viewport: CGSize = .zero
+    /// How many cards across (ExploreBrowseGrid): the stored choice, the smallest size a card may be drawn at, the
+    /// frames of the cards on screen, and the card a pinch asks to bring back.
+    @AppStorage(ExploreBrowseDensity.key) private var browseStored = 1
+    @State private var browseFloor = ExploreBrowseFloor.current
+    @State private var browseAnchors = ExploreBrowseAnchors()
+    @State private var browseJump: ExploreBrowseJump?
+    private var browseMax: Int { ExploreBrowseDensity.maxColumns(width: viewport.width, floor: browseFloor) }
+    private var browseColumns: Int { ExploreBrowseDensity.columns(stored: browseStored, width: viewport.width, floor: browseFloor) }
     /// The filter chips' height above the first card (zero while no filter is on).
     @State private var headerHeight: CGFloat = 0
 
     var body: some View {
         // The filter button sits in Explore's bar beside search; the chips of active filters ride at the top
         // of the scroll, so they roll away with the bars.
-        content
+        ExploreBrowseScroll(jump: $browseJump, anchors: browseAnchors) { content }
+        .task { browseFloor = await ExploreBrowseFloor.load() }
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ExploreBrowseDensityButton(shown: browseColumns, max: browseMax, columns: $browseStored,
+                                           ids: feed.map(\.id), anchors: browseAnchors, jump: $browseJump)
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
             }
@@ -393,7 +406,7 @@ struct ExploreFeedView: View {
                     // Measured so the first card, which sits under the chips, still fits whole (exploreCardBox).
                     VStack(spacing: 0) { tuneBar }
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { headerHeight = $0 }
-                    LazyVStack(spacing: NukeSpace.xl) {
+                    LazyVStack(spacing: browseColumns > 1 ? ExploreBrowseDensity.gap : NukeSpace.xl) {
                         if let missingSource {
                             HStack(spacing: NukeSpace.sm) {
                                 Image(systemName: "wifi.exclamationmark")
@@ -415,6 +428,23 @@ struct ExploreFeedView: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                                 .accessibilityIdentifier("browse-new-since")
                         }
+                        if browseColumns > 1 {
+                            // Squeezed: more cards on the screen, each the printed card at the cell's width.
+                            ExploreBrowseRows(columns: browseColumns, items: feed) { idx, item in
+                                ExploreBrowseCell(item: item,
+                                                  finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
+                                                  finishFresh: finish?.fresh == true, onOpen: openProfile)
+                                    .exploreBrowseAnchor(item.id, columns: browseColumns, in: browseAnchors)
+                                    .onAppear {
+                                        // Paging only: a cell shows its 600 px cover, so the pager's
+                                        // 1,080 px look-ahead is not fetched here.
+                                        recordShown(item)
+                                        if ExploreFeedPaging.shouldLoadMore(appeared: idx, count: feed.count) {
+                                            Task { await loadMore() }
+                                        }
+                                    }
+                            }
+                        } else {
                         ForEach(Array(feed.enumerated()), id: \.element.id) { idx, item in
                             ExplorePagerCard(item: item, position: idx,
                                              hasBidReading: !item.liveStatusUnavailable && lots[item.id] != nil,
@@ -423,10 +453,12 @@ struct ExploreFeedView: View {
                                              onDrill: openDrill, onOpenProfile: openProfile,
                                              onOpenDiscussion: { discussion = $0 }, onChoice: choose,
                                              onWhy: openWhy, onCohort: { openCohort = $0 })
+                                .exploreBrowseAnchor(item.id, columns: 1, in: browseAnchors)
                                 .onAppear {
                                     recordShown(item)
                                     prefetch(after: idx)
                                 }
+                        }
                         }
                         pagingFooter
                         if !footer.isEmpty {
@@ -437,6 +469,8 @@ struct ExploreFeedView: View {
                         }
                     }
                     .padding(.top, NukeSpace.sm)
+                    .exploreBrowsePinch(columns: $browseStored, shown: browseColumns, max: browseMax,
+                                        ids: feed.map(\.id), anchors: browseAnchors, jump: $browseJump)
                 }
                 .refreshable { await load(bypassCache: true) }
                 // The scroll's frame is already the space between the bars (measured on the Duo on its side: 553 pt
@@ -466,6 +500,11 @@ struct ExploreFeedView: View {
                     if next.hidden != chromeHidden.wrappedValue { chromeHidden.wrappedValue = next.hidden }
                 }
                 .onScrollPhaseChange { _, phase in feedDragging = phase == .interacting }
+                // A change of columns moves the scroll with no finger on it; the bars hold as they are, so the
+                // density button stays under the thumb (ExploreChromeScroll.settle).
+                .onChange(of: browseJump) { _, jump in
+                    if jump != nil { chromeFlippedAt = ProcessInfo.processInfo.systemUptime }
+                }
                 .sheet(item: $drill) { d in ExploreCardDrillSheet(drill: d, lot: lots[d.item.id]) }
                 .navigationDestination(item: $openVehicle) { v in
                     // The same push Explore's other cards make (ExploreView's VehicleHeaderRow destination).
