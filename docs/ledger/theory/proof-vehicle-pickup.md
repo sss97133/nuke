@@ -67,10 +67,11 @@ or wrong, correct this table in your next pull request.
   facet, labor, harness). A reason with no live row runs every stage. No row is seeded yet.
 - `model_fold_tick_runs.reasons`, `.stages`, `.stage_ms`: what each fold was asked for, what it ran and the ms per stage.
 
-Before a rule row that skips a stage is written, read `stage_ms` for this vehicle, and note that `model_fold_work.reasons`
-is not cleared by a successful fold (146 of 92,362 rows held more than one reason at that reading), so a row's reasons
-are every reason since it was created, not the ones pending. Both readers above were unchanged by this migration
-(32 of 34 records failing; 577 photos, 452 keyed).
+Before a rule row that skips a stage is written, read `stage_ms` for this vehicle. `model_fold_absorb_signals` replaces
+`reasons` when it re-pends a `done` or `dead` row and merges them while the row is still pending, so during a fold the
+array holds the reasons since the last completed fold; on a `done` row it is the last fold's reasons, not pending work.
+Readers before this migration (22:02 UTC): `visual_work_gate_report` 32 of 34 records failing;
+`image_stage_coverage` 577 photos, 452 keyed.
 
 ## Open collisions, each needing one decision
 

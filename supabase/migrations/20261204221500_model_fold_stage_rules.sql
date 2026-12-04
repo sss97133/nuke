@@ -28,8 +28,9 @@
 -- PROOF after deploy: new model_fold_tick_runs rows (fold_phase 'vehicle') carry stage_ms with the six stage keys;
 --   count of rows whose stages lack any of the six = 0 while model_fold_stage_rules is empty; avg ms unchanged.
 -- REVERT: supabase/sql/revert_20261204221500_model_fold_stage_rules.sql.
-SET lock_timeout = '5s';
-SET statement_timeout = '60s';
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 
 -- Guard (read-only): the live body must hold each anchor exactly once, or already be patched.
 DO $guard$
@@ -214,3 +215,4 @@ BEGIN
   END LOOP;
   EXECUTE d;
 END $patch$;
+COMMIT;
