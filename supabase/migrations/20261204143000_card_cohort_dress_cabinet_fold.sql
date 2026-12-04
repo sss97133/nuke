@@ -177,7 +177,7 @@ COMMENT ON TABLE public.card_market_price_quantiles IS
   'The whole market''s sold-price quantiles, one row per as-of (card_cohort_fold_run refreshes it daily). reader names the population.';
 
 CREATE TABLE IF NOT EXISTS public.vehicle_card_cohort (
-  vehicle_id        uuid NOT NULL,   -- no FK: a key into vehicles (hot, heavily indexed) would add RI triggers there; as vehicle_card_face_fold
+  vehicle_id        uuid NOT NULL REFERENCES public.vehicles(id) ON DELETE CASCADE,
   as_of             timestamptz NOT NULL,
   listing_kind      text NOT NULL CHECK (listing_kind IN ('live','ask')),
   price             numeric,
