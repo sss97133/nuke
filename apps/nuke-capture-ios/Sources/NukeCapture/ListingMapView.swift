@@ -133,6 +133,12 @@ struct ListingMapView: View {
     private var title: String {
         scope.county == nil || scope.zip != nil || scope.coarseOnly ? scope.geographicTitle : countyLabel ?? scope.geographicTitle
     }
+    private var selectedArea: String? { scope.coarseOnly ? (scope.county ?? scope.state) : scope.zip }
+    private var counts: [String: Int] {
+        guard let page else { return [:] }
+        if let selectedArea { return [selectedArea: page.total] }
+        return Dictionary(page.areas.map { ($0.key, $0.count) }, uniquingKeysWith: max)
+    }
     private var request: ListingMapResults.Request {
         .init(query: scope, offset: pagingScope == scope ? offset : 0, limit: wantsRows ? 24 : 0, revision: revision,
               viewer: scope.requestedViewPeriod == nil ? nil : session.viewerId)
@@ -141,12 +147,12 @@ struct ListingMapView: View {
     private var geography: Geography { .init(state: scope.state, county: scope.county, zip: scope.zip, coarse: scope.coarseOnly) }
 
     var body: some View {
-        CountyChoropleth(counts: Dictionary((page?.areas ?? []).map { ($0.key, $0.count) }, uniquingKeysWith: max),
-                         geometry: geometries, focus: focus, areaLabels: labels, listingGeography: true,
+        CountyChoropleth(counts: counts, geometry: geometries, focus: focus, highlighted: selectedArea, areaLabels: labels, listingGeography: true,
                          onUserCamera: { region in
                              guard !sheet else { return }
                              lastCamera = region; cameraRevision += 1
                          }) { key in
+            if key == selectedArea { openSheet(); return }
             guard let area = page?.areas.first(where: { $0.key == key }) else { return }
             drill(area); openSheet()
         }
@@ -272,7 +278,7 @@ struct ListingMapView: View {
                         ForEach(results.vehicles) { vehicle in
                             VStack(alignment: .leading, spacing: 6) {
                                 NavigationLink(value: vehicle.id) {
-                                    NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640),
+                                    NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640), maxPixel: 640,
                                                     name: vehicle.title, year: vehicle.year, make: vehicle.make,
                                                     price: NukeCardPrice("Asking", vehicle.asking_price), expandsIdentity: true) {
                                         if let place = vehicle.location {
@@ -402,7 +408,11 @@ struct ListingMapView: View {
         if geography != gestureGeography {
             focus = selectedZIP?.boundingMapRect ?? selection?.boundingMapRect ?? Self.nationalRect
         }
-        if snapshot.coarseOnly || snapshot.zip != nil { shapes = []; marks = [] }
+        if snapshot.coarseOnly || snapshot.zip != nil {
+            let selected = snapshot.coarseOnly ? selection : selectedZIP
+            shapes = selected.map { [$0] } ?? []
+            marks = []
+        }
         geometries = shapes; labels = marks
     }
 

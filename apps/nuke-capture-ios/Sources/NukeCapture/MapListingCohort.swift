@@ -115,7 +115,7 @@ struct MapListingQuery: Hashable {
     /// Understand complete map expressions only. Keep unsupported model/vehicle searches on Explore's normal route.
     /// Explicit national/state names replace the geography; editing make/years inside a place retains that place.
     static func parse(_ input: String, within scope: Self, now: Date = Date()) -> ParseResult {
-        var text = input.lowercased().replacingOccurrences(of: #"[,.?!]"#, with: " ", options: .regularExpression)
+        var text = input.lowercased().replacingOccurrences(of: ".", with: "").replacingOccurrences(of: #"[,?!]"#, with: " ", options: .regularExpression)
             .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return .other }
@@ -131,7 +131,7 @@ struct MapListingQuery: Hashable {
             result.requestedViewPeriod = phrase.contains("week") ? "last week" : "last 7 days"
             result.postedFrom = nil; result.postedBefore = nil; used = true
         }
-        if take(#"\b(united states(?: of america)?|usa|u s a|nationwide|us)\b"#) != nil {
+        if take(#"\b(united states(?: of america)?|usa|u s a|nationwide|us(?!\s+virgin))\b"#) != nil {
             result.state = nil; result.county = nil; result.zip = nil; result.coarseOnly = false; used = true
         }
         for region in states.sorted(by: { $0.name.count > $1.name.count }) {
@@ -139,7 +139,7 @@ struct MapListingQuery: Hashable {
             // IN and OR are common words. Recognize them alone, uppercase, or explicitly prefixed.
             let placeCode = code == "in" || code == "or" || code == "me" || code == "hi" || code == "id"
                 ? (input.trimmingCharacters(in: .whitespaces).uppercased() == region.code || input.split(separator: " ").contains(Substring(region.code))) : true
-            let name = NSRegularExpression.escapedPattern(for: region.name.lowercased())
+            let name = NSRegularExpression.escapedPattern(for: region.name.lowercased().replacingOccurrences(of: ".", with: ""))
             let codeAlternative = placeCode ? "|" + code : ""
             if take(#"\b(?:"# + name + codeAlternative + #")\b"#) != nil {
                 result.state = region.code; result.county = nil; result.zip = nil; result.coarseOnly = false; used = true; break
