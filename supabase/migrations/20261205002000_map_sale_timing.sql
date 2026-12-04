@@ -14,7 +14,7 @@ END $guard$;
 CREATE FUNCTION public.map_sale_timing(
   p_query jsonb DEFAULT '{}'::jsonb, p_grain text DEFAULT 'weekday', p_source text DEFAULT NULL,
   p_metric text DEFAULT 'listings', p_bucket integer DEFAULT NULL, p_offset integer DEFAULT 0,
-  p_snapshot text DEFAULT NULL
+  p_snapshot text DEFAULT NULL, p_clock text DEFAULT 'posted'
 ) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER
 SET search_path = pg_catalog SET plan_cache_mode = force_custom_plan SET timezone = 'UTC' SET statement_timeout = '5s'
 AS $function$
@@ -30,6 +30,7 @@ BEGIN
        'p_state','p_county','p_zip','p_city','p_make','p_body','p_year_min','p_year_max',
        'p_posted_from','p_posted_before','p_coarse_only'))
      OR p_grain IS NULL OR p_grain NOT IN ('weekday','month')
+     OR p_clock IS NULL OR p_clock NOT IN ('posted','result')
      OR p_metric IS NULL OR p_metric NOT IN ('listings','sold_share','hammer','days')
      OR p_bucket<0 OR p_bucket>(CASE WHEN p_grain='weekday' THEN 7 ELSE 12 END)
      OR p_offset IS NULL OR p_offset NOT BETWEEN 0 AND 2000 OR length(p_source)>100
@@ -61,7 +62,7 @@ BEGIN
     SELECT m.id,a.id AS event_id,
       CASE WHEN a.outcome='sold' AND a.winning_bid>0 AND a.winning_bid<'Infinity'::numeric THEN 'sold'
            WHEN a.outcome='reserve_not_met' THEN 'unsold' WHEN a.outcome='cancelled' THEN 'withdrawn' END AS outcome,
-      CASE WHEN a.outcome='sold' THEN a.auction_end_date::date END AS sold_day,
+      CASE WHEN a.outcome IN ('sold','reserve_not_met') THEN a.auction_end_date::date END AS result_day,
       CASE WHEN a.outcome='sold' AND a.currency_code='USD' AND a.price_basis_conflict IS NOT TRUE
                 AND a.hammer_price>0 AND a.hammer_price<'Infinity'::numeric THEN a.hammer_price END AS hammer
     FROM scoped m JOIN public.auction_events_canonical a ON a.vehicle_id=m.id
@@ -92,20 +93,22 @@ BEGIN
   ), agreed AS (
     SELECT id,
       CASE WHEN count(DISTINCT outcome)=1 THEN min(outcome) END AS outcome,
-      CASE WHEN count(DISTINCT sold_day) FILTER (WHERE outcome='sold')=1
-           THEN min(sold_day) FILTER (WHERE outcome='sold') END AS sold_day,
+      CASE WHEN count(DISTINCT result_day) FILTER (WHERE outcome IN ('sold','unsold'))=1
+           THEN min(result_day) FILTER (WHERE outcome IN ('sold','unsold')) END AS result_day,
       CASE WHEN count(DISTINCT hammer) FILTER (WHERE outcome='sold')=1
            THEN min(hammer) FILTER (WHERE outcome='sold') END AS hammer,
       array_agg(event_id ORDER BY event_id) FILTER (WHERE outcome IS NOT NULL) AS event_ids
     FROM witnesses GROUP BY id
   ), facts AS MATERIALIZED (
     SELECT m.id,m.source,m.listing_url,m.posted_at,concat_ws(' ',m.year,m.make,m.model) AS title,
-      coalesce(CASE WHEN p_grain='weekday' THEN extract(isodow FROM m.posted_at)
-                    ELSE extract(month FROM m.posted_at) END,0)::int AS bucket,
-      a.outcome,a.event_ids,
+      coalesce(CASE WHEN p_grain='weekday' THEN extract(isodow FROM t.group_day)
+                    ELSE extract(month FROM t.group_day) END,0)::int AS bucket,
+      t.group_day,a.outcome,a.event_ids,
       CASE WHEN a.outcome='sold' THEN a.hammer END AS hammer_usd,
-      CASE WHEN a.outcome='sold' AND a.sold_day>=m.posted_at::date THEN a.sold_day-m.posted_at::date END AS days_to_sale
+      CASE WHEN a.outcome='sold' AND a.result_day>=m.posted_at::date THEN a.result_day-m.posted_at::date END AS days_to_sale
     FROM scoped m LEFT JOIN agreed a USING (id)
+    CROSS JOIN LATERAL (SELECT CASE WHEN p_clock='posted' THEN m.posted_at::date
+      WHEN a.outcome IN ('sold','unsold') THEN a.result_day END AS group_day) t
   ), summary AS (
     SELECT bucket,count(*) AS listings,count(*) FILTER (WHERE outcome='sold') AS sold,
       count(*) FILTER (WHERE outcome IN ('sold','unsold')) AS known,
@@ -115,7 +118,7 @@ BEGIN
       count(days_to_sale) AS timed,percentile_cont(.5) WITHIN GROUP (ORDER BY days_to_sale) AS days
     FROM facts GROUP BY bucket
   ), evidence AS (
-    SELECT id,title,source,listing_url,posted_at,outcome,hammer_usd,days_to_sale,event_ids
+    SELECT id,title,source,listing_url,posted_at,group_day,outcome,hammer_usd,days_to_sale,event_ids
     FROM facts WHERE bucket=p_bucket AND CASE p_metric WHEN 'sold_share' THEN outcome IN ('sold','unsold')
       WHEN 'hammer' THEN hammer_usd IS NOT NULL WHEN 'days' THEN days_to_sale IS NOT NULL ELSE true END
     ORDER BY posted_at DESC NULLS LAST,id LIMIT 21 OFFSET p_offset
@@ -130,9 +133,9 @@ BEGIN
       'next_offset',CASE WHEN (SELECT count(*) FROM evidence)>20 THEN p_offset+20 END) END INTO result;
   RETURN result;
 END $function$;
-REVOKE ALL ON FUNCTION public.map_sale_timing(jsonb,text,text,text,integer,integer,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.map_sale_timing(jsonb,text,text,text,integer,integer,text) TO anon,authenticated,service_role;
-COMMENT ON FUNCTION public.map_sale_timing(jsonb,text,text,text,integer,integer,text) IS
- 'Posting weekday/month of the selected public map listings (UTC). Explicit same-listing known outcomes, USD hammer and elapsed UTC days with per-metric denominators and source drill. Over 2000 members requires narrowing.';
+REVOKE ALL ON FUNCTION public.map_sale_timing(jsonb,text,text,text,integer,integer,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.map_sale_timing(jsonb,text,text,text,integer,integer,text,text) TO anon,authenticated,service_role;
+COMMENT ON FUNCTION public.map_sale_timing(jsonb,text,text,text,integer,integer,text,text) IS
+ 'Posting or reported result weekday/month of the selected public map listings (UTC). Explicit same-listing known outcomes, USD hammer and elapsed UTC days with per-metric denominators and source drill. Over 2000 members requires narrowing.';
 NOTIFY pgrst,'reload schema';
 COMMIT;

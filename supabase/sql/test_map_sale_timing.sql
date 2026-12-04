@@ -68,6 +68,9 @@ DO $$ DECLARE r jsonb; b jsonb; BEGIN
  IF jsonb_array_length(r->'records')<>3 THEN RAISE EXCEPTION 'wrong denominator records %',r; END IF;
  r:=map_sale_timing('{}','month','classified','listings',11);
  IF r->>'total'<>'1' OR r#>>'{records,0,outcome}' IS NOT NULL THEN RAISE EXCEPTION 'wrong sale borrowed'; END IF;
+ r:=map_sale_timing('{}','month',NULL,'sold_share',11,0,NULL,'result');
+ IF jsonb_array_length(r->'records')<>4 OR r#>>'{records,0,group_day}' IS DISTINCT FROM '2020-11-30'
+ THEN RAISE EXCEPTION 'wrong result clock %',r; END IF;
  IF map_sale_timing('{}','weekday',NULL,'listings',1,0,'old')->>'status'<>'changed' THEN RAISE EXCEPTION 'stale snapshot'; END IF;
  r:=map_sale_timing('{"p_posted_from":"2020-12-01"}');
  IF r->>'total'<>'0' THEN RAISE EXCEPTION 'wrong posted window'; END IF;
