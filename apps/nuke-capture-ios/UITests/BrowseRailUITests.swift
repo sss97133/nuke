@@ -1,6 +1,7 @@
 import XCTest
 
-/// Both art-window rail layouts share the pager gesture without skipping photos or tapping an action.
+/// Both art-window rail layouts share the pager gesture without skipping photos or tapping an action. The actions
+/// sit in the perimeter off the card (2026-12-04), never over the art.
 final class BrowseRailUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
 
@@ -19,22 +20,18 @@ final class BrowseRailUITests: XCTestCase {
         let save = app.buttons["Save to collection"].firstMatch
         let comments = app.buttons["Comments"].firstMatch
         XCTAssertTrue(save.isHittable && comments.isHittable, app.debugDescription)
-        if vertical {
-            XCTAssertEqual(save.frame.midX, comments.frame.midX, accuracy: 2)
-            XCTAssertGreaterThan(comments.frame.midY - save.frame.midY, 20)
-        } else {
-            XCTAssertEqual(save.frame.midY, comments.frame.midY, accuracy: 2)
-            XCTAssertGreaterThan(comments.frame.midX - save.frame.midX, 20)
+        let pager = app.descendants(matching: .any)["explore-card-pager"].firstMatch
+        XCTAssertTrue(pager.exists, app.debugDescription)
+        for action in [save, comments, follow] {
+            XCTAssertFalse(pager.frame.intersects(action.frame), "Actions sit off the art: \(action.frame) over \(pager.frame)")
         }
         func swipe(_ dx: CGFloat = -180) {
-            // Start on Save for the original regression. In the horizontal rail, Follow leaves room
-            // for the same 180pt left drag without taking its endpoint offscreen.
-            let action = vertical ? save : app.buttons["Follow"].firstMatch
-            XCTAssertTrue(action.isHittable, app.debugDescription)
-            let startPoint = CGPoint(x: action.frame.midX, y: action.frame.midY)
+            // Start on the art's trailing side, where the page marks ride, leaving room for the 180 pt drag.
+            let at = CGVector(dx: dx < 0 ? 0.85 : 0.3, dy: 0.5)
+            let startPoint = CGPoint(x: pager.frame.minX + pager.frame.width * at.dx, y: pager.frame.midY)
             let endPoint = CGPoint(x: startPoint.x + dx, y: startPoint.y)
             XCTAssertTrue(app.frame.contains(startPoint) && app.frame.contains(endPoint), "The rail stroke must stay inside the app window.")
-            let start = action.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let start = pager.coordinate(withNormalizedOffset: at)
             if dx > 0 {
                 start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)),
                             withVelocity: .fast, thenHoldForDuration: 0)
@@ -87,7 +84,7 @@ final class BrowseRailUITests: XCTestCase {
         let start = save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
         noAction()
-        XCTAssertLessThan(name.frame.minY, previousY - 40, "A vertical drag from the rail must keep scrolling Browse")
+        XCTAssertLessThan(name.frame.minY, previousY - 40, "A vertical drag from an action must keep scrolling Browse")
         XCTAssertTrue(app.staticTexts["2 / 9"].exists, "A vertical drag must not page the photos")
         // Return to the same visible card context before the next rail stroke; after a vertical fling
         // its controls can be beneath the DEBUG account-switch overlay at the top of the screen.

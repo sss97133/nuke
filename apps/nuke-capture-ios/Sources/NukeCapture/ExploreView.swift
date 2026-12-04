@@ -326,6 +326,7 @@ struct ExploreView: View {
                 MetroDetailView(metro: m)
             }
             .task(id: landingMode) { if landingMode == .metros { await loadMetros() } }
+            .task { ExploreDebugOrientation.apply() }
             .onChange(of: query) { _, value in
                 if value.isEmpty || (landingMode == .map && CountyLocationRow.zip(value) != nil) { allAreas = false }
             }
@@ -971,7 +972,7 @@ extension EnvironmentValues {
     @Entry var exploreHasSideRail = false
     /// Set by a scrolling section to roll Explore's top bar and the tab bar away (true) or back (false).
     @Entry var exploreChromeHidden: Binding<Bool> = .constant(false)
-    /// The height Browse's scroll shows between its bars; a framed card is never taller than this, so the
-    /// whole card is on screen in any orientation (a wide screen would otherwise size it by width, off the bottom).
-    @Entry var exploreCardMaxHeight: CGFloat? = nil
+    /// The space a Browse card may take: the scroll's visible size between its bars, less the row's margins. The
+    /// card starts at life size inside it and shrinks only to stay whole (ExploreCardSize).
+    @Entry var exploreCardBox: CGSize? = nil
 }

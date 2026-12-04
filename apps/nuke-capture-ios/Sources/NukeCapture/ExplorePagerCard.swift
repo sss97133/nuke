@@ -199,7 +199,8 @@ struct ExplorePagerCard: View {
     @State private var showFrames = false
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.exploreCardMaxHeight) private var cardMaxHeight
+    @Environment(\.exploreCardBox) private var cardBox
+    @Environment(\.displayScale) private var displayScale
     @EnvironmentObject private var session: SessionStore
     /// The Liquid Glass card (ExploreGlassCard.swift). Off by default; iOS 26 only.
     @AppStorage(ExploreGlassCardFlag.key) private var glassFlag = false
@@ -300,14 +301,27 @@ struct ExplorePagerCard: View {
     /// The printed trading card (the frame the rule picked, or the one pinned), or the 4:3 card when "classic" is pinned.
     @ViewBuilder private var cardFace: some View {
         if let frame = TradingCardChoice.frame(pinned: pinnedFrame, face: face) {
-            VStack(spacing: NukeSpace.xs) {
+            // Life size (63 × 88 mm on the glass), smaller only where the screen can't hold it whole.
+            let width = ExploreCardSize.width(
+                box: cardBox ?? .zero,
+                pointsPerMM: ExploreCardSize.pointsPerMM(idiom: UIDevice.current.userInterfaceIdiom, nativeScale: displayScale))
+            // The perimeter: the actions sit off the card (owner, 2026-12-04: the four buttons over the art "suck"),
+            // in a column beside it where the screen is wider than the card, otherwise in a row beneath it.
+            let beside = (cardBox?.width ?? 0) - width >= ExploreCardSize.perimeterColumn
+            let layout = beside ? AnyLayout(HStackLayout(alignment: .top, spacing: NukeSpace.md))
+                                : AnyLayout(VStackLayout(alignment: .leading, spacing: NukeSpace.sm))
+            layout {
                 TradingCard(frame: frame, print: cardPrint, onOpen: openProfile, onPrice: whyAction ?? bidAction,
                             onDrill: onDrill) { framedPager }
                     .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
-                    // 63:88, so the width that keeps the whole card inside the visible height.
-                    .frame(maxWidth: cardMaxHeight.map { max(0, $0) * 63 / 88 })
+                    .frame(width: width)
+                actionButtons(compact: false, vertical: beside)
+                    .fixedSize(horizontal: beside, vertical: false)
+                    .frame(width: beside ? nil : width)
+                    .accessibilityIdentifier("explore-card-perimeter")
             }
-            .frame(maxWidth: .infinity)
+            // Top-leading: what the screen has beyond the card is one clear perimeter (trailing, then below).
+            .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             NukeVehicleCard(size: .feed, name: item.title, year: item.year, make: item.make,
                             detail: item.location, vehicleId: item.vehicleId?.uuidString, showsClaims: true,
@@ -359,24 +373,18 @@ struct ExplorePagerCard: View {
                     .allowsHitTesting(false)
             }
         }
-        // Built into the card (Skylar, 2026-12-03): the page marks and the actions ride one glass rail on the art
-        // window's trailing edge, vertically centred, the one stretch every frame leaves clear (full-bleed frames
-        // print over the art's top and bottom), so nothing hangs under the card.
-        // A short (landscape) art window has no room for the column, so the same marks and buttons lie along its
-        // bottom edge instead; those frames print nothing over their art.
+        // The page marks ride the art window's trailing edge, vertically centred, the one stretch every frame leaves
+        // clear (full-bleed frames print over the art's top and bottom). The actions left the art on 2026-12-04 for the
+        // perimeter beside or beneath the card (cardFace). A short art window lays the marks along its bottom edge.
         .overlay {
             ViewThatFits(in: .vertical) {
-                VStack(spacing: 4) {
-                    pageBar(onPhoto: true, vertical: true)
-                    actionButtons(compact: true, vertical: true)
-                }
+                pageBar(onPhoto: true, vertical: true)
                 .gesture(railSwipe)
                 // Clear of a full-bleed frame's border, which is printed over the art's outer edge.
                 .padding(.trailing, 18)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                 VStack(alignment: .trailing, spacing: 2) {
                     Spacer(minLength: 0)
-                    actionButtons(compact: true, vertical: false)
                     pageBar(onPhoto: true).frame(width: 80)
                 }
                 .gesture(railSwipe)
@@ -705,7 +713,8 @@ struct ExplorePagerCard: View {
 
     /// Compact: icon-only glass buttons sized for the card's art window; the titles stay as accessibility labels.
     private func actionButtons(compact: Bool, vertical: Bool = false) -> some View {
-        let layout = vertical ? AnyLayout(VStackLayout(spacing: -4)) : AnyLayout(HStackLayout(spacing: compact ? -4 : 0))
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: compact ? -4 : NukeSpace.xs))
+                              : AnyLayout(HStackLayout(spacing: compact ? -4 : 0))
         return layout {
             if let vehicle = item.vehicleId {
                 actionButton("Save", "bookmark", compact: compact) { saveSelection.select(vehicle, title: item.title, viewer: viewer) }
