@@ -294,7 +294,8 @@ struct ExplorePagerCard: View {
 
     private var cardPrint: TradingCardPrint {
         TradingCardPrint(item: item, face: face, foil: foil,
-                         rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh))
+                         rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
+                         estimate: finishFresh ? finish : nil)
     }
 
     /// The printed trading card (the frame the rule picked, or the one pinned), or the 4:3 card when "classic" is pinned.
@@ -302,7 +303,7 @@ struct ExplorePagerCard: View {
         if let frame = TradingCardChoice.frame(pinned: pinnedFrame, face: face) {
             VStack(spacing: NukeSpace.xs) {
                 TradingCard(frame: frame, print: cardPrint, onOpen: openProfile, onPrice: whyAction ?? bidAction,
-                            onDrill: onDrill) { framedPager }
+                            onDrill: onDrill, onWhy: whyAction) { framedPager }
                     .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
                     // 63:88, so the width that keeps the whole card inside the visible height.
                     .frame(maxWidth: cardMaxHeight.map { max(0, $0) * 63 / 88 })

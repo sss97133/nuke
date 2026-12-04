@@ -619,6 +619,9 @@ enum FixtureBackend {
                 }
             }
             return ok(#"{"can_publish":false,"own_head":null,"proposals":[]}"#)
+        case "get_make_market_stats":
+            // The card make panel's reader: listings, share sold (a fraction) and the most-listed models.
+            return ok(#"{"make":"fixture","total_listings":42,"sell_through_pct":0.5,"median_price":20000,"avg_price":21000,"top_models":[{"model":"Coupe","count":30,"avg_price":22000},{"model":"Roadster","count":12,"avg_price":19000}]}"#)
         case "get_make_model_terminal" where scenario == "saved-vehicles":
             return ok(#"{"resolved":true,"comps":{"populated":true,"n":1,"rows":[{"vehicle_id":"\#(comparableVehicleId)","year":1973,"make":"Fixture","model":"Coupe","trim":"Touring","sale_price":15000}]}}"#)
         case "auction_calendar_read" where scenario == "saved-vehicles":
@@ -1099,6 +1102,8 @@ enum FixtureBackend {
         switch name {
         case "card_frame_zones" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
             return ok(CardClaimsFixtures.zones)
+        // No rows: the card prints its built-in copy of the five state marks (CardStateMarks.builtIn).
+        case "card_state_marks": return ok("[]")
         case "vehicle_timeline_events" where scenario == "financial-qualification":
             return ok(InvestmentEvidenceFixtures.saleEvents)
         case "receipt_vehicle_links" where scenario.hasPrefix("receipt-") || scenario == "financial-qualification":

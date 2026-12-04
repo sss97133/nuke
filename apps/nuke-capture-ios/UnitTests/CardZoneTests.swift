@@ -50,7 +50,8 @@ final class CardZoneTests: XCTestCase {
                        .listing(field: "engine_text"))
         XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "figure"), face: face("vehicles.horsepower")),
                        .record(field: "horsepower"))
-        XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "state"), face: f), .record(field: "canonical_body_style"))
+        // The state tab is the card_state_marks row: its source is the mark's reader, not a vehicle column.
+        XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "state"), face: f), .reader)
         XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "counts"), face: f), .reader)
         // A count cell has no field: it is the reader's, never a guessed column.
         XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "counts", stat: f.counts.first), face: f), .reader)
