@@ -46,8 +46,8 @@ CREATE FUNCTION public.family_price_index_read(p_brand text, p_family_key text) 
 -- the order production applied them in; each is run twice (idempotent re-run)
 \i supabase/migrations/20261204213000_vehicle_sale_read.sql
 \i supabase/migrations/20261204213000_vehicle_sale_read.sql
-\i supabase/migrations/20261204223700_vehicle_sale_read_review.sql
-\i supabase/migrations/20261204223700_vehicle_sale_read_review.sql
+\i supabase/migrations/20261204224300_vehicle_sale_read_review.sql
+\i supabase/migrations/20261204224300_vehicle_sale_read_review.sql
 
 -- ---------------------------------------------------------------------------------------------- fixture
 -- Family "Rondo" of brand Testa. Subject: a 1965 "Rondo 327 4-Speed", manual. The sale fact says 47,000 on
