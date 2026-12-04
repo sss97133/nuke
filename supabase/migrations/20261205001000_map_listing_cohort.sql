@@ -19,6 +19,14 @@ CREATE INDEX map_listing_posted ON public.map_listing_catalog(posted_at DESC NUL
 CREATE INDEX map_listing_truck_state ON public.map_listing_catalog(state, county_fips, zip) WHERE truck;
 CREATE INDEX map_listing_truck_posted ON public.map_listing_catalog(posted_at DESC NULLS LAST, id) WHERE truck;
 CREATE TABLE public.map_listing_dirty (id uuid PRIMARY KEY);
+-- A service operator may prioritize any make/year while the national sweep is in
+-- progress. This ledger records a completed source snapshot, including empty cohorts.
+CREATE TABLE public.map_listing_priority (
+  make_key text NOT NULL, year integer NOT NULL, remaining uuid[] NOT NULL, ready_at timestamptz,
+  PRIMARY KEY(make_key,year)
+);
+ALTER TABLE public.map_listing_priority ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.map_listing_priority FROM PUBLIC,anon,authenticated;
 CREATE TABLE public.map_listing_walk (
   singleton boolean PRIMARY KEY CHECK (singleton), next_block bigint NOT NULL DEFAULT 0, heap_filenode oid, ready_at timestamptz, updated_at timestamptz, last_sweep_at timestamptz
 );
@@ -101,8 +109,8 @@ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
 $$;
 REVOKE ALL ON FUNCTION public.map_listing_url_key(text) FROM PUBLIC, anon, authenticated;
 
--- The same source selection drives both the stored index and an exact indexed
--- year/make lookup during its first sweep. p_first/p_last are an internal disk
+-- The same source selection drives both the ordinary sweep and prioritized
+-- cohorts. p_first/p_last are an internal disk
 -- page range for the initial loader only; public APIs accept typed vehicle filters.
 CREATE FUNCTION public.map_listing_public_city(p_text text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
@@ -195,6 +203,55 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
   ) SELECT * FROM computed
 $project$;
 REVOKE ALL ON FUNCTION public.project_map_listing_catalog(uuid[],bigint,bigint) FROM PUBLIC,anon,authenticated;
+CREATE FUNCTION public.apply_map_listing_batch(p_ids uuid[],p_first bigint,p_last bigint)
+RETURNS integer LANGUAGE sql VOLATILE AS $batch$
+  WITH computed AS MATERIALIZED (SELECT * FROM public.project_map_listing_catalog(p_ids, p_first, p_last)), upsert AS (
+    INSERT INTO public.map_listing_catalog AS old SELECT * FROM computed
+    ON CONFLICT(id) DO UPDATE SET
+      (state,county_fips,zip,city,place_precision,place_basis,source,listing_url,posted_at,observed_at,make_key,year,truck,place_observation_id)
+      =(excluded.state,excluded.county_fips,excluded.zip,excluded.city,excluded.place_precision,excluded.place_basis,
+        excluded.source,excluded.listing_url,excluded.posted_at,excluded.observed_at,excluded.make_key,excluded.year,
+        excluded.truck,excluded.place_observation_id)
+    WHERE old IS DISTINCT FROM excluded
+    RETURNING id
+  ), departed AS (
+    DELETE FROM public.map_listing_catalog x WHERE x.id=ANY(p_ids) AND NOT EXISTS(SELECT FROM computed c WHERE c.id=x.id)
+    RETURNING id
+  ) SELECT (SELECT count(*) FROM upsert)+(SELECT count(*) FROM departed);
+$batch$;
+REVOKE ALL ON FUNCTION public.apply_map_listing_batch(uuid[],bigint,bigint) FROM PUBLIC,anon,authenticated;
+
+-- Prioritization is private and optional. Public reads never scan raw testimony,
+-- write work requests or expose the user's search or viewing activity.
+CREATE FUNCTION public.prime_map_listing_year(p_make text,p_year integer,p_limit integer DEFAULT 100)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public SET plan_cache_mode=force_custom_plan AS $prime$
+DECLARE k text:=lower(btrim(p_make)); lim integer:=least(greatest(coalesce(p_limit,100),1),400);
+  work uuid[]; n integer; done timestamptz;
+BEGIN
+  IF k IS NULL OR k='' OR p_year IS NULL THEN RAISE EXCEPTION 'make and year required' USING ERRCODE='22023'; END IF;
+  PERFORM 1 FROM public.map_listing_walk WHERE singleton FOR UPDATE SKIP LOCKED;
+  IF NOT FOUND THEN RETURN jsonb_build_object('busy',true); END IF;
+  SELECT remaining,ready_at INTO work,done FROM public.map_listing_priority WHERE make_key=k AND year=p_year;
+  IF done IS NOT NULL THEN RETURN jsonb_build_object('ready',true,'remaining',0); END IF;
+  IF NOT FOUND THEN
+    -- The index-only (year,make,model) pass also finds irregular source spelling.
+    -- Reuse the covering (lower(make),year) public index for the resulting keys.
+    SELECT coalesce(array_agg(candidate.id),'{}'::uuid[]) INTO work
+    FROM (SELECT DISTINCT lower(v.make) AS raw_key FROM public.vehicles v
+          WHERE v.year=p_year AND lower(btrim(v.make))=k) spellings
+    CROSS JOIN LATERAL (SELECT v.id FROM public.vehicles v WHERE v.is_public AND v.deleted_at IS NULL
+      AND v.year=p_year AND lower(v.make)=spellings.raw_key OFFSET 0) candidate;
+  END IF;
+  n:=public.apply_map_listing_batch(work[1:lim],NULL,NULL);
+  work:=work[lim+1:cardinality(work)];
+  INSERT INTO public.map_listing_priority AS old(make_key,year,remaining,ready_at)
+    VALUES(k,p_year,work,CASE WHEN cardinality(work)=0 THEN now() END)
+    ON CONFLICT (make_key,year) DO UPDATE SET remaining=excluded.remaining,ready_at=excluded.ready_at;
+  RETURN jsonb_build_object('ready',cardinality(work)=0,'remaining',cardinality(work),'changed',n);
+END $prime$;
+REVOKE ALL ON FUNCTION public.prime_map_listing_year(text,integer,integer) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.prime_map_listing_year(text,integer,integer) TO service_role;
+
 CREATE FUNCTION public.walk_map_listing_catalog(p_limit integer DEFAULT 1500,p_blocks integer DEFAULT 300)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public SET plan_cache_mode=force_custom_plan AS $$
 DECLARE w public.map_listing_walk; node oid:=pg_relation_filenode('public.vehicles'); dirty_ids uuid[]; first_block bigint; last_block bigint; heap_blocks bigint;
@@ -216,19 +273,7 @@ BEGIN
     first_block := w.next_block;
     last_block := least(heap_blocks, first_block+least(greatest(coalesce(p_blocks,300),1),10000));
   END IF;
-  WITH computed AS MATERIALIZED (SELECT * FROM public.project_map_listing_catalog(dirty_ids, first_block, last_block)), upsert AS (
-    INSERT INTO public.map_listing_catalog AS old SELECT * FROM computed
-    ON CONFLICT(id) DO UPDATE SET
-      (state,county_fips,zip,city,place_precision,place_basis,source,listing_url,posted_at,observed_at,make_key,year,truck,place_observation_id)
-      =(excluded.state,excluded.county_fips,excluded.zip,excluded.city,excluded.place_precision,excluded.place_basis,
-        excluded.source,excluded.listing_url,excluded.posted_at,excluded.observed_at,excluded.make_key,excluded.year,
-        excluded.truck,excluded.place_observation_id)
-    WHERE old IS DISTINCT FROM excluded
-    RETURNING id
-  ), departed AS (
-    DELETE FROM public.map_listing_catalog x WHERE x.id=ANY(dirty_ids) AND NOT EXISTS(SELECT FROM computed c WHERE c.id=x.id)
-    RETURNING id
-  ) SELECT (SELECT count(*) FROM upsert)+(SELECT count(*) FROM departed) INTO n;
+  n:=public.apply_map_listing_batch(dirty_ids,first_block,last_block);
   DELETE FROM public.map_listing_dirty WHERE id=ANY(dirty_ids);
   UPDATE public.map_listing_walk SET updated_at=now(),
     next_block=CASE WHEN last_block IS NULL THEN next_block WHEN last_block>=heap_blocks THEN 0 ELSE last_block END,
@@ -243,7 +288,12 @@ GRANT EXECUTE ON FUNCTION public.walk_map_listing_catalog(integer,integer) TO se
 CREATE FUNCTION public.map_listing_coverage_ready(p_make text,p_year_min integer,p_year_max integer)
 RETURNS boolean LANGUAGE sql STABLE AS $$
  SELECT w.ready_at IS NOT NULL OR (p_make IS NOT NULL AND p_year_min IS NOT NULL AND p_year_max IS NOT NULL
-   AND p_year_max BETWEEN p_year_min AND p_year_min::bigint+2) FROM public.map_listing_walk w WHERE singleton
+   AND p_year_max BETWEEN p_year_min AND p_year_min::bigint+2 AND
+   (SELECT count(*) FROM public.map_listing_priority pr WHERE pr.ready_at IS NOT NULL
+     AND pr.year BETWEEN p_year_min AND p_year_max AND pr.make_key=ANY(
+       CASE WHEN lower(btrim(p_make))='gm' THEN ARRAY['chevrolet','gmc'] ELSE ARRAY[lower(btrim(p_make))] END))
+    = (p_year_max::bigint-p_year_min+1)*CASE WHEN lower(btrim(p_make))='gm' THEN 2 ELSE 1 END)
+ FROM public.map_listing_walk w WHERE singleton
 $$;
 REVOKE ALL ON FUNCTION public.map_listing_coverage_ready(text,integer,integer) FROM PUBLIC,anon,authenticated;
 
@@ -254,22 +304,9 @@ CREATE FUNCTION public.map_listing_members(
 RETURNS TABLE(id uuid,state text,county_fips text,zip text,city text,place_precision text,place_basis text,
   source text,listing_url text,posted_at timestamptz,observed_at timestamptz)
 LANGUAGE sql STABLE AS $$
- WITH live AS MATERIALIZED (
-   SELECT p_make IS NOT NULL AND p_year_min IS NOT NULL AND p_year_max IS NOT NULL AND p_year_max BETWEEN p_year_min AND p_year_min::bigint+2
-     AND w.ready_at IS NULL AS enabled FROM public.map_listing_walk w WHERE singleton
- ), candidates AS NOT MATERIALIZED (
-   SELECT x.* FROM public.map_listing_catalog x WHERE NOT (SELECT enabled FROM live)
-     AND NOT EXISTS(SELECT FROM public.map_listing_dirty d WHERE d.id=x.id)
-   UNION ALL
-   SELECT x.* FROM public.project_map_listing_catalog(ARRAY(
-     SELECT v.id FROM public.vehicles v WHERE (SELECT enabled FROM live) AND v.is_public AND v.deleted_at IS NULL
-       AND v.year BETWEEN p_year_min AND p_year_max AND lower(btrim(v.make))=ANY(
-         CASE WHEN lower(btrim(p_make))='gm' THEN ARRAY['chevrolet','gmc'] ELSE ARRAY[lower(btrim(p_make))] END)
-   )) x WHERE (SELECT enabled FROM live)
- )
  SELECT m.id,m.state,m.county_fips,m.zip,m.city,m.place_precision,m.place_basis,m.source,m.listing_url,m.posted_at,m.observed_at
- FROM candidates m
- WHERE true
+ FROM public.map_listing_catalog m
+ WHERE NOT EXISTS(SELECT FROM public.map_listing_dirty d WHERE d.id=m.id)
    AND (p_state IS NULL OR m.state=upper(btrim(p_state)) OR m.state=(SELECT s.usps FROM public.us_states s WHERE lower(s.name)=lower(btrim(p_state))))
    AND (p_county IS NULL OR m.county_fips=p_county) AND (p_zip IS NULL OR m.zip=p_zip)
    AND (p_city IS NULL OR (p_state IS NOT NULL AND lower(m.city)=lower(btrim(p_city))))

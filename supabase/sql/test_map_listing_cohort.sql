@@ -54,7 +54,11 @@ INSERT INTO public.vehicle_images_public VALUES
  ('00000000-0000-0000-0000-000000000002','20000000-0000-0000-0000-000000000002',null,null,'https://img.test/private.jpg',false,gen_random_uuid(),false,true,'https://market.test/item/2');
 \i supabase/migrations/20261205001000_map_listing_cohort.sql
 SELECT pg_temp.ok('initial coverage explicit',(map_listing_cohort()->>'coverage_ready')::boolean=false);
-SELECT pg_temp.ok('before initial sweep narrow typed query reads all public inputs from the same rule',
+SELECT pg_temp.ok('no complete count before make/year is initialized',NOT public.map_listing_coverage_ready('GM',1975,1976));
+SELECT public.prime_map_listing_year('chevrolet',1975,1);
+SELECT pg_temp.ok('partial make/year is pending',NOT public.map_listing_coverage_ready('GM',1975,1976));
+SELECT public.prime_map_listing_year(m,y,50) FROM unnest(ARRAY['gmc','chevrolet']) m CROSS JOIN generate_series(1975,1976) y;
+SELECT pg_temp.ok('prioritized cohort covers both years and makes before national completion',
  (map_listing_cohort(p_state=>'CO',p_make=>'GM',p_body=>'truck',p_year_min=>1975,p_year_max=>1976)->>'total')::int=3
  AND (map_listing_cohort(p_state=>'CO',p_make=>'GM',p_year_min=>1975,p_year_max=>1976)->>'coverage_ready')::boolean);
 SELECT pg_temp.ok('one-sided year is supported during initial sweep',public.map_listing_coverage_ready('GM',1975,NULL)=false);
@@ -87,6 +91,7 @@ SELECT pg_temp.ok('county zip and city use same members, real clocks, public pho
  AND :'city_page'::jsonb#>>'{vehicles,0,model}'='Scottsdale 20' AND (:'coarse_page'::jsonb->>'total')::int=2);
 SELECT pg_temp.ok('private projection and writer are unavailable to anon',
  NOT has_table_privilege('anon','public.map_listing_catalog','select')
+ AND NOT has_function_privilege('anon','public.prime_map_listing_year(text,integer,integer)','EXECUTE')
  AND NOT has_function_privilege('anon','public.walk_map_listing_catalog(integer,integer)','EXECUTE')
  AND NOT has_function_privilege('anon','public.map_listing_members(text,text,text,text,text,text,integer,integer,timestamptz,timestamptz)','EXECUTE'));
 UPDATE public.vehicles SET is_public=false WHERE model='Silverado';
