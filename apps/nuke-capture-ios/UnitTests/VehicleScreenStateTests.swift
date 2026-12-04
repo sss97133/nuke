@@ -367,6 +367,18 @@ final class VehicleScreenStateTests: XCTestCase {
         XCTAssertEqual(VehicleFirstScreen.titleTokens(words: ["1987", "Porsche", "911", "Carrera", "5-speed manual"],
                                                       year: 1987, make: "porsche").map(\.dimension),
                        ["year", "make", "model", "trim", "transmission"])
+        // A title word is a whole token, so a two-word model or make is one word and one door.
+        XCTAssertEqual(VehicleFirstScreen.titleTokens(words: ["1977", "Chevrolet", "K5 Blazer"], year: 1977, make: "Chevrolet"),
+                       [TitleToken(text: "1977", dimension: "year"), TitleToken(text: "Chevrolet", dimension: "make"),
+                        TitleToken(text: "K5 Blazer", dimension: "model")])
+        XCTAssertEqual(VehicleFirstScreen.titleTokens(words: ["1995", "Land Rover", "Defender 90"], year: 1995, make: " Land Rover "),
+                       [TitleToken(text: "1995", dimension: "year"), TitleToken(text: "Land Rover", dimension: "make"),
+                        TitleToken(text: "Defender 90", dimension: "model")])
+        // The words the hero draws for that K5 come from the identity tokens: three words, three tokens.
+        let k5 = VehicleIdentity.tokens(year: 1977, make: "Chevrolet", model: "K5 Blazer", normalizedModel: nil, series: nil,
+                                        trim: nil, transmission: nil, transmissionModel: nil).all
+        XCTAssertEqual(VehicleFirstScreen.titleTokens(words: k5, year: 1977, make: "Chevrolet").map(\.dimension),
+                       ["year", "make", "model"])
         // With no year or make on record the first word is the model.
         XCTAssertEqual(VehicleFirstScreen.titleTokens(words: ["Roadster", " "], year: nil, make: nil).map(\.dimension), ["model"])
     }

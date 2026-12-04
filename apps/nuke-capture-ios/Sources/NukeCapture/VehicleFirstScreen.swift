@@ -170,6 +170,9 @@ struct VehicleIdentityTitle: View {
                         .accessibilityIdentifier("vehicle.title.token.\(token.dimension)")
                 } else {
                     tokenWord(token).frame(minHeight: NukeSize.minTap)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(token.text))
+                        .accessibilityIdentifier("vehicle.title.token.\(token.dimension)")
                 }
             }
             if let onDrill {
