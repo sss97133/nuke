@@ -518,9 +518,11 @@ enum LedgerMapScale {
         return "\(v > 0 ? "▲" : "▼")\(abs(r))%"
     }
 
+    /// A tile prints the plain change of the counts beside it (old → new); the market-relative figure lives in the
+    /// details sheet as "vs market". Same words as the web map (nuke.ag, #4436), so one tile reads the same on both.
     static func moveText(_ m: Move) -> String {
         switch m {
-        case .move(let rel, _, _, _): return pct(rel)
+        case .move(_, let raw, _, _): return pct(raw)
         case .few(_, _, let why): return why == .share ? "mostly unmeasured houses" : "too few sales"
         case .none: return ""
         }
@@ -528,11 +530,15 @@ enum LedgerMapScale {
 
     static func moveTextShort(_ m: Move) -> String {
         switch m {
-        case .move(let rel, _, _, _): return pct(rel)
+        case .move(_, let raw, _, _): return pct(raw)
         case .few(_, _, let why): return why == .share ? "unmeasured" : "few sales"
         case .none: return ""
         }
     }
+
+    /// Five times the colour gate (the web map uses the same multiple of its window's gate).
+    static let calloutFloor = 5 * gateMin
+    static var calloutFloorText: String { "among makes with \(calloutFloor)+ sales in both windows" }
 
     static func callouts(_ nodes: [LedgerNode], base: Baseline?) -> [Callout] {
         struct Scored {
@@ -541,18 +547,17 @@ enum LedgerMapScale {
             let sold: Int
             let prior: Int
         }
+        // Ranked by the number the tile prints (the plain change), among makes with enough sales in both windows
+        // that the change means something; the floor is printed with the callouts (calloutFloorText).
         let moved: [Scored] = nodes.compactMap { n in
-            guard case .move(let rel, _, let sold, let prior) = relativeMove(n, base: base) else { return nil }
-            return Scored(node: n, rel: rel, sold: sold, prior: prior)
+            guard case .move(_, let raw, let sold, let prior) = relativeMove(n, base: base) else { return nil }
+            return Scored(node: n, rel: raw, sold: sold, prior: prior)
         }
-        let clear = moved.filter { s in
-            guard s.rel > -1.0, s.sold > 0, s.prior > 0 else { return false }
-            let se = sqrt(1.0 / Double(s.sold) + 1.0 / Double(s.prior))
-            return abs(log(1.0 + s.rel)) >= 2.0 * se
-        }
+        let clear = moved.filter { $0.sold >= calloutFloor && $0.prior >= calloutFloor }
         var out: [Callout] = []
-        let gain = clear.filter { $0.rel > 0 }.max(by: { $0.rel < $1.rel })
-        let loss = clear.filter { $0.rel < 0 }.min(by: { $0.rel < $1.rel })
+        // A gain rounds above 0% and a drop below it; otherwise that callout is left out.
+        let gain = clear.filter { Int(($0.rel * 100).rounded()) > 0 }.max(by: { $0.rel < $1.rel })
+        let loss = clear.filter { Int(($0.rel * 100).rounded()) < 0 }.min(by: { $0.rel < $1.rel })
         let largest = moved.max(by: { ($0.node.usd_12m ?? 0) < ($1.node.usd_12m ?? 0) })
         if let g = gain {
             out.append(Callout(kind: .gain, name: g.node.name, rel: g.rel, sold: g.sold, prior: g.prior))
@@ -572,8 +577,8 @@ enum LedgerMapScale {
             return Color(.tertiarySystemFill)
         case .few:
             return Color(.secondarySystemFill)
-        case .move(let rel, _, _, _):
-            let clamped = max(-0.5, min(0.5, rel))
+        case .move(_, let raw, _, _):
+            let clamped = max(-0.5, min(0.5, raw))
             let t = abs(clamped) / 0.5
             if abs(clamped) < 0.03 {
                 return Color(.secondarySystemBackground)
@@ -2262,6 +2267,16 @@ struct LedgerMapView: View {
     /// A make's family cells from the root map, shown while its own families load, so each family glides
     /// from its place in the make's group into the frame instead of the frame opening empty.
     @State private var seedChildren: [TreemapDatum] = []
+    /// The rolled-out market (ZoomTreemap.swift): where the canvas is, the path it is at, and a fly-to request.
+    @State private var zoomMemory = ZoomMemory()
+    @State private var zoomPath: [TreemapDatum] = []
+    @State private var zoomTarget: String?
+    /// The path a cell on the canvas opened; back from it returns to the canvas where you were, not the stepped make.
+    @State private var canvasOpenedKey: String?
+    /// The screen's width, for the bar's path limit.
+    @State private var barWidth: CGFloat = 390
+    /// 1 = the market fits on one screen; 1.6 = it rolls out taller and scrolls at rest. Skylar is choosing (12-03).
+    @AppStorage("ledger.treemap.roll") private var treemapRoll: Double = 1
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     @State private var vehicles: [LedgerVehicle] = []
@@ -2364,6 +2379,7 @@ struct LedgerMapView: View {
             .padding(.horizontal, 6)
             .padding(.top, 2)
             .toolbar { ledgerToolbar }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .offset(x: min(backSwipeTranslation, 100) * 0.3)
         .animation(.easeOut(duration: 0.15), value: backSwipeTranslation == 0)
         // Back by a swipe from the leading edge. A drag, not an overlay strip: a strip took the taps meant for the
@@ -2504,6 +2520,16 @@ struct LedgerMapView: View {
         } else {
             let listed = level == .brands ? rootGroups : treemapChildren
             let children = listed.isEmpty && loading && level == .families ? seedChildren : listed
+            if usesZoomCanvas {
+                ZoomTreemapView(groups: listed, memory: zoomMemory, roll: CGFloat(treemapRoll), target: $zoomTarget,
+                                onPath: { zoomPath = $0 }, onOpen: { d, p in
+                                    let before = pathKey
+                                    openDatum(d, p)
+                                    if pathKey != before { canvasOpenedKey = pathKey }
+                                })
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("ledger.treemap")
+            } else {
             GlassTreemapView(nodes: children, scope: scopeDatum, root: level == .brands,
                              loading: loading, onOpen: openDatum, onZoomOut: { withAnimation(ExploreGlassMotion.curve) { goBack() } })
                 .accessibilityElement(children: .contain)
@@ -2511,7 +2537,15 @@ struct LedgerMapView: View {
                 .overlay {
                     if loading && children.isEmpty && level == .brands { ProgressView() }
                 }
+            }
         }
+    }
+
+    /// The market's root draws as one canvas you pinch and roll once the make × family map is in; below the root
+    /// (a family's models, years) the stepped map stays until those readers are folded into the canvas too.
+    private var usesZoomCanvas: Bool {
+        level == .brands && presentation == .map && brandViewMode == .families && !brandFamilyRows.isEmpty
+            && (!mapComparisonEnabled || basis == .ledger)
     }
 
     // MARK: - Header & Controls
@@ -2524,7 +2558,7 @@ struct LedgerMapView: View {
             let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 HStack(spacing: 0) {
-                    if selectedMake != nil || presentation == .chart {
+                    if selectedMake != nil || presentation == .chart || (usesZoomCanvas && !zoomPath.isEmpty) {
                         Button { goBack() } label: {
                             Image(systemName: "chevron.left").font(.subheadline.weight(.semibold))
                                 .frame(width: 26, height: 28)
@@ -2548,6 +2582,9 @@ struct LedgerMapView: View {
                 .accessibilityLabel(forms[0])
                 .accessibilityIdentifier("ledger.measure")
             }
+            // Never wider than the room between the bar's side items: a long path ("Market › Mercedes-Benz") slid
+            // under the section menu, and taps on its back chevron went there. The path folds or truncates instead.
+            .frame(maxWidth: max(140, barWidth - 242))
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
@@ -2557,6 +2594,12 @@ struct LedgerMapView: View {
                     Label("List", systemImage: "list.bullet").tag(LedgerBrowsePresentation.list)
                     if selectedFamilyKey != nil, selectedFamilyKey != "other" {
                         Label("Chart", systemImage: "chart.dots.scatter").tag(LedgerBrowsePresentation.chart)
+                    }
+                }
+                if usesZoomCanvas {
+                    Picker("Map size", selection: $treemapRoll) {
+                        Label("Fit the screen", systemImage: "rectangle.compress.vertical").tag(1.0)
+                        Label("Roll out taller", systemImage: "rectangle.expand.vertical").tag(1.6)
                     }
                 }
                 Divider()
@@ -2593,7 +2636,7 @@ struct LedgerMapView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Toggle("Compare sales activity", isOn: $comparisonEnabled).font(.headline)
                             if comparisonEnabled {
-                                Text("Shows how much of the selling happens here, not whether prices went up. Based on the sales we track, not every sale.")
+                                Text("Shows how the number of sales changed against the 12 months before, not whether prices went up. Based on the sales we track, not every sale.")
                                     .font(.footnote).foregroundStyle(.secondary)
                                 Text(comparisonScopeText).font(.caption).foregroundStyle(.secondary)
                                 segmentedPill(options: LedgerMapScale.MapBasis.allCases, selection: $basis, label: \.label)
@@ -2729,9 +2772,14 @@ struct LedgerMapView: View {
     private struct Crumb { let label: String; let active: Bool; let action: () -> Void }
 
     private var crumbs: [Crumb] {
-        var out = [Crumb(label: "Market", active: selectedMake == nil) {
+        let zoomed = selectedMake == nil && usesZoomCanvas ? zoomPath : []
+        var out = [Crumb(label: "Market", active: selectedMake == nil && zoomed.isEmpty) {
+            if selectedMake == nil && usesZoomCanvas { zoomTarget = "" }
             applyBrowsePath(LedgerBrowsePath()); facetAxis = .raw
         }]
+        for (i, d) in zoomed.enumerated() {
+            out.append(Crumb(label: d.label, active: i == zoomed.count - 1) { zoomTarget = d.id })
+        }
         if let make = selectedMake {
             out.append(Crumb(label: make, active: selectedFamilyKey == nil && selectedModel == nil && selectedYear == nil) {
                 applyBrowsePath(LedgerBrowsePath(make: make)); facetAxis = .raw
@@ -2759,10 +2807,13 @@ struct LedgerMapView: View {
             crumbRow(all, folded: [])
             crumbRow(Array(all.suffix(2)), folded: Array(all.dropLast(2)))
             crumbRow(Array(all.suffix(1)), folded: Array(all.dropLast(1)))
+            // Last resort: the place you are in truncates, so the row never runs outside the bar's title slot (a
+            // chevron drawn outside the slot takes no taps).
+            crumbRow(Array(all.suffix(1)), folded: Array(all.dropLast(1)), truncating: true)
         }
     }
 
-    private func crumbRow(_ shown: [Crumb], folded: [Crumb]) -> some View {
+    private func crumbRow(_ shown: [Crumb], folded: [Crumb], truncating: Bool = false) -> some View {
         HStack(spacing: 2) {
             if !folded.isEmpty {
                 Menu {
@@ -2782,7 +2833,7 @@ struct LedgerMapView: View {
             }
         }
         .padding(.horizontal, 8)
-        .fixedSize()
+        .fixedSize(horizontal: !truncating, vertical: true)
     }
 
     private var crumbSeparator: some View {
@@ -3014,6 +3065,9 @@ struct LedgerMapView: View {
         if !items.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
+                    Text(LedgerMapScale.calloutFloorText)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.tertiary)
                     ForEach(items) { c in
                         Button {
                             selectedMake = c.name
@@ -3465,6 +3519,20 @@ struct LedgerMapView: View {
     }
 
     private func goBack() {
+        // On the rolled-out market, back is zoom out: to the place that holds where you are, then the whole market.
+        if let k = canvasOpenedKey, k == pathKey, presentation != .chart {
+            canvasOpenedKey = nil
+            withAnimation(ExploreGlassMotion.curve) {
+                seedChildren = []
+                applyBrowsePath(LedgerBrowsePath()); facetAxis = .raw
+                nodes = []; vehicles = []; loading = true
+            }
+            return
+        }
+        if selectedMake == nil, usesZoomCanvas, !zoomPath.isEmpty {
+            zoomTarget = zoomPath.dropLast().last?.id ?? ""
+            return
+        }
         withAnimation(ExploreGlassMotion.curve) {
             let before = pathKey
             seedChildren = []
@@ -3573,7 +3641,7 @@ struct LedgerMapView: View {
     private var legendFooter: some View {
         let baseText: String = {
             guard let b = baseline else { return "" }
-            return " (\(LedgerMapScale.pct(b.move)), \(b.prior.formatted()) → \(b.sold.formatted()))"
+            return " (the market \(LedgerMapScale.pct(b.move)), \(b.prior.formatted()) → \(b.sold.formatted()))"
         }()
         let clock = receipt?.refreshClock() ?? ""
         return VStack(alignment: .leading, spacing: 6) {
@@ -3588,7 +3656,7 @@ struct LedgerMapView: View {
             Text(presentation == .list
                  ? "Confirmed sales grouped within this selection · all held venues and years\(clock)."
                  : mapComparisonEnabled
-                 ? "Color: sales activity share against the measured cohort\(baseText), not price or appreciation. Size: \(mapBasis == .bat12 ? "measured dollars, selected comparison window" : "confirmed-sale dollars across all held venues and years")\(clock)."
+                 ? "Color: change in sales, last 12 months against the 12 before\(baseText), not price or appreciation. Size: \(mapBasis == .bat12 ? "measured dollars, selected comparison window" : "confirmed-sale dollars across all held venues and years")\(clock)."
                  : "Neutral color. Size: confirmed-sale dollars across all held venues and years; labels show recorded sales. \(clock)")
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundStyle(.secondary)
@@ -3898,8 +3966,8 @@ struct LedgerMapView: View {
             List {
                 Section(node.name) {
                     if case .move(let rel, let raw, let sold, let prior) = move {
-                        LabeledContent("Activity share vs measured cohort", value: LedgerMapScale.pct(rel))
-                        LabeledContent(moverHorizon.windowText, value: "\(prior.formatted()) → \(sold.formatted()) (\(LedgerMapScale.pct(raw)))")
+                        LabeledContent("Sales, \(moverHorizon.windowText)", value: "\(LedgerMapScale.pct(raw)) (\(prior.formatted()) → \(sold.formatted()))")
+                        LabeledContent("vs market", value: LedgerMapScale.pct(rel))
                     }
                     if let u = node.usd, u > 0 {
                         LabeledContent("Confirmed Sales", value: "\(node.count.formatted()) · \(LedgerMap.money(u))")
