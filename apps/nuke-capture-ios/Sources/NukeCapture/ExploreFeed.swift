@@ -271,10 +271,19 @@ struct ExploreFeedView: View {
     @State private var scrollAnchor: CGFloat = 0
     /// When the bars last flipped (system uptime, seconds); they hold for ExploreChromeScroll.settle after it.
     @State private var chromeFlippedAt: TimeInterval = -.infinity
+    /// The scroll's visible size with the bars shown (ExploreView's exploreCardMaxHeight); held while they roll
+    /// away so the cards don't resize mid-scroll, re-read when the width changes (a rotation or an unfold).
+    @State private var viewport: CGSize = .zero
 
     var body: some View {
-        // The filter row rides at the top of the scroll, so it rolls away with Explore's bars.
+        // The filter button sits in Explore's bar beside search; the chips of active filters ride at the top
+        // of the scroll, so they roll away with the bars.
         content
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
+            }
+        }
         .sheet(isPresented: $showTune) {
             ExploreTuningSheet(current: tuning, sample: rawLoaded, onApply: applyTuning)
         }
@@ -290,13 +299,13 @@ struct ExploreFeedView: View {
         }
     }
 
-    /// Removable filter chips and a button that opens the filter sheet.
-    private var tuneBar: some View {
-        ExploreFilterBar(tuning: tuning, onOpen: { showTune = true }, onRemove: { chip in
+    /// Removable chips for the active filters; nothing while none is on.
+    @ViewBuilder private var tuneBar: some View {
+        if tuning.isActive { ExploreFilterBar(tuning: tuning, onOpen: { showTune = true }, onRemove: { chip in
             var next = tuning
             next.removing(chip)
             applyTuning(next)
-        })
+        }) }
     }
 
     @ViewBuilder private var content: some View {
@@ -421,6 +430,14 @@ struct ExploreFeedView: View {
                     .padding(.top, NukeSpace.sm)
                 }
                 .refreshable { await load(bypassCache: true) }
+                .onGeometryChange(for: CGSize.self, of: {
+                    // The scroll runs under the glass bars; what shows is its frame less their insets.
+                    CGSize(width: $0.size.width,
+                           height: $0.size.height - $0.safeAreaInsets.top - $0.safeAreaInsets.bottom)
+                }) { size in
+                    if !chromeHidden.wrappedValue || size.width != viewport.width { viewport = size }
+                }
+                .environment(\.exploreCardMaxHeight, viewport.height > 0 ? viewport.height - NukeSpace.lg : nil)
                 .onScrollGeometryChange(for: ExploreChromeScroll.Reading.self, of: {
                     .init(offset: $0.contentOffset.y + $0.contentInsets.top, inset: $0.contentInsets.top)
                 }) { old, new in

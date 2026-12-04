@@ -179,6 +179,8 @@ struct GlassTreemapView: View {
     var unit: (Double) -> String = LedgerMap.money
     var countNoun: String = "sales"
     var valueTitle: String = "Confirmed sales"
+    /// The whole market, for the inspector's third share (the reference's "% of Total"); nil at the root.
+    var market: TreemapDatum? = nil
     var onOpen: (TreemapDatum, TreemapDatum?) -> Void = { _, _ in }
     /// Pinch in below the root: up one level (the host's back).
     var onZoomOut: () -> Void = {}
@@ -390,24 +392,27 @@ struct GlassTreemapView: View {
 
     @ViewBuilder private func cellLabel(_ node: TreemapDatum, parent: TreemapDatum, size: CGSize, ink: Color) -> some View {
         let big = size.width >= 150 && size.height >= 86
+        // A cell that holds a large share of its frame names itself at a size that reads across the room;
+        // the price stays small beside it (Codex: a price is small and sits next to its label).
+        let huge = size.width >= 260 && size.height >= 180
         let mid = size.width >= 70 && size.height >= 40
         let small = size.width >= 26 && size.height >= 15
         let tiny = !mid && (size.width < 44 || size.height < 24)
         if small {
             VStack(alignment: .leading, spacing: 2) {
                 if let make = node.wordmark, size.width >= 96, size.height >= 34 {
-                    MakeIdentityView(make: make, height: big ? 18 : 12, maxWidth: max(30, size.width - 14))
-                        .font(.system(size: big ? 16 : 12, weight: .semibold))
+                    MakeIdentityView(make: make, height: huge ? 26 : (big ? 18 : 12), maxWidth: max(30, size.width - 14))
+                        .font(.system(size: huge ? 24 : (big ? 16 : 12), weight: .semibold))
                         .lineLimit(1)
                 } else {
                     Text(node.label)
-                        .font(.system(size: big ? 16 : (mid ? 13 : (tiny ? 8 : 10)), weight: .semibold))
+                        .font(.system(size: huge ? 24 : (big ? 16 : (mid ? 13 : (tiny ? 8 : 10))), weight: .semibold))
                         .lineLimit(big ? 2 : 1).minimumScaleFactor(0.7)
                         .foregroundStyle(ink)
                 }
                 if mid {
                     Text(node.note ?? unit(node.value))
-                        .font(.system(size: big ? 12 : 10, design: .monospaced))
+                        .font(.system(size: huge ? 13 : (big ? 12 : 10), design: .monospaced))
                         .foregroundStyle(ink.opacity(0.7))
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
@@ -423,7 +428,7 @@ struct GlassTreemapView: View {
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
             }
-            .padding(big ? 9 : (tiny ? 2 : 5))
+            .padding(huge ? 14 : (big ? 9 : (tiny ? 2 : 5)))
         }
     }
 
@@ -441,6 +446,9 @@ struct GlassTreemapView: View {
             row("Share of \(parent.label)", TreemapLayout.share(node.value, of: parent.value))
             if parent.id != scope.id {
                 row("Share of \(scope.label)", TreemapLayout.share(node.value, of: scope.value))
+            }
+            if let m = market, m.id != parent.id, m.id != scope.id, m.value > 0 {
+                row("Share of \(m.label)", TreemapLayout.share(node.value, of: m.value))
             }
             if let note = node.note { Text(note).font(.footnote).foregroundStyle(.secondary) }
             if node.kind == .unitemized {

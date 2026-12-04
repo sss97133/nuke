@@ -974,4 +974,7 @@ extension EnvironmentValues {
     @Entry var exploreChromeHidden: Binding<Bool> = .constant(false)
     /// Set by Explore: puts a term in its search field (a card's make panel searches a make and model).
     @Entry var exploreSearch: ((String) -> Void)? = nil
+    /// The height Browse's scroll shows between its bars; a framed card is never taller than this, so the
+    /// whole card is on screen in any orientation (a wide screen would otherwise size it by width, off the bottom).
+    @Entry var exploreCardMaxHeight: CGFloat? = nil
 }

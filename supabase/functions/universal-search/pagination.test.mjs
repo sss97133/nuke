@@ -15,6 +15,8 @@ new Function('exports', compile('./pagination.ts'))(helperModule.exports);
 const { candidatePage, preservePrimaryPage } = helperModule.exports;
 const regionModule = { exports: {} };
 new Function('exports', compile('./regionQuery.ts'))(regionModule.exports);
+const listingUrlModule = { exports: {} };
+new Function('exports', compile('./listingUrl.ts'))(listingUrlModule.exports);
 const handlerCode = compile('./index.ts');
 const row = n => ({ id: `vehicle_${String(n).padStart(5, '0')}`, year: 2020, make: 'Porsche', model: 'GT3', relevance: 0.9,
   is_public: true, deleted_at: null, listing_kind: null });
@@ -66,6 +68,7 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
     if (q.table === 'user_vehicle_links') return { data: owned.map(v => ({ vehicle_id: v.id })) };
     if (q.table === 'image_tags') return { data: tags };
     if (q.table !== 'vehicles') return { data: [] };
+    if (q.ops.some(op => op[0] === 'in' && op[1] === 'listing_url')) return { data: applyPredicates([...allVehicles.values()], q) };
     const ids = q.ops.find(op => op[0] === 'in')?.[2];
     if (ids) return enrichmentError(q) || eligibilityError(q) ? { data: null, error: { message: 'enrichment/eligibility failure' } }
       : { data: applyPredicates(ids.map(id => allVehicles.get(id)).filter(Boolean), q) };
@@ -116,6 +119,7 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
     if (name === 'https://esm.sh/@supabase/supabase-js@2') return { createClient: () => client };
     if (name === './pagination.ts') return helperModule.exports;
     if (name === './regionQuery.ts') return regionModule.exports;
+    if (name === './listingUrl.ts') return listingUrlModule.exports;
     if (name === '../_shared/rateLimit.ts') return { checkRateLimit: async () => ({ allowed: true }), getClientIp: () => 'offline', rateLimitHeaders: () => ({}) };
     if (name === '../_shared/supabaseKeys.ts') return { projectSecretKey: () => 'offline-service-key' };
     throw new Error(`Unexpected dependency ${name}`);
@@ -438,6 +442,26 @@ test('single-character model terms reach ranked search on every page', async () 
 });
 
 
+test('a pasted link to a listing Nuke holds opens that public vehicle', async () => {
+  const car = { ...row(3), listing_url: 'https://bringatrailer.com/listing/2022-lamborghini-aventador-10' };
+  const f = edgeFixture({ parents: [car] });
+  const r = await f.search({ query: 'https://www.BringATrailer.com/listing/2022-lamborghini-aventador-10/?utm_source=x' });
+  assert.equal(r.status, 200);assert.equal(r.query_type, 'url');
+  assert.deepEqual(r.results.map(v => [v.id, v.type]), [[car.id, 'vehicle']]);
+  assert.equal(r.ai_suggestion, undefined);
+  const q = f.calls.find(c => c.table === 'vehicles' && c.ops.some(op => op[0] === 'in' && op[1] === 'listing_url'));
+  assert.ok(q.ops.some(op => op[0] === 'eq' && op[1] === 'is_public' && op[2] === true), 'public filter applied');
+});
+test('a link to a private, deleted or unknown listing opens nothing and routes to extraction', async () => {
+  const url = 'https://bringatrailer.com/listing/x';
+  const hidden = { ...row(4), listing_url: url, is_public: false }, gone = { ...row(5), listing_url: url, deleted_at: '2026-10-01' };
+  const f = edgeFixture({ parents: [hidden, gone] });
+  const r = await f.search({ query: url });
+  assert.deepEqual(r.results, []);
+  assert.match(r.ai_suggestion, /extraction/);
+  const unknown = await edgeFixture().search({ query: 'https://carsandbids.com/auctions/none' });
+  assert.deepEqual(unknown.results, []);
+});
 test('VIN search reuses indexed locator and current rows without an exact ILIKE scan', async () => {
   const vin = '1HGCM82633A004352', vehicle = { ...row(7), vin: ' 1hgcm82633a004352 ' };
   const f = edgeFixture({ vin: [vehicle], vinLookup: [{ id: vehicle.id, sale_price: 999999, model: 'stale locator value' }] });
