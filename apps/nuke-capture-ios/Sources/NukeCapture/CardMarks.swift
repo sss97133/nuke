@@ -22,6 +22,7 @@ enum CardZoneKey: String, CaseIterable {
     case state, name, figure, art, credit, move, move2, bar, counts, flavor, set
     case seller, title, cylinders, source, analysis, make
     case info, level, cost, mana, combo, pt, type
+    case engagement, specs
 }
 
 /// Where a tap on a zone goes. The photo pager's page bar and counter are not zones: they sit over the art with hit
@@ -51,7 +52,7 @@ extension CardZoneKey {
         case .move2: return .clock
         case .source, .credit: return .source
         case .state, .figure, .bar, .counts, .flavor, .set, .seller, .title, .cylinders, .make, .info, .level, .cost,
-             .mana, .combo, .pt, .type:
+             .mana, .combo, .pt, .type, .engagement, .specs:
             return .panel
         }
     }
@@ -67,7 +68,7 @@ extension TradingCardFrame {
         case .creature: return every.union(specs).union([.figure, .info, .credit])
         case .battle: return every.union(specs).union([.figure, .cost, .combo])
         case .stages: return every.union(specs).union([.level])
-        case .tech: return every.union(specs).union([.figure])
+        case .tech: return every.union(specs).union([.figure, .engagement, .specs])
         case .house: return every.union(specs)
         case .arcane: return every.union(specs).union([.mana, .type, .pt])
         }

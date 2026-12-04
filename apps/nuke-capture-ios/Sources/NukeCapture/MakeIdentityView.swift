@@ -23,7 +23,8 @@ struct MakeIdentityView: View {
                     .frame(maxWidth: min(maxWidth, height * entry.aspectRatio), alignment: .leading)
                     .frame(height: height, alignment: .leading)
             } else {
-                Text(label)
+                // A make with no wordmark asset prints its name whole: it scales into the mark's width, never cut.
+                Text(label).lineLimit(1).minimumScaleFactor(0.5)
             }
         }
         .accessibilityElement(children: .ignore)
