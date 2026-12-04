@@ -1099,6 +1099,8 @@ enum FixtureBackend {
         switch name {
         case "card_frame_zones" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
             return ok(CardClaimsFixtures.zones)
+        // No rows: the card prints its built-in copy of the five state marks (CardStateMarks.builtIn).
+        case "card_state_marks": return ok("[]")
         case "vehicle_timeline_events" where scenario == "financial-qualification":
             return ok(InvestmentEvidenceFixtures.saleEvents)
         case "receipt_vehicle_links" where scenario.hasPrefix("receipt-") || scenario == "financial-qualification":

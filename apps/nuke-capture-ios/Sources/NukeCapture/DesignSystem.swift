@@ -380,17 +380,22 @@ struct NukePill: View {
 struct NukeSourceLogo: View {
     let url: URL
     let name: String
+    /// The mark's height; a printed card's line passes its own (CardKit), sheets keep 26.
+    var height: CGFloat = 26
+    /// Until the file loads (or when it fails) the name prints as plain text in the caller's font, not a pill.
+    var plainFallback = false
 
     var body: some View {
         CachedAsyncImage(url: url, maxPixel: 160) { image in
             image.resizable().scaledToFit()
-                .frame(height: 26)
-                .padding(.horizontal, 4)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .accessibilityLabel(Text(name))
+                .frame(height: height)
+                .padding(.horizontal, height * 0.15)
+                .background(Color.white, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
         } placeholder: {
-            NukePill(text: name)
+            if plainFallback { Text(name).lineLimit(1) } else { NukePill(text: name) }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(name))
     }
 }
 

@@ -60,6 +60,10 @@ struct ExploreFeedItem: Identifiable, Equatable {
     var listingTitle: String? = nil
     /// The classified board's condition field, when it is present. Never inferred.
     var condition: String? = nil
+    /// The venue lists the lot with no reserve (market_pulse_live no_reserve; live lots only).
+    var noReserve = false
+    /// The lot's similar-sales band (market_pulse_live band_p10/p50/p90, band_comps); nil when the lot is not priced.
+    var band: LiveAuction.Band? = nil
 
     /// The vehicle id a live lot's finish estimate is keyed by (the card id without its "live:" prefix).
     var lotId: String? {
@@ -112,7 +116,9 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         link: lot.listingUrl.flatMap { URL(string: $0) },
                         recordUpdatedAt: ProfileClock.date(lot.updatedAt),
                         ingestedAt: lot.listedAtDate,
-                        listingTitle: lot.title)
+                        listingTitle: lot.title,
+                        noReserve: lot.noReserve,
+                        band: lot.band)
     }
 
     static func from(_ row: AskRow) -> ExploreFeedItem {
