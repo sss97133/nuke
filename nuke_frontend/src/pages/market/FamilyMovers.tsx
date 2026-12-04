@@ -725,9 +725,12 @@ export default function FamilyMovers({
     </button>;
   };
 
+  // An empty side says what was tested, from the reader's own counts (owner, 2026-12-03: "no qualifying changes" sat
+  // beside red map tiles, which print a make's plain change, not a family's move against the market).
+  const emptySide = (dir: 'up' | 'down') => `none of the ${data.eligible.toLocaleString('en-US')} families with ${data.min_sales}+ ${isUpcoming ? 'lots' : 'sales'} each ${meta.eachWindowLabel} ${dir === 'up' ? 'ran ahead of' : 'fell behind'} the ${isUpcoming ? 'supply pace' : 'market'} past the reader's noise test`;
   const side = (title: string, list: ShareMover[], dir: 'up' | 'down') => <div className="map-movers2__side">
     <div className="map-movers2__title">{title}</div>
-    {list.length ? list.map((m, index) => row(m, dir, index === 0)) : <div className="map-movers2__none">{loading ? 'reading window…' : 'no qualifying changes'}</div>}
+    {list.length ? list.map((m, index) => row(m, dir, index === 0)) : <div className="map-movers2__none">{loading ? 'reading window…' : emptySide(dir)}</div>}
   </div>;
 
   return <div className="map-movers2" role="group" aria-label="Model families selling more and less">

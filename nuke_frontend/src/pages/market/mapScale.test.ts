@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { batBaseline, callouts, fitName, gateMinForHorizon, housesPhrase, measuredHouses, moveFill, moveText, moveTextShort, pct, relativeMove, tileClass, tileName, DEFAULT_MEASURED_HOUSES } from './mapScale';
+import { batBaseline, calloutFloor, callouts, fitName, gateMinForHorizon, housesPhrase, measuredHouses, moveFill, moveText, moveTextShort, pct, relativeMove, tileClass, tileName, DEFAULT_MEASURED_HOUSES } from './mapScale';
 
 const brands = [
   { count: 28_480, dated: 20_000, sold_12m: 4_506, sold_prior_12m: 3_817 },
@@ -31,7 +31,9 @@ describe('a tile’s move', () => {
     if (m.kind === 'move') { expect(m.raw).toBeCloseTo(0.25, 9); expect(m.rel).toBeCloseTo(0, 9); }
     const slower = relativeMove({ count: 10_000, dated: 8_000, sold_12m: 110, sold_prior_12m: 100 }, base);
     if (slower.kind === 'move') expect(slower.rel).toBeCloseTo(1.1 / 1.25 - 1, 9);
-    expect(moveText(slower)).toBe('▼12%');
+    // The tile prints the plain change of its own counts (100 -> 110), not the move against the market.
+    expect(moveText(slower)).toBe('▲10%');
+    expect(moveTextShort(slower)).toBe('▲10%');
   });
   it('says too few under 20 sales in either year, or when BaT holds under half the sales, and shows the count', () => {
     expect(relativeMove(brands[2], base)).toEqual({ kind: 'few', sold: 7, prior: 30, why: 'count' });
@@ -146,27 +148,37 @@ describe('a move printed', () => {
 describe('the map\'s callouts', () => {
   const base = { sold: 1000, prior: 1000, move: 0 };
   const node = (name: string, sold: number, prior: number, usd_12m: number) => ({ name, count: sold * 4, dated: sold * 4, sold_12m: sold, sold_prior_12m: prior, usd_12m });
-  it('names the clearest gain and loss against BaT and the largest tile, each with its counts', () => {
+  const tile = (n: ReturnType<typeof node>) => relativeMove(n, base, true, 20);
+  it('names the largest gain and drop and the most dollars, by the plain change each tile prints', () => {
     const c = callouts([node('Porsche', 4506, 4290, 462e6), node('Ferrari', 856, 588, 231e6), node('BMW', 2786, 3100, 82e6),
-      node('Lotus', 30, 20, 2e6)], base);
-    expect(c.map((x) => `${x.kind} ${x.name} ${x.prior}→${x.sold}`)).toEqual(['gain Ferrari 588→856', 'loss BMW 3100→2786', 'largest Porsche 4290→4506']);
+      node('Lotus', 30, 20, 2e6)], tile);
+    expect(c.map((x) => `${x.kind} ${x.name} ${x.prior}→${x.sold} ${pct(x.change)}`)).toEqual(['gain Ferrari 588→856 ▲46%', 'loss BMW 3100→2786 ▼10%', 'largest Porsche 4290→4506 ▲5%']);
   });
-  it('leaves out a move inside its noise, however large it looks', () => {
-    // Lotus 20 -> 30 is +50%, but on 20 and 30 sales that is under 2 standard errors.
-    expect(callouts([node('Lotus', 30, 20, 2e6)], base).filter((x) => x.kind !== 'largest')).toEqual([]);
+  it('prints the same % as the tile, whatever the market did', () => {
+    const market = { sold: 49_703, prior: 46_849, move: 49_703 / 46_849 - 1 };
+    const nodes = [node('Chevrolet', 6_607, 6_663, 366e6), node('Ferrari', 1_065, 678, 572e6), node('Nissan', 324, 478, 13e6)];
+    const move = (n: ReturnType<typeof node>) => relativeMove(n, market, true, 20);
+    for (const c of callouts(nodes, move)) {
+      expect(pct(c.change)).toBe(moveText(move(nodes.find((n) => n.name === c.name)!)));
+    }
+    expect(callouts(nodes, move).map((c) => `${c.kind} ${c.name} ${pct(c.change)}`)).toEqual(['gain Ferrari ▲57%', 'loss Nissan ▼32%']);
   });
-  it('does not repeat the largest tile when it is already the gain or the loss', () => {
-    expect(callouts([node('Ferrari', 856, 588, 231e6), node('Kia', 25, 24, 1e6)], base).map((x) => x.kind)).toEqual(['gain']);
+  it('never calls a rise a drop: with no tile below zero the drop is left out (2026-12-03, one month: "Biggest drop Porsche ▲1%")', () => {
+    const c = callouts([node('Porsche', 405, 402, 34e6), node('Ferrari', 120, 101, 23e6)], (n) => relativeMove(n, { sold: 3775, prior: 3901, move: 3775 / 3901 - 1 }, true, 5), 5);
+    expect(c.find((x) => x.kind === 'loss')).toBeUndefined();
+    expect(c.every((x) => x.kind !== 'gain' || x.change > 0)).toBe(true);
+    // A change that prints 0% is neither a gain nor a drop.
+    expect(callouts([node('Kia', 1001, 1000, 1e6)], tile).filter((x) => x.kind !== 'largest')).toEqual([]);
   });
-  it('leaves a clear move out when its tile holds under 0.5% of the window\'s dollars', () => {
-    // 2026-10-17: Ariel 21 -> 61 (+190%, $2.5M of $3.0B) cleared the noise test and outranked Ferrari's gain.
-    const c = callouts([node('Ferrari', 1061, 712, 450e6), node('Porsche', 4690, 4023, 510e6), node('BMW', 2700, 2967, 90e6),
-      node('Ariel', 61, 21, 2.5e6), node('Kawasaki', 60, 148, 1.4e6)], base);
-    expect(c.map((x) => `${x.kind} ${x.name}`)).toEqual(['gain Ferrari', 'loss BMW', 'largest Porsche']);
+  it('picks only among tiles with the printed floor in both windows: five times the color gate', () => {
+    expect(calloutFloor(20)).toBe(100);
+    expect(calloutFloor(5)).toBe(25);
+    // 2026-12-03: at a floor of 20, BSA 23 -> 88 and Austin 54 -> 34 led the callouts.
+    const c = callouts([node('Porsche', 4000, 4000, 510e6), node('BSA', 88, 23, 1e6), node('Austin', 34, 54, 1e6), node('Nissan', 324, 478, 13e6)], tile);
+    expect(c.map((x) => `${x.kind} ${x.name}`)).toEqual(['loss Nissan', 'largest Porsche']);
   });
-  it('leaves a clear move out when either window holds under twice the color\'s sales gate', () => {
-    const c = callouts([node('Porsche', 4000, 4000, 510e6), node('Lotus', 100, 39, 60e6)], base);
-    expect(c.find((x) => x.kind === 'gain')).toBeUndefined();
-    expect(callouts([node('Porsche', 4000, 4000, 510e6), node('Lotus', 100, 40, 60e6)], base).find((x) => x.kind === 'gain')?.name).toBe('Lotus');
+  it('skips a tile the map hatches, since it prints no %', () => {
+    const unmeasured = { name: 'Tesla', count: 916, dated: 163, sold_12m: 330, sold_prior_12m: 130, usd_12m: 50e6 };
+    expect(callouts([unmeasured, node('Porsche', 4000, 4000, 510e6)], (n) => relativeMove(n, base, true, 20)).map((x) => x.name)).toEqual(['Porsche']);
   });
 });

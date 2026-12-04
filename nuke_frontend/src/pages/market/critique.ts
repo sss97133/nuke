@@ -4,7 +4,7 @@
  * fail on it. `scripts/market-critique.mjs` builds the model from the live readers; the page tests build it from
  * fixtures. A violation carries its numbers so the report never says "wrong" without saying by how much.
  */
-import { CALLOUT_MIN_DOLLAR_SHARE, CALLOUT_MIN_SALES_FACTOR, GATE_MIN, type Callout, type Move } from './mapScale';
+import { calloutFloor, GATE_MIN, type Callout, type Move } from './mapScale';
 
 /** A fact the page states, keyed so two places saying the same thing collide: e.g. `share:Bring a Trailer`. */
 export interface Statement { fact: string; where: string }
@@ -24,7 +24,7 @@ export interface PageModel {
   scope: { make?: string | null; family?: string | null; model?: string | null };
   statements: Statement[];
   headlines: Headline[];
-  callouts: { items: Callout[]; levelDollars: number; dollarsOf: Record<string, number>; gateMin: number };
+  callouts: { items: Callout[]; gateMin: number };
   tiles: Tile[];
   sourcesBoard: { label: string } | null;
   liveBoard: LiveBoard | null;
@@ -36,7 +36,7 @@ export interface Violation { rule: Rule; message: string; numbers: Record<string
 export const RULES: Record<Rule, string> = {
   'stated-once': 'Each fact appears once on the page.',
   'headline-window': 'Every headline number carries its window.',
-  'callout-floor': 'Callouts clear the dollar and sales floor.',
+  'callout-floor': 'Callouts clear the printed sales floor; a gain is above zero and a drop below it.',
   'scoped-board': 'A drilled scope never shows an "all makes" board.',
   'unmeasured-largest': 'A tile marked unmeasured must not be the largest tile.',
   'live-matches-feed': "The live board count matches the Feed's open lots for the same scope.",
@@ -61,16 +61,17 @@ export function critique(page: PageModel): Violation[] {
     if (/\d/.test(h.text) && !(h.window && h.window.trim())) out.push({ rule: 'headline-window', message: `"${h.text}" (${h.where}) has no window`, numbers: { where: h.where } });
   }
 
-  // 3. Callouts clear the floor: a gain or drop needs twice the sales gate in each window and 0.5% of the level's
-  //    window dollars ("Biggest drop: Kawasaki" took prime space on $316K).
-  const { items, levelDollars, dollarsOf, gateMin } = page.callouts;
-  const minSales = CALLOUT_MIN_SALES_FACTOR * (gateMin || GATE_MIN);
+  // 3. Callouts clear the floor they print: a gain or drop needs the callout floor in each window ("Biggest drop:
+  //    Kawasaki" took prime space on 148 -> 60 sales), and a gain is above zero and a drop below it (2026-12-03: "Biggest
+  //    drop Porsche ▲1%"). The 2026-10-17 dollar-share test is gone: it was not printed, so the callouts skipped tiles
+  //    the map showed (Nissan ▼32% on 478 -> 324 while the drop read Volkswagen).
+  const { items, gateMin } = page.callouts;
+  const minSales = calloutFloor(gateMin || GATE_MIN);
   for (const c of items) {
     if (c.kind === 'largest') continue;
-    const usd = dollarsOf[c.name] ?? 0;
-    const share = levelDollars > 0 ? usd / levelDollars : 1;
-    if (c.sold < minSales || c.prior < minSales || share < CALLOUT_MIN_DOLLAR_SHARE) {
-      out.push({ rule: 'callout-floor', message: `${c.kind} ${c.name}: ${c.prior} → ${c.sold} sold, $${Math.round(usd).toLocaleString('en-US')} of $${Math.round(levelDollars).toLocaleString('en-US')} (${(100 * share).toFixed(2)}%); floor is ${minSales} sales each window and ${100 * CALLOUT_MIN_DOLLAR_SHARE}%`, numbers: { name: c.name, sold: c.sold, prior: c.prior, usd, levelDollars, sharePct: Number((100 * share).toFixed(2)) } });
+    const wrongSign = (c.kind === 'gain' && !(c.change > 0)) || (c.kind === 'loss' && !(c.change < 0));
+    if (c.sold < minSales || c.prior < minSales || wrongSign) {
+      out.push({ rule: 'callout-floor', message: `${c.kind} ${c.name}: ${c.prior} → ${c.sold} sold (${(100 * c.change).toFixed(1)}%); floor is ${minSales} sales each window${wrongSign ? `, and a ${c.kind} must be ${c.kind === 'gain' ? 'above' : 'below'} zero` : ''}`, numbers: { name: c.name, sold: c.sold, prior: c.prior, floor: minSales } });
     }
   }
 

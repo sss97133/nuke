@@ -101,23 +101,24 @@ enum TreemapLayout {
     /// cell that holds them. Nothing is dropped: the folded cell's value is the sum of what it holds.
     static func fold(_ nodes: [TreemapDatum], area: CGFloat, minCellArea: CGFloat, noun: String,
                      id: String) -> [TreemapDatum] {
-        let sorted = nodes.filter { $0.value > 0 }.sorted { $0.value > $1.value }
-        let total = sorted.reduce(0.0) { $0 + $1.value }
-        guard total > 0, area > 0, sorted.count > 3 else { return sorted }
+        // Real cells first, largest first; every remainder (a reader's "rest" row, an earlier fold) goes last, so
+        // squarify lays it bottom-right and the top-left slot, the one read first, is always a real thing.
+        let positive = nodes.filter { $0.value > 0 }
+        let sorted = positive.filter { $0.kind == .item }.sorted { $0.value > $1.value }
+        let rest = positive.filter { $0.kind != .item }.sorted { $0.value > $1.value }
+        let total = positive.reduce(0.0) { $0 + $1.value }
+        guard total > 0, area > 0, sorted.count > 3 else { return sorted + rest }
         var cut = sorted.firstIndex { CGFloat($0.value / total) * area < minCellArea } ?? sorted.count
         // A fold of one or two cells hides more than it saves; keep at least the largest cell.
-        guard cut < sorted.count - 2 else { return sorted }
+        guard cut < sorted.count - 2 else { return sorted + rest }
         cut = max(1, cut)
-        let tail = Array(sorted[cut...])
-        // Unitemized remainders stay visible as themselves rather than vanishing into the fold.
-        let keep = tail.filter { $0.kind == .unitemized }
-        let folded = tail.filter { $0.kind != .unitemized }
-        guard folded.count > 1 else { return sorted }
+        let folded = Array(sorted[cut...])
+        guard folded.count > 1 else { return sorted + rest }
         let cell = TreemapDatum(id: id, label: "+\(folded.count) \(noun)",
                                 value: folded.reduce(0) { $0 + $1.value },
                                 count: folded.allSatisfy { $0.count != nil } ? folded.reduce(0) { $0 + ($1.count ?? 0) } : nil,
                                 children: folded, kind: .folded)
-        return Array(sorted[..<cut]) + [cell] + keep
+        return Array(sorted[..<cut]) + [cell] + rest
     }
 
     /// Fold, then lay out; when a kept cell comes out as a sliver (a side under `minSide`), fold harder.
@@ -179,6 +180,8 @@ struct GlassTreemapView: View {
     var countNoun: String = "sales"
     var valueTitle: String = "Confirmed sales"
     var onOpen: (TreemapDatum, TreemapDatum?) -> Void = { _, _ in }
+    /// Pinch in below the root: up one level (the host's back).
+    var onZoomOut: () -> Void = {}
 
     @Namespace private var ns
     @State private var openedFold: TreemapDatum?
@@ -200,6 +203,8 @@ struct GlassTreemapView: View {
                 }
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
             }
+            .contentShape(Rectangle())
+            .simultaneousGesture(MagnifyGesture(minimumScaleDelta: 0.06).onEnded { pinch($0, size: size, wide: wide) })
         }
         .onChange(of: scope.id) { _, _ in openedFold = nil }
         .animation(ExploreGlassMotion.curve, value: openedFold?.id)
@@ -209,13 +214,17 @@ struct GlassTreemapView: View {
 
     @ViewBuilder private func rootLayer(size: CGSize, wide: Bool) -> some View {
         let gap: CGFloat = wide ? 8 : 5
-        let canvas = CGRect(origin: .zero, size: size)
-        let laid = TreemapLayout.foldAndLay(nodes, in: canvas, minCellArea: wide ? 54 * 36 : 40 * 28,
-                                            minSide: wide ? 22 : 16, noun: "more", id: "\(scope.id)#fold")
+        let laid = rootLaid(size: size, wide: wide)
         ForEach(laid, id: \.item.id) { cell in
             let r = cell.rect.insetBy(dx: gap / 2, dy: gap / 2)
-            if !cell.item.children.isEmpty, r.width >= 66, r.height >= 58 {
+            // Only a real make is a group; a remainder ("Other makes", "+N more") is one tile that opens in place.
+            if !Self.drawable(r) {
+                EmptyView()
+            } else if rootForm(cell.item, r, wide: wide) == .group {
                 group(cell.item, in: r, wide: wide)
+            } else if rootForm(cell.item, r, wide: wide) == .bucket {
+                // A remainder big enough to read: clear glass (no make's colour), its makes inside in their own.
+                group(cell.item, in: r, wide: wide, bucket: true)
             } else {
                 glassTile(cell.item, parent: scope, in: r)
             }
@@ -223,13 +232,10 @@ struct GlassTreemapView: View {
     }
 
     /// A group: a glass panel, its header (name, value, share) opens it; its cells open themselves.
-    @ViewBuilder private func group(_ node: TreemapDatum, in r: CGRect, wide: Bool) -> some View {
-        let hue = node.tint ?? TreemapLayout.hue(for: node.wordmark ?? node.label)
+    @ViewBuilder private func group(_ node: TreemapDatum, in r: CGRect, wide: Bool, bucket: Bool = false) -> some View {
+        let hue = bucket ? Color.secondary : (node.tint ?? TreemapLayout.hue(for: node.wordmark ?? node.label))
         let headH: CGFloat = r.width >= 150 ? 26 : 22
-        let pad: CGFloat = 4
-        let inner = CGRect(x: pad, y: headH, width: max(0, r.width - pad * 2), height: max(0, r.height - headH - pad))
-        let laid = TreemapLayout.foldAndLay(node.children, in: inner, minCellArea: wide ? 30 * 20 : 22 * 16,
-                                            minSide: 8, noun: "more", id: "\(node.id)#fold")
+        let laid = groupLaid(node, size: r.size, wide: wide)
         ZStack(alignment: .topLeading) {
             Button { open(node, parent: nil) } label: {
                 header(node, parent: scope, width: r.width, height: headH)
@@ -238,13 +244,17 @@ struct GlassTreemapView: View {
             .contextMenu { openButton(node, parent: nil) } preview: { inspector(node, parent: scope) }
             .accessibilityLabel(accessibility(node, parent: scope))
             ForEach(laid, id: \.item.id) { c in
-                leaf(c.item, parent: node, hue: hue, in: c.rect.insetBy(dx: 0.5, dy: 0.5))
+                let cr = c.rect.insetBy(dx: 0.5, dy: 0.5)
+                let own = bucket && c.item.kind == .item ? TreemapLayout.hue(for: c.item.wordmark ?? c.item.label) : hue
+                if Self.drawable(cr) { leaf(c.item, parent: node, hue: own, in: cr) }
             }
         }
         .frame(width: r.width, height: r.height, alignment: .topLeading)
-        .clipShape(.rect(cornerRadius: 14))
+        // Cells inside follow the group's corners; the group follows the screen's (or its frame's).
+        .containerShape(.rect(cornerRadius: 12))
+        .clipShape(Self.shape(minimum: 12))
         // The glass is the group itself, so its header and cells ride on top of it.
-        .glassEffect(.regular.tint(hue.opacity(0.14)).interactive(), in: .rect(cornerRadius: 14))
+        .glassEffect(.regular.tint(hue.opacity(bucket ? 0.04 : 0.14)).interactive(), in: Self.shape(minimum: 12))
         .glassEffectID(node.id, in: ns)
         .matchedGeometryEffect(id: node.id, in: ns)
         .padding(.leading, r.minX).padding(.top, r.minY)
@@ -255,11 +265,8 @@ struct GlassTreemapView: View {
     @ViewBuilder private func frame(_ node: TreemapDatum, parent: TreemapDatum?, in r: CGRect, wide: Bool, back: Bool) -> some View {
         let hue = node.tint ?? TreemapLayout.hue(for: node.wordmark ?? node.label)
         let headH: CGFloat = wide ? 40 : 34
-        let pad: CGFloat = wide ? 6 : 4
-        let inner = CGRect(x: pad, y: headH, width: max(0, r.width - pad * 2), height: max(0, r.height - headH - pad))
         let source = back ? node.children : nodes
-        let laid = TreemapLayout.foldAndLay(source, in: inner, minCellArea: wide ? 34 * 22 : 26 * 18,
-                                            minSide: wide ? 12 : 9, noun: "more", id: "\(node.id)#fold")
+        let laid = frameLaid(node, source: source, size: r.size, wide: wide)
         ZStack(alignment: .topLeading) {
             HStack(spacing: 8) {
                 if back {
@@ -278,13 +285,17 @@ struct GlassTreemapView: View {
                 ProgressView().frame(width: r.width, height: r.height)
             } else {
                 ForEach(laid, id: \.item.id) { c in
-                    leaf(c.item, parent: node, hue: hue, in: c.rect.insetBy(dx: 0.75, dy: 0.75))
+                    let cr = c.rect.insetBy(dx: 0.75, dy: 0.75)
+                    // An opened remainder holds other things (makes, families): each keeps its own colour.
+                    let own = back && c.item.kind == .item ? TreemapLayout.hue(for: c.item.wordmark ?? c.item.label) : hue
+                    if Self.drawable(cr) { leaf(c.item, parent: node, hue: own, in: cr) }
                 }
             }
         }
         .frame(width: r.width, height: r.height, alignment: .topLeading)
-        .clipShape(.rect(cornerRadius: wide ? 22 : 18))
-        .glassEffect(.regular.tint(hue.opacity(0.12)), in: .rect(cornerRadius: wide ? 22 : 18))
+        .containerShape(.rect(cornerRadius: wide ? 18 : 14))
+        .clipShape(Self.shape(minimum: wide ? 18 : 14))
+        .glassEffect(.regular.tint(hue.opacity(0.12)), in: Self.shape(minimum: wide ? 18 : 14))
         .glassEffectID(node.id, in: ns)
         .matchedGeometryEffect(id: node.id, in: ns)
         .transition(.opacity)
@@ -336,8 +347,9 @@ struct GlassTreemapView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.tint(hue.opacity(node.kind == .folded ? 0.06 : 0.16)).interactive(),
-                     in: .rect(cornerRadius: min(12, min(r.width, r.height) / 3)))
+        // A remainder (a fold, "Other makes") is muted: it is where the rest went, not a thing of its own.
+        .glassEffect(.regular.tint(hue.opacity(node.kind == .item ? 0.16 : 0.05)).interactive(),
+                     in: Self.shape(minimum: min(12, min(r.width, r.height) / 3)))
         .glassEffectID(node.id, in: ns)
         .contextMenu { openButton(node, parent: nil) } preview: { inspector(node, parent: parent) }
         .accessibilityLabel(accessibility(node, parent: parent))
@@ -361,7 +373,9 @@ struct GlassTreemapView: View {
                     cellLabel(node, parent: parent, size: r.size, ink: node.kind == .unitemized ? .secondary : .primary)
                 }
                 .frame(width: max(0, r.width), height: max(0, r.height), alignment: .topLeading)
-                .overlay(Rectangle().strokeBorder(hue.opacity(node.kind == .unitemized ? 0.15 : 0.35), lineWidth: 0.5))
+                // Square inside, rounded only where the cell meets its group's corner.
+                .clipShape(ConcentricRectangle())
+                .overlay(ConcentricRectangle().stroke(hue.opacity(node.kind == .unitemized ? 0.15 : 0.35), lineWidth: 0.5))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -397,7 +411,12 @@ struct GlassTreemapView: View {
                         .foregroundStyle(ink.opacity(0.7))
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
-                if big, let c = node.count {
+                if big, node.kind == .folded, !node.children.isEmpty {
+                    Text(node.children.prefix(5).map(\.label).joined(separator: ", ") + (node.children.count > 5 ? ", …" : ""))
+                        .font(.system(size: 11))
+                        .foregroundStyle(ink.opacity(0.6))
+                        .lineLimit(3)
+                } else if big, let c = node.count {
                     Text("\(c.formatted()) \(countNoun) · \(TreemapLayout.share(node.value, of: parent.value))")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(ink.opacity(0.55))
@@ -425,7 +444,8 @@ struct GlassTreemapView: View {
             }
             if let note = node.note { Text(note).font(.footnote).foregroundStyle(.secondary) }
             if node.kind == .unitemized {
-                Text("The part of \(parent.label) its listed rows do not reach.")
+                Text(node.opens ? "The rest of \(parent.label), together. Open \(parent.label) to see each one."
+                                : "The part of \(parent.label) its listed rows do not reach.")
                     .font(.footnote).foregroundStyle(.secondary)
             } else if node.kind == .folded {
                 Text("\(node.children.count) cells too small to read here. Open to see them.")
@@ -453,6 +473,88 @@ struct GlassTreemapView: View {
         if let c = node.count { s += ", \(c.formatted()) \(countNoun)" }
         s += ", \(TreemapLayout.share(node.value, of: parent.value)) of \(parent.label)"
         return s
+    }
+
+    /// Corners concentric with the container (the screen at the root, the frame inside it): a group in the
+    /// screen's corner takes the screen's curve less the gap; anywhere else it takes `minimum`.
+    // MARK: Layout, shared by drawing and by the pinch's hit test
+
+    /// The root: a cell's shorter side must clear the gap with room for a label, or it folds.
+    private func rootLaid(size: CGSize, wide: Bool) -> [TreemapLayout.Cell<TreemapDatum>] {
+        TreemapLayout.foldAndLay(nodes, in: CGRect(origin: .zero, size: size), minCellArea: wide ? 54 * 36 : 40 * 28,
+                                 minSide: wide ? 40 : 32, noun: "more", id: "\(scope.id)#fold")
+    }
+
+    private func groupLaid(_ node: TreemapDatum, size: CGSize, wide: Bool) -> [TreemapLayout.Cell<TreemapDatum>] {
+        let headH: CGFloat = size.width >= 150 ? 26 : 22
+        let pad: CGFloat = 4
+        let inner = CGRect(x: pad, y: headH, width: max(0, size.width - pad * 2), height: max(0, size.height - headH - pad))
+        return TreemapLayout.foldAndLay(node.children, in: inner, minCellArea: wide ? 30 * 20 : 22 * 16,
+                                        minSide: 8, noun: "more", id: "\(node.id)#fold")
+    }
+
+    enum RootForm { case group, bucket, tile }
+
+    /// How a root cell draws. A make with room is a group of its families. A remainder is a bucket only when its own
+    /// layout keeps at least three real cells; otherwise a box would hold one "+N more" box, which says nothing.
+    func rootForm(_ node: TreemapDatum, _ r: CGRect, wide: Bool) -> RootForm {
+        guard !node.children.isEmpty, r.width >= 66, r.height >= 58 else { return .tile }
+        if node.kind == .item { return .group }
+        guard node.kind == .folded else { return .tile }
+        let real = groupLaid(node, size: r.size, wide: wide).filter { $0.item.kind == .item }.count
+        return real >= 3 ? .bucket : .tile
+    }
+
+    private func frameLaid(_ node: TreemapDatum, source: [TreemapDatum], size: CGSize, wide: Bool) -> [TreemapLayout.Cell<TreemapDatum>] {
+        let headH: CGFloat = wide ? 40 : 34
+        let pad: CGFloat = wide ? 6 : 4
+        let inner = CGRect(x: pad, y: headH, width: max(0, size.width - pad * 2), height: max(0, size.height - headH - pad))
+        return TreemapLayout.foldAndLay(source, in: inner, minCellArea: wide ? 34 * 22 : 26 * 18,
+                                        minSide: wide ? 12 : 9, noun: "more", id: "\(node.id)#fold")
+    }
+
+    /// Pinch is zoom, as on a map: spread two fingers over a cell and it opens (the cell the pinch started on);
+    /// pinch in and the map goes up one level (an opened remainder first, then the parent).
+    private func pinch(_ v: MagnifyGesture.Value, size: CGSize, wide: Bool) {
+        if v.magnification < 0.8 {
+            if openedFold != nil {
+                Haptics.tick()
+                withAnimation(ExploreGlassMotion.curve) { openedFold = nil }
+            } else if !root {
+                Haptics.tick()
+                onZoomOut()
+            }
+            return
+        }
+        guard v.magnification > 1.25 else { return }
+        let p = v.startLocation
+        if let fold = openedFold ?? (root ? nil : scope) {
+            let source = openedFold != nil ? fold.children : nodes
+            guard let c = frameLaid(fold, source: source, size: size, wide: wide).first(where: { $0.rect.contains(p) }) else { return }
+            open(c.item, parent: fold)
+        } else if let c = rootLaid(size: size, wide: wide).first(where: { $0.rect.contains(p) }) {
+            // Same target a tap would hit: a family inside a make's group, else the cell itself.
+            let gap: CGFloat = wide ? 8 : 5
+            let r = c.rect.insetBy(dx: gap / 2, dy: gap / 2)
+            let local = CGPoint(x: p.x - r.minX, y: p.y - r.minY)
+            if rootForm(c.item, r, wide: wide) != .tile,
+               let inner = groupLaid(c.item, size: r.size, wide: wide).first(where: { $0.rect.contains(local) }),
+               inner.item.opens || inner.item.kind == .folded {
+                open(inner.item, parent: c.item)
+            } else {
+                open(c.item, parent: nil)
+            }
+        }
+    }
+
+    /// A cell under 2 pt a side is not drawn. Insetting a thinner rect returns CGRect.null (origin at infinity), and
+    /// padding by it turned the whole group's layout to NaN: BMW's 0.8 pt "No family recorded" blanked BMW.
+    static func drawable(_ r: CGRect) -> Bool {
+        !r.isNull && r.minX.isFinite && r.minY.isFinite && r.width >= 2 && r.height >= 2
+    }
+
+    static func shape(minimum: CGFloat) -> ConcentricRectangle {
+        ConcentricRectangle(corners: .concentric(minimum: .fixed(minimum)), isUniform: false)
     }
 
     private func open(_ node: TreemapDatum, parent: TreemapDatum?) {

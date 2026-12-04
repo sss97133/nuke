@@ -62,6 +62,8 @@ struct CardFace: Decodable, Equatable, Sendable {
     let claimURL: String?
     let claimAt: String?
     let claimTrust: Double?
+    /// Who the listing says sells the car (eBay "For Sale By": dealer, private seller), the seller's words; a listing claim.
+    let sellerType: String?
 
     enum CodingKeys: String, CodingKey {
         case vehicleId = "vehicle_id", frameKey = "frame_key", frameName = "frame_name", frameRule = "frame_rule"
@@ -72,7 +74,7 @@ struct CardFace: Decodable, Equatable, Sendable {
         case cylinders, condition, fuel, interior
         case engineText = "engine_text"
         case titleStatus = "title_status", claimObservationId = "claim_observation_id", claimURL = "claim_url"
-        case claimAt = "claim_at", claimTrust = "claim_trust"
+        case claimAt = "claim_at", claimTrust = "claim_trust", sellerType = "seller_type"
     }
 
     init(from decoder: Decoder) throws {
@@ -105,6 +107,7 @@ struct CardFace: Decodable, Equatable, Sendable {
         claimURL = try? c.decodeIfPresent(String.self, forKey: .claimURL)
         claimAt = try? c.decodeIfPresent(String.self, forKey: .claimAt)
         claimTrust = try? c.decodeIfPresent(Double.self, forKey: .claimTrust)
+        sellerType = try? c.decodeIfPresent(String.self, forKey: .sellerType)
     }
 
     /// "58/102", the school's set number, when the reader numbered the car.
@@ -117,6 +120,48 @@ struct CardFace: Decodable, Equatable, Sendable {
     var kindLine: String? {
         let parts = [trim, body.map { $0.capitalized }].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// The listing's facts the card claims by name (card_frame_zones seller, title, cylinders), each with its field and
+    /// basis so a tap cites it: the seller, the title (the reader's Title spec: the row's, else the listing's) and the
+    /// cylinder count. A blank is left out. `engineShown` drops the count when a printed engine already names it.
+    func listingFacts(engineShown: String? = nil) -> [Stat] {
+        var out: [Stat] = []
+        if let s = sellerType?.trimmingCharacters(in: .whitespaces), !s.isEmpty {
+            out.append(Stat(label: "Seller", value: s.prefix(1).uppercased() + s.dropFirst(), field: "seller_type", basis: "listing"))
+        }
+        if let t = stats.first(where: { $0.field == "title_status" || $0.label == "Title" }), !Self.isPlaceholder(t.value) {
+            out.append(Stat(label: "Title", value: t.value.prefix(1).uppercased() + t.value.dropFirst(),
+                            field: "title_status", basis: t.basis ?? "record"))
+        }
+        if let n = cylinders, n > 0, !Self.engineNamesCylinders(engineShown, n) {
+            out.append(Stat(label: "Cyl", value: "\(n)", field: "cylinders", basis: "listing"))
+        }
+        return out
+    }
+
+    /// A listing form's "no answer" ("UNSPECIFIED", "-", "N/A") is a blank, not a title.
+    static func isPlaceholder(_ v: String) -> Bool {
+        ["", "-", "unspecified", "not specified", "unknown", "n/a", "na", "none"]
+            .contains(v.trimmingCharacters(in: .whitespaces).lowercased())
+    }
+
+    /// True when an engine text already says how many cylinders ("5.7L V8", "I6", "8 cyl", "V-8", "INLINE 4").
+    static func engineNamesCylinders(_ engine: String?, _ n: Int) -> Bool {
+        guard let e = engine?.lowercased() else { return false }
+        return e.range(of: "(^|[^0-9a-z])([vil]-?\(n)|(inline|straight|flat) ?-?\(n)|\(n) ?-?cyl)([^0-9]|$)",
+                       options: .regularExpression) != nil
+    }
+
+    /// The zone a spec cell belongs to: the three listing facts have their own rule rows; every other spec is the bar's.
+    static func zone(of s: Stat) -> String {
+        switch s.field {
+        case "seller_type"?: return "seller"
+        case "title_status"?: return "title"
+        case "cylinders"?: return "cylinders"
+        case nil: return "counts"
+        default: return "bar"
+        }
     }
 
     /// Z8: the three counts, each only when the reader returned it.
@@ -295,6 +340,27 @@ struct TradingCardPrint {
 
     var stats: [CardFace.Stat] { face?.stats ?? [] }
 
+    /// `n` spec cells for a frame whose cells are its only room: the reader's first specs, with up to `claims` of the
+    /// listing's claims (seller, title, cylinders) taking the place of the least telling specs (drive, then
+    /// transmission, colour, interior, fuel, body), so engine and miles stay. The claims print after the specs.
+    func cells(_ n: Int, claims: Int) -> [CardFace.Stat] {
+        var specs = Array(stats.prefix(n))
+        let f = Array(facts(besides: specs).prefix(claims))
+        for label in ["Drive", "Trans", "Color", "Inside", "Fuel", "Body"] where specs.count + f.count > n {
+            specs.removeAll { $0.label == label }
+        }
+        return Array((Array(specs.prefix(max(0, n - f.count))) + f).prefix(n))
+    }
+
+    /// The listing facts (seller, title, cylinders) a frame has not already printed among `printed`: the claims line.
+    func facts(besides printed: [CardFace.Stat]) -> [CardFace.Stat] {
+        guard let face else { return [] }
+        // Only what this frame printed: an engine the frame left off does not stand in for the cylinder count.
+        let engine = printed.first { $0.label == "Engine" }?.value
+        let engineText = face.headlineBasis == "listing.cylinders" ? "\(face.cylinders ?? 0) cyl" : engine
+        return face.listingFacts(engineShown: engineText).filter { f in !printed.contains { $0.field == f.field } }
+    }
+
     var amount: String? {
         guard let a = item.amount else { return nil }
         if a <= 0 { return isLive ? "No bids yet" : nil }
@@ -418,7 +484,8 @@ struct TradingCard<Art: View>: View {
                                     .contentShape(Rectangle())
                                     .onTapGesture { withAnimation(ExploreGlassMotion.curve) { openZone = nil } }
                                     .accessibilityHidden(true)
-                                CardZonePanel(tap: tap, frame: frame, print: print, u: u) {
+                                CardZonePanel(tap: tap, frame: frame, face: print.face, vehicleId: print.item.vehicleId,
+                                              printed: print.zoneValue) {
                                     withAnimation(ExploreGlassMotion.curve) { openZone = nil }
                                 }
                                 .frame(maxHeight: g.size.height * 0.62)
@@ -469,6 +536,34 @@ struct CardKit {
             .accessibilityIdentifier("card-zone-\(key)")
         } else {
             label
+        }
+    }
+
+    /// The claims line: the listing facts (seller, title, cylinders) a frame did not print in its specs, one row,
+    /// each label beside its value at the frame's own spec sizes, each its own zone. Nothing when there are none.
+    @ViewBuilder func facts(_ facts: [CardFace.Stat], label: Color, value: Color,
+                            labelSize: CGFloat = 1.3, valueSize: CGFloat = 1.55, stacked: Bool = false,
+                            serif: Bool = false) -> some View {
+        if !facts.isEmpty {
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0))
+                                 : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: mm(1.6)))
+            layout {
+                ForEach(facts, id: \.label) { s in
+                    zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: mm(0.6)) {
+                        // The frame's own spec type: caps and expanded, or (arcane) its serif rules text.
+                        Text(serif ? s.label : s.label.uppercased())
+                            .font(serif ? font(labelSize, .semibold, .serif) : font(labelSize, .black, width: .expanded))
+                            .foregroundStyle(label)
+                        Text(s.value)
+                            .font(serif ? font(valueSize, .regular, .serif) : font(valueSize, .semibold, width: .condensed))
+                            .foregroundStyle(value)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.9))
+                }
+                if !stacked { Spacer(minLength: 0) }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("card-facts")
         }
     }
 
@@ -804,7 +899,7 @@ private struct CreatureFrame: View {
                 HStack(spacing: 0) {
                     ForEach(Array(bar.enumerated()), id: \.offset) { i, s in
                         if i > 0 { Rectangle().fill(CardInk.black.opacity(0.22)).frame(width: max(0.5, k.mm(0.12))).padding(.vertical, k.mm(0.8)) }
-                        k.zone(s.field == nil ? "counts" : "bar", stat: s, VStack(spacing: 0) {
+                        k.zone(CardFace.zone(of: s), stat: s, VStack(spacing: 0) {
                             Text(s.label.lowercased()).font(k.font(1.1, .heavy))
                                 .foregroundStyle(CardInk.black.opacity(0.55))
                             Text(s.value).font(k.font(1.35, .bold)).lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.center)
@@ -819,14 +914,19 @@ private struct CreatureFrame: View {
             .box(k, 5.6, 64.2, 51.8, 7.2)
 
             // Flavour: what the listing says, in a sunk parchment box.
-            k.zone("flavor", Text(p.note ?? p.item.location ?? "\(p.phase) on \(p.item.source).")
-                .font(k.font(1.6, .regular, .serif, italic: true))
-                .foregroundStyle(CardInk.black.opacity(0.8))
-                .lineLimit(3).minimumScaleFactor(0.8)
+            // The claims line (seller, title, cylinders the bar did not print) over the flavour, in the sunk box.
+            let facts = p.facts(besides: bar)
+            VStack(alignment: .leading, spacing: k.mm(0.3)) {
+                k.facts(facts, label: CardInk.black.opacity(0.55), value: CardInk.black, labelSize: 1.25)
+                k.zone("flavor", Text(p.note ?? p.item.location ?? "\(p.phase) on \(p.item.source).")
+                    .font(k.font(1.6, .regular, .serif, italic: true))
+                    .foregroundStyle(CardInk.black.opacity(0.8))
+                    .lineLimit(facts.isEmpty ? 3 : 1).minimumScaleFactor(0.8))
+            }
                 .padding(.horizontal, k.mm(1.6))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .background(k.plate(Rectangle(), CardInk.parchment.mix(with: p.ink, by: 0.06), raised: false,
-                                    keyline: p.ink.mix(with: .black, by: 0.45).opacity(0.75))))
+                                    keyline: p.ink.mix(with: .black, by: 0.45).opacity(0.75)))
                 .box(k, 6, 72.2, 51, 7.8)
 
             // Footer: the photo credit, the set line, the number and the set mark.
@@ -1053,8 +1153,9 @@ private struct BattleFrame: View {
                     }
                 )
                 k.rule(metal.mid.opacity(0.45), weight: 0.1)
-                // The specs: a 2 x 2 grid, one type size, each its own zone.
-                let specs = Array(p.stats.prefix(4))
+                // The specs: a 2 x 2 grid, one type size, each its own zone; on an ask the seller and title take the place
+                // of drive and transmission (TradingCardPrint.cells).
+                let specs = p.cells(4, claims: 2)
                 if specs.isEmpty {
                     if let note = p.note ?? p.item.location {
                         k.zone("flavor", Text(note).font(k.font(1.65)).foregroundStyle(.white.opacity(0.75)).lineLimit(2))
@@ -1066,7 +1167,7 @@ private struct BattleFrame: View {
                                 ForEach(0..<2, id: \.self) { c in
                                     if r * 2 + c < specs.count {
                                         let s = specs[r * 2 + c]
-                                        k.zone("bar", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.6)) {
+                                        k.zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.6)) {
                                             Text(s.label.uppercased()).font(k.font(1.3, .black, width: .expanded))
                                                 .foregroundStyle(metal.hi.opacity(0.85))
                                             Text(s.value).font(k.font(1.55, .semibold, width: .condensed))
@@ -1228,7 +1329,7 @@ private struct StagesFrame: View {
                                 ForEach(0..<2, id: \.self) { c in
                                     if r * 2 + c < rest.count {
                                         let s = rest[r * 2 + c]
-                                        k.zone("bar", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.6)) {
+                                        k.zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.6)) {
                                             Text(s.label.uppercased()).font(k.font(1.25, .black, width: .expanded))
                                                 .foregroundStyle(p.ink.mix(with: .black, by: 0.35))
                                             Text(s.value).font(k.font(1.55, .semibold, width: .condensed))
@@ -1242,6 +1343,8 @@ private struct StagesFrame: View {
                         }
                     }
                 }
+                k.facts(p.facts(besides: Array(p.stats.prefix(ladderSpecs + rest.count))),
+                        label: p.ink.mix(with: .black, by: 0.35), value: CardInk.black, labelSize: 1.25)
                 if let note = p.note {
                     k.zone("flavor", Text(note).font(k.font(1.55, .regular, italic: true))
                         .foregroundStyle(CardInk.black.opacity(0.72)).lineLimit(2).minimumScaleFactor(0.8))
@@ -1305,7 +1408,7 @@ private struct StagesFrame: View {
                     }
             }
             ForEach(Array(specs.enumerated()), id: \.offset) { _, s in
-                k.zone("bar", stat: s, VStack(spacing: 0) {
+                k.zone(CardFace.zone(of: s), stat: s, VStack(spacing: 0) {
                     Text(s.label.uppercased()).font(k.font(1.1, .black, width: .expanded))
                         .foregroundStyle(metal.hi.opacity(0.85))
                     Text(s.value).font(k.font(1.45, .bold, width: .condensed)).foregroundStyle(.white)
@@ -1448,8 +1551,8 @@ private struct TechFrame: View {
 
             // The hex cells.
             HStack(spacing: k.mm(0.6)) {
-                ForEach(Array(p.stats.prefix(4).enumerated()), id: \.offset) { _, s in
-                    k.zone("bar", stat: s, VStack(spacing: -k.mm(0.2)) {
+                ForEach(Array(hexCells(p).enumerated()), id: \.offset) { _, s in
+                    k.zone(CardFace.zone(of: s), stat: s, VStack(spacing: -k.mm(0.2)) {
                         Text(s.label.uppercased()).font(k.font(1.15, .black, width: .expanded)).foregroundStyle(p.ink.mix(with: .white, by: 0.5))
                         Text(s.value).font(k.font(1.45, .bold, width: .condensed)).foregroundStyle(.white)
                             .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.center)
@@ -1483,6 +1586,10 @@ private struct TechFrame: View {
     private var cell: some View {
         k.plate(ChamferShape(cut: k.mm(1.4)), Color.white.opacity(0.07), raised: false, keyline: .white.opacity(0.28))
     }
+
+    /// The four hex cells: the row's first specs, with up to two of the claims (seller, title, cylinders) in place of
+    /// the least telling (TradingCardPrint.cells).
+    private func hexCells(_ p: TradingCardPrint) -> [CardFace.Stat] { p.cells(4, claims: 2) }
 }
 
 // MARK: House (the working group's skeleton B)
@@ -1555,6 +1662,11 @@ private struct HouseFrame: View {
                     .foregroundStyle(CardInk.clockRed)
                 )
                 .box(k, 40, 59, 19.4, 9.4, .trailing)
+            } else {
+                // No clock on an ask: its corner prints the claims (seller, title, cylinders), one a line.
+                k.facts(Array(p.facts(besides: counts(p)).prefix(3)), label: CardInk.black.opacity(0.55),
+                        value: CardInk.black, labelSize: 1.25, valueSize: 1.6, stacked: true)
+                    .box(k, 40, 59, 19.4, 9.4, .trailing)
             }
 
             k.doubleRule(CardInk.black.opacity(0.3)).box(k, 3.6, 68.8, 55.8, 0.6)
@@ -1566,7 +1678,7 @@ private struct HouseFrame: View {
             }
             HStack(spacing: k.mm(0.8)) {
                 ForEach(Array(cells.enumerated()), id: \.offset) { _, s in
-                    k.zone(s.field == nil ? "counts" : "bar", stat: s, VStack(spacing: 0) {
+                    k.zone(CardFace.zone(of: s), stat: s, VStack(spacing: 0) {
                         Text(s.value).font(k.font(2.1, .semibold)).lineLimit(1).minimumScaleFactor(0.55)
                             .foregroundStyle(CardInk.black)
                         Text(s.label).font(k.font(1.4, .medium)).foregroundStyle(CardInk.black.opacity(0.55))
@@ -1685,7 +1797,7 @@ private struct ArcaneFrame: View {
                             ForEach(0..<cols, id: \.self) { c in
                                 if r * cols + c < specs.count {
                                     let s = specs[r * cols + c]
-                                    k.zone("bar", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.8)) {
+                                    k.zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.8)) {
                                         Text(s.label).font(k.font(1.65, .semibold, .serif))
                                         Text(s.value).font(k.font(1.65, .regular, .serif)).lineLimit(2).minimumScaleFactor(0.85)
                                             .fixedSize(horizontal: false, vertical: true)
@@ -1697,6 +1809,8 @@ private struct ArcaneFrame: View {
                         }
                     }
                 }
+                k.facts(p.facts(besides: specs), label: CardInk.black.opacity(0.82), value: CardInk.black.opacity(0.82),
+                        labelSize: 1.65, valueSize: 1.65, serif: true)
                 if let note = p.note ?? p.item.location ?? Optional("\(p.phase) on \(p.item.source).") {
                     k.rule(CardInk.black.opacity(0.3), weight: 0.1).padding(.horizontal, k.mm(6))
                     k.zone("flavor", Text(note).font(k.font(1.65, .regular, .serif, italic: true)).foregroundStyle(CardInk.black.opacity(0.72))
@@ -1901,6 +2015,49 @@ enum CardZoneRules {
 
 /// Where a zone's value comes from: a column of the vehicle row (cited by get_field_provenance), the seller's listing
 /// (vehicle_card_claims, cited on the face itself), or a reader with no single field (the rule's reader names it).
+/// The claims line on the feed and board card (NukeVehicleCard `showsClaims`): the seller, the title and the
+/// cylinder count from vehicle_card_face, each label beside its value at the price line's size, each opening the
+/// same zone panel a trading card opens (value, rule, source, date). A fact the reader does not carry is left out;
+/// with none, nothing prints.
+struct NukeCardClaims: View {
+    let vehicleId: String
+    @State private var face: CardFace?
+    @State private var tap: CardZoneTap?
+
+    var body: some View {
+        let facts = face?.listingFacts() ?? []
+        HStack(alignment: .firstTextBaseline, spacing: NukeSpace.md) {
+            ForEach(facts, id: \.label) { s in
+                Button { tap = CardZoneTap(zone: CardFace.zone(of: s), stat: s) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: NukeSpace.xs) {
+                        Text(s.label).foregroundStyle(.secondary)
+                        Text(s.value).foregroundStyle(.primary)
+                    }
+                    .lineLimit(1)
+                    .frame(minHeight: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(Text("Shows where this comes from."))
+                .accessibilityIdentifier("card-zone-\(CardFace.zone(of: s))")
+            }
+        }
+        .font(.footnote)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("card-claims")
+        .task(id: vehicleId) { face = await CardFaceReads.face(vehicleId) }
+        .sheet(item: $tap) { t in
+            CardZonePanel(tap: t, frame: TradingCardFrame(rawValue: face?.frameKey ?? "") ?? .house, face: face,
+                          vehicleId: UUID(uuidString: vehicleId)) { tap = nil }
+                // The panel is the sheet: its rows from the top, on the same dark material it has on a printed card.
+                .frame(maxHeight: .infinity, alignment: .top)
+                .presentationDetents([.fraction(0.34), .medium])
+                .presentationBackground(.regularMaterial)
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+
 enum CardZoneSource: Equatable {
     case record(field: String)
     case listing(field: String)
@@ -1922,6 +2079,11 @@ enum CardZoneSource: Equatable {
         case "cost", "mana": return .record(field: "year")
         case "combo": return .record(field: "torque")
         case "pt": return .record(field: "horsepower")
+        case "seller", "title", "cylinders":
+            if let f = face?.listingFacts().first(where: { CardFace.zone(of: $0) == tap.zone }), let field = f.field {
+                return f.basis == "listing" ? .listing(field: field) : .record(field: field)
+            }
+            return .reader
         default: return .reader
         }
     }
@@ -1942,6 +2104,9 @@ extension TradingCardPrint {
         case "counts":
             let c = face?.counts ?? []
             return c.isEmpty ? nil : c.map { "\($0.label) \($0.value)" }.joined(separator: " · ")
+        case "seller", "title", "cylinders":
+            let f = face?.listingFacts().first { CardFace.zone(of: $0) == zone }
+            return f.map { "\($0.label) \($0.value)" }
         case "flavor": return note ?? item.location
         case "set": return NukeDisplay.joined([setLine, face?.cardNumber, builtLine])
         case "cost", "mana": return year
@@ -1959,8 +2124,10 @@ extension TradingCardPrint {
 struct CardZonePanel: View {
     let tap: CardZoneTap
     let frame: TradingCardFrame
-    let print: TradingCardPrint
-    let u: CGFloat
+    let face: CardFace?
+    let vehicleId: UUID?
+    /// The value the card printed in a zone (TradingCardPrint.zoneValue on a trading card).
+    var printed: (String) -> String? = { _ in nil }
     let close: () -> Void
 
     @Environment(\.openURL) private var openURL
@@ -1969,8 +2136,8 @@ struct CardZonePanel: View {
     @State private var provFailed = false
     @State private var loaded = false
 
-    private var source: CardZoneSource { CardZoneSource.of(tap, face: print.face) }
-    private var value: String? { tap.stat.map { "\($0.label) \($0.value)" } ?? print.zoneValue(tap.zone) }
+    private var source: CardZoneSource { CardZoneSource.of(tap, face: face) }
+    private var value: String? { tap.stat.map { "\($0.label) \($0.value)" } ?? printed(tap.zone) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -2021,7 +2188,7 @@ struct CardZonePanel: View {
     @ViewBuilder private var sourceBlock: some View {
         switch source {
         case .listing:
-            let f = print.face
+            let f = face
             VStack(alignment: .leading, spacing: 4) {
                 grade("Seller's claim", trust: f?.claimTrust)
                 line("Source", NukeDisplay.joined([ExploreCardDrill.host(f?.claimURL.flatMap(URL.init(string:))),
@@ -2111,7 +2278,7 @@ struct CardZonePanel: View {
         prov = nil
         provFailed = false
         rule = CardZoneRules.rule(tap.zone, frame: frame, in: await CardZoneRules.all())
-        if case .record(let field) = source, let vid = print.item.vehicleId {
+        if case .record(let field) = source, let vid = vehicleId {
             do {
                 prov = try await SupabaseService.client
                     .rpc("get_field_provenance",

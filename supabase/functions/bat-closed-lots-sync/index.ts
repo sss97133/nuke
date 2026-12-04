@@ -15,6 +15,9 @@
  *
  * POST { "max_pages": 6, "per_page": 50, "caught_up_pages": 2, "dry_run": false,
  *        "minimum_year": null, "maximum_year": null }
+ * Census (1.3.0): an unfiltered, non-dry run also writes one source_census row (census_method api_count) from the
+ * feed's own items_total, BaT's count of its completed auctions. It is the population the Sources board divides by
+ * (record_market_source_day reads the latest row); before this the only row was a hand read of 2026-10-17.
  * Schedule (jobs-rebuild owns cron): once a day is enough — BaT closes ~150–250 lots/day and the
  * unfiltered feed pages the newest ~10,000. The worker that drains import_queue must run too.
  */
@@ -30,7 +33,8 @@ const corsHeaders = {
 
 const API = "https://bringatrailer.com/wp-json/bringatrailer/1.0/data/listings-filter";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-const SYNC_VERSION = "bat-closed-lots-sync:1.2.0";
+const SYNC_VERSION = "bat-closed-lots-sync:1.3.0";
+const BAT_SOURCE_SLUG = "bat";
 // import_queue.source_id for every row this sync queues: the scrape_sources row created by migration
 // 20260927083100 (import_queue.source_id has an FK to scrape_sources — the first run without that row
 // failed every enqueue with 23503). A drain scoped to this id (bat-settlement-drain, job 504) claims BaT
@@ -118,10 +122,12 @@ Deno.serve(async (req) => {
 
     const stats = { pages: 0, items: 0, closed: 0, already_known: 0, listings_upserted: 0, queued: 0, queue_dupes: 0, requeued_known: 0, errors: [] as string[] };
     let cleanPages = 0;
+    let itemsTotal: number | null = null;
 
     for (let page = 1; page <= maxPages; page++) {
       const data = await fetchFeedPage(page, perPage, filter);
       const items: any[] = Array.isArray(data?.items) ? data.items : [];
+      if (page === 1 && Number.isInteger(data?.items_total)) itemsTotal = data.items_total;
       stats.pages++;
       stats.items += items.length;
       if (items.length === 0) break;
@@ -201,9 +207,27 @@ Deno.serve(async (req) => {
       await sleep(750);
     }
 
+    // BaT's own count of completed auctions, once per unfiltered run. A year filter or a dry run counts a slice or
+    // nothing, so neither writes. Live auctions are not in this feed's total and are not added.
+    let census: string | null = null;
+    if (!dryRun && !filter.minimum_year && !filter.maximum_year && itemsTotal != null && itemsTotal > 0) {
+      const { data: src } = await supabase.from("observation_sources").select("id").eq("slug", BAT_SOURCE_SLUG).maybeSingle();
+      if (!src?.id) stats.errors.push("census: observation_sources.bat missing");
+      else {
+        const { error: cenErr } = await supabase.from("source_census").insert({
+          source_id: src.id, universe_total: itemsTotal, universe_historical: itemsTotal, universe_active: null,
+          census_method: "api_count", census_confidence: 0.95, census_at: new Date().toISOString(), census_url: API,
+          census_notes: "items_total of BaT's listings-filter feed (unfiltered, sort td): completed auctions. Live auctions are not in this total.",
+          raw_response: { items_total: itemsTotal, writer: SYNC_VERSION },
+        });
+        if (cenErr) stats.errors.push(`census: ${cenErr.message}`);
+        else census = "written";
+      }
+    }
+
     // one log line per run, errors included — a silent failure is how 400 lots went unqueued on 2026-09-27
     console.log(`bat-closed-lots-sync ${SYNC_VERSION} dry_run=${dryRun} ${JSON.stringify({ ms: Date.now() - startedAt, ...stats })}`);
-    return new Response(JSON.stringify({ success: true, dry_run: dryRun, version: SYNC_VERSION, ms: Date.now() - startedAt, ...stats }), {
+    return new Response(JSON.stringify({ success: true, dry_run: dryRun, version: SYNC_VERSION, ms: Date.now() - startedAt, items_total: itemsTotal, census, ...stats }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e: any) {
