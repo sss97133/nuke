@@ -149,7 +149,7 @@ BEGIN
     RAISE EXCEPTION '328i row not matched by its own lowercased name'; END IF;
   IF (SELECT aliases FROM public.canonical_models WHERE id = '00000000-0000-4000-f000-000000000205') <> ARRAY['sky', 'sky red line'] THEN
     RAISE EXCEPTION 'Saturn Sky still holds other models'; END IF;
-  IF (SELECT array_agg(canonical_model ORDER BY canonical_model) FROM public.canonical_models WHERE make = 'Saturn')
+  IF (SELECT array_agg(canonical_model ORDER BY canonical_model COLLATE "C") FROM public.canonical_models WHERE make = 'Saturn')
      <> ARRAY['Ion', 'L-Series', 'S-Series', 'Sky', 'Vue'] THEN RAISE EXCEPTION 'Saturn rows wrong'; END IF;
   IF (SELECT aliases FROM public.canonical_models WHERE make = 'Saturn' AND canonical_model = 'S-Series') <> ARRAY['s-series', 'sc', 'sc1', 'sc2', 'sl', 'sl1', 'sl2'] THEN
     RAISE EXCEPTION 'S-Series aliases wrong'; END IF;
