@@ -297,7 +297,8 @@ struct ExplorePagerCard: View {
 
     private var cardPrint: TradingCardPrint {
         TradingCardPrint(item: item, face: face, foil: foil,
-                         rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh))
+                         rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
+                         estimate: finishFresh ? finish : nil)
     }
 
     /// Life size (63 × 88 mm on the glass), smaller only where the screen can't hold it whole.
@@ -353,7 +354,7 @@ struct ExplorePagerCard: View {
 
     private func printedCard(_ frame: TradingCardFrame, width: CGFloat) -> some View {
         TradingCard(frame: frame, print: cardPrint, onOpen: openProfile, onPrice: whyAction ?? bidAction,
-                    onDrill: onDrill) { framedPager }
+                    onDrill: onDrill, onWhy: whyAction) { framedPager }
             .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
             .frame(width: width)
     }

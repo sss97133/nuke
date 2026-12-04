@@ -472,6 +472,7 @@ struct ExploreView: View {
                 // Means "a wide landscape screen" to the map's controls (RecordedZIPSearch), not "the rail is shown":
                 // the rail now also sits in a narrow screen's trailing column (iPhone Duo, 466 pt).
                 .environment(\.exploreHasSideRail, rail && geometry.size.width >= 600)
+                .environment(\.exploreSearch) { term in query = term }
                 .environment(\.exploreChromeHidden, Binding(get: { chromeHidden }, set: { hidden in
                     guard hidden != chromeHidden else { return }
                     withAnimation(ExploreGlassMotion.curve) { chromeHidden = hidden }
@@ -1024,6 +1025,8 @@ extension EnvironmentValues {
     @Entry var exploreHasSideRail = false
     /// Set by a scrolling section to roll Explore's top bar and the tab bar away (true) or back (false).
     @Entry var exploreChromeHidden: Binding<Bool> = .constant(false)
+    /// Set by Explore: puts a term in its search field (a card's make panel searches a make and model).
+    @Entry var exploreSearch: ((String) -> Void)? = nil
     /// The space a Browse card may take: the scroll's visible size between its bars, less the row's margins. The
     /// card starts at life size inside it and shrinks only to stay whole (ExploreCardSize).
     @Entry var exploreCardBox: CGSize? = nil

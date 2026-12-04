@@ -352,6 +352,14 @@ enum ExploreWhyStack {
                 out.append(ExploreWhyRow(label: "Estimated", value: e.estimatedAt.formatted(date: .abbreviated, time: .shortened)))
             } else {
                 out.append(ExploreWhyRow(label: "Projection", value: "No fresh projection was returned for this lot"))
+                // The card's analysis line falls back to the lot's similar-sales band (market_pulse_live): its rows here.
+                if let b = item.band {
+                    if b.comps > 0 { out.append(ExploreWhyRow(label: "Similar sales", value: b.comps.formatted())) }
+                    if let lo = dollars(b.p10), let mid = dollars(b.p50), let hi = dollars(b.p90) {
+                        out.append(ExploreWhyRow(label: "Sales band", value: "\(lo) (p10) · \(mid) (median) · \(hi) (p90)"))
+                    }
+                    out.append(ExploreWhyRow(label: "Basis", value: "Sold prices of comparable auction lots, matched on the listing title"))
+                }
             }
             out.append(ExploreWhyRow(label: "Source", value: item.source, url: item.link))
         }
