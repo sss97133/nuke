@@ -60,6 +60,10 @@ struct ExploreFeedItem: Identifiable, Equatable {
     var listingTitle: String? = nil
     /// The classified board's condition field, when it is present. Never inferred.
     var condition: String? = nil
+    /// The venue lists the lot with no reserve (market_pulse_live no_reserve; live lots only).
+    var noReserve = false
+    /// The lot's similar-sales band (market_pulse_live band_p10/p50/p90, band_comps); nil when the lot is not priced.
+    var band: LiveAuction.Band? = nil
 
     /// The vehicle id a live lot's finish estimate is keyed by (the card id without its "live:" prefix).
     var lotId: String? {
@@ -112,7 +116,9 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         link: lot.listingUrl.flatMap { URL(string: $0) },
                         recordUpdatedAt: ProfileClock.date(lot.updatedAt),
                         ingestedAt: lot.listedAtDate,
-                        listingTitle: lot.title)
+                        listingTitle: lot.title,
+                        noReserve: lot.noReserve,
+                        band: lot.band)
     }
 
     static func from(_ row: AskRow) -> ExploreFeedItem {
@@ -265,6 +271,9 @@ struct ExploreFeedView: View {
     @State private var scrollAnchor: CGFloat = 0
     /// When the bars last flipped (system uptime, seconds); they hold for ExploreChromeScroll.settle after it.
     @State private var chromeFlippedAt: TimeInterval = -.infinity
+    /// Whether a finger is on the feed (scroll phase .interacting). Only a drag brings the bars back; a scroll moving by
+    /// itself (coasting, settling) never does.
+    @State private var feedDragging = false
     /// The scroll's visible size with the bars shown (ExploreView's exploreCardMaxHeight); held while they roll
     /// away so the cards don't resize mid-scroll, re-read when the width changes (a rotation or an unfold).
     @State private var viewport: CGSize = .zero
@@ -433,15 +442,17 @@ struct ExploreFeedView: View {
                 }
                 .environment(\.exploreCardMaxHeight, viewport.height > 0 ? viewport.height - NukeSpace.lg : nil)
                 .onScrollGeometryChange(for: ExploreChromeScroll.Reading.self, of: {
-                    .init(offset: $0.contentOffset.y + $0.contentInsets.top, inset: $0.contentInsets.top)
+                    ExploreChromeScroll.reading($0)
                 }) { old, new in
                     let next = ExploreChromeScroll.read(hidden: chromeHidden.wrappedValue, anchor: scrollAnchor,
                                                         lastFlip: chromeFlippedAt, old: old, new: new,
-                                                        now: ProcessInfo.processInfo.systemUptime)
+                                                        now: ProcessInfo.processInfo.systemUptime,
+                                                        dragging: feedDragging)
                     scrollAnchor = next.anchor
                     chromeFlippedAt = next.lastFlip
                     if next.hidden != chromeHidden.wrappedValue { chromeHidden.wrappedValue = next.hidden }
                 }
+                .onScrollPhaseChange { _, phase in feedDragging = phase == .interacting }
                 .sheet(item: $drill) { d in ExploreCardDrillSheet(drill: d, lot: lots[d.item.id]) }
                 .navigationDestination(item: $openVehicle) { v in
                     // The same push Explore's other cards make (ExploreView's VehicleHeaderRow destination).
@@ -1042,11 +1053,32 @@ enum ExploreChromeScroll {
     static let settle: TimeInterval = 0.5
 
     /// One scroll geometry reading: the bars' next state, the anchor, and when they last flipped.
+    /// `dragging`: a finger is on the scroll. Hidden bars come back mid-scroll only on a drag up; a scroll moving by
+    /// itself (coasting, settling) re-anchors instead. Measured on the browse-paging fixture (iPhone 17 Pro,
+    /// 2026-12-04): after a swipe the feed coasted to 297 pt and then reversed 12 pt with no finger on it, which
+    /// brought the bars straight back. The top band shows them in any phase.
     static func read(hidden: Bool, anchor: CGFloat, lastFlip: TimeInterval, old: Reading, new: Reading,
-                     now: TimeInterval) -> (hidden: Bool, anchor: CGFloat, lastFlip: TimeInterval) {
+                     now: TimeInterval, dragging: Bool = true) -> (hidden: Bool, anchor: CGFloat, lastFlip: TimeInterval) {
         guard old.inset == new.inset, now - lastFlip >= settle else { return (hidden, new.offset, lastFlip) }
         let next = step(hidden: hidden, anchor: anchor, offset: new.offset)
+        if hidden, !next.hidden, !dragging, new.offset > topBand { return (true, new.offset, lastFlip) }
         return (next.hidden, next.anchor, next.hidden == hidden ? lastFlip : now)
+    }
+
+    /// The reading of one scroll geometry: the offset below the top inset, clamped to the bottom edge. Past the edge
+    /// the scroll rubber-bands back by itself as it settles (12 pt on the browse-paging fixture's last card, inside
+    /// the deceleration), which would otherwise read as a scroll up and bring the bars straight back.
+    static func reading(_ g: ScrollGeometry) -> Reading {
+        reading(offsetY: g.contentOffset.y, insetTop: g.contentInsets.top, insetBottom: g.contentInsets.bottom,
+                contentHeight: g.contentSize.height, containerHeight: g.containerSize.height)
+    }
+
+    static func reading(offsetY: CGFloat, insetTop: CGFloat, insetBottom: CGFloat, contentHeight: CGFloat,
+                        containerHeight: CGFloat) -> Reading {
+        let offset = offsetY + insetTop
+        // The deepest resting offset: the content's end at the container's bottom, above the bottom inset.
+        let bottom = max(0, contentHeight + insetTop + insetBottom - containerHeight)
+        return Reading(offset: min(offset, bottom), inset: insetTop)
     }
 
     static func step(hidden: Bool, anchor: CGFloat, offset: CGFloat) -> (hidden: Bool, anchor: CGFloat) {
