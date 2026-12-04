@@ -7,7 +7,7 @@
        rewrites ~/nuke-logs/stacks/INDEX.md. Zero API spend; reads the database through scripts/data/q.sh only.
        Runs from the runner worktree ~/.worktrees/stacks-nightly, fetched and detached to origin/main before each run
        (~/nuke is a shared checkout on whatever branch a session left it on). The .env comes from ~/nuke through dotenvx -f.
-       To load: (1) Ollama must be serving qwen3.5:9b; (2) the runner worktree must exist
+       To load: (1) Ollama must be serving gemma4:26b-a4b (STACKS_OLLAMA_MODEL overrides; qwen3.5:9b was retired 2026-12-04); (2) the runner worktree must exist
        (git -C ~/nuke worktree add --detach ~/.worktrees/stacks-nightly origin/main); then copy this file to
        ~/Library/LaunchAgents/ and launchctl load it.
        Stop: launchctl unload the same file. Runs at 03:30 local time, caffeinate keeps the Mac awake while it works, gtimeout

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * vision-loop-daemon.mjs — Always-on image analysis using local Ollama qwen2.5vl.
+ * vision-loop-daemon.mjs — Always-on image analysis using local Ollama (default gemma4:26b-a4b).
  *
  * Pulls pending vehicle_images (ai_processing_status NULL or 'pending') for Skylar's
- * fleet, classifies each via Ollama qwen2.5vl:7b, writes:
+ * fleet, classifies each via local Ollama (LOCAL_VISION_MODEL, default gemma4:26b-a4b), writes:
  *   - ai_processing_status='completed'
  *   - ai_caption (one-line description)
  *   - ai_analysis (full JSON: scene_class, area, action, parts_visible, vehicle_match_basis, confidence)
@@ -34,7 +34,7 @@ const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const supabase = createClient(SUPABASE_URL, KEY, { global: { fetch: nodeFetch } });
 const OLLAMA_URL = 'http://127.0.0.1:11434';
-const MODEL = process.env.VISION_MODEL || 'qwen2.5vl:7b';
+const MODEL = process.env.VISION_MODEL || process.env.LOCAL_VISION_MODEL || 'gemma4:26b-a4b';
 const USER_ID = '0b9f107a-d124-49de-9ded-94698f63c1c4';
 const BATCH = parseInt(process.env.BATCH || '8');
 const IDLE_SLEEP = parseInt(process.env.IDLE_SLEEP || '60');

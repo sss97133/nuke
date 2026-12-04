@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Re-extract data from documents using qwen2.5vl:7b (best local OCR model).
+Re-extract data from documents using the local Ollama vision model (LOCAL_VISION_MODEL, default gemma4:26b-a4b).
 Only processes items with known document_type — skips unclassified.
 Uses type-specific extraction prompts for maximum data quality.
 
@@ -17,7 +17,7 @@ from io import BytesIO
 SUPABASE_URL = os.environ.get("VITE_SUPABASE_URL", "")
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
 OLLAMA_URL = "http://localhost:11434"
-MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5vl:7b")
+MODEL = os.environ.get("OLLAMA_MODEL") or os.environ.get("LOCAL_VISION_MODEL", "gemma4:26b-a4b")
 BUCKET = "deal-documents"
 
 # Type-specific prompts — natural language works better with qwen2.5vl
