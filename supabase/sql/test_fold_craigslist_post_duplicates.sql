@@ -160,7 +160,14 @@ INSERT INTO public.vehicles (id, year, make, model, canonical_make_id, created_a
   (pg_temp.v(13), 2001, 'Toyota', 'Tacoma', (SELECT id FROM mk WHERE name = 'toyota'), '2026-11-01', NULL),
   (pg_temp.v(14), 2001, 'Toyota', 'Tacoma', (SELECT id FROM mk WHERE name = 'toyota'), '2026-11-02', NULL),
   -- post 8000000008: one vehicle only
-  (pg_temp.v(15), 2005, 'Ford', 'Mustang', (SELECT id FROM mk WHERE name = 'ford'), '2026-11-01', NULL);
+  (pg_temp.v(15), 2005, 'Ford', 'Mustang', (SELECT id FROM mk WHERE name = 'ford'), '2026-11-01', NULL),
+  -- post 8000000009: two copies of one Mustang (shared photo) and the post edited into a 1990 Bronco (disjoint photos)
+  (pg_temp.v(16), 1966, 'Ford', 'Mustang', (SELECT id FROM mk WHERE name = 'ford'), '2026-11-01', NULL),
+  (pg_temp.v(17), 1966, 'Ford', 'Mustang', (SELECT id FROM mk WHERE name = 'ford'), '2026-11-02', NULL),
+  (pg_temp.v(18), 1990, 'Ford', 'Bronco', (SELECT id FROM mk WHERE name = 'ford'), '2026-11-03', NULL),
+  -- post 8000000010: the same words in another order are not a model conflict; photos disjoint (12 vs 1)
+  (pg_temp.v(19), 1972, 'Chevrolet', 'Chevrolet GMC C10 C-10 SquareBody', (SELECT id FROM mk WHERE name = 'chevrolet'), '2026-11-01', NULL),
+  (pg_temp.v(20), 1972, 'Chevrolet', 'Chevrolet C10 C-10 gmc SquareBody', (SELECT id FROM mk WHERE name = 'chevrolet'), '2026-11-02', NULL);
 
 INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_listing_id, source_url, extraction_method, created_at) VALUES
   (pg_temp.v(1), 'craigslist', '8000000001', pg_temp.share('tempe-1972-chevrolet-c10', '1'), 'ingest:craigslist-capture', '2026-10-01'),
@@ -177,7 +184,12 @@ INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_listing_i
   (pg_temp.v(12), 'craigslist', '8000000006', pg_temp.share('carlsborg-1983-chevrolet-c10-shortbed', '6'), 'ingest:craigslist-capture', '2026-11-02'),
   (pg_temp.v(13), 'craigslist', '8000000007', pg_temp.share('austin-2001-toyota-tacoma', '7'), 'ingest:craigslist-capture', '2026-11-01'),
   (pg_temp.v(14), 'craigslist', '8000000007', pg_temp.share('austin-2001-toyota-tacoma-4x4', '7'), 'ingest:craigslist-capture', '2026-11-02'),
-  (pg_temp.v(15), 'craigslist', '8000000008', pg_temp.share('reno-2005-ford-mustang', '8'), 'ingest:craigslist-capture', '2026-11-01');
+  (pg_temp.v(15), 'craigslist', '8000000008', pg_temp.share('reno-2005-ford-mustang', '8'), 'ingest:craigslist-capture', '2026-11-01'),
+  (pg_temp.v(16), 'craigslist', '8000000009', pg_temp.share('ocala-1966-ford-mustang', '9'), 'ingest:craigslist-capture', '2026-11-01'),
+  (pg_temp.v(17), 'craigslist', '8000000009', pg_temp.share('ocala-1966-ford-mustang-coupe', '9'), 'ingest:craigslist-capture', '2026-11-25'),
+  (pg_temp.v(18), 'craigslist', '8000000009', pg_temp.share('ocala-1990-ford-bronco-4x4', '9'), 'ingest:craigslist-capture', '2026-11-10'),
+  (pg_temp.v(19), 'craigslist', '8000000010', pg_temp.share('tempe-1972-c10-cheyenne-super-chevy', '10'), 'ingest:craigslist-capture', '2026-11-01'),
+  (pg_temp.v(20), 'craigslist', '8000000010', pg_temp.share('chandler-1972-c10-cheyenne-super-chevy', '10'), 'ingest:craigslist-capture', '2026-11-02');
 
 INSERT INTO public.vehicle_images (vehicle_id, image_url) VALUES
   (pg_temp.v(1), 'https://images.craigslist.org/00A0A_aaaaaaaaaa1_0t20CI_1200x900.jpg'),
@@ -190,7 +202,12 @@ INSERT INTO public.vehicle_images (vehicle_id, image_url) VALUES
   (pg_temp.v(7), 'https://images.craigslist.org/00F0F_fffffffffff_0t20CI_1200x900.jpg'),
   (pg_temp.v(8), 'https://images.craigslist.org/00G0G_ggggggggggg_0t20CI_1200x900.jpg'),
   (pg_temp.v(13), 'https://images.craigslist.org/00H0H_hhhhhhhhhhh_0t20CI_1200x900.jpg'),
-  (pg_temp.v(14), 'https://images.craigslist.org/00H0H_hhhhhhhhhhh_0t20CI_1200x900.jpg');
+  (pg_temp.v(14), 'https://images.craigslist.org/00H0H_hhhhhhhhhhh_0t20CI_1200x900.jpg'),
+  (pg_temp.v(16), 'https://images.craigslist.org/00I0I_iiiiiiiiiii_0t20CI_1200x900.jpg'),
+  (pg_temp.v(17), 'https://images.craigslist.org/00I0I_iiiiiiiiiii_0t20CI_1200x900.jpg'),
+  (pg_temp.v(18), 'https://images.craigslist.org/00J0J_jjjjjjjjjjj_0t20CI_1200x900.jpg'),
+  (pg_temp.v(19), 'https://images.craigslist.org/00K0K_kkkkkkkkkkk_0t20CI_1200x900.jpg'),
+  (pg_temp.v(20), 'https://images.craigslist.org/00L0L_lllllllllll_0t20CI_1200x900.jpg');
 INSERT INTO public.vehicle_merge_proposals (primary_vehicle_id, duplicate_vehicle_id, match_type, confidence_score, status, detected_by)
 VALUES (pg_temp.v(13), pg_temp.v(14), 'exact_listing_url', 90, 'rejected', 'earlier-review');
 
@@ -204,18 +221,19 @@ RESET lock_timeout;
 
 SELECT pg_temp.ok('verdicts per post',
   (SELECT jsonb_object_agg(p, public.craigslist_post_duplicate_verdict(p) ->> 'class')
-   FROM unnest(ARRAY['8000000001','8000000002','8000000003','8000000004','8000000005','8000000006','8000000007','8000000008']) p)
+   FROM unnest(ARRAY['8000000001','8000000002','8000000003','8000000004','8000000005','8000000006','8000000007','8000000008','8000000009','8000000010']) p)
   = '{"8000000001":"same_car","8000000002":"different_car","8000000003":"undecided_same_listing",
       "8000000004":"undecided_photos_differ","8000000005":"undecided_weak_identity","8000000006":"same_car_owned",
-      "8000000007":"same_car","8000000008":"single"}'::jsonb);
+      "8000000007":"same_car","8000000008":"single","8000000009":"undecided_conflict",
+      "8000000010":"undecided_photos_differ"}'::jsonb);
 SELECT pg_temp.ok('survivor is the vehicle seen last',
   (public.craigslist_post_duplicate_verdict('8000000001') ->> 'survivor')::uuid = pg_temp.v(2));
 
 CREATE TEMP TABLE dry AS SELECT public.fold_craigslist_post_duplicates('test-run', false, 50) AS r;
 -- post 8000000007 carries a decision on every member already (the earlier rejection), so it is not walked
-SELECT pg_temp.ok('dry run counts the six undecided groups and writes nothing',
-  (SELECT (r -> 'classes') = '{"same_car":1,"different_car":1,"undecided_same_listing":1,"undecided_photos_differ":1,"undecided_weak_identity":1,"same_car_owned":1}'::jsonb
-     AND (r ->> 'groups')::int = 6 FROM dry)
+SELECT pg_temp.ok('dry run counts the eight undecided groups and writes nothing',
+  (SELECT (r -> 'classes') = '{"same_car":1,"different_car":1,"undecided_same_listing":1,"undecided_photos_differ":2,"undecided_weak_identity":1,"undecided_conflict":1,"same_car_owned":1}'::jsonb
+     AND (r ->> 'groups')::int = 8 FROM dry)
   AND (SELECT count(*) FROM public.vehicle_merge_proposals) = 1
   AND NOT EXISTS (SELECT 1 FROM public.vehicles WHERE merged_into_vehicle_id IS NOT NULL));
 
@@ -232,7 +250,15 @@ SELECT pg_temp.ok('different car: both stand, one rejected decision with the run
 SELECT pg_temp.ok('undecided groups: both stand, detected rows for review',
   (SELECT count(*) FROM public.vehicles WHERE id IN (pg_temp.v(5), pg_temp.v(6), pg_temp.v(7), pg_temp.v(8), pg_temp.v(9), pg_temp.v(10))
      AND deleted_at IS NULL) = 6
-  AND (SELECT count(*) FROM public.vehicle_merge_proposals WHERE status = 'detected' AND detected_by = 'test-run') = 3);
+  AND (SELECT count(*) FROM public.vehicle_merge_proposals WHERE status = 'detected' AND detected_by = 'test-run') = 5);
+SELECT pg_temp.ok('mixed group judged per pair: the copy is detected, the edited-in car rejected, nothing merged',
+  (SELECT count(*) FROM public.vehicles WHERE id IN (pg_temp.v(16), pg_temp.v(17), pg_temp.v(18)) AND deleted_at IS NULL) = 3
+  AND (SELECT status FROM public.vehicle_merge_proposals WHERE primary_vehicle_id = pg_temp.v(17) AND duplicate_vehicle_id = pg_temp.v(16)) = 'detected'
+  AND (SELECT status FROM public.vehicle_merge_proposals WHERE primary_vehicle_id = pg_temp.v(17) AND duplicate_vehicle_id = pg_temp.v(18)) = 'rejected');
+SELECT pg_temp.ok('reordered model words with disjoint photos are detected, never rejected',
+  (SELECT status FROM public.vehicle_merge_proposals WHERE primary_vehicle_id = pg_temp.v(20) AND duplicate_vehicle_id = pg_temp.v(19)) = 'detected');
+SELECT pg_temp.ok('app.writer is not left set after the run',
+  coalesce(current_setting('app.writer', true), '') = '');
 SELECT pg_temp.ok('owned same car: proposed and left for the owner',
   (SELECT count(*) FROM public.vehicles WHERE id IN (pg_temp.v(11), pg_temp.v(12)) AND deleted_at IS NULL) = 2
   AND (SELECT status = 'proposed' FROM public.vehicle_merge_proposals WHERE duplicate_vehicle_id IN (pg_temp.v(11), pg_temp.v(12))));

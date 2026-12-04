@@ -16,12 +16,14 @@
 --      Rules, in order (fields normalized: make/model lowercased alphanumerics; VIN >= 11 chars; photo = the
 --      images.craigslist.org image id of a vehicle_images row; slug = the title part of the episode URL):
 --        conflict  = two VINs, two years, two canonical makes (or two make texts where one has no canonical make),
---                    or two models neither containing the other;
+--                    or two models where neither contains the other and neither's word set holds the other's;
+--        strongly different pair = the two vehicles' photos are disjoint AND (their years differ, their slugs name
+--                    different years, or their slugs share under half their non-year words);
 --        weak      = a member lacks year, make or model, the slugs share under half their non-year words, or the
 --                    slugs name different years;
 --        conflict and every pair shares a photo          -> undecided_same_listing
---        conflict, and disjoint photos or slugs < half alike -> different_car
---        conflict otherwise                                -> undecided_same_listing
+--        conflict and every pair strongly different      -> different_car
+--        conflict otherwise                                -> undecided_conflict
 --        no conflict, some pair has disjoint photo sets    -> undecided_photos_differ
 --        no conflict, weak, not every pair shares a photo  -> undecided_weak_identity
 --        no conflict otherwise                             -> same_car (same_car_owned when a member is owned)
@@ -31,10 +33,14 @@
 --      vehicle that this rule has not decided. same_car: propose_vehicle_merge then merge_into_primary for each
 --      other member (a pair with an earlier rejected or unmerged decision is skipped, never overridden).
 --      same_car_owned: proposed and left for the owner (merge_into_primary refuses owned vehicles without approval).
---      different_car: a 'rejected' decision row per pair. undecided_*: a 'detected' row per pair (review queue).
+--      Every other class: one decision row per survivor-member pair, judged on that pair's own evidence: 'rejected'
+--      when the group's fields conflict and the pair is strongly different (a rejection blocks every later proposal for the pair, so it needs the
+--      strong test), else 'detected' (the review queue).
+--      app.writer carries the run id only around propose_vehicle_merge (its detected_by); merges run without it.
 --      execute = false returns the verdict counts and changes nothing.
--- Measured offline before this migration (same rules, 2026-12-04): 271 same_car, 2 same_car_owned, 90 different_car,
--- 99 undecided_same_listing, 26 undecided_photos_differ, 12 undecided_weak_identity.
+-- Measured live before this migration (this verdict's SQL over the 500 posts, 2026-12-04 ~22:40Z): 272 same_car,
+-- 2 same_car_owned, 70 different_car, 92 undecided_same_listing, 25 undecided_conflict, 27 undecided_photos_differ,
+-- 12 undecided_weak_identity; 92 survivor-member pairs strongly different (rejected rows).
 -- Tables touched by running it: vehicle_merge_proposals (new rows), and through merge_into_primary the duplicate's
 -- children and its vehicles row. This migration itself changes no rows.
 -- REVERT: DROP FUNCTION public.fold_craigslist_post_duplicates(text, boolean, integer, text[]),
@@ -74,6 +80,8 @@ AS $function$
            nullif(lower(regexp_replace(coalesce(v.make, ''), '[^a-zA-Z0-9]', '', 'g')), '') as mk,
            v.canonical_make_id as cm,
            nullif(lower(regexp_replace(coalesce(v.model, ''), '[^a-zA-Z0-9]', '', 'g')), '') as md,
+           coalesce((select array_agg(t) from regexp_split_to_table(lower(coalesce(v.model, '')), '[^a-z0-9]+') t
+                     where t <> ''), '{}'::text[]) as mtok,
            case when length(btrim(coalesce(v.vin, ''))) >= 11 then upper(btrim(v.vin)) end as vin,
            (v.user_id is not null or v.owner_id is not null or v.uploaded_by is not null
              or exists (select 1 from public.vehicle_user_permissions p
@@ -98,11 +106,16 @@ AS $function$
     select a.id as a, b.id as b,
            (a.imgs && b.imgs) as share_photo,
            (cardinality(a.imgs) > 0 and cardinality(b.imgs) > 0 and not (a.imgs && b.imgs)) as disjoint_photos,
-           (a.md is not null and b.md is not null and position(a.md in b.md) = 0 and position(b.md in a.md) = 0) as model_conflict,
+           (a.md is not null and b.md is not null and position(a.md in b.md) = 0 and position(b.md in a.md) = 0
+             and not (a.mtok <@ b.mtok) and not (b.mtok <@ a.mtok)) as model_conflict,
+           (a.year is not null and b.year is not null and a.year <> b.year) as year_differs,
            (cardinality(a.slug_years) > 0 and cardinality(b.slug_years) > 0 and not (a.slug_years && b.slug_years)) as slug_year_conflict,
            (select count(*) from (select unnest(a.words) intersect select unnest(b.words)) i)::numeric
              / greatest(1, (select count(*) from (select unnest(a.words) union select unnest(b.words)) u)) as jaccard
     from mt a join mt b on a.id < b.id
+  ), ps as (
+    select pairs.*, (disjoint_photos and (year_differs or slug_year_conflict or jaccard < 0.5)) as strongly_different
+    from pairs
   ), f as (
     select
       (select count(distinct vin) from mt where vin is not null) > 1 as vin_conflict,
@@ -110,6 +123,7 @@ AS $function$
       ((select count(distinct cm) from mt where cm is not null) > 1
         or ((select bool_or(cm is null) from mt) and (select count(distinct mk) from mt where mk is not null) > 1)) as make_conflict,
       coalesce((select bool_or(model_conflict) from pairs), false) as model_conflict,
+      coalesce((select bool_and(strongly_different) from ps), false) as all_strongly_different,
       coalesce((select bool_or(year is null or (cm is null and mk is null) or md is null) from mt), false) as missing,
       coalesce((select bool_and(share_photo) from pairs), false) as shared_all,
       coalesce((select bool_or(disjoint_photos) from pairs), false) as disjoint,
@@ -128,8 +142,8 @@ AS $function$
     'class', case
       when c.n < 2 then 'single'
       when c.conflict and c.shared_all then 'undecided_same_listing'
-      when c.conflict and (c.disjoint or c.min_jaccard < 0.5) then 'different_car'
-      when c.conflict then 'undecided_same_listing'
+      when c.conflict and c.all_strongly_different then 'different_car'
+      when c.conflict then 'undecided_conflict'
       when c.disjoint then 'undecided_photos_differ'
       when c.weak and not c.shared_all then 'undecided_weak_identity'
       when c.owned then 'same_car_owned'
@@ -138,6 +152,8 @@ AS $function$
                  image_count desc, created_at, id limit 1),
     'members', (select coalesce(jsonb_agg(jsonb_build_object('vehicle_id', id, 'year', year, 'make', mk, 'model', md,
                   'vin', vin, 'owned', owned, 'seen', seen, 'slug', slug, 'photos', cardinality(imgs)) order by id), '[]'::jsonb) from mt),
+    'pairs', (select coalesce(jsonb_agg(jsonb_build_object('a', a, 'b', b, 'shares_a_photo', share_photo,
+                'strongly_different', strongly_different, 'slug_word_jaccard', round(jaccard, 2)) order by a, b), '[]'::jsonb) from ps),
     'evidence', jsonb_build_object('vin_conflict', c.vin_conflict, 'year_conflict', c.year_conflict,
                   'make_conflict', c.make_conflict, 'model_conflict', c.model_conflict, 'missing_fields', c.missing,
                   'every_pair_shares_a_photo', c.shared_all, 'a_pair_has_disjoint_photos', c.disjoint,
@@ -147,7 +163,7 @@ AS $function$
 $function$;
 
 COMMENT ON FUNCTION public.craigslist_post_duplicate_verdict(text) IS
-  'Verdict for the live vehicles holding one Craigslist post id: same_car, same_car_owned, different_car or undecided_*, with the survivor and the evidence. Rules in 20261204223700.';
+  'Verdict for the live vehicles holding one Craigslist post id: same_car, same_car_owned, different_car or undecided_*, with the survivor, pair evidence and group evidence. Rules in 20261204223700.';
 
 CREATE OR REPLACE FUNCTION public.fold_craigslist_post_duplicates(
   p_run_id text, p_execute boolean DEFAULT false, p_max_groups integer DEFAULT 10, p_posts text[] DEFAULT NULL)
@@ -169,6 +185,8 @@ DECLARE
   v_skipped jsonb := '[]'::jsonb;
   v_groups int := 0;
   v_summary text;
+  v_writer text;
+  v_strong boolean;
 BEGIN
   IF coalesce(btrim(p_run_id), '') = '' THEN
     RAISE EXCEPTION 'fold_craigslist_post_duplicates: a run id is required' USING ERRCODE = '22023';
@@ -176,7 +194,6 @@ BEGIN
   IF p_max_groups IS NULL OR p_max_groups < 1 OR p_max_groups > 50 THEN
     RAISE EXCEPTION 'fold_craigslist_post_duplicates: max_groups must be 1 to 50' USING ERRCODE = '22023';
   END IF;
-  PERFORM set_config('app.writer', btrim(p_run_id), true);
 
   FOR v_post IN
     -- posts on more than one vehicle (index on the post-id expression), then their live members by primary key
@@ -217,8 +234,11 @@ BEGIN
     FOR v_member IN SELECT (m ->> 'vehicle_id')::uuid FROM jsonb_array_elements(v_verdict -> 'members') m
                     WHERE (m ->> 'vehicle_id')::uuid <> v_survivor LOOP
       IF v_class IN ('same_car', 'same_car_owned') THEN
+        v_writer := current_setting('app.writer', true);
+        PERFORM set_config('app.writer', btrim(p_run_id), true);
         v_pid := public.propose_vehicle_merge(v_survivor, v_member, 'exact_listing_url', 95, v_verdict, v_summary,
                    'survivor: the vehicle whose Craigslist episode was seen last');
+        PERFORM set_config('app.writer', coalesce(v_writer, ''), true);
         IF v_pid IS NULL THEN
           v_skipped := v_skipped || jsonb_build_array(jsonb_build_object('post_id', v_post, 'dup', v_member, 'skipped', 'prior_decision'));
           CONTINUE;
@@ -234,20 +254,22 @@ BEGIN
           v_merged := v_merged + 1;
         END IF;
       ELSE
-        -- a decision without a merge: rejected for a different car, detected (waiting for review) for undecided
+        -- a decision without a merge, from this pair's own evidence: rejected when strongly different, else detected
+        v_strong := v_class IN ('different_car', 'undecided_conflict') AND coalesce((SELECT (x ->> 'strongly_different')::boolean FROM jsonb_array_elements(v_verdict -> 'pairs') x
+                              WHERE (x ->> 'a')::uuid IN (v_survivor, v_member) AND (x ->> 'b')::uuid IN (v_survivor, v_member)), false);
         INSERT INTO public.vehicle_merge_proposals (
           primary_vehicle_id, duplicate_vehicle_id, match_type, confidence_score, match_reasoning, ai_summary,
           recommendation_reason, status, detected_at, detected_by, reviewed_at, review_notes)
         VALUES (
           v_survivor, v_member, 'exact_listing_url',
-          CASE WHEN v_class = 'different_car' THEN 5 ELSE 50 END, v_verdict, v_summary,
-          CASE WHEN v_class = 'different_car'
-               THEN 'the post was edited into another vehicle: identity fields conflict and the photos are not shared; both records stand'
+          CASE WHEN v_strong THEN 5 ELSE 50 END, v_verdict, v_summary,
+          CASE WHEN v_strong
+               THEN 'the post was edited into another vehicle: the photos are disjoint and the years or titles differ; both records stand'
                ELSE 'same post, but identity and photos do not agree enough to merge by rule; left for review' END,
-          CASE WHEN v_class = 'different_car' THEN 'rejected' ELSE 'detected' END,
+          CASE WHEN v_strong THEN 'rejected' ELSE 'detected' END,
           now(), btrim(p_run_id),
-          CASE WHEN v_class = 'different_car' THEN now() END,
-          CASE WHEN v_class = 'different_car' THEN 'rule fold_craigslist_post_duplicates_v1: different_car' END)
+          CASE WHEN v_strong THEN now() END,
+          CASE WHEN v_strong THEN 'rule fold_craigslist_post_duplicates_v1: strongly different pair in a ' || v_class || ' group' END)
         ON CONFLICT (primary_vehicle_id, duplicate_vehicle_id) DO NOTHING;
       END IF;
     END LOOP;
