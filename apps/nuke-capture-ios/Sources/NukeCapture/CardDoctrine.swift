@@ -194,8 +194,10 @@ struct CardEngagementRow: View {
         HStack(spacing: k.mm(0.6)) {
             ForEach(e.cells) { c in
                 VStack(spacing: 0) {
-                    Text(c.label.uppercased()).font(k.font(1.2, .black, width: .expanded)).foregroundStyle(labelInk)
-                        .lineLimit(1).minimumScaleFactor(0.9)
+                    // Standard width, not expanded: at 340 pt a card millimetre is ~5.4 pt and the kit's 10.5 pt floor
+                    // outgrows a 13 mm cell; the word scales to the label role's floor rather than being cut.
+                    Text(c.label.uppercased()).font(k.font(1.2, .black)).foregroundStyle(labelInk)
+                        .lineLimit(1).minimumScaleFactor(0.75).allowsTightening(true)
                     Text(c.value).font(k.font(2.0, .heavy, width: .condensed)).monospacedDigit().foregroundStyle(.white)
                         .lineLimit(1).minimumScaleFactor(0.85)
                     Text(c.sub ?? " ").font(k.font(1.15, .semibold, width: .condensed)).monospacedDigit()

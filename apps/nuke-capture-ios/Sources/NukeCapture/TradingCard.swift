@@ -1707,9 +1707,6 @@ private struct TechFrame: View {
                         k.zone("analysis", VStack(alignment: .leading, spacing: 0) {
                             Text(a.verdict ?? a.lead).font(k.font(1.4, .semibold)).foregroundStyle(accent)
                                 .lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true)
-                            if a.verdict != nil {
-                                Text(a.lead).font(k.font(1.25)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
-                            }
                         })
                     } else {
                         k.zone("analysis", Text(p.rail?.phrase ?? "No similar-sales band yet")
