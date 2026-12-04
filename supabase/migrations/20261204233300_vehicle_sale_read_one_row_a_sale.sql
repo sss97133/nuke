@@ -99,7 +99,8 @@ $$;
 --   (b) one row a sale. Rows sharing venue, sale date and amount are read by key for their listing page; rows with
 --       the same sale_read_sale_key are one sale, and one survives (the subject's own row first, then
 --       sale_twin_survivor_order). The subject is never returned.
--- p_span_only keeps only members within p_trait_span model years of the subject (the variant floor's population).
+-- p_span_only returns only the members within p_trait_span model years of the subject (the variant floor's
+-- population); the survivor of each sale is still chosen over all of its rows, so both callers keep the same row.
 -- SECURITY DEFINER with the public gate written out, the same rule for every caller. Returns nothing beyond what anon
 -- may already read from mv_family_sales and vehicles.transmission.
 CREATE OR REPLACE FUNCTION public.sale_read_fold_members(
@@ -122,10 +123,19 @@ AS $$
     FROM public.mv_family_sales m, prm
     WHERE m.brand = p_brand AND m.family_key = p_family_key
       AND ((m.usd >= prm.floor_usd AND m.sale_date >= p_from AND m.sale_date <= p_to) OR m.vehicle_id = p_vehicle_id)
-  ), mem AS MATERIALIZED (
-    SELECT r.*, count(*) OVER (PARTITION BY r.source, r.sale_date, r.usd) > 1 AS twin_cand
+  ), marked AS (
+    SELECT r.*,
+           count(*) OVER w > 1 AS twin_cand,
+           bool_or(r.in_span OR r.is_subject) OVER w AS near_span
     FROM raw r
-    WHERE r.is_subject OR r.in_span OR NOT coalesce(p_span_only, false)
+    WINDOW w AS (PARTITION BY r.source, r.sale_date, r.usd)
+  ), mem AS MATERIALIZED (
+    -- the survivor of a sale is chosen over every row of that sale, whatever its model year: with p_span_only the
+    -- rows outside the trait span are kept while they share venue, date and amount with a row inside it, and the
+    -- span is applied to the survivors at the end. The variant floor and the ladder so read one population.
+    SELECT m.vehicle_id, m.year, m.model, m.sale_date, m.usd, m.source, m.in_span, m.is_subject, m.twin_cand
+    FROM marked m
+    WHERE NOT coalesce(p_span_only, false) OR m.near_span
   ), span AS MATERIALIZED (
     SELECT count(*) AS n, min(mem.year) AS y_lo, max(mem.year) AS y_hi FROM mem WHERE NOT mem.is_subject
   ), ix AS MATERIALIZED (
@@ -173,6 +183,7 @@ AS $$
   SELECT k.vehicle_id, k.year, k.model, k.sale_date, k.usd::numeric, k.source, k.in_span, k.transmission
   FROM ranked k
   WHERE k.twin_rank = 1 AND NOT k.is_subject
+    AND (k.in_span OR NOT coalesce(p_span_only, false))
 $$;
 
 COMMENT ON FUNCTION public.sale_read_fold_members(uuid, text, text, date, date, integer, integer, boolean) IS
@@ -438,7 +449,8 @@ BEGIN
     ), calc AS (
       SELECT th.*,
              (NOT th.hold_gearbox OR s.gearbox IS NOT NULL) AND (NOT th.hold_variant OR s.variant IS NOT NULL) AS traits_known,
-             CASE WHEN th.n_before > 0 THEN round(100 * th.below / th.n_before, 1) END AS pct_then
+             CASE WHEN th.n_before > 0 THEN round(100 * th.below / th.n_before, 1) END AS pct_then,
+             CASE WHEN th.n_before > 0 THEN 100 * th.below / th.n_before END AS pct_exact
       FROM th
     ), elig AS (
       SELECT c.*,
@@ -448,11 +460,12 @@ BEGIN
     ), edge AS (
       -- a rank is carried to today only from inside the then window's prices: at rank_carry_min_pct or below the sale
       -- sat under every like sale, at rank_carry_max_pct or above it sat over every one, and the same rank today is
-      -- the now window's cheapest or dearest sale, a bound and not an estimate
+      -- the now window's cheapest or dearest sale, a bound and not an estimate. Read on the exact percentile: the
+      -- one-decimal pct_then is for display, and in a cohort of thousands it rounds an inside sale to 0.0 or 100.0.
       SELECT e.*,
-             CASE WHEN e.pct_then IS NULL THEN NULL
-                  WHEN e.pct_then <= v_carry_min THEN 'below'
-                  WHEN e.pct_then >= v_carry_max THEN 'above' END AS rank_extreme
+             CASE WHEN e.pct_exact IS NULL THEN NULL
+                  WHEN e.pct_exact <= v_carry_min THEN 'below'
+                  WHEN e.pct_exact >= v_carry_max THEN 'above' END AS rank_extreme
       FROM elig e
     ), fin AS (
       SELECT e.*,

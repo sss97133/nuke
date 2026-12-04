@@ -193,6 +193,32 @@ SELECT count(pg_temp.add_vento('Vento Zed', 1970, 40000, current_date + 30 + g))
 SELECT count(pg_temp.add_vento('Vento Hid', 1970, 40000, date '2011-06-01' - 30 * g, 'Test House', NULL, NULL, false)) FROM generate_series(0, 14) g;  -- 15 hidden
 SELECT count(pg_temp.add_vento('Vento Dup', 1969, 40000, date '2011-06-01' - 30 * g, 'Mecum', 'https://www.mecum.com/lots/7000' || g || '/1969-testa-vento-dup/')) FROM generate_series(0, 13) g;  -- 14 sales
 SELECT count(pg_temp.add_vento('Vento Dup', 1969, 40000, date '2011-06-01', 'Mecum', 'https://www.mecum.com/lots/KC11-70000/1969-testa-vento-dup/'));                                     -- and one of them again
+-- one lot recorded under two vehicles rows whose model years sit either side of the trait span (1968-1972): the
+-- 1973 row has the VIN and survives, so the 1972 row is no member anywhere and "edge" stays at 14 sales
+SELECT count(pg_temp.add_vento('Vento Edge', 1972, 40000, date '2010-06-01' - 30 * g, 'Mecum', 'https://www.mecum.com/lots/8000' || g || '/1972-testa-vento-edge/')) FROM generate_series(0, 13) g;
+SELECT count(pg_temp.add_vento('Vento Edge', 1972, 41000, date '2010-07-01', 'Mecum', 'https://www.mecum.com/lots/KC10-81000/1972-testa-vento-edge/'));
+SELECT count(pg_temp.add_vento('Vento Edge', 1973, 41000, date '2010-07-01', 'Mecum', 'https://www.mecum.com/lots/81000/1973-testa-vento-edge/', 'REALVIN0000000004'));
+
+-- Family "Largo": 2,100 like sales then, one of them cheaper than the subject. The exact percentile is 0.048, shown as 0.0.
+INSERT INTO public.mv_model_family_names VALUES
+  ('testa', 'largo', 1, 'Testa', '33333333-3333-4333-8333-333333333333', 'Largo', 'largo', 1960, NULL);
+INSERT INTO public.vehicles (id, make, model, year, transmission, listing_url) VALUES
+  ('aaaaaaaa-0000-4000-8000-00000000c001', 'Testa', 'Largo', 1980, '4-Speed Manual', 'https://example.test/lot/largo-subject');
+INSERT INTO public.mv_family_sales VALUES
+  ('aaaaaaaa-0000-4000-8000-00000000c001', 'Testa', '33333333-3333-4333-8333-333333333333', 'Largo', 1980, 'Test House', 20000, '2015-06-15');
+INSERT INTO public.test_price_facts (vehicle_id, sold_amount, sold_on, platform, source_url) VALUES
+  ('aaaaaaaa-0000-4000-8000-00000000c001', 20000, '2015-06-15', 'testhouse', 'https://example.test/lot/largo-subject');
+WITH v AS (
+  INSERT INTO public.vehicles (id, make, model, year, transmission, listing_url)
+  SELECT gen_random_uuid(), 'Testa', 'Largo', 1980, 'Four-Speed Manual', 'https://example.test/lot/largo-' || g
+  FROM generate_series(1, 2112) g
+  RETURNING id, substring(listing_url FROM 'largo-([0-9]+)$')::integer AS g
+)
+INSERT INTO public.mv_family_sales
+SELECT v.id, 'Testa', '33333333-3333-4333-8333-333333333333', 'Largo', 1980, 'Test House',
+       CASE WHEN v.g = 1 THEN 15000 WHEN v.g <= 2100 THEN 30000 + v.g ELSE 40000 + 1000 * v.g END,   -- one cheaper sale then
+       CASE WHEN v.g <= 2100 THEN date '2015-06-14' - (v.g % 900) ELSE current_date - 10 * (v.g - 2100) END
+FROM v;
 
 -- ---------------------------------------------------------------------------------------------- assertions
 DO $t$
@@ -468,6 +494,16 @@ BEGIN
     RAISE EXCEPTION 'variant floor counts a future-dated, hidden or repeated sale: %',
       (SELECT s.common_words FROM public.sale_read_subject('aaaaaaaa-0000-4000-8000-00000000b001') s);
   END IF;
+  -- one lot under a 1972 row and a 1973 row: the variant floor and the ladder keep the same row (the 1973 one), so
+  -- the floor does not count the 1972 row the ladder dropped, and the sale is one member of the family
+  IF (SELECT count(*) FROM public.sale_read_fold_members('aaaaaaaa-0000-4000-8000-00000000b001', 'Testa', '22222222-2222-4222-8222-222222222222',
+                                                         date '2010-07-01', date '2010-07-01', 1970, 2, true)) <> 0
+     OR (SELECT count(*) FROM public.sale_read_fold_members('aaaaaaaa-0000-4000-8000-00000000b001', 'Testa', '22222222-2222-4222-8222-222222222222',
+                                                            date '2010-07-01', date '2010-07-01', 1970, 2, false) m WHERE m.model_year = 1973) <> 1
+     OR (SELECT count(*) FROM public.sale_read_fold_members('aaaaaaaa-0000-4000-8000-00000000b001', 'Testa', '22222222-2222-4222-8222-222222222222',
+                                                            date '2010-07-01', date '2010-07-01', 1970, 2, false)) <> 1 THEN
+    RAISE EXCEPTION 'a sale recorded either side of the trait span must keep one row for the floor and the ladder alike';
+  END IF;
   -- now ends today: the 5,000 sale dated 400 days ahead is in no count and is not the bound
   SELECT e INTO g FROM jsonb_array_elements(r->'rungs') e WHERE e->>'rung_key' = 'year_variant_gearbox';
   IF (g->>'n_now')::int <> 12 OR (g->>'rank_bound_now')::numeric <> 30000 OR (g->>'newest_now')::date > current_date THEN
@@ -491,6 +527,18 @@ BEGIN
   IF (g->>'n_before')::int <> 27 OR (g->>'pct_then')::numeric <> 38.9 OR NOT (g->>'rank_carried')::boolean
      OR (r #>> '{worth_now,mid}')::numeric IS DISTINCT FROM x THEN
     RAISE EXCEPTION 'the nearest rung that carries its rank gives the mid: % vs % / %', x, g, r->'worth_now';
+  END IF;
+  RESET ROLE;
+
+  -- a cohort of thousands: one cheaper sale of 2,100 is 0.048%, shown as 0.0. The sale is inside the cohort's prices,
+  -- so the rank is carried and no bound is returned
+  SET LOCAL ROLE anon;
+  r := public.vehicle_sale_read('aaaaaaaa-0000-4000-8000-00000000c001');
+  SELECT e INTO g FROM jsonb_array_elements(r->'rungs') e WHERE (e->>'decides')::boolean;
+  IF (g->>'n_before')::int <> 2100 OR (g->>'pct_then')::numeric <> 0.0 OR g->>'rank_extreme' IS NOT NULL
+     OR NOT (g->>'rank_carried')::boolean OR g->>'rank_held_now' IS NULL OR r #> '{worth_now,bound}' <> 'null'::jsonb
+     OR r #>> '{worth_now,mid}' IS NULL OR (r->'unknowns' ? 'rank_outside_cohort') THEN
+    RAISE EXCEPTION 'a sale inside a large cohort''s prices must carry its rank though its percentile shows 0.0: % / %', g, r->'worth_now';
   END IF;
   RESET ROLE;
 
