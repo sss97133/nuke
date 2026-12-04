@@ -288,6 +288,9 @@ struct ProfileHeaderBlock: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let vehicleId: String
     let read: ProfileRead
+    /// Record rows the configuration table has no token for (VIN, interior), drawn inside the same table so
+    /// the screen has one table of the car's facts, not two.
+    var extraRows: AnyView? = nil
 
     @State private var drill: ClaimDrill?
     @State private var tokenDrill: TokenDrill?
@@ -314,6 +317,12 @@ struct ProfileHeaderBlock: View {
         }
         chips.append(contentsOf: read.resolvedFacets.hudChips)
         return chips
+    }
+
+    /// The recorded-configuration table draws when the strip has a fact, a reading, a gap or an identity token.
+    static func drawsStripCard(read: ProfileRead) -> Bool {
+        guard let strip = read.strip else { return false }
+        return !strip.facets.isEmpty || strip.odometer != nil || !strip.gaps.isEmpty || !identityTokens(read: read).isEmpty
     }
 
     private var headerHUDChips: [ProfileHeaderHUDChip] {
@@ -406,8 +415,7 @@ struct ProfileHeaderBlock: View {
             if !headerHUDChips.isEmpty {
                 vehicleBadgeStrip
             }
-            if let strip = read.strip, !strip.facets.isEmpty || strip.odometer != nil || !strip.gaps.isEmpty
-                || !Self.identityTokens(read: read).isEmpty {
+            if let strip = read.strip, Self.drawsStripCard(read: read) {
                 stripCard(strip)
             }
             if let desc = read.description, !desc.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -477,96 +485,121 @@ struct ProfileHeaderBlock: View {
         identityMarks = resolved
     }
 
+    // The identity row. No heading: the chips are the identity. Every chip is one height and one style (owner,
+    // 2026-12-04: the make's chip was a large card beside small ones), and a chip that names something with a
+    // mark draws the mark instead of the word.
     @ViewBuilder private var vehicleBadgeStrip: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Identity").font(.headline)
+        Group {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 12) { identityButtons }
+                VStack(alignment: .leading, spacing: 8) { identityButtons }
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) { identityButtons }
+                    HStack(alignment: .center, spacing: 8) { identityButtons }
                         .padding(.vertical, 4)
                 }
                 .scrollClipDisabled()
             }
         }
         .padding(.horizontal, NukeSpace.lg)
-        .padding(.vertical, NukeSpace.md)
+        .padding(.vertical, NukeSpace.sm)
+    }
+
+    /// The make as the record states it, for telling the make's chip from the others.
+    private var recordedMake: String? {
+        NukeDisplay.text(read.masthead?.make)
     }
 
     @ViewBuilder private var identityButtons: some View {
         ForEach(headerHUDChips) { chip in
             if let mark = chip.mark {
                 Button { selectedIdentityMark = mark } label: {
-                    if dynamicTypeSize.isAccessibilitySize {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                identityPreview(mark)
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                            }
-                            identityCaption(chip)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        HStack(spacing: 12) {
-                            identityPreview(mark)
-                            identityCaption(chip)
-                                .frame(maxWidth: 180, alignment: .leading)
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                        }
-                        .frame(minHeight: 66)
-                        .padding(12)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
+                    identityChipLabel(Self.chipContent(chip: chip, make: recordedMake, artwork: artworkURL(for: mark)),
+                                      caption: nil)
                 }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
+                .buttonStyle(.glass)
+                .buttonBorderShape(.roundedRectangle(radius: 16))
+                .accessibilityLabel(Text(chip.label))
                 .accessibilityIdentifier("vehicle-identity-mark-\(mark.id)")
             } else {
+                let matched = chip.kind == .trimFacet
+                    ? identityMarks.first(where: { $0.trimPackage?.localizedCaseInsensitiveCompare(chip.label) == .orderedSame })
+                    : nil
                 Button {
-                    if chip.kind == .trimFacet,
-                       let mark = identityMarks.first(where: { $0.trimPackage?.localizedCaseInsensitiveCompare(chip.label) == .orderedSame }) {
-                        selectedIdentityMark = mark
+                    if let matched {
+                        selectedIdentityMark = matched
                     } else {
                         let dimension = chip.kind == .bodyFacet ? "body_style" : "trim"
                         openToken(dimension, title: chip.label)
                     }
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if let prefix = chip.prefix { Text("Recorded \(prefix.lowercased())").font(.caption).foregroundStyle(.secondary) }
-                        Text(chip.label).font(.subheadline.weight(.medium))
-                    }
-                    .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
-                    .padding(4)
-                    .fixedSize(horizontal: false, vertical: true)
+                    identityChipLabel(Self.chipContent(chip: chip, make: nil, artwork: matched.flatMap { artworkURL(for: $0) }),
+                                      caption: chip.prefix.map { "Recorded \($0.lowercased())" })
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.roundedRectangle(radius: 16))
+                .accessibilityLabel(Text(chip.prefix.map { "\($0.capitalized) \(chip.label)" } ?? chip.label))
                 .accessibilityIdentifier("vehicle-facet-\(chip.kind.rawValue)")
             }
         }
     }
 
-    @ViewBuilder private func identityPreview(_ mark: VehicleIdentityMark) -> some View {
-        let sourceAssets = identityArtwork?.marks.first(where: { $0.identity_mark_id == mark.id })?.assets ?? []
-        if let asset = IdentityArtworkAsset.preferredVisual(in: sourceAssets), let url = asset.imageURL {
-            CachedAsyncImage(url: url, maxPixel: 400) { image in
-                image.renderingMode(.original).resizable().scaledToFit()
-            } placeholder: { Color.clear }
-                .frame(width: 88, height: 66)
-        }
+    /// What one identity chip draws: the make's bundled wordmark, the identity artwork Postgres bound to this
+    /// car for that value, or (when neither exists) the word.
+    enum IdentityChipContent: Equatable {
+        case makeMark(String)
+        case artwork(URL, label: String)
+        case text(String)
     }
 
-    private func identityCaption(_ chip: ProfileHeaderHUDChip) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(chip.label).font(.subheadline.weight(.semibold))
-            Text("Reference & evidence").font(.caption).foregroundStyle(.secondary)
+    /// The make's chip is the marque's own mark (`mark_kind = marque_emblem`), or a mark labelled with the make.
+    static func isMakeChip(_ chip: ProfileHeaderHUDChip, make: String?) -> Bool {
+        guard let mark = chip.mark else { return false }
+        if mark.markKind == "marque_emblem" { return true }
+        guard let make else { return false }
+        return chip.label.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(make) == .orderedSame
+    }
+
+    static func chipContent(chip: ProfileHeaderHUDChip, make: String?, artwork: URL?) -> IdentityChipContent {
+        // The make's chip draws the same bundled wordmark as the hero title; a make with no wordmark falls
+        // through to its bound artwork, then to the word.
+        if isMakeChip(chip, make: make) {
+            let name = NukeDisplay.text(chip.mark?.brand) ?? make ?? chip.label
+            if MakeWordmarkCatalogue.entry(for: name) != nil { return .makeMark(name) }
         }
+        if let artwork { return .artwork(artwork, label: chip.label) }
+        return .text(chip.label)
+    }
+
+    private func artworkURL(for mark: VehicleIdentityMark) -> URL? {
+        let assets = identityArtwork?.marks.first(where: { $0.identity_mark_id == mark.id })?.assets ?? []
+        return IdentityArtworkAsset.preferredVisual(in: assets)?.imageURL
+    }
+
+    /// One chip's face, at the row's single height: what the record calls the value, over the value itself (its
+    /// mark, its bound artwork, or the word).
+    @ViewBuilder private func identityChipLabel(_ content: IdentityChipContent, caption: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
+            switch content {
+            case .makeMark(let make):
+                MakeIdentityView(make: make, height: 22, maxWidth: 120)
+            case .artwork(let url, let label):
+                CachedAsyncImage(url: url, maxPixel: 300) { image in
+                    image.renderingMode(.original).resizable().scaledToFit()
+                } placeholder: { Text(label).font(.subheadline.weight(.medium)) }
+                    .frame(maxWidth: 96, maxHeight: caption == nil ? 36 : 20)
+            case .text(let label):
+                Text(label).font(.subheadline.weight(.medium)).lineLimit(1)
+            }
+        }
+        .frame(minHeight: Self.identityChipHeight)
+        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
+        .padding(4)
         .fixedSize(horizontal: false, vertical: true)
     }
+
+    /// The row's one chip height: a caption line over a value line.
+    static let identityChipHeight: CGFloat = 38
 
     @ViewBuilder private func descriptionCard(_ desc: ProfileDescription) -> some View {
         let trimmed = desc.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -653,6 +686,7 @@ struct ProfileHeaderBlock: View {
                         .accessibilityIdentifier("header-gap-\(g.dimension)")
                     Divider()
                 }
+                if let extraRows { extraRows }
             }
             // The denominator, always last and always present: a strip without coverage does not exist.
             Text(strip.coverage.sentence)
@@ -707,6 +741,13 @@ struct ProfileTimelineCard: View {
     let timeline: ProfileSection.Timeline
     /// How many days to list before the rest is stated as a count.
     var shownDays = 6
+    /// The card's heading, when its screen gives it one.
+    var title: String? = nil
+    var showsCoverage = true
+    /// The count of earlier days is a button that lists them.
+    var expandable = false
+    @State private var showAll = false
+    private var shown: Int { showAll ? timeline.days.count : shownDays }
 
     private var kindTotals: [(kind: String, n: Int)] {
         var totals: [String: Int] = [:]
@@ -730,12 +771,11 @@ struct ProfileTimelineCard: View {
     var body: some View {
         if !timeline.days.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                Text("TIMELINE")
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 8)
+                if let title {
+                    Text(title).font(.nukeCardTitle).padding(.bottom, NukeSpace.xs)
+                }
                 VStack(spacing: 0) {
-                    ForEach(Array(timeline.days.prefix(shownDays)), id: \.day) { d in
+                    ForEach(Array(timeline.days.prefix(shown)), id: \.day) { d in
                         LabeledContent {
                             Text(d.kinds.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
                                     .map { Self.name($0.key) }.joined(separator: ", "))
@@ -746,21 +786,31 @@ struct ProfileTimelineCard: View {
                             Text(Self.day(d.day)).font(.footnote).foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 6)
-                        if d.day != timeline.days.prefix(shownDays).last?.day {
+                        if d.day != timeline.days.prefix(shown).last?.day {
                             Divider()
                         }
                     }
                 }
-                if timeline.days.count > shownDays {
-                    Text("\(timeline.days.count - shownDays) earlier days")
+                if timeline.days.count > shown {
+                    let more = "\(timeline.days.count - shown) earlier days"
+                    if expandable {
+                        Button("Show \(more)") { showAll = true }
+                            .font(.footnote.weight(.medium))
+                            .padding(.top, 8)
+                            .accessibilityIdentifier("vehicle.recorded-events.more")
+                    } else {
+                        Text(more)
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .padding(.top, 6)
+                    }
+                }
+                if showsCoverage {
+                    Text(timeline.coverage.sentence)
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(.tertiary)
-                        .padding(.top, 6)
+                        .padding(.top, 8)
                 }
-                Text(timeline.coverage.sentence)
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .padding(.top, 8)
             }
             .nukeCard()
         }

@@ -29,11 +29,13 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
     let watchers: Int?
     let watchRate: Double?
     let pageBasis: String?
+    /// When the venue page's views and watchers were read (the reader's page_read_at).
+    var pageReadAt: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case vehicleId = "vehicle_id", bids, bids24h = "bids_24h", bidders, comments, comments24h = "comments_24h"
         case questions, sellerReplies = "seller_replies", lastPostedAt = "last_posted_at", threadReadAt = "thread_read_at"
-        case views, watchers, watchRate = "watch_rate", pageBasis = "page_basis"
+        case views, watchers, watchRate = "watch_rate", pageBasis = "page_basis", pageReadAt = "page_read_at"
     }
 
     /// The doctrine's absence rule: a lot with no thread rows and no page counts yields the row to the specs.

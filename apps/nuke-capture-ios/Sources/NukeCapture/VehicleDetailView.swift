@@ -562,6 +562,10 @@ struct VehicleDetailView: View {
     @State private var provenanceDrill: SpecDrill?          // spec value → its source
     @State private var cohortTarget: CohortDrill?           // identity chip → its market cohort
     @State private var workLaborRoute: WorkLaborRoute?
+    /// The market block's verdict: an open lot was found on the live board, and the venue it drew.
+    @State private var marketLive = false
+    @State private var marketVenue: String?
+    @Environment(\.vehicleListingContext) private var listingContext
 
     private struct WorkLaborRoute: Identifiable, Hashable {
         let id = UUID()
@@ -860,13 +864,25 @@ struct VehicleDetailView: View {
                         // History belongs to the vehicle's identity. Keep the barcode and its
                         // full calendar together, directly below the hero's price claim.
                         liveAuctionBanner
+                        // Where the car stands on the market: state first (live, time left, the bid), the venue's
+                        // mark once, the lot's measured figures, the seller. One block, so none of it is said twice.
+                        VehicleMarketBlock(vehicleId: vehicleId, stateShownAbove: liveStripShown) { live, venue in
+                            marketLive = live
+                            marketVenue = venue
+                        }
+                        .id("market")
                         priceHeadline
                         buildInstrument.id("history")
                         heroActionRow
+                        if VehicleScreenRules.offersBuyerStep(isOwner: isOwner, onOffer: isOnOffer) {
+                            VehicleBuyerNextStep(vehicleId: vehicleId).id("buyer")
+                        }
                         VehicleWorkingConceptLinks(vehicleId: vehicleId, accountID: saveSession.viewerId)
                         profileHeaderBlock
-                        // The organizations behind the vehicle (seller, owner, consigner, shop), each a door to its measures.
-                        VehicleActorLinks(vehicleId: vehicleId).id("actors")
+                        // The organizations behind the vehicle (owner, consigner, shop), each a door to its measures.
+                        // The seller and the venue the market block drew are not repeated here.
+                        VehicleActorLinks(vehicleId: vehicleId, sellerShownElsewhere: true, venueShownElsewhere: marketVenue)
+                            .id("actors")
                         // Comment compass — 2D map of auction comment sentiment
                         commentCompassSection
                         recordedEvents.id("events")
@@ -893,9 +909,12 @@ struct VehicleDetailView: View {
                         }
                         photoStrip.id("photos")
                         assetWindow.id("asset")
-                        VehicleWorkSection(vehicleId: vehicleId, ownerContext: isOwner).id("work")
+                        // Work and labor are the owner's sections. Anyone else sees them only when the car has a work
+                        // order or an appraised segment to show (owner, 2026-12-04: on a car for sale they were
+                        // "hard to understand in the vehicle state").
+                        VehicleWorkSection(vehicleId: vehicleId, ownerContext: isOwner, followsMarketState: true).id("work")
                         // The labor appraisal, segment by segment: the web profile's reader and words (one reader, two renderers).
-                        VehicleLaborAppraisalSection(vehicleId: vehicleId).id("labor")
+                        VehicleLaborAppraisalSection(vehicleId: vehicleId, hideUnlessAppraised: !isOwner).id("labor")
                         specTable.id("specs")
                         webCTA
                     }
@@ -1189,16 +1208,18 @@ struct VehicleDetailView: View {
     // screen instead (priceHeadline), so it is stated once.
     @ViewBuilder private var profileHeaderBlock: some View {
         if let read = profile {
-            ProfileHeaderBlock(vehicleId: vehicleId, read: read)
+            ProfileHeaderBlock(vehicleId: vehicleId, read: read,
+                               extraRows: detailsFolded && !foldedSpecs.isEmpty
+                                   ? AnyView(ForEach(foldedSpecs) { specRow($0) }) : nil)
         } else if profileError {
             sectionError("the record header") { Task { await loadProfileRead() } }
         }
     }
 
-    /// The headline price on the first screen, off while a live auction's banner owns the number
-    /// (the web's priceOwnedByLiveStack).
+    /// The headline price on the first screen, off while a live auction's banner or the market block owns the
+    /// number (the web's priceOwnedByLiveStack).
     @ViewBuilder private var priceHeadline: some View {
-        if let m = profile?.masthead, let price = m.price, pulse?.is_live != true {
+        if let m = profile?.masthead, let price = m.price, pulse?.is_live != true, !marketLive {
             VehiclePriceHeadline(vehicleId: vehicleId, masthead: m, price: price)
         }
     }
@@ -1242,6 +1263,24 @@ struct VehicleDetailView: View {
         specs.filter { !stripOwnedFields.contains($0.field) }
     }
 
+    /// The record rows the configuration table has no token for (VIN, colours and the like) are drawn inside
+    /// that table, once, whenever the table draws. The separate "The details" card repeated its neighbours.
+    /// The map's compact sheet draws no configuration table, so nothing folds there.
+    private var detailsFolded: Bool {
+        mapContext == nil && (profile.map(ProfileHeaderBlock.drawsStripCard(read:)) ?? false)
+    }
+    private var foldedSpecs: [VehicleSpec] { filledSpecs.filter { $0.field != "description" } }
+    /// What is left for the card at the foot: every filled row when there is no table to fold into, else only
+    /// a long description the profile reader did not carry.
+    private var footSpecs: [VehicleSpec] {
+        detailsFolded ? filledSpecs.filter { $0.field == "description" } : filledSpecs
+    }
+
+    /// A live strip is already drawn above the market block (the owner's own listing, or the arbitrated pulse).
+    private var liveStripShown: Bool { liveListing?.isLive == true || pulse?.is_live == true }
+    /// The car is on offer: an open lot, or it was opened from a listing.
+    private var isOnOffer: Bool { marketLive || liveStripShown || listingContext }
+
     /// The header's document, one request, viewer-scoped by the read itself.
     private func loadProfileRead() async {
         profileError = false
@@ -1265,17 +1304,14 @@ struct VehicleDetailView: View {
     // dimmed and "unverified" and never pretend to be fact. The root-system
     // contract, on the surface. Long-press any value to copy it.
     @ViewBuilder private var specTable: some View {
-        if !filledSpecs.isEmpty || (locationRow != nil && !stripOwnsLocation)
+        if !footSpecs.isEmpty || (locationRow != nil && !stripOwnsLocation)
             || (SupabaseService.currentUserId != nil && !needsToFill.isEmpty && !specsOutsideStrip.isEmpty) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("The details")
-                    .font(.nukeCardTitle)
-                    .padding(.bottom, NukeSpace.xs)
-
+                // No "The details" heading: with the configuration table drawn, its rows live there.
                 VStack(spacing: 0) {
                     // Rows the strip already states (body, engine, transmission, drivetrain,
                     // odometer, location) are its to show; the table carries the rest.
-                    ForEach(filledSpecs) { spec in
+                    ForEach(footSpecs) { spec in
                         if spec.field == "description" { legacyDescription(spec) }
                         else { specRow(spec) }
                     }
@@ -1292,7 +1328,7 @@ struct VehicleDetailView: View {
                         FlowChips(items: needsToFill.map(\.label))
                             { idx in contributeField = needsToFill[idx]; contributeText = "" }
                     }
-                    .padding(.top, 14)
+                    .padding(.top, footSpecs.isEmpty ? 0 : 14)
                 }
             }
             .nukeCard()
@@ -1844,16 +1880,18 @@ struct VehicleDetailView: View {
     }
 
     @ViewBuilder private var recordedEvents: some View {
-        if let timeline = profile?.timeline, !timeline.days.isEmpty {
-            DisclosureGroup {
-                ProfileTimelineCard(timeline: timeline, shownDays: timeline.days.count)
-            } label: {
-                Label("Recorded events", systemImage: "clock.arrow.circlepath")
-                    .font(.subheadline)
+        // A list of dated past events, open. An auction that is still running is the car's state (the market
+        // block above), not a past event, so its listing is not a row here; with no past event there is no list.
+        if let timeline = profile?.timeline {
+            let days = VehicleScreenRules.pastDays(timeline.days, live: marketLive || liveStripShown)
+            if !days.isEmpty {
+                // The reader's count is of every event it returned; with one held out it would miscount.
+                let events: ([ProfileSection.TimelineDay]) -> Int = { $0.reduce(0) { $0 + $1.kinds.values.reduce(0, +) } }
+                ProfileTimelineCard(timeline: ProfileSection.Timeline(coverage: timeline.coverage, days: days),
+                                    shownDays: 8, title: "Recorded events",
+                                    showsCoverage: events(days) == events(timeline.days), expandable: true)
+                    .accessibilityIdentifier("vehicle.recorded-events")
             }
-            .padding(.horizontal, NukeSpace.lg)
-            .padding(.bottom, NukeSpace.md)
-            .accessibilityIdentifier("vehicle.recorded-events")
         }
     }
 
@@ -2156,14 +2194,17 @@ struct VehicleDetailView: View {
         }
     }
 
-    // ─── CTA — the web profile (verified 200). A plain bordered button, no skin.
+    // ─── CTA — the web profile (verified 200). The system's glass button, like the screen's other actions.
     @ViewBuilder private var webCTA: some View {
         if let url = URL(string: "https://nuke.ag/vehicle/\(vehicleId)") {
             Link(destination: url) {
                 Label("See the full page on the web", systemImage: "arrow.up.right.square")
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
             }
-            .buttonStyle(NukeSecondaryButtonStyle())
+            .buttonStyle(.glass)
+            .buttonBorderShape(.roundedRectangle(radius: 16))
+            .accessibilityIdentifier("vehicle.web")
             .padding(.horizontal, NukeSpace.lg)
             .padding(.bottom, NukeSpace.xl)
         }
