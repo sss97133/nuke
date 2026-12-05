@@ -11,6 +11,11 @@
 .settings-surface { min-width: 0; padding: 20px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .settings-reader-error { border: 1px solid var(--border); border-left: 3px solid var(--error); border-radius: var(--radius); padding: 16px; margin-bottom: 20px; }
 .settings-muted, .settings-scope { color: var(--text-secondary); }
+.research-list, .research-list ul { list-style: none; padding: 0; }
+.research-list > li { border-bottom: 1px solid var(--border); padding: 10px 0; }
+.research-list button, .research-list li li { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.research-list button { width: 100%; color: var(--text); text-align: left; background: var(--surface); padding: 10px 14px; }
+.research-list li li { font-size: var(--text-callout); padding: 3px 0; }
 .settings-scope { font-size: var(--text-callout); margin-bottom: 16px; }
 .settings-muted-surface { background: var(--bg); }
 .settings-event-kind { color: var(--text); background: var(--bg); }

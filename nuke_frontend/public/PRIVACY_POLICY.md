@@ -1,7 +1,7 @@
 # Privacy Policy — NUKE Platform
 
 **Effective Date:** January 25, 2026
-**Last Updated:** January 25, 2026
+**Last Updated:** December 4, 2026
 
 ---
 
@@ -27,6 +27,7 @@ By using the Platform, you consent to the practices described in this Privacy Po
 
 - **Device Information:** IP address, browser type, operating system, device identifiers
 - **Usage Data:** Pages visited, features used, clicks, time spent on Platform
+- **Personal research activity:** When enabled, signed-in Explore interactions on iOS and public vehicle profiles opened on the web contribute to a private history by vehicle make and model. The history shows recent activity and links back to the vehicles.
 - **Location Data:** General geographic location based on IP address
 - **Cookies:** Session cookies, authentication tokens, and analytics cookies
 
@@ -129,6 +130,7 @@ You may request deletion of your personal data, subject to legal retention requi
 
 ### 7.4 Opt-Out
 You may opt out of:
+- Saving new personal research activity. On iOS, open the Explore filters, turn off “Use my Explore activity” and tap Apply. On the web, use Settings → Research activity. The web setting applies to your account in that browser.
 - Marketing emails (unsubscribe link in each email)
 - Non-essential cookies (browser settings)
 - Data sharing for analytics (contact privacy@nuke.ag)
