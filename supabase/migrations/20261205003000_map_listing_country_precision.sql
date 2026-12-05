@@ -36,13 +36,13 @@ $$;
 REVOKE ALL ON FUNCTION public.map_listing_stated_place(text) FROM PUBLIC,anon,authenticated;
 
 CREATE TRIGGER map_listing_stated_country_insert AFTER INSERT ON public.vehicle_location_observations FOR EACH ROW
-WHEN (NEW.source_type='listing' AND NEW.region_code IS NULL AND NEW.county_fips IS NULL AND NEW.confidence>=0.5
+WHEN (NEW.source_type='listing' AND NEW.confidence>=0.5
   AND (public.map_listing_stated_place(NEW.location_text_raw))[4]='US')
 EXECUTE FUNCTION public.mark_map_listing_dirty();
 -- Country-only observations can be eligible without a vehicle_place_search row
 -- whose cascading deletion would ordinarily enqueue the next eligible listing.
 CREATE TRIGGER map_listing_stated_country_delete AFTER DELETE ON public.vehicle_location_observations FOR EACH ROW
-WHEN (OLD.source_type='listing' AND OLD.region_code IS NULL AND OLD.county_fips IS NULL AND OLD.confidence>=0.5)
+WHEN (OLD.source_type='listing' AND OLD.confidence>=0.5 AND (public.map_listing_stated_place(OLD.location_text_raw))[4]='US')
 EXECUTE FUNCTION public.mark_map_listing_dirty();
 CREATE TRIGGER map_listing_stated_place_update AFTER UPDATE OF location_text_raw,postal_code,metadata
 ON public.vehicle_location_observations FOR EACH ROW WHEN ((OLD.source_type='listing' OR NEW.source_type='listing') AND
@@ -116,10 +116,12 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
       FROM public.vehicle_location_observations o
       CROSS JOIN LATERAL (SELECT public.map_listing_stated_place(o.location_text_raw) AS fields) parsed
       LEFT JOIN public.us_states us ON us.usps=upper(btrim(parsed.fields[2])) OR lower(us.name)=lower(btrim(parsed.fields[2]))
-      WHERE f.observation_id IS NULL AND st.usps IS NULL AND v.stated[4] IS DISTINCT FROM 'US'
+      WHERE f.observation_id IS NULL AND st.usps IS NULL
+        AND (v.stated[4] IS DISTINCT FROM 'US' OR us.usps IS NOT NULL
+          OR (v.stated[2] IS NULL AND coalesce(o.city,parsed.fields[1],parsed.fields[2]) IS NOT NULL))
         AND o.vehicle_id=v.id AND o.source_type='listing' AND o.confidence>=0.5
         AND coalesce(upper(o.country_code),'US') IN ('US','USA') AND parsed.fields[4]='US'
-        AND o.region_code IS NULL AND o.county_fips IS NULL AND o.source_url ~* '^https?://[^/[:space:]@]+/[^[:space:]]+'
+        AND o.source_url ~* '^https?://[^/[:space:]@]+/[^[:space:]]+'
         AND (v.listing_url IS NULL OR public.map_listing_url_key(v.listing_url)=public.map_listing_url_key(o.source_url))
       ORDER BY o.observed_at DESC NULLS LAST,o.id LIMIT 1
     ) u ON true

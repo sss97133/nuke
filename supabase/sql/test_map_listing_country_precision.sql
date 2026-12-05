@@ -80,3 +80,11 @@ SELECT pg_temp.ok('vehicle and observation stated ZIPs appear in their state, co
  (SELECT count(*) FROM map_listing_members('CO','08041','80904') WHERE id IN ('60000000-aaaa-0000-0000-000000000011','60000000-aaaa-0000-0000-000000000012'))=2);
 SELECT pg_temp.ok('cross-state ZIP cannot supply ZIP grain or a county',
  EXISTS(SELECT FROM map_listing_members('CA') WHERE id='60000000-aaaa-0000-0000-000000000013' AND county_fips IS NULL AND zip IS NULL AND place_precision='city'));
+
+-- The selected observation once contributed only an unsupported centroid county.
+-- An independent source statement of the country still qualifies its city.
+UPDATE public.vehicle_location_observations SET location_text_raw='Springfield, United States' WHERE id='61000000-aaaa-0000-0000-000000000014';
+SELECT walk_map_listing_catalog(50);
+SELECT pg_temp.ok('country survives a rejected inferred county on the same source observation',
+ EXISTS(SELECT FROM map_listing_members() WHERE id='60000000-aaaa-0000-0000-000000000014'
+  AND city='Springfield' AND state IS NULL AND county_fips IS NULL AND zip IS NULL AND place_precision='city'));
