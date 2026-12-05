@@ -55,7 +55,9 @@ final class MapSearchControlsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No saved vehicles"].waitForExistence(timeout: 10))
         app.navigationBars["Saved vehicles"].buttons.element(boundBy: 0).tap()
         app.buttons["Done"].tap()
-        openMapSearch(app).typeText("I saw a 1975-76 GM truck last week in Colorado\n")
+        let search = openMapSearch(app)
+        if search.buttons.firstMatch.exists { search.buttons.firstMatch.tap() }
+        search.typeText("I saw a 1975-76 GM truck last week in Colorado\n")
         XCTAssertTrue(app.buttons["listing.vehicle." + id].waitForExistence(timeout: 10), app.debugDescription)
         expectLabel("Save ")
     }
@@ -262,7 +264,6 @@ final class MapSearchControlsUITests: XCTestCase {
         }
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
-        if field.buttons.firstMatch.exists { field.buttons.firstMatch.tap() }
         return field
     }
 

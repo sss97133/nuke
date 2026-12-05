@@ -2499,20 +2499,21 @@ struct CountyChoropleth: UIViewRepresentable {
             // At neighborhood scale keep only readable, separated ZIP names.
             let visible = map.bounds.inset(by: UIEdgeInsets(top: 170, left: 32, bottom: 140, right: 32))
             var occupied: [CGRect] = []
-            let candidates = parent.areaLabels.filter {
-                parent.drawsAreas && parent.counts[$0.zip, default: 0] > 0 &&
-                    (parent.listingGeography || $0.zip == parent.highlighted || map.region.span.longitudeDelta <= 0.35)
+            let center = CGPoint(x: map.bounds.midX, y: map.bounds.midY)
+            let allowsUnselected = parent.listingGeography || map.region.span.longitudeDelta <= 0.35
+            let candidates = parent.areaLabels.compactMap { area -> (area: ZIPAreaLabel, point: CGPoint, distance: CGFloat)? in
+                guard parent.drawsAreas, parent.counts[area.zip, default: 0] > 0,
+                      allowsUnselected || area.zip == parent.highlighted else { return nil }
+                let point = map.convert(area.coordinate, toPointTo: map)
+                guard visible.contains(point) else { return nil }
+                let dx = point.x - center.x, dy = point.y - center.y
+                return (area, point, dx * dx + dy * dy)
             }.sorted {
-                if ($0.zip == parent.highlighted) != ($1.zip == parent.highlighted) { return $0.zip == parent.highlighted }
-                let a = map.convert($0.coordinate, toPointTo: map)
-                let b = map.convert($1.coordinate, toPointTo: map)
-                let center = CGPoint(x: map.bounds.midX, y: map.bounds.midY)
-                return hypot(a.x - center.x, a.y - center.y) < hypot(b.x - center.x, b.y - center.y)
+                if ($0.area.zip == parent.highlighted) != ($1.area.zip == parent.highlighted) { return $0.area.zip == parent.highlighted }
+                return $0.distance < $1.distance
             }
             var labels: [ZIPAreaLabel] = []
-            for area in candidates {
-                let point = map.convert(area.coordinate, toPointTo: map)
-                guard visible.contains(point) else { continue }
+            for (area, point, _) in candidates {
                 let frame = CGRect(x: point.x - 38, y: point.y - 20, width: 76, height: 40)
                 guard !occupied.contains(where: { $0.intersects(frame) }) else { continue }
                 occupied.append(frame); labels.append(area)
