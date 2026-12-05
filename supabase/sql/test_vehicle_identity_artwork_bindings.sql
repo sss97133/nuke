@@ -14,6 +14,7 @@ CREATE TEMP TABLE legacy_artwork_security AS SELECT proacl,proconfig,prosecdef F
 CREATE TEMP TABLE legacy_marks_before AS SELECT id,to_jsonb(m) AS row FROM public.vehicle_identity_marks m;
 CREATE TEMP TABLE legacy_resolver_before AS SELECT prosrc,proacl,proconfig,prosecdef FROM pg_proc WHERE oid='public.resolve_vehicle_identity_marks(text,text,integer,text,text,text)'::regprocedure;
 \i supabase/migrations/20261128175328_vehicle_identity_artwork_bindings.sql
+\i supabase/migrations/20261205023230_vehicle_identity_artwork_batch.sql
 DO $$ BEGIN
  IF EXISTS (SELECT 1 FROM legacy_artwork_before b WHERE b.doc IS DISTINCT FROM (public.vehicle_identity_artwork(b.id)-'presentation'))
  THEN RAISE EXCEPTION 'Additive reader changed legacy vehicle/mark semantics'; END IF;
@@ -128,6 +129,25 @@ DO $$ BEGIN
  IF EXISTS(SELECT 1 FROM public.vehicle_identity_artwork_bindings WHERE vehicle_id IN
    ('10000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000005'))
  THEN RAISE EXCEPTION 'Private/deleted relationship leaked'; END IF;
+ IF (SELECT count(*) FROM public.vehicle_identity_artwork_batch(ARRAY[
+      '10000000-0000-4000-8000-000000000001'::uuid, '10000000-0000-4000-8000-000000000001'::uuid,
+      '10000000-0000-4000-8000-000000000004'::uuid, '10000000-0000-4000-8000-000000000005'::uuid,
+      '10000000-0000-4000-8000-000000000099'::uuid, NULL
+    ]) r WHERE r.vehicle_id='10000000-0000-4000-8000-000000000001') <> 1
+    OR EXISTS (SELECT 1 FROM public.vehicle_identity_artwork_batch(ARRAY[
+      '10000000-0000-4000-8000-000000000004'::uuid, '10000000-0000-4000-8000-000000000005'::uuid,
+      '10000000-0000-4000-8000-000000000099'::uuid, NULL
+    ])) THEN RAISE EXCEPTION 'Batch failed identity deduplication or exposed a missing/private/deleted record'; END IF;
+ IF (SELECT presentation FROM public.vehicle_identity_artwork_batch(ARRAY['10000000-0000-4000-8000-000000000001'::uuid]))
+      IS DISTINCT FROM public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000001')->'presentation'
+ THEN RAISE EXCEPTION 'The batch selected different artwork from the singleton'; END IF;
+ IF EXISTS (SELECT 1 FROM public.vehicle_identity_artwork_batch(NULL::uuid[]))
+    OR EXISTS (SELECT 1 FROM public.vehicle_identity_artwork_batch(ARRAY[]::uuid[]))
+ THEN RAISE EXCEPTION 'A missing batch must not produce artwork'; END IF;
+ BEGIN
+   PERFORM * FROM public.vehicle_identity_artwork_batch(array_fill('10000000-0000-4000-8000-000000000001'::uuid, ARRAY[41]));
+   RAISE EXCEPTION 'The batch accepted over 40 input IDs';
+ EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
  IF public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000004') IS NOT NULL
    OR public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000005') IS NOT NULL THEN RAISE EXCEPTION 'Private/deleted parent leaked'; END IF;
  BEGIN
@@ -216,6 +236,9 @@ SELECT pg_temp.assert_roles('10000000-0000-4000-8000-000000000001','missing');
 SELECT pg_temp.refuse_binding(pg_temp.binding('80000000-0000-4000-8000-000000000009','year'),'Catalogue artwork or source is not current and usable');
 DO $$ BEGIN
  IF public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000001')#>'{presentation,managed}' IS DISTINCT FROM 'true'::jsonb THEN RAISE EXCEPTION 'Withdrawal reopened legacy artwork'; END IF;
+ IF (SELECT presentation FROM public.vehicle_identity_artwork_batch(ARRAY['10000000-0000-4000-8000-000000000001'::uuid]))
+      IS DISTINCT FROM public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000001')->'presentation'
+ THEN RAISE EXCEPTION 'Batch failed to preserve withdrawal'; END IF;
 END $$;
 COMMIT;
 SELECT 'source-keyed catalogue roles, wrong-art/vehicle refusal, explicit-public privacy, conflicts and withdrawal PASS' AS result;
