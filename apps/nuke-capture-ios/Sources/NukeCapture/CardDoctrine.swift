@@ -29,11 +29,13 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
     let watchers: Int?
     let watchRate: Double?
     let pageBasis: String?
+    /// When the venue page's views and watchers were read (the reader's page_read_at).
+    var pageReadAt: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case vehicleId = "vehicle_id", bids, bids24h = "bids_24h", bidders, comments, comments24h = "comments_24h"
         case questions, sellerReplies = "seller_replies", lastPostedAt = "last_posted_at", threadReadAt = "thread_read_at"
-        case views, watchers, watchRate = "watch_rate", pageBasis = "page_basis"
+        case views, watchers, watchRate = "watch_rate", pageBasis = "page_basis", pageReadAt = "page_read_at"
     }
 
     /// The doctrine's absence rule: a lot with no thread rows and no page counts yields the row to the specs.
@@ -68,7 +70,10 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
 @MainActor
 enum CardEngagementReads {
     private static let reader = VehicleBatchRead<CardLotEngagement>(rpc: "card_lot_engagement") { $0.vehicleId }
-    static func row(_ vehicleId: UUID?) async -> CardLotEngagement? { await reader.row(vehicleId?.uuidString) }
+    /// `maxAge` is how old a cached row may be: an hour for a card, seconds for a screen following a live lot.
+    static func row(_ vehicleId: UUID?, maxAge: TimeInterval = 3600) async -> CardLotEngagement? {
+        await reader.row(vehicleId?.uuidString, maxAge: maxAge)
+    }
     static func prefetch(_ vehicleIds: [UUID]) { reader.prefetch(vehicleIds.map(\.uuidString)) }
 }
 

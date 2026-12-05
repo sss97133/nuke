@@ -183,9 +183,42 @@ extension View {
     /// Shimmer for a loading placeholder.
     func nukeShimmer() -> some View { modifier(NukeShimmer()) }
 
-    /// The standard card surface: soft fill, one corner radius, no hard edges.
+    /// The standard card surface: one corner radius, no hard edges. A soft fill by default; Liquid Glass on a
+    /// screen that sets `nukeSurfaceStyle` to `.glass`, so every card on that screen changes through this one
+    /// helper and none is restyled on its own.
     func nukeSurface(radius: CGFloat = NukeRadius.card) -> some View {
-        background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        modifier(NukeSurface(radius: radius))
+    }
+}
+
+/// How `nukeSurface` (and so `nukeCard`) draws on a screen.
+enum NukeSurfaceStyle: Equatable { case filled, glass }
+
+private struct NukeSurfaceStyleKey: EnvironmentKey {
+    static let defaultValue = NukeSurfaceStyle.filled
+}
+
+extension EnvironmentValues {
+    var nukeSurfaceStyle: NukeSurfaceStyle {
+        get { self[NukeSurfaceStyleKey.self] }
+        set { self[NukeSurfaceStyleKey.self] = newValue }
+    }
+}
+
+private struct NukeSurface: ViewModifier {
+    @Environment(\.nukeSurfaceStyle) private var style
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .filled:
+            content.background(Color(.secondarySystemGroupedBackground),
+                               in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        case .glass:
+            // The same glass the app's other controls use, in the card's own shape. Depth is the material's:
+            // no shadow is attached.
+            content.glassEffect(.regular, in: .rect(cornerRadius: radius))
+        }
     }
 }
 

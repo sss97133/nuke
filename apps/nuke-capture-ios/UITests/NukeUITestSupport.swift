@@ -1,17 +1,18 @@
 import XCTest
 
 extension XCTestCase {
-    /// The loaded hero combines its year, make and model in one cohort button.
+    /// The loaded hero states its year, make and model as one element per title word (`vehicle.title.token.<token>`),
+    /// each a door to that token's line items when the read carries them, a plain word otherwise.
     /// Verify the complete expected identity, independent of its text/wordmark children.
     func waitForVehicleIdentity(_ app: XCUIApplication, year: Int, make: String, model: String) {
-        let identity = app.buttons.matching(NSPredicate(
-            format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@ AND label CONTAINS[c] %@",
-            String(year), make, model)).firstMatch
-        waitForForegroundAndElement(app, identity)
+        let tokens = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "vehicle.title.token."))
+        waitForForegroundAndElement(app, tokens.firstMatch)
         func words(_ value: String) -> String {
             value.split { !$0.isLetter && !$0.isNumber }.map { $0.lowercased() }.joined(separator: " ")
         }
-        XCTAssertEqual(words(identity.label), words("\(year) \(make) \(model)"),
+        let stated = tokens.allElementsBoundByIndex.map(\.label).joined(separator: " ")
+        XCTAssertEqual(words(stated), words("\(year) \(make) \(model)"),
                        "The profile must load the expected vehicle identity, not merely mount a destination")
     }
 
