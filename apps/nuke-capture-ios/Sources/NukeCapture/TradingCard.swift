@@ -2721,6 +2721,7 @@ enum CardZonePresentation {
         case .bar, .info, .specs: return "Configuration"
         case .counts: return "Record coverage"
         case .flavor: return "Vehicle context"
+        case .location: return "Location"
         case .set: return "Model and production"
         case .seller: return "Seller"
         case .title: return "Title status"
@@ -2742,6 +2743,7 @@ enum CardZonePresentation {
         case .state: return "Recorded listing status"
         case .analysis: return "Comparable market records"
         case .counts, .engagement: return "Activity in this vehicle’s record"
+        case .location: return "Recorded listing location"
         default: return "This vehicle’s record"
         }
     }
