@@ -46,6 +46,7 @@ enum ListingBoundaries {
     @Published private(set) var historyIssue: String?
     @Published private(set) var needsFirstPage = false
     @Published private(set) var viewer: String?
+    private(set) var qualifiedOpenIDs: [UUID]?
     @Published private(set) var snapshotTime: Date?
     private struct NationalSummary: Codable {
         var at: Date
@@ -110,7 +111,7 @@ enum ListingBoundaries {
         let query = request.query
         if displayed != query || viewer != request.viewer {
             displayed = query; viewer = request.viewer
-            vehicles = []; page = nil; snapshotTime = nil
+            vehicles = []; page = nil; snapshotTime = nil; qualifiedOpenIDs = nil
         }
         loading = true; failed = false; historyIssue = nil; needsFirstPage = false
         if query.requestedViewPeriod == nil, request.offset == 0, request.revision == 0,
@@ -152,6 +153,7 @@ enum ListingBoundaries {
                                                areas: result.areas, asOf: result.as_of)
                 if let data = try? JSONEncoder().encode(snapshot) { UserDefaults.standard.set(data, forKey: Self.nationalKey) }
             }
+            qualifiedOpenIDs = opened
             page = result; loading = false; snapshotTime = nil
         } catch {
             guard !Task.isCancelled else { return }
@@ -190,6 +192,10 @@ struct ListingMapView: View {
     @State private var gestureGeography: Geography?
     @State private var lastCamera: MKCoordinateRegion?
     @State private var cameraRevision = 0
+    @State private var suggestions: MapListingSuggestions?
+    @State private var suggestedFor: MapListingSuggestions.Request?
+    @State private var suggestionFailed = false
+    @State private var suggestionRevision = 0
     @State private var saveHost = UUID()
     @State private var bookmarkAccount: String?
     @State private var bookmarks: [UUID: Bool] = [:]
@@ -198,8 +204,18 @@ struct ListingMapView: View {
     @State private var bookmarkRevision = 0
     @State private var saveError: String?
     private struct BookmarkRead: Hashable { let account: String?; let ids: [UUID]; let revision: Int }
+    private var suggestionRequest: MapListingSuggestions.Request? {
+        guard sheet, let page, page.coverage_ready, page.total == 0, !results.loading, !results.failed,
+              scope.state != nil || scope.zip != nil || scope.county != nil || scope.coarseOnly else { return nil }
+        return .init(query: scope, viewer: request.viewer, opened: results.qualifiedOpenIDs, revision: suggestionRevision)
+    }
+    private var displayedSuggestions: MapListingSuggestions? {
+        guard let suggestedFor, suggestedFor == suggestionRequest else { return nil }
+        return suggestions
+    }
     private var bookmarkRead: BookmarkRead {
-        .init(account: session.viewerId, ids: sheet && path.isEmpty ? results.vehicles.map(\.id) : [], revision: bookmarkRevision)
+        let cards = results.vehicles + (displayedSuggestions?.vehicles ?? [])
+        return .init(account: session.viewerId, ids: sheet && path.isEmpty ? cards.map(\.id) : [], revision: bookmarkRevision)
     }
     private enum CollectionRoute: Hashable { case saved }
     private var page: MapListingPage? { results.displayed == scope && results.viewer == request.viewer ? results.page : nil }
@@ -253,13 +269,28 @@ struct ListingMapView: View {
         .onAppear { if scope.zip != nil { openSheet() } }
         .onChange(of: submission) { _, _ in
             gestureFloor = nil; pagingScope = nil; offset = 0; revision = 0
-            if scope.state != nil || scope.requestedViewPeriod != nil { openSheet() }
+            if scope.state != nil || scope.county != nil || scope.zip != nil || scope.requestedViewPeriod != nil { openSheet() }
         }
         .task(id: cameraRevision) {
             if let camera = lastCamera, cameraRevision > 0 { await followCamera(camera) }
         }
         .task(id: request) { await results.load(request) }
         .task(id: bookmarkRead) { await readBookmarks(bookmarkRead) }
+        .task(id: suggestionRequest) {
+            guard let request = suggestionRequest else {
+                suggestions = nil; suggestedFor = nil; suggestionFailed = false
+                return
+            }
+            do {
+                let wider = try await MapListingSuggestions.read(request)
+                guard !Task.isCancelled, request == suggestionRequest else { return }
+                suggestedFor = request; suggestions = wider; suggestionFailed = false
+                if wider != nil, path.isEmpty { detent = .large }
+            } catch {
+                guard !Task.isCancelled, request == suggestionRequest else { return }
+                suggestedFor = request; suggestions = nil; suggestionFailed = true
+            }
+        }
         .task(id: geography) { await updateGeometry() }
         .task(id: page?.coverage_ready) {
             while page?.coverage_ready == false {
@@ -325,6 +356,22 @@ struct ListingMapView: View {
                         }
                     }
                 }
+                if let page, page.coverage_ready, page.total == 0, !results.failed {
+                    Section(countWithClock(short: false)) {
+                        Text("No listed vehicles match these filters in " + title + ".").foregroundStyle(.secondary)
+                    }
+                    if let wider = displayedSuggestions {
+                        Section(wider.label) {
+                            ForEach(wider.vehicles) { listingCard($0) }
+                        }
+                    } else if let suggestionRequest {
+                        if suggestedFor != suggestionRequest {
+                            ProgressView("Checking wider areas…")
+                        } else if suggestionFailed {
+                            Button("Retry wider-area suggestions") { suggestionRevision += 1 }
+                        }
+                    }
+                }
                 if scope.state != nil || scope.zip != nil || scope.coarseOnly {
                     Button(scope.county != nil || scope.zip != nil && scope.state != nil || scope.coarseOnly ? "Broader area" : "All US states", systemImage: "arrow.up.left") {
                         var next = scope
@@ -360,42 +407,15 @@ struct ListingMapView: View {
                     if let zip = scope.zip {
                         Button("Recorded ZIP activity", systemImage: "map") { sheet = false; showZIPActivity(zip) }
                     }
-                    Section(countWithClock(short: false)) {
-                        if results.vehicles.isEmpty && page.total == 0 {
-                            Text(page.coverage_ready ? "No listed vehicles match these filters." : "Listing coverage is updating.").foregroundStyle(.secondary)
-                        }
-                        ForEach(results.vehicles) { vehicle in
-                            VStack(alignment: .leading, spacing: 6) {
-                                NavigationLink(value: vehicle.id) {
-                                    NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640), maxPixel: 640,
-                                                    name: vehicle.title, year: vehicle.year, make: vehicle.make,
-                                                    price: NukeCardPrice("Asking", vehicle.asking_price), expandsIdentity: true) {
-                                        if let place = vehicle.location {
-                                            Text(place).font(.caption)
-                                        }
-                                        if let source = vehicle.source {
-                                            Text(source.replacingOccurrences(of: "_", with: " ").capitalized).font(.caption)
-                                        }
-                                        if let date = vehicle.posted_at.flatMap(AuctionLocationClock.day) {
-                                            Text("Posted \(AuctionLocationClock.label(date)) UTC").font(.caption)
-                                        } else {
-                                            Text("Posting date unrecorded").font(.caption)
-                                        }
-                                    }
-                                }.accessibilityIdentifier("listing.vehicle.\(vehicle.id.uuidString.lowercased())")
-                                HStack {
-                                    if let url = vehicle.link {
-                                        Link(destination: url) { Label("Original listing", systemImage: "arrow.up.right.square") }
-                                            .accessibilityIdentifier("listing.source.\(vehicle.id.uuidString.lowercased())")
-                                    }
-                                    Spacer()
-                                    saveButton(vehicle)
-                                }
-                                .font(.subheadline).buttonStyle(.borderless)
+                    if page.total > 0 || !page.coverage_ready {
+                        Section(countWithClock(short: false)) {
+                            if results.vehicles.isEmpty && page.total == 0 {
+                                Text("Listing coverage is updating.").foregroundStyle(.secondary)
                             }
-                        }
-                        if let next = page.next_offset, !results.loading, !results.failed, !results.vehicles.isEmpty {
-                            Button("More vehicles") { pagingScope = scope; offset = next }
+                            ForEach(results.vehicles) { listingCard($0) }
+                            if let next = page.next_offset, !results.loading, !results.failed, !results.vehicles.isEmpty {
+                                Button("More vehicles") { pagingScope = scope; offset = next }
+                            }
                         }
                     }
                 }
@@ -434,6 +454,37 @@ struct ListingMapView: View {
         } message: { Text("Check the bookmark on this card and retry if needed.") }
         .presentationDetents([.medium, .large], selection: $detent)
         .presentationDragIndicator(.automatic)
+    }
+
+    private func listingCard(_ vehicle: MapListingPage.Vehicle) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            NavigationLink(value: vehicle.id) {
+                NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640), maxPixel: 640,
+                                name: vehicle.title, year: vehicle.year, make: vehicle.make,
+                                price: NukeCardPrice("Asking", vehicle.asking_price), expandsIdentity: true) {
+                    if let place = vehicle.location {
+                        Text(place).font(.caption)
+                    }
+                    if let source = vehicle.source {
+                        Text(source.replacingOccurrences(of: "_", with: " ").capitalized).font(.caption)
+                    }
+                    if let date = vehicle.posted_at.flatMap(AuctionLocationClock.day) {
+                        Text("Posted \(AuctionLocationClock.label(date)) UTC").font(.caption)
+                    } else {
+                        Text("Posting date unrecorded").font(.caption)
+                    }
+                }
+            }.accessibilityIdentifier("listing.vehicle.\(vehicle.id.uuidString.lowercased())")
+            HStack {
+                if let url = vehicle.link {
+                    Link(destination: url) { Label("Original listing", systemImage: "arrow.up.right.square") }
+                        .accessibilityIdentifier("listing.source.\(vehicle.id.uuidString.lowercased())")
+                }
+                Spacer()
+                saveButton(vehicle)
+            }
+            .font(.subheadline).buttonStyle(.borderless)
+        }
     }
 
     @ViewBuilder private func saveButton(_ vehicle: MapListingPage.Vehicle) -> some View {

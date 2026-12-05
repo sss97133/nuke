@@ -62,6 +62,54 @@ final class MapSearchControlsUITests: XCTestCase {
         expectLabel("Save ")
     }
 
+    func testZeroResultsAutomaticallyShowAnExplicitBorderingStateAndCanBeSaved() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map",
+                                 "NUKE_FIXTURE_SCENARIO": "map-bookmarks", "NUKE_FIXTURE_MAP_SUGGESTIONS": "1"]
+        app.launch()
+        waitForForegroundAndElement(app, app.buttons["explore.map.listings.scope"])
+        openMapSearch(app).typeText("1975-76 GM trucks in Wyoming posted last week\n")
+        let exact = app.staticTexts["No listed vehicles match these filters in Wyoming."]
+        XCTAssertTrue(exact.waitForExistence(timeout: 10), app.debugDescription)
+        let heading = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'Suggestions in Colorado'")).firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 10), app.debugDescription)
+        let id = "00000000-0000-4000-8000-00000000e275"
+        let bookmark = app.buttons["listing.bookmark." + id]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 10), app.debugDescription)
+        if !bookmark.isHittable {
+            let list = app.collectionViews.firstMatch
+            list.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.70))
+                .press(forDuration: 0.1, thenDragTo: list.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.47)))
+        }
+        XCTAssertTrue(bookmark.isHittable, app.debugDescription)
+        XCTAssertTrue(bookmark.label.hasPrefix("Save "))
+        bookmark.tap()
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Unsave '"), object: bookmark)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 10), .completed)
+        app.buttons["Saved vehicles"].tap()
+        XCTAssertTrue(app.buttons["saved.vehicle." + id].waitForExistence(timeout: 10))
+        app.navigationBars["Saved vehicles"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["Wyoming"].waitForExistence(timeout: 10))
+        let vehicle = app.buttons["listing.vehicle." + id]
+        XCTAssertTrue(vehicle.waitForExistence(timeout: 10))
+        vehicle.tap()
+        let back = app.navigationBars.buttons["Wyoming"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
+        back.tap()
+        XCTAssertTrue(heading.waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["explore.map.listings.scope"].label.contains("Wyoming, 0 listed vehicles"))
+        let search = openMapSearch(app)
+        if search.buttons.firstMatch.exists { search.buttons.firstMatch.tap() }
+        search.typeText("1975-76 GM trucks in 81101 posted last week\n")
+        XCTAssertTrue(app.navigationBars["ZIP 81101"].waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["No listed vehicles match these filters in ZIP 81101."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Suggestions in Colorado"].waitForExistence(timeout: 10))
+
+    }
+
     func testSellerListingsFromTypedZIPReturnToNationalListingMap() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

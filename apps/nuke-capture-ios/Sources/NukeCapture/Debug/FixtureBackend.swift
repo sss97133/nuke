@@ -426,6 +426,10 @@ enum FixtureBackend {
             }.joined(separator: ",")
             return ok("[\(rows)]")
         }
+        if ProcessInfo.processInfo.environment["NUKE_FIXTURE_MAP_SUGGESTIONS"] == "1", path == "/rest/v1/us_zctas" {
+            let filters = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            return ok(filters.contains(URLQueryItem(name: "zcta", value: "eq.81101")) ? #"[{"county_fips":"08003"}]"# : "[]")
+        }
         if scenario == "map-bookmarks", path == "/rest/v1/feed_signals" {
             let filters = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             guard request.httpMethod == "GET", let account = userId,
@@ -587,9 +591,16 @@ enum FixtureBackend {
             let name = String(path.dropFirst("/rest/v1/rpc/".count))
             let args = (FixtureURLProtocol.body(of: request)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             if name == "map_listing_cohort" {
+                if ProcessInfo.processInfo.environment["NUKE_FIXTURE_MAP_SUGGESTIONS"] == "1", args["p_limit"] as? Int == 6 {
+                    guard args["p_body"] as? String == "truck", args["p_make"] as? String == "GM",
+                          args["p_year_min"] as? Int == 1975, args["p_year_max"] as? Int == 1976,
+                          args["p_posted_from"] is String, args["p_posted_before"] is String else { return (400, Data()) }
+                }
                 let state = args["p_state"] as? String
                 let opened = (args["p_vehicle_ids"] as? [String])?.map { $0.lowercased() }
-                let count = (state == nil || state == "CO") && (opened?.contains(mapVehicleId) ?? true) ? 1 : 0
+                let emptyLocalArea = ProcessInfo.processInfo.environment["NUKE_FIXTURE_MAP_SUGGESTIONS"] == "1"
+                    && (args["p_county"] is String || args["p_zip"] is String)
+                let count = !emptyLocalArea && (state == nil || state == "CO") && (opened?.contains(mapVehicleId) ?? true) ? 1 : 0
                 let areas = state == nil ? #"[{"key":"CO","label":"Colorado","count":1}]"# : "[]"
                 let page = (args["p_limit"] as? Int ?? 0) > 0 && count > 0
                 let rows = page ? #"[{"id":"00000000-0000-4000-8000-00000000e275","year":1975,"make":"Chevrolet","model":"K10","state":"CO","city":"Alamosa","place_precision":"city","listing_url":"https://example.com/truck"}]"# : "[]"

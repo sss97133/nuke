@@ -279,3 +279,101 @@ struct MapListingPage: Decodable {
         return try await SupabaseService.client.rpc("map_listing_cohort", params: args).execute().value
     }
 }
+
+/// Only the place widens. Personal opens keep the capture-qualified account and IDs of the exact result.
+struct MapListingSuggestions {
+    struct Request: Hashable {
+        let query: MapListingQuery
+        let viewer: String?
+        let opened: [UUID]?
+        let revision: Int
+    }
+    let label: String
+    let vehicles: [MapListingPage.Vehicle]
+
+    // Census names in nuke_frontend/public/data/us-counties-10m.json, loaded only for a positive county suggestion.
+    private static let countyNames: [String: String] = {
+        guard let url = Bundle.main.url(forResource: "us-listing-county-names", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let names = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return names
+    }()
+
+    // Shared Census arcs in nuke_frontend/public/data/us-states-10m.json, keyed by USPS code.
+    private static let neighbors: [String: [String]] = {
+        guard let url = Bundle.main.url(forResource: "us-listing-state-neighbors", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let borders = try? JSONDecoder().decode([String: [String]].self, from: data) else { return [:] }
+        return borders
+    }()
+
+    static func read(_ request: Request) async throws -> Self? {
+        let original = request.query
+        if original.requestedViewPeriod != nil, request.opened?.isEmpty != false { return nil }
+        func read(_ query: MapListingQuery) async throws -> MapListingPage {
+            try Task.checkCancellation()
+            if original.requestedViewPeriod != nil {
+                guard let viewer = request.viewer, SupabaseService.currentUserId == viewer, ExploreSignalLog.uploadEnabled() else {
+                    throw MapListingPage.HistoryError.unavailable
+                }
+            }
+            let page = try await MapListingPage.read(query, offset: 0, limit: 6, opened: request.opened)
+            try Task.checkCancellation()
+            guard page.coverage_ready else { throw URLError(.resourceUnavailable) }
+            return page
+        }
+        var place = original
+        place.coarseOnly = false
+        var parents: [MapListingQuery] = []
+        if original.coarseOnly, place.state != nil || place.county != nil || place.zip != nil { parents.append(place) }
+        if let zip = place.zip {
+            var knownCounty = place.county
+            if knownCounty == nil {
+                struct ZCTA: Decodable { let county_fips: String? }
+                let memberships: [ZCTA] = (try? await SupabaseService.client.from("us_zctas")
+                    .select("county_fips").eq("zcta", value: zip).limit(1).execute().value) ?? []
+                try Task.checkCancellation()
+                knownCounty = memberships.first?.county_fips
+            }
+            if let county = knownCounty, let state = MapListingQuery.codeByFIPS[String(county.prefix(2))],
+               place.state == nil || place.state == state {
+                place.state = state; place.county = county
+            }
+            place.zip = nil
+            if place.county != nil { parents.append(place) }
+        }
+        if let county = place.county {
+            place.state = place.state ?? MapListingQuery.codeByFIPS[String(county.prefix(2))]
+            place.county = nil
+        }
+        if (original.county != nil || original.zip != nil), place.state != nil, parents.last != place { parents.append(place) }
+        for parent in parents {
+            let group = try await read(parent)
+            if !group.vehicles.isEmpty {
+                var area = parent.geographicTitle
+                if let county = parent.county {
+                    area = (countyNames[county] ?? area) + (parent.state.map { ", " + $0 } ?? "") + " · county area"
+                }
+                return Self(label: "Suggestions in " + area, vehicles: group.vehicles)
+            }
+        }
+
+        let state = place.state
+        place.state = nil
+        let national = try await read(place)
+        if let state, let borders = neighbors[state] {
+            let bordering = national.areas.filter { $0.count > 0 && borders.contains($0.key) }.sorted {
+                $0.count == $1.count ? $0.key < $1.key : $0.count > $1.count
+            }
+            if let first = bordering.first {
+                var nearby = place; nearby.state = first.key
+                let group = try await read(nearby)
+                if !group.vehicles.isEmpty {
+                    let origin = MapListingQuery.states.first { $0.code == state }?.name ?? state
+                    return Self(label: "Suggestions in " + nearby.geographicTitle + " · bordering " + origin, vehicles: group.vehicles)
+                }
+            }
+        }
+        return national.vehicles.isEmpty ? nil : Self(label: "Suggestions across the United States", vehicles: national.vehicles)
+    }
+}
