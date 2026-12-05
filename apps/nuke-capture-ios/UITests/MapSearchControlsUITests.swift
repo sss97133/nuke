@@ -30,7 +30,7 @@ final class MapSearchControlsUITests: XCTestCase {
     func testMapBookmarkReturnsToTheSameTruckAndCanBeRemoved() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-explore.signals.upload", "YES"]
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map", "NUKE_FIXTURE_SCENARIO": "map-bookmarks"]
         app.launch()
         waitForForegroundAndElement(app, app.buttons["explore.map.listings.scope"])
@@ -60,6 +60,24 @@ final class MapSearchControlsUITests: XCTestCase {
         search.typeText("I saw a 1975-76 GM truck last week in Colorado\n")
         XCTAssertTrue(app.buttons["listing.vehicle." + id].waitForExistence(timeout: 10), app.debugDescription)
         expectLabel("Save ")
+    }
+
+    func testSignedInWithSharingOffCanChoosePostedDatesWithoutReadingPersonalOpens() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-explore.signals.upload", "NO"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map", "NUKE_FIXTURE_SCENARIO": "map-bookmarks"]
+        app.launch()
+        waitForForegroundAndElement(app, app.buttons["explore.map.listings.scope"])
+        openMapSearch(app).typeText("I saw a 1975-76 GM truck last week in Colorado\n")
+        let unavailable = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Account-verified Explore history is unavailable'")).firstMatch
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Saved vehicles"].exists)
+        XCTAssertFalse(app.switches["Remember map opens on this iPhone"].exists)
+        let vehicle = app.buttons["listing.vehicle.00000000-0000-4000-8000-00000000e275"]
+        XCTAssertFalse(vehicle.exists)
+        app.buttons["Use posted dates"].tap()
+        XCTAssertTrue(vehicle.waitForExistence(timeout: 10))
     }
 
     func testTimingRecordOpensProfileAndBackKeepsItsSelectedMeasureAndDay() {
