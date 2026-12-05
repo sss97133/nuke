@@ -114,9 +114,36 @@ struct ProviderProfile: Decodable, Equatable {
         let evidenceCount: Int?
         let firstDemonstrated: String?
         let lastDemonstrated: String?
-        var id: String { capabilityType + (complexityTier ?? "") }
+        let actorID: String?
+        let derivation: String?
+        let basisCounts: BasisCounts?
+        var id: [String?] { [actorID, capabilityType, complexityTier, derivation] }
+
+        struct BasisCounts: Decodable, Equatable {
+            let direct: Int
+            let corroborating: Int
+            let against: Int
+        }
+
+        var hasEvidenceBasis: Bool { derivation == "evidence_fold" }
+        var basisLabel: String {
+            guard hasEvidenceBasis else {
+                return derivation == "legacy_hand_entered" ? "Hand-entered · basis unavailable" : "Basis unavailable"
+            }
+            var parts: [String] = []
+            if let counts = basisCounts {
+                parts.append("\(counts.direct) direct")
+                parts.append("\(counts.corroborating) corroborating")
+                if counts.against > 0 { parts.append("\(counts.against) conflicting") }
+            }
+            if let day = JobCopy.day(lastDemonstrated) { parts.append("last shown \(day)") }
+            return parts.isEmpty ? "Attributed work evidence" : parts.joined(separator: " · ")
+        }
 
         enum CodingKeys: String, CodingKey {
+            case actorID = "actor_id"
+            case derivation
+            case basisCounts = "basis_counts"
             case capabilityType = "capability_type"
             case complexityTier = "complexity_tier"
             case evidenceCount = "evidence_count"
@@ -126,6 +153,9 @@ struct ProviderProfile: Decodable, Equatable {
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
+            actorID = try? c.decode(String.self, forKey: .actorID)
+            derivation = try? c.decode(String.self, forKey: .derivation)
+            basisCounts = try? c.decode(BasisCounts.self, forKey: .basisCounts)
             capabilityType = try c.decode(String.self, forKey: .capabilityType)
             complexityTier = (try? c.decode(String.self, forKey: .complexityTier))
                 ?? (try? c.decode(Int.self, forKey: .complexityTier)).map(String.init)

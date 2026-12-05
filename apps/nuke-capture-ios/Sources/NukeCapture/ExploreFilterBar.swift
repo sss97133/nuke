@@ -229,9 +229,9 @@ struct ExploreTuningSheet: View {
                 Section {
                     Toggle("Use my Explore activity", isOn: $shareSignals)
                 } header: {
-                    Text("Recommendations")
+                    Text("Research activity")
                 } footer: {
-                    Text("Which cards you viewed, for how long, how far you swiped, what you opened and your more or less choices, saved to your account to rank Browse. No one else can read them. Off keeps them on this phone only.")
+                    Text("Save signed-in card views, time on cards, swipes, opens and choices to your account for Browse and your private Research activity in Profile. Off keeps new Explore activity on this phone only.")
                 }
 
                 if #available(iOS 26, *) {

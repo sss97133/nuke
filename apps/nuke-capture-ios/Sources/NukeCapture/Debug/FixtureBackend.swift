@@ -621,6 +621,8 @@ enum FixtureBackend {
                 }
             }
             return ok(#"{"can_publish":false,"own_head":null,"proposals":[]}"#)
+        case "get_my_research_activity", "get_my_research_activity_detail":
+            return ResearchActivityFixtures.read(name, args: args)
         case "get_make_market_stats":
             // The card make panel's reader: listings, share sold (a fraction) and the most-listed models.
             return ok(#"{"make":"fixture","total_listings":42,"sell_through_pct":0.5,"median_price":20000,"avg_price":21000,"top_models":[{"model":"Coupe","count":30,"avg_price":22000},{"model":"Roadster","count":12,"avg_price":19000}]}"#)

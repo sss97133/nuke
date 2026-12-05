@@ -188,13 +188,14 @@ struct ProviderFaceContent: View {
                 Text("No skills worked out from evidence yet.").font(.footnote).foregroundStyle(.secondary)
             }
             ForEach(p.capabilities) { c in
-                RootedValueView(label: Self.capabilityLabel(c), value: Self.evidenceText(c.evidenceCount), status: .attributed,
-                                decay: JobCopy.day(c.lastDemonstrated).map { "last shown \($0)" })
+                RootedValueView(label: Self.capabilityLabel(c),
+                                value: c.hasEvidenceBasis ? Self.evidenceText(c.evidenceCount) : "Recorded skill",
+                                status: c.hasEvidenceBasis ? .attributed : .recorded, decay: c.basisLabel)
             }
         } header: {
             Text("What the record shows")
         } footer: {
-            Text("Worked out from evidence of work. What someone says about themself is never counted here.")
+            Text("Evidence counts come from attributed work. A conflicting record can show a difference between the work requested and the work reported.")
         }
     }
 
