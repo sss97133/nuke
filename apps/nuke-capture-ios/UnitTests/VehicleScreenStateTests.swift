@@ -516,6 +516,22 @@ final class VehicleScreenStateTests: XCTestCase {
         XCTAssertEqual(ProfileHeaderBlock.tableGaps(strip, chips: []).count, 3)
     }
 
+    func testTrimArtworkKeepsTheGapEvidenceDoor() throws {
+        let strip = try JSONDecoder().decode(ProfileSection.Strip.self, from: Data("""
+        {"coverage":{"n":0,"of":1,"grain":"facts","as_of":"2026-10-01T00:00:00Z"},"facets":[],
+         "gaps":[{"dimension":"trim","label":"Trim","lead":{"key":"trim.recorded","value":"Sport","status":"claim"}}]}
+        """.utf8))
+        let chip = ProfileHeaderHUDChip(id: "trim", kind: .trimFacet, prefix: "TRIM", label: "Sport",
+                                      subLabel: nil, rpoCode: nil, mark: nil)
+        let mark = try JSONDecoder().decode(VehicleIdentityMark.self, from: Data(#"{"id":"example","trim_package":"SPORT"}"#.utf8))
+        let chips = ProfileHeaderBlock.stating([chip], gaps: strip.gaps)
+        XCTAssertEqual(ProfileHeaderBlock.artworkMark(for: chips[0], marks: [mark])?.id, mark.id)
+        let artworkOnly = ProfileHeaderBlock.evidenceChips(chips, marks: [mark])
+        XCTAssertEqual(ProfileHeaderBlock.tableGaps(strip, chips: artworkOnly).map(\.dimension), ["trim"])
+        let evidenceDoor = ProfileHeaderBlock.evidenceChips(chips, marks: [])
+        XCTAssertTrue(ProfileHeaderBlock.tableGaps(strip, chips: evidenceDoor).isEmpty)
+    }
+
     // MARK: A conflict is never removed by deduplication
 
     /// A read whose trim token holds a valued lead beside a conflicting item that carries no value, whose year

@@ -761,6 +761,8 @@ enum FixtureBackend {
         case "get_vehicle_contribution_days_batch":
             // The garage cards' day reader: rows for the cards scenario, a successful empty answer elsewhere.
             return ok(scenario == "garage-cards" ? GarageCardFixtures.timelines() : "[]")
+        case "vehicle_sale_read" where scenario == "garage-cards" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_RETRY_SALE"] == "1":
+            return GarageCardFixtures.saleReadAfterRetry()
         case "vehicle_profile_read" where scenario == "garage-cards":
             return ok(GarageCardFixtures.profileRead(args["p_vehicle_id"] as? String ?? ""))
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)

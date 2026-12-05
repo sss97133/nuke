@@ -435,14 +435,15 @@ struct ProfileHeaderBlock: View {
         }
     }
 
-    /// The chips that print a value and open its line items: the facet chips. A mark chip opens the mark's own
-    /// sheet (its artwork), which is not the car's evidence, so it is not a door for a table row.
-    private var chipLabels: [String] {
-        headerHUDChips.filter { chip in
-            chip.mark == nil && !(chip.kind == .trimFacet && identityMarks.contains {
-                $0.trimPackage?.localizedCaseInsensitiveCompare(chip.label) == .orderedSame
-            })
-        }.map(\.label)
+    /// The destination chosen by this chip. A trim may open its matching artwork instead of vehicle evidence.
+    static func artworkMark(for chip: ProfileHeaderHUDChip, marks: [VehicleIdentityMark]) -> VehicleIdentityMark? {
+        if let mark = chip.mark { return mark }
+        guard chip.kind == .trimFacet else { return nil }
+        return marks.first { $0.trimPackage?.localizedCaseInsensitiveCompare(chip.label) == .orderedSame }
+    }
+
+    static func evidenceChips(_ chips: [ProfileHeaderHUDChip], marks: [VehicleIdentityMark]) -> [ProfileHeaderHUDChip] {
+        chips.filter { artworkMark(for: $0, marks: marks) == nil }
     }
 
     /// The recorded-configuration table draws when the strip has a fact, a reading, a gap or an identity token.
@@ -451,8 +452,10 @@ struct ProfileHeaderBlock: View {
         return !strip.facets.isEmpty || strip.odometer != nil || !strip.gaps.isEmpty || !identityTokens(read: read).isEmpty
     }
 
+    private var currentMarks: [VehicleIdentityMark] { eraAnswered ? identityMarks : [] }
+
     private var headerHUDChips: [ProfileHeaderHUDChip] {
-        Self.hudChips(read: read, runtimeMarks: identityVehicleId == vehicleId ? identityMarks : [])
+        Self.hudChips(read: read, runtimeMarks: currentMarks)
     }
 
     /// The strip's dimensions map onto record fields the spec table also knows; the
@@ -545,10 +548,12 @@ struct ProfileHeaderBlock: View {
             // has nothing of its own to state. There is no second card for them.
             let strip = Self.drawsStripCard(read: read) ? read.strip : nil
             if strip != nil || auctionRows != nil {
+                let evidenceChips = Self.evidenceChips(headerHUDChips, marks: currentMarks)
+                let chipLabels = evidenceChips.map(\.label)
                 let tokens = strip == nil ? [] : Self.tableIdentityTokens(read: read, titleTokens: titleTokens, chipLabels: chipLabels)
                 let facets = strip.map { Self.tableFacets($0, titleTokens: titleTokens, chipLabels: chipLabels,
                                                           conflicted: Self.conflictedTokens(read: read)) } ?? []
-                let gaps = strip.map { Self.tableGaps($0, chips: headerHUDChips) } ?? []
+                let gaps = strip.map { Self.tableGaps($0, chips: evidenceChips) } ?? []
                 // With every row already said above and nothing else to hold, the table is not drawn.
                 if !tokens.isEmpty || !facets.isEmpty || strip?.odometer != nil || !gaps.isEmpty || extraRows != nil || auctionRows != nil {
                     stripCard(strip, tokens: tokens, facets: facets, gaps: gaps)
@@ -673,9 +678,7 @@ struct ProfileHeaderBlock: View {
                 .accessibilityLabel(Text(chip.label))
                 .accessibilityIdentifier("vehicle-identity-mark-\(mark.id)")
             } else {
-                let matched = chip.kind == .trimFacet
-                    ? identityMarks.first(where: { $0.trimPackage?.localizedCaseInsensitiveCompare(chip.label) == .orderedSame })
-                    : nil
+                let matched = Self.artworkMark(for: chip, marks: currentMarks)
                 Button {
                     if let matched {
                         selectedIdentityMark = matched

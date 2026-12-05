@@ -134,14 +134,14 @@ final class VehicleSaleReadTests: XCTestCase {
 
     func testTheVerdictLineIsHisWordsThenTheCounts() throws {
         let r = try read(sold())
-        XCTAssertEqual(VehicleSaleRules.verdictLine(r), "Oversold · 79th of 19 like sales then")
+        XCTAssertEqual(VehicleSaleRules.verdictLine(r), "Oversold · 79th percentile · 19 like sales then")
         func line(_ label: String, pct: String = "50.0", n: String = "12") throws -> String {
             VehicleSaleRules.verdictLine(try read(sold(verdict: "{\"label\":\"\(label)\",\"pct\":\(pct),\"n\":\(n)}")))
         }
-        XCTAssertEqual(try line("under", pct: "13.3", n: "16"), "Undersold · 13th of 16 like sales then")
-        XCTAssertEqual(try line("on_the_money", pct: "58.6", n: "29"), "Right on the money · 59th of 29 like sales then")
-        XCTAssertEqual(try line("over", pct: "100.0", n: "17"), "Oversold · 100th of 17 like sales then")
-        XCTAssertEqual(try line("over", pct: "92", n: "1"), "Oversold · 92nd of 1 like sale then")
+        XCTAssertEqual(try line("under", pct: "13.3", n: "16"), "Undersold · 13th percentile · 16 like sales then")
+        XCTAssertEqual(try line("on_the_money", pct: "58.6", n: "29"), "Right on the money · 59th percentile · 29 like sales then")
+        XCTAssertEqual(try line("over", pct: "100.0", n: "17"), "Oversold · 100th percentile · 17 like sales then")
+        XCTAssertEqual(try line("over", pct: "92", n: "1"), "Oversold · 92nd percentile · 1 like sale then")
         // Ordinals: 11th to 13th are not 11st, 12nd, 13rd.
         XCTAssertEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 62.9, 78.9, 0].map { VehicleSaleRules.ordinal($0) },
                        ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "63rd", "79th", "0th"])
@@ -175,7 +175,7 @@ final class VehicleSaleReadTests: XCTestCase {
         XCTAssertEqual(VehicleSaleRules.rungThen(empty), "Then: no like sales")
         XCTAssertEqual(VehicleSaleRules.rungNow(empty), "Now: no like sales")
         let thin = try JSONDecoder().decode(VehicleSaleRead.Rung.self, from: Data(#"{"rung_key":"family","label":"all years Example","min_n":10,"n_before":5,"pct_then":20.0,"n_now":7,"eligible_then":false,"eligible_now":false,"rank_held_now":null}"#.utf8))
-        XCTAssertEqual(VehicleSaleRules.rungThen(thin), "Then: 20th of 5 sales · under 10, not read")
+        XCTAssertEqual(VehicleSaleRules.rungThen(thin), "Then: 20th percentile · 5 sales · under 10, not read")
         XCTAssertEqual(VehicleSaleRules.rungNow(thin), "Now: 7 sales · under 10, not read")
         XCTAssertFalse(thin.decides)
         // A label this build does not know reads as unknown, never as a verdict.
@@ -258,9 +258,9 @@ final class VehicleSaleReadTests: XCTestCase {
         let r = try read(sold())
         XCTAssertEqual(VehicleSaleRules.saleLine(r.sale), "$30,700 · Jun 14, 2022 · Example Auctions")
         // A rung too thin to be read says so with the reader's own minimum; an eligible one gives the same rank.
-        XCTAssertEqual(VehicleSaleRules.rungThen(r.rungs[0]), "Then: 63rd of 6 sales · under 10, not read")
+        XCTAssertEqual(VehicleSaleRules.rungThen(r.rungs[0]), "Then: 63rd percentile · 6 sales · under 10, not read")
         XCTAssertEqual(VehicleSaleRules.rungNow(r.rungs[0]), "Now: 4 sales · under 10, not read")
-        XCTAssertEqual(VehicleSaleRules.rungThen(r.rungs[1]), "Then: 79th of 19 sales")
+        XCTAssertEqual(VehicleSaleRules.rungThen(r.rungs[1]), "Then: 79th percentile · 19 sales")
         XCTAssertEqual(VehicleSaleRules.rungNow(r.rungs[1]), "Now: 21 sales · $35,900 at the same rank")
         XCTAssertEqual(VehicleSaleRules.rungNow(r.rungs[2]), "Now: 617 sales · $28,400 at the same rank · outside the range")
         // Remarks: the seller marked, before or after close when known, a guess with the reader's own bounds.

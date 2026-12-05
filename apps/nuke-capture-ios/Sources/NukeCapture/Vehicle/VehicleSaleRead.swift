@@ -298,11 +298,11 @@ enum VehicleSaleRules {
         }
     }
 
-    /// "79th of 19 like sales then": the sale's percentile in the deciding rung and that rung's count.
+    /// "79th percentile · 19 like sales then": the sale's percentile in the deciding rung and that rung's count.
     static func verdictBasis(_ verdict: VehicleSaleRead.Verdict?) -> String? {
         guard let verdict, ["under", "on_the_money", "over"].contains(verdict.label ?? ""),
               let pct = verdict.pct, let n = verdict.n, n > 0 else { return nil }
-        return "\(ordinal(pct)) of \(n) like \(n == 1 ? "sale" : "sales") then"
+        return "\(ordinal(pct)) percentile · \(n) like \(n == 1 ? "sale" : "sales") then"
     }
 
     static func verdictLine(_ read: VehicleSaleRead) -> String {
@@ -393,7 +393,7 @@ enum VehicleSaleRules {
     static func rungThen(_ rung: VehicleSaleRead.Rung) -> String {
         guard let n = rung.nBefore else { return "Then: not counted" }
         guard n > 0 else { return "Then: no like sales" }
-        let ranked = rung.pctThen.map { "\(ordinal($0)) of \(n) \(n == 1 ? "sale" : "sales")" } ?? "\(n) \(n == 1 ? "sale" : "sales")"
+        let ranked = rung.pctThen.map { "\(ordinal($0)) percentile · \(n) \(n == 1 ? "sale" : "sales")" } ?? "\(n) \(n == 1 ? "sale" : "sales")"
         return "Then: \(ranked)" + (rung.eligibleThen ? "" : tooFew(rung))
     }
 
@@ -499,16 +499,18 @@ struct VehicleSaleVerdictBlock: View {
     let vehicleId: String
     /// The price the headline above is showing; the block is about that price or it is not drawn.
     let headlinePrice: Double?
+    let recordedSaleHeadline: Bool
 
     @State private var read: VehicleSaleRead?
-    @State private var readFor: String?
     @State private var open = false
+    @State private var failed = false
+    @State private var retry = 0
 
     var body: some View {
         // A stack, not a Group: it is there before the read lands, so the read is asked for at all (a task on
         // a Group with nothing in it never starts). The header's stack has no spacing, so empty it takes no room.
         VStack(spacing: 0) {
-            if readFor == vehicleId, let read, VehicleSaleRules.draws(read, headlinePrice: headlinePrice) {
+            if let read, VehicleSaleRules.draws(read, headlinePrice: headlinePrice) {
                 Button { open = true } label: { label(read) }
                     .buttonStyle(.plain)
                     .padding(.horizontal, NukeSpace.lg)
@@ -518,9 +520,22 @@ struct VehicleSaleVerdictBlock: View {
                     .accessibilityIdentifier("vehicle.sale.block")
                     .accessibilityHint(Text("Shows the like sales behind this"))
                     .sheet(isPresented: $open) { VehicleSaleReadSheet(vehicleId: vehicleId, read: read) }
+            } else if recordedSaleHeadline && failed {
+                Button("Couldn’t load like sales. Retry") { retry += 1 }
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, NukeSpace.lg)
+                    .padding(.vertical, NukeSpace.sm)
+                    .accessibilityIdentifier("vehicle.sale.retry")
+            } else if recordedSaleHeadline && read == nil {
+                ProgressView("Loading like sales")
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, NukeSpace.lg)
+                    .padding(.vertical, NukeSpace.sm)
             }
         }
-        .task(id: vehicleId) { await load() }
+        .task(id: retry) { await load() }
     }
 
     private func label(_ read: VehicleSaleRead) -> some View {
@@ -561,17 +576,17 @@ struct VehicleSaleVerdictBlock: View {
 
     /// A read that fails is asked once more: a failure is not "no sale".
     private func load() async {
-        if readFor != vehicleId { read = nil }
+        failed = false
         for attempt in 0..<2 {
             do {
                 let answer = try await VehicleSaleRead.fetch(vehicleId: vehicleId)
                 guard !Task.isCancelled else { return }
                 read = answer
-                readFor = vehicleId
                 return
             } catch {
-                guard attempt == 0, !Task.isCancelled else { return }
-                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                guard attempt == 0 else { failed = true; return }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
             }
         }
     }
