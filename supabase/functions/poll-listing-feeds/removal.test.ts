@@ -22,7 +22,7 @@ Deno.test("the ended row carries the 404 as evidence, with the fetch time as end
 function fakeSupabase(rows: any[]) {
   const writes: any[] = [];
   const q: any = {
-    select: () => q, eq: () => q, lt: () => q, not: () => q, order: () => q, limit: () => Promise.resolve({ data: rows, error: null }),
+    select: () => q, eq: () => q, in: () => q, lt: () => q, not: () => q, order: () => q, limit: () => Promise.resolve({ data: rows, error: null }),
     update: (patch: any) => { writes.push(patch); const u: any = { eq: () => u, is: () => u, select: () => ({ limit: () => Promise.resolve({ data: [{ id: "e" }], error: null }) }) }; return u; },
     insert: () => ({ select: () => ({ limit: () => Promise.resolve({ data: [{ id: "n" }], error: null }) }) }),
   };
@@ -42,6 +42,16 @@ Deno.test("a block stops the sweep and writes nothing", async () => {
   assertEquals(probed, ["a"]);
   assertEquals(out.stopped, "http_429");
   assertEquals(f.writes.length, 0);
+});
+
+Deno.test("a live probe promotes the episode to active", async () => {
+  const f = fakeSupabase([{ id: "e", vehicle_id: "v", source_listing_id: "1", source_url: "a", metadata: {} }]);
+  const out = await sweepCraigslistRemovals({
+    supabase: f.client, remainingMs: () => 100_000, sleep: async () => {},
+    probe: async () => ({ status: 200, observed_at: "2026-10-15T03:30:00.000Z", snapshot_id: null }),
+  });
+  assertEquals(out.live, 1);
+  assertEquals(f.writes.some((p: any) => p.event_status === "active"), true);
 });
 
 Deno.test("no time left means no request", async () => {
