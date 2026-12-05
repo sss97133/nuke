@@ -1,6 +1,8 @@
 -- Disposable PG17. The capability fixture and production job readers run first.
 \set ON_ERROR_STOP on
+\set research_work_needs_approved_actor true
 \ir test_capability_fold.sql
+\unset research_work_needs_approved_actor
 \ir ../migrations/20261122063000_feed_signals.sql
 BEGIN;
 CREATE TABLE public.canonical_makes(id uuid PRIMARY KEY,display_name text);
