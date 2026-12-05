@@ -52,3 +52,15 @@ DELETE FROM public.vehicle_location_observations WHERE id='81000000-0000-0000-00
 SELECT pg_temp.ok('country-only observation deletion enqueues a new source choice and withdraws the old row',
  EXISTS(SELECT FROM public.map_listing_dirty WHERE id='80000000-0000-0000-0000-000000000008') AND
  NOT EXISTS(SELECT FROM map_listing_members() WHERE id='80000000-0000-0000-0000-000000000008'));
+
+INSERT INTO public.vehicles(id,year,make,model,country,listing_location,listing_url) VALUES
+ ('60000000-aaaa-0000-0000-000000000011',1975,'GMC','Truck','USA','Colorado Springs, CO 80904','https://list.test/11'),
+ ('60000000-aaaa-0000-0000-000000000012',1975,'GMC','Truck','USA',null,'https://list.test/12'),
+ ('60000000-aaaa-0000-0000-000000000013',1975,'GMC','Truck','USA','Oakland, CA 80904','https://list.test/13');
+INSERT INTO public.vehicle_location_observations(id,vehicle_id,source_type,confidence,country_code,city,precision,source_url,source_platform,observed_at,location_text_raw) VALUES
+ ('61000000-aaaa-0000-0000-000000000012','60000000-aaaa-0000-0000-000000000012','listing',0.8,'US','Colorado Springs','city','https://list.test/12','classified',now(),'Colorado Springs, CO 80904, United States');
+SELECT walk_map_listing_catalog(50);
+SELECT pg_temp.ok('vehicle and observation stated ZIPs appear in their state, county and ZIP drill',
+ (SELECT count(*) FROM map_listing_members('CO','08041','80904') WHERE id IN ('60000000-aaaa-0000-0000-000000000011','60000000-aaaa-0000-0000-000000000012'))=2);
+SELECT pg_temp.ok('cross-state ZIP cannot supply ZIP grain or a county',
+ EXISTS(SELECT FROM map_listing_members('CA') WHERE id='60000000-aaaa-0000-0000-000000000013' AND county_fips IS NULL AND zip IS NULL AND place_precision='city'));

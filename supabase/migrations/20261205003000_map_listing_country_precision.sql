@@ -99,7 +99,9 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
       -- A country claim without a point/region need not have a vehicle_place_search
       -- row. Never treat an extractor's default country_code as the statement.
       SELECT o.id,o.source_url,o.source_platform,o.observed_at,us.usps AS state_code,
-        CASE WHEN us.usps IS NOT NULL THEN parsed.fields[3] END AS zip,
+        CASE WHEN us.usps IS NOT NULL AND (o.postal_code IS NULL OR left(o.postal_code,5)=parsed.fields[3])
+          AND (o.zcta IS NULL OR o.zcta=parsed.fields[3])
+          AND jsonb_typeof(o.metadata#>'{place,dispute}') IS DISTINCT FROM 'object' THEN parsed.fields[3] END AS zip,
         public.map_listing_public_city(coalesce(o.city,parsed.fields[1],CASE WHEN us.usps IS NULL THEN parsed.fields[2] END)) AS city
       FROM public.vehicle_location_observations o
       CROSS JOIN LATERAL (SELECT public.map_listing_stated_place(o.location_text_raw) AS fields) parsed
@@ -119,10 +121,11 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
   ), computed AS MATERIALIZED (
     SELECT s.id,
       CASE WHEN use_obs THEN s.state_code ELSE s.text_state END AS state,
-      CASE WHEN use_obs AND left(s.county_fips,2)=region.fips THEN s.county_fips END AS county_fips,
-      CASE WHEN use_obs THEN s.zcta WHEN s.text_state IS NOT NULL THEN s.stated[3] END AS zip,
+      coalesce(CASE WHEN use_obs AND left(s.county_fips,2)=region.fips THEN s.county_fips END,
+               CASE WHEN crosswalk.state_fips=region.fips AND left(crosswalk.county_fips,2)=region.fips THEN crosswalk.county_fips END) AS county_fips,
+      CASE WHEN crosswalk.zcta IS NULL OR crosswalk.state_fips=region.fips THEN postal.zip END AS zip,
       public.map_listing_public_city(CASE WHEN use_obs THEN s.place_city ELSE s.text_city END) AS city,
-      CASE WHEN use_obs THEN coalesce(s.place_precision,'region') WHEN s.stated[3] IS NOT NULL THEN 'zip' WHEN public.map_listing_public_city(s.text_city) IS NULL THEN CASE WHEN s.text_state IS NULL THEN 'country' ELSE 'region' END ELSE 'city' END AS place_precision,
+      CASE WHEN use_obs THEN coalesce(s.place_precision,'region') WHEN postal.zip IS NOT NULL AND (crosswalk.zcta IS NULL OR crosswalk.state_fips=region.fips) THEN 'zip' WHEN public.map_listing_public_city(s.text_city) IS NULL THEN CASE WHEN s.text_state IS NULL THEN 'country' ELSE 'region' END ELSE 'city' END AS place_precision,
       CASE WHEN use_obs THEN 'listing_observation' ELSE 'listing_location_text' END AS place_basis,
       CASE WHEN canonical.slug IS NULL OR canonical.slug IN ('auction-extractor','listing-extractor')
         THEN lower(substring(CASE WHEN use_obs THEN s.observed_url ELSE s.listing_url END FROM '(?i)^https?://(?:www[.])?([^/:?#]+)'))
@@ -141,6 +144,8 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
     FROM selected s
     CROSS JOIN LATERAL (SELECT nullif(public.resolve_platform_slug(CASE WHEN use_obs THEN s.source_platform ELSE s.listing_source END),'') AS slug) canonical
     LEFT JOIN public.us_states region ON region.usps=CASE WHEN use_obs THEN s.state_code ELSE s.text_state END
+    CROSS JOIN LATERAL (SELECT CASE WHEN use_obs THEN s.zcta WHEN s.text_state IS NOT NULL THEN s.stated[3] END AS zip) postal
+    LEFT JOIN public.us_zctas crosswalk ON crosswalk.zcta=postal.zip
     LEFT JOIN LATERAL (
       SELECT CASE WHEN min(t)=max(t) THEN min(t) END AS posted_at
       FROM (
