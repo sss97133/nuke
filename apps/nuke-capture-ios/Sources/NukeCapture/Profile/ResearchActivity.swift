@@ -43,7 +43,8 @@ struct ResearchActivityView: View {
                     ContentUnavailableView {
                         Label("Couldn’t load research activity", systemImage: "exclamationmark.triangle")
                     } description: { Text(reason) } actions: {
-                        Button("Retry") { Task { await load() } }
+                        Button("Try again") { Task { await load() } }
+                            .buttonStyle(NukePrimaryButtonStyle())
                     }
                 case .topics(let result): topicsList(result)
                 case .vehicles(let result): vehiclesList(result)

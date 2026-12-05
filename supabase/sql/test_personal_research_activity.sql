@@ -6,7 +6,7 @@ CREATE TABLE public.canonical_makes (id uuid PRIMARY KEY, display_name text);
 CREATE TABLE public.vehicles (
   id uuid PRIMARY KEY, canonical_make_id uuid REFERENCES public.canonical_makes,
   make text, model text, year int, is_public boolean, deleted_at timestamptz,
-  merged_into_vehicle_id uuid, listing_kind text
+  merged_into_vehicle_id uuid REFERENCES public.vehicles(id), listing_kind text
 );
 GRANT SELECT ON public.vehicles, public.canonical_makes TO authenticated;
 ALTER TABLE public.vehicles ENABLE ROW LEVEL SECURITY;
