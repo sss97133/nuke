@@ -345,6 +345,54 @@ extension CardKit {
     func prints(_ zone: String) -> Bool { (density.ranks[zone] ?? 9) <= densityStep.max_density_rank }
 }
 
+// MARK: Art (card_zone_doctrine.photo_fit)
+
+/// How the art zone lays a photo into its window: the art row's `photo_fit`. One cached read; the built-in copy
+/// (the row of migration 20261204190500) holds until the table answers or when the read fails.
+enum CardArtFit: String, Sendable {
+    /// The whole photo inside the window, centred, the card stock showing in what is left over.
+    case fit
+    /// The photo covers the window and what does not fit is cut off.
+    case fill
+
+    nonisolated static let builtIn: CardArtFit = .fit
+
+    /// The art row's value; nil when no art row states one this build knows.
+    nonisolated static func decode(_ rows: [Row]) -> CardArtFit? {
+        rows.first { $0.zone_key == "art" }?.photo_fit.flatMap(CardArtFit.init(rawValue:))
+    }
+
+    struct Row: Decodable, Sendable {
+        let zone_key: String
+        let photo_fit: String?
+    }
+
+    @MainActor private(set) static var table: CardArtFit?
+    @MainActor private static var loading: Task<CardArtFit?, Never>?
+
+    @MainActor static func load() async -> CardArtFit {
+        if let table { return table }
+        if let loading { return await loading.value ?? builtIn }
+        let t = Task { () -> CardArtFit? in
+            let rows: [Row]? = try? await SupabaseService.client.from("card_zone_doctrine")
+                .select("zone_key,photo_fit").eq("zone_key", value: "art").execute().value
+            return decode(rows ?? [])
+        }
+        loading = t
+        let read = await t.value
+        loading = nil
+        if let read { table = read }
+        return table ?? builtIn
+    }
+}
+
+extension View {
+    /// The card's art slot: the photos in it are laid in the way the art zone's doctrine says, on the frame's stock.
+    func cardArt(_ fit: CardArtFit, stock: Color) -> some View {
+        environment(\.nukePhotoWholeSubject, fit == .fit).environment(\.nukePhotoMatte, stock)
+    }
+}
+
 // MARK: Cohort (card_cohort: the set the data places the car in, its cabinet and its earned dress)
 
 /// One car's cohort row. The set is never a name we give it: `cohortLabel` is the cohort's own definition (price
