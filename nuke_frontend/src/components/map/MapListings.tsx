@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { PrefetchLink as Link } from '../PrefetchLink';
 import { VehicleIdentity } from '../common/MakeIdentity';
@@ -26,7 +26,20 @@ import { viewedMembers } from './listingQuery';
 import StateOverview from './StateOverview';
 import type { Camera } from './ListingCanvas';
 import './map-listings.css';
-const ListingCanvas = lazy(() => import('./ListingCanvas'));
+const InteractiveCanvas = lazy(() => import('./ListingCanvas'));
+
+function ListingCanvas(props: ComponentProps<typeof InteractiveCanvas>) {
+  const [ready, setReady] = useState(false);
+  // Let the controls paint and the cohort read start before importing the graphics bundle.
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setReady(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return ready ? <InteractiveCanvas {...props} /> : null;
+}
+
 const num = (n: number) => n.toLocaleString('en-US');
 const shortDate = (s: string | null) => s?.slice(0, 10);
 function safeHttp(url: string | null): string | undefined {

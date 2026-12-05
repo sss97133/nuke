@@ -53,6 +53,39 @@ async function open(who) {
   return { ctx, page: await ctx.newPage(), requests };
 }
 
+test('the map controls and cohort read start before the interactive canvas module', async () => {
+  const { ctx, page } = await open(null);
+  try {
+    await page.addInitScript(() => {
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('.lm-find')) {
+          observer.disconnect();
+          requestAnimationFrame(() => {
+            window.mapControlsAt = performance.now();
+          });
+        }
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    });
+    await page.goto(server.base + '/map');
+    const timings = await page.waitForFunction(() => {
+      const resources = performance.getEntriesByType('resource');
+      const canvas = resources.find((r) =>
+        /\/ListingCanvas(?:-[^/]+\.js|\.tsx)$/.test(new URL(r.name).pathname)
+      );
+      const read = resources.find((r) => r.name.includes('/rpc/map_listing_cohort'));
+      if (window.mapControlsAt && canvas && read) {
+        return { controls: window.mapControlsAt, read: read.startTime, canvas: canvas.startTime };
+      }
+    });
+    const { controls, read, canvas } = await timings.jsonValue();
+    assert.ok(controls <= canvas, 'Controls should have a render frame before loading graphics');
+    assert.ok(read <= canvas, 'The listing read should run independently of the graphics download');
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('a ZIP stays at zero as suggested vehicles appear, and a visitor can expand the search explicitly', async () => {
   const { ctx, page, requests } = await open(null);
   try {
