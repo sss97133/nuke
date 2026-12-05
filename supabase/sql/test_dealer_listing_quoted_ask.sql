@@ -76,7 +76,15 @@ SELECT fixture.k('revisit-'||scenario),'dealer-direct','completed',later-interva
   'original_snapshot_fetched_at',CASE WHEN scenario IN ('same-body','wrong-archive-clock') THEN quote_at ELSE quote_at-interval '1 day' END,
   'observed_at',CASE scenario WHEN 'bad-clock' THEN 'invalid' WHEN 'outside-visit' THEN (later+interval '1 hour')::text
     WHEN 'earlier-visit' THEN (quote_at-interval '1 hour')::text ELSE later::text END)
-FROM cases CROSS JOIN clocks WHERE scenario<>'baseline';
+FROM cases CROSS JOIN clocks WHERE scenario<>'baseline'
+UNION ALL
+-- Similar to the measured size of the service ledger. This exercises the URL
+-- and lower clock bound even when many genuine GR visits belong to other URLs.
+SELECT fixture.k('other-visit-'||n),CASE WHEN n%3=0 THEN 'dealer-direct' ELSE 'another-system' END,'completed',
+ fixture.clock()::timestamptz+interval '1 hour',fixture.clock()::timestamptz+interval '2 hours',
+ jsonb_build_object('profile','public_dealer_direct_v1','platform','gr_auto_gallery','url',fixture.url_for('stock-'||n))
+FROM generate_series(1,25881) n;
+ALTER TABLE public.extraction_runs ADD PRIMARY KEY(id);
 GRANT USAGE ON SCHEMA fixture TO anon,authenticated;
 GRANT SELECT ON public.vehicles,public.vehicle_events TO anon,authenticated;
 CREATE FUNCTION public.t_assert(ok boolean,label text) RETURNS void LANGUAGE plpgsql AS $$
@@ -129,3 +137,15 @@ SET LOCAL fixture.visit='stored';
 SET LOCAL fixture.quote='Offered at: $2,000.50';
 SELECT t_assert(public.dealer_listing_quoted_ask(fixture.k('event'))->>'ask_display'='$2,000.50','same-clock retained body and explicit cash without financing');
 ROLLBACK;
+
+ANALYZE public.extraction_runs;
+DO $$ DECLARE definition text; query_plan jsonb; condition text; BEGIN
+ SELECT prosrc INTO STRICT definition FROM pg_proc WHERE oid='private.gr_dealer_cash_quotation(uuid)'::regprocedure;
+ EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) '||
+   replace(definition,'p_event_id',$event$fixture.k('event')$event$) INTO query_plan;
+ SELECT step->>'Index Cond' INTO condition
+ FROM jsonb_path_query(query_plan,'strict $.** ? (exists (@."Index Name"))') step
+ WHERE step->>'Index Name'='idx_extraction_runs_gr_dealer_url_completed';
+ PERFORM public.t_assert(condition LIKE '%metadata%url% = %' AND condition LIKE '%completed_at > %'
+   AND condition LIKE '%completed_at <= %','newer receipt lookup uses the exact URL and both completion-time bounds in the index');
+END $$;
