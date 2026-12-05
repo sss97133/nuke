@@ -398,6 +398,9 @@ enum FixtureBackend {
            let sample = CardListingVenueFixture(rawValue: key), let response = sample.response(path: path) {
             return response
         }
+        if scenario == "research-photo", path == "/rest/v1/vehicle_images" {
+            return ResearchPhotoFixtures.imageRow(url)
+        }
         if scenario.hasPrefix("zip-area-"), path == "/functions/v1/map-vehicles" { return zipAreaPage(request) }
         if scenario == "zip-search-controls", path == "/functions/v1/map-vehicles" {
             guard let data = FixtureURLProtocol.body(of: request),
@@ -630,6 +633,7 @@ enum FixtureBackend {
             }
             return ok(#"{"can_publish":false,"own_head":null,"proposals":[]}"#)
         case "get_my_research_activity", "get_my_research_activity_detail":
+            if scenario == "research-photo" { return ResearchPhotoFixtures.read(name, args: args) }
             return ResearchActivityFixtures.read(name, args: args)
         case "get_make_market_stats":
             // The card make panel's reader: listings, share sold (a fraction) and the most-listed models.
@@ -950,6 +954,8 @@ enum FixtureBackend {
 
     private static func writer(_ name: String, _ args: [String: Any]) -> (Int, Data) {
         switch name {
+        case "record_my_research_signals" where ResearchActivityFixtures.capturesPanels:
+            return ResearchActivityFixtures.receive(args)
         case let marketName where ["market_pulse_live", "classified_ask_board"].contains(marketName)
             && ["browse-paging", "browse-paging-empty", "browse-paging-deep", "browse-paging-deep-visible", "browse-paging-fail-more", "browse-paging-auction-failure", "browse-paging-live-failed-deep", "browse-paging-live-failed-more", "browse-paging-ceiling", "browse-paging-partial-ceiling", "browse-paging-live-failed-ceiling"].contains(scenario):
             return browsePagingRead(name, args)
@@ -1166,6 +1172,10 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func startLoading() {
+        if FixtureBackend.scenario == "research-photo", request.url == ResearchPhotoFixtures.assetURL {
+            deliver(status: 200, data: ResearchPhotoFixtures.png, contentType: "image/png")
+            return
+        }
         if let (bytes, mime) = WorkingConceptFixtures.asset(request.url) {
             deliver(status: 200, data: bytes, contentType: mime)
             return

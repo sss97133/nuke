@@ -282,6 +282,15 @@ struct ExploreTuning: Equatable {
     }
 
     static func load(defaults: UserDefaults = .standard) -> ExploreTuning {
+        #if DEBUG
+        // A fixture launch is a fresh room: tuning saved by an earlier launch in the same install
+        // (a person's, or an earlier UI test's — the tuning sheet's Live phase, say) must not
+        // narrow the fixture's feed. It once hid every classified card from a later test, whose
+        // only fixture car was an ask. Tuning changed inside the launch still saves and applies;
+        // the next fixture launch simply starts unfiltered again, like the signal log's
+        // in-memory queue (ExploreSignals).
+        if FixtureBackend.isActive { return ExploreTuning() }
+        #endif
         guard let data = defaults.data(forKey: defaultsKey),
               let t = try? JSONDecoder().decode(ExploreTuning.self, from: data) else { return ExploreTuning() }
         return t

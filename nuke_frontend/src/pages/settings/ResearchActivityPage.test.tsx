@@ -9,6 +9,9 @@ import ResearchActivityPage from './ResearchActivityPage';
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/supabase', () => ({ supabase: { rpc } }));
 let root: Root, container: HTMLDivElement;
+const car = '40000000-0000-0000-0000-000000000001';
+const spec = '53000000-0000-0000-0000-000000000002';
+const job = '30000000-0000-0000-0000-000000000001';
 const asOf = '2026-12-04T15:00:00Z';
 
 function response(account: string, model?: string) {
@@ -60,4 +63,44 @@ it('rejects an account mismatch and exposes retry separately from a successful e
   await act(async () => { retry!.click(); });
   expect(container.textContent).toContain('No activity to show yet');
   expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('shows the actual panel, frame and source datum when drilling into a vehicle', async () => {
+  rpc.mockReturnValueOnce({ abortSignal: async () => {
+    const summary = response('A', 'Mustang');
+    return { ...summary, data: { ...summary.data, panel_focus: [{ zone_key: 'seller', event_count: 7,
+      vehicle_count: 2, active_days: 2, topic_count: 2, latest_vehicle_id: car, latest_vehicle_title: '1993 Ford Mustang' }] } };
+  }});
+  rpc.mockReturnValueOnce({ abortSignal: async () => ({ data: {
+    account_id: 'A', window_end: asOf, total_vehicles: 1,
+    work_evidence: { total_witnesses: 1, witnesses: [{ vehicle_id: car, work_order_id: job,
+      operation_id: '51000000-0000-0000-0000-000000000002', specification_id: spec, line_number: 1,
+      direction: 'for', kind: 'reported_performed_spec', strength: 'corroborating', process_key: 'welding.mig',
+      public_job: true, viewer_is_performer: true }] },
+    panel_focus: [{ zone_key: 'seller', event_count: 6, vehicle_count: 1, active_days: 2,
+      latest_vehicle_id: car, latest_vehicle_title: '1993 Ford Mustang' }], vehicles: [{
+      vehicle_id: car, title: '1993 Ford Mustang', active_days: 1, event_count: 1, zone_panels: 1, other_events: 1,
+      recent_events: [{ at: asOf, kind: 'zone_panel_open', destination: 'panel', client: 'ios',
+        frame_key: 'battle', rule_frame_key: '*', zone_key: 'seller', datum_key: 'seller_type' }],
+    }],
+  }, error: null }) });
+  await renderAccount('A');
+  const summary = container.querySelector('summary');
+  await act(async () => { summary!.click(); });
+  expect(container.querySelector('details')?.open).toBe(true);
+  expect(container.querySelector('details')?.textContent).toContain('7 opens');
+  expect(container.querySelector('details')?.textContent).toContain('2 topics');
+  const topic = [...container.querySelectorAll('button')].find(button => button.textContent?.includes('Mustang'));
+  await act(async () => { topic!.click(); });
+  expect(container.textContent).toContain('1 card panel open');
+  const focus = container.querySelector('[aria-label="Card panels you opened"]');
+  expect(focus?.textContent).toContain('6 opens');
+  expect(focus?.textContent).toContain('1 vehicle · 2 active days');
+  expect(container.textContent).toContain('Opened seller panel · Battle · seller type');
+  expect(container.querySelector(`a[href="/vehicle/${car}"]`)?.textContent).toBe('1993 Ford Mustang');
+  expect(container.querySelector('[aria-label="Work on these vehicles"]')?.textContent).toContain('Reported performed · MIG welding');
+  expect(container.querySelector(`a[href="/jobs/${job}#job-specification-${spec}"]`)?.textContent).toBe('Open performed specification');
+  await renderAccount(null);
+  expect(container.textContent).not.toContain('MIG welding');
+  expect(container.textContent).not.toContain('seller type');
 });

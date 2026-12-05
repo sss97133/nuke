@@ -137,5 +137,4 @@ SELECT t_assert(t_refused('SELECT public.get_my_research_activity()') AND t_refu
                 'service role has no direct grant to the personal RPCs');
 
 RESET ROLE;
-\ir measure_personal_research_activity.sql
 ROLLBACK;
