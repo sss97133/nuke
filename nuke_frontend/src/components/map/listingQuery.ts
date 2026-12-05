@@ -318,6 +318,7 @@ export async function readListingCohort(
   signal: AbortSignal,
   vehicleIds?: string[],
   refresh = false,
+  limit = listingPageSize,
 ): Promise<ListingCohort> {
   if (q.p_viewed && !vehicleIds?.length) {
     return {
@@ -334,7 +335,7 @@ export async function readListingCohort(
   const { p_viewed, ...serverFilters } = q;
   delete serverFilters.p_viewed_from;
   delete serverFilters.p_viewed_before;
-  const key = listingParams(q, offset).toString();
+  const key = limit + ':' + listingParams(q, offset).toString();
   const previous = !p_viewed && !refresh && cache.get(key);
   if (previous && previous.expires > Date.now()) return previous.value;
   const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/map_listing_cohort`, {
@@ -343,7 +344,7 @@ export async function readListingCohort(
     body: JSON.stringify({
       ...serverFilters,
       ...(p_viewed ? { p_vehicle_ids: vehicleIds } : {}),
-      p_limit: listingPageSize,
+      p_limit: limit,
       p_offset: offset,
     }),
     signal,

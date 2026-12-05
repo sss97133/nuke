@@ -4,6 +4,7 @@ import { PrefetchLink as Link } from '../PrefetchLink';
 import { VehicleIdentity } from '../common/MakeIdentity';
 import { platformName } from './oneMapService';
 import { MapSaleTiming } from './MapSaleTiming';
+import type { ListingSuggestions } from './listingSuggestions';
 import { SaveVehicle } from './SaveVehicle';
 import { useSavedVehiclesOnPage } from '../../hooks/useSavedVehiclesOnPage';
 import {
@@ -86,6 +87,45 @@ function restoreCamera(key: string): Camera | undefined {
     }
   } catch { /* Browser storage is optional. */ }
 }
+function SuggestedVehicles({ query, members }: { query: CohortQuery; members?: string[] }) {
+  const [result, setResult] = useState<ListingSuggestions | null>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const favorites = useSavedVehiclesOnPage(result?.vehicles.map(v => v.id) ?? []);
+  useEffect(() => {
+    const ctl = new AbortController();
+    import('./listingSuggestions')
+      .then(({ readListingSuggestions }) => readListingSuggestions(query, ctl.signal, members))
+      .then(value => { if (!ctl.signal.aborted) setResult(value); })
+      .catch(() => { if (!ctl.signal.aborted) setFailed(true); });
+    return () => ctl.abort();
+  }, [query, members, attempt]);
+
+  function retry() {
+    setFailed(false);
+    setAttempt(previous => previous + 1);
+  }
+  if (result === null) return null;
+  return (
+    <section className='lm-suggestions' aria-label='Suggested vehicles'>
+      <h2>Suggested vehicles</h2>
+      {failed && <p role='alert'>Suggestions could not load. <button onClick={retry}>Retry suggestions</button></p>}
+      {!failed && !result && <p role='status'>Looking in other areas…</p>}
+      {result && (
+        <>
+          <p>{result.scope} · Same vehicle and date filters</p>
+          {favorites.isError && (
+            <p role='alert'>Couldn’t read favorite status. <button onClick={() => favorites.refetch()}>Retry</button></p>
+          )}
+          <div className='lm-grid'>
+            {result.vehicles.map(v => <VehicleTile key={v.id} v={v} saved={favorites.data?.includes(v.id)} />)}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 const dateString = (s: string) => s.slice(0, 10);
 export default function MapListings() {
   const [params, setParams] = useSearchParams();
@@ -492,9 +532,12 @@ export default function MapListings() {
                         ? <button onClick={() => apply({ ...withoutPlace(q), p_state: st.code })}>Search all of {st.name}</button>
                         : <button onClick={() => apply(withoutPlace(q))}>Search nationwide</button>
                     )}
+                    {data.coverage_ready && query && (st || q.p_county || q.p_city || q.p_zip || q.p_coarse_only)
+                      && (!q.p_viewed || !!localMembers?.length) &&
+                      <SuggestedVehicles key={key} query={query} members={localMembers} />}
                   </div>
                 )
-                : <div className='lm-grid'>{data.vehicles.map((v) => <VehicleTile key={v.id} v={v} saved={favorites.data?.includes(v.id)} />)}</div>}
+                : <div className='lm-grid' aria-label='Matching listings'>{data.vehicles.map((v) => <VehicleTile key={v.id} v={v} saved={favorites.data?.includes(v.id)} />)}</div>}
               {(offset > 0 || data.next_offset !== null) && (
                 <nav className='lm-pages' aria-label='Result pages'>
                   <button

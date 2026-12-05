@@ -496,3 +496,7 @@
   width: 100%; background: var(--lm-field); color: var(--lm-text); border: 1px solid var(--lm-field-line);
   padding: 6px; border-radius: 4px; font: inherit;
 }
+
+.lm-suggestions { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--lm-line); }
+.lm-suggestions h2 { margin: 0; font-size: 18px; }
+.lm-suggestions > p { margin: 4px 0 12px; color: var(--lm-muted); }

@@ -137,13 +137,20 @@ export function outcome(v: LocationRow['vehicles']): { word: string; price: numb
 export const makeLabel = (r: LocationRow) => [r.vehicles.year, r.vehicles.make, r.vehicles.model].filter(Boolean).join(' ') || 'Vehicle';
 export const platformName = (s: string | null) => ({ bat: 'Bring a Trailer', 'barrett-jackson': 'Barrett-Jackson', craigslist: 'Craigslist', facebook_marketplace: 'Facebook Marketplace', mecum: 'Mecum', carsandbids: 'Cars & Bids', 'cars-and-bids': 'Cars & Bids', ebay_motors: 'eBay Motors' } as Record<string, string>)[s ?? ''] ?? (s ?? 'Source unrecorded');
 
+// The parent county is stored separately from the boundary geometry.
+export async function zipCounty(zip: string, signal?: AbortSignal): Promise<string | null> {
+  if (!/^\d{5}$/.test(zip)) return null;
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/us_zctas?select=county_fips&zcta=eq.${zip}&limit=1`, { signal, headers });
+  if (!res.ok) return null;
+  const rows = await res.json() as { county_fips: string }[];
+  return /^\d{5}$/.test(rows[0]?.county_fips) ? rows[0].county_fips : null;
+}
+
 /** Where a ZIP is: its county, then the county's shapes in storage. */
 export async function resolveZip(zip: string, signal?: AbortSignal): Promise<{county:string; bounds:[number, number, number, number]} | null> {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/us_zctas?select=county_fips&zcta=eq.${zip}`, { signal, headers });
-  if (!res.ok) return null;
-  const z = (await res.json()) as { county_fips: string }[];
-  if (!z.length) return null;
-  const g = await fetch(`${SUPABASE_URL}/storage/v1/object/public/map-data/geo/v1/county/${z[0].county_fips}.geojson`, { signal });
+  const county = await zipCounty(zip, signal);
+  if (!county) return null;
+  const g = await fetch(`${SUPABASE_URL}/storage/v1/object/public/map-data/geo/v1/county/${county}.geojson`, { signal });
   if (!g.ok) return null;
   const fc = (await g.json()) as { features: { id: string; geometry: { type: string; coordinates: number[][][] | number[][][][] } }[] };
   const f = fc.features.find((x) => x.id === zip);
@@ -151,7 +158,7 @@ export async function resolveZip(zip: string, signal?: AbortSignal): Promise<{co
   const rings = f.geometry.type === 'Polygon' ? (f.geometry.coordinates as number[][][]) : (f.geometry.coordinates as number[][][][]).flat();
   let w = 180, s = 90, e = -180, n = -90;
   for (const ring of rings) for (const [x, y] of ring) { if (x < w) w = x; if (x > e) e = x; if (y < s) s = y; if (y > n) n = y; }
-  return {county:z[0].county_fips, bounds:[w, s, e, n]};
+  return {county, bounds:[w, s, e, n]};
 }
 
 export async function zipBounds(zip: string, signal?: AbortSignal): Promise<[number, number, number, number] | null> {

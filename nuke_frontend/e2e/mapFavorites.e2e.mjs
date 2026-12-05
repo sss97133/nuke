@@ -53,7 +53,7 @@ async function open(who) {
   return { ctx, page: await ctx.newPage(), requests };
 }
 
-test('a last-mile ZIP keeps an exact zero until an explicit nationwide expansion; visitor Save returns to that search', async () => {
+test('a ZIP stays at zero as suggested vehicles appear, and a visitor can expand the search explicitly', async () => {
   const { ctx, page, requests } = await open(null);
   try {
     await page.goto(server.base + where + '&county=08041');
@@ -62,12 +62,28 @@ test('a last-mile ZIP keeps an exact zero until an explicit nationwide expansion
     await page.getByText('No recorded listings match these filters.').waitFor();
     const prompt = page.getByRole('button', { name: 'Search nationwide' });
     await prompt.waitFor();
-    assert.equal(await page.locator('.lm-vehicle').count(), 0);
-    assert.equal(requests.at(-1).p_zip, '90210');
-    assert.equal(requests.at(-1).p_state, undefined);
-    assert.equal(requests.at(-1).p_county, undefined);
+    const exact = requests.find((q) => q.p_zip === '90210');
+    assert.ok(exact);
+    assert.equal(exact.p_state, undefined);
+    assert.equal(exact.p_county, undefined);
+    const suggestions = page.getByRole('region', { name: 'Suggested vehicles' });
+    const suggestedSave = suggestions.getByRole('link', { name: 'Sign in to save 1975 Chevrolet Silverado' });
+    await suggestedSave.waitFor();
+    await suggestions.getByText('Across the United States · Same vehicle and date filters').waitFor();
+    assert.equal(await page.getByRole('heading', { name: '0 vehicles', exact: true }).count(), 1);
+    assert.equal(await page.locator('.lm-grid[aria-label="Matching listings"]').count(), 0);
+    assert.equal(new URL(page.url()).searchParams.get('zip'), '90210');
+    assert.equal(
+      new URL(await suggestedSave.getAttribute('href'), server.base).searchParams.get('returnUrl'),
+      new URL(page.url()).pathname + new URL(page.url()).search,
+    );
+    const related = requests.filter((q) => q.p_limit === 6);
+    assert.equal(related.length, 1);
+    for (const k of ['p_make', 'p_body', 'p_year_min', 'p_year_max']) assert.equal(related[0][k], exact[k]);
     await prompt.click();
-    const save = page.getByRole('link', { name: 'Sign in to save 1975 Chevrolet Silverado' });
+    const save = page.locator('.lm-grid[aria-label="Matching listings"]').getByRole('link', {
+      name: 'Sign in to save 1975 Chevrolet Silverado',
+    });
     await save.waitFor();
     const scope = new URL(page.url());
     assert.equal(scope.searchParams.get('make'), 'GM');
@@ -199,6 +215,14 @@ test('save, edit a plan, retain an imported discovery and remove only the explic
     assert.deepEqual(writes, ['save', 'details', 'remove', 'save']);
     const back = page.getByRole('link', { name: '← Listing map' });
     assert.equal(await back.getAttribute('href'), where);
+    await page.goto(server.base + where + '&zip=90210');
+    const suggested = page.getByRole('region', { name: 'Suggested vehicles' });
+    await suggested.getByRole('button', { name: 'Unsave ' + name }).click();
+    await suggested.getByRole('button', { name: 'Save ' + name, exact: true }).click();
+    await suggested.getByRole('button', { name: 'Unsave ' + name }).waitFor();
+    assert.equal(await page.getByRole('heading', { name: '0 vehicles', exact: true }).count(), 1);
+    assert.equal(new URL(page.url()).searchParams.get('zip'), '90210');
+    assert.deepEqual(writes.slice(-2), ['remove', 'save']);
   } finally {
     await ctx.close();
   }
