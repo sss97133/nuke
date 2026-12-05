@@ -334,6 +334,8 @@ enum FixtureBackend {
         "vehicle_card_face", "card_print_credit",
         // The card's engagement row (20261204141500) and cohort, cabinet and dress (20261204143000): STABLE readers.
         "card_lot_engagement", "card_cohort",
+        // The feed's cabinets and the card's county (20261204203500): STABLE readers.
+        "card_cabinets", "card_county",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that
