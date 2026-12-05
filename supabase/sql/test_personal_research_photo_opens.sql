@@ -114,4 +114,5 @@ SELECT t_assert(EXISTS(SELECT FROM pg_constraint c JOIN pg_attribute a
    WHERE c.conrelid='public.feed_signals'::regclass AND c.confrelid='public.vehicle_images'::regclass
      AND a.attname='image_id' AND c.contype='f' AND c.confdeltype='n'),
   'the canonical image key has an enforced ON DELETE SET NULL foreign key');
+\ir measure_personal_research_activity.sql
 ROLLBACK;
