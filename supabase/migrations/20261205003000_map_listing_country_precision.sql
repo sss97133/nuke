@@ -5,9 +5,16 @@ BEGIN;
 SET LOCAL lock_timeout = '3s';
 DO $guard$ BEGIN
   IF md5((SELECT prosrc FROM pg_proc WHERE oid='public.project_map_listing_catalog(uuid[],bigint,bigint)'::regprocedure))
-    IS DISTINCT FROM 'd767b9729d95e98fb187342342a79079' THEN
-    RAISE EXCEPTION 'review the changed map listing projection before applying its precision refinement';
+    IS DISTINCT FROM 'd767b9729d95e98fb187342342a79079'
+    OR md5((SELECT prosrc FROM pg_proc WHERE oid='public.apply_map_listing_batch(uuid[],bigint,bigint)'::regprocedure))
+    IS DISTINCT FROM 'bf1f7697a4d1b89f0aeb58990329ce0d'
+    OR md5((SELECT prosrc FROM pg_proc WHERE oid='public.map_listing_members(text,text,text,text,text,text,integer,integer,timestamptz,timestamptz)'::regprocedure))
+    IS DISTINCT FROM 'b6cd27709d9e9572b10d364cde18163a' THEN
+    RAISE EXCEPTION 'review the changed map listing functions before applying their precision refinement';
   END IF;
+  -- A scheduled batch locks the cursor before writing the catalog. Follow the
+  -- same order throughout the transactional switch to the new projection.
+  PERFORM 1 FROM public.map_listing_walk WHERE singleton FOR UPDATE;
 END $guard$;
 -- PostgreSQL supplies this constant for existing rows without rewriting the catalog.
 ALTER TABLE public.map_listing_catalog ALTER COLUMN state DROP NOT NULL,
