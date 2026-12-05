@@ -156,3 +156,10 @@ out of this public repo. The original HEIC is not committed, and its SHA-256 is 
 reference identification with attribution. Not used: the Canadian full-size "PONTIAC '73" cover (another model line), the
 1973 Firebird magazine ad (lettering too small at headline size), the later flat-red fender bird (not 1973), and a Hot
 Rod road test bundled with the Canadian scans (not Pontiac literature).
+
+
+## 1984 Chevrolet K10
+
+The Chevrolet Motor Division identification on the last page of GM’s 1984 truck kit supplies the **CHEVY TRUCKS** make mark. The gasoline specification sheet identifies the K10/1500 four-wheel-drive regular cab and is dated February 1984. The catalogue entry is limited to the 1984 Chevrolet K10. [Maker mark, PDF page 79](https://news.chevrolet.com/content/dam/company/no_search/heritage-archive-docs/vehicle-information-kits/chevrolet-trucks/1984-Chevrolet-Truck.pdf#page=79) · [Model specification, PDF page 11](https://news.chevrolet.com/content/dam/company/no_search/heritage-archive-docs/vehicle-information-kits/chevrolet-trucks/1984-Chevrolet-Truck.pdf#page=11)
+
+The retained page PNG joins the eight original 1-bit CCITT image strips on page 79 in order at their native resolution, 1681 × 2192 pixels. The source PDF’s SHA-256 digest in base64 is `vTrpYTA3rEz8Ae8AbiaL9AgSYDydop0TfrRKtl/pEgA=`. The catalogue records the page PNG and cutout digests, the source rectangle and the command that produces the transparent ink mask. All geometry comes from the manufacturer’s print.

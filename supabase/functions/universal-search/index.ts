@@ -449,17 +449,28 @@ Deno.serve(async (req) => {
     // ============================================
     // vehicles.listing_url is stored in canonical_listing_url form (indexed, unique among live rows). The pasted
     // link is tried as typed and in that form, through the same public filter as every other vehicle read.
+    // listing_url_vehicle_ids (20261204211700) also resolves a Craigslist post page by its post id, which the stored
+    // share link does not carry; while that reader is missing or failing, the listing_url key match answers alone.
     if (queryType === 'url') {
       const keys = listingUrlKeys(trimmedQuery);
       const results: SearchResult[] = [];
       if (keys.length) {
-        const { data: byUrl, error: urlError } = await publicVehicleFilter(supabase
-          .from('vehicles')
-          .select(VEHICLE_SELECT))
-          .in('listing_url', keys)
-          .limit(5);
-        if (urlError) throw new PublicVehicleReadError('Vehicle URL lookup failed');
-        for (const v of byUrl || []) {
+        const { data: resolved, error: resolveError } = await supabase
+          .rpc('listing_url_vehicle_ids', { p_url: trimmedQuery });
+        if (resolveError) console.error('listing_url_vehicle_ids failed (non-fatal, listing_url keys only):', resolveError.message);
+        const ids: string[] | null = resolveError || !Array.isArray(resolved)
+          ? null
+          : [...new Set(resolved.map((r: any) => r.vehicle_id).filter(Boolean))].slice(0, 50) as string[];
+        let byUrl: any[] = [];
+        if (ids === null || ids.length) {
+          const base = publicVehicleFilter(supabase.from('vehicles').select(VEHICLE_SELECT));
+          const { data, error: urlError } = await (ids ? base.in('id', ids) : base.in('listing_url', keys).limit(5));
+          if (urlError) throw new PublicVehicleReadError('Vehicle URL lookup failed');
+          byUrl = data || [];
+          // the reader ranks a listing_url match before a post-id match; keep its order, then cut to five
+          if (ids) byUrl = byUrl.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)).slice(0, 5);
+        }
+        for (const v of byUrl) {
           if (isNonAutomobile(v)) continue;
           const price = v.sale_price || v.current_value || v.asking_price;
           results.push({

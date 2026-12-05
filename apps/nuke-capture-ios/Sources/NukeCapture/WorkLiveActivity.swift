@@ -323,6 +323,13 @@ final class WorkLiveActivityController {
     private var beater: Task<Void, Never>?
     private var framePoller: Task<Void, Never>?
     private var frame: WorkLatestFrame.Frame?
+    /// Which way is down across the screen, as the phone last reported it (nil: no reading, as on the
+    /// simulator or under Low Power Mode). Sent with every update; a tip of `NukeWorkTilt.minChange` or
+    /// more sends one of its own.
+    private var tilt: NukeWorkTilt.Reading?
+    private var tiltSent: NukeWorkTilt.Reading?
+    private var tiltSentAt: Date = .distantPast
+    private var readingTilt = false
     /// Copies the frame's photo, words and vehicle marks into a state about to be shown.
     private func dress(_ state: inout NukeWorkAttributes.ContentState) {
         state.photo = currentPhoto()
@@ -412,7 +419,8 @@ final class WorkLiveActivityController {
                      held: sync.isPaused || sync.thermalHold)
     }
 
-    func evaluate(now: Date = Date()) {
+    /// `forTilt`: the phone was tipped; the update may go out after `NukeWorkTilt.minInterval`, not the usual wait.
+    func evaluate(now: Date = Date(), forTilt: Bool = false) {
         guard let store else { return }
         let next = WorkLiveProgress.state(rows: store.rows, names: store.vehicleNames,
                                           uploads: uploads(), since: runSince, now: now)
@@ -424,7 +432,9 @@ final class WorkLiveActivityController {
             startMotion()
             dress(&next)
             next.beat = beat
-            show(next)
+            next.tiltX = tilt?.x
+            next.tiltY = tilt?.y
+            show(next, minInterval: forTilt ? NukeWorkTilt.minInterval : Self.minUpdateInterval)
         } else if activity != nil || runSince != nil {
             // Orphan from an earlier launch: wait for the first read before ending it.
             if !firstReadDone && lastSentAt == .distantPast { return }
@@ -456,6 +466,11 @@ final class WorkLiveActivityController {
                 }
             }
         }
+        // The tilt is read only while an activity is showing it.
+        if !readingTilt, activity != nil {
+            readingTilt = true
+            FoilLight.shared.attachTilt { [weak self] x, y in self?.tilted(x: x, y: y) }
+        }
         if framePoller == nil {
             framePoller = Task { [weak self] in
                 while !Task.isCancelled {
@@ -474,6 +489,23 @@ final class WorkLiveActivityController {
     private func stopMotion() {
         beater?.cancel(); beater = nil
         framePoller?.cancel(); framePoller = nil
+        if readingTilt {
+            readingTilt = false
+            FoilLight.shared.detachTilt()
+        }
+        tilt = nil
+        tiltSent = nil
+        tiltSentAt = .distantPast
+    }
+
+    /// The phone moved. Keep the reading for the next update, and send one now when it was tipped far enough.
+    private func tilted(x: Double, y: Double, now: Date = Date()) {
+        let reading = NukeWorkTilt.reading(x: x, y: y)
+        guard reading != tilt else { return }
+        tilt = reading
+        guard activity != nil, UIApplication.shared.applicationState == .active,
+              NukeWorkTilt.shouldSend(last: tiltSent, lastAt: tiltSentAt, now: reading, at: now) else { return }
+        evaluate(now: now, forTilt: true)
     }
 
     private func enteredBackground() {
@@ -484,11 +516,11 @@ final class WorkLiveActivityController {
 
     // MARK: Start / update (throttled)
 
-    private func show(_ state: NukeWorkAttributes.ContentState) {
+    private func show(_ state: NukeWorkAttributes.ContentState, minInterval: TimeInterval = WorkLiveActivityController.minUpdateInterval) {
         guard activity != nil || activitiesEnabled else { return }
         pendingUpdate?.cancel(); pendingUpdate = nil
         guard WorkLiveProgress.visiblyDiffers(lastSent, state) || activity == nil else { return }
-        let wait = Self.minUpdateInterval - Date().timeIntervalSince(lastSentAt)
+        let wait = minInterval - Date().timeIntervalSince(lastSentAt)
         if wait <= 0 {
             send(state)
         } else {
@@ -503,6 +535,10 @@ final class WorkLiveActivityController {
     private func send(_ state: NukeWorkAttributes.ContentState) {
         lastSent = state
         lastSentAt = Date()
+        if let x = state.tiltX, let y = state.tiltY {
+            tiltSent = NukeWorkTilt.Reading(x: x, y: y)
+            tiltSentAt = lastSentAt
+        }
         let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(Self.staleAfter))
         if let activity, activity.activityState == .active || activity.activityState == .stale {
             Task { await activity.update(content) }
@@ -569,7 +605,9 @@ final class WorkLiveActivityController {
 #if DEBUG
 /// `NUKE_DEBUG_WORK_ACTIVITY=analyzing|done` starts the activity with a fixed state and drifts it, so
 /// the island and Lock Screen can be looked at without real work. `NUKE_DEBUG_WORK_ACTIVITY_THUMB` is
-/// an image URL for the photo inside the marble.
+/// an image URL for the photo inside the marble. The simulator has no motion sensor:
+/// `NUKE_DEBUG_WORK_ACTIVITY_TILT=x,y` (each -1...1) stands in for the phone's tilt, and
+/// `NUKE_DEBUG_WORK_ACTIVITY_BEAT=n` starts the marble at that beat.
 @MainActor
 enum WorkLiveActivitySample {
     static func startIfAsked() {
@@ -594,7 +632,13 @@ enum WorkLiveActivitySample {
                                                                    NukeWorkAttributes.ContentState.inlineByteCap - markBytes))
             if let encoded = try? JSONEncoder().encode(state) { NSLog("NukeCapture debug activity state %d bytes", encoded.count) }
             state.detail = nil
-            state.beat = 0
+            state.beat = env["NUKE_DEBUG_WORK_ACTIVITY_BEAT"].flatMap(Int.init) ?? 0
+            let tilt = (env["NUKE_DEBUG_WORK_ACTIVITY_TILT"] ?? "").split(separator: ",").compactMap { Double($0) }
+            if tilt.count == 2 {
+                let reading = NukeWorkTilt.reading(x: tilt[0], y: tilt[1])
+                state.tiltX = reading.x
+                state.tiltY = reading.y
+            }
             guard let activity = try? Activity.request(attributes: NukeWorkAttributes(),
                                                        content: .init(state: state, staleDate: nil), pushType: nil) else {
                 NSLog("NukeCapture debug activity refused"); return

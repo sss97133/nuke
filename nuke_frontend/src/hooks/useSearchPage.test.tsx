@@ -261,9 +261,28 @@ it('refreshes make/year filters from new URL intent and clears previous local fi
 
 it('previews a listing URL without starting an import on mount or rerender', async () => {
   fixture.params = new URLSearchParams({q:'https://example.invalid/listing'});
+  fixture.respond = () => ({ error: null, data: { success: true, query_type: 'url', results: [] } });
   await act(async()=>root.render(<Harness/>)); await act(async()=>root.render(<Harness/>));
   expect(ingestVehicle).not.toHaveBeenCalled(); expect(state.urlExtraction?.status).toBe('ready');
-  expect(fixture.requests).toHaveLength(0);
+  expect(fixture.requests.every(r => r.query === 'https://example.invalid/listing' && r.limit === 5)).toBe(true);
+  expect(state.results).toHaveLength(0);
+});
+
+it('a pasted link Nuke already holds shows its vehicle and offers no import', async () => {
+  const url = 'https://lasvegas.craigslist.org/cto/d/las-vegas-1972-chevy-k10/8010914250.html';
+  fixture.params = new URLSearchParams({q:url});
+  fixture.respond = body => ({ error: null, data: { success: true, query_type: 'url',
+    results: body.query === url ? [{ id: 'held', type: 'vehicle', title: '1972 Chevrolet K10', metadata: {} }] : [] } });
+  await act(async()=>root.render(<Harness/>));
+  expect(ingestVehicle).not.toHaveBeenCalled(); expect(fixture.navigate).not.toHaveBeenCalled();
+  expect(state.urlExtraction).toBeNull(); expect(state.results.map(r => r.id)).toEqual(['held']);
+});
+
+it('keeps the import preview when the door fails for a pasted link', async () => {
+  fixture.params = new URLSearchParams({q:'https://example.invalid/listing'});
+  fixture.respond = () => ({ error: { message: 'down' }, data: null });
+  await act(async()=>root.render(<Harness/>));
+  expect(state.urlExtraction?.status).toBe('ready'); expect(state.results).toHaveLength(0);
 });
 
 it('imports only after the explicit action and blocks duplicate pending submissions', async () => {

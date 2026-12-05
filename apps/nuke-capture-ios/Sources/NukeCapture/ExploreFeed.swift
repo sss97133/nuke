@@ -280,6 +280,7 @@ struct ExploreFeedView: View {
     /// Where the walk starts, picked on the rail and kept on the phone: the top case until another is picked.
     @AppStorage("explore.cabinet.start") private var cabinetPick = 1
     @Environment(\.exploreChromeHidden) private var chromeHidden
+    @Environment(\.exploreTuneRequests) private var tuneRequests
     /// The scroll offset the current direction started from (ExploreChromeScroll).
     @State private var scrollAnchor: CGFloat = 0
     /// When the bars last flipped (system uptime, seconds); they hold for ExploreChromeScroll.settle after it.
@@ -287,9 +288,11 @@ struct ExploreFeedView: View {
     /// Whether a finger is on the feed (scroll phase .interacting). Only a drag brings the bars back; a scroll moving by
     /// itself (coasting, settling) never does.
     @State private var feedDragging = false
-    /// The scroll's visible size with the bars shown (ExploreView's exploreCardMaxHeight); held while they roll
-    /// away so the cards don't resize mid-scroll, re-read when the width changes (a rotation or an unfold).
+    /// The scroll's visible size with the bars shown (ExploreView's exploreCardBox); held while they roll away so
+    /// the cards don't resize mid-scroll. A width change (a rotation or an unfold) brings the bars back and re-reads.
     @State private var viewport: CGSize = .zero
+    /// The filter chips' height above the first card (zero while no filter is on).
+    @State private var headerHeight: CGFloat = 0
 
     var body: some View {
         // The filter button sits in Explore's bar beside search; the chips of active filters ride at the top
@@ -300,6 +303,7 @@ struct ExploreFeedView: View {
                 ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
             }
         }
+        .onChange(of: tuneRequests) { _, _ in showTune = true }
         .sheet(isPresented: $showTune) {
             ExploreTuningSheet(current: tuning, sample: rawLoaded, onApply: applyTuning)
         }
@@ -399,7 +403,9 @@ struct ExploreFeedView: View {
                 .refreshable { await load(bypassCache: true) }
             } else {
                 ScrollView {
-                    tuneBar
+                    // Measured so the first card, which sits under the chips, still fits whole (exploreCardBox).
+                    VStack(spacing: 0) { tuneBar }
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { headerHeight = $0 }
                     LazyVStack(spacing: NukeSpace.xl) {
                         if cabinet != nil {
                             CardCabinetRail(cabinets: cabinets, current: visibleCabinet, onPick: pickCabinet)
@@ -432,7 +438,7 @@ struct ExploreFeedView: View {
                                              finishFresh: finish?.fresh == true,
                                              onDrill: openDrill, onOpenProfile: openProfile,
                                              onOpenDiscussion: { discussion = $0 }, onChoice: choose,
-                                             onWhy: openWhy)
+                                             onWhy: openWhy, onCohort: { openCohort = $0 })
                                 .onAppear {
                                     recordShown(item)
                                     prefetch(after: idx)
@@ -452,14 +458,21 @@ struct ExploreFeedView: View {
                     .padding(.top, NukeSpace.sm)
                 }
                 .refreshable { await load(bypassCache: true) }
-                .onGeometryChange(for: CGSize.self, of: {
-                    // The scroll runs under the glass bars; what shows is its frame less their insets.
-                    CGSize(width: $0.size.width,
-                           height: $0.size.height - $0.safeAreaInsets.top - $0.safeAreaInsets.bottom)
-                }) { size in
-                    if !chromeHidden.wrappedValue || size.width != viewport.width { viewport = size }
+                // The scroll's frame is already the space between the bars (measured on the Duo on its side: 553 pt
+                // of a 669 pt window, the 82 pt bar and 34 pt home strip outside it), so it is the box as it stands.
+                .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+                    if size.width != viewport.width, chromeHidden.wrappedValue {
+                        // Re-read with the bars shown, so the box is the smaller, stable one.
+                        chromeHidden.wrappedValue = false
+                        viewport = size
+                    } else if !chromeHidden.wrappedValue || size.width != viewport.width {
+                        viewport = size
+                    }
                 }
-                .environment(\.exploreCardMaxHeight, viewport.height > 0 ? viewport.height - NukeSpace.lg : nil)
+                .environment(\.exploreCardBox, viewport.height > 0
+                             ? CGSize(width: viewport.width - 2 * NukeSpace.lg,
+                                      height: viewport.height - headerHeight - NukeSpace.sm - NukeSpace.lg)
+                             : nil)
                 .onScrollGeometryChange(for: ExploreChromeScroll.Reading.self, of: {
                     ExploreChromeScroll.reading($0)
                 }) { old, new in
@@ -747,6 +760,8 @@ struct ExploreFeedView: View {
         moreFailure = nil
         morePaused = false
         feed = ExplorePreferences.apply(page.cards, prefs)
+        // The first page's faces and foils, asked for before its cards mount (later pages: prefetch(after:)).
+        CardFaceReads.prefetch(feed.prefix(20).compactMap(\.vehicleId))
         let hadRows = !liveRows.isEmpty || !askAll.isEmpty || !shown.isEmpty
         caughtUp = feed.isEmpty && !hasMore && hadRows && !shown.isEmpty && !liveFailed && !askFailed
         loaded = true
