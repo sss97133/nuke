@@ -93,7 +93,7 @@ struct CardProductionEvidencePanel: View {
         VStack(alignment: .leading, spacing: 8) {
             if failed {
                 Text("The production sources could not be loaded.").font(.footnote)
-                Button("Retry") { retry += 1 }
+                Button("Try again") { retry += 1 }.buttonStyle(NukePrimaryButtonStyle())
             } else if let rows {
                 if let row = rows.first(where: { $0.selectedTier != nil }), let tier = row.selectedTier {
                     HStack {

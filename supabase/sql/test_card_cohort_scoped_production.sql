@@ -10,11 +10,12 @@ INSERT INTO public.card_frames SELECT key,key,'Fixture',1,NULL FROM
   unnest(ARRAY['arcane','battle','creature','house','stages','tech']) key;
 CREATE TABLE public.card_number_state(id boolean,caught_up_at timestamptz);
 CREATE TABLE public.card_number_families(make_key text,model_key text,total int);
+CREATE TABLE public.vehicle_observations(id uuid PRIMARY KEY);
 CREATE TABLE public.fixture_face(
-  vehicle_id uuid PRIMARY KEY,frame_key text,frame_name text,frame_rule text,headline_value text,headline_label text,headline_basis text,
+  vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id),frame_key text,frame_name text,frame_rule text,headline_value text,headline_label text,headline_basis text,
   horsepower integer,torque integer,stats jsonb,trim text,body text,photos integer,seen integer,vin_present boolean,vin_confidence integer,
   card_no integer,card_total integer,cylinders integer,condition text,engine_text text,title_status text,fuel text,interior text,
-  claim_observation_id uuid,claim_url text,claim_at timestamptz,claim_trust numeric,seller_type text);
+  claim_observation_id uuid REFERENCES public.vehicle_observations(id),claim_url text,claim_at timestamptz,claim_trust numeric,seller_type text);
 CREATE TABLE public.vehicle_card_face_fold(LIKE public.fixture_face,card_n int,card_make_key text,card_model_key text);
 CREATE FUNCTION public.vehicle_card_face_live(uuid[]) RETURNS SETOF public.fixture_face LANGUAGE sql STABLE AS $$
   SELECT f.* FROM public.fixture_face f JOIN public.vehicles v ON v.id=f.vehicle_id WHERE f.vehicle_id=ANY($1) AND v.is_public AND v.deleted_at IS NULL $$;
@@ -22,11 +23,11 @@ INSERT INTO public.fixture_face(vehicle_id,frame_key,frame_name,frame_rule) VALU
 CREATE FUNCTION public.market_pulse_live() RETURNS jsonb LANGUAGE sql STABLE RETURN '{"auctions":[]}'::jsonb;
 CREATE TABLE public.clean_vehicle_prices(is_sold boolean,best_price numeric);
 INSERT INTO public.clean_vehicle_prices VALUES(true,10000);
-CREATE TABLE public.classified_asks_live(vehicle_id uuid,current_price numeric,source_platform text,family_id uuid,
+CREATE TABLE public.classified_asks_live(vehicle_id uuid REFERENCES public.vehicles(id),current_price numeric,source_platform text,family_id uuid,
   seen_at timestamptz,live_until timestamptz,listed_at timestamptz);
 INSERT INTO public.classified_asks_live VALUES(pg_temp.k(1),2000,'fixture',pg_temp.k(2),now(),now()+interval '1 day',now());
-CREATE TABLE public.auction_events_canonical(vehicle_id uuid,source text,outcome text,watchers int,auction_end_date timestamptz);
-CREATE TABLE public.vehicle_condition_scores(vehicle_id uuid,percentile_within_ymm numeric,computed_at timestamptz);
+CREATE TABLE public.auction_events_canonical(vehicle_id uuid REFERENCES public.vehicles(id),source text,outcome text,watchers int,auction_end_date timestamptz);
+CREATE TABLE public.vehicle_condition_scores(vehicle_id uuid REFERENCES public.vehicles(id),percentile_within_ymm numeric,computed_at timestamptz);
 GRANT SELECT ON public.card_frames,public.card_number_state,public.card_number_families,public.fixture_face,
  public.vehicle_card_face_fold TO anon,authenticated,service_role;
 

@@ -83,7 +83,7 @@ final class CardProductionEvidenceUITests: XCTestCase {
         let (app, door) = open("gt", frame: "battle", retry: true)
         door.tap()
         let panel = app.descendants(matching: .any)["card-zone-panel"].firstMatch
-        let retry = panel.buttons["Retry"]
+        let retry = panel.buttons["Try again"]
         XCTAssertTrue(retry.waitForExistence(timeout: 10))
         retry.tap()
         XCTAssertTrue(panel.staticTexts["Production rarity unrated"].waitForExistence(timeout: 8))

@@ -18,7 +18,7 @@ CREATE TABLE public.vehicle_production_data(id uuid PRIMARY KEY,make text,model 
   rarity_reason text,source_url text,trim_level text,body_style text,engine_option text,quarantined boolean DEFAULT false);
 CREATE TABLE public.vin_decoded_data(vin text PRIMARY KEY,provider text,raw_response jsonb,decoded_at timestamptz,year int,make text,plant_country text);
 CREATE TABLE public.vehicles(id uuid PRIMARY KEY,year int,make text,model text,normalized_model text,trim text,series text,canonical_body_style text,
-  is_public boolean DEFAULT true,deleted_at timestamptz,merged_into_vehicle_id uuid,listing_kind text,canonical_make_id uuid,vin text);
+  is_public boolean DEFAULT true,deleted_at timestamptz,merged_into_vehicle_id uuid REFERENCES public.vehicles(id),listing_kind text,canonical_make_id uuid,vin text);
 INSERT INTO public.canonical_makes(id,canonical_name,is_active,display_name)
 SELECT gen_random_uuid(),upper(m),true,m FROM unnest(ARRAY['Ford','Datsun','Toyota','Chevrolet','Pontiac','Volkswagen','Plymouth']) m;
 GRANT SELECT ON public.canonical_makes,public.vehicle_production_data,public.vin_decoded_data,public.vehicles TO anon,authenticated,service_role;
