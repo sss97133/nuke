@@ -13,8 +13,10 @@ CREATE SCHEMA fixture;
 CREATE FUNCTION fixture.k(text) RETURNS uuid LANGUAGE sql IMMUTABLE RETURN md5($1)::uuid;
 CREATE FUNCTION fixture.pick(flag text, baseline text) RETURNS text LANGUAGE sql STABLE
 RETURN coalesce(nullif(current_setting('fixture.'||flag,true),''),baseline);
-CREATE FUNCTION fixture.url() RETURNS text LANGUAGE sql IMMUTABLE RETURN 'https://www.grautogallery.com/vehicles/b1234-k/1958-chevrolet-bel-air';
-CREATE FUNCTION fixture.clock() RETURNS text LANGUAGE sql IMMUTABLE RETURN '2026-11-04T10:00:00+00:00';
+CREATE FUNCTION fixture.url_for(scenario text) RETURNS text LANGUAGE sql IMMUTABLE RETURN
+ 'https://www.grautogallery.com/vehicles/b1234-k/1958-chevrolet-bel-air-'||scenario;
+CREATE FUNCTION fixture.url() RETURNS text LANGUAGE sql STABLE RETURN fixture.url_for(fixture.pick('revisit','baseline'));
+CREATE FUNCTION fixture.clock() RETURNS text LANGUAGE sql IMMUTABLE RETURN '2020-11-04T10:00:00+00:00';
 CREATE VIEW public.vehicles WITH (security_invoker=true) AS
 SELECT fixture.k('car') AS id, fixture.pick('vehicle','public')='public' AS is_public,
  CASE WHEN fixture.pick('deleted','no')='yes' THEN now() END AS deleted_at,
@@ -40,7 +42,7 @@ SELECT fixture.k('observation'||n) AS id,fixture.k('car') AS vehicle_id,fixture.
  jsonb_build_object('snapshot_id',fixture.pick('snapshot',fixture.k('snapshot')::text),'source_capture_sha256',repeat('a',64),
    'clock_basis',CASE fixture.pick('visit','witnessed') WHEN 'stored' THEN 'retained_body_capture' ELSE 'public_visit' END,
    'acquisition',CASE fixture.pick('visit','witnessed') WHEN 'stored' THEN 'retained_direct' ELSE 'public_direct' END,
-   'visit_run_id',CASE fixture.pick('visit','witnessed') WHEN 'stored' THEN NULL ELSE fixture.k('run') END) AS extraction_metadata
+   'visit_run_id',CASE fixture.pick('visit','witnessed') WHEN 'stored' THEN NULL ELSE fixture.k('run-'||fixture.pick('revisit','baseline')||'-'||fixture.pick('run','completed')) END) AS extraction_metadata
 FROM generate_series(1,fixture.pick('witnesses','1')::int) n;
 CREATE VIEW public.listing_page_snapshots AS
 SELECT fixture.k('snapshot') AS id,fixture.url() AS listing_url,'gr_auto_gallery'::text AS platform,
@@ -49,11 +51,32 @@ SELECT fixture.k('snapshot') AS id,fixture.url() AS listing_url,'gr_auto_gallery
 UNION ALL SELECT fixture.k('later'),fixture.url(),'gr_auto_gallery',fixture.pick('newer','none')<>'removed','direct',
  CASE fixture.pick('newer','none') WHEN 'removed' THEN 410 ELSE 200 END,
  CASE fixture.pick('newer','none') WHEN 'same' THEN repeat('a',64) ELSE repeat('b',64) END,fixture.clock()::timestamptz+interval '1 day'
-WHERE fixture.pick('newer','none')<>'none';
-CREATE VIEW public.extraction_runs AS
-SELECT fixture.k('run') AS id,'dealer-direct'::text AS source,fixture.pick('run','completed') AS status,
- jsonb_build_object('profile','public_dealer_direct_v1','platform','gr_auto_gallery','url',fixture.url(),
- 'source_id',fixture.k('source'),'snapshot_id',fixture.k('snapshot'),'html_sha256',repeat('a',64),'observed_at',fixture.clock()) AS metadata;
+WHERE fixture.pick('newer','none')<>'none'
+UNION ALL SELECT fixture.k('older-body'),fixture.url(),'gr_auto_gallery',true,'direct',200,repeat('b',64),
+ fixture.clock()::timestamptz-interval '1 day';
+-- Use actual column types and install the shipping partial index over the
+-- operation receipts. Each scenario has an independent canonical URL.
+CREATE TABLE public.extraction_runs AS
+WITH cases(scenario) AS (VALUES ('baseline'),('older-body'),('same-body'),('other-stock'),('wrong-digest'),
+ ('bad-clock'),('wrong-source'),('outside-visit'),('earlier-visit'),('wrong-archive-clock')),
+ clocks AS (SELECT fixture.clock()::timestamptz AS quote_at, fixture.clock()::timestamptz+interval '1 day' AS later)
+SELECT fixture.k('run-'||scenario||'-'||state) AS id,'dealer-direct'::text AS source,state AS status,
+ quote_at-interval '1 minute' AS started_at,quote_at AS completed_at,
+ jsonb_build_object('profile','public_dealer_direct_v1','platform','gr_auto_gallery','url',fixture.url_for(scenario),
+  'source_id',fixture.k('source'),'snapshot_id',fixture.k('snapshot'),'html_sha256',repeat('a',64),
+  'original_snapshot_fetched_at',quote_at,'observed_at',fixture.clock()) AS metadata
+FROM cases CROSS JOIN clocks CROSS JOIN (VALUES ('completed'),('failed')) states(state)
+UNION ALL
+SELECT fixture.k('revisit-'||scenario),'dealer-direct','completed',later-interval '1 minute',later,
+ jsonb_build_object('profile','public_dealer_direct_v1','platform','gr_auto_gallery',
+  'url',CASE WHEN scenario='other-stock' THEN fixture.url_for('unrelated') ELSE fixture.url_for(scenario) END,
+  'source_id',fixture.k(CASE WHEN scenario='wrong-source' THEN 'another-source' ELSE 'source' END),
+  'snapshot_id',fixture.k(CASE WHEN scenario='same-body' THEN 'snapshot' ELSE 'older-body' END),
+  'html_sha256',CASE scenario WHEN 'same-body' THEN repeat('a',64) WHEN 'wrong-digest' THEN repeat('c',64) ELSE repeat('b',64) END,
+  'original_snapshot_fetched_at',CASE WHEN scenario IN ('same-body','wrong-archive-clock') THEN quote_at ELSE quote_at-interval '1 day' END,
+  'observed_at',CASE scenario WHEN 'bad-clock' THEN 'invalid' WHEN 'outside-visit' THEN (later+interval '1 hour')::text
+    WHEN 'earlier-visit' THEN (quote_at-interval '1 hour')::text ELSE later::text END)
+FROM cases CROSS JOIN clocks WHERE scenario<>'baseline';
 GRANT USAGE ON SCHEMA fixture TO anon,authenticated;
 GRANT SELECT ON public.vehicles,public.vehicle_events TO anon,authenticated;
 CREATE FUNCTION public.t_assert(ok boolean,label text) RETURNS void LANGUAGE plpgsql AS $$
@@ -78,17 +101,27 @@ DO $$ DECLARE pair record; BEGIN
   ('merged','yes','merged vehicle'),('event','auction','auction'),
   ('status','sold','sold event'),('stock','b1235-k','different stock'),('snapshot','missing','malformed archive pointer'),
   ('deferred','no','untrusted method string'),('clock','not a timestamp','invalid visit clock'),
-  ('clock','2026-11-04T10:01:00Z','stale visit clock'),('superseded','yes','superseded observation'),
+  ('clock','2020-11-04T10:01:00Z','stale visit clock'),('superseded','yes','superseded observation'),
   ('witnesses','2','ambiguous source observations'),('digest',repeat('c',64),'incorrect retained digest'),
   ('run','failed','unacknowledged visit'),('method','user_upload','non-dealer archive'),
   ('quote','From $1,379.57 / Month','monthly payment alone'),('quote','Offered at: $59,900 or $62,900','conflicting amounts'),
   ('quote','Offered at: CAD $59,900','qualified foreign dollars'),('currency','USD','declared-currency converter owns normalized asks'),
+  ('revisit','older-body','A→B→A: a later visit reusing an older different body withdraws the previous quote'),
   ('newer','changed','later unprocessed changed capture'),('newer','removed','subsequent 410')) t(flag,value,label)
  LOOP
    PERFORM set_config('fixture.'||pair.flag,pair.value,true);
    PERFORM public.t_assert(public.dealer_listing_quoted_ask(fixture.k('event')) IS NULL,pair.label);
    PERFORM set_config('fixture.'||pair.flag,'',true);
  END LOOP;
+END $$;
+DO $$ DECLARE scenario text; BEGIN
+ FOREACH scenario IN ARRAY ARRAY['same-body','other-stock','wrong-digest','bad-clock','wrong-source',
+   'outside-visit','earlier-visit','wrong-archive-clock'] LOOP
+   PERFORM set_config('fixture.revisit',scenario,true);
+   PERFORM public.t_assert(public.dealer_listing_quoted_ask(fixture.k('event'))->>'ask_display'='$59,900',
+     'preserves dated quote for subsequent visit case '||scenario);
+ END LOOP;
+ PERFORM set_config('fixture.revisit','',true);
 END $$;
 SET LOCAL fixture.newer='same';
 SELECT t_assert(public.dealer_listing_quoted_ask(fixture.k('event'))->>'ask_display'='$59,900','later identical source bytes preserve the earlier quoted amount and clock');

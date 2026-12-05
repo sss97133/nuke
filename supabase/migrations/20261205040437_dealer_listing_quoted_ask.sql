@@ -7,6 +7,13 @@ BEGIN;
 SET LOCAL lock_timeout='2s';
 SET LOCAL statement_timeout='8s';
 
+-- A repeated visit may reuse an old URL/hash archive. Its current clock is
+-- on the service visit, so index just those receipts for an exact public URL.
+CREATE INDEX idx_extraction_runs_gr_dealer_url_completed
+  ON public.extraction_runs ((metadata->>'url'), completed_at DESC)
+  WHERE source='dealer-direct' AND status='completed'
+    AND metadata->>'profile'='public_dealer_direct_v1' AND metadata->>'platform'='gr_auto_gallery';
+
 CREATE SCHEMA IF NOT EXISTS private;
 CREATE FUNCTION private.gr_dealer_cash_quotation(p_event_id uuid) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $quote$
@@ -53,6 +60,26 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $quot
         WHERE newer.listing_url=s.listing_url AND newer.platform=s.platform AND newer.fetch_method='direct'
           AND newer.fetched_at>c.observed_at AND (newer.http_status IN (404,410) OR
               (newer.success IS TRUE AND newer.http_status=200 AND newer.html_sha256 IS DISTINCT FROM s.html_sha256)))
+      -- A→B→A reuses A's original snapshot. The later official visit is the
+      -- evidence of the change, even when the archive predates B's observation.
+      AND NOT EXISTS (
+        SELECT FROM public.extraction_runs visit
+        JOIN public.listing_page_snapshots body ON body.id=
+          CASE WHEN pg_input_is_valid(visit.metadata->>'snapshot_id','uuid') THEN (visit.metadata->>'snapshot_id')::uuid END
+        CROSS JOIN LATERAL (SELECT
+          CASE WHEN pg_input_is_valid(visit.metadata->>'observed_at','timestamptz')
+            THEN (visit.metadata->>'observed_at')::timestamptz END AS visit_at,
+          CASE WHEN pg_input_is_valid(visit.metadata->>'original_snapshot_fetched_at','timestamptz')
+            THEN (visit.metadata->>'original_snapshot_fetched_at')::timestamptz END AS original_at) clocks
+        WHERE visit.source='dealer-direct' AND visit.status='completed' AND visit.metadata->>'profile'='public_dealer_direct_v1'
+          AND visit.metadata->>'platform'='gr_auto_gallery' AND visit.metadata->>'url'=s.listing_url
+          AND visit.metadata->>'source_id'=c.source_id::text AND visit.completed_at>c.observed_at
+          AND clocks.visit_at>c.observed_at AND clocks.visit_at BETWEEN visit.started_at AND visit.completed_at
+          AND visit.completed_at<=statement_timestamp() AND body.listing_url=s.listing_url AND body.platform=s.platform
+          AND body.fetch_method='direct' AND body.success IS TRUE AND body.http_status=200
+          AND body.fetched_at=clocks.original_at AND body.fetched_at<=clocks.visit_at
+          AND body.html_sha256=visit.metadata->>'html_sha256' AND body.html_sha256 ~ '^[a-f0-9]{64}$'
+          AND body.html_sha256<>s.html_sha256)
       AND c.raw_source_ref='listing_page_snapshots:'||s.id::text
       AND c.source_identifier='dealer_microdata_v2:'||s.id::text||':'||c.source_clock
       AND ((c.proof->>'clock_basis'='retained_body_capture' AND c.proof->>'acquisition'='retained_direct'
