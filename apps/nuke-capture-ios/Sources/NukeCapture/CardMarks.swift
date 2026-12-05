@@ -22,7 +22,7 @@ enum CardZoneKey: String, CaseIterable {
     case state, name, figure, art, credit, move, move2, bar, counts, flavor, set
     case seller, title, cylinders, source, analysis, make
     case info, level, cost, mana, combo, pt, type
-    case engagement, specs, location
+    case engagement, specs, location, imprint
 }
 
 /// Where a tap on a zone goes. The photo pager's page bar and counter are not zones: they sit over the art with hit
@@ -56,7 +56,7 @@ extension CardZoneKey {
         case .source, .credit: return .source
         case .location: return .county
         case .state, .figure, .bar, .counts, .flavor, .set, .seller, .title, .cylinders, .make, .info, .level, .cost,
-             .mana, .combo, .pt, .type, .engagement, .specs:
+             .mana, .combo, .pt, .type, .engagement, .specs, .imprint:
             return .panel
         }
     }
@@ -68,7 +68,7 @@ extension TradingCardFrame {
     var printedZones: Set<CardZoneKey> {
         let specs: Set<CardZoneKey> = [.bar, .counts, .seller, .title, .cylinders]
         let every: Set<CardZoneKey> = [.state, .name, .art, .move, .move2, .flavor, .set, .source, .analysis, .make,
-                                       .location]
+                                       .location, .imprint]
         switch self {
         case .creature: return every.union(specs).union([.figure, .info, .credit, .engagement])
         case .battle: return every.union(specs).union([.figure, .cost, .combo, .engagement])

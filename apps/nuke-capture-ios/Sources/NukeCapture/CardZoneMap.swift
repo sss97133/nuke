@@ -65,10 +65,11 @@ struct CardZoneMapOverlay: View {
 
     var body: some View {
         GeometryReader { g in
-            let u = g.size.width / 63
+            let layout = CardImprintLayout(size: g.size)
             ZStack(alignment: .topLeading) {
                 ForEach(CardFrameLayers.layers(frame, in: rows).filter { materials?.contains($0.material) ?? true }) { l in
                     let c = Self.color(l.material)
+                    let box = layout.box(for: l)
                     Rectangle()
                         .strokeBorder(c, style: StrokeStyle(lineWidth: 1, dash: l.zone_key == nil ? [3, 2] : []))
                         .background(c.opacity(l.zone_key == nil ? 0 : 0.08))
@@ -79,8 +80,8 @@ struct CardZoneMapOverlay: View {
                                 .padding(.horizontal, 1)
                                 .background(c)
                         }
-                        .frame(width: max(1, l.w_mm * u), height: max(1, l.h_mm * u))
-                        .offset(x: l.x_mm * u, y: l.y_mm * u)
+                        .frame(width: max(1, box.width), height: max(1, box.height))
+                        .offset(x: box.minX, y: box.minY)
                 }
             }
         }
