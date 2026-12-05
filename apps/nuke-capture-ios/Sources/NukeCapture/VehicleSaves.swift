@@ -9,6 +9,25 @@ enum VehicleSaves {
         let is_favorite: Bool
     }
 
+    /// Read the caller's bookmarks for the cards being displayed, independently of their public map data.
+    @MainActor
+    static func savedIDs(_ ids: [UUID], accountID: String) async throws -> Set<UUID> {
+        struct Saved: Decodable { let vehicle_id: UUID }
+        let account = accountID.lowercased()
+        var saved = Set<UUID>()
+        for start in stride(from: 0, to: ids.count, by: 50) {
+            try Task.checkCancellation()
+            guard SupabaseService.currentUserId == account else { throw CancellationError() }
+            let batch = Array(ids[start..<min(start + 50, ids.count)])
+            let rows: [Saved] = try await SupabaseService.client.from("user_vehicle_preferences")
+                .select("vehicle_id").eq("user_id", value: account).eq("is_favorite", value: true)
+                .in("vehicle_id", values: batch).execute().value
+            saved.formUnion(rows.map(\.vehicle_id))
+        }
+        guard SupabaseService.currentUserId == account else { throw CancellationError() }
+        return saved
+    }
+
     @MainActor
     static func set(_ saved: Bool, vehicleID: UUID, accountID: String) async throws {
         let account = accountID.lowercased()

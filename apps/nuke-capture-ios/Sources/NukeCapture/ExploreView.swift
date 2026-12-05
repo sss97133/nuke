@@ -72,6 +72,8 @@ struct ExploreView: View {
         return ""
     }()
     @State private var mapZIP: String?
+    @State private var mapListingScope = MapListingQuery()
+    @State private var mapListingSubmission = 0
     @State private var mapSearchPresented = false
     @State private var allAreas = false
     @State private var metros: [MarketMetro] = []
@@ -129,7 +131,7 @@ struct ExploreView: View {
         let term = query.trimmingCharacters(in: .whitespaces)
         // Keep ZIP entry on the map, including intermediate digits while typing.
         // Vehicle searches still use the established result/cohort destinations.
-        if landingMode == .map && mapZIP != nil && !allAreas { return false }
+        if landingMode == .map && !allAreas { return false }
         if landingMode == .map && !allAreas && !term.isEmpty && term.count <= 10 &&
             term.allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "-" }) { return false }
         return term.count >= 2
@@ -282,8 +284,8 @@ struct ExploreView: View {
                             // Dismissing system search also clears its field. Keep the term
                             // driving the selected ZIP and results until the next edit.
                             if mapSearchPresented { query = text }
-                        }), isPresented: $mapSearchPresented, placement: .toolbar, prompt: "ZIP code or car")
-                        .onSubmit(of: .search) { mapSearchPresented = false }
+                        }), isPresented: $mapSearchPresented, placement: .toolbar, prompt: "State, ZIP or vehicle")
+                        .onSubmit(of: .search) { submitMapSearch() }
                         .searchToolbarBehavior(.minimize)
                         .searchPresentationToolbarBehavior(.avoidHidingContent)
                         .toolbarBackgroundVisibility(.hidden, for: .navigationBar, .tabBar)
@@ -340,6 +342,7 @@ struct ExploreView: View {
             }
             .task(id: landingMode) { if landingMode == .metros { await loadMetros() } }
             .task { ExploreDebugOrientation.apply() }
+            .task(priority: .utility) { await ListingMapResults.prepareFirstMapVisit() }
             .onChange(of: query) { _, value in
                 if value.isEmpty || (landingMode == .map && CountyLocationRow.zip(value) != nil) { allAreas = false }
             }
@@ -351,6 +354,20 @@ struct ExploreView: View {
                 guard !Task.isCancelled, searchRequests.isCurrent(request) else { return }
                 await search(term, request: request)
             }
+        }
+    }
+
+    private func submitMapSearch() {
+        mapSearchPresented = false
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return }
+        if CountyLocationRow.zip(term) != nil && (mapZIP != nil || mapListingScope == MapListingQuery()) { return }
+        switch MapListingQuery.parse(term, within: mapListingScope) {
+        case .filters(let filters, let namesPlace) where mapZIP == nil || namesPlace:
+            allAreas = false; mapZIP = nil; mapListingScope = filters; mapListingSubmission += 1
+        default:
+            // A selected ZIP retains its original source-qualified vehicle search.
+            if mapZIP == nil { allAreas = true }
         }
     }
 
@@ -460,7 +477,9 @@ struct ExploreView: View {
                 Group {
                     switch landingMode {
                     case .metros: metroList
-                    case .map: MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas, searchAll: { allAreas = true })
+                    case .map: MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas,
+                                             searchAll: { allAreas = true }, listingScope: $mapListingScope,
+                                             listingSubmission: mapListingSubmission)
                     // The one market treemap: confirmed-sale dollars, makes as glass groups with
                     // their families inside, drilled in place (LedgerMap.swift + GlassTreemap.swift).
                     case .treemap: LedgerMapView()
