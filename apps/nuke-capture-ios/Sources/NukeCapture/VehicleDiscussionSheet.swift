@@ -256,9 +256,15 @@ struct VehicleDiscussionSheet: View {
 
     @ViewBuilder private func sourceSection(_ scope: ListingDiscussionScope) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(listingSource) discussion").font(.headline)
-            Text("Entries Nuke retained for this listing; some may be missing.")
-                .font(.caption).foregroundStyle(.secondary)
+            HStack(alignment: .center, spacing: 14) {
+                if let url = VehicleFirstScreen.sourceMarkURL(label: listingSource) {
+                    NukeSourceLogo(url: url, name: listingSource, height: 32, plainFallback: true)
+                }
+                EvidenceSheetHeader(eyebrow: "Listing discussion",
+                                    title: EvidenceWords.source(label: listingSource, url: scope.listingURL))
+            }
+            Text("Entries retained for this listing. Some may be missing.")
+                .font(.footnote).foregroundStyle(.secondary)
             switch source {
             case .loading:
                 ProgressView("Loading listing discussion…")
@@ -350,9 +356,14 @@ struct VehicleDiscussionSheet: View {
                         .textFieldStyle(.plain).lineLimit(1...4).submitLabel(.send)
                         .accessibilityIdentifier("discussion-composer")
                     Button { Task { await post() } } label: {
-                        if posting { ProgressView().scaleEffect(0.7) }
-                        else { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                        Group {
+                            if posting { ProgressView().scaleEffect(0.7) }
+                            else { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                        }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.glass)
                     .accessibilityLabel("Post Nuke comment")
                     .disabled(posting || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -361,7 +372,10 @@ struct VehicleDiscussionSheet: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12).background(.bar)
+        .padding(12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
     }
 
     private func loadNative(_ reader: String) async {

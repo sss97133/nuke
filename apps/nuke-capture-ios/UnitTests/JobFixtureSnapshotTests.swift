@@ -11,6 +11,8 @@ import XCTest
 
 @MainActor
 final class JobFixtureSnapshotTests: XCTestCase {
+    private let session = SessionStore()
+
     private var outputDir: URL!
 
     override func setUp() async throws {
@@ -423,7 +425,7 @@ final class JobFixtureSnapshotTests: XCTestCase {
             view
         }
         .ignoresSafeArea(edges: .top)
-        let host = UIHostingController(rootView: labelled)
+        let host = UIHostingController(rootView: labelled.environmentObject(session))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: size)

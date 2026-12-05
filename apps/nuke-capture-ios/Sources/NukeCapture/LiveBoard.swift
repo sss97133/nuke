@@ -477,9 +477,6 @@ struct FinishBoard: Equatable {
         return decodeAnalogs(res.data, vehicleId: vehicleId)
     }
 
-    static func fetchAnalogs(vehicleId: String) async -> [FinishAnalog] {
-        (try? await readAnalogs(vehicleId: vehicleId)) ?? []
-    }
 }
 
 /// A projection returned for one exact, verified auction episode. The ordinary finish board is
@@ -1763,7 +1760,7 @@ struct LiveBoardView: View {
         let est = finishBoard?.currentEstimate(for: lot.id, bid: lot.currentBid, now: ServerClock.now(now))
         let bid: Double? = lot.currentBid.flatMap { $0.isFinite ? $0 : nil }
         NukeVehicleCard(size: .board, photoURL: Self.heroURL(lot.imageUrl), maxPixel: Self.heroMaxPixel,
-                        name: lot.headline,
+                        name: lot.headline, year: lot.year, make: lot.make, model: lot.model,
                         price: bid.map { NukeCardPrice(label: lot.noReserve ? "Bid · no reserve" : "Bid",
                                                        amount: Self.bidNumber($0)) },
                         vehicleId: lot.vehicleUUID?.uuidString,
@@ -1830,101 +1827,132 @@ struct HeatReadingSheet: View {
     let heat: LiveAuction.Heat?
     var finishEstimate: FinishEstimate? = nil
     let now: Date
-    /// Explore's bid door opens this sheet from a card that already shows the bid and time left; it
-    /// leaves that line out so the sheet only adds what the card could not say.
     var showsCurrentBid = true
-    /// Set when the estimate is the listing's own (the episode reader's): the sheet shows the analogs that reader
-    /// returned and does not call the estimate vehicle-level. Nil is the vehicle-keyed estimate.
+    /// When the listing reader supplies analogs, keep that exact auction's comparisons.
     var listingBoundAnalogs: [FinishAnalog]? = nil
-    @State private var analogs: [FinishAnalog] = []
-    @State private var loadedAnalogs = false
+    @State private var analogs: [FinishAnalog]?
+    @State private var analogsFailed = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("The reading") {
-                    if showsCurrentBid {
-                        line("Current bid", "\(LiveBoardView.bidNumber(lot.currentBid)) · \(lot.endsAtDate.map { LiveBoardView.remaining($0, now: now) } ?? "close unknown")")
-                    }
-                    if let est = finishEstimate {
-                        line("Expected finish\(est.model.map { " (Model \($0))" } ?? "")", "\(LiveBoardView.bidNumber(est.estimate)) (80% interval \(LiveBoardView.bidNumber(est.low))–\(LiveBoardView.bidNumber(est.high))\(est.grade.map { " · grade \($0)" } ?? ""))")
-                        if listingBoundAnalogs == nil {
-                            Text("Vehicle-level estimate; its match to this auction is unconfirmed.")
-                                .font(.footnote).foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    VehiclePopupIdentity(item: .from(lot))
+                    VStack(alignment: .leading, spacing: 10) {
+                        if showsCurrentBid {
+                            line("Current bid", LiveBoardView.bidNumber(lot.currentBid))
+                            if let close = lot.endsAtDate {
+                                Text(LiveBoardView.remaining(close, now: now)).font(.subheadline).foregroundStyle(.secondary)
+                            }
                         }
-                        if let sentence = est.sentence {
-                            line("Calibration", sentence)
-                        }
-                        if let through = est.compsThrough {
-                            line("Comps through", through)
+                        if let url = WebLink.url(lot.listingUrl) {
+                            Link(destination: url) { Label("Open auction listing", systemImage: "arrow.up.right.square") }
+                                .buttonStyle(.glass)
                         }
                     }
-                    if let b = lot.band {
-                        line("Comparable sales", "\(b.comps.formatted()) on its BaT model page, weighted toward the same version, year, mileage and gearbox")
-                        line("Their middle", "\(LiveBoardView.bidNumber(b.p50)) (80% range \(LiveBoardView.bidNumber(b.p10))–\(LiveBoardView.bidNumber(b.p90)))")
+                    if let estimate = finishEstimate {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Finish estimate").font(.headline).accessibilityAddTraits(.isHeader)
+                            line("Expected finish", LiveBoardView.bidNumber(estimate.estimate))
+                            line("80% interval", LiveBoardView.bidNumber(estimate.low) + " – " + LiveBoardView.bidNumber(estimate.high))
+                            if listingBoundAnalogs == nil {
+                                Text("Vehicle-level estimate. Its match to this auction is unconfirmed.")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            if let grade = estimate.grade { line("Estimate grade", grade) }
+                            if let sentence = estimate.sentence {
+                                Text(sentence).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            if let through = estimate.compsThrough { line("Sales through", ProfileClock.day(through) ?? through) }
+                            if let model = estimate.model { line("Estimation model", model) }
+                        }
+                    }
+                    if let band = lot.band {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Comparable sales").font(.headline).accessibilityAddTraits(.isHeader)
+                            Text("\(band.comps.formatted()) Bring a Trailer model-page sales, weighted by version, year, mileage and transmission.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            line("Median price", LiveBoardView.bidNumber(band.p50))
+                            line("Middle 80%", LiveBoardView.bidNumber(band.p10) + " – " + LiveBoardView.bidNumber(band.p90))
+                            if let bid = lot.currentBid, bid > band.p90 {
+                                Text("The current bid exceeds the 90th percentile of these sales.").font(.subheadline)
+                            }
+                        }
                     }
                     if let heat {
-                        line("Typical bid now", "about \(LiveBoardView.bidNumber(LiveBoardView.about(heat.typicalNow))): with this much time left, cars at this price are usually bid to about \(Int((heat.share * 100).rounded()))% of their final")
-                        line("This bid", "\(LiveBoardView.multiple(heat.ratio)) typical")
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Bidding pace").font(.headline).accessibilityAddTraits(.isHeader)
+                            line("Typical bid now", LiveBoardView.bidNumber(LiveBoardView.about(heat.typicalNow)))
+                            line("Current pace", "\(LiveBoardView.multiple(heat.ratio)) typical")
+                            Text("At this stage, comparable auctions had reached about \(Int((heat.share * 100).rounded()))% of their final bid.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            DisclosureGroup("How bidding pace is measured") {
+                                Text("Hot starts at \(LiveBoardView.multiple(LiveAuction.hotAt)) the typical bid. Cold is \(LiveBoardView.multiple(LiveAuction.coldAt)) or lower. The reference is the median share of the final bid at each hour before close among sold Bring a Trailer lots in the same price tier. Pace is measured during the last \(Int(LiveAuction.heatMaxHours)) hours.")
+                                    .font(.subheadline).foregroundStyle(.secondary).padding(.top, 6)
+                            }
+                        }
                     }
-                }
-                if !analogs.isEmpty {
-                    Section("Comparable finish analogs") {
-                        ForEach(analogs) { a in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(a.title)
-                                    .font(.footnote.weight(.medium))
-                                HStack(spacing: 8) {
-                                    if let bid = a.bid {
-                                        Text("Bid at same mark: \(LiveBoardView.bidNumber(bid))")
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Comparable auctions").font(.headline).accessibilityAddTraits(.isHeader)
+                        if let analogs = listingBoundAnalogs ?? analogs {
+                            if analogs.isEmpty {
+                                Text("No comparable auctions were returned for this estimate.").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            ForEach(analogs) { analog in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    if let url = WebLink.url(analog.url) {
+                                        Link(destination: url) {
+                                            Label(analog.title, systemImage: "arrow.up.right.square")
+                                                .font(.subheadline.weight(.semibold))
+                                        }
+                                        .buttonStyle(.glass)
+                                    } else {
+                                        Text(analog.title).font(.subheadline.weight(.semibold))
                                     }
-                                    if let result = a.recordedResult {
-                                        Text(result)
-                                            .font(.caption2.monospaced().weight(.semibold))
-                                    }
-                                    if let closed = a.closed {
-                                        Text(closed)
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
+                                    if let bid = analog.bid { line("Bid at the same point", LiveBoardView.bidNumber(bid)) }
+                                    if let result = analog.recordedResult { Text(result).font(.subheadline) }
+                                    if let closed = analog.closed {
+                                        Text(ProfileClock.day(closed) ?? closed).font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
+                                Divider()
                             }
-                            .padding(.vertical, 2)
+                        } else if analogsFailed {
+                            Text("Comparable auctions couldn’t be loaded.").font(.subheadline).foregroundStyle(.secondary)
+                            Button("Try again") { Task { await loadAnalogs() } }.buttonStyle(.glass)
+                        } else {
+                            ProgressView("Reading comparable auctions…")
                         }
                     }
                 }
-                if let b = lot.band, let bid = lot.currentBid, bid > b.p90 {
-                    Section {
-                        Text("The bid already tops 90% of those sales: this car is bringing more than its model page usually does (a rarer version, very low miles, or prices that have risen since).")
-                            .font(.footnote)
-                    }
-                }
-                Section {
-                    Text("Hot is \(LiveBoardView.multiple(LiveAuction.hotAt)) the typical bid or more; cold is \(LiveBoardView.multiple(LiveAuction.coldAt)) or less. The curve is the median share of the final price bid at each hours-left mark, per price tier, from sold BaT lots; past \(Int(LiveAuction.heatMaxHours)) hours left there is no verdict.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .navigationTitle(lot.headline)
+            .navigationTitle("Auction reading")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task {
-                guard !loadedAnalogs else { return }
-                loadedAnalogs = true
-                if let listingBoundAnalogs { analogs = listingBoundAnalogs; return }
-                analogs = await FinishBoard.fetchAnalogs(vehicleId: lot.id)
+            .task(id: listingBoundAnalogs == nil ? lot.id : nil) {
+                if listingBoundAnalogs == nil { await loadAnalogs() }
             }
         }
+        .presentationDragIndicator(.visible)
     }
 
     private func line(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label.uppercased()).font(.caption2.monospaced()).foregroundStyle(.secondary)
-            Text(value).font(.footnote)
+        LabeledContent(label, value: value).font(.subheadline).monospacedDigit()
+    }
+
+    private func loadAnalogs() async {
+        analogs = nil
+        analogsFailed = false
+        do {
+            let rows = try await FinishBoard.readAnalogs(vehicleId: lot.id)
+            guard !Task.isCancelled else { return }
+            analogs = rows
+        } catch {
+            if !Task.isCancelled { analogsFailed = true }
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -1947,7 +1975,11 @@ struct SaleRosterSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Text("\(sale.starts_on) → \(sale.ends_on)").font(.caption.monospaced())
+                    if VehicleFirstScreen.sourceMarkURL(label: AuctionCalendar.houseName(sale.house)) != nil {
+                        VehicleSourceMark(label: AuctionCalendar.houseName(sale.house))
+                    }
+                    EvidenceSheetHeader(eyebrow: AuctionCalendar.houseName(sale.house), title: sale.sale_name,
+                                        detail: "\(ProfileClock.day(sale.starts_on) ?? sale.starts_on) – \(ProfileClock.day(sale.ends_on) ?? sale.ends_on)")
                     Text("\(AuctionCalendar.saleTimer(startsOn: sale.starts_on, endsOn: sale.ends_on)) · \(AuctionCalendar.updatedAgo(sale.updated_at))")
                         .font(.caption).foregroundStyle(.secondary)
                     if let location = sale.location { Text(location).font(.caption) }
@@ -1970,7 +2002,7 @@ struct SaleRosterSheet: View {
                 if let total = roster.total {
                     Section {
                         if roster.rows.isEmpty {
-                            Text("No lot of this sale has landed in this read.").font(.footnote)
+                            Text("No vehicle lots are available for this sale.").font(.footnote)
                         }
                         ForEach(roster.rows) { lot in
                             SaleRosterLotRow(lot: lot, house: sale.house)
@@ -1980,9 +2012,9 @@ struct SaleRosterSheet: View {
                             .textCase(nil)
                     } footer: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Lot read model built \(ProfileClock.day(roster.builtAt) ?? "at an unrecorded time"). Earlier records are live reads for each page, up to five per lot; they are not price comparables.")
+                            Text("Roster updated \(ProfileClock.day(roster.builtAt) ?? "at an unknown time"). Each lot may include up to five earlier records for that vehicle.")
                             if roster.continuationUnavailable {
-                                Text("The reader could not establish the remaining page. The roster above is incomplete; refresh to try again.")
+                                Text("The roster is incomplete. Refresh to check for more lots.")
                             }
                         }
                     }
@@ -1992,7 +2024,7 @@ struct SaleRosterSheet: View {
                         Text(failure).font(.footnote).foregroundStyle(.secondary)
                         Button(refreshRequired ? "Refresh roster" : "Retry roster page") {
                             Task { await load(offset: refreshRequired ? 0 : failedOffset) }
-                        }.disabled(loading)
+                        }.buttonStyle(.glass).disabled(loading)
                     }
                 }
                 if loading {
@@ -2006,11 +2038,11 @@ struct SaleRosterSheet: View {
                     }
                 } else if let offset = roster.nextOffset, failure == nil {
                     Section {
-                        Button("More lots") { Task { await load(offset: offset) } }
+                        Button("More lots") { Task { await load(offset: offset) } }.buttonStyle(.glass)
                     }
                 }
             }
-            .navigationTitle("\(AuctionCalendar.houseName(sale.house)) · \(sale.sale_name)")
+            .navigationTitle("Sale roster")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -2071,7 +2103,7 @@ private struct SaleRosterLotRow: View {
                                 onDrill: sourceAction(AuctionCalendar.houseLink(house: house, value: lot.source_url)))
             }
             if let source = AuctionCalendar.houseLink(house: house, value: lot.source_url) {
-                Link("\(AuctionCalendar.houseName(house)) lot page", destination: source).font(.caption)
+                Link("\(AuctionCalendar.houseName(house)) lot page", destination: source).buttonStyle(.glass)
             }
             if let prior = lot.prior, !prior.isEmpty {
                 ForEach(Array(prior.enumerated()), id: \.offset) { _, result in
@@ -2096,7 +2128,8 @@ private struct SaleRosterLotRow: View {
             guard let url = URL(string: raw), url.scheme == "https", url.user == nil, url.password == nil else { return nil }
             return NukeImage.thumb(raw, width: 200)
         }
-        return NukeVehicleCard(size: .row, photoURL: photo, maxPixel: 200, name: lot.title, vehicleId: lot.vehicleUUID?.uuidString,
+        return NukeVehicleCard(size: .row, photoURL: photo, maxPixel: 200, name: lot.title,
+                               year: lot.year, make: lot.make, model: lot.model, vehicleId: lot.vehicleUUID?.uuidString,
                                showsChevron: lot.vehicleUUID != nil)
     }
 
@@ -2141,22 +2174,19 @@ private struct MarketSourceIdentity: View {
     let source: SourcesBoardData.SourceRow
 
     var body: some View {
-        HStack(spacing: 10) {
-            if let logo = source.logoUrl, let url = URL(string: logo) {
-                CachedAsyncImage(url: url, maxPixel: 160) { image in
-                    image.resizable().scaledToFit()
-                } placeholder: { Color.clear }
-                .frame(width: 64, height: 30)
-                .background(Color.white)
-                .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 8) {
+            if let url = WebLink.url(source.logoUrl) {
+                NukeSourceLogo(url: url, name: source.shortName, height: 36, plainFallback: true)
+                    .font(.title3.weight(.semibold))
+            } else {
+                Text(source.shortName).font(.title3.weight(.semibold))
             }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(source.shortName).font(.subheadline.weight(.semibold))
-                if let type = source.typeLabel {
-                    Text(type).font(.caption).foregroundStyle(.secondary)
-                }
+            if let type = source.typeLabel {
+                Text(type).font(.subheadline).foregroundStyle(.secondary)
             }
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -2183,7 +2213,7 @@ struct SourceLandingSheet: View {
                 if let detail {
                     Section {
                         if detail.recent.isEmpty {
-                            Text("No retained records returned in this read.")
+                            Text("No vehicle records are available for this source.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         ForEach(detail.recent) { event in
@@ -2200,11 +2230,14 @@ struct SourceLandingSheet: View {
                                         .font(.caption2).foregroundStyle(.secondary)
                                 }
                                 if let url = event.openableURL {
-                                    DisclosureGroup("Source") {
-                                        if let title = event.title, !title.isEmpty, title != event.headline {
-                                            Text(title).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                        Link("Original source record", destination: url).font(.caption)
+                                    Link(destination: url) {
+                                        Label("Original source record", systemImage: "arrow.up.right")
+                                    }
+                                    .buttonStyle(.glass)
+                                }
+                                if let title = NukeDisplay.text(event.title), title != event.headline {
+                                    DisclosureGroup("Original record title") {
+                                        Text(title).font(.caption).foregroundStyle(.secondary)
                                     }
                                     .font(.caption)
                                 }
@@ -2220,7 +2253,7 @@ struct SourceLandingSheet: View {
                     Section {
                         if detailFailed {
                             Text("Source records could not be read.").font(.footnote)
-                            Button("Retry source records") { Task { await loadDetail() } }
+                            Button("Retry source records") { Task { await loadDetail() } }.buttonStyle(.glass)
                         } else {
                             HStack(spacing: 8) {
                                 ProgressView()
@@ -2235,7 +2268,7 @@ struct SourceLandingSheet: View {
                     }
                 }
             }
-            .navigationTitle(sourceRow.shortName)
+            .navigationTitle("Source records")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await loadDetail() }
@@ -2250,12 +2283,20 @@ struct SourceLandingSheet: View {
 
     private func recordIdentity(_ event: SourceLandingDetail.RecentEvent) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(event.headline).font(.subheadline.weight(.semibold))
+            recordTitle(event)
+                .font(.subheadline.weight(.semibold))
+            Text(EvidenceWords.marketRecord(type: event.eventType, status: event.eventStatus))
+                .font(.caption).foregroundStyle(.secondary)
             Text(event.recordDateLabel).font(.caption).foregroundStyle(.secondary)
-            let kind = [event.eventType, event.eventStatus].compactMap { $0?.replacingOccurrences(of: "_", with: " ") }.joined(separator: " · ")
-            if !kind.isEmpty { Text(kind).font(.caption2).foregroundStyle(.secondary) }
-            if let lot = event.lot { Text("Lot \(lot)").font(.caption2.monospaced()).foregroundStyle(.secondary) }
+            if let lot = event.lot {
+                Text("Lot \(lot)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private func recordTitle(_ event: SourceLandingDetail.RecentEvent) -> some View {
+        NukeVehicleCard(size: .searchRecord, name: event.headline, year: event.year,
+                        make: event.make, model: event.model, vehicleId: event.vehicleUUID?.uuidString)
     }
 
     @ViewBuilder private var coverageInfo: some View {
@@ -2289,7 +2330,7 @@ struct SourceLandingSheet: View {
                 Spacer()
                 metricCell(label: "7d", value: (detail?.landed7 ?? sourceRow.landed7).formatted())
             }
-            Text("Read \(ProfileClock.Absolute(detail?.asOf))").font(.caption2).foregroundStyle(.secondary)
+            Text("Updated \(ProfileClock.Absolute(detail?.asOf))").font(.caption).foregroundStyle(.secondary)
             if let detail {
                 ForEach(detail.recent) { event in
                     VStack(alignment: .leading, spacing: 2) {
@@ -2312,4 +2353,33 @@ struct SourceLandingSheet: View {
         }
     }
 
+}
+
+
+extension EvidenceWords {
+    static func marketRecord(type: String?, status: String?) -> String {
+        let kind: String
+        switch type?.lowercased() {
+        case "auction": kind = "Auction"
+        case "classified", "listing", "asking_price": kind = "Listing"
+        case "sale", "sold": kind = "Sale record"
+        case "inventory", "for_sale": kind = "Inventory listing"
+        case "consignment", "consigned": kind = "Consignment"
+        case "dealer": kind = "Dealer record"
+        default: kind = "Source record"
+        }
+        let state: String
+        switch status?.lowercased() {
+        case "sold": state = "Sold"
+        case "active", "live": state = "Active"
+        case "upcoming", "scheduled": state = "Upcoming"
+        case "ended", "completed", "closed": state = "Ended"
+        case "no_sale", "not_sold", "reserve_not_met": state = "Unsold"
+        case "withdrawn", "removed": state = "Withdrawn"
+        case "pending": state = "Pending"
+        case nil: return kind
+        default: state = "Status unavailable"
+        }
+        return "\(kind) · \(state)"
+    }
 }

@@ -52,6 +52,9 @@ targets:
       # US county polygons (FIPS-keyed GeoJSON) for the market choropleth map.
       - path: Resources
         buildPhase: resources
+      # Use the same attributed period reference catalogue as the web profile.
+      - path: ../../nuke_frontend/public/stacks/makes/vehicle-identities.json
+        buildPhase: resources
       # The two auction venues with public source links in the ZIP browse reader.
       - path: ../../nuke_frontend/public/source-logos/bat.png
         buildPhase: resources

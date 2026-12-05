@@ -16,6 +16,14 @@ enum VehicleIdentity {
         var all: [String] { primary + differentiators }
     }
 
+    /// A mark can replace only the leading, whole model name in a visible label.
+    static func modelSuffix(in title: String, after model: String) -> String? {
+        guard !model.isEmpty, let match = title.range(of: model, options: [.anchored, .caseInsensitive]) else { return nil }
+        let tail = title[match.upperBound...]
+        guard tail.isEmpty || tail.first?.isWhitespace == true else { return nil }
+        return tail.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func tokens(_ s: IdentitySource) -> Tokens {
         tokens(year: s.year, make: s.make, model: s.model, normalizedModel: s.normalized_model, series: s.series,
                trim: s.trim, transmission: s.transmission, transmissionModel: s.transmission_model)
@@ -25,7 +33,9 @@ enum VehicleIdentity {
                        transmission: String?, transmissionModel: String?, maxDifferentiators: Int = 3) -> Tokens {
         let mk = (make ?? "").trimmingCharacters(in: .whitespaces)
         let modelSource = (normalizedModel?.isEmpty == false ? normalizedModel : model) ?? ""
-        let modelTok = sanitize(modelSource, year: year, make: mk)
+        let family = sanitize(modelSource, year: year, make: mk)
+        let recorded = sanitize(model, year: year, make: mk)
+        let modelTok = modelSuffix(in: recorded, after: family) != nil ? recorded : family
         let seriesTok = sanitize(series, year: year, make: mk)
         let trimTok = sanitize(trim, year: year, make: mk)
         var primary: [String] = []

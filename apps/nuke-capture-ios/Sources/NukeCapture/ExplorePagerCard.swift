@@ -264,7 +264,8 @@ struct ExplorePagerCard: View {
             .contextMenu { menu } preview: {
                 // What the long press lifts: the same card at tile size.
                 NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(item.image, width: 800), maxPixel: 1000,
-                                name: item.title, detail: item.subtitle)
+                                name: item.title, year: item.year, make: item.make, model: item.model,
+                                detail: item.subtitle, vehicleId: item.vehicleId?.uuidString)
                     .padding(NukeSpace.md)
                     .frame(width: 320)
                     .onAppear { record(.press) }
@@ -420,7 +421,7 @@ struct ExplorePagerCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
-            NukeVehicleCard(size: .feed, name: item.title, year: item.year, make: item.make,
+            NukeVehicleCard(size: .feed, name: item.title, year: item.year, make: item.make, model: item.model,
                             detail: item.location, vehicleId: item.vehicleId?.uuidString, showsClaims: true,
                             media: AnyView(VStack(spacing: NukeSpace.sm) { pager; indicator }),
                             onOpen: openProfile) {

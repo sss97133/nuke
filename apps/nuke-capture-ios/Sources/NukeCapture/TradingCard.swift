@@ -28,6 +28,8 @@ struct CardFace: Decodable, Equatable, Sendable {
         /// "record" (the vehicle row) or "listing" (the seller's claim, vehicle_card_claims).
         var field: String? = nil
         var basis: String? = nil
+        /// Listing reports are vehicle-scoped; the card does not imply the current lot made this claim.
+        var presentationLabel: String { basis == "listing" ? "\(label) report" : label }
     }
 
     let vehicleId: UUID
@@ -180,26 +182,38 @@ struct CardFace: Decodable, Equatable, Sendable {
 final class VehicleBatchRead<Row: Decodable & Sendable> {
     private let rpc: String
     private let key: (Row) -> UUID
+    private let batchSize: Int
+    private let cacheLifetime: TimeInterval
+    private let cacheCapacity: Int
+    private let scopeIsCurrent: () -> Bool
     private var cache: [String: (row: Row?, at: Date)] = [:]
     private var waiting: [String: [CheckedContinuation<Row?, Never>]] = [:]
+    private var inFlight: [String: [CheckedContinuation<Row?, Never>]] = [:]
     private var flushing = false
 
-    init(rpc: String, key: @escaping (Row) -> UUID) {
+    init(rpc: String, batchSize: Int = 200, cacheLifetime: TimeInterval = 3600, cacheCapacity: Int = 2000,
+         scopeIsCurrent: @escaping () -> Bool = { true }, key: @escaping (Row) -> UUID) {
         self.rpc = rpc
+        self.batchSize = batchSize
+        self.cacheLifetime = cacheLifetime
+        self.cacheCapacity = cacheCapacity
+        self.scopeIsCurrent = scopeIsCurrent
         self.key = key
     }
 
-    func row(_ vehicleId: String?, maxAge: TimeInterval = 3600) async -> Row? {
-        guard let vehicleId, let uuid = UUID(uuidString: vehicleId) else { return nil }
+    func row(_ vehicleId: String?, maxAge: TimeInterval? = nil) async -> Row? {
+        guard scopeIsCurrent(), let vehicleId, let uuid = UUID(uuidString: vehicleId) else { return nil }
         let id = uuid.uuidString.lowercased()
-        if let hit = cache[id], hit.at.timeIntervalSinceNow > -maxAge { return hit.row }
+        let permittedAge = min(maxAge ?? cacheLifetime, cacheLifetime)
+        if permittedAge > 0, let hit = cache[id], hit.at.timeIntervalSinceNow > -permittedAge {
+            return hit.row
+        }
         return await withCheckedContinuation { k in
-            waiting[id, default: []].append(k)
-            guard !flushing else { return }
-            flushing = true
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(40))
-                await self.flush()
+            if inFlight[id] != nil {
+                inFlight[id, default: []].append(k)
+            } else {
+                waiting[id, default: []].append(k)
+                schedule()
             }
         }
     }
@@ -207,24 +221,27 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
     /// The row already read for this car, with no wait: a card that scrolls in after its page was prefetched draws
     /// its final face on its first frame instead of drawing bare and redrawing when the task answers.
     func cached(_ vehicleId: String?) -> Row? {
-        guard let vehicleId, let uuid = UUID(uuidString: vehicleId),
-              let hit = cache[uuid.uuidString.lowercased()], hit.at.timeIntervalSinceNow > -3600 else { return nil }
+        guard scopeIsCurrent(), let vehicleId, let uuid = UUID(uuidString: vehicleId),
+              let hit = cache[uuid.uuidString.lowercased()], hit.at.timeIntervalSinceNow > -cacheLifetime else { return nil }
         return hit.row
     }
 
     /// Reads ids before their cards ask (the feed's next page), in the same batched RPC; never waits and never
     /// re-reads an id that is cached or already in flight.
     func prefetch(_ vehicleIds: [String]) {
-        var added = false
+        guard scopeIsCurrent() else { return }
         for raw in vehicleIds {
             guard let uuid = UUID(uuidString: raw) else { continue }
             let id = uuid.uuidString.lowercased()
-            if let hit = cache[id], hit.at.timeIntervalSinceNow > -3600 { continue }
-            if waiting[id] != nil { continue }
+            if let hit = cache[id], hit.at.timeIntervalSinceNow > -cacheLifetime { continue }
+            if waiting[id] != nil || inFlight[id] != nil { continue }
             waiting[id] = []
-            added = true
         }
-        guard added, !flushing else { return }
+        schedule()
+    }
+
+    private func schedule() {
+        guard !waiting.isEmpty, !flushing else { return }
         flushing = true
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(40))
@@ -233,28 +250,47 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
     }
 
     private func flush() async {
-        let batch = waiting
+        inFlight = waiting
         waiting = [:]
-        flushing = false
-        let ids = Array(batch.keys)
+        let ids = Array(inFlight.keys)
         var found: [String: Row] = [:]
         var read = Set<String>()
-        for start in stride(from: 0, to: ids.count, by: 200) {
-            let chunk = Array(ids[start..<min(start + 200, ids.count)])
+        var invalidated = false
+        for start in stride(from: 0, to: ids.count, by: batchSize) {
+            guard scopeIsCurrent() else {
+                invalidated = true
+                break
+            }
+            let chunk = Array(ids[start..<min(start + batchSize, ids.count)])
             do {
                 let rows: [Row] = try await SupabaseService.client
                     .rpc(rpc, params: ["p_vehicle_ids": chunk])
                     .execute().value
+                guard scopeIsCurrent() else {
+                    invalidated = true
+                    break
+                }
                 for r in rows { found[key(r).uuidString.lowercased()] = r }
                 read.formUnion(chunk)
             } catch { continue }
         }
-        if cache.count > 2000 { cache.removeAll() }
-        for (id, ks) in batch {
-            let r = found[id]
-            if read.contains(id) { cache[id] = (r, .now) }
-            for k in ks { k.resume(returning: r) }
+        let acceptResults = !invalidated && scopeIsCurrent()
+        let now = Date()
+        cache = cache.filter { now.timeIntervalSince($0.value.at) < cacheLifetime }
+        for (id, continuations) in inFlight {
+            let row = acceptResults ? found[id] : nil
+            if acceptResults, read.contains(id) { cache[id] = (row, now) }
+            for continuation in continuations { continuation.resume(returning: row) }
         }
+        if cache.count > cacheCapacity {
+            let overflow = cache.count - cacheCapacity
+            for (id, _) in cache.sorted(by: { $0.value.at < $1.value.at }).prefix(overflow) {
+                cache.removeValue(forKey: id)
+            }
+        }
+        inFlight = [:]
+        flushing = false
+        schedule()
     }
 }
 
@@ -523,6 +559,20 @@ struct TradingCard<Art: View>: View {
     }
 
     var body: some View {
+        let item = print.item
+        let subject = VehicleIdentityArtwork.Subject(vehicleID: item.vehicleId?.uuidString,
+                                                     year: item.year, make: item.make, model: item.model)
+        if subject.vehicleID != nil, subject.year != nil,
+           NukeDisplay.text(subject.make) != nil, NukeDisplay.text(subject.model) != nil {
+            VehicleIdentityArtworkReader(subject: subject, batch: true) { artwork in
+                face(artwork: artwork)
+            }
+        } else {
+            face(artwork: subject.unlinkedArtwork)
+        }
+    }
+
+    private func face(artwork: VehicleIdentityArtwork?) -> some View {
         Color.clear
             .aspectRatio(63.0 / 88.0, contentMode: .fit)
             .overlay {
@@ -535,7 +585,7 @@ struct TradingCard<Art: View>: View {
                                       openURL: { openURL($0) },
                                       onZone: { tap in withAnimation(ExploreGlassMotion.curve) { openZone = tap } },
                                       frame: frame, onWhy: onWhy, marks: marks, engagement: engagement,
-                                      palettes: palettes, venueInks: venueInks, density: density, cohort: cohort)
+                                      palettes: palettes, venueInks: venueInks, density: density, cohort: cohort, identityArtwork: artwork)
                     // The art slot: every photo in it follows the art zone's doctrine (fit: whole, on the stock).
                     let slot = AnyView(art().cardArt(artFit, stock: frame.stock(venue: CardVenueInks.ink(for: print.item, in: venueInks))))
                     VStack(spacing: 0) {
@@ -571,6 +621,10 @@ struct TradingCard<Art: View>: View {
                                                   return z == "state" ? NukeDisplay.joined([print.face?.kindLine, mark?.label]) : print.zoneValue(z)
                                               }, mark: mark,
                                               sourceLink: tap.zone == "set" ? print.productionURL : nil,
+                                              listingURL: print.item.link,
+                                              identitySubject: .init(vehicleID: print.item.vehicleId?.uuidString,
+                                                                     year: print.item.year, make: print.item.make,
+                                                                     model: print.item.model),
                                               imprintCredit: credit, printIssue: issue) {
                                     withAnimation(ExploreGlassMotion.curve) { openZone = nil }
                                 }
@@ -637,6 +691,7 @@ struct CardKit {
     var density: CardDensity.Rules = CardDensity.builtIn
     /// card_cohort: the car's cohort label, cabinet and earned dress; nil until read, or when not yet folded.
     var cohort: CardCohort? = nil
+    var identityArtwork: VehicleIdentityArtwork? = nil
 
     func mm(_ v: CGFloat) -> CGFloat { v * u }
 
@@ -706,7 +761,7 @@ struct CardKit {
                 ForEach(facts, id: \.label) { s in
                     zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: mm(0.6)) {
                         // The frame's own spec type: caps and expanded, or (arcane) its serif rules text.
-                        Text(serif ? s.label : s.label.uppercased())
+                        Text(serif ? s.presentationLabel : s.presentationLabel.uppercased())
                             .font(serif ? font(labelSize, .semibold, .serif) : font(labelSize, .black, width: .expanded))
                             .foregroundStyle(label)
                         Text(s.value)
@@ -977,18 +1032,10 @@ private struct CreatureFrame: View {
                         .lineLimit(1).fixedSize())
                         .accessibilityLabel(Text("\(h.label) \(h.value)"))
                     }
-                    if k.prints("make") {
-                        // The type badge: the make's ink, its initial, raised; it opens the make.
-                        k.zone("make", ZStack {
-                            Circle().fill(RadialGradient(colors: [p.ink.mix(with: .white, by: 0.25), p.ink.mix(with: .black, by: 0.3)],
-                                                         center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: k.mm(3)))
-                                .printInk(k, mottle: 0.02, tooth: 0.03, seed: 4)
-                            Text(String((p.make ?? "?").prefix(1))).font(k.font(2.2, .black, .rounded)).foregroundStyle(.white)
-                        }
-                        .frame(width: k.mm(5), height: k.mm(5))
-                        .overlay(CardBevel(shape: Circle(), u: k.u, raised: true, keyline: CardInk.black.opacity(0.7), depth: 0.3))
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Text(p.makeName ?? "Make")))
+                    if k.prints("make"), let make = p.make {
+                        k.makeMark(make, height: 3.2, maxWidth: 12)
+                            .font(k.font(1.7, .bold, .rounded))
+                            .foregroundStyle(CardInk.black)
                     }
                 }
                 .frame(minHeight: k.mm(5))
@@ -1082,7 +1129,7 @@ private struct CreatureFrame: View {
     private func nameLine(_ p: TradingCardPrint, size: CGFloat, lines: Int) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
             if let y = p.year { Text(y).font(k.font(size * 0.7, .heavy, .rounded)).monospacedDigit().fixedSize() }
-            Text(p.name).font(k.font(size, .heavy, .rounded)).lineLimit(lines)
+            k.modelName(p.name, height: size).font(k.font(size, .heavy, .rounded)).lineLimit(lines)
                 .fixedSize(horizontal: lines == 1, vertical: true)
         }
     }
@@ -1120,7 +1167,7 @@ private struct CreatureFrame: View {
             ForEach(Array(bar.enumerated()), id: \.offset) { i, s in
                 if i > 0 { Rectangle().fill(CardInk.black.opacity(0.22)).frame(width: max(0.5, k.mm(0.12))).padding(.vertical, k.mm(0.8)) }
                 k.zone(CardFace.zone(of: s), stat: s, VStack(spacing: 0) {
-                    Text(s.label.lowercased()).font(k.font(1.1, .heavy))
+                    Text(s.presentationLabel.lowercased()).font(k.font(1.1, .heavy))
                         .foregroundStyle(CardInk.black.opacity(0.55)).lineLimit(1).minimumScaleFactor(0.8)
                     Text(s.value).font(k.font(1.35, .bold)).lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1313,10 +1360,17 @@ private struct BattleFrame: View {
     private func nameBanner(_ p: TradingCardPrint, metal: CardMetal, ink: Color) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             k.name(
-                OutlinedText(text: p.name.uppercased(), font: k.font(3.4, .black, width: .condensed, italic: true),
-                             stroke: CardInk.black, width: 1.2)
-                    .lineLimit(1).minimumScaleFactor(0.5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if k.identityArtwork?.model != nil {
+                        k.modelName(p.name.uppercased(), height: 3.4)
+                            .font(k.font(3.4, .black, width: .condensed, italic: true))
+                    } else {
+                        OutlinedText(text: p.name.uppercased(), font: k.font(3.4, .black, width: .condensed, italic: true),
+                                     stroke: CardInk.black, width: 1.2)
+                    }
+                }
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .frame(maxWidth: .infinity, alignment: .leading)
             )
             HStack(spacing: k.mm(1)) {
                 if let y = p.year { k.name(Text(y)).accessibilityHidden(true) }
@@ -1379,7 +1433,7 @@ private struct BattleFrame: View {
                                 if r * 2 + c < specs.count {
                                     let s = specs[r * 2 + c]
                                     k.zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.6)) {
-                                        Text(s.label.uppercased()).font(k.font(1.3, .black, width: .expanded))
+                                        Text(s.presentationLabel.uppercased()).font(k.font(1.3, .black, width: .expanded))
                                             .foregroundStyle(metal.hi.opacity(0.85)).lineLimit(1).fixedSize()
                                         Text(s.value).font(k.font(1.55, .semibold, width: .condensed))
                                             .foregroundStyle(.white.opacity(0.9))
@@ -1522,7 +1576,7 @@ private struct StagesFrame: View {
         HStack(spacing: k.mm(1.2)) {
             k.name(
                 VStack(alignment: .leading, spacing: -k.mm(0.2)) {
-                    Text(p.name.uppercased())
+                    k.modelName(p.name.uppercased(), height: 3.0)
                         .font(k.font(3.0, .heavy, width: .condensed, italic: true))
                         .lineLimit(1).minimumScaleFactor(0.55)
                     if let y = p.year {
@@ -1608,7 +1662,7 @@ private struct StagesFrame: View {
         VStack(spacing: k.mm(0.5)) {
             ForEach(Array(specs.enumerated()), id: \.offset) { _, s in
                 k.zone(CardFace.zone(of: s), stat: s, VStack(spacing: 0) {
-                    Text(s.label.uppercased()).font(k.font(1.1, .black, width: .expanded))
+                    Text(s.presentationLabel.uppercased()).font(k.font(1.1, .black, width: .expanded))
                         .foregroundStyle(metal.hi.opacity(0.85)).lineLimit(1).minimumScaleFactor(0.6)
                     Text(s.value).font(k.font(1.45, .bold, width: .condensed)).foregroundStyle(.white)
                         .lineLimit(3).minimumScaleFactor(0.6).multilineTextAlignment(.center)
@@ -1668,7 +1722,7 @@ private struct StagesFrame: View {
                                 if r * 2 + c < rest.count {
                                     let s = rest[r * 2 + c]
                                     k.zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.6)) {
-                                        Text(s.label.uppercased()).font(k.font(1.25, .black, width: .expanded))
+                                        Text(s.presentationLabel.uppercased()).font(k.font(1.25, .black, width: .expanded))
                                             .foregroundStyle(ink.mix(with: .black, by: 0.35)).lineLimit(1).fixedSize()
                                         Text(s.value).font(k.font(1.55, .semibold, width: .condensed))
                                             .lineLimit(2).minimumScaleFactor(0.85)
@@ -1854,7 +1908,7 @@ private struct TechFrame: View {
     }
 
     private func nameText(_ p: TradingCardPrint, size: CGFloat, lines: Int) -> some View {
-        Text(p.name.uppercased())
+        k.modelName(p.name.uppercased(), height: size)
             .font(k.font(size, .heavy, width: .condensed))
             .lineLimit(lines)
             .fixedSize(horizontal: false, vertical: true)
@@ -1967,7 +2021,7 @@ private struct TechFrame: View {
                 HStack(spacing: k.mm(1.4)) {
                     ForEach(Array(all.prefix(n).enumerated()), id: \.offset) { _, s in
                         k.zone("specs", stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.5)) {
-                            Text(s.label.uppercased()).font(k.font(1.15, .black, width: .expanded))
+                            Text(s.presentationLabel.uppercased()).font(k.font(1.15, .black, width: .expanded))
                                 .foregroundStyle(p.ink.mix(with: .white, by: 0.5))
                             Text(s.value).font(k.font(1.4, .bold, width: .condensed)).foregroundStyle(.white)
                         }
@@ -1988,7 +2042,7 @@ private struct TechFrame: View {
         HStack(spacing: k.mm(0.6)) {
             ForEach(Array(p.cells(4, claims: 2).enumerated()), id: \.offset) { _, s in
                 k.zone(CardFace.zone(of: s), stat: s, VStack(spacing: -k.mm(0.2)) {
-                    Text(s.label.uppercased()).font(k.font(1.15, .black, width: .expanded)).foregroundStyle(p.ink.mix(with: .white, by: 0.5))
+                    Text(s.presentationLabel.uppercased()).font(k.font(1.15, .black, width: .expanded)).foregroundStyle(p.ink.mix(with: .white, by: 0.5))
                     Text(s.value).font(k.font(1.45, .bold, width: .condensed)).foregroundStyle(.white)
                         .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.center)
                 }
@@ -2039,7 +2093,7 @@ private struct HouseFrame: View {
                 PressedType(u: k.u) {
                     HStack(alignment: .firstTextBaseline, spacing: k.mm(1.4)) {
                         if let y = p.year { Text(y).font(k.font(4.2, .heavy)).monospacedDigit() }
-                        Text(p.name).font(k.font(3.3, .semibold)).lineLimit(1).minimumScaleFactor(0.55)
+                        k.modelName(p.name, height: 3.3).font(k.font(3.3, .semibold)).lineLimit(1).minimumScaleFactor(0.55)
                         Spacer(minLength: 0)
                     }
                 }
@@ -2114,7 +2168,7 @@ private struct HouseFrame: View {
                     k.zone(CardFace.zone(of: s), stat: s, VStack(spacing: 0) {
                         Text(s.value).font(k.font(2.1, .semibold)).lineLimit(1).minimumScaleFactor(0.55)
                             .foregroundStyle(CardInk.black)
-                        Text(s.label).font(k.font(1.4, .medium)).foregroundStyle(CardInk.black.opacity(0.55))
+                        Text(s.presentationLabel).font(k.font(1.4, .medium)).foregroundStyle(CardInk.black.opacity(0.55))
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(k.plate(Rectangle(), CardInk.paper.mix(with: p.ink, by: 0.07), raised: false,
@@ -2184,7 +2238,7 @@ private struct ArcaneFrame: View {
                 // The title bar: the name opens the profile, the year pip is the name's year.
                 HStack(spacing: k.mm(1)) {
                     k.name(
-                        Text(p.name).font(k.font(2.9, .bold, .serif)).lineLimit(1).minimumScaleFactor(0.55)
+                        k.modelName(p.name, height: 2.9).font(k.font(2.9, .bold, .serif)).lineLimit(1).minimumScaleFactor(0.55)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     )
                     if let y = p.shortYear { k.zone("mana", pip(y).accessibilityLabel(Text(p.year ?? y))) }
@@ -2291,7 +2345,7 @@ private struct ArcaneFrame: View {
                                 if r * cols + c < specs.count {
                                     let s = specs[r * cols + c]
                                     k.zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: k.mm(0.8)) {
-                                        Text(s.label).font(k.font(1.65, .semibold, .serif)).lineLimit(1).fixedSize()
+                                        Text(s.presentationLabel).font(k.font(1.65, .semibold, .serif)).lineLimit(1).fixedSize()
                                         Text(s.value).font(k.font(1.65, .regular, .serif)).lineLimit(2).minimumScaleFactor(0.85)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
@@ -2504,7 +2558,7 @@ private extension CardKit {
                 HStack(spacing: mm(1.4)) {
                     ForEach(Array(all.prefix(n).enumerated()), id: \.offset) { _, s in
                         zone(CardFace.zone(of: s), stat: s, HStack(alignment: .firstTextBaseline, spacing: mm(0.5)) {
-                            Text(s.label.uppercased()).font(font(size * 0.82, .black, width: .expanded)).foregroundStyle(label)
+                            Text(s.presentationLabel.uppercased()).font(font(size * 0.82, .black, width: .expanded)).foregroundStyle(label)
                             Text(s.value).font(font(size, .bold, width: .condensed)).foregroundStyle(value)
                         }
                         .fixedSize())
@@ -2596,7 +2650,7 @@ struct CardZoneList: View {
                 ForEach(rules.filter { $0.frame_key == "*" }) { r in
                     VStack(alignment: .leading, spacing: NukeSpace.xs) {
                         HStack(alignment: .firstTextBaseline) {
-                            Text(r.school_element).font(.nukeDetail.weight(.semibold))
+                            Text(CardZonePresentation.title(r.zone_key)).font(.nukeDetail.weight(.semibold))
                             Spacer()
                             Text(value(r.zone_key) ?? "Not on record").font(.nukeDetail)
                                 .foregroundStyle(value(r.zone_key) == nil ? .secondary : .primary)
@@ -2604,7 +2658,10 @@ struct CardZoneList: View {
                         }
                         Text(r.conversion).font(.nukeDetail).foregroundStyle(.secondary)
                         Text(r.reasoning).font(.nukeDetail).foregroundStyle(.secondary)
-                        Text(r.reader).font(.nukeDetail.monospaced()).foregroundStyle(.tertiary)
+                        DisclosureGroup("Technical provenance") {
+                            Text(r.reader).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                        .font(.footnote)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -2654,6 +2711,46 @@ struct CardZoneTap: Equatable, Identifiable {
     var id: String { zone + "|" + (stat?.label ?? "") }
 }
 
+/// A card's visual encoding is explained on demand; its first label names the vehicle information.
+enum CardZonePresentation {
+    static func title(_ zone: String) -> String {
+        switch CardZoneKey(rawValue: zone) {
+        case .state: return "Listing status"
+        case .name, .type: return "Vehicle identity"
+        case .figure, .level, .pt: return "Performance"
+        case .art: return "Vehicle photos"
+        case .source, .credit: return "Listing source"
+        case .move: return "Recorded price"
+        case .move2: return "Auction timing"
+        case .bar, .info, .specs: return "Configuration"
+        case .counts: return "Record coverage"
+        case .flavor: return "Vehicle context"
+        case .set: return "Model and production"
+        case .seller: return "Seller"
+        case .title: return "Title status"
+        case .cylinders: return "Engine"
+        case .analysis: return "Market comparison"
+        case .make: return "Make"
+        case .cost, .mana: return "Model year"
+        case .combo: return "Torque"
+        case .engagement: return "Activity"
+        case .imprint: return "Card design"
+        case nil: return "Vehicle detail"
+        }
+    }
+
+    static func source(_ zone: String) -> String {
+        switch CardZoneKey(rawValue: zone) {
+        case .make: return "Recorded make and market activity"
+        case .set: return "Model and production references"
+        case .state: return "Recorded listing status"
+        case .analysis: return "Comparable market records"
+        case .counts, .engagement: return "Activity in this vehicle’s record"
+        default: return "This vehicle’s record"
+        }
+    }
+}
+
 /// card_frame_zones, read once per launch and shared by every card and the gallery's list.
 @MainActor
 enum CardZoneRules {
@@ -2701,11 +2798,11 @@ struct NukeCardClaims: View {
             ForEach(facts, id: \.label) { s in
                 Button { tap = CardZoneTap(zone: CardFace.zone(of: s), stat: s) } label: {
                     HStack(alignment: .firstTextBaseline, spacing: NukeSpace.xs) {
-                        Text(s.label).foregroundStyle(.secondary)
+                        Text(s.presentationLabel).foregroundStyle(.secondary)
                         Text(s.value).foregroundStyle(.primary)
                     }
                     .lineLimit(1)
-                    .frame(minHeight: 32)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -2720,11 +2817,9 @@ struct NukeCardClaims: View {
         .sheet(item: $tap) { t in
             CardZonePanel(tap: t, frame: TradingCardFrame(rawValue: face?.frameKey ?? "") ?? .house, face: face,
                           vehicleId: UUID(uuidString: vehicleId)) { tap = nil }
-                // The panel is the sheet: its rows from the top, on the same dark material it has on a printed card.
+                // The panel follows the reader's appearance when presented outside a printed card.
                 .frame(maxHeight: .infinity, alignment: .top)
-                .presentationDetents([.fraction(0.34), .medium])
-                .presentationBackground(.regularMaterial)
-                .preferredColorScheme(.dark)
+                .presentationDetents([.medium, .large])
         }
     }
 }
@@ -2811,52 +2906,95 @@ struct CardZonePanel: View {
     var mark: CardStateMark? = nil
     /// A reader zone's own cited source (the set line's production citation), opened from the panel.
     var sourceLink: URL? = nil
+    /// Card claims are selected per vehicle, so a retained report may come from another listing.
+    var listingURL: URL? = nil
+    var identitySubject: VehicleIdentityArtwork.Subject? = nil
     var imprintCredit: CardPrintCredit? = nil
     var printIssue: CardPrintCredit.Issue? = nil
     let close: () -> Void
 
     @Environment(\.openURL) private var openURL
+    @EnvironmentObject private var session: SessionStore
     @State private var rule: CardZoneRule?
     @State private var prov: FieldProvenance?
     @State private var provFailed = false
     @State private var loaded = false
+    @State private var loadedReadKey: String?
+    @State private var fieldDrill: SpecDrill?
     /// The make zone's reader (get_make_market_stats); nil until read or when the read fails.
     @State private var makeStats: MakeMarketStats?
     /// Explore's search, when the panel sits inside Explore: a model row searches the make and model.
     @Environment(\.exploreSearch) private var exploreSearch
 
     private var source: CardZoneSource { CardZoneSource.of(tap, face: face) }
-    private var value: String? { tap.stat.map { "\($0.label) \($0.value)" } ?? printed(tap.zone) }
+    private var value: String? { tap.stat?.value ?? printed(tap.zone) }
+    private var readKey: String { "\(vehicleId?.uuidString ?? "card")|\(tap.id)|\(session.viewerId ?? "visitor")" }
+    private var currentSource: Bool { loadedReadKey == readKey && session.viewerId == SupabaseService.currentUserId }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(rule?.school_element ?? tap.zone.capitalized)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center) {
+                Text(tap.stat?.label ?? CardZonePresentation.title(tap.zone))
                     .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 8)
-                Button(action: close) { Image(systemName: "xmark").font(.footnote.weight(.semibold)) }
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.footnote.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
                     .buttonStyle(.plain)
-                    .frame(minWidth: 44, minHeight: 32, alignment: .trailing)
-                    .contentShape(Rectangle())
                     .accessibilityLabel(Text("Close"))
             }
-            Text(value ?? "Not on record")
-                .font(.headline)
-                .foregroundStyle(value == nil ? .secondary : .primary)
-                .fixedSize(horizontal: false, vertical: true)
-            // Sized to its content; scrolls only when the rule is longer than the panel's room.
-            ViewThatFits(in: .vertical) {
-                details
-                ScrollView { details }.scrollBounceBehavior(.basedOnSize)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if currentSource, prov?.withheld == true {
+                        Text("Restricted evidence").font(.title2.weight(.semibold))
+                    } else if tap.zone == "make", let value {
+                        if let identitySubject {
+                            VehicleIdentityArtworkReader(subject: identitySubject) { artwork in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    MakeIdentityView(make: value, year: identitySubject.year, height: 30, maxWidth: 230,
+                                                     artwork: artwork.make, allowsBundledFallback: artwork.allowsBundledMake)
+                                        .font(.title2.weight(.semibold))
+                                    if let url = artwork.make?.sourceURL {
+                                        Link("Artwork source", destination: url).font(.footnote).frame(minHeight: 44)
+                                    }
+                                }
+                            }
+                        } else {
+                            MakeIdentityView(make: value, height: 30, maxWidth: 230)
+                                .font(.title2.weight(.semibold))
+                        }
+                    } else {
+                        Text(value ?? "Not on record")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(value == nil ? .secondary : .primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    details
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .padding(14)
+        .padding(.horizontal, 18)
+        .padding(.bottom, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial)
-        .environment(\.colorScheme, .dark)
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("card-zone-panel")
-        .task(id: tap.id) { await load() }
+        .task(id: readKey) { await load() }
+        .onChange(of: session.viewerId) { _, _ in
+            prov = nil
+            fieldDrill = nil
+            loadedReadKey = nil
+            close()
+        }
+        .sheet(item: $fieldDrill) { drill in
+            if currentSource, let vehicleId {
+                FieldProvenanceSheet(vehicleId: vehicleId.uuidString.lowercased(), drill: drill)
+            }
+        }
     }
 
     private var details: some View {
@@ -2867,22 +3005,34 @@ struct CardZonePanel: View {
                     Label(m.label, systemImage: m.symbol).font(.footnote.weight(.semibold))
                 }
                 .accessibilityElement(children: .combine)
-                line("When", m.rule)
-                line("Why", m.reasoning)
+                DisclosureGroup("About this status") {
+                    Text(m.rule).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                    Text(m.reasoning).font(.footnote).foregroundStyle(.secondary)
+                }
+                .font(.footnote)
                 Divider()
             }
             if tap.zone == "imprint" {
                 CardImprintDetails(credit: imprintCredit, issue: printIssue)
-            } else {
+            } else if currentSource {
                 sourceBlock
+            } else {
+                ProgressView("Reading source…").controlSize(.small)
             }
             if let r = rule {
-                Divider()
-                line("Rule", r.conversion)
-                line("Why", r.reasoning)
-                Text(r.reader).font(.caption2.monospaced()).foregroundStyle(.tertiary)
+                DisclosureGroup("How this is shown") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(r.conversion).font(.footnote)
+                        Text(r.reasoning).font(.footnote).foregroundStyle(.secondary)
+                        DisclosureGroup("Technical provenance") {
+                            Text(r.reader).font(.caption.monospaced()).textSelection(.enabled)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.footnote)
             } else if loaded {
-                line("Rule", "No rule row for this zone.")
+                Text("The display explanation is unavailable.").font(.caption).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2893,69 +3043,104 @@ struct CardZonePanel: View {
         case .listing:
             let f = face
             VStack(alignment: .leading, spacing: 4) {
-                grade("Seller's claim", trust: f?.claimTrust)
-                line("Source", NukeDisplay.joined([ExploreCardDrill.host(f?.claimURL.flatMap(URL.init(string:))),
+                grade("Seller's claim", score: f?.claimTrust, scoreLabel: "Source trust")
+                if let claimKey = AuctionLocationClock.sourceKey(f?.claimURL),
+                   let cardKey = AuctionLocationClock.sourceKey(listingURL?.absoluteString), claimKey == cardKey {
+                    Text("Reported in this listing.").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Retained listing report · match to this listing unconfirmed")
+                        .font(.footnote.weight(.semibold))
+                    Text("This report does not establish the current seller or condition.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                line("Source", NukeDisplay.joined([ExploreCardDrill.host(WebLink.url(f?.claimURL)),
                                                    f?.claimAt.flatMap(Self.day)]) ?? "The listing")
-                if let link = f?.claimURL.flatMap(URL.init(string:)) {
+                if let link = WebLink.url(f?.claimURL) {
                     Button { openURL(link) } label: {
                         Label("Open the listing", systemImage: "arrow.up.right.square").font(.footnote.weight(.semibold))
+                            .frame(minHeight: 44)
                     }
                     .buttonStyle(.plain)
-                    .frame(minHeight: 32)
                 }
             }
         case .record(let field):
             VStack(alignment: .leading, spacing: 4) {
                 if let p = prov, p.withheld == true {
                     line("Source", FieldProvenance.withheldWords(p.withheld_reason))
-                } else if let o = prov?.observations.first {
-                    grade(Self.gradeWords(o), trust: o.trust ?? o.confidence)
-                    line("Source", NukeDisplay.joined([o.source_slug ?? ExploreCardDrill.host(o.source_url.flatMap(URL.init(string:))),
+                } else if let o = prov?.observations.first(where: { $0.value != nil && $0.value == value }) {
+                    grade(Self.gradeWords(o), score: o.trust ?? o.confidence,
+                          scoreLabel: o.trust == nil ? "Reported confidence" : "Source trust")
+                    Text("A recorded report with this value.").font(.caption).foregroundStyle(.secondary)
+                    line("Source", NukeDisplay.joined([EvidenceWords.source(label: nil, slug: o.source_slug, kind: o.kind,
+                                                                          url: WebLink.url(o.source_url)),
                                                        o.observed_at.flatMap(Self.day)]) ?? "Recorded observation")
-                    if let link = o.source_url.flatMap(URL.init(string:)) {
+                    if let link = WebLink.url(o.source_url) {
                         Button { openURL(link) } label: {
                             Label("Open the source", systemImage: "arrow.up.right.square").font(.footnote.weight(.semibold))
+                                .frame(minHeight: 44)
                         }
                         .buttonStyle(.plain)
-                        .frame(minHeight: 32)
                     }
-                } else if let e = prov?.evidence.first {
-                    grade(e.verified == true ? "Verified evidence" : "Recorded evidence", trust: e.confidence)
-                    line("Source", NukeDisplay.joined([e.source ?? e.source_type, e.at.flatMap(Self.day)]) ?? "Field evidence")
+                } else if let e = prov?.evidence.first(where: { $0.value != nil && $0.value == value }) {
+                    grade(e.verified == true ? "Accepted source" : "Recorded evidence",
+                          score: e.confidence, scoreLabel: "Reported confidence")
+                    line("Source", NukeDisplay.joined([EvidenceWords.source(label: e.source, kind: e.source_type), e.at.flatMap(Self.day)]) ?? "Field evidence")
                 } else if let inline = prov?.inline_source {
-                    line("Source", inline)
+                    line("Source recorded on this field", EvidenceWords.provenanceSource(inline))
                 } else if provFailed {
                     line("Source", "Could not read the source just now.")
                 } else if loaded {
-                    line("Source", "No source row on record for \(field.replacingOccurrences(of: "_", with: " ")).")
+                    line("Source", "No matching source is attached to this displayed value.")
                 } else {
                     ProgressView().controlSize(.small)
+                }
+                if let prov, prov.withheld != true, vehicleId != nil {
+                    Button {
+                        guard currentSource else { return }
+                        fieldDrill = SpecDrill(label: tap.stat?.label ?? CardZonePresentation.title(tap.zone),
+                                               value: value ?? "Not on record", field: field)
+                    } label: {
+                        Label("Inspect field sources", systemImage: "doc.text.magnifyingglass")
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         case .reader:
             VStack(alignment: .leading, spacing: 4) {
-                line("Source", mark?.reader ?? rule?.reader ?? "The card's reader")
+                line("Source", CardZonePresentation.source(tap.zone))
                 if tap.zone == "make", let stats = makeStats { makeMarket(stats) }
                 if let link = sourceLink {
                     Button { openURL(link) } label: {
                         Label("Open the source", systemImage: "arrow.up.right.square").font(.footnote.weight(.semibold))
+                            .frame(minHeight: 44)
                     }
                     .buttonStyle(.plain)
-                    .frame(minHeight: 32)
                 }
             }
         }
     }
 
     private func line(_ label: String, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Text(text).font(.footnote).fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func grade(_ words: String, trust: Double?) -> some View {
-        line("Grade", NukeDisplay.joined([words, trust.map { "trust " + String(format: "%.2f", $0) }]) ?? words)
+    private func grade(_ words: String, score: Double?, scoreLabel: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            line("Evidence", words)
+            if let score {
+                DisclosureGroup("Recorded source rating") {
+                    Text("\(scoreLabel): \(score.formatted())")
+                        .font(.footnote).monospacedDigit()
+                    Text("A score recorded by the source reader; it does not establish this claim as fact.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .font(.footnote)
+            }
+        }
     }
 
     /// What kind of witness an observation is, in plain words.
@@ -2997,8 +3182,7 @@ struct CardZonePanel: View {
                 Spacer(minLength: 8)
                 Text("\(m.count.formatted()) listed").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
             }
-            .padding(.leading, 60)
-            .frame(minHeight: 28)
+            .frame(minHeight: 44)
             if let exploreSearch, !make.isEmpty {
                 Button { close(); exploreSearch("\(make) \(m.model)") } label: { row.contentShape(Rectangle()) }
                     .buttonStyle(.plain)
@@ -3012,26 +3196,37 @@ struct CardZonePanel: View {
     }
 
     private func load() async {
+        let requested = readKey
+        let account = session.viewerId
+        loadedReadKey = nil
         loaded = false
         prov = nil
         provFailed = false
         makeStats = nil
-        rule = CardZoneRules.rule(tap.zone, frame: frame, in: await CardZoneRules.all())
+        let rules = await CardZoneRules.all()
+        guard !Task.isCancelled, requested == readKey, account == SupabaseService.currentUserId else { return }
+        rule = CardZoneRules.rule(tap.zone, frame: frame, in: rules)
         if tap.zone == "make", let make = printed("make"), !make.isEmpty {
-            makeStats = try? await SupabaseService.client
+            let stats: MakeMarketStats? = try? await SupabaseService.client
                 .rpc("get_make_market_stats", params: ["p_make": make])
                 .execute().value
+            guard !Task.isCancelled, requested == readKey, account == SupabaseService.currentUserId else { return }
+            makeStats = stats
         }
         if case .record(let field) = source, let vid = vehicleId {
             do {
-                prov = try await SupabaseService.client
+                let provenance: FieldProvenance = try await SupabaseService.client
                     .rpc("get_field_provenance",
                          params: ["p_vehicle_id": vid.uuidString.lowercased(), "p_field": field])
                     .execute().value
+                guard !Task.isCancelled, requested == readKey, account == SupabaseService.currentUserId else { return }
+                prov = provenance
             } catch {
+                guard !Task.isCancelled, requested == readKey, account == SupabaseService.currentUserId else { return }
                 provFailed = true
             }
         }
+        loadedReadKey = requested
         loaded = true
     }
 }

@@ -647,7 +647,7 @@ enum SupabaseService {
 /// your connection", including the board's server timeouts (2026-10-15: HTTP 500 after 17 s on a
 /// working network), which sent the reader to the wrong cause.
 enum ReadFailure {
-    nonisolated static func text(_ error: Error) -> String {
+    nonisolated static func text(_ error: Error, fallback: String? = nil) -> String {
         if let u = error as? URLError {
             switch u.code {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff:
@@ -655,7 +655,7 @@ enum ReadFailure {
             case .timedOut:
                 return "The server did not answer in time."
             default:
-                return "The request failed (\(u.code.rawValue))."
+                return fallback ?? "The request failed (\(u.code.rawValue))."
             }
         }
         if SupabaseService.isAuthFailure(error) { return "The server refused this sign-in. Sign in again." }
@@ -668,7 +668,7 @@ enum ReadFailure {
             return "The database ran out of time on this read."
         }
         if error is DecodingError { return "This needs a newer version of the app." }
-        return "The read failed: \(error.localizedDescription)"
+        return fallback ?? "The read failed: \(error.localizedDescription)"
     }
 }
 

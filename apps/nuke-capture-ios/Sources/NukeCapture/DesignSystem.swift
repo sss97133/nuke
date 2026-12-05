@@ -638,6 +638,7 @@ struct NukeVehicleCard<Footer: View>: View {
     /// When either is set, the shown title drops a leading year and make (`NukeDisplay.modelTitle`).
     var year: Int? = nil
     var make: String? = nil
+    var model: String? = nil
     var detail: String? = nil
     var price: NukeCardPrice? = nil
     var badge: NukeCardBadge? = nil
@@ -754,29 +755,45 @@ struct NukeVehicleCard<Footer: View>: View {
         showsIdentity ? NukeDisplay.modelTitle(name, year: year, make: make) : name
     }
 
-    @ViewBuilder private var identityParts: some View {
+    @ViewBuilder private func identityParts(artwork: VehicleIdentityArtwork?) -> some View {
         if let year {
             Text(String(year)).font(size == .searchRecord ? .headline.monospacedDigit() :
                                     size == .feed ? .nukeCardTitle : nameFont)
                 .lineLimit(1).fixedSize(horizontal: true, vertical: false)
         }
         if let make = NukeDisplay.text(make) {
-            MakeIdentityView(make: make, height: size == .feed || size == .board || size == .searchRecord ? 20 : 16,
-                             maxWidth: size == .searchResult ? 96 : 140)
+            MakeIdentityView(make: make, year: year, height: size == .feed || size == .board || size == .searchRecord ? 20 : 16,
+                             maxWidth: size == .searchResult ? 96 : 140, artwork: artwork?.make,
+                             allowsBundledFallback: artwork?.allowsBundledMake ?? true)
         }
     }
 
-    private var nameBlock: some View {
+    @ViewBuilder private var nameBlock: some View {
+        if let year, let make = NukeDisplay.text(make), let model = NukeDisplay.text(model) {
+            if let vehicleId {
+                VehicleIdentityArtworkReader(subject: .init(vehicleID: vehicleId, year: year, make: make, model: model),
+                                             batch: true) { artwork in
+                    nameBlock(artwork: artwork)
+                }
+            } else {
+                nameBlock(artwork: .catalogue(year: year, make: make, model: model))
+            }
+        } else {
+            nameBlock(artwork: .textOnly)
+        }
+    }
+
+    private func nameBlock(artwork: VehicleIdentityArtwork?) -> some View {
         VStack(alignment: .leading, spacing: size == .tile || size == .searchRecord ? 2 : NukeSpace.xs) {
             if showsIdentity {
                 Group {
                     if expandsIdentity || size == .searchResult || size == .searchRecord {
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: NukeSpace.sm) { identityParts }.fixedSize()
-                            VStack(alignment: .leading, spacing: 2) { identityParts }
+                            HStack(spacing: NukeSpace.sm) { identityParts(artwork: artwork) }.fixedSize()
+                            VStack(alignment: .leading, spacing: 2) { identityParts(artwork: artwork) }
                         }
                     } else {
-                        HStack(alignment: .center, spacing: NukeSpace.sm) { identityParts }
+                        HStack(alignment: .center, spacing: NukeSpace.sm) { identityParts(artwork: artwork) }
                     }
                 }
                 .accessibilityHidden(true)
@@ -784,7 +801,14 @@ struct NukeVehicleCard<Footer: View>: View {
             // A Text, so VoiceOver and UI tests that look up staticTexts[name] find it. When the identity line
             // already shows the year and make, the title shows only the rest (model and trim) and VoiceOver
             // still reads the whole name.
-            Text(shownName)
+            Group {
+                if let model, let mark = artwork?.model {
+                    VehicleModelIdentityView(model: model, artwork: mark, height: size == .searchRecord ? 32 : 20,
+                                             maxWidth: size == .searchResult ? 145 : 200, title: shownName)
+                } else {
+                    Text(shownName)
+                }
+            }
                 .font(nameFont)
                 .foregroundStyle(.primary)
                 .lineLimit(expandsIdentity || size == .searchResult || size == .searchRecord ? nil : 2)
@@ -821,11 +845,11 @@ private struct NukeOpenTap: ViewModifier {
 
 extension NukeVehicleCard where Footer == EmptyView {
     init(size: NukeVehicleCardSize, photoURL: URL? = nil, maxPixel: CGFloat? = nil, name: String,
-         year: Int? = nil, make: String? = nil, detail: String? = nil, price: NukeCardPrice? = nil,
+         year: Int? = nil, make: String? = nil, model: String? = nil, detail: String? = nil, price: NukeCardPrice? = nil,
          badge: NukeCardBadge? = nil, vehicleId: String? = nil, live: Double? = nil, showsChevron: Bool = false,
          media: AnyView? = nil) {
         // No closure parameter here, so a trailing closure always means the footer.
-        self.init(size: size, photoURL: photoURL, maxPixel: maxPixel, name: name, year: year, make: make,
+        self.init(size: size, photoURL: photoURL, maxPixel: maxPixel, name: name, year: year, make: make, model: model,
                   detail: detail, price: price, badge: badge, vehicleId: vehicleId, live: live,
                   showsChevron: showsChevron, media: media,
                   onOpen: nil, footer: { EmptyView() })

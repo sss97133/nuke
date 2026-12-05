@@ -17,6 +17,15 @@ struct GarageVehicleView: View {
         return vehicle.title.isEmpty ? "Vehicle" : vehicle.title
     }
 
+    private var identity: JobVehicleLabel {
+        if case .loaded(let r) = row, !r.title.isEmpty {
+            return .init(vehicleId: r.id, year: r.year, make: r.make,
+                         model: NukeDisplay.text(r.normalized_model) ?? r.model, trim: r.trim)
+        }
+        return .init(vehicleId: vehicle.vehicle_id, year: vehicle.year, make: vehicle.make,
+                     model: vehicle.model, trim: vehicle.trim_name)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -41,7 +50,7 @@ struct GarageVehicleView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.headline)
+            RecordedVehicleName(label: identity, title: title).font(.headline)
             Text(GarageRelation.line(vehicle)).font(.footnote).foregroundStyle(.secondary)
             if let detail = vehicle.relationshipDetail {
                 Text(detail).font(.caption).foregroundStyle(.secondary)

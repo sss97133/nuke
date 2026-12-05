@@ -42,7 +42,9 @@ struct LocalDocumentContextRows: View {
         VStack(alignment: .leading, spacing: 10) {
             if context.state == .decoded {
                 if let year = context.year { field("Year", String(year)) }
-                if let make = context.make { field("Make", make) }
+                if let make = context.make {
+                    LabeledContent("Make") { MakeIdentityView(make: make, year: context.year) }
+                }
                 field("Printed identifier", context.printedIdentifier ?? "Not resolved")
             } else {
                 Text("No unambiguous vehicle context is available from this document reading.")
