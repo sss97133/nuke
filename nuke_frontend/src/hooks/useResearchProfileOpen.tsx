@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, type ReactNode } from 'react';
 import { useMatch } from 'react-router-dom';
-import { useAuth } from './useAuth';
+import { useAuthContext } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 
 const preferenceKey = (owner: string) => `nuke.research.web.${owner}`;
@@ -26,7 +26,7 @@ const VisitContext = createContext<Visit | null>(null);
 // binding above it so an account change can never create a second page visit.
 export function ResearchVisitScope({ children }: { children: ReactNode }) {
   const vehicleId = useMatch('/vehicle/:vehicleId')?.params.vehicleId;
-  const { user, loading } = useAuth();
+  const { user, loading } = useAuthContext();
   const owner = user?.id ?? null;
   const visit = useMemo<Visit | null>(() => vehicleId ? { vehicleId, owner: undefined, sent: false } : null, [vehicleId]);
   useLayoutEffect(() => {
@@ -39,7 +39,7 @@ export function ResearchVisitScope({ children }: { children: ReactNode }) {
 
 export function useResearchProfileOpen(publicVehicle: string | null) {
   const current = useContext(VisitContext);
-  const { user } = useAuth();
+  const { user } = useAuthContext();
   const owner = user?.id ?? null;
   const sessionId = useMemo(() => owner ? crypto.randomUUID() : null, [owner]);
   useEffect(() => {
