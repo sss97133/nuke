@@ -1,10 +1,11 @@
 // Public browsing + a private synthetic account. Every external request is intercepted by mockSupabase.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { chromium } from 'playwright';
+import { createRequire } from 'node:module';
 import { startDevServer } from './devServer.mjs';
 import { MOCK_HOST, mockSupabase, persona } from './mockSupabase.mjs';
 
+const { chromium } = createRequire(import.meta.url)('playwright');
 const owner = persona('00000000-0000-4000-8000-000000000035', 'collector');
 const car = {
   id: '00000000-0000-4000-8000-000000000042',

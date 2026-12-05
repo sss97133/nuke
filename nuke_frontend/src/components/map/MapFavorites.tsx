@@ -179,6 +179,7 @@ export default function MapFavorites() {
             : (count === 1 ? 'saved discovery' : 'saved discoveries')}
         </h2>
       )}
+      {pool === 'discoveries' && <p>Showing saved discoveries linked to public vehicle profiles.</p>}
       {page.isLoading && <p role='status'>Loading saved vehicles…</p>}
       {page.isError && (
         <p role='alert'>
