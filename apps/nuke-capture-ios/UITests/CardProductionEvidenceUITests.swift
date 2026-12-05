@@ -5,7 +5,8 @@ final class CardProductionEvidenceUITests: XCTestCase {
 
     private func open(_ car: String, frame: String, retry: Bool = false) -> (XCUIApplication, XCUIElement) {
         let app = XCUIApplication()
-        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client",
+                               "-explore.tuning.v1", "reset", "-explore.preferences.v1", "reset"]
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_PRODUCTION_VEHICLE": car,
                                  "NUKE_DEBUG_CARD_FRAME": "rule"]
         if retry { app.launchEnvironment["NUKE_FIXTURE_PRODUCTION_RETRY"] = "1" }
