@@ -59,8 +59,10 @@ test('the map controls and cohort read start before the interactive canvas modul
     await page.addInitScript(() => {
       const observer = new MutationObserver(() => {
         if (document.querySelector('.lm-find')) {
-          window.mapControlsAt = performance.now();
           observer.disconnect();
+          requestAnimationFrame(() => {
+            window.mapControlsAt = performance.now();
+          });
         }
       });
       observer.observe(document, { childList: true, subtree: true });
@@ -77,7 +79,7 @@ test('the map controls and cohort read start before the interactive canvas modul
       }
     });
     const { controls, read, canvas } = await timings.jsonValue();
-    assert.ok(controls <= canvas, 'Map controls should render before loading graphics');
+    assert.ok(controls <= canvas, 'Controls should have a render frame before loading graphics');
     assert.ok(read <= canvas, 'The listing read should run independently of the graphics download');
   } finally {
     await ctx.close();

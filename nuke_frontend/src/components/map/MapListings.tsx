@@ -30,8 +30,13 @@ const InteractiveCanvas = lazy(() => import('./ListingCanvas'));
 
 function ListingCanvas(props: ComponentProps<typeof InteractiveCanvas>) {
   const [ready, setReady] = useState(false);
-  // Commit search and start the database read before the graphics bundle suspends.
-  useEffect(() => { setReady(true); }, []);
+  // Let the controls paint and the cohort read start before importing the graphics bundle.
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setReady(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   return ready ? <InteractiveCanvas {...props} /> : null;
 }
 
