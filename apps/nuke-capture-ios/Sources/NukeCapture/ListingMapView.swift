@@ -181,6 +181,7 @@ struct ListingMapView: View {
     let showZIPActivity: (String) -> Void
     @StateObject private var results = ListingMapResults()
     @State private var sheet = false
+    @State private var showPostingDates = false
     @State private var wantsRows = false
     @State private var offset = 0
     @State private var pagingScope: MapListingQuery?
@@ -330,11 +331,13 @@ struct ListingMapView: View {
                         }
                     }
                 }
-                Menu {
+                DisclosureGroup {
                     if session.viewerId != nil { historyToggle }
                     Button(scope.trucks ? "All vehicle types" : "Trucks") {
                         var next = scope; next.trucks.toggle(); change(next)
                     }
+                    Button("Choose posting dates") { showPostingDates = true }
+                        .accessibilityIdentifier("listing.choose-posting-dates")
                     Button("All posting dates") {
                         var next = scope; next.postedFrom = nil; next.postedBefore = nil; next.requestedViewPeriod = nil; change(next)
                     }
@@ -352,6 +355,7 @@ struct ListingMapView: View {
                             Button("Clear") {
                                 var next = MapListingQuery()
                                 next.state = scope.state; next.county = scope.county; next.zip = scope.zip
+                                next.coarseOnly = scope.coarseOnly
                                 change(next)
                             }.buttonStyle(.borderless)
                         }
@@ -470,6 +474,17 @@ struct ListingMapView: View {
             }
         }
         .onChange(of: path.isEmpty) { _, atRoot in detent = atRoot ? resultsDetent : .large }
+        .sheet(isPresented: $showPostingDates) {
+            MapDateWindowPicker(window: Binding(get: {
+                MapObservationWindow(start: ProfileClock.date(scope.postedFrom), end: ProfileClock.date(scope.postedBefore))
+            }, set: { window in
+                var next = scope
+                next.postedFrom = window.start?.ISO8601Format()
+                next.postedBefore = window.end?.ISO8601Format()
+                next.requestedViewPeriod = nil
+                change(next)
+            }), earliest: nil, latest: nil, undatedRecords: nil, clock: .sellerPosted)
+        }
         .modifier(VehicleSaveHost(id: saveHost))
         .alert("Couldn’t confirm the bookmark", isPresented: Binding(get: { saveError == session.viewerId && saveError != nil }, set: { if !$0 { saveError = nil } })) {
             Button("OK") { saveError = nil }

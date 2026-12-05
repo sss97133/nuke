@@ -110,6 +110,9 @@ final class MapSearchControlsUITests: XCTestCase {
         map.coordinate(withNormalizedOffset: .init(dx: 0.50, dy: 0.50)).tap()
         XCTAssertTrue(app.navigationBars["ZIP unrecorded"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.buttons["listing.vehicle.00000000-0000-4000-8000-00000000e275"].exists)
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(app.navigationBars["ZIP unrecorded"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["listing.vehicle.00000000-0000-4000-8000-00000000e275"].waitForExistence(timeout: 8))
     }
 
     func testMapProfileOpenIsRememberedOnThisIPhoneWhenBrowseHistoryIsOffline() {

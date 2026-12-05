@@ -25,7 +25,7 @@ struct MarketMapView: View {
         if selectedZIP != nil || (typedZIP != nil && listingScope == MapListingQuery()) {
             CountyZIPDrill(query: $query, selectedZIP: $selectedZIP, searchingArea: searchingArea, searchAll: searchAll,
                            showListings: { zip in
-                               listingScope.zip = zip; listingScope.coarseOnly = false
+                               if listingScope.zip != zip { listingScope.selectZIP(zip) }
                                selectedZIP = nil; query = ""
                            })
                 .onAppear { if selectedZIP == nil, let typedZIP, CountyEvidenceSummary.zipCounties[typedZIP] != nil { selectedZIP = typedZIP } }
@@ -1504,6 +1504,8 @@ struct CountyZIPDrill: View {
 }
 
 struct MapDateWindowPicker: View {
+    enum Clock { case auctionClose, sellerPosted }
+    let clock: Clock
     @Binding var window: MapObservationWindow
     let earliest: Date?
     let latest: Date?
@@ -1515,7 +1517,8 @@ struct MapDateWindowPicker: View {
 
     private enum Bound: String { case from = "From", through = "Through" }
 
-    init(window: Binding<MapObservationWindow>, earliest: Date?, latest: Date?, undatedRecords: Int?) {
+    init(window: Binding<MapObservationWindow>, earliest: Date?, latest: Date?, undatedRecords: Int?, clock: Clock = .auctionClose) {
+        self.clock = clock
         _window = window
         self.earliest = earliest
         self.latest = latest
@@ -1553,7 +1556,7 @@ struct MapDateWindowPicker: View {
                         dismiss()
                     }.disabled(end < start)
                 } header: { Text("Any time interval") }
-                if let earliest, let latest {
+                if clock == .auctionClose, let earliest, let latest {
                     Section("Matched auction close dates · UTC") {
                         Text("\(AuctionLocationClock.label(earliest)) – \(AuctionLocationClock.label(latest))")
                         Text("Filters the close date of the auction matched to each location source. A close does not establish a sale.")
@@ -1561,14 +1564,15 @@ struct MapDateWindowPicker: View {
                     }
                 }
                 Section {
-                    Text(undatedRecords.map { "\($0.formatted()) location records have no matched auction close date. All time includes them." }
-                         ?? "All time includes vehicles without a matched auction close date.")
+                    Text(clock == .sellerPosted ? "Dates follow the seller’s posting date in UTC. All time includes listings without a recorded posting date."
+                         : undatedRecords.map { "\($0.formatted()) location records have no matched auction close date. All time includes them." }
+                           ?? "All time includes vehicles without a matched auction close date.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .environment(\.timeZone, AuctionLocationClock.calendar.timeZone)
             .environment(\.calendar, AuctionLocationClock.calendar)
-            .navigationTitle("Auction dates").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(clock == .sellerPosted ? "Seller posting dates" : "Auction dates").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onChange(of: start) { _, value in if end < value { end = value } }
         }

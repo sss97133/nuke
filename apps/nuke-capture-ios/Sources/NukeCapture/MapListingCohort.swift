@@ -15,6 +15,13 @@ struct MapListingQuery: Hashable {
     var coarseOnly = false
     var requestedViewPeriod: String?
 
+    mutating func selectZIP(_ postal: String, inState stateCode: String? = nil) {
+        state = stateCode
+        county = nil
+        zip = postal
+        coarseOnly = false
+    }
+
     var parameters: [String: String] {
         ["p_state": state, "p_county": county, "p_zip": zip, "p_make": make,
          "p_body": trucks ? "truck" : nil, "p_year_min": yearMin.map(String.init),
@@ -155,8 +162,7 @@ struct MapListingQuery: Hashable {
             }
         }
         if let postal = take(#"\b[0-9]{5}\b"#) {
-            if !namesPlace { result.state = nil }
-            result.county = nil; result.zip = postal; result.coarseOnly = false
+            result.selectZIP(postal, inState: namesPlace ? result.state : nil)
             used = true; namesPlace = true
         }
         if let raw = take(#"\b(?:18|19|20)\d{2}(?:\s*[-–—]\s*(?:(?:18|19|20)\d{2}|\d{1,2}))?\b"#) {
