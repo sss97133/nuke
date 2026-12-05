@@ -229,6 +229,7 @@ enum ExploreFeedPaging {
 }
 
 struct ExploreFeedView: View {
+    @EnvironmentObject private var session: SessionStore
     @State private var live: [ExploreFeedItem] = []
     @State private var classified: [ExploreFeedItem] = []
     /// The cards as shown: the two reads interleaved, then the person's saved choices applied, then this
@@ -608,7 +609,8 @@ struct ExploreFeedView: View {
         tuning = new
         new.save()
         let event = ExploreSignalEvent.makeTune(changed)
-        Task { await ExploreSignalLog.shared.append(event) }
+        let owner = ExploreSignalLog.captureOwner(viewer: session.viewerId)
+        Task { await ExploreSignalLog.shared.append(event, uploadOwner: owner) }
         Task { await load(bypassCache: true) }
     }
 

@@ -1,6 +1,43 @@
 [
   {
     "make": "Chevrolet",
+    "models": [
+      "K10"
+    ],
+    "years": [
+      1984,
+      1984
+    ],
+    "role": "make",
+    "file": "chevy-trucks-1984-gm-kit-p79-cut.png",
+    "viewport": "0 0 751 271",
+    "width": 83,
+    "height": 30,
+    "sourceWidth": 751,
+    "sourceHeight": 271,
+    "tone": "monochrome",
+    "cutout": {
+      "from": "chevy-trucks-1984-gm-kit-p79.png",
+      "viewport": "376 472 751 271",
+      "command": "node nuke_frontend/scripts/cut-identity-lettering.cjs mono nuke_frontend/public/stacks/makes/chevy-trucks-1984-gm-kit-p79.png \"372 465 760 285\" nuke_frontend/public/stacks/makes/chevy-trucks-1984-gm-kit-p79-cut.png l dark 0 255 --min-area=260 --cap=280-290"
+    },
+    "capMetrics": {
+      "capHeight": 0.982,
+      "baseline": 0.007,
+      "glyph": "bowtie outline",
+      "columns": "280-290"
+    },
+    "source": "https://news.chevrolet.com/content/dam/company/no_search/heritage-archive-docs/vehicle-information-kits/chevrolet-trucks/1984-Chevrolet-Truck.pdf#page=79",
+    "sourceAsset": "https://news.chevrolet.com/content/dam/company/no_search/heritage-archive-docs/vehicle-information-kits/chevrolet-trucks/1984-Chevrolet-Truck.pdf",
+    "evidence": "https://news.chevrolet.com/content/dam/company/no_search/heritage-archive-docs/vehicle-information-kits/chevrolet-trucks/1984-Chevrolet-Truck.pdf#page=11",
+    "notes": "The CHEVY TRUCKS bowtie printed above Chevrolet Motor Division on PDF page 79 of the 1984 GM truck information kit. Page 11 lists K10/1500 four-wheel-drive regular cabs. This make reference identifies the 1984 Chevrolet K10 in period literature. The original page scan is retained at its native resolution; the cutout drops the paper and isolated ink specks.",
+    "retrievedAt": "2026-12-04",
+    "attribution": "Chevrolet and Chevy Trucks are trademarks of General Motors. Manufacturer literature used for historical identification. Installation on an individual vehicle is unverified.",
+    "sourceSha256Base64": "hpibv5kOfiIXliGS1ykuGjM4L8y0UyihftgPMzmlECA=",
+    "localSha256Base64": "IuvxnE53N1j8S2N2MWy6I5WG06v2iGNvpuvMdKxireI="
+  },
+  {
+    "make": "Chevrolet",
     "models": [],
     "years": [
       1963,

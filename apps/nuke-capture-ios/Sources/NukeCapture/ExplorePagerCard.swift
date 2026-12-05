@@ -53,6 +53,8 @@ enum ExploreCardReads {
 
 /// What a card has seen while it is in view; read when it leaves.
 final class ExploreCardTracker {
+    var inViewport = false
+    var uploadOwner: UUID?
     var visibleSince: Date?
     var maxPageIndex = 0
     var maxPageKind: ExplorePageKind = .photos
@@ -215,6 +217,7 @@ struct ExplorePagerCard: View {
     @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.rule
     @State private var showFrames = false
     @Environment(\.openURL) private var openURL
+    @AppStorage(ExploreSignalLog.uploadFlagKey) private var signalUpload = true
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.exploreCardBox) private var cardBox
     @Environment(\.displayScale) private var displayScale
@@ -273,17 +276,22 @@ struct ExplorePagerCard: View {
         }
         .padding(.horizontal, NukeSpace.lg)
         .onScrollVisibilityChange(threshold: 0.5) { visible in
-            if visible { began() } else { ended() }
+            tracker.inViewport = visible
+            updateExposure()
         }
-        .onDisappear { ended() }
+        .onDisappear { tracker.inViewport = false; ended() }
+        .onChange(of: signalUpload) { _, _ in ended(); updateExposure() }
         .onChange(of: selected) { _, now in selectionChanged(now) }
         .onChange(of: viewer) { _, _ in
+            ended()
+            updateExposure()
             followEpoch += 1; following = nil; followViewer = nil
             followNeedsCheck = false; followMessage = nil
             reelEpoch += 1; reel = nil; reelAsked = false; reelFailed = false
             selected = .photo(0)
         }
         .onChange(of: scenePhase) { _, phase in
+            updateExposure()
             guard phase != .active else { return }
             followEpoch += 1; following = nil; followViewer = nil
             if followBusy {
@@ -955,7 +963,7 @@ struct ExplorePagerCard: View {
                 return
             }
             followTick += 1
-            record(.follow)
+            if actual { record(.follow) }
         } catch {
             guard current() else { return }
             following = nil; followNeedsCheck = true
@@ -1038,12 +1046,20 @@ struct ExplorePagerCard: View {
         if case .photo(let i) = selected { event.photoIndex = i }
         mutate?(&event)
         let final = event
-        Task { await ExploreSignalLog.shared.append(final) }
+        let owner = ExploreSignalLog.captureOwner(viewer: viewer)
+        let completesExposure = kind == .dwell || kind == .page || kind == .photo
+        let uploadOwner = completesExposure && owner != tracker.uploadOwner ? nil : owner
+        Task { await ExploreSignalLog.shared.append(final, uploadOwner: uploadOwner) }
+    }
+
+    private func updateExposure() {
+        if tracker.inViewport && scenePhase == .active { began() } else { ended() }
     }
 
     /// The card is more than half in view: one impression, and the pager's reach starts from where it is.
     private func began() {
         guard tracker.visibleSince == nil else { return }
+        tracker.uploadOwner = ExploreSignalLog.captureOwner(viewer: viewer)
         tracker.visibleSince = Date()
         tracker.maxPageIndex = pageIDs.firstIndex(of: selected) ?? 0
         tracker.maxPageKind = selected.kind

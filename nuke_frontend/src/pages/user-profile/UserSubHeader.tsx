@@ -9,7 +9,7 @@ import { PrefetchLink } from '../../components/PrefetchLink';
  */
 
 const UserSubHeader: React.FC = () => {
-  const { profile } = useUserProfile();
+  const { profile, isOwnProfile } = useUserProfile();
 
   if (!profile) return null;
 
@@ -58,6 +58,10 @@ const UserSubHeader: React.FC = () => {
           WORK RECORD
         </PrefetchLink>
       )}
+
+      {isOwnProfile && <PrefetchLink className="up-badge" to="/settings/research">
+        Research activity
+      </PrefetchLink>}
 
       {/* Text size control — right end */}
       <TextScaleControl variant="compact" />

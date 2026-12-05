@@ -49,6 +49,34 @@ enum VehicleFirstScreen {
         return [year.map { String($0) }, make, model, trim].compactMap { NukeDisplay.text($0) }
     }
 
+    /// One word of the title and the header token it states (year, make, model, trim, transmission).
+    struct TitleToken: Equatable, Identifiable {
+        let text: String
+        let dimension: String
+        var id: String { dimension + ":" + text }
+    }
+
+    /// The title's words, each with its token: the year, the make, then the model, then the differentiators
+    /// (a transmission word is the transmission token, anything else the trim token). Each word with a token
+    /// that has line items is a door to them, so a value the table leaves out keeps its evidence.
+    static func titleTokens(words: [String], year: Int?, make: String?) -> [TitleToken] {
+        let makeWord = NukeDisplay.text(make)
+        var used = Set<String>()
+        return words.compactMap { raw in
+            guard let word = NukeDisplay.text(raw) else { return nil }
+            let dimension: String
+            if !used.contains("year"), let year, word == String(year) { dimension = "year" }
+            else if !used.contains("make"), let makeWord, word.caseInsensitiveCompare(makeWord) == .orderedSame { dimension = "make" }
+            else if !used.contains("model") { dimension = "model" }
+            else if VehicleIdentity.isManual(word) || word == "PDK"
+                        || word.range(of: #"\d\s*-?\s*speed"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                dimension = "transmission"
+            } else { dimension = "trim" }
+            used.insert(dimension)
+            return TitleToken(text: word, dimension: dimension)
+        }
+    }
+
     /// Splits the title around the make so its wordmark can sit in place:
     /// ("1967", "Chevrolet", "C10 Custom"). No make word → everything is `before`.
     static func splitTitle(_ words: [String], make: String?) -> (before: String, make: String?, after: String) {
@@ -96,13 +124,32 @@ struct VehicleIdentityTitle: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let words: [String]
     let make: String?
-    /// The car's model year, so the wordmark is one that was in use by then (nil: the bundled mark, undated).
-    var year: Int? = nil
+    /// What the make draws for this car's year (VehicleEraMarks). nil prints the make's name: before the
+    /// ledger has answered, a car shows no mark rather than one from the wrong era.
+    var makeLettering: VehicleEraLettering? = nil
     var onScrim = true
+    /// The car's model year: it tells the year's word from the others, and the bundled wordmark is one that was
+    /// in use by then.
+    var year: Int? = nil
+    /// The tokens that have line items to open. A word whose token is here is its own tap target.
+    var tokenDoors: Set<String> = []
+    /// Opens a token's line items. With this set, the words are the doors to their evidence and the chevron
+    /// alone opens the cohort; without it the whole line opens the cohort, as before.
+    var onToken: ((VehicleFirstScreen.TitleToken) -> Void)? = nil
     let onDrill: (() -> Void)?
 
+    @ViewBuilder private func makeMark(_ make: String) -> some View {
+        if let makeLettering {
+            VehicleEraLetteringView(lettering: makeLettering, year: year, height: 22, maxWidth: 150).accessibilityLabel(make)
+        } else {
+            Text(make)
+        }
+    }
+
     var body: some View {
-        if let onDrill {
+        if let onToken {
+            tokenLine(onToken: onToken)
+        } else if let onDrill {
             Button(action: onDrill) { line(chevron: true) }
                 .buttonStyle(.plain)
                 .accessibilityHint(Text("Opens how this model is selling"))
@@ -111,13 +158,60 @@ struct VehicleIdentityTitle: View {
         }
     }
 
+    // Header click = the value and its rule, in place: each word opens its own token's line items, the chevron
+    // after them opens how the model is selling.
+    @ViewBuilder private func tokenLine(onToken: @escaping (VehicleFirstScreen.TitleToken) -> Void) -> some View {
+        let tokens = VehicleFirstScreen.titleTokens(words: words, year: year, make: make)
+        let content = Group {
+            ForEach(tokens) { token in
+                if tokenDoors.contains(token.dimension) {
+                    Button { onToken(token) } label: { tokenWord(token).frame(minHeight: NukeSize.minTap).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(token.text))
+                        .accessibilityHint(Text("Opens what this is recorded from"))
+                        .accessibilityIdentifier("vehicle.title.token.\(token.dimension)")
+                } else {
+                    tokenWord(token).frame(minHeight: NukeSize.minTap)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(token.text))
+                        .accessibilityIdentifier("vehicle.title.token.\(token.dimension)")
+                }
+            }
+            if let onDrill {
+                Button(action: onDrill) {
+                    Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).opacity(0.8)
+                        .frame(minWidth: 28, minHeight: NukeSize.minTap).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("How this model is selling"))
+                .accessibilityIdentifier("vehicle.title.cohort")
+            }
+        }
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                FlowLayout(spacing: 6) { content }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(alignment: .center, spacing: 6) { content }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+        }
+        .font(.nukeHeadline)
+        .foregroundStyle(onScrim ? Color.white : Color.primary)
+    }
+
+    @ViewBuilder private func tokenWord(_ token: VehicleFirstScreen.TitleToken) -> some View {
+        if token.dimension == "make" { makeMark(token.text) } else { Text(token.text) }
+    }
+
     @ViewBuilder private func line(chevron: Bool) -> some View {
         let parts = VehicleFirstScreen.splitTitle(words, make: make)
         if dynamicTypeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     if !parts.before.isEmpty { Text(parts.before) }
-                    if let m = parts.make { MakeIdentityView(make: m, year: year, height: 22, maxWidth: 150) }
+                    if let m = parts.make { makeMark(m) }
                     if chevron {
                         Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).opacity(0.8)
                     }
@@ -138,7 +232,7 @@ struct VehicleIdentityTitle: View {
     private func compactLine(parts: (before: String, make: String?, after: String), chevron: Bool) -> some View {
         HStack(alignment: .center, spacing: 6) {
             if !parts.before.isEmpty { Text(parts.before) }
-            if let m = parts.make { MakeIdentityView(make: m, year: year, height: 22, maxWidth: 150) }
+            if let m = parts.make { makeMark(m) }
             if !parts.after.isEmpty { Text(parts.after) }
             if chevron {
                 Image(systemName: "chevron.right")
