@@ -557,11 +557,46 @@ struct VehicleDetailView: View {
     @State private var galleryOpen = false
     @State private var selectedPhoto: VehicleGalleryImage?  // photo→analysis drill
     @State private var dayDrill: DayRecord?                 // calendar cell → that day's evidence
+    @State private var heroArtwork: IdentityArtworkRead?    // the artwork reader's selection for the title
+    @State private var heroArtworkKey: String?              // which car and year that answer is for
     @State private var viewerStart: GalleryStart?           // grid tap → swipeable Photos-style viewer
     @State private var pendingAnalyze: VehicleGalleryImage? // viewer "Analysis" → atoms after dismiss
     @State private var provenanceDrill: SpecDrill?          // spec value → its source
     @State private var cohortTarget: CohortDrill?           // identity chip → its market cohort
     @State private var workLaborRoute: WorkLaborRoute?
+    /// Where the car stands on the market (open lot, counts, estimate, seller): one read, drawn by the header's
+    /// banner, the seller row and the record table.
+    @State private var market = VehicleMarketRead()
+    /// An open lot was found on the live board.
+    private var marketLive: Bool { market.lot != nil }
+    /// The venue or auctioneer the banner drew, so no other row names it again.
+    private var marketVenue: String? { market.venueName ?? (auctionFormShown ? auctionLine?.auctioneer : nil) }
+    /// The auctioneer's page is open (from the header's auction form or its roster row).
+    @State private var auctioneerShown = false
+    @State private var appearancesShown = false
+    /// The title word whose line items are open.
+    @State private var titleTokenDrill: TokenDrill?
+    /// The header tokens the read carries line items for: the title words that are doors.
+    private var titleTokenDoors: Set<String> {
+        guard let items = profile?.masthead?.tokenItems else { return [] }
+        return Set(items.tokens.filter { !items[$0].isEmpty })
+    }
+    /// The hero's title words with their tokens, as the hero draws them.
+    private var heroTitleTokens: [VehicleFirstScreen.TitleToken] {
+        VehicleFirstScreen.titleTokens(
+            words: VehicleFirstScreen.titleWords(
+                year: vehicle?.year, make: vehicle?.make, model: vehicle?.model, trim: vehicle?.trim,
+                tokens: profile?.masthead.map { VehicleIdentity.tokens($0.identity_source).all }),
+            year: vehicle?.year, make: vehicle?.make)
+    }
+    /// The day the open lot was listed (the board's listed_at): the one listing event that is not a past event.
+    private var marketListedDay: String? { market.listedDay }
+    /// The arbitrated pulse row as the market block's refresh signal: a new bid, end or state reads the lot again.
+    private var marketRefreshKey: String {
+        guard let pulse else { return "" }
+        return "\(pulse.is_live)|\(pulse.live_state)|\(pulse.live_bid.map { String($0) } ?? "")|\(pulse.ends_at ?? "")|\(pulse.bid_count)"
+    }
+    @Environment(\.vehicleListingContext) private var listingContext
 
     private struct WorkLaborRoute: Identifiable, Hashable {
         let id = UUID()
@@ -664,10 +699,21 @@ struct VehicleDetailView: View {
         // action routes to the SAME AnalyzedEvidenceView (after the viewer closes) so the
         // atom drill survives — one analysis surface, reachable from any swiped photo.
         .fullScreenCover(item: $viewerStart, onDismiss: {
+            viewerPhotoID = nil
             if let p = pendingAnalyze { pendingAnalyze = nil; selectedPhoto = p }
         }) { start in
+            // Opened from the grid, the viewer zooms out of the tapped cell, the grid follows the photo being
+            // shown, and closing lands on that photo's cell. Opened from the hero it is a plain cover.
             FullScreenGalleryView(photos: images, startIndex: start.index,
-                                  onAnalyze: { img in pendingAnalyze = img; viewerStart = nil })
+                                  onAnalyze: { img in pendingAnalyze = img; viewerStart = nil },
+                                  onIndexChange: start.fromGrid ? { i in
+                                      guard images.indices.contains(i) else { return }
+                                      viewerPhotoID = images[i].id
+                                      if i >= images.count - 3 { Task { await loadGalleryPage() } }
+                                  } : nil)
+                .modifier(VehicleGalleryZoom(
+                    source: start.fromGrid ? (viewerPhotoID ?? (images.indices.contains(start.index) ? images[start.index].id : nil)) : nil,
+                    namespace: galleryZoom))
         }
         #if DEBUG
         // Verify the rendered share card on-screen (NUKE_DEBUG_SHARECARD=1) — proves
@@ -689,6 +735,11 @@ struct VehicleDetailView: View {
             if n > 0, viewerStart == nil,
                ProcessInfo.processInfo.environment["NUKE_DEBUG_VIEWER"] == "1" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { viewerStart = GalleryStart(index: 0) }
+            }
+            // Screenshot loop: NUKE_DEBUG_GALLERY_COLUMNS=<2|3|4|6> starts the grid at that density.
+            if n > 0, let raw = ProcessInfo.processInfo.environment["NUKE_DEBUG_GALLERY_COLUMNS"], let columns = Int(raw),
+               VehicleGalleryDensity.steps.contains(columns), galleryColumnCount != columns {
+                galleryColumnCount = columns
             }
         }
         #endif
@@ -859,14 +910,41 @@ struct VehicleDetailView: View {
                         loadState
                         // History belongs to the vehicle's identity. Keep the barcode and its
                         // full calendar together, directly below the hero's price claim.
-                        liveAuctionBanner
+                        // Where the car stands on the market is the header's own form: live, time left, the bid and
+                        // the venue's mark once (or the reader's auction form). Its measured items are rows of the
+                        // record table below; there is no market card.
+                        liveAuctionBanner.id("market")
+                        // The cards from the price line down to the actors sit close together: one container, so
+                        // their glass is sampled once and reads as one material.
+                        GlassEffectContainer(spacing: 0) {
+                        VStack(alignment: .leading, spacing: 0) {
                         priceHeadline
                         buildInstrument.id("history")
                         heroActionRow
+                        if VehicleScreenRules.offersBuyerStep(isOwner: isOwner, onOffer: isOnOffer) {
+                            VehicleBuyerNextStep(vehicleId: vehicleId).id("buyer")
+                        }
                         VehicleWorkingConceptLinks(vehicleId: vehicleId, accountID: saveSession.viewerId)
+                        // The seller heads the strip: a row on the page, so its bubble is real glass.
+                        if let seller = market.seller {
+                            VehicleSellerRow(seller: seller)
+                                .padding(.horizontal, NukeSpace.lg)
+                                .padding(.vertical, NukeSpace.sm)
+                        }
                         profileHeaderBlock
-                        // The organizations behind the vehicle (seller, owner, consigner, shop), each a door to its measures.
-                        VehicleActorLinks(vehicleId: vehicleId).id("actors")
+                        // The organizations behind the vehicle (owner, consigner, shop), each a door to its measures.
+                        // The seller and the venue the market block drew are not repeated here.
+                        VehicleActorLinks(vehicleId: vehicleId, sellerShownElsewhere: true, venueShownElsewhere: marketVenue)
+                            .id("actors")
+                        }
+                        }
+                        .task(id: vehicleId) { await market.follow(vehicleId) }
+                        // The first value is the load above; a later one is a live update the screen heard.
+                        .task(id: marketRefreshKey) { await market.heard() }
+                        .sheet(isPresented: $auctioneerShown) {
+                            if let route = auctioneerRoute { NavigationStack { ActorProfileView(route: route) } }
+                        }
+                        .sheet(isPresented: $appearancesShown) { VehicleAppearanceList(rows: appearanceRows) }
                         // Comment compass — 2D map of auction comment sentiment
                         commentCompassSection
                         recordedEvents.id("events")
@@ -893,14 +971,19 @@ struct VehicleDetailView: View {
                         }
                         photoStrip.id("photos")
                         assetWindow.id("asset")
-                        VehicleWorkSection(vehicleId: vehicleId, ownerContext: isOwner).id("work")
+                        // Work and labor are the owner's sections. Anyone else sees them only when the car has a work
+                        // order or an appraised segment to show (owner, 2026-12-04: on a car for sale they were
+                        // "hard to understand in the vehicle state").
+                        VehicleWorkSection(vehicleId: vehicleId, ownerContext: isOwner, followsMarketState: true).id("work")
                         // The labor appraisal, segment by segment: the web profile's reader and words (one reader, two renderers).
-                        VehicleLaborAppraisalSection(vehicleId: vehicleId).id("labor")
+                        VehicleLaborAppraisalSection(vehicleId: vehicleId, hideUnlessAppraised: !isOwner).id("labor")
                         specTable.id("specs")
                         webCTA
                     }
                     Spacer(minLength: 0)
                 }
+                // Every card on this screen is Liquid Glass (owner, 2026-12-04): nukeSurface reads this.
+                .environment(\.nukeSurfaceStyle, .glass)
             }
             .background(pageBackground.ignoresSafeArea())
             .coordinateSpace(name: "vdscroll")
@@ -919,18 +1002,26 @@ struct VehicleDetailView: View {
             .onChange(of: voiceOverEnabled) { _, enabled in
                 if enabled { headerScroll.reveal() }
             }
-            .onChange(of: galleryColumnCount) { _, _ in
-                if let id = galleryPinchAnchor {
-                    proxy.scrollTo(id, anchor: .top)
-                }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { galleryPlace.viewportHeight = $0 }
+            .onChange(of: galleryColumnCount) { _, columns in
+                if let anchor = galleryAnchor { holdGalleryAnchor(anchor, columns: columns, proxy: proxy) }
+                if !galleryPinchActive { galleryAnchor = nil }
             }
             .onChange(of: galleryPinchActive) { _, active in
                 // GestureState also resets when another recognizer wins or the
                 // app is interrupted; cancellation need not call onEnded.
                 if !active {
                     galleryGestureStart = nil
-                    galleryPinchAnchor = nil
+                    galleryAnchor = nil
                 }
+            }
+            .onChange(of: viewerPhotoID) { old, new in
+                // While the viewer pages, keep the cell of the photo it shows on screen behind it, so closing
+                // has a cell to land on. The opening tap itself moves nothing.
+                guard old != nil, let new, let index = images.firstIndex(where: { $0.id == new }),
+                      let target = VehicleGalleryGeometry.scrollTarget(index: index, ids: images.map(\.id), columns: galleryColumnCount)
+                else { return }
+                proxy.scrollTo(target, anchor: .center)
             }
             // Identity chip → the vehicle's market cohort, PUSHED (native back
             // chevron) so it's part of the navigable system, not a dead-end sheet.
@@ -996,11 +1087,40 @@ struct VehicleDetailView: View {
             // The title from the document's identity tokens (normalized model, series, trim, a high-signal
             // transmission), the web's getVehicleIdentityTokens; the row's fields only before the read lands.
             identityTokens: profile?.masthead.map { VehicleIdentity.tokens($0.identity_source).all },
+            makeLettering: heroMakeLettering,
+            titleTokenDoors: titleTokenDoors,
+            onTitleToken: { token in titleTokenDrill = TokenDrill(dimension: token.dimension, title: token.text) },
             takenAt: heroImage?.isImported == true ? nil : heroImage?.taken_at,
             loaded: loaded,
             onOpenPhoto: { i in openHeroPhoto(i) },
             onDrillCohort: cohortDrillAction()
         )
+        // A title word opens its token's line items: the sheet the table's row opened before the title's
+        // values stopped being repeated there.
+        .sheet(item: $titleTokenDrill) { d in
+            TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: profile?.masthead?.tokenItems[d.dimension] ?? [])
+        }
+        // What the artwork reader selected for this car's make, for the title: a dated mark is drawn only when
+        // it has a source and its years cover the car's year (VehicleEraMarks).
+        .task(id: heroMarkKey) {
+            heroArtwork = nil
+            heroArtworkKey = nil
+            let key = heroMarkKey
+            let read: IdentityArtworkRead? = try? await SupabaseService.client
+                .rpc("vehicle_identity_artwork", params: ["p_vehicle_id": vehicleId]).execute().value
+            guard !Task.isCancelled else { return }
+            heroArtwork = read
+            heroArtworkKey = key
+        }
+    }
+
+    private var heroMarkKey: String { "\(vehicleId)|\(vehicle?.make ?? "")|\(vehicle?.year.map(String.init) ?? "")" }
+
+    /// nil until the artwork reader has answered for this car; the make is its name until then.
+    private var heroMakeLettering: VehicleEraLettering? {
+        guard let make = NukeDisplay.text(vehicle?.make), heroArtworkKey == heroMarkKey else { return nil }
+        return VehicleEraMarks.makeLettering(make: make, year: vehicle?.year,
+                                             candidates: VehicleEraMarks.candidates(marks: [], artwork: heroArtwork))
     }
 
     // ─── Hero — sized render thumb (NOT the raw original), tap → full gallery.
@@ -1188,18 +1308,30 @@ struct VehicleDetailView: View {
     // its source and clock, closed by its coverage sentence. The headline price leads the first
     // screen instead (priceHeadline), so it is stated once.
     @ViewBuilder private var profileHeaderBlock: some View {
+        // The auction's rows are rows of the record table and of nothing else: they draw when the profile read
+        // has landed, inside its table, and there is no card of their own before that.
         if let read = profile {
-            ProfileHeaderBlock(vehicleId: vehicleId, read: read)
+            ProfileHeaderBlock(vehicleId: vehicleId, read: read,
+                               extraRows: detailsFolded && !foldedSpecs.isEmpty
+                                   ? AnyView(ForEach(foldedSpecs) { specRow($0) }) : nil,
+                               auctionRows: auctionRows,
+                               // The hero's title words that open their own line items: the table does not
+                               // repeat a value that has its door up there.
+                               titleTokens: heroTitleTokens.filter { titleTokenDoors.contains($0.dimension) })
         } else if profileError {
             sectionError("the record header") { Task { await loadProfileRead() } }
         }
     }
 
-    /// The headline price on the first screen, off while a live auction's banner owns the number
-    /// (the web's priceOwnedByLiveStack).
+    /// The headline price on the first screen, off while a live auction's banner or the market block owns the
+    /// number (the web's priceOwnedByLiveStack).
     @ViewBuilder private var priceHeadline: some View {
-        if let m = profile?.masthead, let price = m.price, pulse?.is_live != true {
+        if let m = profile?.masthead, let price = m.price, pulse?.is_live != true, !marketLive {
             VehiclePriceHeadline(vehicleId: vehicleId, masthead: m, price: price)
+            // The headline's sold form: where that sale sat among like sales, and the same rank today.
+            VehicleSaleVerdictBlock(vehicleId: vehicleId, headlinePrice: price.value.number,
+                                    recordedSaleHeadline: price.source.method == "sold")
+                .id(vehicleId)
         }
     }
 
@@ -1242,6 +1374,24 @@ struct VehicleDetailView: View {
         specs.filter { !stripOwnedFields.contains($0.field) }
     }
 
+    /// The record rows the configuration table has no token for (VIN, colours and the like) are drawn inside
+    /// that table, once, whenever the table draws. The separate "The details" card repeated its neighbours.
+    /// The map's compact sheet draws no configuration table, so nothing folds there.
+    private var detailsFolded: Bool {
+        mapContext == nil && (profile.map(ProfileHeaderBlock.drawsStripCard(read:)) ?? false)
+    }
+    private var foldedSpecs: [VehicleSpec] { filledSpecs.filter { $0.field != "description" } }
+    /// What is left for the card at the foot: every filled row when there is no table to fold into, else only
+    /// a long description the profile reader did not carry.
+    private var footSpecs: [VehicleSpec] {
+        detailsFolded ? filledSpecs.filter { $0.field == "description" } : filledSpecs
+    }
+
+    /// A live strip is already drawn above the market block (the owner's own listing, or the arbitrated pulse).
+    private var liveStripShown: Bool { liveListing?.isLive == true || pulse?.is_live == true }
+    /// The car is on offer: an open lot, or it was opened from a listing.
+    private var isOnOffer: Bool { marketLive || liveStripShown || listingContext }
+
     /// The header's document, one request, viewer-scoped by the read itself.
     private func loadProfileRead() async {
         profileError = false
@@ -1265,17 +1415,14 @@ struct VehicleDetailView: View {
     // dimmed and "unverified" and never pretend to be fact. The root-system
     // contract, on the surface. Long-press any value to copy it.
     @ViewBuilder private var specTable: some View {
-        if !filledSpecs.isEmpty || (locationRow != nil && !stripOwnsLocation)
+        if !footSpecs.isEmpty || (locationRow != nil && !stripOwnsLocation)
             || (SupabaseService.currentUserId != nil && !needsToFill.isEmpty && !specsOutsideStrip.isEmpty) {
             VStack(alignment: .leading, spacing: 0) {
-                Text("The details")
-                    .font(.nukeCardTitle)
-                    .padding(.bottom, NukeSpace.xs)
-
+                // No "The details" heading: with the configuration table drawn, its rows live there.
                 VStack(spacing: 0) {
                     // Rows the strip already states (body, engine, transmission, drivetrain,
                     // odometer, location) are its to show; the table carries the rest.
-                    ForEach(filledSpecs) { spec in
+                    ForEach(footSpecs) { spec in
                         if spec.field == "description" { legacyDescription(spec) }
                         else { specRow(spec) }
                     }
@@ -1292,7 +1439,7 @@ struct VehicleDetailView: View {
                         FlowChips(items: needsToFill.map(\.label))
                             { idx in contributeField = needsToFill[idx]; contributeText = "" }
                     }
-                    .padding(.top, 14)
+                    .padding(.top, footSpecs.isEmpty ? 0 : 14)
                 }
             }
             .nukeCard()
@@ -1573,36 +1720,106 @@ struct VehicleDetailView: View {
     @State private var galleryColumnCount = 3
     @GestureState private var galleryPinchActive = false
     @State private var galleryGestureStart: Int?
-    @State private var galleryPinchAnchor: UUID?
-    @State private var visibleGalleryPhotos: Set<UUID> = []
+    /// The photo a change of density keeps in place, and how far down the viewport it sits.
+    @State private var galleryAnchor: GalleryAnchor?
+    @State private var galleryWidth: CGFloat = 0
+    @State private var galleryPlace = VehicleGalleryPlace()
+    @Namespace private var galleryZoom
+    /// The photo the viewer is showing, when it was opened from the grid: the cell it closes back onto.
+    @State private var viewerPhotoID: UUID?
+    @Environment(\.displayScale) private var displayScale
     private let galleryDensitySteps = VehicleGalleryDensity.steps
-    private var galleryColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 2, alignment: .top), count: galleryColumnCount)
+
+    /// What a change of density keeps: a photo, the height of the scroll view the fingers were at, and how far
+    /// down that photo's row they were.
+    private struct GalleryAnchor: Equatable {
+        let index: Int
+        let height: CGFloat
+        let within: CGFloat
     }
 
-    /// The Library's logarithmic density steps: spread for larger photos, pinch for
-    /// more photos. Keep the first visible photo in view when the grid reflows.
+    private var galleryPitch: CGFloat {
+        VehicleGalleryGeometry.cellSide(width: galleryWidth, columns: galleryColumnCount, scale: displayScale) + VehicleGalleryGeometry.gap
+    }
+
+    /// The photo under a point of the photo section, read from the rows as they are laid out.
+    private func galleryAnchor(atSectionPoint point: CGPoint) -> GalleryAnchor? {
+        galleryAnchor(height: galleryPlace.minY + point.y, x: point.x)
+    }
+
+    private func galleryAnchor(height: CGFloat, x: CGFloat) -> GalleryAnchor? {
+        let pitch = galleryPitch
+        guard galleryWidth > 0, pitch > 0, let row = galleryPlace.row(at: height, pitch: pitch),
+              let photos = galleryRows.first(where: { $0.id == row.id })?.photos else { return nil }
+        let column = VehicleGalleryGeometry.index(at: CGPoint(x: x, y: 0), width: galleryWidth, columns: galleryColumnCount,
+                                                  scale: displayScale, count: photos.count) ?? 0
+        return GalleryAnchor(index: photos.lowerBound + column, height: height,
+                             within: min(max((height - row.minY) / pitch, 0), 1))
+    }
+
+    /// The Library's logarithmic density steps: spread for larger photos, pinch for more photos. The photo
+    /// under the fingers when the pinch began stays at the fingers' height as the grid reflows.
     private var galleryDensityPinch: some Gesture {
         MagnifyGesture()
             .updating($galleryPinchActive) { _, active, _ in active = true }
             .onChanged { value in
                 if galleryGestureStart == nil {
                     galleryGestureStart = galleryColumnCount
-                    galleryPinchAnchor = images.first { visibleGalleryPhotos.contains($0.id) }?.id
+                    galleryAnchor = galleryAnchor(atSectionPoint: value.startLocation)
                 }
-                galleryColumnCount = VehicleGalleryDensity.columns(
+                let next = VehicleGalleryDensity.columns(
                     start: galleryGestureStart ?? galleryColumnCount, magnification: value.magnification
                 )
+                if next != galleryColumnCount {
+                    withAnimation(.snappy(duration: 0.28)) { galleryColumnCount = next }
+                }
             }
             .onEnded { _ in
                 galleryGestureStart = nil
-                galleryPinchAnchor = nil
+                galleryAnchor = nil
             }
     }
 
+    /// The menu's change keeps the first whole row in view where it is.
     private func setGalleryDensity(_ count: Int) {
-        galleryPinchAnchor = images.first { visibleGalleryPhotos.contains($0.id) }?.id
-        galleryColumnCount = count
+        guard count != galleryColumnCount else { return }
+        let top = galleryPlace.rowMinY.values.filter { $0 >= 0 }.min() ?? galleryPlace.rowMinY.values.min()
+        galleryAnchor = top.flatMap { galleryAnchor(height: $0, x: 0) }
+        withAnimation(.snappy(duration: 0.28)) { galleryColumnCount = count }
+    }
+
+    /// After the density changed: send the scroll view to the row that now holds the anchored photo, then read
+    /// where that row landed and correct, until the photo is back at the height the fingers were at.
+    private func holdGalleryAnchor(_ anchor: GalleryAnchor, columns: Int, proxy: ScrollViewProxy) {
+        guard let target = VehicleGalleryGeometry.scrollTarget(index: anchor.index, ids: images.map(\.id), columns: columns) else { return }
+        let pitch = galleryPitch
+        var landing = VehicleGalleryLanding(wanted: anchor.height - anchor.within * pitch, rowHeight: pitch - VehicleGalleryGeometry.gap,
+                                            viewportHeight: galleryPlace.viewportHeight)
+        var fraction = landing.first
+        proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: fraction))
+        Task { @MainActor in
+            for _ in 0..<4 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard galleryColumnCount == columns else { return }
+                if let at = galleryPlace.rowMinY[target] {
+                    guard let next = landing.next(after: fraction, landed: at) else { return }
+                    fraction = next
+                }
+                proxy.scrollTo(target, anchor: UnitPoint(x: 0.5, y: fraction))
+            }
+        }
+    }
+
+    /// One row of the grid: an id the scroll view can be sent to, and the photos in it.
+    private struct GalleryRow: Identifiable {
+        let id: String
+        let photos: Range<Int>
+    }
+
+    private var galleryRows: [GalleryRow] {
+        VehicleGalleryGeometry.rows(count: images.count, columns: galleryColumnCount).map {
+            GalleryRow(id: VehicleGalleryGeometry.rowID(images[$0.lowerBound].id), photos: $0)
+        }
     }
 
     // ─── The build in two frames — earliest vs latest by capture date. Honest
@@ -1623,27 +1840,95 @@ struct VehicleDetailView: View {
                 .background(Color.red.opacity(0.06))
                 .overlay(alignment: .bottom) { Divider() }
         } else if let p = pulse, p.is_live {
-            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                HStack(spacing: 8) {
-                    Circle().fill(.red).frame(width: 8, height: 8)
-                        .opacity(Int(ctx.date.timeIntervalSinceReferenceDate) % 2 == 0 ? 1 : 0.35)
-                    Text("LIVE").font(.caption2.weight(.heavy)).foregroundStyle(.red)
-                    Text(p.headline_label ?? "Current Bid").font(.caption2).foregroundStyle(.secondary)
-                    Text(VehicleLiveBanner.bid(p.headline_amount))
-                        .font(.title3.weight(.bold)).monospacedDigit()
-                        .foregroundStyle(NukeDisplay.money(p.headline_amount) == nil ? Color.secondary : Color.primary)
-                    Spacer(minLength: 8)
-                    if let ends = p.endsAtDate {
-                        // Red always, the same pill as the Explore card's clock (d/h/m/s, never "2880:00").
-                        NukePill(text: VehicleLiveBanner.countdown(ends, now: ctx.date), icon: "clock",
-                                 textColor: Color.red)
-                    }
-                }
+            // The arbitrated pulse: its bid and end, with the venue's mark once when the market read knows it.
+            VehicleLiveStateStrip(bidText: VehicleLiveBanner.bid(p.headline_amount),
+                                  bidKnown: NukeDisplay.money(p.headline_amount) != nil,
+                                  bidLabel: (p.headline_label ?? "Current Bid").lowercased(),
+                                  ends: p.endsAtDate, venueName: market.venueName)
                 .padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.red.opacity(0.06))
                 .overlay(alignment: .bottom) { Divider() }
+        } else if let lot = market.lot {
+            // An open lot the live board holds and the pulse has not arbitrated: the same banner form.
+            // The card's own words for a lot with no bid recorded (ExplorePriceRail).
+            VehicleLiveStateStrip(bidText: NukeDisplay.money(lot.currentBid) ?? "No bids yet",
+                                  bidKnown: NukeDisplay.money(lot.currentBid) != nil,
+                                  ends: lot.endsAtDate, noReserve: lot.noReserve, venueName: market.venueName)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.red.opacity(0.06))
+                .overlay(alignment: .bottom) { Divider() }
+        } else if let line = auctionLine {
+            // The auction form the profile reader qualified (masthead.header_form): day precision, no price.
+            // One door: the auctioneer's page, or for several equally ranked appearances the list of them.
+            let door = auctionDoor
+            Button {
+                switch door {
+                case .auctioneer: auctioneerShown = true
+                case .appearances: appearancesShown = true
+                case .none: break
+                }
+            } label: {
+                VehicleAuctionFormStrip(line: line, opensList: { if case .appearances = door { true } else { false } }())
             }
+                .buttonStyle(.plain)
+                .disabled(door == .none)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(Color.secondary.opacity(0.06))
+                .overlay(alignment: .bottom) { Divider() }
+                .accessibilityIdentifier("vehicle.auction.form")
         }
+    }
+
+    /// The auction form the profile reader qualified for this car.
+    private var headerForm: AuctionHeaderForm? {
+        #if DEBUG
+        // Screenshot loop: NUKE_DEBUG_HEADER_FORM=<header_form json> draws that form (DEBUG only), for the
+        // forms no live record holds today.
+        if let raw = ProcessInfo.processInfo.environment["NUKE_DEBUG_HEADER_FORM"],
+           let form = try? JSONDecoder().decode(AuctionHeaderForm.self, from: Data(raw.utf8)) { return form }
+        #endif
+        return profile?.masthead?.headerForm
+    }
+    /// The header's words for the reader-qualified auction form, when the read carries one this build knows.
+    private var auctionLine: AuctionHeaderLine? {
+        VehicleScreenRules.auctionHeaderLine(headerForm)
+    }
+    /// The banner is drawing the reader's auction form (no live listing, pulse or open lot took the banner).
+    private var auctionFormShown: Bool {
+        auctionLine != nil && liveListing?.isLive != true && pulse?.is_live != true && market.lot == nil
+    }
+    private var auctionDoor: AuctionBannerDoor { VehicleScreenRules.auctionBannerDoor(headerForm) }
+    private var auctioneerRoute: ActorRoute? {
+        if case .auctioneer(let route) = auctionDoor { return route }
+        return nil
+    }
+    private var appearanceRows: [AuctionAppearanceRow] {
+        if case .appearances(let rows) = auctionDoor { return rows }
+        return []
+    }
+    /// The banner printed "No bids yet" (the open-lot form, with no bid recorded): the table does not answer
+    /// with "Bids 0".
+    private var bannerSaysNoBids: Bool {
+        guard liveListing?.isLive != true, pulse?.is_live != true, let lot = market.lot else { return false }
+        return NukeDisplay.money(lot.currentBid) == nil
+    }
+    /// The auction's measured items for the record table: the open lot's counts and estimate, else the
+    /// reader-qualified form's items the banner does not say.
+    private var auctionRows: AnyView? {
+        if let lot = market.lot,
+           VehicleMarketRows.holdsRows(engagement: market.engagement, finish: market.finish, bannerSaysNoBids: bannerSaysNoBids) {
+            return AnyView(VehicleMarketRows(lot: lot, engagement: market.engagement, finish: market.finish,
+                                             bannerSaysNoBids: bannerSaysNoBids))
+        }
+        if market.lot == nil, let form = headerForm,
+           VehicleAuctionFormRows.holdsRows(form, canCompare: cohortDrillAction() != nil) {
+            return AnyView(VehicleAuctionFormRows(form: form,
+                                                  onOpenAuctioneer: auctioneerRoute != nil ? { auctioneerShown = true } : nil,
+                                                  onCompare: cohortDrillAction()))
+        }
+        return nil
     }
 
     // SALE HISTORY — the real transacted record, deduped so duplicate ingest rows of the
@@ -1656,8 +1941,7 @@ struct VehicleDetailView: View {
                     .font(.system(.caption2, design: .monospaced, weight: .semibold))
                     .foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 6)
                 VStack(spacing: 0) { ForEach(sales) { s in saleRow(s) } }
-                    .background(Color(.secondarySystemGroupedBackground),
-                                in: RoundedRectangle(cornerRadius: 12))
+                    .nukeSurface(radius: 12)
                     .padding(.horizontal, 16)
             }
             .padding(.bottom, 16)
@@ -1844,16 +2128,19 @@ struct VehicleDetailView: View {
     }
 
     @ViewBuilder private var recordedEvents: some View {
-        if let timeline = profile?.timeline, !timeline.days.isEmpty {
-            DisclosureGroup {
-                ProfileTimelineCard(timeline: timeline, shownDays: timeline.days.count)
-            } label: {
-                Label("Recorded events", systemImage: "clock.arrow.circlepath")
-                    .font(.subheadline)
+        // A list of dated past events, open. An auction that is still running is the car's state (the market
+        // block above), not a past event, so the listing event dated the day that lot was listed is not a row
+        // here. A listing the open lot is not matched to stays: it is history. With no past event there is no list.
+        if let timeline = profile?.timeline {
+            let days = VehicleScreenRules.pastDays(timeline.days, openLotListedDay: marketLive ? marketListedDay : nil)
+            if !days.isEmpty {
+                // The reader's count is of every event it returned; with one held out it would miscount.
+                let events: ([ProfileSection.TimelineDay]) -> Int = { $0.reduce(0) { $0 + $1.kinds.values.reduce(0, +) } }
+                ProfileTimelineCard(timeline: ProfileSection.Timeline(coverage: timeline.coverage, days: days),
+                                    shownDays: 8, title: "Recorded events",
+                                    showsCoverage: events(days) == events(timeline.days), expandable: true)
+                    .accessibilityIdentifier("vehicle.recorded-events")
             }
-            .padding(.horizontal, NukeSpace.lg)
-            .padding(.bottom, NukeSpace.md)
-            .accessibilityIdentifier("vehicle.recorded-events")
         }
     }
 
@@ -1888,16 +2175,20 @@ struct VehicleDetailView: View {
         return out
     }
 
-    // One continuous contact sheet: date boundaries never force a half-empty row.
-    // Each boundary has a quiet caption outside the image, and every photo retains
-    // its full capture/listing date in its accessibility label and evidence viewer.
+    // One even grid, the Photos idiom: square cells that the photo fills, one 2 pt gap across and down, edge
+    // to edge. Rows are direct children of the lazy stack, so a change of density can scroll to a row. A
+    // photo's date is in its accessibility label and in the viewer, not between the rows.
     @ViewBuilder private var photoStrip: some View {
         if !images.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 8) {
+            let side = VehicleGalleryGeometry.cellSide(width: galleryWidth, columns: galleryColumnCount, scale: displayScale)
+            let inset = VehicleGalleryGeometry.inset(width: galleryWidth, columns: galleryColumnCount, scale: displayScale)
+            LazyVStack(alignment: .leading, spacing: VehicleGalleryGeometry.gap) {
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Photos").font(.nukeCardTitle)
-                        Text(photosCountLine).font(.caption).foregroundStyle(.secondary)
+                        Text(VehicleGalleryGeometry.countLine(loaded: images.count, total: galleryTotal, reachedEnd: reachedEnd))
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("vehicle.gallery-count")
                     }
                     Spacer()
                     Menu {
@@ -1913,36 +2204,35 @@ struct VehicleDetailView: View {
                     .buttonStyle(.glass)
                     .accessibilityIdentifier("vehicle.gallery-density")
                     .accessibilityValue("\(galleryColumnCount) columns")
+                    .accessibilityHint("Pinch the photos for smaller photos, spread for larger.")
                 }
                 .padding(.horizontal, 16)
+                .padding(.bottom, 6)
 
-                LazyVGrid(columns: galleryColumns, spacing: 2) {
-                    ForEach(Array(images.enumerated()), id: \.element.id) { index, img in
-                        VStack(alignment: .leading, spacing: 2) {
-                            photoTile(img)
-                            // Keep dates outside the image and let them wrap at larger text sizes.
-                            Text(index == 0 || images[index - 1].galleryGroup != img.galleryGroup
-                                 ? compactGalleryDay(img.galleryGroup) : " ")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 2)
-                                .accessibilityHidden(true)
+                if galleryWidth > 0 {
+                    ForEach(galleryRows) { row in
+                        HStack(spacing: VehicleGalleryGeometry.gap) {
+                            ForEach(images[row.photos]) { img in photoTile(img, side: side) }
                         }
-                        .id(img.id)
-                        .onScrollVisibilityChange(threshold: 0.5) { visible in
-                            if visible { visibleGalleryPhotos.insert(img.id) }
-                            else { visibleGalleryPhotos.remove(img.id) }
+                        .padding(.leading, inset)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named("vdscroll")).minY }) {
+                            galleryPlace.rowMinY[row.id] = $0
                         }
+                        .onDisappear { galleryPlace.rowMinY[row.id] = nil }
                     }
                 }
-                .simultaneousGesture(galleryDensityPinch)
-                .accessibilityHint("Pinch for smaller photos. Spread for larger photos. Photo size is also available in the menu.")
 
-                if loadingMore && !reachedEnd {
+                // The end of the grid asks for the next page by itself; a new page moves the end, so it asks again.
+                if !reachedEnd {
                     ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+                        .id("gallery-more:\(images.count)")
+                        .onAppear { Task { await loadGalleryPage() } }
                 }
             }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { galleryWidth = $0 }
+            .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named("vdscroll")).minY }) { galleryPlace.minY = $0 }
+            .simultaneousGesture(galleryDensityPinch)
             .padding(.bottom, 16)
         } else if galleryError {
             sectionError("photos") { Task { await loadGalleryPage(reset: true) } }
@@ -1958,35 +2248,6 @@ struct VehicleDetailView: View {
         }
     }
 
-    /// "n of N" only while a load is partial, against the same predicate the rows came from
-    /// (web #1051); the whole count alone once every eligible frame is loaded.
-    private var photosCountLine: String {
-        let loaded = images.count.formatted()
-        if let total = galleryTotal, total > images.count {
-            return "\(loaded) of \(total.formatted()) eligible" + (reachedEnd ? "" : " · more pages")
-        }
-        return loaded + (reachedEnd ? "" : "+")
-    }
-
-    private func compactGalleryDay(_ day: String) -> String {
-        guard day != "Listing photos" else { return galleryColumnCount > 3 ? "Listing" : day }
-        guard day != "undated" else { return "Undated" }
-        let input = DateFormatter()
-        input.locale = Locale(identifier: "en_US_POSIX")
-        input.timeZone = TimeZone(secondsFromGMT: 0)
-        input.dateFormat = "yyyy-MM-dd"
-        guard let date = input.date(from: day) else { return day }
-        let output = DateFormatter()
-        output.timeZone = TimeZone(secondsFromGMT: 0)
-        if dynamicTypeSize.isAccessibilitySize {
-            // Keep the year together when large captions occupy a narrow photo cell.
-            output.dateFormat = galleryColumnCount > 3 ? "MMM d\n’yy" : "MMM d,\nyyyy"
-        } else {
-            output.dateFormat = galleryColumnCount > 3 ? "M/d/yy" : "MMM d, yyyy"
-        }
-        return output.string(from: date)
-    }
-
     private func prettyDay(_ s: String) -> String {
         guard s != "undated" else { return "Undated" }
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
@@ -1995,24 +2256,27 @@ struct VehicleDetailView: View {
         return out.string(from: d)
     }
 
-    @ViewBuilder private func photoTile(_ img: VehicleGalleryImage) -> some View {
+    @ViewBuilder private func photoTile(_ img: VehicleGalleryImage, side: CGFloat) -> some View {
         Button {
             // A slow pan can release over a photo and also trigger its Button.
             // Open only for a tap; recognized scrolling and pinching already own
             // that interaction. Tracking still permits the normal touch-up tap.
             guard scrollPhase == .idle || scrollPhase == .tracking,
                   !galleryPinchActive else { return }
-            viewerStart = GalleryStart(index: images.firstIndex { $0.id == img.id } ?? 0)
+            viewerPhotoID = img.id
+            viewerStart = GalleryStart(index: images.firstIndex { $0.id == img.id } ?? 0, fromGrid: true)
         } label: {
             Color(.secondarySystemFill)
-                .aspectRatio(1, contentMode: .fit)
+                .frame(width: side, height: side)
                 .overlay {
-                    CachedAsyncImage(url: NukeImage.thumb(img.image_url, width: galleryColumnCount == 2 ? 600 : 300)) { i in
+                    CachedAsyncImage(url: NukeImage.thumb(img.image_url, width: VehicleGalleryGeometry.thumbWidth(columns: galleryColumnCount))) { i in
                         i.resizable().scaledToFill()
                     } placeholder: { Image(systemName: "car.side").foregroundStyle(.secondary) }
                 }
                 .clipped().contentShape(Rectangle())
         }
+        // The viewer zooms out of this cell, and back into the cell of the photo it ends on.
+        .matchedTransitionSource(id: img.id, in: galleryZoom)
         .buttonStyle(.plain)
         .accessibilityLabel("Photo · \(img.galleryGroup == "Listing photos" ? "Listing photo; capture date unknown" : prettyDay(img.galleryGroup))")
         .accessibilityIdentifier("vehicle.photo.\(img.id.uuidString.lowercased())")
@@ -2025,9 +2289,6 @@ struct VehicleDetailView: View {
                     Label("Set as the 'after' shot", systemImage: "flag.checkered.2.crossed")
                 }
             }
-        }
-        .onAppear {
-            if img.id == images.last?.id { Task { await loadGalleryPage() } }
         }
     }
 
@@ -2156,14 +2417,17 @@ struct VehicleDetailView: View {
         }
     }
 
-    // ─── CTA — the web profile (verified 200). A plain bordered button, no skin.
+    // ─── CTA — the web profile (verified 200). The system's glass button, like the screen's other actions.
     @ViewBuilder private var webCTA: some View {
         if let url = URL(string: "https://nuke.ag/vehicle/\(vehicleId)") {
             Link(destination: url) {
                 Label("See the full page on the web", systemImage: "arrow.up.right.square")
                     .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
             }
-            .buttonStyle(NukeSecondaryButtonStyle())
+            .buttonStyle(.glass)
+            .buttonBorderShape(.roundedRectangle(radius: 16))
+            .accessibilityIdentifier("vehicle.web")
             .padding(.horizontal, NukeSpace.lg)
             .padding(.bottom, NukeSpace.xl)
         }
@@ -2662,7 +2926,12 @@ private struct VehicleWorkLaborDetail: View {
 // ─── Full-screen gallery — in-app, full-res originals. A paged TabView; every
 // CTA resolves in-app (C10 dead-link rule). Carries its own dismiss.
 /// Drives the swipeable viewer's `.fullScreenCover(item:)` — the index to open at.
-private struct GalleryStart: Identifiable { let index: Int; var id: Int { index } }
+private struct GalleryStart: Identifiable {
+    let index: Int
+    /// Opened by a tap on a grid cell (not the hero): the viewer zooms out of that cell and back into one.
+    var fromGrid = false
+    var id: Int { index }
+}
 
 // ─── DAY DRILL ────────────────────────────────────────────────────────────────
 /// A calendar cell → that day's real evidence. The build calendar shows EVERY

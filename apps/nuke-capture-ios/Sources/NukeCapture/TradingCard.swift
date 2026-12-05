@@ -189,10 +189,10 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
         self.key = key
     }
 
-    func row(_ vehicleId: String?) async -> Row? {
+    func row(_ vehicleId: String?, maxAge: TimeInterval = 3600) async -> Row? {
         guard let vehicleId, let uuid = UUID(uuidString: vehicleId) else { return nil }
         let id = uuid.uuidString.lowercased()
-        if let hit = cache[id], hit.at.timeIntervalSinceNow > -3600 { return hit.row }
+        if let hit = cache[id], hit.at.timeIntervalSinceNow > -maxAge { return hit.row }
         return await withCheckedContinuation { k in
             waiting[id, default: []].append(k)
             guard !flushing else { return }
@@ -324,6 +324,8 @@ struct TradingCardPrint {
     let face: CardFace?
     let foil: CardFoilRecipe?
     let rail: ExplorePriceRail?
+    /// The issuer receipt presented by this surface. Browse prints a digital design.
+    var copyID: UUID? = nil
     /// The lot's finish estimate (live_finish_estimates, model 32), passed only while the feed's board is fresh.
     var estimate: FinishEstimate? = nil
 
@@ -505,12 +507,22 @@ struct TradingCard<Art: View>: View {
     /// card_zone_doctrine 'art' photo_fit: the built-in row until the table's arrives.
     @State private var artFit: CardArtFit = CardArtFit.builtIn
 
+    @State private var readImprint: (request: CardImprintRequest, credit: CardPrintCredit)?
+
+    private var imprintRequest: CardImprintRequest? {
+        guard let vehicle = print.item.vehicleId, print.copyID != nil || openZone?.zone == "imprint" else { return nil }
+        return CardImprintRequest(frame: frame, vehicle: vehicle, copy: print.copyID)
+    }
+
     var body: some View {
         Color.clear
             .aspectRatio(63.0 / 88.0, contentMode: .fit)
             .overlay {
                 GeometryReader { g in
-                    let u = g.size.width / 63
+                    let faceWidth = CardImprintLayout(size: g.size).faceWidth
+                    let u = faceWidth / 63
+                    let credit = readImprint.flatMap { $0.request == imprintRequest ? $0.credit : nil }
+                    let issue = imprintRequest.flatMap { credit?.issue(for: $0) }
                     let kit = CardKit(u: u, print: print, onOpen: onOpen, onPrice: onPrice, onDrill: onDrill,
                                       openURL: { openURL($0) },
                                       onZone: { tap in withAnimation(ExploreGlassMotion.curve) { openZone = tap } },
@@ -518,19 +530,24 @@ struct TradingCard<Art: View>: View {
                                       palettes: palettes, venueInks: venueInks, density: density, cohort: cohort)
                     // The art slot: every photo in it follows the art zone's doctrine (fit: whole, on the stock).
                     let slot = AnyView(art().cardArt(artFit, stock: frame.stock(venue: CardVenueInks.ink(for: print.item, in: venueInks))))
-                    ZStack(alignment: .topLeading) {
-                        switch frame {
-                        case .creature: CreatureFrame(k: kit, art: slot)
-                        case .battle: BattleFrame(k: kit, art: slot)
-                        case .stages: StagesFrame(k: kit, art: slot)
-                        case .tech: TechFrame(k: kit, art: slot)
-                        case .house: HouseFrame(k: kit, art: slot)
-                        case .arcane: ArcaneFrame(k: kit, art: slot)
+                    VStack(spacing: 0) {
+                        ZStack(alignment: .topLeading) {
+                            switch frame {
+                            case .creature: CreatureFrame(k: kit, art: slot)
+                            case .battle: BattleFrame(k: kit, art: slot)
+                            case .stages: StagesFrame(k: kit, art: slot)
+                            case .tech: TechFrame(k: kit, art: slot)
+                            case .house: HouseFrame(k: kit, art: slot)
+                            case .arcane: ArcaneFrame(k: kit, art: slot)
+                            }
                         }
+                        .frame(width: faceWidth, height: u * 88)
+                        .overlay { CardVarnish(u: u, dark: !(frame == .creature || frame == .house)) }
+                        kit.zone("imprint", CardImprintStrip(width: g.size.width, notice: credit?.notice ?? CardPrintCredit.installedNotice,
+                                                            hasPrintRecord: issue != nil))
                     }
-                    .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
-                    // The top print layer: varnish and the die-cut edge (CardPrintKit), under the zone panel.
-                    .overlay { CardVarnish(u: u, dark: !(frame == .creature || frame == .house)) }
+                    .frame(width: g.size.width, height: g.size.height)
+                    .background(frame.stock(venue: CardVenueInks.ink(for: print.item, in: venueInks)))
                     .overlay(alignment: .bottom) {
                         if let tap = openZone {
                             ZStack(alignment: .bottom) {
@@ -542,8 +559,10 @@ struct TradingCard<Art: View>: View {
                                 let mark = tap.zone == "state" ? kit.stateMarkRow(now: ServerClock.now()) : nil
                                 CardZonePanel(tap: tap, frame: frame, face: print.face, vehicleId: print.item.vehicleId,
                                               printed: { z in
-                                                  z == "state" ? NukeDisplay.joined([print.face?.kindLine, mark?.label]) : print.zoneValue(z)
-                                              }, mark: mark) {
+                                                  if z == "imprint" { return "Digital design" }
+                                                  return z == "state" ? NukeDisplay.joined([print.face?.kindLine, mark?.label]) : print.zoneValue(z)
+                                              }, mark: mark,
+                                              imprintCredit: credit, printIssue: issue) {
                                     withAnimation(ExploreGlassMotion.curve) { openZone = nil }
                                 }
                                 .frame(maxHeight: g.size.height * 0.62)
@@ -563,6 +582,11 @@ struct TradingCard<Art: View>: View {
             .task { venueInks = await CardVenueInks.load() }
             .task { density = await CardDensity.load() }
             .task { artFit = await CardArtFit.load() }
+            .task(id: imprintRequest) {
+                readImprint = nil
+                guard let request = imprintRequest, let row = await request.fetch(), !Task.isCancelled else { return }
+                readImprint = (request, row)
+            }
             .task(id: print.item.vehicleId) {
                 guard print.item.kind == .live, let id = print.item.vehicleId else { engagement = nil; return }
                 engagement = await CardEngagementReads.row(id)
@@ -2746,6 +2770,7 @@ extension TradingCardPrint {
             let f = face?.listingFacts().first { CardFace.zone(of: $0) == zone }
             return f.map { "\($0.label) \($0.value)" }
         case "flavor": return note ?? item.location
+        case "imprint": return CardPrintCredit.installedNotice
         case "set":
             let current = face?.vehicleId == item.vehicleId ? face : nil
             return NukeDisplay.joined([current?.cardNumber.map { "Catalogue " + $0 }, current?.trim]) ?? item.model
@@ -2773,6 +2798,8 @@ struct CardZonePanel: View {
     var printed: (String) -> String? = { _ in nil }
     /// The state zone's mark (card_state_marks), printed with its rule.
     var mark: CardStateMark? = nil
+    var imprintCredit: CardPrintCredit? = nil
+    var printIssue: CardPrintCredit.Issue? = nil
     let close: () -> Void
 
     @Environment(\.openURL) private var openURL
@@ -2836,7 +2863,11 @@ struct CardZonePanel: View {
                 line("Why", m.reasoning)
                 Divider()
             }
-            sourceBlock
+            if tap.zone == "imprint" {
+                CardImprintDetails(credit: imprintCredit, issue: printIssue)
+            } else {
+                sourceBlock
+            }
             if let r = rule {
                 Divider()
                 line("Rule", r.conversion)

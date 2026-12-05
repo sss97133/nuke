@@ -10,14 +10,18 @@ import UIKit
 struct FullScreenGalleryView: View {
     let photos: [VehicleGalleryImage]
     var onAnalyze: ((VehicleGalleryImage) -> Void)? = nil
+    /// Told which photo is showing as the viewer pages, for a caller that keeps a grid in step behind it.
+    var onIndexChange: ((Int) -> Void)? = nil
     @State private var index: Int
     @State private var showChrome = true
     @Environment(\.dismiss) private var dismiss
 
     init(photos: [VehicleGalleryImage], startIndex: Int = 0,
-         onAnalyze: ((VehicleGalleryImage) -> Void)? = nil) {
+         onAnalyze: ((VehicleGalleryImage) -> Void)? = nil,
+         onIndexChange: ((Int) -> Void)? = nil) {
         self.photos = photos
         self.onAnalyze = onAnalyze
+        self.onIndexChange = onIndexChange
         _index = State(initialValue: min(max(startIndex, 0), max(photos.count - 1, 0)))
     }
     // Legacy shim — the two callers that pass bare URL strings (hero fallback, cohort zoom).
@@ -79,6 +83,7 @@ struct FullScreenGalleryView: View {
             }
         }
         .statusBarHidden()
+        .onChange(of: index) { _, new in onIndexChange?(new) }
     }
 
     private var scrubber: some View {
@@ -145,6 +150,7 @@ private struct ZoomableImage: View {
                     lastScale = scale
                     if scale <= 1 { withAnimation(.spring) { offset = .zero; lastOffset = .zero } }
                 })
+            // Panning belongs to a zoomed photo only; at rest the drag is the pager's and the swipe-down close's.
             .simultaneousGesture(DragGesture()
                 .onChanged { v in
                     if scale > 1 {
@@ -152,7 +158,7 @@ private struct ZoomableImage: View {
                                         height: lastOffset.height + v.translation.height)
                     }
                 }
-                .onEnded { _ in lastOffset = offset })
+                .onEnded { _ in lastOffset = offset }, isEnabled: scale > 1)
             .onTapGesture(count: 2) {
                 withAnimation(.spring) {
                     if scale > 1 { scale = 1; lastScale = 1; offset = .zero; lastOffset = .zero }
