@@ -345,8 +345,11 @@
     margin-bottom: 3px;
   }
   .lm-legend {
-    bottom: 4px;
+    top: 5px;
+    bottom: auto;
     left: 5px;
+    max-width: calc(100% - 54px);
+    flex-wrap: wrap;
   }
 }
 
