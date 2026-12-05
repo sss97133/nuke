@@ -27,7 +27,9 @@ VALUES (pg_temp.key(1),pg_temp.key(1000),'FORD','Bronco',1977,true,NULL,NULL,NUL
        (pg_temp.key(5),NULL,'Merged','Vehicle',2000,true,NULL,pg_temp.key(2),NULL),
        (pg_temp.key(6),NULL,'Not','Vehicle',2000,true,NULL,NULL,'non_vehicle_item');
 
+COMMIT;
 \ir ../migrations/20261204233158_personal_research_activity.sql
+BEGIN;
 SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claims = '{"role":"authenticated","sub":"00000000-0000-0000-0000-00000000000a"}';
 SELECT t_assert(NOT has_schema_privilege(current_user,'private','USAGE'), 'the app has no general access to private');

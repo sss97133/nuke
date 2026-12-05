@@ -1,6 +1,10 @@
 -- A private 30-day map of which vehicle records a member explored. The previous
 -- app could upload a device queue under a different account. Its events remain
 -- available to their existing readers and cannot acquire the new qualification.
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '8s';
+
 ALTER TABLE public.feed_signals
   ADD COLUMN capture_account_checked boolean NOT NULL DEFAULT false;
 COMMENT ON COLUMN public.feed_signals.capture_account_checked IS
@@ -164,3 +168,5 @@ COMMENT ON FUNCTION public.get_my_research_activity() IS
   'My 30-day vehicle research activity, grouped by current visible make/model; at most 50 topics in recency order. Day boundaries are UTC.';
 COMMENT ON FUNCTION public.get_my_research_activity_detail(text,text) IS
   'My 30-day research activity for a make/model, up to 50 currently visible vehicles with up to five recent events each.';
+
+COMMIT;
