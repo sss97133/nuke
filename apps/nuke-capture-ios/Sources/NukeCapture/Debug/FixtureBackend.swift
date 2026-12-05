@@ -431,6 +431,9 @@ enum FixtureBackend {
             return ok(filters.contains(URLQueryItem(name: "zcta", value: "eq.81101")) ? #"[{"county_fips":"08003"}]"# : "[]")
         }
         if scenario == "map-bookmarks", path == "/rest/v1/feed_signals" {
+            if ProcessInfo.processInfo.environment["NUKE_FIXTURE_MAP_LOCAL_HISTORY_ONLY"] == "1" {
+                return (503, Data(#"{"message":"Verified Browse history is offline"}"#.utf8))
+            }
             let filters = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             guard request.httpMethod == "GET", let account = userId,
                   filters.contains(URLQueryItem(name: "user_id", value: "eq." + account)),
@@ -590,6 +593,18 @@ enum FixtureBackend {
         if path.hasPrefix("/rest/v1/rpc/") {
             let name = String(path.dropFirst("/rest/v1/rpc/".count))
             let args = (FixtureURLProtocol.body(of: request)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            if scenario == "map-county-unrecorded", name == "map_listing_cohort" {
+                let state = args["p_state"] as? String, county = args["p_county"] as? String
+                let coarse = args["p_coarse_only"] as? Bool == true
+                let areas = state == nil ? #"[{"key":"CO","label":"Colorado","count":1}]"#
+                    : county == nil ? #"[{"key":"08041","label":"El Paso","count":1}]"# : "[]"
+                let level = coarse ? "null" : state == nil ? #""state""# : county == nil ? #""county""# : #""zip""#
+                let cards = (args["p_limit"] as? Int ?? 0) > 0
+                    ? #"[{"id":"00000000-0000-4000-8000-00000000e275","year":1975,"make":"Chevrolet","model":"K10","state":"CO","source":"fixture"}]"# : "[]"
+                return ok("""
+                    {"coverage_ready":true,"total":1,"coarse_count":\(county != nil && !coarse ? 1 : 0),"area_level":\(level),"areas":\(areas),"vehicles":\(cards),"next_offset":null}
+                    """)
+            }
             if name == "map_listing_cohort" {
                 if ProcessInfo.processInfo.environment["NUKE_FIXTURE_MAP_SUGGESTIONS"] == "1", args["p_limit"] as? Int == 6 {
                     guard args["p_body"] as? String == "truck", args["p_make"] as? String == "GM",

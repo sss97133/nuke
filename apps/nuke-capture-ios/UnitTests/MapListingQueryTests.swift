@@ -55,6 +55,34 @@ final class MapListingQueryTests: XCTestCase {
         XCTAssertEqual(remembered.state, "CO")
     }
 
+    func testLocalMapOpensRequireCaptureConsentAndTheSameAccountAcrossRelaunch() throws {
+        let suite = "map-history-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let history = MapOpenHistory(defaults: defaults)
+        let alice = UUID().uuidString, bob = UUID().uuidString
+        let profile = UUID(), source = UUID(), ignored = UUID()
+        let now = Date(), yesterday = now.addingTimeInterval(-86400), tomorrow = now.addingTimeInterval(86400)
+        history.record(.profile, vehicle: ignored, viewer: alice, authenticated: alice, sharing: true, now: now)
+        XCTAssertNil(history.opens(viewer: alice, authenticated: alice, sharing: true, from: yesterday, before: tomorrow))
+        history.setEnabled(true, viewer: alice, authenticated: alice)
+        history.record(.profile, vehicle: profile, viewer: alice, authenticated: alice, sharing: true, now: yesterday)
+        history.record(.originalListing, vehicle: source, viewer: alice, authenticated: alice, sharing: true, now: now)
+        history.record(.profile, vehicle: ignored, viewer: alice, authenticated: bob, sharing: true, now: now)
+        history.record(.profile, vehicle: ignored, viewer: alice, authenticated: alice, sharing: false, now: now)
+        let reopened = MapOpenHistory(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        let opens = try XCTUnwrap(reopened.opens(viewer: alice, authenticated: alice, sharing: true, from: yesterday, before: tomorrow))
+        XCTAssertEqual(opens.map(\.vehicle), [profile, source])
+        XCTAssertEqual(opens.map(\.kind), [.profile, .originalListing])
+        XCTAssertNil(reopened.opens(viewer: alice, authenticated: bob, sharing: true, from: yesterday, before: tomorrow))
+        XCTAssertNil(reopened.opens(viewer: alice, authenticated: alice, sharing: false, from: yesterday, before: tomorrow))
+        reopened.setEnabled(true, viewer: bob, authenticated: bob)
+        XCTAssertEqual(reopened.opens(viewer: bob, authenticated: bob, sharing: true, from: yesterday, before: tomorrow)?.count, 0)
+        reopened.setEnabled(false, viewer: alice, authenticated: alice)
+        reopened.setEnabled(true, viewer: alice, authenticated: alice)
+        XCTAssertEqual(reopened.opens(viewer: alice, authenticated: alice, sharing: true, from: yesterday, before: tomorrow)?.count, 0)
+    }
+
     func testAlaskaAndHawaiiFocusOnTheirIslands() async throws {
         let states = await ListingBoundaries.states.value
         for (code, longitude) in [("AK", -159.0), ("HI", -158.0)] {

@@ -230,13 +230,24 @@ struct MapListingPage: Decodable {
 
     enum HistoryError: Error { case unavailable, tooBroad }
 
-    /// Older uploads have no capture-time account. The admission writer attests the account on new opens.
-    static func openedVehicles(_ period: String, viewer: String?) async throws -> [UUID] {
+    struct Opened {
+        let ids: [UUID]
+        let coverage: String
+    }
+
+    /// Recent Map opens on this device and Browse events attested to this account at capture.
+    static func openedVehicles(_ period: String, viewer: String?) async throws -> Opened {
         guard let viewer, ExploreSignalLog.uploadEnabled(), SupabaseService.currentUserId == viewer,
               case .filters(let dates, _) = MapListingQuery.parse("posted " + period, within: .init()),
-              let start = dates.postedFrom, let end = dates.postedBefore else { throw HistoryError.unavailable }
+              let start = dates.postedFrom, let end = dates.postedBefore,
+              let from = ProfileClock.date(start), let before = ProfileClock.date(end) else { throw HistoryError.unavailable }
+        let local = MapOpenHistory.standard.opens(viewer: viewer, authenticated: SupabaseService.currentUserId,
+                                                  sharing: true, from: from, before: before)
+        let localIDs = Set(local?.map(\.vehicle) ?? [])
+        guard localIDs.count <= 500 else { throw HistoryError.tooBroad }
         struct Open: Decodable { let id: UUID; let vehicle_id: UUID }
-        var ids = Set<UUID>()
+        var remote = Set<UUID>()
+        var browseAvailable = true
         var cursor: UUID?
         while true {
             try Task.checkCancellation()
@@ -250,17 +261,28 @@ struct MapListingPage: Decodable {
             let batch: [Open]
             do {
                 batch = try await query.order("id", ascending: true).limit(500).execute().value
-            } catch let error as PostgrestError where error.code == "42703" || error.code == "PGRST204" {
-                throw HistoryError.unavailable
+            } catch {
+                try Task.checkCancellation()
+                guard local != nil else { throw HistoryError.unavailable }
+                remote.removeAll(); browseAvailable = false
+                break
             }
-            ids.formUnion(batch.map(\.vehicle_id))
-            guard ids.count <= 500 else { throw HistoryError.tooBroad }
+            remote.formUnion(batch.map(\.vehicle_id))
+            guard remote.count <= 500 else { throw HistoryError.tooBroad }
             guard batch.count == 500, let next = batch.last?.id else { break }
             guard next != cursor else { throw URLError(.cannotParseResponse) }
             cursor = next
         }
         guard SupabaseService.currentUserId == viewer, ExploreSignalLog.uploadEnabled() else { throw HistoryError.unavailable }
-        return ids.sorted { $0.uuidString < $1.uuidString }
+        let includesLocal = local != nil && MapOpenHistory.standard.enabled(viewer: viewer, authenticated: SupabaseService.currentUserId)
+        guard includesLocal || browseAvailable else { throw HistoryError.unavailable }
+        let ids = includesLocal ? localIDs.union(remote) : remote
+        guard ids.count <= 500 else { throw HistoryError.tooBroad }
+        let coverage: String
+        if includesLocal && browseAvailable { coverage = "Map opens on this iPhone and account-verified Browse opens." }
+        else if includesLocal { coverage = "Map opens remembered on this iPhone. Account-wide Browse history is unavailable." }
+        else { coverage = "Account-verified Browse opens." }
+        return .init(ids: ids.sorted { $0.uuidString < $1.uuidString }, coverage: coverage)
     }
 
     static func read(_ query: MapListingQuery, offset: Int, limit: Int, opened: [UUID]? = nil) async throws -> Self {

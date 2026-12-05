@@ -44,6 +44,7 @@ enum ListingBoundaries {
     @Published private(set) var loading = false
     @Published private(set) var failed = false
     @Published private(set) var historyIssue: String?
+    @Published private(set) var historyCoverage: String?
     @Published private(set) var needsFirstPage = false
     @Published private(set) var viewer: String?
     private(set) var qualifiedOpenIDs: [UUID]?
@@ -109,11 +110,11 @@ enum ListingBoundaries {
 
     func load(_ request: Request) async {
         let query = request.query
-        if displayed != query || viewer != request.viewer {
+        if displayed != query || viewer != request.viewer || query.requestedViewPeriod != nil && request.offset == 0 {
             displayed = query; viewer = request.viewer
             vehicles = []; page = nil; snapshotTime = nil; qualifiedOpenIDs = nil
         }
-        loading = true; failed = false; historyIssue = nil; needsFirstPage = false
+        loading = true; failed = false; historyIssue = nil; historyCoverage = nil; needsFirstPage = false
         if query.requestedViewPeriod == nil, request.offset == 0, request.revision == 0,
            let cached = cache[query], Date().timeIntervalSince(cached.date) < 60,
            request.limit == 0 || cached.rowsLoaded {
@@ -123,7 +124,9 @@ enum ListingBoundaries {
         do {
             var opened: [UUID]?
             if let period = query.requestedViewPeriod {
-                opened = try await MapListingPage.openedVehicles(period, viewer: request.viewer)
+                let history = try await MapListingPage.openedVehicles(period, viewer: request.viewer)
+                try Task.checkCancellation()
+                opened = history.ids; historyCoverage = history.coverage
             }
             try Task.checkCancellation()
             let result: MapListingPage
@@ -171,6 +174,8 @@ enum ListingBoundaries {
 struct ListingMapView: View {
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var saveSelection: VehicleSaveSelection
+    @Environment(\.openURL) private var openURL
+    @AppStorage(ExploreSignalLog.uploadFlagKey) private var sharingEnabled = true
     @Binding var scope: MapListingQuery
     let submission: Int
     let showZIPActivity: (String) -> Void
@@ -274,23 +279,13 @@ struct ListingMapView: View {
         .task(id: cameraRevision) {
             if let camera = lastCamera, cameraRevision > 0 { await followCamera(camera) }
         }
-        .task(id: request) { await results.load(request) }
-        .task(id: bookmarkRead) { await readBookmarks(bookmarkRead) }
-        .task(id: suggestionRequest) {
-            guard let request = suggestionRequest else {
-                suggestions = nil; suggestedFor = nil; suggestionFailed = false
-                return
+        .onChange(of: sharingEnabled) { _, enabled in
+            if !enabled {
+                MapOpenHistory.standard.setEnabled(false, viewer: session.viewerId, authenticated: SupabaseService.currentUserId)
             }
-            do {
-                let wider = try await MapListingSuggestions.read(request)
-                guard !Task.isCancelled, request == suggestionRequest else { return }
-                suggestedFor = request; suggestions = wider; suggestionFailed = false
-                if wider != nil, path.isEmpty { detent = .large }
-            } catch {
-                guard !Task.isCancelled, request == suggestionRequest else { return }
-                suggestedFor = request; suggestions = nil; suggestionFailed = true
-            }
+            if scope.requestedViewPeriod != nil { revision += 1 }
         }
+        .task(id: request) { await results.load(request) }
         .task(id: geography) { await updateGeometry() }
         .task(id: page?.coverage_ready) {
             while page?.coverage_ready == false {
@@ -324,13 +319,19 @@ struct ListingMapView: View {
             List {
                 if let period = scope.requestedViewPeriod {
                     Section {
-                        Text(results.historyIssue ?? "Opened in Explore " + period + " · includes profile and listing opens verified for this account at capture.")
+                        Text(results.historyIssue ?? "Opened in Explore " + period + ". " + (results.historyCoverage ?? "Reading available history…"))
+                        if session.viewerId != nil, sharingEnabled {
+                            historyToggle
+                            Text("This iPhone keeps up to 2,000 map opens for 30 days. Turning this off clears this account’s map history here.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         Button("Use posted dates") {
                             if case .filters(let next, _) = MapListingQuery.parse("posted " + period, within: scope) { change(next) }
                         }
                     }
                 }
                 Menu {
+                    if session.viewerId != nil { historyToggle }
                     Button(scope.trucks ? "All vehicle types" : "Trucks") {
                         var next = scope; next.trucks.toggle(); change(next)
                     }
@@ -447,6 +448,22 @@ struct ListingMapView: View {
                     .environment(\.vehicleListingContext, true)
             }
         }
+        .task(id: bookmarkRead) { [read = bookmarkRead] in await readBookmarks(read) }
+        .task(id: suggestionRequest) {
+            guard let request = suggestionRequest else {
+                suggestions = nil; suggestedFor = nil; suggestionFailed = false
+                return
+            }
+            do {
+                let wider = try await MapListingSuggestions.read(request)
+                guard !Task.isCancelled, request == suggestionRequest else { return }
+                suggestedFor = request; suggestions = wider; suggestionFailed = false
+                if wider != nil, path.isEmpty { detent = .large }
+            } catch {
+                guard !Task.isCancelled, request == suggestionRequest else { return }
+                suggestedFor = request; suggestions = nil; suggestionFailed = true
+            }
+        }
         .onChange(of: path.isEmpty) { _, atRoot in detent = atRoot ? resultsDetent : .large }
         .modifier(VehicleSaveHost(id: saveHost))
         .alert("Couldn’t confirm the bookmark", isPresented: Binding(get: { saveError == session.viewerId && saveError != nil }, set: { if !$0 { saveError = nil } })) {
@@ -456,9 +473,26 @@ struct ListingMapView: View {
         .presentationDragIndicator(.automatic)
     }
 
+    private var historyToggle: some View {
+        Toggle("Remember map opens on this iPhone", isOn: Binding(get: {
+            MapOpenHistory.standard.enabled(viewer: session.viewerId, authenticated: SupabaseService.currentUserId)
+        }, set: { enabled in
+            MapOpenHistory.standard.setEnabled(enabled, viewer: session.viewerId, authenticated: SupabaseService.currentUserId)
+            revision += 1
+        })).disabled(!sharingEnabled)
+    }
+
+    private func remember(_ kind: MapOpenHistory.Kind, _ vehicle: UUID, viewer: String?, at: Date? = nil) {
+        MapOpenHistory.standard.record(kind, vehicle: vehicle, viewer: viewer, authenticated: SupabaseService.currentUserId,
+                                       sharing: ExploreSignalLog.uploadEnabled(), at: at)
+    }
+
     private func listingCard(_ vehicle: MapListingPage.Vehicle) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            NavigationLink(value: vehicle.id) {
+            Button {
+                remember(.profile, vehicle.id, viewer: session.viewerId)
+                path.append(vehicle.id)
+            } label: {
                 NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640), maxPixel: 640,
                                 name: vehicle.title, year: vehicle.year, make: vehicle.make,
                                 price: NukeCardPrice("Asking", vehicle.asking_price), expandsIdentity: true) {
@@ -474,11 +508,18 @@ struct ListingMapView: View {
                         Text("Posting date unrecorded").font(.caption)
                     }
                 }
-            }.accessibilityIdentifier("listing.vehicle.\(vehicle.id.uuidString.lowercased())")
+            }.buttonStyle(.plain).accessibilityHint("Open vehicle profile").accessibilityIdentifier("listing.vehicle.\(vehicle.id.uuidString.lowercased())")
             HStack {
                 if let url = vehicle.link {
-                    Link(destination: url) { Label("Original listing", systemImage: "arrow.up.right.square") }
-                        .accessibilityIdentifier("listing.source.\(vehicle.id.uuidString.lowercased())")
+                    Button {
+                        let viewer = sharingEnabled && MapOpenHistory.standard.enabled(viewer: session.viewerId, authenticated: SupabaseService.currentUserId)
+                            ? session.viewerId : nil
+                        let openedAt = Date()
+                        openURL(url) { accepted in
+                            if accepted { remember(.originalListing, vehicle.id, viewer: viewer, at: openedAt) }
+                        }
+                    } label: { Label("Original listing", systemImage: "arrow.up.right.square") }
+                    .accessibilityIdentifier("listing.source.\(vehicle.id.uuidString.lowercased())")
                 }
                 Spacer()
                 saveButton(vehicle)
@@ -506,6 +547,7 @@ struct ListingMapView: View {
     }
 
     @MainActor private func readBookmarks(_ request: BookmarkRead) async {
+        guard !Task.isCancelled, request == bookmarkRead else { return }
         if request.account != bookmarkAccount { bookmarks = [:]; saving = []; saveError = nil; bookmarkAccount = request.account }
         bookmarkReadFailed = false
         guard let account = request.account, !request.ids.isEmpty else { return }
@@ -588,7 +630,14 @@ struct ListingMapView: View {
         var shapes: [MKOverlay]
         var marks: [ZIPAreaLabel]
         var selection = states.first { ($0 as? MKShape)?.title == snapshot.state }
-        if snapshot.state == nil && snapshot.zip == nil {
+        if snapshot.coarseOnly, let county = snapshot.county {
+            let counties = await ListingBoundaries.counties.value
+            guard !Task.isCancelled else { return }
+            let state = MapListingQuery.codeByFIPS[String(county.prefix(2))]
+            selection = state.flatMap { counties[$0]?.first { ($0 as? MKShape)?.title == county } }
+            geometryFailed = selection == nil
+            shapes = selection.map { [$0] } ?? []
+        } else if snapshot.state == nil && snapshot.zip == nil {
             shapes = states
         } else if let county = snapshot.county ?? snapshot.zip.flatMap({ CountyEvidenceSummary.zipCounties[$0] }) {
             do {

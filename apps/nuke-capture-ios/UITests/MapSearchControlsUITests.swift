@@ -62,6 +62,78 @@ final class MapSearchControlsUITests: XCTestCase {
         expectLabel("Save ")
     }
 
+    func testCountyOutlineReopensVehiclesWithNoRecordedZIP() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map", "NUKE_FIXTURE_SCENARIO": "map-county-unrecorded"]
+        app.launch()
+        waitForForegroundAndElement(app, app.buttons["explore.map.listings.scope"])
+        openMapSearch(app).typeText("trucks in Colorado\n")
+        let counties = app.buttons["Counties"]
+        XCTAssertTrue(counties.waitForExistence(timeout: 10))
+        counties.tap()
+        app.buttons["listing.area.08041"].tap()
+        let zips = app.buttons["ZIP areas"]
+        XCTAssertTrue(zips.waitForExistence(timeout: 10))
+        zips.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'ZIP unrecorded'")).firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["ZIP unrecorded"].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+        let map = app.maps.firstMatch
+        XCTAssertTrue(map.waitForExistence(timeout: 10))
+        map.coordinate(withNormalizedOffset: .init(dx: 0.50, dy: 0.50)).tap()
+        XCTAssertTrue(app.navigationBars["ZIP unrecorded"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["listing.vehicle.00000000-0000-4000-8000-00000000e275"].exists)
+    }
+
+    func testMapProfileOpenIsRememberedOnThisIPhoneWhenBrowseHistoryIsOffline() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-explore.signals.upload", "YES"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map",
+                                 "NUKE_FIXTURE_SCENARIO": "map-bookmarks", "NUKE_FIXTURE_MAP_LOCAL_HISTORY_ONLY": "1"]
+        let remembered = "I saw a 1975-76 GM truck in Colorado in the last 7 days"
+        let id = "00000000-0000-4000-8000-00000000e275"
+        let toggle = app.switches["Remember map opens on this iPhone"].firstMatch
+        func search(_ text: String) {
+            let field = openMapSearch(app)
+            if field.buttons.firstMatch.exists { field.buttons.firstMatch.tap() }
+            field.typeText(text + "\n")
+        }
+        app.launch()
+        waitForForegroundAndElement(app, app.buttons["explore.map.listings.scope"])
+        search(remembered)
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
+        func setHistory(_ enabled: Bool) {
+            let wanted = enabled ? "1" : "0"
+            if toggle.value as? String != wanted {
+                toggle.coordinate(withNormalizedOffset: .init(dx: 0.90, dy: 0.5)).tap()
+            }
+            let value = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", wanted), object: toggle)
+            XCTAssertEqual(XCTWaiter.wait(for: [value], timeout: 8), .completed, app.debugDescription)
+        }
+        setHistory(false)
+        setHistory(true)
+        app.buttons["Done"].tap()
+        search("1975-76 GM trucks in Colorado posted last week")
+        let vehicle = app.buttons["listing.vehicle." + id]
+        XCTAssertTrue(vehicle.waitForExistence(timeout: 10), app.debugDescription)
+        vehicle.tap()
+        XCTAssertTrue(app.navigationBars.buttons["Colorado"].waitForExistence(timeout: 8), app.debugDescription)
+        app.terminate()
+        app.launch()
+        search(remembered)
+        let local = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Map opens remembered on this iPhone'")).firstMatch
+        XCTAssertTrue(local.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(vehicle.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["listing.bookmark." + id].label.hasPrefix("Save "))
+        setHistory(false)
+        let unavailable = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Account-verified Explore history is unavailable'")).firstMatch
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(vehicle.exists)
+    }
+
     func testZeroResultsAutomaticallyShowAnExplicitBorderingStateAndCanBeSaved() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -257,6 +257,10 @@ struct ExploreTuningSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Apply") {
                         UserDefaults.standard.set(shareSignals, forKey: ExploreSignalLog.uploadFlagKey)
+                        if !shareSignals {
+                            let viewer = SupabaseService.currentUserId
+                            MapOpenHistory.standard.setEnabled(false, viewer: viewer, authenticated: viewer)
+                        }
                         onApply(draft); dismiss()
                     }
                 }
