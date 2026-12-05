@@ -12,7 +12,9 @@ final class CardListingSourceUITests: XCTestCase {
         for (key, venue, host, model, record) in cases {
             XCTContext.runActivity(named: venue) { _ in
                 let app = XCUIApplication()
-                app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
+                app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client",
+                                       "-explore.tuning.v1", "reset", "-explore.preferences.v1", "reset",
+                                       "-nuke.card.frame", "rule"]
                 app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "listing-venue",
                                          "NUKE_FIXTURE_LISTING_VENUE": key]
                 app.launch()
