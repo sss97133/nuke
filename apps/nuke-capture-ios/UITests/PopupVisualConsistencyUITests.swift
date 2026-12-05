@@ -50,10 +50,15 @@ final class PopupVisualConsistencyUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment = ["NUKE_DEBUG_VEHICLE_ID": id, "NUKE_DEBUG_PRESENT_VEHICLE": "1"]
         app.launch()
-        let identity = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@", make, model)).firstMatch
+        let identity = app.buttons["vehicle.title.token.make"].firstMatch
+        let modelToken = app.buttons["vehicle.title.token.model"].firstMatch
         XCTAssertTrue(identity.waitForExistence(timeout: 45), app.debugDescription)
-        let art = app.descendants(matching: .any)["vehicle-identity-reference-art"].firstMatch
-        XCTAssertTrue(art.waitForExistence(timeout: 30), "The cited image must decode before visual acceptance")
+        XCTAssertEqual(identity.label.lowercased(), make.lowercased())
+        XCTAssertTrue(modelToken.label.localizedCaseInsensitiveContains(model))
+        for token in [identity, modelToken] {
+            let art = token.descendants(matching: .any)["vehicle-identity-reference-art"].firstMatch
+            XCTAssertTrue(art.waitForExistence(timeout: 30), "Each cited make/model image must decode before visual acceptance")
+        }
         capture(app, "Real period identity")
         identity.press(forDuration: 1)
         XCTAssertTrue(app.buttons["Make artwork source"].waitForExistence(timeout: 10), app.debugDescription)
@@ -62,11 +67,13 @@ final class PopupVisualConsistencyUITests: XCTestCase {
         // Dismiss the native context menu without opening an external source.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.9)).tap()
         XCTAssertTrue(waitForHittable(identity), app.debugDescription)
-        identity.tap()
+        let cohort = app.buttons["vehicle.title.cohort"]
+        XCTAssertTrue(waitForHittable(cohort), app.debugDescription)
+        cohort.tap()
         XCTAssertTrue(app.descendants(matching: .any)["cohort.document"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)
         capture(app, "Model destination")
         app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(identity.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(identity.waitForExistence(timeout: 15) && identity.isHittable, app.debugDescription)
     }
 
     private func capture(_ app: XCUIApplication, _ name: String) {
