@@ -770,7 +770,7 @@ struct ExplorePagerCard: View {
     /// The feed card's footer: what the listing says (facts, when it was seen), the configuration chips and the
     /// source door. The name, year and make wordmark, and location are the card's own (NukeVehicleCard, feed).
     @ViewBuilder private var feedFacts: some View {
-        if let facts = NukeDisplay.joined([item.facts, item.seen]) {
+        if let facts = footerLine {
             Text(facts).font(.nukeDetail).foregroundStyle(.secondary).lineLimit(2)
         }
         let traits = ExploreVehicleTraits.of(item)
@@ -791,6 +791,16 @@ struct ExplorePagerCard: View {
         if !sourceOnPhoto {
             ExploreSourceDoor(item: item, onDrill: onDrill).padding(.top, 2)
         }
+    }
+
+    /// The footer's line: the listing's real age leads when the board carried its posted time,
+    /// then what the listing says and when Nuke saw it. With no posted time the line is exactly
+    /// what it was before the age existed — no placeholder, no shift.
+    private var footerLine: String? {
+        guard let age = ExploreAnalytics.faceAge(for: item, now: Date()) else {
+            return NukeDisplay.joined([item.facts, item.seen])
+        }
+        return NukeDisplay.joined([age, item.facts, item.seen])
     }
 
     /// True when the price rail on the photo carries the source's mark (ExplorePriceRailView).

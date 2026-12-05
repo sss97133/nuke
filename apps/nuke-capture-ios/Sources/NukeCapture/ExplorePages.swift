@@ -113,6 +113,16 @@ enum ExploreAnalytics {
         return "Mileage \(pct)% \(diff < 0 ? "below" : "above") the sold median (\(med) mi)"
     }
 
+    /// The listing's real age for the card face, in the reading's own words ("posted 3h ago",
+    /// "posted 12d ago"). Only a true posted time counts: `postedAt` falls back to `listed_at`,
+    /// which is Nuke's first-seen clock when the source carried no posted time, so a "listed"
+    /// age would print Nuke's landing age as if it were the listing's. Without a posted time
+    /// there is no face age and the footer keeps the seen line alone.
+    static func faceAge(for item: ExploreFeedItem, now: Date) -> String? {
+        guard item.kind == .classified, item.postedWord == "posted", let posted = item.postedAt else { return nil }
+        return "posted \(ago(posted, now: now))"
+    }
+
     static func reading(for item: ExploreFeedItem, now: Date) -> ExploreAnalyticsReading {
         var r = ExploreAnalyticsReading()
         switch item.kind {

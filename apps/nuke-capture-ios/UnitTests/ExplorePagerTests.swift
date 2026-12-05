@@ -110,6 +110,26 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertEqual(ExploreAnalytics.ago(now.addingTimeInterval(-3 * 86_400), now: now), "3d ago")
     }
 
+    // MARK: Face age
+
+    func testFaceAgeSpeaksTheReadingsWordsForARealPostedTime() {
+        let now = Date()
+        XCTAssertEqual(ExploreAnalytics.faceAge(for: item(postedAt: now.addingTimeInterval(-3 * 3600)), now: now),
+                       "posted 3h ago")
+        XCTAssertEqual(ExploreAnalytics.faceAge(for: item(postedAt: now.addingTimeInterval(-12 * 86_400)), now: now),
+                       "posted 12d ago")
+    }
+
+    func testFaceAgeIsNilWithoutARealPostedTime() {
+        let now = Date()
+        XCTAssertNil(ExploreAnalytics.faceAge(for: item(), now: now))
+        var listedOnly = item(postedAt: now.addingTimeInterval(-3 * 3600))
+        listedOnly.postedWord = "listed"
+        XCTAssertNil(ExploreAnalytics.faceAge(for: listedOnly, now: now),
+                     "a listed age is Nuke's first-seen clock, not the listing's own age")
+        XCTAssertNil(ExploreAnalytics.faceAge(for: item(kind: .live, postedAt: now.addingTimeInterval(-3600)), now: now))
+    }
+
     func testLiveLotReadingShowsNoListedDateOrAuctionLength() {
         let now = Date()
         let listed = now.addingTimeInterval(-86_400)
