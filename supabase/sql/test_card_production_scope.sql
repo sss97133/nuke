@@ -63,7 +63,9 @@ VALUES (pg_temp.k(1),1993,'Ford','Mustang LX','Mustang','LX',NULL,'HATCHBACK'),
        (pg_temp.k(20),1969,'Pontiac','Firebird','Firebird',NULL,NULL,'HARDTOP'),
        (pg_temp.k(21),1969,'Pontiac','Firebird','Firebird','Trans Am',NULL,'HARDTOP'),
        (pg_temp.k(22),1965,'Plymouth','Barracuda','Barracuda',NULL,NULL,NULL),
-       (pg_temp.k(19),1993,'Ford','Mustang','Mustang','SVT Cobra R',NULL,NULL);
+       (pg_temp.k(19),1993,'Ford','Mustang','Mustang','SVT Cobra R',NULL,NULL),
+       (pg_temp.k(23),1993,'Ford','Mustang SVT Cobra',NULL,NULL,NULL,'HATCHBACK'),
+       (pg_temp.k(24),1993,'Ford','Mustangish',NULL,NULL,NULL,'HATCHBACK');
 UPDATE public.vehicles SET is_public=false WHERE id=pg_temp.k(17);
 -- Ancient vehicles usually have no usable 17-character decode. The fixture
 -- isolates the positive geographic gate from a wrong VIN or future decode.
@@ -170,8 +172,18 @@ SELECT pg_temp.ok('the separately recorded 689-plus-eight Trans Am scope survive
   (SELECT produced=697 AND tier='ultra' FROM public.vehicle_card_scarcity(ARRAY[pg_temp.k(21)])));
 SELECT pg_temp.ok('hidden vehicle absent from both readers',NOT EXISTS(SELECT FROM public.vehicle_card_production_evidence(ARRAY[pg_temp.k(17)])));
 RESET ROLE;
+SELECT pg_temp.ok('variant-named model can originally qualify without a normalized model',
+  (SELECT produced=4993 FROM public.vehicle_card_scarcity(ARRAY[pg_temp.k(23)])));
 UPDATE public.vehicle_production_data SET rarity_reason='Revised source scope' WHERE total_produced=4993;
+INSERT INTO public.vehicle_production_data(id,make,model,year,total_produced,rarity_reason,source_url)
+VALUES (pg_temp.k(602),'Ford','Mustang',1993,5,'New source awaiting review','https://example.test/family');
+
 SET ROLE authenticated;
+SELECT pg_temp.ok('edited and new family citations remain inspectable for the longer raw variant without awarding a tier',
+  (SELECT count(*)=2 FROM public.vehicle_card_production_evidence(ARRAY[pg_temp.k(23)])
+   WHERE scope_status='unreviewed' AND tier IS NULL AND reported_count IN (4993,5))
+  AND NOT EXISTS(SELECT FROM public.vehicle_card_scarcity(ARRAY[pg_temp.k(23)]))
+  AND NOT EXISTS(SELECT FROM public.vehicle_card_production_evidence(ARRAY[pg_temp.k(24)])));
 SELECT pg_temp.ok('changed source text invalidates its assignment and remains inspectable as unreviewed',
   NOT EXISTS(SELECT FROM public.vehicle_card_scarcity(ARRAY[pg_temp.k(3)]))
   AND EXISTS(SELECT FROM public.vehicle_card_production_evidence(ARRAY[pg_temp.k(3)]) WHERE reported_count=4993 AND scope_status='unreviewed' AND tier IS NULL));

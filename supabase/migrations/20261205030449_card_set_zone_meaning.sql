@@ -1,4 +1,6 @@
 BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '30s';
 
 -- The set zone explains the card's catalogue number, cabinet and vehicle
 -- production. The separate publisher imprint owns documented physical editions.

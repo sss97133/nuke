@@ -1,4 +1,6 @@
 BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '30s';
 
 -- A cited number can describe exports, sales or a package's production. Keep
 -- the original source intact and qualify each reviewed revision independently.
@@ -503,7 +505,8 @@ BEGIN ATOMIC
     SELECT v.id,p.id,revision.sha,p.total_produced,'unreviewed','unreviewed','unknown','not_assessed','unreviewed',
            p.rarity_reason,p.source_url,0,NULL
     FROM cars v JOIN public.vehicle_production_data p ON p.year=v.year AND lower(btrim(p.make))=v.raw_make
-      AND lower(btrim(p.model)) IN (v.raw_model,v.normalized_model)
+      AND (lower(nullif(btrim(p.model),'')) IN (v.raw_model,v.normalized_model)
+           OR starts_with(v.raw_model,lower(nullif(btrim(p.model),''))||' '))
     CROSS JOIN LATERAL (SELECT private.card_production_revision(p) AS sha) revision
     WHERE p.total_produced>0 AND NOT coalesce(p.quarantined,false) AND nullif(btrim(p.source_url),'') IS NOT NULL
       AND NOT EXISTS (SELECT FROM private.card_production_scope_reviews r

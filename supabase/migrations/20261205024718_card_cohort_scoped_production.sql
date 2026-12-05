@@ -1,4 +1,6 @@
 BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '30s';
 
 -- The stored cohort is an as-of record. A source correction must stop a
 -- superseded production count driving today's cabinet/frame/foil while the
