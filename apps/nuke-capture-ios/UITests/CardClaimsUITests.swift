@@ -19,6 +19,7 @@ final class CardClaimsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["MILES, 90,330"].firstMatch.exists, app.debugDescription)
         XCTAssertFalse(app.buttons["DRIVE, RWD"].firstMatch.exists, app.debugDescription)
         XCTAssertTrue(seller.label.localizedCaseInsensitiveContains("Seller report"), app.debugDescription)
+        revealPopupCardControl(seller, in: app)
         XCTAssertTrue(seller.isHittable, app.debugDescription)
         seller.tap()
         let panel = app.descendants(matching: .any)["card-zone-panel"].firstMatch

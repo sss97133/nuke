@@ -11,6 +11,7 @@ final class PopupVisualConsistencyUITests: XCTestCase {
         app.launch()
         let source = app.buttons["card-zone-source"].firstMatch
         XCTAssertTrue(source.waitForExistence(timeout: 25), app.debugDescription)
+        revealPopupCardControl(source, in: app)
         XCTAssertTrue(waitForHittable(source), app.debugDescription)
         source.tap()
         XCTAssertTrue(app.navigationBars["Source"].waitForExistence(timeout: 10), app.debugDescription)
@@ -21,6 +22,7 @@ final class PopupVisualConsistencyUITests: XCTestCase {
         capture(app, "Listing source")
         app.buttons["Done"].firstMatch.tap()
         let clock = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Time left,")).firstMatch
+        revealPopupCardControl(clock, in: app)
         XCTAssertTrue(waitForHittable(clock), app.debugDescription)
         clock.tap()
         XCTAssertTrue(app.navigationBars["Auction clock"].waitForExistence(timeout: 10), app.debugDescription)
@@ -76,5 +78,17 @@ final class PopupVisualConsistencyUITests: XCTestCase {
             if element.isHittable { return }
             scroll.swipeUp(velocity: .slow)
         }
+    }
+}
+
+/// Large text can put a card's lower controls below the initial viewport.
+/// Scroll the feed gutter without paging the photo or invoking a card action.
+func revealPopupCardControl(_ control: XCUIElement, in app: XCUIApplication) {
+    for _ in 0..<4 {
+        if control.exists && control.isHittable { return }
+        let dy: CGFloat = control.frame.midY < 150 ? 240 : -240
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.99, dy: 0.65))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                    withVelocity: .slow, thenHoldForDuration: 0.1)
     }
 }
