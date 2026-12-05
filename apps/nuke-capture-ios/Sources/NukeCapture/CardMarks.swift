@@ -320,8 +320,18 @@ extension CardKit {
     func makeMark(_ make: String, height: CGFloat, maxWidth: CGFloat) -> some View {
         // A make with no wordmark asset prints its name in the line's font: it shrinks to fit, never "Dat…".
         // The car's year picks the mark: a wordmark newer than the car is not printed on its card.
-        zone("make", MakeIdentityView(make: make, year: print.item.year, height: mm(height), maxWidth: mm(maxWidth))
+        zone("make", MakeIdentityView(make: make, year: print.item.year, height: mm(height), maxWidth: mm(maxWidth),
+                                      artwork: identityArtwork?.make,
+                                      allowsBundledFallback: identityArtwork?.allowsBundledMake ?? true)
             .lineLimit(1).minimumScaleFactor(0.4))
+    }
+
+    @ViewBuilder func modelName(_ title: String, height: CGFloat) -> some View {
+        if let model = print.item.model, let mark = identityArtwork?.model {
+            VehicleModelIdentityView(model: model, artwork: mark, height: mm(height), maxWidth: mm(29), title: title)
+        } else {
+            Text(title)
+        }
     }
 
     /// The analysis line, or nothing. Label beside value, one line, the frame's own inks; a tap opens the why sheet.

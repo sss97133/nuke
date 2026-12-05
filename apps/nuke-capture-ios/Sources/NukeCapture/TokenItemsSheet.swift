@@ -130,10 +130,18 @@ enum ItemText {
     /// The kit's `day()`: "Jan 2, 2026", or "unknown date".
     static func day(_ iso: String?) -> String { ProfileClock.day(iso) ?? "unknown date" }
 
-    /// Who a source is: its label, else its slug, else its kind.
+    /// Prefer an attributed name, publisher or evidence class before a technical identifier.
     static func sourceName(_ s: FacetItemSource) -> String {
-        for v in [s.label, s.slug, s.kind] { if let v, !v.isEmpty { return v } }
-        return "source"
+        EvidenceWords.source(label: s.label, slug: s.slug, kind: s.kind, url: WebLink.url(s.url))
+    }
+
+    /// A citation is allowed to name a resized or signed image. Keep its supplied URL
+    /// intact and never reconstruct an original from a storage key or a listing URL.
+    static func witnessPhoto(_ source: FacetItemSource) -> URL? {
+        guard source.witness?.kind == "image", let raw = source.witness?.thumb,
+              let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+              ["https", "http"].contains(scheme), url.host?.isEmpty == false else { return nil }
+        return url
     }
 
     /// What a source said: the reader's label for it, else the value with codes as words.
@@ -143,12 +151,32 @@ enum ItemText {
         return valueText(s.value)
     }
 
-    /// What a source decoded, "key: value" joined; keys in a fixed order (a JSON object has none on the phone).
-    static func decodedLine(_ s: FacetItemSource) -> String? {
-        guard let d = s.decoded else { return nil }
-        let entries = d.filter { !$0.value.isNull && $0.value != .string("") }.sorted { $0.key < $1.key }
-        guard !entries.isEmpty else { return nil }
-        return entries.map { "\($0.key.replacingOccurrences(of: "_", with: " ")): \(valueText($0.value) ?? "")" }.joined(separator: " · ")
+    /// Fields publicly named by the facet reader's technical reference and paint/body-tag rules.
+    private static let decodedLabels = [
+        "body_style": "body style", "tag_model_year": "model year on tag",
+        "assembly_plant": "assembly plant", "assembly_plant_code": "assembly plant code",
+        "body_build_month": "body build month", "body_build_week_of_month": "body build week",
+        "seat_code": "seat code", "factory_interior": "factory interior",
+        "transmission_speeds": "transmission speeds", "excluded_models": "excluded models",
+        "vin_derivative_present": "partial VIN present", "bellhousing_material": "bellhousing material",
+        "clutch_actuation": "clutch actuation", "shifter_linkage": "shifter linkage",
+        "block_casting_year": "block casting year", "engine_code_application": "engine code application",
+        "engine_production_number_partial": "partial engine production number",
+    ]
+
+    static func decodedLine(_ source: FacetItemSource) -> String? {
+        let fields = (source.decoded ?? [:]).sorted { $0.key < $1.key }.compactMap { key, value -> String? in
+            guard let label = decodedLabels[key], let words = valueText(value) else { return nil }
+            return "\(label): \(words)"
+        }
+        return fields.isEmpty ? nil : fields.joined(separator: " · ")
+    }
+
+    static func otherDecodedFields(_ source: FacetItemSource) -> [String] {
+        (source.decoded ?? [:]).sorted { $0.key < $1.key }.compactMap { key, value in
+            guard decodedLabels[key] == nil, let words = valueText(value) else { return nil }
+            return "\(key): \(words)"
+        }
     }
 
     /// "Rule: <label>" (or its key as words), its code and its effect.
@@ -240,63 +268,101 @@ struct TokenItemsSheet: View {
     let vehicleId: String
     let drill: TokenDrill
     let carried: [FacetItem]
+    let identity: VehicleIdentityArtwork.Subject
     @Environment(\.dismiss) private var dismiss
     @State private var loaded: [FacetItem]?
-    @State private var loadError: String?
+    @State private var loadFailed = false
+    @EnvironmentObject private var session: SessionStore
+    @State private var initialAccount: String? = SupabaseService.currentUserId
     @State private var claimDrill: ClaimDrill?
+    @State private var selectedDetent: PresentationDetent = .large
 
     private var readsOnOpen: Bool { drill.dimension == "location" }
     private var items: [FacetItem] { readsOnOpen ? (loaded ?? []) : carried }
 
     var body: some View {
         NavigationStack {
-            List {
-                if readsOnOpen && loaded == nil && loadError == nil {
-                    Text("Reading location…").font(.footnote).foregroundStyle(.secondary)
-                } else if let loadError {
-                    Text("Location read failed: \(loadError)").font(.footnote).foregroundStyle(.secondary)
-                } else if items.isEmpty {
-                    Text("No line items read for \(drill.dimension.replacingOccurrences(of: "_", with: " ")).")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                ForEach(Array(ItemText.groups(items).enumerated()), id: \.offset) { _, group in
-                    Section(ItemText.facetTitle(group.facet)) {
-                        ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
-                            TokenItemRow(item: item)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    if initialAccount != session.viewerId || initialAccount != SupabaseService.currentUserId {
+                        Text("Reopen this evidence for the current account.").foregroundStyle(.secondary)
+                    } else if readsOnOpen && loaded == nil && !loadFailed {
+                        ProgressView("Reading location…")
+                    } else if loadFailed {
+                        Text("Location evidence couldn’t be loaded.").foregroundStyle(.secondary)
+                        Button("Try again") { Task { await loadLocation() } }.buttonStyle(.glass)
+                    } else {
+                        identityMark
+                        if items.isEmpty {
+                            Text("No evidence is recorded here for \(drill.title).")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(Array(ItemText.groups(items).enumerated()), id: \.offset) { _, group in
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(ItemText.facetTitle(group.facet))
+                                    .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                                ForEach(Array(group.items.enumerated()), id: \.offset) { index, item in
+                                    if index > 0 { Divider() }
+                                    TokenItemRow(item: item)
+                                }
+                            }
+                        }
+                        if let claim = drill.claim {
+                            Button {
+                                claimDrill = ClaimDrill(title: drill.title, claim: claim, spec: drill.spec)
+                            } label: {
+                                Label("Inspect reported value", systemImage: "doc.text.magnifyingglass")
+                            }
+                            .buttonStyle(.glass)
+                            .accessibilityIdentifier("token-items-header-claim")
                         }
                     }
                 }
-                if let claim = drill.claim {
-                    Section {
-                        Button {
-                            claimDrill = ClaimDrill(title: drill.title, claim: claim, spec: drill.spec)
-                        } label: {
-                            Label("Header value: \(claim.sourceLine)", systemImage: "doc.text.magnifyingglass")
-                        }
-                        .accessibilityIdentifier("token-items-header-claim")
-                    }
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
             }
             .accessibilityIdentifier("token-items-\(drill.dimension)")
             .navigationTitle(drill.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $selectedDetent)
+        .presentationDragIndicator(.visible)
+        .onChange(of: session.viewerId) { _, _ in claimDrill = nil; dismiss() }
         .task(id: drill.id) { if readsOnOpen && loaded == nil { await loadLocation() } }
         .sheet(item: $claimDrill) { d in ClaimSourceSheet(vehicleId: vehicleId, drill: d) }
     }
 
+    /// Show period artwork only for the current, unambiguous identity value.
+    @ViewBuilder private var identityMark: some View {
+        if let head = ItemText.headline(items),
+           let value = head.value?.string,
+           ["make", "model"].contains(drill.dimension),
+           !items.contains(where: { $0.status == "conflict" }),
+           value.caseInsensitiveCompare((drill.dimension == "make" ? identity.make : identity.model) ?? "") == .orderedSame {
+            VehicleIdentityArtworkReader(subject: identity) { art in
+                if drill.dimension == "make", let mark = art.make, mark.names(value) {
+                    MakeIdentityView(make: value, year: identity.year, height: 36, maxWidth: 240, artwork: mark,
+                                     allowsBundledFallback: false)
+                } else if drill.dimension == "model", let mark = art.model, mark.names(value) {
+                    VehicleModelIdentityView(model: value, artwork: mark, height: 36)
+                }
+            }
+        }
+    }
+
     /// Location's sources are photo areas the profile read does not carry; read them on open, as the web does.
     private func loadLocation() async {
+        loadFailed = false
         do {
             let list: LossyList<FacetItem> = try await SupabaseService.client
                 .rpc("vehicle_facet_items", params: ["p_vehicle_id": vehicleId, "p_dimension": "location"])
                 .execute()
                 .value
+            guard !Task.isCancelled, initialAccount == SupabaseService.currentUserId else { return }
             loaded = list.items
         } catch {
-            loadError = error.localizedDescription
+            loadFailed = true
             NSLog("NukeCapture location items read failed: %@", String(describing: error))
         }
     }
@@ -308,20 +374,26 @@ struct TokenItemRow: View {
     let item: FacetItem
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(ItemText.itemLabel(item)).font(.footnote).foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                if let v = ItemText.valueText(item.value, unit: item.unit) {
-                    Text(v).font(.system(.footnote, design: .monospaced)).multilineTextAlignment(.trailing)
+        VStack(alignment: .leading, spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(ItemText.itemLabel(item)).font(.headline)
+                    Spacer(minLength: 8)
+                    ItemStatusChip(status: item.status)
                 }
-                ItemStatusChip(status: item.status)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(ItemText.itemLabel(item)).font(.headline)
+                    ItemStatusChip(status: item.status)
+                }
+            }
+            if let value = ItemText.valueText(item.value, unit: item.unit) {
+                Text(value).font(.title3.weight(.medium)).textSelection(.enabled)
             }
             if let stated = item.stated { caption("Stated: \(stated)") }
             if !item.sides.isEmpty {
                 ForEach(Array(item.sides.enumerated()), id: \.offset) { _, side in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(ItemText.valueText(side.value) ?? "No value").font(.footnote)
+                        Text(ItemText.valueText(side.value) ?? "No value").font(.body.weight(.semibold))
                         ForEach(Array(side.sources.enumerated()), id: \.offset) { _, s in ItemSourceLine(source: s) }
                     }
                     .padding(.leading, 8)
@@ -329,30 +401,38 @@ struct TokenItemRow: View {
             } else {
                 ForEach(Array(item.sources.enumerated()), id: \.offset) { _, s in ItemSourceLine(source: s) }
             }
-            ForEach(Array(item.candidates.enumerated()), id: \.offset) { _, c in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ItemText.candidateLine(c)).font(.system(.footnote, design: .monospaced))
-                    citation(c)
+            if !item.candidates.isEmpty || !item.examined.isEmpty || !item.availability.isEmpty || item.rule != nil || item.equation != nil {
+                DisclosureGroup("Supporting details") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(Array(item.candidates.enumerated()), id: \.offset) { _, c in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(ItemText.candidateLine(c)).font(.system(.footnote, design: .monospaced))
+                                citation(c)
+                            }
+                        }
+                        ForEach(Array(item.examined.enumerated()), id: \.offset) { _, e in caption(ItemText.examinedLine(e)) }
+                        ForEach(Array(item.availability.enumerated()), id: \.offset) { _, a in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(ItemText.availabilityLine(a)).font(.footnote)
+                                if let q = a["quoted"]?.string { caption("Quoted: “\(q)”") }
+                                if let i = a["inference"]?.string { caption("Inference: \(i)") }
+                                if let w = a["conflicts_with"]?.string { caption("Disagrees with: \(w)") }
+                                citation(a)
+                            }
+                        }
+                        if let rule = item.rule {
+                            if let url = WebLink.url(rule["citation_url"]?.string), rule["citation_url"]?.string?.lowercased().hasPrefix("http") == true {
+                                Link(destination: url) { Text("Rule: \(ItemText.ruleText(rule))").font(.caption) }
+                            } else {
+                                caption("Rule: \(ItemText.ruleText(rule))")
+                            }
+                        }
+                        if let eq = ItemText.equationLine(item.equation) { caption(eq) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 6)
                 }
             }
-            ForEach(Array(item.examined.enumerated()), id: \.offset) { _, e in caption(ItemText.examinedLine(e)) }
-            ForEach(Array(item.availability.enumerated()), id: \.offset) { _, a in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ItemText.availabilityLine(a)).font(.footnote)
-                    if let q = a["quoted"]?.string { caption("Quoted: “\(q)”") }
-                    if let i = a["inference"]?.string { caption("Inference: \(i)") }
-                    if let w = a["conflicts_with"]?.string { caption("Disagrees with: \(w)") }
-                    citation(a)
-                }
-            }
-            if let rule = item.rule {
-                if let url = WebLink.url(rule["citation_url"]?.string), rule["citation_url"]?.string?.lowercased().hasPrefix("http") == true {
-                    Link(destination: url) { Text("Rule: \(ItemText.ruleText(rule))").font(.caption) }
-                } else {
-                    caption("Rule: \(ItemText.ruleText(rule))")
-                }
-            }
-            if let eq = ItemText.equationLine(item.equation) { caption(eq) }
             if let needed = item.needed, item.status != "established" { caption("Needed: \(needed)") }
         }
         .padding(.vertical, 2)
@@ -361,7 +441,7 @@ struct TokenItemRow: View {
     }
 
     private func caption(_ s: String) -> some View {
-        Text(s).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(s).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private func citation(_ row: [String: ItemJSON]) -> some View {
@@ -377,12 +457,26 @@ struct TokenItemRow: View {
 struct ItemStatusChip: View {
     let status: String
     var body: some View {
-        Text(status.replacingOccurrences(of: "_", with: " "))
-            .font(.system(.caption2, design: .monospaced))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+        Label(statusLabel, systemImage: symbol)
+            .font(.caption.weight(.semibold))
             .foregroundStyle(color)
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(color.opacity(0.5), lineWidth: 0.75))
+    }
+    private var statusLabel: String {
+        switch status {
+        case "claim": return "Reported"
+        case "reading": return "Reading"
+        case "established": return "Established"
+        case "conflict": return "Conflicting evidence"
+        case "missing": return "Evidence needed"
+        default: return "Status unavailable"
+        }
+    }
+    private var symbol: String {
+        switch status {
+        case "conflict": return "exclamationmark.triangle"
+        case "missing": return "questionmark.circle"
+        default: return "doc.text"
+        }
     }
     private var color: Color {
         switch status {
@@ -399,38 +493,72 @@ struct ItemStatusChip: View {
 struct ItemSourceLine: View {
     let source: FacetItemSource
 
-    private var thumbURL: URL? {
-        guard source.witness?.kind == "image", let t = source.witness?.thumb else { return nil }
-        return NukeImage.thumb(t, width: 120)
+    @EnvironmentObject private var session: SessionStore
+    private struct Selection: Identifiable {
+        let id: String
+        let account: String?
     }
+    @State private var selection: Selection?
+
+    private var photo: URL? { ItemText.witnessPhoto(source) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            if let url = thumbURL {
-                CachedAsyncImage(url: url, maxPixel: 120) { img in
-                    img.resizable().scaledToFill()
-                } placeholder: {
-                    Color(.secondarySystemBackground)
-                }
-                .frame(width: 40, height: 40)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-                .accessibilityLabel("Photo witness for \(ItemText.sourceName(source))")
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    if let raw = source.url, raw.lowercased().hasPrefix("http"), let url = WebLink.url(raw) {
-                        Link(ItemText.sourceName(source), destination: url).font(.caption.weight(.semibold))
-                    } else {
-                        Text(ItemText.sourceName(source)).font(.caption.weight(.semibold))
+        VStack(alignment: .leading, spacing: 8) {
+            if let photo {
+                Button {
+                    guard session.viewerId == SupabaseService.currentUserId else { return }
+                    selection = Selection(id: photo.absoluteString, account: session.viewerId)
+                } label: {
+                    CachedAsyncImage(url: photo, maxPixel: 1000) { image in
+                        image.resizable().scaledToFit()
+                    } placeholder: {
+                        Color(.secondarySystemBackground).frame(height: 150)
                     }
-                    Text(ItemText.day(source.observed_at)).font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity).frame(minHeight: 90, maxHeight: 230)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .padding(8).glassEffect(.regular, in: .circle).padding(6)
+                    }
+                    .contentShape(Rectangle())
                 }
-                if let said = ItemText.said(source) { Text(said).font(.caption).foregroundStyle(.secondary) }
-                if let d = ItemText.decodedLine(source) { Text(d).font(.caption).foregroundStyle(.secondary) }
-                if let l = source.limitation {
-                    Text("Limitation: \(l)").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Inspect source photo from \(ItemText.sourceName(source))")
+                .accessibilityIdentifier("token-witness-photo")
+            }
+            if let url = WebLink.url(source.url) {
+                Link(destination: url) {
+                    Label(ItemText.sourceName(source), systemImage: "arrow.up.right.square")
                 }
+                .buttonStyle(.glass)
+            } else {
+                Text(ItemText.sourceName(source)).font(.subheadline.weight(.semibold))
+            }
+            Text(ItemText.day(source.observed_at)).font(.caption).foregroundStyle(.secondary)
+            if let said = ItemText.said(source) { Text(said).font(.body) }
+            if let decoded = ItemText.decodedLine(source) { Text(decoded).font(.subheadline) }
+            let otherFields = ItemText.otherDecodedFields(source)
+            if !otherFields.isEmpty {
+                DisclosureGroup("Additional decoded fields") {
+                    ForEach(otherFields, id: \.self) { Text($0).font(.footnote).textSelection(.enabled) }
+                }
+            }
+            if let limitation = source.limitation {
+                Text(limitation).font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let slug = NukeDisplay.text(source.slug), slug != ItemText.sourceName(source) {
+                DisclosureGroup("Source identifier") {
+                    Text(slug).font(.footnote.monospaced()).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.subheadline)
             }
         }
+        .fullScreenCover(item: $selection) { selected in
+            if selected.account == session.viewerId, selected.account == SupabaseService.currentUserId,
+               let photo, selected.id == photo.absoluteString {
+                FullScreenGalleryView(recordedImageURL: photo)
+            }
+        }
+        .onChange(of: session.viewerId) { _, _ in selection = nil }
     }
 }

@@ -13,9 +13,14 @@ struct MakeIdentityView: View {
     var year: Int? = nil
     var height: CGFloat = 18
     var maxWidth: CGFloat = 140
+    var artwork: VehicleIdentityArtwork.Mark?
+    var allowsBundledFallback: Bool
 
-    init(make: String, year: Int? = nil, height: CGFloat = 18, maxWidth: CGFloat = 140) {
+    init(make: String, year: Int? = nil, height: CGFloat = 18, maxWidth: CGFloat = 140,
+         artwork: VehicleIdentityArtwork.Mark? = nil, allowsBundledFallback: Bool = true) {
         self.make = make; self.year = year; self.height = height; self.maxWidth = maxWidth
+        self.artwork = artwork
+        self.allowsBundledFallback = allowsBundledFallback
     }
 
     private var label: String {
@@ -36,7 +41,11 @@ struct MakeIdentityView: View {
 
     var body: some View {
         Group {
-            if let entry, UIImage(named: entry.asset) != nil {
+            if let artwork, artwork.names(label) {
+                VehicleIdentityMarkView(mark: artwork, height: height, maxWidth: maxWidth) {
+                    Text(label).lineLimit(1).minimumScaleFactor(0.5)
+                }
+            } else if allowsBundledFallback, let entry, UIImage(named: entry.asset) != nil {
                 // The mark's own strokes and spaces decide whether it is drawn at this size (MarkFinishRule.form).
                 let geometry = MarkGeometry.of(key: entry.key, asset: entry.asset)
                 switch MarkFinishRule.form(thinStroke: geometry?.thinStroke, thinGap: geometry?.thinGap,

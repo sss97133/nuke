@@ -78,6 +78,11 @@ final class CardZoneTests: XCTestCase {
 
 /// The listing's claims the card prints by name: seller, title, cylinders (card_frame_zones seller, title, cylinders).
 final class CardClaimsLineTests: XCTestCase {
+    func testListingBasedFactsKeepTheirReportQualification() {
+        XCTAssertEqual(CardFace.Stat(label: "Seller", value: "Dealer", field: "seller_type", basis: "listing").presentationLabel, "Seller report")
+        XCTAssertEqual(CardFace.Stat(label: "Title", value: "Clean", field: "title_status", basis: "record").presentationLabel, "Title")
+    }
+
     private func face(stats: String, cylinders: String = "8", seller: String = "\"dealer\"") -> CardFace {
         try! JSONDecoder().decode(CardFace.self, from: Data("""
         {"vehicle_id":"01ae5121-99fb-4e47-8504-5c36c9416c35","frame_key":"house","stats":[\(stats)],

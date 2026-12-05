@@ -66,8 +66,8 @@ struct ExploreSearchResultCard: View {
         let model = NukeDisplay.vehicleName(year: vehicle.year, make: vehicle.make, model: vehicle.model)
         NukeVehicleCard(size: featured ? .searchRecord : .searchResult,
                         photoURL: featured ? nil : NukeImage.thumb(vehicle.primary_image_url, width: 300),
-                        name: featured ? model ?? name : name, year: vehicle.year, make: vehicle.make,
-                        detail: featured ? vehicle.trim : place) {
+                        name: featured ? model ?? name : name, year: vehicle.year, make: vehicle.make, model: vehicle.model,
+                        detail: featured ? vehicle.trim : place, vehicleId: vehicle.id.uuidString) {
             if featured {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: NukeSpace.sm) { location(place) }.fixedSize()

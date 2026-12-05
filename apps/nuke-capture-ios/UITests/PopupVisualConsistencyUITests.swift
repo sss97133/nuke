@@ -1,0 +1,70 @@
+import XCTest
+
+final class PopupVisualConsistencyUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false }
+
+    func testListingSourceAndClockKeepTheirSubjectAndReturn() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "social-browse",
+                                 "NUKE_FIXTURE_CARD_CLAIMS": "1"]
+        app.launch()
+        let source = app.buttons["card-zone-source"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 25), app.debugDescription)
+        XCTAssertTrue(waitForHittable(source), app.debugDescription)
+        source.tap()
+        XCTAssertTrue(app.navigationBars["Source"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["source.open-listing"].isHittable, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Coupe"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["vehicle_pulse"].exists)
+        capture(app, "Listing source")
+        app.buttons["Done"].firstMatch.tap()
+        let clock = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Time left,")).firstMatch
+        XCTAssertTrue(waitForHittable(clock), app.debugDescription)
+        clock.tap()
+        XCTAssertTrue(app.navigationBars["Auction clock"].waitForExistence(timeout: 10), app.debugDescription)
+        // A vehicle-level bid counter must not be presented as this listing's count.
+        XCTAssertTrue(app.staticTexts["Unavailable for this listing"].exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["Open auction"].exists, app.debugDescription)
+        capture(app, "Listing clock")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
+    }
+
+    /// The app's actual reader and artwork bytes, never a fixture image or a seeded design claim.
+    func testRealPeriodArtworkKeepsItsCitationsAndModelAction() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let id = env["NUKE_UI_ARTWORK_VEHICLE_ID"], UUID(uuidString: id) != nil,
+              let make = env["NUKE_UI_ARTWORK_MAKE"], let model = env["NUKE_UI_ARTWORK_MODEL"] else {
+            throw XCTSkip("Supply the real vehicle and structured make/model with cited period artwork")
+        }
+        let app = XCUIApplication()
+        app.launchEnvironment = ["NUKE_DEBUG_VEHICLE_ID": id, "NUKE_DEBUG_PRESENT_VEHICLE": "1"]
+        app.launch()
+        let identity = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@", make, model)).firstMatch
+        XCTAssertTrue(identity.waitForExistence(timeout: 45), app.debugDescription)
+        let art = app.descendants(matching: .any)["vehicle-identity-reference-art"].firstMatch
+        XCTAssertTrue(art.waitForExistence(timeout: 30), "The cited image must decode before visual acceptance")
+        capture(app, "Real period identity")
+        identity.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Make artwork source"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Model artwork source"].exists, app.debugDescription)
+        capture(app, "Period identity citations")
+        // Dismiss the native context menu without opening an external source.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.9)).tap()
+        XCTAssertTrue(waitForHittable(identity), app.debugDescription)
+        identity.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["cohort.document"].firstMatch.waitForExistence(timeout: 15), app.debugDescription)
+        capture(app, "Model destination")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(identity.waitForExistence(timeout: 15), app.debugDescription)
+    }
+
+    private func capture(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

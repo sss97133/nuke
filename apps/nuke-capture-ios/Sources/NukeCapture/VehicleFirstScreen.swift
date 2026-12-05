@@ -98,9 +98,22 @@ struct VehicleIdentityTitle: View {
     /// The car's model year, so the wordmark is one that was in use by then (nil: the bundled mark, undated).
     var year: Int? = nil
     var onScrim = true
+    var model: String? = nil
+    var artwork: VehicleIdentityArtwork? = nil
     let onDrill: (() -> Void)?
 
     var body: some View {
+        title.contextMenu {
+            if let url = artwork?.make?.sourceURL {
+                Link(destination: url) { Label("Make artwork source", systemImage: "doc.text.magnifyingglass") }
+            }
+            if let url = artwork?.model?.sourceURL {
+                Link(destination: url) { Label("Model artwork source", systemImage: "doc.text.magnifyingglass") }
+            }
+        }
+    }
+
+    @ViewBuilder private var title: some View {
         if let onDrill {
             Button(action: onDrill) { line(chevron: true) }
                 .buttonStyle(.plain)
@@ -116,12 +129,12 @@ struct VehicleIdentityTitle: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     if !parts.before.isEmpty { Text(parts.before) }
-                    if let m = parts.make { MakeIdentityView(make: m, year: year, height: 22, maxWidth: 150) }
+                    if let m = parts.make { makeMark(m) }
                     if chevron {
                         Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).opacity(0.8)
                     }
                 }
-                if !parts.after.isEmpty { Text(parts.after) }
+                if !parts.after.isEmpty { modelLine(parts.after) }
             }
             .font(.nukeHeadline)
             .foregroundStyle(onScrim ? Color.white : Color.primary)
@@ -134,11 +147,24 @@ struct VehicleIdentityTitle: View {
         }
     }
 
+    private func makeMark(_ name: String) -> some View {
+        MakeIdentityView(make: name, year: year, height: 22, maxWidth: 150, artwork: artwork?.make,
+                         allowsBundledFallback: artwork?.allowsBundledMake ?? true)
+    }
+
+    @ViewBuilder private func modelLine(_ title: String) -> some View {
+        if let model = NukeDisplay.text(model) {
+            VehicleModelIdentityView(model: model, artwork: artwork?.model, height: 22, maxWidth: 138, title: title)
+        } else {
+            Text(title)
+        }
+    }
+
     private func compactLine(parts: (before: String, make: String?, after: String), chevron: Bool) -> some View {
         HStack(alignment: .center, spacing: 6) {
             if !parts.before.isEmpty { Text(parts.before) }
-            if let m = parts.make { MakeIdentityView(make: m, year: year, height: 22, maxWidth: 150) }
-            if !parts.after.isEmpty { Text(parts.after) }
+            if let m = parts.make { makeMark(m) }
+            if !parts.after.isEmpty { modelLine(parts.after) }
             if chevron {
                 Image(systemName: "chevron.right")
                     .font(.subheadline.weight(.bold))

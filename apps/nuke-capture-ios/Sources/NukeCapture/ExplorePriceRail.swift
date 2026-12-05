@@ -295,6 +295,7 @@ struct ExploreWhyRow: Equatable, Identifiable {
     var url: URL? = nil
     /// A row that opens the existing cohort page.
     var cohort: CohortTarget? = nil
+    var technical = false
     var id: String { label + "|" + value }
 }
 
@@ -320,7 +321,7 @@ enum ExploreWhyStack {
                 } else if let span = b.slice?.yearSpan {
                     out.append(ExploreWhyRow(label: "Model years", value: span))
                 }
-                out.append(ExploreWhyRow(label: "Basis", value: "Sold prices, not asking prices"))
+                out.append(ExploreWhyRow(label: "Price basis", value: "Recorded sale prices"))
                 if let m = dollars(b.p50) { out.append(ExploreWhyRow(label: "Cohort median", value: m)) }
                 if let ask = item.amount, let place = AskPlacement.placement(pos: pos, ask: ask) {
                     out.append(ExploreWhyRow(label: "This ask", value: place.headline))
@@ -334,36 +335,92 @@ enum ExploreWhyStack {
             } else {
                 out.append(ExploreWhyRow(label: "Cohort", value: ExploreAnalytics.notEnoughSales, cohort: cohortTarget))
             }
-            out.append(ExploreWhyRow(label: "Source", value: item.source, url: item.link))
+            out.append(sourceRow(item))
             if let asOf = item.asOf {
                 out.append(ExploreWhyRow(label: "As of", value: asOf.formatted(date: .abbreviated, time: .shortened)))
             }
         case .live:
             if fresh, let e = estimate {
-                if let m = e.model { out.append(ExploreWhyRow(label: "Model", value: m)) }
-                if let p = dollars(e.estimate) { out.append(ExploreWhyRow(label: "Projection", value: p)) }
-                if let g = e.grade {
-                    let cov = e.coverage.map { " · coverage " + $0.formatted(.number.precision(.fractionLength(0...2))) } ?? ""
-                    out.append(ExploreWhyRow(label: "Grade", value: g + cov))
+                if let price = dollars(e.estimate) {
+                    out.append(ExploreWhyRow(label: "Projected closing bid", value: price))
                 }
-                if let c = e.compsThrough { out.append(ExploreWhyRow(label: "Comps through", value: c)) }
-                for f in e.factors { out.append(ExploreWhyRow(label: "Factor", value: f)) }
-                if let b = dollars(e.bidAtEstimate) { out.append(ExploreWhyRow(label: "Bid at estimate", value: b)) }
+                if let match = comparisonScope(e.grade, model: e.model) {
+                    out.append(ExploreWhyRow(label: "Comparable auction matches", value: match))
+                }
+                if let measured = rangeHistory(e) {
+                    out.append(ExploreWhyRow(label: "Past range performance", value: measured))
+                }
+                if let date = comparisonCutoff(e.compsThrough) {
+                    out.append(ExploreWhyRow(label: "Comparable sales through", value: date))
+                }
+                if let bid = dollars(e.bidAtEstimate) {
+                    out.append(ExploreWhyRow(label: "Bid when estimated", value: bid))
+                }
+                if let model = NukeDisplay.text(e.model) {
+                    out.append(ExploreWhyRow(label: "Model version", value: model, technical: true))
+                }
+                if let grade = NukeDisplay.text(e.grade) {
+                    out.append(ExploreWhyRow(label: "Match grade", value: grade, technical: true))
+                }
+                for factor in e.factors {
+                    out.append(ExploreWhyRow(label: "Model factor", value: factor, technical: true))
+                }
                 out.append(ExploreWhyRow(label: "Estimated", value: e.estimatedAt.formatted(date: .abbreviated, time: .shortened)))
             } else {
-                out.append(ExploreWhyRow(label: "Projection", value: "No fresh projection was returned for this lot"))
+                out.append(ExploreWhyRow(label: "Closing bid projection", value: "No current projection for this lot"))
                 // The card's analysis line falls back to the lot's similar-sales band (market_pulse_live): its rows here.
                 if let b = item.band {
                     if b.comps > 0 { out.append(ExploreWhyRow(label: "Similar sales", value: b.comps.formatted())) }
                     if let lo = dollars(b.p10), let mid = dollars(b.p50), let hi = dollars(b.p90) {
                         out.append(ExploreWhyRow(label: "Sales band", value: "\(lo) (p10) · \(mid) (median) · \(hi) (p90)"))
                     }
-                    out.append(ExploreWhyRow(label: "Basis", value: "Sold prices of comparable auction lots, matched on the listing title"))
+                    out.append(ExploreWhyRow(label: "Basis", value: "Sale prices from auction listings with similar titles"))
                 }
             }
-            out.append(ExploreWhyRow(label: "Source", value: item.source, url: item.link))
+            out.append(sourceRow(item))
         }
         return out
+    }
+
+    private static func sourceRow(_ item: ExploreFeedItem) -> ExploreWhyRow {
+        let url = WebLink.url(item.link?.absoluteString)
+        return ExploreWhyRow(label: "Source", value: EvidenceWords.source(label: item.source, kind: "listing", url: url),
+                             url: url)
+    }
+
+    private static func comparisonCutoff(_ raw: String?) -> String? {
+        if let day = ProfileClock.day(raw) { return day }
+        guard let raw, raw.count == 10 else { return nil }
+        // The writers also return a calendar date. Keep it in UTC so it cannot
+        // become the preceding day when shown in the viewer's local time zone.
+        let format = Date.ISO8601FormatStyle().year().month().day().dateSeparator(.dash)
+        guard let day = try? format.parse(raw), day.formatted(format) == raw else { return nil }
+        let calendarDate = Date.FormatStyle()
+            .month(.abbreviated).day().year()
+            .locale(Locale(identifier: "en_US_POSIX"))
+        var display = calendarDate
+        display.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        return day.formatted(display)
+    }
+
+    // The batch and episode readers' model 32/33 grades describe historical match depth.
+    private static func comparisonScope(_ grade: String?, model: String?) -> String? {
+        guard model == "32" || model == "33" else { return nil }
+        switch grade {
+        case "A": return "At least five close matches from the same model page"
+        case "B": return "Few close matches from the same model page"
+        case "C": return "Broader comparisons with fewer past sales of this model"
+        default: return nil
+        }
+    }
+
+    private static func rangeHistory(_ estimate: FinishEstimate) -> String? {
+        guard estimate.model == "32" || estimate.model == "33",
+              let share = estimate.coverage, share.isFinite, (0...1).contains(share)
+        else { return nil }
+        // Both writers store measured historical in-range share in this field.
+        let percent = share.formatted(.percent.precision(.fractionLength(0)))
+        return "\(percent) of historical closing bids fell within their projected ranges."
     }
 }
 
@@ -416,6 +473,10 @@ struct ExploreWhyContent: View {
 
     var body: some View {
             List {
+                Section {
+                    VehiclePopupIdentity(item: why.item)
+                }
+                .listRowBackground(Color.clear)
                 if why.item.liveStatusUnavailable {
                     Section {
                         Text("Auction status unavailable")
@@ -431,9 +492,15 @@ struct ExploreWhyContent: View {
                     if let note = ExploreUserNote.matching(why.item) {
                         ExploreUserNoteSection(note: note)
                     }
+                    let rows = ExploreWhyStack.rows(item: why.item, estimate: displayedWhy.estimate,
+                                                     fresh: displayedWhy.fresh)
                     Section {
-                        ForEach(ExploreWhyStack.rows(item: why.item, estimate: displayedWhy.estimate, fresh: displayedWhy.fresh)) { row in
-                            rowView(row)
+                        ForEach(rows.filter { !$0.technical }) { row in rowView(row) }
+                        let technical = rows.filter(\.technical)
+                        if !technical.isEmpty {
+                            DisclosureGroup("Technical details") {
+                                ForEach(technical) { row in rowView(row) }
+                            }
                         }
                     } footer: {
                         if let footer = displayedWhy.footer { Text(footer) }
@@ -479,8 +546,8 @@ struct ExploreWhyContent: View {
 
     @ViewBuilder private func rowView(_ row: ExploreWhyRow) -> some View {
         let content = VStack(alignment: .leading, spacing: 2) {
-            Text(row.label.uppercased()).font(.caption2.monospaced()).foregroundStyle(.secondary)
-            Text(row.value).font(.footnote)
+            Text(row.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(row.value).font(.body).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
@@ -502,7 +569,7 @@ struct ExploreWhyContent: View {
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
-        if let s = a.url, let url = URL(string: s) {
+        if let url = WebLink.url(a.url) {
             Link(destination: url) { content }
         } else {
             content
@@ -551,7 +618,7 @@ struct ExploreWhyContent: View {
                 return
             } catch {
                 guard !Task.isCancelled, readGeneration == generation else { return }
-                analogs = .failed(ReadFailure.text(error), episode: true)
+                analogs = .failed(ReadFailure.text(error, fallback: "The price details couldn’t be read."), episode: true)
                 return
             }
         }
@@ -561,7 +628,7 @@ struct ExploreWhyContent: View {
             analogs = .loaded(rows)
         } catch {
             guard !Task.isCancelled, readGeneration == generation else { return }
-            analogs = .failed(ReadFailure.text(error), episode: false)
+            analogs = .failed(ReadFailure.text(error, fallback: "The price details couldn’t be read."), episode: false)
         }
     }
 }
@@ -580,6 +647,7 @@ struct ExploreWhySheet: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 

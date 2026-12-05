@@ -316,7 +316,7 @@ enum FixtureBackend {
         "listing_work_plan_read", "open_requirements_read", "provider_profile_read", "provider_job_record_read",
         "compute_vehicle_investment_proof", "vehicle_testimony_summary", "resolve_vehicle_identity_marks",
         // Cited identity artwork is an invoker-rights reader, not testimony intake.
-        "vehicle_identity_artwork",
+        "vehicle_identity_artwork", "vehicle_identity_artwork_batch",
         "my_contact_requests", "contact_thread_read", "my_signature_queue", "my_work_orders", "my_identity_read",
         "work_order_statement_read", "facility_read", "my_vouches_read", "user_org_relations",
         // The vehicle screen's Comment summary section: a stable read-only SQL function, never a write.
@@ -604,6 +604,7 @@ enum FixtureBackend {
         let signedIn = persona != .visitor
         switch name {
         case "vehicle_identity_artwork": return ok(#"{"marks":[]}"#)
+        case "vehicle_identity_artwork_batch": return ok("[]")
         case "vehicle_working_concept_media": return (200, WorkingConceptFixtures.manifest(args))
         case "vehicle_working_concepts":
             let conceptVehicle = (args["p_vehicle_id"] as? String)?.lowercased()
@@ -784,9 +785,19 @@ enum FixtureBackend {
         case "vehicle_labor_appraisal": return ok("null")
         case "vehicle_labor_segment_sources": return ok("null")
         case "vehicle_profile_read" where ["navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario):
+            var masthead = scenario == "financial-qualification" ? InvestmentEvidenceFixtures.mastheadSection : ""
+            if ProcessInfo.processInfo.environment["NUKE_FIXTURE_TOKEN_CONFLICT"] == "1" {
+                masthead = """
+                {"kind":"masthead","identity_source":{},"token_items":{"trim":[{
+                  "key":"trim.current.badge","facet":"current","status":"conflict",
+                  "sides":[{"value":"Sport","sources":[{"kind":"image","label":"Quarter panel photo","witness":{
+                    "kind":"image","id":"fixture-photo","thumb":"https://fixture.nuke.invalid/photo.png"}}]},
+                    {"value":"Base","sources":[{"kind":"listing","label":"Dealer listing"}]}]}]}},
+                """
+            }
             return ok("""
             {"vehicle_id":"\(navigationVehicleId)","viewer":"\((scenario.hasPrefix("receipt-") || scenario.hasPrefix("financial-")) ? "owner" : "anon")","read_at":"2026-10-31T12:00:00Z",
-             "sections":[\(scenario == "financial-qualification" ? InvestmentEvidenceFixtures.mastheadSection : ""){"kind":"strip","coverage":{"n":1,"of":1,"grain":"source claims","as_of":"2026-10-31T12:00:00Z"},
+             "sections":[\(masthead){"kind":"strip","coverage":{"n":1,"of":1,"grain":"source claims","as_of":"2026-10-31T12:00:00Z"},
                "facets":[{"dimension":"engine","label":"350 V8 Crate","member":{"value":"350 V8 Crate",
                  "source":{"kind":"listing","label":"Dealer seller listing","method":"dealer_microdata_v2","url":"https://example.com/vehicle"},
                  "trust":0.6,"qualification":{"role":"seller_claim","factory_configuration_status":"unknown","current_configuration_status":"unknown"}}}]}]}

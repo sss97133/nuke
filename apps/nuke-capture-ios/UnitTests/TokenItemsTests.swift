@@ -182,13 +182,35 @@ final class TokenItemsTests: XCTestCase {
         let source = try XCTUnwrap(casting.sources.first)
         XCTAssertEqual(ItemText.sourceName(source), "photo reading")
         XCTAssertEqual(ItemText.day(source.observed_at), "Feb 3, 2026")
-        XCTAssertEqual(ItemText.decodedLine(source), "excluded models: Model Z · transmission speeds: 4 · vin derivative present: No")
-        XCTAssertEqual(ItemText.sourceName(FacetItemSource(slug: "example_chart")), "example_chart")
-        XCTAssertEqual(ItemText.sourceName(FacetItemSource(label: "", kind: "registry")), "registry")
-        XCTAssertEqual(ItemText.sourceName(FacetItemSource()), "source")
+        XCTAssertEqual(ItemText.decodedLine(source), "excluded models: Model Z · transmission speeds: 4 · partial VIN present: No")
+        XCTAssertEqual(ItemText.sourceName(FacetItemSource(slug: "example_chart")), "Recorded source")
+        XCTAssertEqual(ItemText.sourceName(FacetItemSource(label: "", kind: "registry")), "Reference")
+        XCTAssertEqual(ItemText.sourceName(FacetItemSource()), "Recorded source")
         // The witness thumb goes through the render endpoint, never the original.
         let thumb = try XCTUnwrap(NukeImage.thumb(source.witness?.thumb, width: 120)?.absoluteString)
         XCTAssertTrue(thumb.contains("/storage/v1/render/image/public/vehicle-photos/synthetic/t.HEIC?width=120"), thumb)
+    }
+
+    func testSourceLabelAndWitnessUseOnlyCitedEvidence() throws {
+        let signed = "https://example.com/storage/v1/object/sign/vehicle-photos/one.jpg?token=abc%2Bdef"
+        var source = FacetItemSource(slug: "vehicle_images", kind: "image", url: "https://publisher.example/story",
+                                     witness: .init(kind: "image", id: "one", thumb: signed))
+        XCTAssertEqual(ItemText.sourceName(source), "publisher.example")
+        XCTAssertEqual(ItemText.witnessPhoto(source)?.absoluteString, signed)
+        source.label = "Photographer’s archive"
+        XCTAssertEqual(ItemText.sourceName(source), "Photographer’s archive")
+        source.witness = .init(kind: "image", id: "one", thumb: "vehicle-photos/one.jpg")
+        XCTAssertNil(ItemText.witnessPhoto(source))
+        source.witness = .init(kind: "document", id: "one", thumb: signed)
+        XCTAssertNil(ItemText.witnessPhoto(source))
+        source.witness = nil
+        XCTAssertNil(ItemText.witnessPhoto(source))
+        XCTAssertEqual(EvidenceWords.source(label: nil, slug: "facebook_marketplace"), "Facebook Marketplace")
+        let unknown = FacetItemSource(decoded: ["future_reader_v2": .string("observed")])
+        XCTAssertNil(ItemText.decodedLine(unknown))
+        XCTAssertEqual(ItemText.otherDecodedFields(unknown), ["future_reader_v2: observed"])
+        XCTAssertEqual(EvidenceWords.source(label: "ai visual", slug: "ai_visual", kind: "legacy"), "Automated photo reading")
+        XCTAssertEqual(EvidenceWords.source(label: "vehicle_observations", kind: "observation"), "Recorded observation")
     }
 
     func testItemsGroupInRunsByFacetInTheReadersOrder() throws {

@@ -433,6 +433,30 @@ final class NavigationUITests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes", "reading the garage and its log book writes nothing")
     }
 
+    func testConflictingTokenKeepsBothSourcesAndOpensCitedPhoto() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
+        app.launchEnvironment = [
+            "NUKE_FIXTURE_SCENARIO": "navigation-garage", "NUKE_FIXTURE_TOKEN_CONFLICT": "1",
+            "NUKE_DEBUG_VEHICLE_ID": "00000000-0000-4000-8000-00000000c001",
+        ]
+        app.launch()
+        let token = app.buttons["header-token-trim"].firstMatch
+        for _ in 0..<10 where !token.isHittable { app.swipeUp() }
+        XCTAssertTrue(token.isHittable)
+        token.tap()
+        let witness = app.buttons["token-witness-photo"].firstMatch
+        XCTAssertTrue(witness.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Sport"].exists)
+        XCTAssertTrue(app.staticTexts["Base"].exists)
+        XCTAssertTrue(app.staticTexts["Dealer listing"].exists)
+        witness.tap()
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        XCTAssertTrue(witness.waitForExistence(timeout: 5))
+    }
+
     func testSellerSourceSheetShowsConfigurationLimits() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
@@ -443,7 +467,8 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(engine.waitForExistence(timeout: 15))
         engine.tap()
         XCTAssertTrue(app.staticTexts["What this establishes"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Source, Dealer seller listing · dealer_microdata_v2"].exists)
+        XCTAssertEqual(app.staticTexts["claim.source-name"].label, "Dealer seller listing")
+        XCTAssertFalse(app.staticTexts["dealer_microdata_v2"].exists)
         app.swipeUp()
         for (label, expected) in [("Claim basis", "Seller Claim"), ("Factory configuration", "Unknown"), ("Current configuration", "Unknown")] {
             let row = app.descendants(matching: .any).matching(identifier: "claim.qualification.\(label)").firstMatch

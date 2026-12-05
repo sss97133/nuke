@@ -212,6 +212,7 @@ struct CohortTerminalView: View {
             }
         }
         .navigationTitle("Cohort")
+        .accessibilityIdentifier("cohort.document")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(make)|\(model)|\(year)") { await load() }
         .task(id: "sent|\(make)|\(model)|\(year)") { await loadSentiment() }
@@ -279,7 +280,7 @@ struct CohortTerminalView: View {
                     let built = lo == hi ? "~\(kNum(hi))" : "~\(kNum(lo))–\(kNum(hi))"
                     Button { productionDrill = drill(from: t) } label: {
                         metricRow("Documented", "\(int(v)) of \(built) built",
-                                  sub: pr.rarity_level?.replacingOccurrences(of: "_", with: " ").capitalized,
+                                  sub: pr.rarity_level.map(EvidenceWords.productionRarity),
                                   drillable: true)
                     }
                     .buttonStyle(.plain)
@@ -409,11 +410,11 @@ struct CohortTerminalView: View {
     // link (C10: the value drills to where it came from).
     @ViewBuilder private func productionSection(_ p: CohortTerminal.Production?) -> some View {
         Section("PRODUCTION") {
-            if let p, p.populated == true, let total = p.total_produced, let src = p.source_url,
-               let url = URL(string: src) {
+            if let p, p.populated == true, let total = p.total_produced,
+               let url = WebLink.url(p.source_url) {
                 metricRow("Total produced", int(total), sub: nil)
                 if let r = p.rarity_level {
-                    plainRow("Rarity", r.replacingOccurrences(of: "_", with: " ").capitalized)
+                    plainRow("Rarity", EvidenceWords.productionRarity(r))
                 }
                 Link(destination: url) {
                     HStack {
@@ -1004,7 +1005,7 @@ private func prettySource(_ s: String) -> String {
 /// row (the conflict the cohort RPC collapses), and the citation status + where a
 /// citation would come from. Provenance lives HERE, not hedged on the calm face. Reads
 /// the real rows directly (no RPC); a failed/empty fetch is an honest gap, never faked.
-private struct ProdEstimate: Decodable, Identifiable {
+struct ProdEstimate: Decodable, Identifiable {
     let id: String
     let total_produced: Int?
     let rarity_level: String?
@@ -1018,12 +1019,27 @@ private struct ProdEstimate: Decodable, Identifiable {
     let verified_by: String?
     // Marti scope: how many qualifiers this figure pins. 0 = the year-total root;
     // higher = a narrower subset (a breakdown level, NOT a conflicting estimate).
-    var specificity: Int { [body_style, trim_level, engine_option].filter { $0?.isEmpty == false }.count }
-    var scopeDelta: String {
-        let p = [body_style, trim_level, engine_option].compactMap { $0 }.filter { !$0.isEmpty }
-        return p.joined(separator: " · ")
+    var scope: [String] { [body_style, trim_level, engine_option].compactMap { NukeDisplay.text($0) } }
+    var specificity: Int { scope.count }
+    var citationURL: URL? { WebLink.url(source_url) }
+
+    static func yearTotals(_ rows: [Self]) -> Set<Int> {
+        Set(rows.filter { $0.specificity == 0 && $0.citationURL != nil }.compactMap(\.total_produced))
     }
-    var cited: Bool { source_url?.isEmpty == false }
+
+    struct Report: Hashable {
+        let body: String?
+        let trim: String?
+        let engine: String?
+        let total: Int?
+
+        var scope: [String] { [body, trim, engine].compactMap { $0 } }
+    }
+
+    var report: Report {
+        Report(body: NukeDisplay.text(body_style), trim: NukeDisplay.text(trim_level),
+               engine: NukeDisplay.text(engine_option), total: total_produced)
+    }
 }
 
 private struct CensusBucket: Identifiable { let label: String; let count: Int; var id: String { label } }
@@ -1046,16 +1062,25 @@ struct ProductionProvenanceSheet: View {
 
     // Cited figures, broadest → narrowest (Marti order: year total first).
     private var citedRows: [ProdEstimate] {
-        rows.filter(\.cited).sorted {
+        rows.filter { $0.citationURL != nil }.sorted {
             $0.specificity != $1.specificity ? $0.specificity < $1.specificity
                                              : ($0.total_produced ?? 0) > ($1.total_produced ?? 0)
         }
     }
-    private var yearTotal: ProdEstimate? { citedRows.first { $0.specificity == 0 } ?? citedRows.first }
+    private var reports: [(key: ProdEstimate.Report, value: [ProdEstimate])] {
+        Dictionary(grouping: citedRows, by: \.report).sorted { left, right in
+            if left.key.scope.count != right.key.scope.count { return left.key.scope.count < right.key.scope.count }
+            if left.key.total != right.key.total { return (left.key.total ?? -1) > (right.key.total ?? -1) }
+            return left.key.scope.lexicographicallyPrecedes(right.key.scope)
+        }
+    }
+    private var yearTotals: Set<Int> { ProdEstimate.yearTotals(rows) }
+    private var agreedTotal: Int? { yearTotals.count == 1 ? yearTotals.first : nil }
 
     var body: some View {
         NavigationStack {
             List {
+                Section { subjectIdentity }
                 builtSection
                 documentedSection
             }
@@ -1069,83 +1094,74 @@ struct ProductionProvenanceSheet: View {
         .task { await load() }
     }
 
-    // ── BUILT — the cited total (denominator) + cited scoped figures as a Marti tree.
+    private var subjectIdentity: some View {
+        let artwork = VehicleIdentityArtwork.catalogue(year: drill.year, make: drill.make, model: drill.model)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { identityParts(artwork) }
+            VStack(alignment: .leading, spacing: 6) { identityParts(artwork) }
+        }
+        .font(.title3.weight(.semibold))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private func identityParts(_ artwork: VehicleIdentityArtwork) -> some View {
+        Text(String(drill.year)).monospacedDigit()
+        MakeIdentityView(make: drill.make, year: drill.year, artwork: artwork.make,
+                         allowsBundledFallback: artwork.allowsBundledMake)
+        VehicleModelIdentityView(model: drill.model, artwork: artwork.model)
+    }
+
     @ViewBuilder private var builtSection: some View {
-        Section("BUILT") {
-            if let yt = yearTotal, let n = yt.total_produced {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(n.formatted(.number)) built")
-                        .font(.system(.title3, design: .monospaced).weight(.semibold))
-                    Text("all \(drill.year) \(drill.make) \(drill.model)")
-                        .font(.system(.footnote, design: .monospaced)).foregroundStyle(.secondary)
-                    citationLink(yt)
-                }
-                .padding(.vertical, 2)
-                // Narrower cited figures — a real breakdown, indented by scope depth.
-                ForEach(citedRows.filter { $0.specificity > 0 }) { r in martiRow(r) }
-            } else if !loaded {
-                HStack(spacing: 8) { ProgressView(); Text("Loading…").font(.footnote).foregroundStyle(.secondary) }
+        Section("Reported production") {
+            if !loaded && rows.isEmpty {
+                ProgressView("Reading production sources…")
             } else if loadFailed {
-                NukeLoadFailed(title: "We couldn't load this", message: "The production records didn't come through.") {
+                NukeLoadFailed(title: "Couldn’t load production", message: "The production records didn’t come through.") {
                     Task { await load() }
                 }
-                .frame(minHeight: 200)
             } else {
-                Text("Year total not yet cited. The reverse census below is what Nuke has documented so far.")
-                    .font(.footnote).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
+                if yearTotals.count > 1 {
+                    Label("Sources report different year totals.", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else if yearTotals.isEmpty {
+                    Text("No cited total for this model year.").foregroundStyle(.secondary)
+                }
+                ForEach(reports, id: \.key) { report, sources in
+                    productionRow(report, sources: sources)
+                }
             }
         }
     }
 
-    @ViewBuilder private func martiRow(_ r: ProdEstimate) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Color.clear.frame(width: CGFloat(r.specificity) * 12, height: 1)   // indent = scope depth
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(r.total_produced.map { "\($0.formatted(.number)) built" } ?? "—")
-                        .font(.system(.subheadline, design: .monospaced).weight(.medium))
-                    Spacer()
-                    if let rl = r.rarity_level {
-                        Text(rl.replacingOccurrences(of: "_", with: " ").capitalized)
-                            .font(.system(.caption2, design: .monospaced).weight(.semibold))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Capsule().fill(Color(.tertiarySystemFill)))
+    private func productionRow(_ report: ProdEstimate.Report, sources: [ProdEstimate]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            let ratings = Set(sources.compactMap(\.rarity_level).map(EvidenceWords.productionRarity))
+            EvidenceSheetHeader(
+                eyebrow: report.scope.isEmpty ? "Full model year" : report.scope.joined(separator: " · "),
+                title: report.total.map { "\($0.formatted()) built" } ?? "Production count unavailable",
+                detail: ratings.isEmpty ? nil : ratings.sorted().joined(separator: " · ")
+            )
+            ForEach(sources) { record in
+                if let url = record.citationURL {
+                    let source = EvidenceWords.source(label: record.data_source, kind: "reference", url: url)
+                    Link(destination: url) {
+                        Label(source, systemImage: "arrow.up.right")
                     }
+                    .buttonStyle(.glass)
+                    .accessibilityHint("Opens the production reference")
+                    .accessibilityIdentifier("production.citation.\(record.id)")
                 }
-                if !r.scopeDelta.isEmpty {
-                    Text(r.scopeDelta).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                }
-                citationLink(r)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
     }
 
-    @ViewBuilder private func citationLink(_ r: ProdEstimate) -> some View {
-        if let u = r.source_url, !u.isEmpty, let url = URL(string: u) {
-            Link(destination: url) {
-                HStack(spacing: 3) { Text(r.data_source ?? "source"); Image(systemName: "arrow.up.right") }
-                    .font(.system(.caption2, design: .monospaced))
-            }
-        }
-    }
-
-    // ── DOCUMENTED IN NUKE — the reverse DSO. The numerator: cars we've actually met.
     @ViewBuilder private var documentedSection: some View {
-        Section("DOCUMENTED IN NUKE") {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(drill.documented.formatted(.number))
-                        .font(.system(.title3, design: .monospaced).weight(.semibold))
-                    if let n = yearTotal?.total_produced {
-                        Text("of \(n.formatted(.number)) built")
-                            .font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
-                    }
-                }
-                Text("No factory build database was published for this model. Nuke reverse-builds the record from documented, photo-backed vehicles — \(drill.documented) met so far. Each new car sharpens the breakdown below as its specs are recorded.")
-                    .font(.footnote).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 2)
+        Section("Documented in Nuke") {
+            let detail = agreedTotal.map { "Cited year total \($0.formatted())" }
+            EvidenceSheetHeader(eyebrow: "Vehicles on record", title: drill.documented.formatted(), detail: detail)
+                .padding(.vertical, 4)
 
             if censusFailed {
                 NukeLoadFailed(title: "We couldn't load this", message: "The trim breakdown didn't come through.") {
@@ -1157,10 +1173,9 @@ struct ProductionProvenanceSheet: View {
             // Observed AMONG the documented (never extrapolated to a total).
             ForEach(census) { b in
                 HStack {
-                    Text(b.label).font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(b.label.hasPrefix("trim ") ? .tertiary : .primary)
+                    Text(b.label).font(.subheadline)
                     Spacer()
-                    Text("\(b.count)").font(.system(size: 12, design: .monospaced).weight(.medium)).foregroundStyle(.secondary)
+                    Text(b.count.formatted()).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
         }
@@ -1196,11 +1211,24 @@ struct ProductionProvenanceSheet: View {
             var buckets = counts.map { CensusBucket(label: $0.key, count: $0.value) }.sorted { $0.count > $1.count }
             let knownSum = buckets.reduce(0) { $0 + $1.count }
             let unrecorded = max(0, drill.documented - knownSum)
-            if unrecorded > 0 { buckets.append(CensusBucket(label: "trim not yet recorded", count: unrecorded)) }
+            if unrecorded > 0 { buckets.append(CensusBucket(label: "Trim unrecorded", count: unrecorded)) }
             census = buckets
         } catch {
             censusFailed = true
             NSLog("NukeCapture trim census load failed: %@", String(describing: error))
+        }
+    }
+}
+
+extension EvidenceWords {
+    static func productionRarity(_ key: String) -> String {
+        switch key.uppercased() {
+        case "ULTRA_RARE": return "Very rare"
+        case "RARE": return "Rare"
+        case "UNCOMMON": return "Uncommon"
+        case "COMMON": return "Common"
+        case "MASS_PRODUCTION": return "Mass production"
+        default: return "Rarity classification unavailable"
         }
     }
 }
@@ -1222,6 +1250,18 @@ struct CohortSentiment: Decodable {
             let kind: String?; let is_seller: Bool?; let author: String?; let likes: Int?; let text: String?
             let source_url: String?   // the listing where this comment was said (drill-to-source)
             var id: String { comment_id ?? "\(author ?? "")\(sentiment ?? 0)\(stance ?? 0)" }
+
+            var listingURL: URL? { WebLink.url(source_url) }
+
+            var profileURL: URL? {
+                guard ExploreCardDrill.host(listingURL) == "bringatrailer.com",
+                      let name = NukeDisplay.text(author), name != ".", name != "..",
+                      let component = name.addingPercentEncoding(withAllowedCharacters:
+                        .alphanumerics.union(CharacterSet(charactersIn: "-_.~")))
+                else { return nil }
+                return URL(string: "https://bringatrailer.com/member/\(component)")
+            }
+
         }
     }
 }
@@ -1289,7 +1329,9 @@ private struct SentimentMap: View {
         .task {
             if ProcessInfo.processInfo.environment["NUKE_DEBUG_COMMENTPEEK"] == "1", selected == nil {
                 try? await Task.sleep(nanoseconds: 1_400_000_000)
-                selected = points.first { ($0.text?.isEmpty == false) && $0.stance != nil } ?? points.first
+                selected = points.first { NukeDisplay.text($0.text) != nil && $0.listingURL != nil }
+                    ?? points.first { NukeDisplay.text($0.text) != nil }
+                    ?? points.first
             }
         }
         #endif
@@ -1300,113 +1342,164 @@ private struct SentimentMap: View {
 private struct CommentPeek: View {
     let p: CohortSentiment.CommentPoints.Pt
     @Environment(\.dismiss) private var dismiss
-    // The author's real profile, when the comment is BaT-sourced — the username is a
-    // door to who said it, not dead text.
-    private var memberURL: URL? {
-        guard let a = p.author, !a.isEmpty, let src = p.source_url,
-              src.contains("bringatrailer.com") else { return nil }
-        return URL(string: "https://bringatrailer.com/member/\(a)")
+    private var sourceSlug: String? {
+        switch ExploreCardDrill.host(p.listingURL) {
+        case "bringatrailer.com": return "bat"
+        case "carsandbids.com": return "cars_and_bids"
+        case "mecum.com": return "mecum"
+        case "barrett-jackson.com": return "barrett_jackson"
+        default: return nil
+        }
     }
+
     private var sourceName: String {
-        guard let s = p.source_url else { return "the listing" }
-        if s.contains("bringatrailer.com") { return "Bring a Trailer" }
-        if s.contains("mecum") { return "Mecum" }
-        if s.contains("barrett") { return "Barrett-Jackson" }
-        return "the listing"
+        EvidenceWords.source(label: nil, slug: sourceSlug, kind: "listing", url: p.listingURL)
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 6) {
-                        if let mu = memberURL {                  // author → their profile
-                            Link(destination: mu) {
-                                HStack(spacing: 3) {
-                                    Text(p.author ?? "anon").font(.subheadline.weight(.semibold))
-                                    Image(systemName: "arrow.up.right").font(.caption2)
-                                }
-                            }
-                        } else {
-                            Text(p.author ?? "anon").font(.subheadline.weight(.semibold))
-                        }
-                        if p.is_seller == true {
-                            Text("SELLER").font(.system(.caption2, design: .monospaced))
-                                .padding(.horizontal, 5).padding(.vertical, 2)
-                                .background(Capsule().fill(Color(.tertiarySystemFill)))
-                        }
-                        Spacer()
-                        if let l = p.likes, l > 0 {
-                            Label("\(l)", systemImage: "hand.thumbsup").font(.caption2).foregroundStyle(.secondary)
-                        }
+                VStack(alignment: .leading, spacing: 20) {
+                    authorHeader
+                    if let comment = p.text, !comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(comment).font(.body).fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    } else {
+                        Text("The comment text isn’t available.").foregroundStyle(.secondary)
                     }
-
-                    // FULL comment — never clipped (the RPC now returns whole text).
-                    Text(p.text ?? "").font(.body).fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-
-                    Divider()
-
-                    // What the two scores MEAN — not bare numbers. Polarity = tone;
-                    // stance = whether the comment vouches for or challenges the car's claims.
-                    VStack(alignment: .leading, spacing: 12) {
-                        scoreRow("Polarity", p.sentiment, polarityLabel(p.sentiment),
-                                 "−1 critical · 0 neutral · +1 enthusiastic")
-                        scoreRow("Stance", p.stance, stanceLabel(p.stance),
-                                 "−1 challenges the claims · +1 vouches for them")
-                    }
-
-                    if let u = p.source_url, !u.isEmpty, let url = URL(string: u) {
+                    if let url = p.listingURL {
                         Link(destination: url) {
-                            HStack { Image(systemName: "text.bubble")
-                                Text("Open the discussion on \(sourceName)"); Spacer()
-                                Image(systemName: "arrow.up.right") }
-                                .font(.callout.weight(.medium))
-                                .padding()
-                                .frame(maxWidth: .infinity)
-                                .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12))
+                            Label("Open discussion on \(sourceName)", systemImage: "arrow.up.right")
                         }
+                        .buttonStyle(.glass)
                     }
+                    Divider()
+                    interpretation
                 }
-                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
             }
-            .navigationTitle("Comment").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Comment")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])      // expandable — a long comment never clips
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 
-    // value + plain-language meaning + the scale it sits on
-    @ViewBuilder private func scoreRow(_ title: String, _ v: Double?, _ meaning: String, _ scale: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title.uppercased()).font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
-                Text(v.map { String(format: "%+.2f", $0) } ?? "—")
-                    .font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                Text(meaning).font(.subheadline).foregroundStyle(.secondary)
+    private var authorHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let sourceSlug { SourceLogo(source: sourceSlug).accessibilityHidden(true) }
+            EvidenceSheetHeader(
+                eyebrow: p.listingURL == nil ? "Recorded comment" : sourceName,
+                title: NukeDisplay.text(p.author) ?? "Author unrecorded",
+                detail: p.is_seller == true ? "Seller" : nil
+            )
+            if let url = p.profileURL {
+                Link(destination: url) { Label("Open author profile", systemImage: "person.crop.circle") }
+                    .buttonStyle(.glass)
             }
-            Text(scale).font(.caption2).foregroundStyle(.tertiary)
+            if let likes = p.likes, likes > 0 {
+                Label(likes == 1 ? "1 like" : "\(likes.formatted()) likes", systemImage: "hand.thumbsup")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
         }
     }
+
+    private var interpretation: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("How the comment was read").font(.headline).accessibilityAddTraits(.isHeader)
+            LabeledContent("Tone", value: polarityLabel(p.sentiment))
+            LabeledContent("Position", value: stanceLabel(p.stance))
+            if p.sentiment != nil || p.stance != nil {
+                DisclosureGroup("Scores and scales") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if let tone = p.sentiment {
+                            scoreRow("Tone", tone, "−1 critical · 0 neutral · +1 enthusiastic")
+                        }
+                        if let stance = p.stance {
+                            scoreRow("Position", stance, "−1 challenges the claims · +1 vouches for them")
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+            }
+        }
+        .font(.subheadline)
+    }
+
+    private func scoreRow(_ title: String, _ score: Double, _ scale: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            LabeledContent(title, value: String(format: "%+.2f", score))
+                .monospacedDigit()
+            Text(scale).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     private func polarityLabel(_ v: Double?) -> String {
-        guard let v else { return "unscored" }
+        guard let v else { return "Tone unavailable" }
         switch v {
-        case ..<(-0.4): return "critical in tone"
-        case ..<(-0.1): return "leaning negative"
-        case ...0.1:    return "neutral in tone"
-        case ...0.4:    return "leaning positive"
-        default:        return "enthusiastic"
+        case ..<(-0.4): return "Critical"
+        case ..<(-0.1): return "Leaning negative"
+        case ...0.1:    return "Neutral"
+        case ...0.4:    return "Leaning positive"
+        default:        return "Enthusiastic"
         }
     }
     private func stanceLabel(_ v: Double?) -> String {
-        guard let v else { return "stance not scored" }
+        guard let v else { return "Position unavailable" }
         switch v {
-        case ..<(-0.4): return "challenges the car's claims"
-        case ..<(-0.1): return "mild doubt"
-        case ...0.1:    return "neither vouches nor challenges"
-        case ...0.4:    return "leans supportive"
-        default:        return "vouches for the car's claims"
+        case ..<(-0.4): return "Challenges the claims"
+        case ..<(-0.1): return "Expresses doubt"
+        case ...0.1:    return "Neutral on the claims"
+        case ...0.4:    return "Leans supportive"
+        default:        return "Vouches for the claims"
         }
     }
 }
+
+
+#if DEBUG
+/// Read-only entry for inspecting an already registered public subject.
+struct DebugProductionDeepLink: View {
+    let make: String
+    let model: String
+    let year: Int
+
+    @State private var result: ProductionDrill?
+    @State private var opened: ProductionDrill?
+    @State private var unavailable = false
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let result {
+                    Button("Inspect production") { opened = result }
+                        .buttonStyle(.glass)
+                } else if unavailable {
+                    ContentUnavailableView("Production subject unavailable", systemImage: "doc.text.magnifyingglass")
+                } else {
+                    ProgressView("Reading cohort…")
+                }
+            }
+            .navigationTitle("Production preview")
+        }
+        .sheet(item: $opened) { drill in ProductionProvenanceSheet(drill: drill) }
+        .task {
+            struct Params: Encodable { let p_make: String; let p_model: String; let p_year: Int }
+            let cohort: CohortTerminal? = try? await SupabaseService.client
+                .rpc("get_make_model_terminal", params: Params(p_make: make, p_model: model, p_year: year))
+                .execute()
+                .value
+            guard let cohort, cohort.resolved, let count = cohort.cohort_count,
+                  count.populated == true, let documented = count.value else {
+                unavailable = true
+                return
+            }
+            result = ProductionDrill(make: cohort.cohort?.make ?? make, model: cohort.cohort?.model ?? model,
+                                     year: cohort.cohort?.year ?? year, documented: documented,
+                                     minProduced: cohort.production?.min_produced, maxProduced: cohort.production?.max_produced)
+        }
+    }
+}
+#endif

@@ -315,6 +315,12 @@ struct GarageLogBookView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !vehicle.title.isEmpty {
+                    Section {
+                        NukeVehicleCard(size: .searchRecord, name: vehicle.title, year: vehicle.year,
+                                        make: vehicle.make, model: vehicle.model, vehicleId: vehicle.vehicle_id)
+                    }
+                }
                 Section {
                     TextField("What happened, what you know, what needs fixing", text: $text, axis: .vertical)
                         .lineLimit(3...8)
@@ -350,7 +356,7 @@ struct GarageLogBookView: View {
                     }
                 }
             }
-            .navigationTitle(vehicle.title.isEmpty ? "Log book" : vehicle.title)
+            .navigationTitle("Log book")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await read() }

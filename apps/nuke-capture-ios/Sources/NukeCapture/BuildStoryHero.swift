@@ -29,6 +29,7 @@ struct BuildStoryHero: View {
     let trim: String?
     /// Identity tokens from the document's masthead (the web's rule), nil before the read lands.
     var identityTokens: [String]? = nil
+    var identitySubject: VehicleIdentityArtwork.Subject? = nil
     /// When the lead photo was taken; shown on the lead page only.
     let takenAt: String?
     let loaded: Bool
@@ -46,6 +47,16 @@ struct BuildStoryHero: View {
     }
 
     var body: some View {
+        if let identitySubject {
+            VehicleIdentityArtworkReader(subject: identitySubject) { artwork in
+                hero(artwork: artwork)
+            }
+        } else {
+            hero(artwork: .textOnly)
+        }
+    }
+
+    @ViewBuilder private func hero(artwork: VehicleIdentityArtwork?) -> some View {
         if !pages.isEmpty {
             // The ordinary title is an overlay sized to the pager, so it cannot widen the photo.
             // At accessibility sizes it flows below. Its tap opens the cohort; photo taps open the gallery.
@@ -61,7 +72,8 @@ struct BuildStoryHero: View {
                         if !dynamicTypeSize.isAccessibilitySize {
                             // The title sits on the scrim, which is dark whatever the photo: the make mark takes
                             // its dark-ground body (light all through, only the horizon line dark).
-                            VehicleIdentityTitle(words: words, make: make, year: year, onScrim: true, onDrill: onDrillCohort)
+                            VehicleIdentityTitle(words: words, make: identitySubject?.make ?? make, year: identitySubject?.year ?? year, onScrim: true,
+                                                 model: identitySubject?.model ?? model, artwork: artwork, onDrill: onDrillCohort)
                                 .markGround(.dark)
                                 .padding(.horizontal, NukeSpace.lg)
                                 .padding(.bottom, pages.count > 1 ? NukeSpace.xl : NukeSpace.sm)
@@ -69,7 +81,8 @@ struct BuildStoryHero: View {
                     }
                 if dynamicTypeSize.isAccessibilitySize {
                     // Large text needs its own height instead of competing with the photo.
-                    VehicleIdentityTitle(words: words, make: make, year: year, onScrim: false, onDrill: onDrillCohort)
+                    VehicleIdentityTitle(words: words, make: identitySubject?.make ?? make, year: identitySubject?.year ?? year, onScrim: false,
+                                         model: identitySubject?.model ?? model, artwork: artwork, onDrill: onDrillCohort)
                         .markGroundFollowsScheme()
                         .padding(NukeSpace.lg)
                 }
@@ -79,7 +92,8 @@ struct BuildStoryHero: View {
             // Loaded, no image — a flat plate, never a broken frame.
             VStack(spacing: NukeSpace.sm) {
                 Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.secondary)
-                VehicleIdentityTitle(words: words, make: make, year: year, onScrim: false, onDrill: onDrillCohort)
+                VehicleIdentityTitle(words: words, make: identitySubject?.make ?? make, year: identitySubject?.year ?? year, onScrim: false,
+                                         model: identitySubject?.model ?? model, artwork: artwork, onDrill: onDrillCohort)
                         .markGroundFollowsScheme()
                 Text("No photo yet")
                     .font(.footnote).foregroundStyle(.secondary)

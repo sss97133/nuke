@@ -16,8 +16,7 @@ struct WorthBracketView: View {
     /// compact = the hero title-card overlay (white on a dark scrim); full = the
     /// standalone profile section.
     var compact: Bool = false
-    /// The vehicle's identity — threaded through so the "comps" signal can drill
-    /// to the ACTUAL sold comparables (get_comps_scored), not dead-end at a count.
+    /// The vehicle identity scopes the related-sales lookup.
     var make: String? = nil
     var model: String? = nil
     var year: Int? = nil
@@ -149,41 +148,27 @@ private struct ValuationDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var compsSignal: VehicleValuation.Signal?   // the signal being drilled
 
-    /// The comps signal can drill to its real evidence iff we know the vehicle's
-    /// year/make to query get_comps_scored. Other signals have no live accessor
-    /// yet — they stay honest informational rows, never a tap onto nothing.
-    private func canDrill(_ s: VehicleValuation.Signal) -> Bool {
-        s.name == "comps" && s.fired == true && make != nil && year != nil
+    /// The comparison lookup can only run with the subject year and make.
+    private func canDrill(_ signal: VehicleValuation.Signal) -> Bool {
+        signal.name == "comps" && signal.fired == true && NukeDisplay.text(make) != nil && year != nil
     }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    if let mid = valuation.value {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text((valuation.isThin ? "~" : "") + money0(mid))
-                                .font(.title2.weight(.semibold)).monospacedDigit()
-                            if let lo = valuation.value_low, let hi = valuation.value_high {
-                                Text("\(money0(lo)) – \(money0(hi))")
-                                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                            }
-                        }
-                    }
                     if valuation.isThin {
-                        Label("Rough guess — we don't have enough data on this car yet. Not a valuation.",
-                              systemImage: "exclamationmark.triangle")
-                            .font(.caption).foregroundStyle(.orange)
+                        EvidenceSheetHeader(eyebrow: "Market estimate", title: "Not priced yet",
+                                            detail: "This estimate needs better evidence from comparable builds.")
+                    } else if let mid = valuation.value {
+                        EvidenceSheetHeader(eyebrow: "Market estimate", title: money0(mid), detail: estimateRange)
                     }
-                } header: { Text("Estimate") }
+                }
 
-                // The 8 signals — which fired (green, with sources), which are empty.
-                // This is the disclosure: the absence of power, made visible.
                 Section {
                     ForEach(valuation.signals ?? []) { s in
                         if canDrill(s) {
-                            // The comps signal drills to its ACTUAL evidence — the
-                            // sold comparables that fired it — each linking to its source.
+                            // The lookup is keyed on vehicle identity, independent of the stored estimate run.
                             Button { compsSignal = s } label: {
                                 HStack(spacing: 8) {
                                     signalRow(s)
@@ -198,43 +183,43 @@ private struct ValuationDetailSheet: View {
                         }
                     }
                 } header: {
-                    Text("Model signals · \(valuation.signalsFired) of \(valuation.signalsTotal) firing")
+                    Text("Estimate inputs · \(valuation.signalsFired) of \(valuation.signalsTotal) available")
                 } footer: {
-                    Text("Each signal's % is its weight in the model. Empty signals contribute nothing — the estimate leans only on what fired.")
+                    Text("Weights describe each input’s share of the model.")
                 }
 
                 Section {
-                    if valuation.isThin {
-                        // We have no authority to call demand "cold" or the price an
-                        // "outlier" or claim 77% confidence — those need market data we
-                        // haven't pulled. The honesty: it's OUR intake gap, not a verdict
-                        // on the vehicle. (Deal/Demand/Confidence are suppressed while thin.)
-                        Label("Not enough sales data yet. That's missing data on our side, not a judgment of this car.",
-                              systemImage: "tray")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else {
+                    if !valuation.isThin {
                         if let label = valuation.deal_score_label, let score = valuation.deal_score {
-                            row("Deal", dealText(label, score), warn: score < -50)
+                            row("Asking price", EvidenceWords.askingPrice(label), warn: score < -50)
                         }
-                        if let h = valuation.heat_score_label { row("Demand", h.capitalized) }
-                        if let c = valuation.confidence {
-                            let ci = valuation.confidence_interval_pct.map { " · ±\(Int($0))%" } ?? ""
-                            row("Model confidence", "\(c)%\(ci)")
+                        if let heat = valuation.heat_score_label {
+                            row("Modeled demand", EvidenceWords.modeledDemand(heat))
+                        }
+                        if let confidence = valuation.confidence {
+                            let range = valuation.confidence_interval_pct.flatMap { value -> String? in
+                                guard value.isFinite, value >= 0 else { return nil }
+                                return " · ±\(value.formatted(.number.precision(.fractionLength(0))))%"
+                            } ?? ""
+                            row("Model confidence", "\(confidence)%\(range)")
                         }
                     }
                     // Factual provenance — always honest to show.
                     if let at = valuation.calculated_at {
-                        row("Modeled", String(at.prefix(10)) + (valuation.is_stale == true ? " · stale" : ""),
-                            warn: valuation.is_stale == true)
+                        row("Estimate date", String(at.prefix(10)), warn: valuation.is_stale == true)
+                    }
+                    if valuation.is_stale == true {
+                        Label("Estimate may be out of date", systemImage: "clock.badge.exclamationmark")
+                            .font(.subheadline).foregroundStyle(.orange)
                     }
                     if valuation.is_circular == true {
-                        Label("Based on this car's own asking price, not on sales of similar cars.",
+                        Label("This model uses the vehicle’s own asking price.",
                               systemImage: "arrow.triangle.2.circlepath")
                             .font(.caption).foregroundStyle(.orange)
                     }
                 } header: { Text("Market read") }
             }
-            .navigationTitle("How it's modeled")
+            .navigationTitle("Estimate details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
             .sheet(item: $compsSignal) { _ in
@@ -242,25 +227,40 @@ private struct ValuationDetailSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var estimateRange: String? {
+        guard let lo = valuation.value_low, let hi = valuation.value_high, lo > 0, hi > 0 else { return nil }
+        return "\(money0(lo)) – \(money0(hi))"
     }
 
     /// One signal row: fired/empty mark, name, weight %, and the source count
     /// (which, for comps, is the drillable handle).
     @ViewBuilder private func signalRow(_ s: VehicleValuation.Signal) -> some View {
-        HStack {
-            Image(systemName: s.fired == true ? "checkmark.circle.fill" : "circle.dashed")
-                .foregroundStyle(s.fired == true ? .green : .secondary)
-            Text(s.name.replacingOccurrences(of: "_", with: " ").capitalized)
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: s.fired == true ? "checkmark.circle" : "circle.dashed")
                 .foregroundStyle(s.fired == true ? .primary : .secondary)
-            Spacer()
-            if let w = s.weight {
-                Text("\(Int((w * 100).rounded()))%")
-                    .font(.caption2.monospaced()).foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(EvidenceWords.estimateInput(s.name))
+                    .font(.subheadline.weight(.semibold))
+                Text(inputStatus(s)).font(.caption).foregroundStyle(.secondary)
             }
-            Text(s.fired == true ? "\(s.source_count ?? 0) src" : "no data")
-                .font(.caption2.monospaced())
-                .foregroundStyle(s.fired == true ? .secondary : .tertiary)
+            Spacer(minLength: 4)
+            if s.fired == true, let weight = s.weight, weight.isFinite, (0...1).contains(weight) {
+                Text(weight.formatted(.percent.precision(.fractionLength(0))))
+                    .font(.caption.monospacedDigit())
+                    .accessibilityLabel("Model weight \(weight.formatted(.percent.precision(.fractionLength(0))))")
+            }
         }
+    }
+
+    private func inputStatus(_ signal: VehicleValuation.Signal) -> String {
+        guard let used = signal.fired else { return "Input status unavailable" }
+        guard used else { return "No usable evidence" }
+        guard let count = signal.source_count else { return "Used in estimate" }
+        return count == 1 ? "1 source" : "\(count) sources"
     }
 
     @ViewBuilder private func row(_ label: String, _ value: String, warn: Bool = false) -> some View {
@@ -269,22 +269,53 @@ private struct ValuationDetailSheet: View {
         }
     }
 
-    /// A very negative deal score means the model scored this an outlier vs comps —
-    /// disclose it plainly, don't bury it.
-    private func dealText(_ label: String, _ score: Double) -> String {
-        let base = label.replacingOccurrences(of: "_", with: " ")
-        return score < -50 ? "outlier vs comps (\(Int(score)))" : base
-    }
-
     private func money0(_ v: Double) -> String {
         v.formatted(.currency(code: "USD").precision(.fractionLength(0)))
     }
 }
 
-// ─── The comps drill — the evidence behind "comps · N src". The ACTUAL sold
-// comparables the model leaned on (get_comps_scored), each a real vehicle with
-// its sale price, platform, sold date, and a link to its source listing. This
-// is the dead-end fixed: the count becomes the rows it counts.
+extension EvidenceWords {
+    static func estimateInput(_ key: String) -> String {
+        switch key {
+        case "comps": return "Comparable sales"
+        case "condition": return "Vehicle condition"
+        case "rarity": return "Rarity"
+        case "survival": return "Estimated surviving vehicles"
+        case "bid_curve": return "Bidding activity"
+        case "sentiment": return "Discussion sentiment"
+        case "originality": return "Originality"
+        case "market_trend": return "Market trends"
+        default: return "Other model input"
+        }
+    }
+
+    static func askingPrice(_ key: String) -> String {
+        switch key {
+        case "plus_3": return "Well below estimate"
+        case "plus_2": return "Below estimate"
+        case "plus_1": return "Slightly below estimate"
+        case "fair": return "Near estimate"
+        case "minus_1": return "Slightly above estimate"
+        case "minus_2": return "Above estimate"
+        case "minus_3": return "Well above estimate"
+        default: return "Comparison unavailable"
+        }
+    }
+
+    static func modeledDemand(_ key: String) -> String {
+        switch key {
+        case "volcanic": return "Very high"
+        case "fire": return "High"
+        case "hot": return "Moderate"
+        case "warm": return "Low"
+        case "cold": return "Very low"
+        default: return "Demand tier unavailable"
+        }
+    }
+}
+
+// This searches for related sales by identity. The estimate reader exposes input
+// counts, so it does not establish which individual sales were used in that run.
 private struct Comp: Decodable, Identifiable {
     let vehicle_id: String?
     let yr: Int?
@@ -327,11 +358,15 @@ struct CompsDrillView: View {
             List {
                 if !comps.isEmpty {
                     Section {
+                        vehicleIdentity(year: year, make: make, model: model, vehicleId: excludeId)
+                            .font(.headline)
+                    }
+                    Section {
                         ForEach(comps) { compRow($0) }
                     } header: {
-                        Text("\(comps.count) sold comparables")
+                        Text("\(comps.count) related sales")
                     } footer: {
-                        Text("Recently sold \(year)-era \(make)\(model.map { " " + $0 } ?? "") — the real sales the estimate leaned on. Tap one to open its listing.")
+                        Text("Related sales are searched by vehicle identity and year range. The estimate records input counts.")
                     }
                 } else if loadError {
                     ContentUnavailableView {
@@ -341,7 +376,7 @@ struct CompsDrillView: View {
                             .buttonStyle(.borderedProminent)
                     }
                 } else if loaded {
-                    Text("No sold comparables on record for this build yet.")
+                    Text("No related sales returned for this vehicle.")
                         .font(.footnote).foregroundStyle(.secondary)
                 } else {
                     HStack(spacing: 8) {
@@ -350,31 +385,36 @@ struct CompsDrillView: View {
                     }
                 }
             }
-            .navigationTitle("Comparables")
+            .navigationTitle("Related sales")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
         .task { await load() }
     }
 
     @ViewBuilder private func compRow(_ c: Comp) -> some View {
-        let title = [c.yr.map(String.init), c.mk, c.mdl, c.tr].compactMap { $0 }.joined(separator: " ")
-        if let s = c.listing_url, let url = URL(string: s) {
-            Link(destination: url) { compRowContent(c, title: title, linky: true) }
+        let url = WebLink.url(c.listing_url)
+        if let url {
+            Link(destination: url) { compRowContent(c, url: url) }
         } else {
-            compRowContent(c, title: title, linky: false)
+            compRowContent(c, url: nil)
         }
     }
 
-    @ViewBuilder private func compRowContent(_ c: Comp, title: String, linky: Bool) -> some View {
+    @ViewBuilder private func compRowContent(_ c: Comp, url: URL?) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title.isEmpty ? "Comparable" : title)
-                    .font(.subheadline).foregroundStyle(.primary).lineLimit(1)
+                vehicleIdentity(year: c.yr, make: c.mk, model: c.mdl, vehicleId: c.vehicle_id)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                if let trim = NukeDisplay.text(c.tr) {
+                    Text(trim).font(.caption).foregroundStyle(.secondary)
+                }
                 HStack(spacing: 8) {
-                    if let p = c.platform, !p.isEmpty {
-                        Text(p.uppercased()).font(.caption2).foregroundStyle(.secondary)
+                    if c.platform != nil || url != nil {
+                        Text(EvidenceWords.source(label: nil, slug: c.platform, kind: "listing", url: url))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     if let d = c.sold_date {
                         Text(String(d.prefix(10))).font(.caption2.monospaced()).foregroundStyle(.tertiary)
@@ -389,10 +429,53 @@ struct CompsDrillView: View {
                 Text(price.formatted(.currency(code: "USD").precision(.fractionLength(0))))
                     .font(.callout.monospacedDigit()).foregroundStyle(.primary)
             }
-            if linky {
+            if url != nil {
                 Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.tertiary)
             }
         }
+    }
+
+    @ViewBuilder private func vehicleIdentity(
+        year: Int?, make: String?, model: String?, vehicleId: String?
+    ) -> some View {
+        if let vehicleId {
+            VehicleIdentityArtworkReader(subject: .init(vehicleID: vehicleId, year: year, make: make, model: model),
+                                         batch: true) { artwork in
+                identityLabel(year: year, make: make, model: model, artwork: artwork)
+            }
+        } else {
+            identityLabel(year: year, make: make, model: model,
+                          artwork: .catalogue(year: year, make: make, model: model))
+        }
+    }
+
+    @ViewBuilder private func identityLabel(
+        year: Int?, make: String?, model: String?, artwork: VehicleIdentityArtwork
+    ) -> some View {
+        let make = NukeDisplay.text(make)
+        let model = NukeDisplay.text(model)
+        if year == nil, make == nil, model == nil {
+            Text("Vehicle identity unavailable")
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { identityParts(year: year, make: make, model: model, artwork: artwork) }
+                VStack(alignment: .leading, spacing: 4) {
+                    identityParts(year: year, make: make, model: model, artwork: artwork)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    @ViewBuilder private func identityParts(
+        year: Int?, make: String?, model: String?, artwork: VehicleIdentityArtwork
+    ) -> some View {
+        if let year { Text(String(year)) }
+        if let make {
+            MakeIdentityView(make: make, year: year, height: 15, maxWidth: 95,
+                             artwork: artwork.make, allowsBundledFallback: artwork.allowsBundledMake)
+        }
+        if let model { VehicleModelIdentityView(model: model, artwork: artwork.model, height: 17) }
     }
 
     private func load() async {
