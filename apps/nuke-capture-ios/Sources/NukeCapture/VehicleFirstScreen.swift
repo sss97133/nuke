@@ -109,6 +109,7 @@ enum VehicleFirstScreen {
         "barrettjackson": "barrett-jackson",
         "ebaymotors": "ebay-motors", "ebay": "ebay-motors",
         "classiccarscom": "classiccars-com",
+        "grautogallery": "gr-auto-gallery", "grautogallerycom": "gr-auto-gallery",
         "gatewayclassiccars": "gateway-classic-cars",
         "streetsideclassics": "streetside-classics",
     ]

@@ -409,7 +409,7 @@ struct NukePill: View {
 
 /// A source's hosted mark at pill height on a white rounded rectangle, never a circle: square marks
 /// (BaT's) carry their own white, and cropping them into a white disc cut the mark. VoiceOver reads
-/// the source's name; until the mark loads, or if it never does, the text pill shows instead.
+/// the source's name. Known venue artwork ships with the app and prints on the first frame.
 struct NukeSourceLogo: View {
     let url: URL
     let name: String
@@ -419,16 +419,35 @@ struct NukeSourceLogo: View {
     var plainFallback = false
 
     var body: some View {
-        CachedAsyncImage(url: url, maxPixel: 160) { image in
-            image.resizable().scaledToFit()
-                .frame(height: height)
-                .padding(.horizontal, height * 0.15)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
-        } placeholder: {
-            if plainFallback { Text(name).lineLimit(1) } else { NukePill(text: name) }
+        Group {
+            if let bundled = Self.bundledMark(url: url, name: name) {
+                artwork(Image(uiImage: bundled))
+            } else {
+                CachedAsyncImage(url: url, maxPixel: 160) { image in
+                    artwork(image)
+                } placeholder: {
+                    if plainFallback { Text(name).lineLimit(1) } else { NukePill(text: name) }
+                }
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(name))
+    }
+
+    static func bundledMark(url: URL, name: String) -> UIImage? {
+        guard url == VehicleFirstScreen.sourceMarkURL(label: name) else { return nil }
+        let file = url.deletingPathExtension().lastPathComponent
+        switch file {
+        case "bat", "cars-and-bids": return UIImage(named: file + "-listing-mark")
+        default: return UIImage(named: file)
+        }
+    }
+
+    private func artwork(_ image: Image) -> some View {
+        image.resizable().scaledToFit()
+            .frame(height: height)
+            .padding(.horizontal, height * 0.15)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
     }
 }
 

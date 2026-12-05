@@ -107,13 +107,20 @@ struct ExploreFeedItem: Identifiable, Equatable {
     }
 
     static func from(_ lot: LiveAuction) -> ExploreFeedItem {
-        ExploreFeedItem(id: "live:" + lot.id, kind: .live, title: lot.headline, image: lot.imageUrl,
+        let link = lot.listingUrl.flatMap(URL.init(string:))
+        let source: String
+        switch ExploreCardDrill.host(link)?.lowercased() {
+        case nil, "bringatrailer.com": source = "Bring a Trailer"
+        case "carsandbids.com": source = "Cars & Bids"
+        case let host?: source = host
+        }
+        return ExploreFeedItem(id: "live:" + lot.id, kind: .live, title: lot.headline, image: lot.imageUrl,
                         amount: lot.currentBid, amountLabel: "Current bid", endsAt: lot.endsAtDate,
-                        source: "Bring a Trailer", location: nil, facts: lot.noReserve ? "No reserve" : nil,
+                        source: source, location: nil, facts: lot.noReserve ? "No reserve" : nil,
                         seen: nil, vehicleId: lot.vehicleUUID, year: lot.year, make: lot.make, model: lot.model,
                         // No listedAt: the board's listed_at is vehicles.created_at (when Nuke first wrote the row), not
                         // when bidding opened, so no "listed" date or auction length is derived from it.
-                        link: lot.listingUrl.flatMap { URL(string: $0) },
+                        link: link,
                         recordUpdatedAt: ProfileClock.date(lot.updatedAt),
                         ingestedAt: lot.listedAtDate,
                         listingTitle: lot.title,
