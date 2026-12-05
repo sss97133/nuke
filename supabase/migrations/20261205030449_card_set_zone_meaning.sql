@@ -1,3 +1,5 @@
+BEGIN;
+
 -- The set zone explains the card's catalogue number, cabinet and vehicle
 -- production. The separate publisher imprint owns documented physical editions.
 UPDATE public.card_frame_zones
@@ -11,3 +13,5 @@ UPDATE public.card_zone_doctrine
 SET rule = 'The cohort supplies its cabinet and observed group. The catalogue number comes from the recorded make/model family. Only the selected scoped production source earns a production symbol. Tapping opens the underlying count, other sources and the reason each applies or is withheld.',
     run_id = 'card-set-zone-meaning-20261205'
 WHERE zone_key='set' AND retired_at IS NULL;
+
+COMMIT;

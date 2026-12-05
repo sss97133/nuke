@@ -1,3 +1,5 @@
+BEGIN;
+
 -- A cited number can describe exports, sales or a package's production. Keep
 -- the original source intact and qualify each reviewed revision independently.
 CREATE TABLE public.card_production_rarity_scale (
@@ -515,12 +517,4 @@ GRANT EXECUTE ON FUNCTION public.vehicle_card_production_evidence(uuid[]) TO ano
 COMMENT ON FUNCTION public.vehicle_card_production_evidence(uuid[]) IS
   'Cited production candidates and exact source qualifiers for public cards; selected alone earns a rarity tier. Geography, measurements, conflicts and unknowns remain explicit.';
 
-CREATE OR REPLACE FUNCTION public.vehicle_card_scarcity(p_vehicle_ids uuid[])
-RETURNS TABLE(vehicle_id uuid,produced integer,tier text,basis text,production_row_id uuid,source_url text)
-LANGUAGE sql STABLE SECURITY INVOKER
-BEGIN ATOMIC
-  SELECT e.vehicle_id,e.reported_count,e.tier,CASE WHEN e.scope_kind='variant' THEN 'trim' WHEN e.scope_kind='body' THEN 'body' ELSE 'model_year' END,
-         e.production_row_id,e.source_url FROM public.vehicle_card_production_evidence(p_vehicle_ids) e WHERE e.scope_status='selected';
-END;
-COMMENT ON FUNCTION public.vehicle_card_scarcity(uuid[]) IS
-  'A model-year or supported variant production count from an exact reviewed source revision. Unmatched, disputed and nonproduction measures never determine card scarcity.';
+COMMIT;

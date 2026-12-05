@@ -1,3 +1,5 @@
+BEGIN;
+
 -- The stored cohort is an as-of record. A source correction must stop a
 -- superseded production count driving today's cabinet/frame/foil while the
 -- existing scheduled fold advances; it must not erase old as-of records.
@@ -14,6 +16,17 @@ BEGIN
     RAISE EXCEPTION 'A card cohort consumer changed; rebase the scoped production guard on the current definitions';
   END IF;
 END $guard$;
+
+-- Publish the existing scarcity contract, its cache readers and its writer together.
+CREATE OR REPLACE FUNCTION public.vehicle_card_scarcity(p_vehicle_ids uuid[])
+RETURNS TABLE(vehicle_id uuid,produced integer,tier text,basis text,production_row_id uuid,source_url text)
+LANGUAGE sql STABLE SECURITY INVOKER
+BEGIN ATOMIC
+  SELECT e.vehicle_id,e.reported_count,e.tier,CASE WHEN e.scope_kind='variant' THEN 'trim' WHEN e.scope_kind='body' THEN 'body' ELSE 'model_year' END,
+         e.production_row_id,e.source_url FROM public.vehicle_card_production_evidence(p_vehicle_ids) e WHERE e.scope_status='selected';
+END;
+COMMENT ON FUNCTION public.vehicle_card_scarcity(uuid[]) IS
+  'A model-year or supported variant production count from an exact reviewed source revision. Unmatched, disputed and nonproduction measures never determine card scarcity.';
 
 -- At most 200 indexed latest-row lookups and the same bounded production
 -- reader used by the fold. Never search backward for an older matching row.
@@ -73,3 +86,5 @@ BEGIN
   IF patched=old THEN RAISE EXCEPTION 'Missing cohort change test'; END IF;
   EXECUTE patched;
 END $patch$;
+
+COMMIT;
