@@ -26,6 +26,15 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
   if [ "$sig" != "$last" ]; then last=$sig; stable_since=$(date +%s); continue; fi
   [ $(( $(date +%s) - stable_since )) -ge 120 ] || continue
   echo "#$n: $(wc -l <<<"$runs" | tr -d ' ') Actions checks green on ${sha:0:9}"
+  # A version unique when CI ran can be taken by a PR merged since (#4501/#4504, 2026-12-04): check against main now.
+  git fetch -q origin main 2>/dev/null
+  taken=$(gh api "repos/{owner}/{repo}/pulls/$n/files" --paginate --jq '.[] | select(.status=="added" or .status=="renamed")
+      | .filename | select(test("^supabase/migrations/.*[.]sql$"))' | while read -r f; do
+    git ls-tree --name-only origin/main supabase/migrations/ | grep "^supabase/migrations/${f##*/}" >/dev/null && continue
+    v=${f##*/}; v=${v%%_*}
+    git ls-tree --name-only origin/main supabase/migrations/ | grep -q "^supabase/migrations/${v}_" && echo "$f"
+  done)
+  [ -n "$taken" ] && { echo "#$n: main already has a migration with the version of: $taken; rename it and push"; exit 1; }
   [ "${DRY:-}" = 1 ] && exit 0
   gh pr merge "$n" --squash --match-head-commit "$sha" && exit 0 || exit 2
 done

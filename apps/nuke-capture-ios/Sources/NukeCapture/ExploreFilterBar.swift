@@ -281,6 +281,8 @@ struct ExploreTuningSheet: View {
                         draft.toggleMake(name)
                     } label: {
                         MakeIdentityView(make: name, height: 16, maxWidth: 100)
+                            // The picker's chips sit on the sheet's own surface: light or dark with the scheme.
+                            .markGroundFollowsScheme()
                             .padding(.horizontal, 10)
                             .frame(minHeight: NukeSize.minTap)
                             .background(draft.hasMake(name) ? Color.accentColor.opacity(0.15) : Color(.tertiarySystemFill),

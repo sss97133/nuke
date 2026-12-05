@@ -95,6 +95,8 @@ struct VehicleIdentityTitle: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let words: [String]
     let make: String?
+    /// The car's model year, so the wordmark is one that was in use by then (nil: the bundled mark, undated).
+    var year: Int? = nil
     var onScrim = true
     let onDrill: (() -> Void)?
 
@@ -114,7 +116,7 @@ struct VehicleIdentityTitle: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     if !parts.before.isEmpty { Text(parts.before) }
-                    if let m = parts.make { MakeIdentityView(make: m, height: 22, maxWidth: 150) }
+                    if let m = parts.make { MakeIdentityView(make: m, year: year, height: 22, maxWidth: 150) }
                     if chevron {
                         Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).opacity(0.8)
                     }
@@ -135,7 +137,7 @@ struct VehicleIdentityTitle: View {
     private func compactLine(parts: (before: String, make: String?, after: String), chevron: Bool) -> some View {
         HStack(alignment: .center, spacing: 6) {
             if !parts.before.isEmpty { Text(parts.before) }
-            if let m = parts.make { MakeIdentityView(make: m, height: 22, maxWidth: 150) }
+            if let m = parts.make { MakeIdentityView(make: m, year: year, height: 22, maxWidth: 150) }
             if !parts.after.isEmpty { Text(parts.after) }
             if chevron {
                 Image(systemName: "chevron.right")

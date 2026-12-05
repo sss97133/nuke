@@ -1,0 +1,25 @@
+# Dependabot security updates read this file's ignore rules. Version-update PRs are off (limit 0); security PRs still open.
+# tar 8 and image-size 2 are API rewrites the only users can't take yet (2026-12-04, #4503/#4505):
+#   tar        <- @mapbox/node-pre-gyp <- @vercel/nft <- @vercel/node (dev; newest still require tar 7)
+#   image-size <- texture-compressor <- @loaders.gl/textures (passes a path; v2's default export takes a buffer)
+# A green CI run would not exercise either caller, so the merge train must never see such a PR.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: tar
+        versions: [">=8.0.0"]
+      - dependency-name: image-size
+        versions: [">=2.0.0"]
+  - package-ecosystem: npm
+    directory: /nuke_frontend
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: tar
+        versions: [">=8.0.0"]
+      - dependency-name: image-size
+        versions: [">=2.0.0"]

@@ -226,6 +226,8 @@ reset enable_bitmapscan;
 reset enable_nestloop;
 reset max_parallel_workers_per_gather;
 
+-- feed_event_items (20261203050000) depends on the MV; drop it here, recreate it below.
+DROP VIEW IF EXISTS public.feed_event_items;
 DROP MATERIALIZED VIEW public.vehicle_valuation_feed;
 ALTER MATERIALIZED VIEW public.vehicle_valuation_feed_next RENAME TO vehicle_valuation_feed;
 ALTER INDEX public.idx_vvf_vehicle_id_next RENAME TO idx_vvf_vehicle_id;
@@ -244,5 +246,52 @@ ALTER INDEX public.idx_vvf_deals_next RENAME TO idx_vvf_deals;
 GRANT ALL ON public.vehicle_valuation_feed TO anon, authenticated, service_role;
 COMMENT ON COLUMN public.vehicle_valuation_feed.deal_gate_reason IS
   'Why this row has no deal score (null = scored). 20261204220000. Threshold: pricing_config.deal_min_confidence.';
+
+
+-- feed_event_items (20261203050000) reads this MV; it is dropped before the swap and
+-- recreated here, same definition, grants and comment, inside this transaction.
+create or replace view public.feed_event_items
+with (security_invoker = true) as
+select
+  e.id as event_id,
+  case e.event_status
+    when 'sold' then 'sold'
+    else 'new_listing'
+  end as item_type,
+  e.vehicle_id,
+  e.source_platform,
+  e.source_listing_id,
+  e.source_url,
+  e.event_type,
+  e.event_status,
+  e.price_kind,
+  e.current_price,
+  e.buy_now_price,
+  e.final_price,
+  e.currency_code,
+  case
+    when e.event_status = 'sold' then coalesce(e.sold_at, e.ended_at, e.created_at)
+    else coalesce(e.started_at, e.created_at)
+  end as event_at,
+  e.created_at,
+  f.year,
+  f.make,
+  f.model,
+  f.series,
+  f.trim,
+  f.primary_image_url,
+  f.thumbnail_url,
+  f.display_price
+from public.vehicle_events e
+left join public.vehicle_valuation_feed f
+  on f.vehicle_id = e.vehicle_id
+where e.event_status in ('active', 'sold')
+  and e.duplicate_of_event_id is null;
+
+revoke all on public.feed_event_items from anon, authenticated;
+grant select on public.feed_event_items to anon, authenticated, service_role;
+
+comment on view public.feed_event_items is
+  'Event-grain feed segment: one item per qualified vehicle_events episode (new_listing = event_status active, sold = event_status sold), all sources in one shape, joined to vehicle_valuation_feed for card identity/price/image. Reader-side fold — no writer, no cron. Step 1 of the feed consolidation (feed-consolidation-design-2026-12-02.md); price_change and new_images are follow-ups. security_invoker.';
 
 commit;
