@@ -298,7 +298,7 @@ enum VehicleSaleRules {
         }
     }
 
-    /// "87th of 15 like sales then": the sale's percentile in the deciding rung and that rung's count.
+    /// "79th of 19 like sales then": the sale's percentile in the deciding rung and that rung's count.
     static func verdictBasis(_ verdict: VehicleSaleRead.Verdict?) -> String? {
         guard let verdict, ["under", "on_the_money", "over"].contains(verdict.label ?? ""),
               let pct = verdict.pct, let n = verdict.n, n > 0 else { return nil }
@@ -323,8 +323,8 @@ enum VehicleSaleRules {
         return "\(n)\(suffix)"
     }
 
-    /// A reader figure in the fewest characters that drop none of its digits: 43000 is "$43k", 36300 is
-    /// "$36.3k", 17750 is "$17,750". Nothing is rounded.
+    /// A reader figure in the fewest characters that drop none of its digits: 44000 is "$44k", 35900 is
+    /// "$35.9k", 16250 is "$16,250". Nothing is rounded.
     static func money(_ value: Double) -> String {
         guard value.isFinite, value >= 0, value == value.rounded(), value < 1e12 else {
             return value.formatted(.currency(code: "USD").precision(.fractionLength(0...2)))
@@ -337,7 +337,7 @@ enum VehicleSaleRules {
         return "$" + whole.formatted()
     }
 
-    /// "Worth now $43k–$79k · $55k at the same rank". A range that is one figure is said as one figure.
+    /// "Worth now $27.3k–$51.4k · $35.9k at the same rank". A range that is one figure is said as one figure.
     static func worthLine(_ worth: VehicleSaleRead.WorthNow?) -> String? {
         guard let worth else { return nil }
         let rank = worth.mid.map { "\(money($0)) at the same rank" }
@@ -381,7 +381,7 @@ enum VehicleSaleRules {
         return SaleSpectrum(point: false, mid: worth?.mid.map(at), sale: at(sale), pin: pin, pinnedValue: printed)
     }
 
-    /// "Sold $47,000 · Apr 28, 2023 · Example Auctions", in full.
+    /// "$30,700 · Jun 14, 2022 · Example Auctions", in full.
     static func saleLine(_ sale: VehicleSaleRead.Sale?) -> String? {
         guard let sale else { return nil }
         let parts = [NukeDisplay.money(sale.price), VehicleScreenRules.runDayText(sale.soldOn), NukeDisplay.text(sale.venue)]
