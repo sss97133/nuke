@@ -44,8 +44,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $quot
     SELECT c.*,s.id AS snapshot_id,
       (regexp_match(c.fields->>'source_price_text',
         '^Offered at: (\$(?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3}|[1-9][0-9]{0,8})(?:[.][0-9]{2})?)(?: From \$[0-9][0-9,]*(?:[.][0-9]{2})? / Month Click Here For More Info)?$'))[1] AS ask_display
-    FROM candidate c JOIN public.listing_page_snapshots s ON s.id=
-      CASE WHEN pg_input_is_valid(c.proof->>'snapshot_id','uuid') THEN (c.proof->>'snapshot_id')::uuid END
+    FROM candidate c CROSS JOIN LATERAL (
+      SELECT body.id,body.listing_url,body.platform,body.success,body.fetch_method,body.http_status,body.html_sha256,body.fetched_at
+      FROM public.listing_page_snapshots body WHERE body.id=
+        CASE WHEN pg_input_is_valid(c.proof->>'snapshot_id','uuid') THEN (c.proof->>'snapshot_id')::uuid END
+      LIMIT 1
+    ) s
     WHERE (SELECT count(*) FROM candidate)=1
       AND c.fields->>'url'=c.source_url AND c.fields->>'stock_id'=c.source_listing_id
       AND c.fields->>'platform'='gr_auto_gallery' AND c.fields->'source_claims_only'='true'::jsonb
@@ -60,6 +64,28 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $quot
         WHERE newer.listing_url=s.listing_url AND newer.platform=s.platform AND newer.fetch_method='direct'
           AND newer.fetched_at>c.observed_at AND (newer.http_status IN (404,410) OR
               (newer.success IS TRUE AND newer.http_status=200 AND newer.html_sha256 IS DISTINCT FROM s.html_sha256)))
+      -- The dealer parser rejects sold/pending pages before issuing a visit
+      -- receipt. Reuse of an older unparsed body or removal is therefore
+      -- indistinguishable from no new visit. Only a prior successful admission
+      -- of those exact bytes establishes that an older variant was parseable.
+      AND NOT EXISTS (
+        WITH earlier_bodies AS MATERIALIZED (
+          SELECT old.id,old.html_sha256,old.success,old.http_status,old.fetched_at
+          FROM public.listing_page_snapshots old
+          WHERE old.listing_url=s.listing_url AND old.platform=s.platform AND old.fetch_method='direct'
+            AND old.fetched_at<=c.observed_at AND old.id<>s.id
+            AND (old.http_status IN (404,410) OR (old.http_status=200 AND old.html_sha256 IS DISTINCT FROM s.html_sha256))
+        )
+        SELECT FROM earlier_bodies old WHERE old.http_status IN (404,410) OR old.success IS NOT TRUE OR NOT EXISTS (
+          SELECT FROM public.vehicle_observations parsed
+          WHERE parsed.vehicle_id=c.vehicle_id AND parsed.source_id=c.source_id AND parsed.kind='listing'
+            AND parsed.extraction_method='dealer_microdata_v2' AND parsed.analysis_deferred IS TRUE
+            AND parsed.source_url=c.source_url AND parsed.raw_source_ref='listing_page_snapshots:'||old.id::text
+            AND parsed.extraction_metadata->>'snapshot_id'=old.id::text
+            AND parsed.extraction_metadata->>'source_capture_sha256'=old.html_sha256
+            AND parsed.structured_data->>'url'=c.source_url AND parsed.structured_data->>'stock_id'=c.source_listing_id
+            AND parsed.structured_data->>'platform'=s.platform AND parsed.structured_data->'source_claims_only'='true'::jsonb
+            AND parsed.observed_at BETWEEN old.fetched_at AND c.observed_at))
       -- A→B→A reuses A's original snapshot. The later official visit is the
       -- evidence of the change, even when the archive predates B's observation.
       AND NOT EXISTS (

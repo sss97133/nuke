@@ -43,7 +43,12 @@ SELECT fixture.k('observation'||n) AS id,fixture.k('car') AS vehicle_id,fixture.
    'clock_basis',CASE fixture.pick('visit','witnessed') WHEN 'stored' THEN 'retained_body_capture' ELSE 'public_visit' END,
    'acquisition',CASE fixture.pick('visit','witnessed') WHEN 'stored' THEN 'retained_direct' ELSE 'public_direct' END,
    'visit_run_id',CASE fixture.pick('visit','witnessed') WHEN 'stored' THEN NULL ELSE fixture.k('run-'||fixture.pick('revisit','baseline')||'-'||fixture.pick('run','completed')) END) AS extraction_metadata
-FROM generate_series(1,fixture.pick('witnesses','1')::int) n;
+FROM generate_series(1,fixture.pick('witnesses','1')::int) n
+UNION ALL SELECT fixture.k('prior-observation'),fixture.k('car'),fixture.k('source'),fixture.url(),'listing','dealer_microdata_v2',
+ true,true,fixture.k('observation1'),fixture.clock()::timestamptz-interval '1 day','listing_page_snapshots:'||fixture.k('older-body'),
+ 'prior-attestation',jsonb_build_object('url',fixture.url(),'stock_id','b1234-k','platform','gr_auto_gallery','source_claims_only',true),
+ jsonb_build_object('snapshot_id',fixture.k('older-body'),'source_capture_sha256',repeat(CASE WHEN fixture.pick('revisit','baseline')='wrong-prior-digest' THEN 'c' ELSE 'b' END,64))
+WHERE fixture.pick('revisit','baseline') NOT IN ('baseline','unparsed-sold','prior-removal');
 CREATE VIEW public.listing_page_snapshots AS
 SELECT fixture.k('snapshot') AS id,fixture.url() AS listing_url,'gr_auto_gallery'::text AS platform,
  true AS success,fixture.pick('method','direct') AS fetch_method,200 AS http_status,fixture.pick('digest',repeat('a',64)) AS html_sha256,
@@ -52,13 +57,14 @@ UNION ALL SELECT fixture.k('later'),fixture.url(),'gr_auto_gallery',fixture.pick
  CASE fixture.pick('newer','none') WHEN 'removed' THEN 410 ELSE 200 END,
  CASE fixture.pick('newer','none') WHEN 'same' THEN repeat('a',64) ELSE repeat('b',64) END,fixture.clock()::timestamptz+interval '1 day'
 WHERE fixture.pick('newer','none')<>'none'
-UNION ALL SELECT fixture.k('older-body'),fixture.url(),'gr_auto_gallery',true,'direct',200,repeat('b',64),
- fixture.clock()::timestamptz-interval '1 day';
+UNION ALL SELECT fixture.k('older-body'),fixture.url(),'gr_auto_gallery',true,'direct',
+ CASE WHEN fixture.pick('revisit','baseline')='prior-removal' THEN 410 ELSE 200 END,repeat('b',64),
+ fixture.clock()::timestamptz-interval '1 day' WHERE fixture.pick('revisit','baseline')<>'baseline';
 -- Use actual column types and install the shipping partial index over the
 -- operation receipts. Each scenario has an independent canonical URL.
 CREATE TABLE public.extraction_runs AS
 WITH cases(scenario) AS (VALUES ('baseline'),('older-body'),('same-body'),('other-stock'),('wrong-digest'),
- ('bad-clock'),('wrong-source'),('outside-visit'),('earlier-visit'),('wrong-archive-clock')),
+ ('bad-clock'),('wrong-source'),('outside-visit'),('earlier-visit'),('wrong-archive-clock'),('unparsed-sold'),('prior-removal'),('admitted-earlier'),('wrong-prior-digest')),
  clocks AS (SELECT fixture.clock()::timestamptz AS quote_at, fixture.clock()::timestamptz+interval '1 day' AS later)
 SELECT fixture.k('run-'||scenario||'-'||state) AS id,'dealer-direct'::text AS source,state AS status,
  quote_at-interval '1 minute' AS started_at,quote_at AS completed_at,
@@ -76,7 +82,7 @@ SELECT fixture.k('revisit-'||scenario),'dealer-direct','completed',later-interva
   'original_snapshot_fetched_at',CASE WHEN scenario IN ('same-body','wrong-archive-clock') THEN quote_at ELSE quote_at-interval '1 day' END,
   'observed_at',CASE scenario WHEN 'bad-clock' THEN 'invalid' WHEN 'outside-visit' THEN (later+interval '1 hour')::text
     WHEN 'earlier-visit' THEN (quote_at-interval '1 hour')::text ELSE later::text END)
-FROM cases CROSS JOIN clocks WHERE scenario<>'baseline'
+FROM cases CROSS JOIN clocks WHERE scenario NOT IN ('baseline','unparsed-sold','prior-removal','admitted-earlier','wrong-prior-digest')
 UNION ALL
 -- Similar to the measured size of the service ledger. This exercises the URL
 -- and lower clock bound even when many genuine GR visits belong to other URLs.
@@ -114,6 +120,9 @@ DO $$ DECLARE pair record; BEGIN
   ('run','failed','unacknowledged visit'),('method','user_upload','non-dealer archive'),
   ('quote','From $1,379.57 / Month','monthly payment alone'),('quote','Offered at: $59,900 or $62,900','conflicting amounts'),
   ('quote','Offered at: CAD $59,900','qualified foreign dollars'),('currency','USD','declared-currency converter owns normalized asks'),
+  ('revisit','unparsed-sold','older sold body → active quote → sold body reused without a receipt: chronological offer is unprovable'),
+  ('revisit','wrong-prior-digest','an older historical parser receipt for different immutable bytes cannot establish that offer history'),
+  ('revisit','prior-removal','older removal has no trusted proof of a distinct later return to that removal'),
   ('revisit','older-body','A→B→A: a later visit reusing an older different body withdraws the previous quote'),
   ('newer','changed','later unprocessed changed capture'),('newer','removed','subsequent 410')) t(flag,value,label)
  LOOP
@@ -124,7 +133,7 @@ DO $$ DECLARE pair record; BEGIN
 END $$;
 DO $$ DECLARE scenario text; BEGIN
  FOREACH scenario IN ARRAY ARRAY['same-body','other-stock','wrong-digest','bad-clock','wrong-source',
-   'outside-visit','earlier-visit','wrong-archive-clock'] LOOP
+   'outside-visit','earlier-visit','wrong-archive-clock','admitted-earlier'] LOOP
    PERFORM set_config('fixture.revisit',scenario,true);
    PERFORM public.t_assert(public.dealer_listing_quoted_ask(fixture.k('event'))->>'ask_display'='$59,900',
      'preserves dated quote for subsequent visit case '||scenario);
