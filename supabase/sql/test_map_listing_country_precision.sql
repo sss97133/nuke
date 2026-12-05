@@ -7,7 +7,23 @@ CREATE FUNCTION public.resolve_platform_slug(raw text) RETURNS text LANGUAGE sql
 $$;
 CREATE TABLE public.us_zctas(zcta text PRIMARY KEY,county_fips text,state_fips text);
 INSERT INTO public.us_zctas VALUES ('80904','08041','08');
+-- An old city-centroid county once qualified a state by itself. Neither the
+-- public reader nor a completed physical sweep may retain it after the rule change.
+INSERT INTO public.vehicles(id,year,make,model,country,listing_url) VALUES
+ ('60000000-aaaa-0000-0000-000000000014',1975,'GMC','Truck','USA','https://list.test/14');
+INSERT INTO public.vehicle_location_observations(id,vehicle_id,source_type,confidence,country_code,county_fips,city,precision,source_url,source_platform,observed_at,location_text_raw) VALUES
+ ('61000000-aaaa-0000-0000-000000000014','60000000-aaaa-0000-0000-000000000014','listing',0.8,'US','08041','Springfield','city','https://list.test/14','classified',now(),'Springfield');
+INSERT INTO public.vehicle_place_search(vehicle_id,observation_id,county_fips) VALUES
+ ('60000000-aaaa-0000-0000-000000000014','61000000-aaaa-0000-0000-000000000014','08041');
+SELECT walk_map_listing_catalog(50);
+SELECT pg_temp.ok('the prior rule admitted the unsupported state',EXISTS(SELECT FROM map_listing_members('CO') WHERE id='60000000-aaaa-0000-0000-000000000014'));
 \i supabase/migrations/20261205003000_map_listing_country_precision.sql
+SELECT pg_temp.ok('unrefolded geography is withheld without rewriting the prior projection',
+ EXISTS(SELECT FROM map_listing_catalog WHERE rule_version=1) AND NOT EXISTS(SELECT FROM map_listing_members()));
+SELECT walk_map_listing_catalog(50);
+SELECT pg_temp.ok('physical sweep removes rows disqualified under current source rules',
+ NOT EXISTS(SELECT FROM map_listing_catalog WHERE id='60000000-aaaa-0000-0000-000000000014') AND
+ NOT EXISTS(SELECT FROM map_listing_catalog WHERE rule_version=1));
 SELECT pg_temp.ok('parsed US suffix keeps state and ZIP',
  map_listing_stated_place('Colorado Springs, CO 80904, United States')=ARRAY['Colorado Springs','CO','80904','US']);
 INSERT INTO public.vehicles(id,year,make,model,listing_location,listing_source,listing_url,country) VALUES

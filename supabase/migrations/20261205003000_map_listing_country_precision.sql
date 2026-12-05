@@ -9,7 +9,10 @@ DO $guard$ BEGIN
     RAISE EXCEPTION 'review the changed map listing projection before applying its precision refinement';
   END IF;
 END $guard$;
-ALTER TABLE public.map_listing_catalog ALTER COLUMN state DROP NOT NULL;
+-- PostgreSQL supplies this constant for existing rows without rewriting the catalog.
+ALTER TABLE public.map_listing_catalog ALTER COLUMN state DROP NOT NULL,
+  ADD COLUMN rule_version smallint NOT NULL DEFAULT 1;
+COMMENT ON COLUMN public.map_listing_catalog.rule_version IS '2 means the bounded writer checked the current source ZIP, county and country rules.';
 COMMENT ON COLUMN public.map_listing_catalog.state IS 'USPS state when the listing establishes it. NULL is an explicitly US listing whose state is unrecorded; count it nationally.';
 
 -- [city, candidate state or single token, postal, explicit country]. Only an actual
@@ -140,7 +143,7 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
         OR coalesce(cm.body_styles @> ARRAY['pickup']::text[] AND cm.body_styles <@ ARRAY[
           'pickup','truck','short bed','long bed','stepside','fleetside','regular cab','extended cab','crew cab']::text[],false)
         OR coalesce(lower(s.model) ~ '\m(pickup|truck)\M',false)) AS truck,
-      CASE WHEN use_obs THEN s.observation_id END AS place_observation_id
+      CASE WHEN use_obs THEN s.observation_id END AS place_observation_id,2::smallint AS rule_version
     FROM selected s
     CROSS JOIN LATERAL (SELECT nullif(public.resolve_platform_slug(CASE WHEN use_obs THEN s.source_platform ELSE s.listing_source END),'') AS slug) canonical
     LEFT JOIN public.us_states region ON region.usps=CASE WHEN use_obs THEN s.state_code ELSE s.text_state END
@@ -163,14 +166,50 @@ RETURNS SETOF public.map_listing_catalog LANGUAGE sql STABLE AS $project$
       AND (cm.year_start IS NULL OR s.year>=cm.year_start) AND (cm.year_end IS NULL OR s.year<=cm.year_end)
   ) SELECT * FROM computed
 $project$;
--- Recheck earlier pages for newly supported country text using the bounded walker.
--- County keys also became stricter, so a completed previous sweep is no longer a
--- completion witness under this rule. Prioritized cohorts can be resumed under the new rule.
--- A previous centroid-based county can never remain public while being revisited.
--- The rows are derived and the writer restores the keys supported by source ZIPs.
-UPDATE public.map_listing_catalog SET county_fips=NULL,zip=NULL
-WHERE coalesce(place_precision,'') NOT IN ('county','address','street','exact','gps','point')
-  AND (county_fips IS NOT NULL OR zip IS NOT NULL);
+CREATE OR REPLACE FUNCTION public.apply_map_listing_batch(p_ids uuid[],p_first bigint,p_last bigint)
+RETURNS integer LANGUAGE sql VOLATILE AS $batch$
+  WITH computed AS MATERIALIZED (SELECT * FROM public.project_map_listing_catalog(p_ids, p_first, p_last)), upsert AS (
+    INSERT INTO public.map_listing_catalog AS old SELECT * FROM computed
+    ON CONFLICT(id) DO UPDATE SET
+      (state,county_fips,zip,city,place_precision,place_basis,source,listing_url,posted_at,observed_at,make_key,year,truck,place_observation_id,rule_version)
+      =(excluded.state,excluded.county_fips,excluded.zip,excluded.city,excluded.place_precision,excluded.place_basis,
+        excluded.source,excluded.listing_url,excluded.posted_at,excluded.observed_at,excluded.make_key,excluded.year,
+        excluded.truck,excluded.place_observation_id,excluded.rule_version)
+    WHERE old IS DISTINCT FROM excluded
+    RETURNING id
+  ), departed AS (
+    DELETE FROM public.map_listing_catalog x WHERE x.id IN (
+      SELECT id FROM unnest(p_ids) d(id)
+      UNION ALL
+      SELECT v.id FROM public.vehicles v WHERE p_first IS NOT NULL AND p_last IS NOT NULL
+        AND v.ctid >= format('(%s,0)',p_first)::tid AND v.ctid < format('(%s,0)',p_last)::tid
+    ) AND NOT EXISTS(SELECT FROM computed c WHERE c.id=x.id)
+    RETURNING id
+  ) SELECT (SELECT count(*) FROM upsert)+(SELECT count(*) FROM departed);
+$batch$;
+
+CREATE OR REPLACE FUNCTION public.map_listing_members(
+ p_state text DEFAULT NULL,p_county text DEFAULT NULL,p_zip text DEFAULT NULL,p_city text DEFAULT NULL,
+ p_make text DEFAULT NULL,p_body text DEFAULT NULL,p_year_min integer DEFAULT NULL,p_year_max integer DEFAULT NULL,
+ p_posted_from timestamptz DEFAULT NULL,p_posted_before timestamptz DEFAULT NULL)
+RETURNS TABLE(id uuid,state text,county_fips text,zip text,city text,place_precision text,place_basis text,
+  source text,listing_url text,posted_at timestamptz,observed_at timestamptz)
+LANGUAGE sql STABLE AS $$
+ SELECT m.id,m.state,m.county_fips,m.zip,m.city,m.place_precision,m.place_basis,m.source,m.listing_url,m.posted_at,m.observed_at
+ FROM public.map_listing_catalog m
+ WHERE m.rule_version=2 AND NOT EXISTS(SELECT FROM public.map_listing_dirty d WHERE d.id=m.id)
+   AND (p_state IS NULL OR m.state=upper(btrim(p_state)) OR m.state=(SELECT s.usps FROM public.us_states s WHERE lower(s.name)=lower(btrim(p_state))))
+   AND (p_county IS NULL OR m.county_fips=p_county) AND (p_zip IS NULL OR m.zip=p_zip)
+   AND (p_city IS NULL OR (p_state IS NOT NULL AND lower(m.city)=lower(btrim(p_city))))
+   AND (p_make IS NULL OR CASE WHEN lower(btrim(p_make))='gm' THEN m.make_key IN ('chevrolet','gmc')
+                              ELSE m.make_key=lower(btrim(p_make)) END)
+   AND (p_body IS NULL OR (lower(btrim(p_body))='truck' AND m.truck))
+   AND (p_year_min IS NULL OR m.year>=p_year_min) AND (p_year_max IS NULL OR m.year<=p_year_max)
+   AND (p_posted_from IS NULL OR m.posted_at>=p_posted_from) AND (p_posted_before IS NULL OR m.posted_at<p_posted_before)
+$$;
+
+-- Hide earlier-rule rows immediately and rematerialize only from source in bounded
+-- batches. Every complete make/year or full walk is a witness for this revision.
 DELETE FROM public.map_listing_priority;
 UPDATE public.map_listing_walk SET next_block=0,ready_at=NULL WHERE singleton;
 COMMIT;
