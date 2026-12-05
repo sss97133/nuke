@@ -386,15 +386,28 @@ enum LaborWords {
 struct VehicleLaborAppraisalSection: View {
     let vehicleId: String
     var showEmptyState = false
+    /// For a viewer who is not the owner: draw only an appraisal with a priced segment, or one the reader says
+    /// is being calculated. No reading line, no "not appraised" note, no retry row on someone else's car.
+    var hideUnlessAppraised = false
     var openPhotoLinks: ((String) -> Void)? = nil
     @State private var appraisal: LaborAppraisal?
     @State private var failed = false
     @State private var loading = true
 
+    /// The car has an appraisal to show: a segment with hours, or the reader's own statement that one is being
+    /// calculated (it states that only for a car with labor evidence to fold).
+    static func isAppraised(_ a: LaborAppraisal?) -> Bool {
+        guard let a else { return false }
+        if a.state?.computed == false { return true }
+        return a.applicable == true && a.segments.contains { $0.hours_typical != nil }
+    }
+
     var body: some View {
         // A VStack, not a Group: an empty Group holds no view, so its .task would never run.
         VStack(alignment: .leading, spacing: 0) {
-            if let appraisal {
+            if hideUnlessAppraised, !VehicleScreenRules.showsOwnerSection(isOwner: false, hasContent: Self.isAppraised(appraisal)) {
+                EmptyView()
+            } else if let appraisal {
                 LaborAppraisalContent(appraisal: appraisal, vehicleId: vehicleId, showEmptyState: showEmptyState,
                                       openPhotoLinks: openPhotoLinks)
             }

@@ -14,6 +14,9 @@ struct VehicleWorkSection: View {
     var vehicleTitle: String? = nil
     /// A separately opened screen can outlive its parent account context; wait for the reader's own verdict.
     var requireAuthoritativeAccess = false
+    /// On the vehicle screen the card is the owner's: anyone else sees it only when the car has a work order to
+    /// show, and without the plan and inspection entries (the buyer's next step carries those).
+    var followsMarketState = false
 
     @Environment(\.vehicleListingContext) private var listingContext
     @State private var jobs: JobLoad<MyWorkOrders> = .loading
@@ -27,13 +30,32 @@ struct VehicleWorkSection: View {
         return ownerContext ? .post : .inspect
     }
 
+    static func hasWork(_ jobs: JobLoad<MyWorkOrders>) -> Bool {
+        if case .loaded(let page) = jobs { return !page.rows.isEmpty }
+        return false
+    }
+
+    /// Whether the card draws at all, and with which entries. `ownerish` is the page's owner check or the
+    /// reader's own verdict that the viewer may post work on this vehicle.
+    static func plan(followsMarketState: Bool, ownerContext: Bool, post: VehicleWorkCard.PostEntry, listingContext: Bool,
+                     jobs: JobLoad<MyWorkOrders>) -> (draws: Bool, planEntry: Bool, postEntry: VehicleWorkCard.PostEntry) {
+        guard followsMarketState else { return (true, listingContext, post) }
+        let ownerish = ownerContext || post == .post
+        guard VehicleScreenRules.showsOwnerSection(isOwner: ownerish, hasContent: hasWork(jobs)) else { return (false, false, .none) }
+        return (true, ownerish && listingContext, ownerish ? post : .none)
+    }
+
     var body: some View {
+        let plan = Self.plan(followsMarketState: followsMarketState, ownerContext: ownerContext,
+                             post: Self.postEntry(signedIn: SupabaseService.currentUserId != nil, ownerContext: ownerContext, jobs: jobs,
+                                                  requireAuthoritativeAccess: requireAuthoritativeAccess),
+                             listingContext: listingContext, jobs: jobs)
         // Keep a concrete task host even when the loading card has no action to render.
         VStack(alignment: .leading, spacing: 0) {
-            VehicleWorkCard(vehicleId: vehicleId, jobs: jobs, planEntry: listingContext,
-                            postEntry: Self.postEntry(signedIn: SupabaseService.currentUserId != nil, ownerContext: ownerContext, jobs: jobs,
-                                                      requireAuthoritativeAccess: requireAuthoritativeAccess),
-                            vehicleTitle: vehicleTitle)
+            if plan.draws {
+                VehicleWorkCard(vehicleId: vehicleId, jobs: jobs, planEntry: plan.planEntry, postEntry: plan.postEntry,
+                                vehicleTitle: vehicleTitle)
+            }
         }
         .task(id: vehicleId) { jobs = await JobReaders.vehicleWorkOrders(vehicleId: vehicleId) }
     }

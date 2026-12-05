@@ -5,7 +5,7 @@
 // linked key is optional and stays the user's own.
 // Mirrors the web `user_ai_providers` model (AIProviderSettings.tsx): a row per
 // provider, the key stored base64 in api_key_encrypted, RLS-scoped to the user.
-// Accounting (QuickBooks) links via the web OAuth hub.
+// Accounting (QuickBooks) links via the web OAuth hub. Instagram connects in place (InstagramConnect.swift).
 
 import SwiftUI
 import Supabase
@@ -39,6 +39,14 @@ struct ConnectedAccountsView: View {
     @State private var loadError = false
     @State private var showAdd = false
     @State private var balanceCents: Int? = nil
+    /// The server answered /instagram-connect/start for this account (InstagramConnect.swift).
+    @State private var instagramAvailable = false
+    #if DEBUG
+    /// Screenshot hook: show the Social row without the server probe (NUKE_DEBUG_SCREEN=instagram-row).
+    private let forceInstagramRow = ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "instagram-row"
+    #else
+    private let forceInstagramRow = false
+    #endif
 
     private func label(for key: String) -> String {
         providerOptions.first { $0.key == key }?.label ?? key.capitalized
@@ -125,10 +133,17 @@ struct ConnectedAccountsView: View {
             } footer: {
                 Text("QuickBooks links through the web (OAuth) — opens nuke.ag/settings.")
             }
+
+            // ── Social ─────────────────────────────────────────────────────────
+            // Instagram: the server picks the organization and says whether this account may connect.
+            if instagramAvailable || forceInstagramRow { InstagramConnectSection() }
         }
         .navigationTitle("Connected accounts")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .task {
+            if case .ready = await InstagramConnect.start() { instagramAvailable = true }
+        }
         .sheet(isPresented: $showAdd) {
             AddProviderSheet { await load() }
         }

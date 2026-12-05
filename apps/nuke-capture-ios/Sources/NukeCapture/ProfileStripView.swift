@@ -45,6 +45,10 @@ struct VehicleIdentityMark: Decodable, Identifiable, Equatable {
     let svgMarkup: String
     let provenanceNote: String
     let vetted: Bool
+    /// The mark is a public reference (`public_reference`), and the source asset it was made from
+    /// (`source_asset_id`). Hand-typed rows carry neither; VehicleEraMarks draws only marks that have a source.
+    let publicReference: Bool
+    let sourceAssetId: String?
 
     private enum CodingKeys: String, CodingKey {
         case id, brand, family, vetted
@@ -65,6 +69,8 @@ struct VehicleIdentityMark: Decodable, Identifiable, Equatable {
         case accentColor, accent_color
         case svgMarkup, svg_markup
         case provenanceNote, provenance_note
+        case publicReference, public_reference
+        case sourceAssetId, source_asset_id
     }
 
     init(from decoder: Decoder) throws {
@@ -124,6 +130,10 @@ struct VehicleIdentityMark: Decodable, Identifiable, Equatable {
             ?? (try? c.decodeIfPresent(String.self, forKey: .provenanceNote))
             ?? ""
         self.vetted = (try? c.decodeIfPresent(Bool.self, forKey: .vetted)) ?? true
+        self.publicReference = ((try? c.decodeIfPresent(Bool.self, forKey: .public_reference))
+            ?? (try? c.decodeIfPresent(Bool.self, forKey: .publicReference))) ?? false
+        self.sourceAssetId = (try? c.decodeIfPresent(String.self, forKey: .source_asset_id))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .sourceAssetId))
     }
 
     /// Drillable model facet token (`HomePage.tsx`: `mark.trimPackage ?? mark.seriesCode ?? mark.bodyStyle`).
@@ -222,6 +232,8 @@ struct ProfileHeaderHUDChip: Identifiable, Equatable {
     let subLabel: String?
     let rpoCode: String?
     let mark: VehicleIdentityMark?
+    /// The value's status when it is not established (a reading, a claim): printed with it. nil for a recorded value.
+    var status: String? = nil
 
     /// Formatted HUD label matching web `VehicleBadgeBar` (e.g. `"CUSTOM DELUXE 10"` or `"SERIES · C10 (1/2-Ton 2WD)"`).
     var displayText: String {
@@ -241,7 +253,7 @@ extension ProfileVehicleFacets {
                 id: "facet:series:\(series)",
                 kind: .series,
                 prefix: "SERIES",
-                label: series,
+                label: ProfileVehicleFacets.joinDistinct([series]),
                 subLabel: nil,
                 rpoCode: nil,
                 mark: nil
@@ -252,7 +264,7 @@ extension ProfileVehicleFacets {
                 id: "facet:trim_facet:\(trim_facet)",
                 kind: .trimFacet,
                 prefix: "TRIM",
-                label: trim_facet,
+                label: ProfileVehicleFacets.joinDistinct([trim_facet]),
                 subLabel: nil,
                 rpoCode: nil,
                 mark: nil
@@ -263,13 +275,21 @@ extension ProfileVehicleFacets {
                 id: "facet:body_facet:\(body_facet)",
                 kind: .bodyFacet,
                 prefix: "BODY",
-                label: body_facet,
+                label: ProfileVehicleFacets.joinDistinct([body_facet]),
                 subLabel: nil,
                 rpoCode: nil,
                 mark: nil
             ))
         }
-        return chips
+        // A facet whose every word an earlier facet's chip already holds is not a second chip: a trim recorded
+        // as the series' own words, or a body of "Coupe" after "Impala SS Coupe", is said once.
+        var seen = Set<String>()
+        return chips.filter { chip in
+            let w = ProfileVehicleFacets.words(chip.label)
+            guard !w.isEmpty, !w.allSatisfy(seen.contains) else { return false }
+            seen.formUnion(w)
+            return true
+        }
     }
 }
 
@@ -288,6 +308,15 @@ struct ProfileHeaderBlock: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let vehicleId: String
     let read: ProfileRead
+    /// Record rows the configuration table has no token for (VIN, interior), drawn inside the same table so
+    /// the screen has one table of the car's facts, not two.
+    var extraRows: AnyView? = nil
+    /// The auction's measured items (an open lot's counts and estimate, or the reader's auction form items): the
+    /// table's first rows, under their own label.
+    var auctionRows: AnyView? = nil
+    /// The title words above this block that open their own token's line items (year, make, model): the table
+    /// does not say such a value again, because its door is up there.
+    var titleTokens: [VehicleFirstScreen.TitleToken] = []
 
     @State private var drill: ClaimDrill?
     @State private var tokenDrill: TokenDrill?
@@ -313,11 +342,120 @@ struct ProfileHeaderBlock: View {
             )
         }
         chips.append(contentsOf: read.resolvedFacets.hudChips)
-        return chips
+        return stating(chips, gaps: read.strip?.gaps ?? [], conflicted: conflictedTokens(read: read))
     }
 
+    /// The header token a facet chip states. A series chip is the model's cohort key, not a token of its own.
+    static func token(for kind: ProfileHeaderHUDChip.Kind) -> String? {
+        switch kind {
+        case .trimFacet: return "trim"
+        case .bodyFacet: return "body_style"
+        case .identityMark, .series: return nil
+        }
+    }
+
+    /// One datum, one statement. Where the read lists a chip's token as not established (a gap), the chip does
+    /// not print a value of its own: with the gap's lead (a reading, a claim) it prints that value whole with
+    /// its status, and without one it is not drawn.
+    static func stating(_ chips: [ProfileHeaderHUDChip], gaps: [ProfileSection.Gap],
+                        conflicted: Set<String> = []) -> [ProfileHeaderHUDChip] {
+        chips.compactMap { chip in
+            guard let token = token(for: chip.kind),
+                  let gap = gaps.first(where: { tokenDimension(for: $0.dimension) == token }) else { return chip }
+            // A token whose items disagree is said by its table row ("Conflicting evidence"), whatever its lead:
+            // the chip would print one side and the row it replaces is the warning.
+            if conflicted.contains(token) { return nil }
+            guard let lead = gap.lead, let value = ItemText.valueText(lead.value) else { return nil }
+            let status = lead.status.flatMap { $0.isEmpty || $0 == "established" ? nil : $0 }
+            return ProfileHeaderHUDChip(id: chip.id, kind: chip.kind, prefix: chip.prefix, label: value,
+                                        subLabel: nil, rpoCode: nil, mark: nil, status: status)
+        }
+    }
+
+    /// The header tokens with a conflicting item among their line items (`status == "conflict"`, with or without
+    /// a value). The nothing-twice filters never take such a token's row out of the table: a conflict is not
+    /// removed by deduplication.
+    static func conflictedTokens(read: ProfileRead) -> Set<String> {
+        guard let items = read.masthead?.tokenItems else { return [] }
+        return Set(items.tokens.filter { token in items[token].contains { $0.status == "conflict" } })
+    }
+
+    /// The table's gap rows: the gaps no chip states. A gap whose lead a chip prints is said once, by the chip.
+    static func tableGaps(_ strip: ProfileSection.Strip, chips: [ProfileHeaderHUDChip]) -> [ProfileSection.Gap] {
+        let stated = Set(chips.compactMap { token(for: $0.kind) })
+        return strip.gaps.filter { !stated.contains(tokenDimension(for: $0.dimension)) }
+    }
+
+    /// Where a value the table leaves out can still be opened.
+    enum Door: Equatable {
+        /// The title word for this token: it opens the token's line items.
+        case title(String)
+        /// A chip that prints the value: it opens its own sheet.
+        case chip(String)
+    }
+
+    /// A value already on screen: a title word's own text, or a chip's label (or one field of a chip that
+    /// joins two).
+    static func isOnScreen(_ value: String, titleTokens: [VehicleFirstScreen.TitleToken], chipLabels: [String]) -> Bool {
+        let v = ProfileVehicleFacets.words(value)
+        guard !v.isEmpty else { return false }
+        if titleTokens.contains(where: { ProfileVehicleFacets.words($0.text) == v }) { return true }
+        return chipLabels.flatMap { [$0] + $0.components(separatedBy: " · ") }
+            .contains { ProfileVehicleFacets.words($0) == v }
+    }
+
+    /// The door a table row keeps if the row is left out: the title word of the row's own token, else the chip
+    /// that prints the row's value. nil when the value is not on screen, or is on screen with nothing to open.
+    /// A row is left out of the table only when this is not nil, so no value loses its evidence by being said once.
+    static func door(token: String, value: String, titleTokens: [VehicleFirstScreen.TitleToken],
+                     chipLabels: [String]) -> Door? {
+        guard isOnScreen(value, titleTokens: titleTokens, chipLabels: chipLabels) else { return nil }
+        if titleTokens.contains(where: { $0.dimension == token }) { return .title(token) }
+        let v = ProfileVehicleFacets.words(value)
+        return chipLabels.first(where: { label in
+            ([label] + label.components(separatedBy: " · ")).contains { ProfileVehicleFacets.words($0) == v }
+        }).map(Door.chip)
+    }
+
+    /// The table's identity rows: the tokens whose value is not already on screen with a door.
+    static func tableIdentityTokens(read: ProfileRead, titleTokens: [VehicleFirstScreen.TitleToken], chipLabels: [String]) -> [String] {
+        let conflicted = conflictedTokens(read: read)
+        return identityTokens(read: read).filter {
+            conflicted.contains($0)
+                || door(token: $0, value: identityValue($0, read: read).value, titleTokens: titleTokens, chipLabels: chipLabels) == nil
+        }
+    }
+
+    /// The table's facet rows: the strip's facets whose value is not already on screen with a door.
+    static func tableFacets(_ strip: ProfileSection.Strip, titleTokens: [VehicleFirstScreen.TitleToken],
+                            chipLabels: [String], conflicted: Set<String> = []) -> [ProfileSection.Facet] {
+        strip.facets.filter {
+            conflicted.contains(tokenDimension(for: $0.dimension))
+                || door(token: tokenDimension(for: $0.dimension), value: $0.label, titleTokens: titleTokens, chipLabels: chipLabels) == nil
+        }
+    }
+
+    /// The destination chosen by this chip. A trim may open its matching artwork instead of vehicle evidence.
+    static func artworkMark(for chip: ProfileHeaderHUDChip, marks: [VehicleIdentityMark]) -> VehicleIdentityMark? {
+        if let mark = chip.mark { return mark }
+        guard chip.kind == .trimFacet else { return nil }
+        return marks.first { $0.trimPackage?.localizedCaseInsensitiveCompare(chip.label) == .orderedSame }
+    }
+
+    static func evidenceChips(_ chips: [ProfileHeaderHUDChip], marks: [VehicleIdentityMark]) -> [ProfileHeaderHUDChip] {
+        chips.filter { artworkMark(for: $0, marks: marks) == nil }
+    }
+
+    /// The recorded-configuration table draws when the strip has a fact, a reading, a gap or an identity token.
+    static func drawsStripCard(read: ProfileRead) -> Bool {
+        guard let strip = read.strip else { return false }
+        return !strip.facets.isEmpty || strip.odometer != nil || !strip.gaps.isEmpty || !identityTokens(read: read).isEmpty
+    }
+
+    private var currentMarks: [VehicleIdentityMark] { eraAnswered ? identityMarks : [] }
+
     private var headerHUDChips: [ProfileHeaderHUDChip] {
-        Self.hudChips(read: read, runtimeMarks: identityVehicleId == vehicleId ? identityMarks : [])
+        Self.hudChips(read: read, runtimeMarks: currentMarks)
     }
 
     /// The strip's dimensions map onto record fields the spec table also knows; the
@@ -406,9 +544,20 @@ struct ProfileHeaderBlock: View {
             if !headerHUDChips.isEmpty {
                 vehicleBadgeStrip
             }
-            if let strip = read.strip, !strip.facets.isEmpty || strip.odometer != nil || !strip.gaps.isEmpty
-                || !Self.identityTokens(read: read).isEmpty {
-                stripCard(strip)
+            // The auction's rows are rows of this table, so the table also draws for them alone when the strip
+            // has nothing of its own to state. There is no second card for them.
+            let strip = Self.drawsStripCard(read: read) ? read.strip : nil
+            if strip != nil || auctionRows != nil {
+                let evidenceChips = Self.evidenceChips(headerHUDChips, marks: currentMarks)
+                let chipLabels = evidenceChips.map(\.label)
+                let tokens = strip == nil ? [] : Self.tableIdentityTokens(read: read, titleTokens: titleTokens, chipLabels: chipLabels)
+                let facets = strip.map { Self.tableFacets($0, titleTokens: titleTokens, chipLabels: chipLabels,
+                                                          conflicted: Self.conflictedTokens(read: read)) } ?? []
+                let gaps = strip.map { Self.tableGaps($0, chips: evidenceChips) } ?? []
+                // With every row already said above and nothing else to hold, the table is not drawn.
+                if !tokens.isEmpty || !facets.isEmpty || strip?.odometer != nil || !gaps.isEmpty || extraRows != nil || auctionRows != nil {
+                    stripCard(strip, tokens: tokens, facets: facets, gaps: gaps)
+                }
             }
             if let desc = read.description, !desc.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 descriptionCard(desc)
@@ -477,96 +626,119 @@ struct ProfileHeaderBlock: View {
         identityMarks = resolved
     }
 
+    // The identity row. No heading: the chips are the identity. Every chip is one height and one style (owner,
+    // 2026-12-04: the make's chip was a large card beside small ones), and a chip that names something with a
+    // mark draws the mark instead of the word.
     @ViewBuilder private var vehicleBadgeStrip: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Identity").font(.headline)
+        Group {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 12) { identityButtons }
+                VStack(alignment: .leading, spacing: 8) { identityButtons }
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) { identityButtons }
-                        .padding(.vertical, 4)
-                }
-                .scrollClipDisabled()
+                // The chips wrap onto a further line: a chip is never cut by the screen's edge.
+                FlowLayout(spacing: 8) { identityButtons }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 4)
             }
         }
         .padding(.horizontal, NukeSpace.lg)
-        .padding(.vertical, NukeSpace.md)
+        .padding(.vertical, NukeSpace.sm)
+    }
+
+    /// The make as the record states it, for telling the make's chip from the others.
+    private var recordedMake: String? {
+        NukeDisplay.text(read.masthead?.make)
+    }
+
+    /// The car's year, which decides whether a dated mark may be drawn on it.
+    private var recordedYear: Int? {
+        read.masthead?.year ?? read.masthead?.identity_source.year
+    }
+
+    /// The two mark readers have answered for this car. Until then every chip is its word, so a car never
+    /// shows a mark from the wrong era while the dated one is on its way.
+    private var eraAnswered: Bool { identityVehicleId == vehicleId }
+
+    /// Every mark the two readers hold for this car, with its cut-out when there is one.
+    private var eraCandidates: [VehicleEraMarks.Candidate] {
+        guard eraAnswered else { return [] }
+        return VehicleEraMarks.candidates(marks: identityMarks, artwork: identityArtwork)
     }
 
     @ViewBuilder private var identityButtons: some View {
         ForEach(headerHUDChips) { chip in
             if let mark = chip.mark {
                 Button { selectedIdentityMark = mark } label: {
-                    if dynamicTypeSize.isAccessibilitySize {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                identityPreview(mark)
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                            }
-                            identityCaption(chip)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        HStack(spacing: 12) {
-                            identityPreview(mark)
-                            identityCaption(chip)
-                                .frame(maxWidth: 180, alignment: .leading)
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                        }
-                        .frame(minHeight: 66)
-                        .padding(12)
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
+                    identityChipLabel(eraAnswered
+                                        ? Self.chipLettering(chip: chip, make: recordedMake, year: recordedYear, candidates: eraCandidates)
+                                        : .text(Self.isMakeChip(chip, make: recordedMake) ? (recordedMake ?? chip.label) : chip.label),
+                                      caption: nil)
                 }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 16))
+                .buttonStyle(.glass)
+                .buttonBorderShape(.roundedRectangle(radius: 16))
+                .accessibilityLabel(Text(chip.label))
                 .accessibilityIdentifier("vehicle-identity-mark-\(mark.id)")
             } else {
+                let matched = Self.artworkMark(for: chip, marks: currentMarks)
                 Button {
-                    if chip.kind == .trimFacet,
-                       let mark = identityMarks.first(where: { $0.trimPackage?.localizedCaseInsensitiveCompare(chip.label) == .orderedSame }) {
-                        selectedIdentityMark = mark
+                    if let matched {
+                        selectedIdentityMark = matched
                     } else {
                         let dimension = chip.kind == .bodyFacet ? "body_style" : "trim"
                         openToken(dimension, title: chip.label)
                     }
                 } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if let prefix = chip.prefix { Text("Recorded \(prefix.lowercased())").font(.caption).foregroundStyle(.secondary) }
-                        Text(chip.label).font(.subheadline.weight(.medium))
-                    }
-                    .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
-                    .padding(4)
-                    .fixedSize(horizontal: false, vertical: true)
+                    identityChipLabel(VehicleEraMarks.chipLettering(mark: matched, label: chip.label, year: recordedYear, candidates: eraCandidates),
+                                      caption: chip.prefix.map { prefix in
+                                          // A value that is not established says so beside its name.
+                                          chip.status.map { "\(prefix.capitalized) · \($0)" } ?? "Recorded \(prefix.lowercased())"
+                                      })
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.roundedRectangle(radius: 16))
+                .accessibilityLabel(Text(chip.prefix.map { "\($0.capitalized) \(chip.label)" } ?? chip.label))
                 .accessibilityIdentifier("vehicle-facet-\(chip.kind.rawValue)")
             }
         }
     }
 
-    @ViewBuilder private func identityPreview(_ mark: VehicleIdentityMark) -> some View {
-        let sourceAssets = identityArtwork?.marks.first(where: { $0.identity_mark_id == mark.id })?.assets ?? []
-        if let asset = IdentityArtworkAsset.preferredVisual(in: sourceAssets), let url = asset.imageURL {
-            CachedAsyncImage(url: url, maxPixel: 400) { image in
-                image.renderingMode(.original).resizable().scaledToFit()
-            } placeholder: { Color.clear }
-                .frame(width: 88, height: 66)
-        }
+    /// The make's chip is the marque's own mark (`mark_kind = marque_emblem`), or a mark labelled with the make.
+    static func isMakeChip(_ chip: ProfileHeaderHUDChip, make: String?) -> Bool {
+        guard let mark = chip.mark else { return false }
+        if mark.markKind == "marque_emblem" { return true }
+        guard let make else { return false }
+        return chip.label.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(make) == .orderedSame
     }
 
-    private func identityCaption(_ chip: ProfileHeaderHUDChip) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(chip.label).font(.subheadline.weight(.semibold))
-            Text("Reference & evidence").font(.caption).foregroundStyle(.secondary)
+    /// What one identity chip draws, by the car's year (VehicleEraMarks): the make's chip takes the make's
+    /// order (source-backed dated mark, bundled wordmark when it applies to the year, the make's name); every
+    /// other chip draws a source-backed dated mark when one covers the year, else its word.
+    static func chipLettering(chip: ProfileHeaderHUDChip, make: String?, year: Int?, candidates: [VehicleEraMarks.Candidate],
+                              bundledApplies: (String, Int?) -> Bool = VehicleEraMarks.bundledWordmarkApplies) -> VehicleEraLettering {
+        if isMakeChip(chip, make: make) {
+            let name = NukeDisplay.text(chip.mark?.brand) ?? make ?? chip.label
+            return VehicleEraMarks.makeLettering(make: name, year: year, candidates: candidates, bundledApplies: bundledApplies)
         }
+        return VehicleEraMarks.chipLettering(mark: chip.mark, label: chip.label, year: year, candidates: candidates)
+    }
+
+    /// One chip's face, at the row's single height: what the record calls the value, over the value itself (its
+    /// dated mark in the chip's own ink, the make's wordmark in chrome, or the word). The chips are glass on the
+    /// page, so a wordmark's ground is light or dark with the colour scheme.
+    @ViewBuilder private func identityChipLabel(_ lettering: VehicleEraLettering, caption: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
+            VehicleEraLetteringView(lettering: lettering, year: recordedYear, height: caption == nil ? 22 : 16, maxWidth: 120)
+                .font(.subheadline.weight(.medium))
+                .markGroundFollowsScheme()
+        }
+        .frame(minHeight: Self.identityChipHeight)
+        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
+        .padding(4)
         .fixedSize(horizontal: false, vertical: true)
     }
+
+    /// The row's one chip height: a caption line over a value line.
+    static let identityChipHeight: CGFloat = 38
 
     @ViewBuilder private func descriptionCard(_ desc: ProfileDescription) -> some View {
         let trimmed = desc.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -604,15 +776,28 @@ struct ProfileHeaderBlock: View {
         .nukeCard()
     }
 
-    @ViewBuilder private func stripCard(_ strip: ProfileSection.Strip) -> some View {
+    /// `strip` is nil when the read's strip states nothing; the table then holds the auction's rows alone.
+    @ViewBuilder private func stripCard(_ strip: ProfileSection.Strip?, tokens: [String],
+                                        facets: [ProfileSection.Facet], gaps: [ProfileSection.Gap]) -> some View {
+        let holdsConfiguration = !tokens.isEmpty || !facets.isEmpty || strip?.odometer != nil || !gaps.isEmpty || extraRows != nil
         VStack(alignment: .leading, spacing: 0) {
-            Text("RECORDED CONFIGURATION")
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 4)
+            if let auctionRows {
+                Text("AUCTION")
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 4)
+                auctionRows.padding(.bottom, holdsConfiguration ? 12 : 0)
+            }
+            if holdsConfiguration {
+                Text("RECORDED CONFIGURATION")
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 4)
+            }
             VStack(spacing: 0) {
-                // Identity tokens (year, make, model, trim): each opens its line items.
-                ForEach(Self.identityTokens(read: read), id: \.self) { token in
+                // Identity tokens (year, make, model, trim) the title and chips have not drawn: each opens its
+                // line items. The table starts at the first fact not yet on screen.
+                ForEach(tokens, id: \.self) { token in
                     let name = Self.name(for: token)
                     let shown = Self.identityValue(token, read: read)
                     RootedValueView(
@@ -624,12 +809,12 @@ struct ProfileHeaderBlock: View {
                     .accessibilityIdentifier("header-token-\(token)")
                     Divider()
                 }
-                if let odo = strip.odometer {
+                if let odo = strip?.odometer {
                     claimRow(label: "Odometer", value: Self.odometer(odo), claim: odo,
                              spec: SpecDrill(label: "Odometer", value: Self.odometer(odo), field: "mileage"))
                     Divider()
                 }
-                ForEach(strip.facets, id: \.dimension) { f in
+                ForEach(facets, id: \.dimension) { f in
                     let name = Self.name(for: f.dimension)
                     let spec = Self.field(for: f.dimension).map { SpecDrill(label: name, value: f.label, field: $0) }
                     if opensItems(f.dimension) {
@@ -643,7 +828,7 @@ struct ProfileHeaderBlock: View {
                     Divider()
                 }
                 // Gaps: tokens with no established member, muted, opening what would establish them.
-                ForEach(strip.gaps, id: \.dimension) { g in
+                ForEach(gaps, id: \.dimension) { g in
                     // A gap with a lead shows it ("RWD · reading"); the row still opens the token's items.
                     let conflict = read.masthead?.tokenItems[Self.tokenDimension(for: g.dimension)]
                         .first(where: { $0.status == "conflict" })
@@ -653,12 +838,15 @@ struct ProfileHeaderBlock: View {
                         .accessibilityIdentifier("header-gap-\(g.dimension)")
                     Divider()
                 }
+                if let extraRows { extraRows }
             }
             // The denominator, always last and always present: a strip without coverage does not exist.
-            Text(strip.coverage.sentence)
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(.tertiary)
-                .padding(.top, 8)
+            if let strip {
+                Text(strip.coverage.sentence)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 8)
+            }
         }
         .nukeCard()
     }
@@ -707,6 +895,13 @@ struct ProfileTimelineCard: View {
     let timeline: ProfileSection.Timeline
     /// How many days to list before the rest is stated as a count.
     var shownDays = 6
+    /// The card's heading, when its screen gives it one.
+    var title: String? = nil
+    var showsCoverage = true
+    /// The count of earlier days is a button that lists them.
+    var expandable = false
+    @State private var showAll = false
+    private var shown: Int { showAll ? timeline.days.count : shownDays }
 
     private var kindTotals: [(kind: String, n: Int)] {
         var totals: [String: Int] = [:]
@@ -730,12 +925,11 @@ struct ProfileTimelineCard: View {
     var body: some View {
         if !timeline.days.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                Text("TIMELINE")
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 8)
+                if let title {
+                    Text(title).font(.nukeCardTitle).padding(.bottom, NukeSpace.xs)
+                }
                 VStack(spacing: 0) {
-                    ForEach(Array(timeline.days.prefix(shownDays)), id: \.day) { d in
+                    ForEach(Array(timeline.days.prefix(shown)), id: \.day) { d in
                         LabeledContent {
                             Text(d.kinds.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
                                     .map { Self.name($0.key) }.joined(separator: ", "))
@@ -746,21 +940,31 @@ struct ProfileTimelineCard: View {
                             Text(Self.day(d.day)).font(.footnote).foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 6)
-                        if d.day != timeline.days.prefix(shownDays).last?.day {
+                        if d.day != timeline.days.prefix(shown).last?.day {
                             Divider()
                         }
                     }
                 }
-                if timeline.days.count > shownDays {
-                    Text("\(timeline.days.count - shownDays) earlier days")
+                if timeline.days.count > shown {
+                    let more = "\(timeline.days.count - shown) earlier days"
+                    if expandable {
+                        Button("Show \(more)") { showAll = true }
+                            .font(.footnote.weight(.medium))
+                            .padding(.top, 8)
+                            .accessibilityIdentifier("vehicle.recorded-events.more")
+                    } else {
+                        Text(more)
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                            .padding(.top, 6)
+                    }
+                }
+                if showsCoverage {
+                    Text(timeline.coverage.sentence)
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(.tertiary)
-                        .padding(.top, 6)
+                        .padding(.top, 8)
                 }
-                Text(timeline.coverage.sentence)
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .padding(.top, 8)
             }
             .nukeCard()
         }
@@ -870,6 +1074,34 @@ struct IdentityArtworkRead: Decodable {
         let assets: [IdentityArtworkAsset]
     }
     let marks: [Mark]
+
+    /// What the reader selected for this car's year, make and model: one usable binding per role, whose
+    /// catalogue row is a public reference with a source asset and years that cover the car.
+    struct Role: Decodable {
+        struct Selected: Decodable {
+            let asset: IdentityArtworkAsset?
+            let catalogue: VehicleIdentityMark?
+            private enum CodingKeys: String, CodingKey { case asset, catalogue }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                asset = (try? c.decodeIfPresent(IdentityArtworkAsset.self, forKey: .asset)) ?? nil
+                catalogue = (try? c.decodeIfPresent(VehicleIdentityMark.self, forKey: .catalogue)) ?? nil
+            }
+        }
+        let role: String
+        let selected: Selected?
+    }
+    let roles: [Role]
+
+    private enum CodingKeys: String, CodingKey { case marks, presentation }
+    private struct Presentation: Decodable { let roles: [Role]? }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        marks = try c.decode([Mark].self, forKey: .marks)
+        // The selection is read apart from the marks: a role this build cannot read costs that role only.
+        roles = ((try? c.decodeIfPresent(Presentation.self, forKey: .presentation)) ?? nil)?.roles ?? []
+    }
 }
 
 struct IdentityArtworkAsset: Decodable, Identifiable {

@@ -308,7 +308,7 @@ struct GlassTreemapView: View {
     @ViewBuilder private func header(_ node: TreemapDatum, parent: TreemapDatum?, width: CGFloat, height: CGFloat, large: Bool = false) -> some View {
         HStack(spacing: 6) {
             if let make = node.wordmark, width >= 110 {
-                MakeIdentityView(make: make, height: large ? 18 : 13, maxWidth: max(40, width * 0.5))
+                MakeIdentityView(make: make, height: large ? 18 : 13, maxWidth: max(40, width * 0.5)).markGroundFollowsScheme()
                     .font(.system(size: large ? 17 : 13, weight: .semibold))
                     .lineLimit(1)
             } else {
@@ -401,7 +401,7 @@ struct GlassTreemapView: View {
         if small {
             VStack(alignment: .leading, spacing: 2) {
                 if let make = node.wordmark, size.width >= 96, size.height >= 34 {
-                    MakeIdentityView(make: make, height: huge ? 26 : (big ? 18 : 12), maxWidth: max(30, size.width - 14))
+                    MakeIdentityView(make: make, height: huge ? 26 : (big ? 18 : 12), maxWidth: max(30, size.width - 14)).markGroundFollowsScheme()
                         .font(.system(size: huge ? 24 : (big ? 16 : 12), weight: .semibold))
                         .lineLimit(1)
                 } else {
@@ -437,7 +437,7 @@ struct GlassTreemapView: View {
     @ViewBuilder private func inspector(_ node: TreemapDatum, parent: TreemapDatum) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if let make = node.wordmark {
-                MakeIdentityView(make: make, height: 22, maxWidth: 220).font(.title3.weight(.semibold))
+                MakeIdentityView(make: make, height: 22, maxWidth: 220).font(.title3.weight(.semibold)).markGroundFollowsScheme()
             } else {
                 Text(node.label).font(.title3.weight(.semibold)).lineLimit(2)
             }

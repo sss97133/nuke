@@ -46,6 +46,11 @@ enum NukeImage {
            host == "bringatrailer.com" || host.hasSuffix(".bringatrailer.com"), u.query == nil {
             return URL(string: raw + "?w=\(width)")
         }
+        // Basta (the auction houses' asset CDN) sends originals up to 8,000 px wide and resizes on ?width=
+        // (measured 2026-12-04: one lot photo 707 KB bare, 56 KB at width=600).
+        if let u = URL(string: raw), u.host?.lowercased() == "assets.basta.app", u.query == nil {
+            return URL(string: raw + "?width=\(width)")
+        }
         return URL(string: raw)   // external CDN: use as-is (render can't transcode it)
     }
 }
@@ -59,6 +64,8 @@ final class RemoteImageCache {
     static let shared = RemoteImageCache()
     private let decoded = NSCache<NSString, UIImage>()
     private let session: URLSession
+    private let lock = NSLock()
+    private var inFlight: [NSString: Task<UIImage?, Never>] = [:]
 
     private init() {
         let cache = URLCache(memoryCapacity: 64 * 1024 * 1024,
@@ -89,15 +96,23 @@ final class RemoteImageCache {
     func image(_ url: URL, maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel) async -> UIImage? {
         let k = key(url, maxPixel)
         if let hit = decoded.object(forKey: k) { return hit }
-        do {
-            let (data, _) = try await session.data(from: url)
-            guard let img = Self.downsample(data, maxPixel: maxPixel) else { return nil }
-            let cost = img.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
-            decoded.setObject(img, forKey: k, cost: cost)
-            return img
-        } catch {
-            return nil
+        // One fetch and decode per image however many ask: a card that scrolls in while its prefetch is still
+        // running waits on that work instead of downloading and decoding the same photo a second time.
+        let (work, started): (Task<UIImage?, Never>, Bool) = lock.withLock {
+            if let running = inFlight[k] { return (running, false) }
+            let fresh = Task<UIImage?, Never> { [session, decoded] in
+                guard let (data, _) = try? await session.data(from: url),
+                      let img = Self.downsample(data, maxPixel: maxPixel) else { return nil }
+                let cost = img.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+                decoded.setObject(img, forKey: k, cost: cost)
+                return img
+            }
+            inFlight[k] = fresh
+            return (fresh, true)
         }
+        let img = await work.value
+        if started { lock.withLock { inFlight[k] = nil } }
+        return img
     }
 
     /// ImageIO thumbnail decode: reads only what the target size needs and applies EXIF
