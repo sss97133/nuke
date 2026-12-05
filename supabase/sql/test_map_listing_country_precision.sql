@@ -88,3 +88,15 @@ SELECT walk_map_listing_catalog(50);
 SELECT pg_temp.ok('country survives a rejected inferred county on the same source observation',
  EXISTS(SELECT FROM map_listing_members() WHERE id='60000000-aaaa-0000-0000-000000000014'
   AND city='Springfield' AND state IS NULL AND county_fips IS NULL AND zip IS NULL AND place_precision='city'));
+
+-- The source writer can insert under its existing table grant. Trigger WHEN
+-- expressions run as that writer, before the private SECURITY DEFINER function.
+GRANT INSERT,DELETE,SELECT(id) ON public.vehicle_location_observations TO service_role;
+SET ROLE service_role;
+INSERT INTO public.vehicle_location_observations(id,vehicle_id,source_type,confidence,country_code,city,precision,source_url,source_platform,observed_at,location_text_raw)
+VALUES ('61000000-aaaa-0000-0000-000000000015','60000000-aaaa-0000-0000-000000000011','listing',0.8,'US','Denver','city','https://list.test/11','classified',now(),'Denver, United States');
+DELETE FROM public.vehicle_location_observations WHERE id='61000000-aaaa-0000-0000-000000000015';
+RESET ROLE;
+SELECT pg_temp.ok('source write requires no access to the private location helper',
+ NOT has_function_privilege('service_role','public.map_listing_stated_place(text)','EXECUTE') AND
+ EXISTS(SELECT FROM public.map_listing_dirty WHERE id='60000000-aaaa-0000-0000-000000000011'));

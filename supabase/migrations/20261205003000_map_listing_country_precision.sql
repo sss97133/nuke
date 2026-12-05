@@ -37,12 +37,13 @@ REVOKE ALL ON FUNCTION public.map_listing_stated_place(text) FROM PUBLIC,anon,au
 
 CREATE TRIGGER map_listing_stated_country_insert AFTER INSERT ON public.vehicle_location_observations FOR EACH ROW
 WHEN (NEW.source_type='listing' AND NEW.confidence>=0.5
-  AND (public.map_listing_stated_place(NEW.location_text_raw))[4]='US')
+  AND NEW.location_text_raw ~* '(^|,[[:space:]]*)(united states( of america)?|u[.]?s[.]?(a[.]?)?)[[:space:]]*$')
 EXECUTE FUNCTION public.mark_map_listing_dirty();
 -- Country-only observations can be eligible without a vehicle_place_search row
 -- whose cascading deletion would ordinarily enqueue the next eligible listing.
 CREATE TRIGGER map_listing_stated_country_delete AFTER DELETE ON public.vehicle_location_observations FOR EACH ROW
-WHEN (OLD.source_type='listing' AND OLD.confidence>=0.5 AND (public.map_listing_stated_place(OLD.location_text_raw))[4]='US')
+WHEN (OLD.source_type='listing' AND OLD.confidence>=0.5
+  AND OLD.location_text_raw ~* '(^|,[[:space:]]*)(united states( of america)?|u[.]?s[.]?(a[.]?)?)[[:space:]]*$')
 EXECUTE FUNCTION public.mark_map_listing_dirty();
 CREATE TRIGGER map_listing_stated_place_update AFTER UPDATE OF location_text_raw,postal_code,metadata
 ON public.vehicle_location_observations FOR EACH ROW WHEN ((OLD.source_type='listing' OR NEW.source_type='listing') AND
