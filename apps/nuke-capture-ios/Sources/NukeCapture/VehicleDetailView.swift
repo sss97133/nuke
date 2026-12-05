@@ -39,6 +39,16 @@ struct VehicleHeaderRow: Decodable, Identifiable, Hashable {
     var is_public: Bool? = nil
     var deleted_at: String? = nil
     var merged_into_vehicle_id: UUID? = nil
+    var normalized_model: String? = nil
+
+    var artworkSubject: VehicleIdentityArtwork.Subject {
+        .init(vehicleID: id.uuidString, year: year, make: make, model: normalized_model ?? model)
+    }
+
+    var printedModelSuffix: String? {
+        guard let model, let family = artworkSubject.model else { return nil }
+        return VehicleIdentity.modelSuffix(in: model, after: family)
+    }
 
     /// "YEAR MAKE MODEL TRIM" — only the parts that exist, never a lone "—".
     var title: String {
@@ -52,7 +62,7 @@ struct VehicleHeaderRow: Decodable, Identifiable, Hashable {
 
     func matchesShareTitle(_ other: VehicleHeaderRow?) -> Bool {
         guard let other else { return false }
-        return id == other.id && year == other.year && make == other.make && model == other.model && trim == other.trim
+        return artworkSubject == other.artworkSubject && model == other.model && trim == other.trim
     }
 
     // Identity by id is enough — two rows with the same vehicle id are the same
@@ -519,7 +529,19 @@ struct VehicleDetailView: View {
     @State private var reachedEnd = false          // last page returned < pageSize
     @State private var renderingShare = false      // share card is composing
     @State private var debugCard: UIImage?         // DEBUG: render the card on-screen to verify it
-    @State private var days: [DayRecord] = []      // the build's rhythm (get_vehicle_contribution_days)
+    private struct DayRead {
+        let vehicleID: String
+        let viewer: String?
+        let requestID = UUID()
+        let task: Task<[DayRecord], Error>
+    }
+    @State private var dayRead: DayRead?
+    @State private var daySnapshot: (vehicleID: String, viewer: String?, requestID: UUID, rows: [DayRecord])?
+    private var days: [DayRecord] {
+        guard let snapshot = daySnapshot, snapshot.vehicleID == vehicleId,
+              snapshot.viewer == saveSession.viewerId, saveSession.viewerId == SupabaseService.currentUserId else { return [] }
+        return snapshot.rows
+    }
     @State private var sales: [Sale] = []          // real sale history (deduped), each → its listing
     @State private var salesError = false
     @State private var pulse: VehiclePulse?        // live arbitrated signal (vehicle_pulse, Realtime)
@@ -638,7 +660,9 @@ struct VehicleDetailView: View {
         .task(id: vehicleId) { if mapContext == nil { await subscribePulse() } }
         // Below the fold: start once the header/gallery pass has landed, so the
         // first screen's reads aren't competing with sections nobody sees yet.
-        .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadVehicleDays() } }
+        .task(id: belowFoldKey + "|" + (saveSession.viewerId ?? "anon")) {
+            if mapContext == nil, loaded { await loadVehicleDays() }
+        }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadSaleHistory() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadBookends() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadEngagement() } }
@@ -1013,7 +1037,7 @@ struct VehicleDetailView: View {
             identityTokens: identity.map { VehicleIdentity.tokens($0).all },
             identitySubject: identity.map {
                 .init(vehicleID: vehicleId, year: $0.year, make: $0.make, model: $0.normalized_model ?? $0.model)
-            },
+            } ?? vehicle?.artworkSubject,
             takenAt: heroImage?.isImported == true ? nil : heroImage?.taken_at,
             loaded: loaded,
             onOpenPhoto: { i in openHeroPhoto(i) },
@@ -1562,7 +1586,6 @@ struct VehicleDetailView: View {
         let heroURL = NukeImage.thumb(heroImage?.image_url, width: 1200)
         let stripURLs = images.compactMap { NukeImage.thumb($0.image_url, width: 500) }
         let shareValuation = marketDefendsEstimate ? valuation : nil
-        let shareDays = days
         let hero = heroURL == nil ? nil : await RemoteImageCache.shared.image(heroURL!)
         var strip: [UIImage] = []
         for url in stripURLs where strip.count < 3 {
@@ -1570,6 +1593,8 @@ struct VehicleDetailView: View {
         }
         guard hero != nil || !strip.isEmpty else { return nil }
         let identity = await ShareCardIdentity.prepare(header: header, viewer: viewer)
+        guard viewer == saveSession.viewerId, viewer == SupabaseService.currentUserId else { return nil }
+        let shareDays = await loadVehicleDays(reuseSnapshot: true)
         guard !Task.isCancelled, header.matchesShareTitle(vehicle), viewer == saveSession.viewerId,
               SupabaseService.currentUserId == viewer else { return nil }
         return renderShareCard(hero: hero, title: header.title, identity: identity, valuation: shareValuation,
@@ -2220,7 +2245,7 @@ struct VehicleDetailView: View {
             // One select covers header + spec table.
             let rows: [VehicleHeaderRow] = try await SupabaseService.client
                 .from("vehicles")
-                .select("id,year,make,model,trim,city,state,primary_image_url,image_count,is_public,deleted_at,merged_into_vehicle_id")
+                .select("id,year,make,model,normalized_model,trim,city,state,primary_image_url,image_count,is_public,deleted_at,merged_into_vehicle_id")
                 .eq("id", value: vehicleId)
                 .limit(1)
                 .execute()
@@ -2395,27 +2420,53 @@ struct VehicleDetailView: View {
 
     /// The build's working days for the timeline — same (day,kind,n) grouping as
     /// the profile (ProfileTab.loadContributionDays). Vehicle-scoped.
-    private func loadVehicleDays() async {
-        daysError = false
-        do {
-            let rows: [ContributionRow] = try await SupabaseService.client
-                .rpc("get_vehicle_contribution_days", params: ["p_vehicle_id": vehicleId])
-                .execute()
-                .value
-            var byDay: [String: DayRecord] = [:]
-            for row in rows {
-                var rec = byDay[row.day] ?? DayRecord(day: row.day)
-                switch row.kind {
-                case "photo": rec.photos += row.n
-                case "work":  rec.work += row.n
-                default:      rec.events += row.n
+    @MainActor @discardableResult private func loadVehicleDays(reuseSnapshot: Bool = false) async -> [DayRecord] {
+        let id = vehicleId
+        let viewer = saveSession.viewerId
+        guard viewer == SupabaseService.currentUserId else { return [] }
+        let read: DayRead
+        if let existing = dayRead, existing.vehicleID == id, existing.viewer == viewer {
+            read = existing
+        } else if reuseSnapshot, let snapshot = daySnapshot, snapshot.vehicleID == id, snapshot.viewer == viewer {
+            return snapshot.rows
+        } else {
+            let task = Task { () throws -> [DayRecord] in
+                guard viewer == SupabaseService.currentUserId else { throw CancellationError() }
+                let rows: [ContributionRow] = try await SupabaseService.client
+                    .rpc("get_vehicle_contribution_days", params: ["p_vehicle_id": id])
+                    .execute().value
+                var byDay: [String: DayRecord] = [:]
+                for row in rows {
+                    var rec = byDay[row.day] ?? DayRecord(day: row.day)
+                    switch row.kind {
+                    case "photo": rec.photos += row.n
+                    case "work": rec.work += row.n
+                    default: rec.events += row.n
+                    }
+                    byDay[row.day] = rec
                 }
-                byDay[row.day] = rec
+                return byDay.values.sorted { $0.day > $1.day }
             }
-            days = byDay.values.sorted { $0.day > $1.day }
+            read = DayRead(vehicleID: id, viewer: viewer, task: task)
+            dayRead = read
+            daysError = false
+        }
+        do {
+            let result = try await read.task.value
+            guard !Task.isCancelled, id == vehicleId, viewer == saveSession.viewerId,
+                  viewer == SupabaseService.currentUserId else { return [] }
+            if dayRead?.requestID == read.requestID {
+                daySnapshot = (id, viewer, read.requestID, result)
+                dayRead = nil
+            }
+            return daySnapshot?.requestID == read.requestID ? result : []
         } catch {
-            if days.isEmpty { daysError = true }
+            if dayRead?.requestID == read.requestID {
+                dayRead = nil
+                daysError = days.isEmpty
+            }
             NSLog("NukeCapture vehicle days load failed: %@", String(describing: error))
+            return []
         }
     }
 

@@ -356,7 +356,9 @@ final class NavigationUITests: XCTestCase {
         let pending = app.descendants(matching: .any).matching(identifier: "garage.identityPending").firstMatch
         XCTAssertTrue(pending.waitForExistence(timeout: 5), "an account-stated vehicle with no identity shows its row")
         XCTAssertTrue(app.staticTexts["Photos with no vehicle"].firstMatch.exists)
-        let first = app.staticTexts["1973 Fixture Coupe Formula"].firstMatch
+        // The name is one accessible identity, whether it renders as text or reference artwork.
+        let first = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "1973 Fixture Coupe Formula")).firstMatch
         // The list is lazy: a card not yet drawn is further down; one that is drawn must sit below both rows.
         if first.exists {
             XCTAssertGreaterThan(first.frame.minY, organize.frame.maxY, "Organize photos precedes the first card")

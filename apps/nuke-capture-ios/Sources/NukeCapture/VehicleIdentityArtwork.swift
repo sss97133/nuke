@@ -289,10 +289,7 @@ struct VehicleModelIdentityView: View {
 
     private var suffix: String? {
         guard let title else { return "" }
-        guard let match = title.range(of: model, options: [.anchored, .caseInsensitive]) else { return nil }
-        let tail = title[match.upperBound...]
-        guard tail.isEmpty || tail.first?.isWhitespace == true else { return nil }
-        return tail.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VehicleIdentity.modelSuffix(in: title, after: model)
     }
 
     var body: some View {

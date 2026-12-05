@@ -43,6 +43,32 @@ final class VehicleIdentityArtworkTests: XCTestCase {
         XCTAssertFalse(vehicle.unlinkedArtwork.allowsBundledMake)
     }
 
+    func testRecordedModelSuffixSurvivesCanonicalArtworkQualification() throws {
+        let id = UUID()
+        let decoder = JSONDecoder()
+        var header = try decoder.decode(VehicleHeaderRow.self, from: Data("""
+            {"id":"\(id)","year":1984,"make":"Chevrolet","model":"K10 SWB","normalized_model":"K10","trim":"Custom"}
+            """.utf8))
+        let read = try decoder.decode(VehicleIdentityArtwork.Read.self, from: Data("""
+            {"vehicle_id":"\(id)","presentation":{"version":1,"managed":false,
+             "identity_snapshot":{"year":1984,"make":"Chevrolet","model":"K10"},"roles":[]}}
+            """.utf8))
+        XCTAssertTrue(read.artwork(for: header.artworkSubject).allowsBundledMake)
+        XCTAssertEqual(header.title, "1984 CHEVROLET K10 SWB CUSTOM")
+        XCTAssertEqual(header.printedModelSuffix, "SWB")
+        XCTAssertEqual(VehicleIdentity.tokens(.init(year: 1984, make: "Chevrolet", model: "K10 SWB",
+                                                    normalized_model: "K10", trim: "Custom")).all,
+                       ["1984", "Chevrolet", "K10 SWB", "Custom"])
+
+        let initial = header
+        header.normalized_model = nil
+        XCTAssertFalse(read.artwork(for: header.artworkSubject).allowsBundledMake)
+        XCTAssertFalse(initial.matchesShareTitle(header))
+        header.normalized_model = "K1"
+        XCTAssertNil(header.printedModelSuffix)
+        XCTAssertFalse(read.artwork(for: header.artworkSubject).allowsBundledMake)
+    }
+
     func testManagedAbsenceAndStaleIdentityCannotRestoreCatalogueArt() throws {
         let id = "75f11117-63f8-401f-a600-0315bbe03904"
         let data = Data("""

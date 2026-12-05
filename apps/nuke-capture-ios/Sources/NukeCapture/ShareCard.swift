@@ -21,6 +21,7 @@ struct ShareCardIdentity {
     let year: Int
     let make: String
     let model: String
+    let modelSuffix: String?
     let trim: String?
     let makeMark: Mark?
     let modelMark: Mark?
@@ -29,16 +30,17 @@ struct ShareCardIdentity {
         guard let year = header.year, let make = NukeDisplay.text(header.make), let model = NukeDisplay.text(header.model),
               let read = await VehicleIdentityArtworkBatch.row(header.id.uuidString, viewer: viewer),
               SupabaseService.currentUserId == viewer else { return nil }
-        let artwork = read.artwork(for: .init(vehicleID: header.id.uuidString, year: year, make: make, model: model))
+        let artwork = read.artwork(for: header.artworkSubject)
+        let suffix = header.printedModelSuffix
         async let downloadedMake = decoded(artwork.make)
-        async let downloadedModel = decoded(artwork.model)
+        async let downloadedModel = decoded(suffix == nil ? nil : artwork.model)
         var (makeMark, modelMark) = await (downloadedMake, downloadedModel)
         if makeMark == nil, artwork.make == nil, artwork.allowsBundledMake,
            let entry = MakeWordmarkCatalogue.entry(for: make, year: year), let image = UIImage(named: entry.asset) {
             makeMark = Mark(image: image, monochrome: true)
         }
         guard SupabaseService.currentUserId == viewer, !Task.isCancelled, makeMark != nil || modelMark != nil else { return nil }
-        return Self(year: year, make: make, model: model, trim: NukeDisplay.text(header.trim),
+        return Self(year: year, make: make, model: model, modelSuffix: suffix, trim: NukeDisplay.text(header.trim),
                     makeMark: makeMark, modelMark: modelMark)
     }
 
@@ -81,6 +83,7 @@ struct ShareCardContent: View {
                                 }
                                 HStack(spacing: 16) {
                                     exportMark(identity.modelMark, text: identity.model, height: 60)
+                                    if identity.modelMark != nil, let suffix = identity.modelSuffix, !suffix.isEmpty { Text(suffix) }
                                     if let trim = identity.trim { Text(trim) }
                                 }
                             }
