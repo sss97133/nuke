@@ -386,7 +386,16 @@ struct ExplorePagerCard: View {
 
     private func printedCard(_ frame: TradingCardFrame, width: CGFloat) -> some View {
         TradingCard(frame: frame, print: cardPrint, onOpen: openProfile, onPrice: whyAction ?? bidAction,
-                    onDrill: onDrill, onWhy: whyAction) { framedPager }
+                    onDrill: onDrill, onWhy: whyAction, onPanelOpen: { tap in
+                        guard scenePhase == .active,
+                              let event = ExploreSignalEvent.panel(tap, frame: frame, faceID: face?.vehicleId,
+                                                                  item: item, position: position) else { return }
+                        let owner = ExploreSignalLog.captureOwner(viewer: viewer)
+                        Task {
+                            await ExploreSignalLog.shared.append(event, uploadOwner: owner)
+                            if owner != nil { await ExploreSignalLog.shared.flushIfEnabled() }
+                        }
+                    }) { framedPager }
             .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
             .frame(width: width)
     }

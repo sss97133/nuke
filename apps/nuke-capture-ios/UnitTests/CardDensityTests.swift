@@ -23,6 +23,7 @@ final class CardDensityTests: XCTestCase {
         let thumb = CardDensity.step(u: kitWidth(180), in: r)
         let printed = r.ranks.filter { $0.value <= thumb.max_density_rank }.keys.sorted()
         XCTAssertEqual(printed, ["analysis", "art", "name", "price", "source", "state"])
+        XCTAssertEqual(r.ranks["source"], 1)
         XCTAssertTrue(thumb.compact_analysis)
     }
 

@@ -10,6 +10,7 @@ struct ResearchActivityView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var state: StateOfRead = .loading
     @State private var requests = ReadRequestGuard()
+    @State private var fieldsExpanded = false
 
     private enum StateOfRead {
         case loading
@@ -75,9 +76,7 @@ struct ResearchActivityView: View {
         do {
             let next: StateOfRead
             if let topic {
-                let rows: ResearchVehicles = try await SupabaseService.client.rpc(
-                    "get_my_research_activity_detail", params: ["p_make": topic.make, "p_model": topic.model]
-                ).execute().value
+                let rows = try await ResearchVehicles.fetch(topic)
                 next = rows.account_id.uuidString.lowercased() == accountID.lowercased()
                     ? .vehicles(rows) : .failed("The research record belongs to a different session. Refresh to try again.")
             } else {
@@ -99,6 +98,23 @@ struct ResearchActivityView: View {
                 description: Text("Shared interactions with public vehicle records appear here. This view covers the last 30 days."))
         } else {
             List {
+                if let panels = result.panel_focus, !panels.isEmpty {
+                    Section {
+                        Button {
+                            fieldsExpanded.toggle()
+                        } label: {
+                            HStack {
+                                Text("Card fields across all vehicles")
+                                Spacer()
+                                Image(systemName: fieldsExpanded ? "chevron.up" : "chevron.down")
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityValue(fieldsExpanded ? "Expanded" : "Collapsed")
+                        .accessibilityIdentifier("research.fields.overview")
+                        if fieldsExpanded { panelRows(panels, overview: true) }
+                    }
+                }
                 Section {
                     ForEach(result.topics) { row in
                         NavigationLink {
@@ -156,6 +172,16 @@ struct ResearchActivityView: View {
                 description: Text("No accessible vehicle records match this topic in the last 30 days."))
         } else {
             List {
+                if let panels = result.panel_focus, !panels.isEmpty {
+                    Section("Card panels you opened") { panelRows(panels, overview: false) }
+                }
+                if let evidence = result.work_evidence?.value, let topic {
+                    ResearchWorkEvidenceSection(records: result.workRecords, total: evidence.total_witnesses, accountID: accountID) { id in
+                        let fresh = try await ResearchVehicles.fetch(topic)
+                        guard fresh.account_id.uuidString.lowercased() == accountID.lowercased() else { return nil }
+                        return fresh.workRecords.first { $0.id == id }
+                    }
+                }
                 ForEach(result.vehicles) { row in
                     Section {
                         NavigationLink {
@@ -168,12 +194,14 @@ struct ResearchActivityView: View {
                                         status: .recorded, decay: "\(ResearchCount.format(row.active_days, "active day")) · last 30 days")
                         if row.impressions > 0 { metric("Card impressions", row.impressions) }
                         if row.opens > 0 { metric("Listing or profile actions", row.opens) }
-                        if row.photo_views > 0 { metric("Photo activity events", row.photo_views) }
+                        photoRows(row)
                         if row.dwell_events > 0 {
                             RootedValueView(label: "Recorded viewing time", value: Duration.milliseconds(row.dwell_ms).formatted(.time(pattern: .minuteSecond)),
                                             status: .recorded, decay: ResearchCount.format(row.dwell_events, "interval"))
                         }
-                        if row.other_events > 0 { metric("Other interactions", row.other_events) }
+                        let panels = row.zone_panels ?? 0
+                        if panels > 0 { metric("Card panels opened", panels) }
+                        if row.other_events > panels { metric("Other interactions", row.other_events - panels) }
                         if !row.recent_events.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Latest interactions").font(.caption).foregroundStyle(.secondary)
@@ -181,6 +209,10 @@ struct ResearchActivityView: View {
                                     HStack {
                                         VStack(alignment: .leading) {
                                             Text(event.label)
+                                            if event.kind == "zone_panel_open", let datum = event.datum_key {
+                                                Text(datum.replacingOccurrences(of: "_", with: " ").capitalized)
+                                                    .font(.caption).foregroundStyle(.secondary)
+                                            }
                                             Text(event.client == "ios" ? "iOS" : event.client.capitalized)
                                                 .font(.caption2).foregroundStyle(.secondary)
                                         }
@@ -203,6 +235,62 @@ struct ResearchActivityView: View {
                 }
             }
             .refreshable { await load() }
+        }
+    }
+
+    @ViewBuilder private func photoRows(_ row: ResearchVehicles.Vehicle) -> some View {
+        if row.photoBrowsingEvents > 0 { metric("Photo browsing events", row.photoBrowsingEvents) }
+        if let opens = row.photo_opens, opens > 0 {
+            metric("Photo opens", opens)
+            if let topic {
+                ForEach(row.openedPhotos) { photo in
+                    NavigationLink {
+                        ResearchPhotoView(accountID: accountID, vehicleID: row.vehicle_id, imageID: photo.id) {
+                            let fresh = try await ResearchVehicles.fetch(topic)
+                            return fresh.account_id.uuidString.lowercased() == accountID.lowercased()
+                                && fresh.vehicles.first(where: { $0.id == row.id })?.openedPhotos.contains(where: { $0.id == photo.id }) == true
+                        }
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text("Open photograph")
+                            Text([ProfileClock.date(photo.last_at)?.formatted(date: .abbreviated, time: .shortened),
+                                  ResearchCount.format(photo.opens, "open")].compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("research.photo.\(photo.id.uuidString.lowercased())")
+                }
+                if let distinct = row.distinct_photos, distinct > row.openedPhotos.count {
+                    Text("Showing the most recent \(row.openedPhotos.count) of \(distinct) photographs.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func panelRows(_ panels: [ResearchVehicles.Panel], overview: Bool) -> some View {
+        let maximum = max(1, panels.map(\.event_count).max() ?? 0)
+        ForEach(panels) { panel in
+            NavigationLink {
+                VehicleDetailView(vehicleId: panel.latest_vehicle_id.uuidString.lowercased(), embedInNavigationStack: false)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(panel.title).font(.headline)
+                        Spacer()
+                        Text(ResearchCount.format(panel.event_count, "open")).monospacedDigit()
+                    }
+                    ProgressView(value: Double(panel.event_count), total: Double(maximum))
+                        .accessibilityHidden(true)
+                    Text("\(ResearchCount.format(panel.vehicle_count, "vehicle")) · \(ResearchCount.format(panel.active_days, "active day"))")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if overview, let topics = panel.topic_count {
+                        Text(ResearchCount.format(topics, "topic")).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text("Last opened on \(panel.latest_vehicle_title)").font(.footnote)
+                }
+            }
+            .accessibilityIdentifier("research.panel.\(panel.zone_key)")
         }
     }
 
@@ -259,6 +347,7 @@ private struct ResearchTopics: Decodable, ResearchWindow {
     let account_id: UUID
     let total_topics: Int
     let topics: [Topic]
+    let panel_focus: [ResearchVehicles.Panel]?
 
     struct Topic: Decodable, Identifiable {
         let make, model: String
@@ -272,11 +361,44 @@ private struct ResearchVehicles: Decodable, ResearchWindow {
     let account_id: UUID
     let total_vehicles: Int
     let vehicles: [Vehicle]
+    let panel_focus: [Panel]?
+
+    struct Panel: Decodable, Identifiable {
+        let zone_key, latest_vehicle_title: String
+        let event_count, vehicle_count, active_days: Int
+        let topic_count: Int?
+        let latest_vehicle_id: UUID
+        var id: String { zone_key }
+        var title: String {
+            switch zone_key {
+            case "set": "Catalogue & production"
+            case "imprint": "Publisher & edition"
+            case "title": "Title status"
+            case "cylinders": "Engine cylinders"
+            default: zone_key.capitalized
+            }
+        }
+    }
+
+    let work_evidence: Lossy<ResearchWorkEvidence>?
+
+    var workRecords: [ResearchWorkEvidence.Selection] {
+        let titles = Dictionary(vehicles.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        return work_evidence?.value?.selections(titles: titles) ?? []
+    }
+
+    static func fetch(_ topic: ResearchTopicKey) async throws -> Self {
+        try await SupabaseService.client.rpc("get_my_research_activity_detail", params: ["p_make": topic.make, "p_model": topic.model]).execute().value
+    }
 
     struct Vehicle: Decodable, Identifiable {
         let vehicle_id: UUID
         let title: String
         let event_count, active_days, impressions, opens, photo_views, dwell_events, dwell_ms, other_events: Int
+        let zone_panels, photo_opens, distinct_photos: Int?
+        let photos: [Lossy<ResearchPhotoOpen>]?
+        var openedPhotos: [ResearchPhotoOpen] { photos?.compactMap(\.value).filter { $0.opens > 0 } ?? [] }
+        var photoBrowsingEvents: Int { max(0, photo_views - (photo_opens ?? 0)) }
         let recent_events: [Event]
         var id: UUID { vehicle_id }
     }
@@ -284,6 +406,10 @@ private struct ResearchVehicles: Decodable, ResearchWindow {
     struct Event: Decodable {
         let kind, at, client: String
         let page_kind: String?
+        let frame_key: String?
+        let zone_key: String?
+        let datum_key: String?
+        let image_id: Lossy<UUID>?
 
         private var pageName: String? {
             switch page_kind.flatMap(ExplorePageKind.init(rawValue:)) {
@@ -296,10 +422,15 @@ private struct ResearchVehicles: Decodable, ResearchWindow {
         }
 
         var label: String {
-            switch kind {
+            if kind == "zone_panel_open" {
+                guard let frame_key, let zone_key else { return "Opened card panel" }
+                return "Opened \(zone_key) panel · \(frame_key.capitalized)"
+            }
+            return switch kind {
             case "open_profile": client == "web" ? "Opened vehicle profile" : "Selected vehicle profile"
             case "open_listing": "Selected listing"
             case "photo": "Browsed photos"
+            case "photo_open": image_id?.value != nil ? "Opened photograph" : "Photo activity"
             case "page": pageName.map { "Furthest page · \($0)" } ?? "Card page depth"
             case "impression": "Card appeared"
             case "dwell": "Viewing interval"

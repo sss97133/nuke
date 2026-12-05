@@ -54,6 +54,48 @@ final class ResearchActivityUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["350 V8 Crate"].firstMatch.waitForExistence(timeout: 15))
     }
 
+    func testWorkWitnessShowsExactPerformedComparisonAndHidesOnAccountSwitch() {
+        let app = launch("research-work")
+        openMap(app)
+        let fields = app.buttons["research.fields.overview"]
+        XCTAssertTrue(fields.waitForExistence(timeout: 12))
+        fields.tap()
+        XCTAssertTrue(app.buttons["research.panel.seller"].label.contains("1 topic"))
+        let topic = app.buttons["research.topic.Fixture.Coupe"]
+        XCTAssertTrue(topic.label.contains("5 events"))
+        topic.tap()
+        XCTAssertTrue(app.buttons["research.panel.seller"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["research.panel.seller"].label.contains("1973 Fixture Coupe"))
+        let work = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Work on these vehicles")).firstMatch
+        XCTAssertTrue(work.waitForExistence(timeout: 12))
+        let detail = XCTAttachment(screenshot: app.screenshot())
+        detail.name = "Card field and work on the same topic"; detail.lifetime = .keepAlways; add(detail)
+        work.tap()
+        let requested = app.buttons["research.work.source.00000000-0000-4000-8000-00000000e904"]
+        for _ in 0..<6 where !requested.isHittable { app.swipeUp() }
+        XCTAssertTrue(requested.isHittable)
+        requested.tap()
+        XCTAssertTrue(app.staticTexts["Corroborating evidence against the requested specification"].waitForExistence(timeout: 12))
+        func contains(_ text: String) -> Bool {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", text, text)).firstMatch.exists
+        }
+        let top = XCTAttachment(screenshot: app.screenshot())
+        top.name = "Work witness and requested field"; top.lifetime = .keepAlways; add(top)
+        XCTAssertTrue(contains("2023-04-18"))
+        XCTAssertTrue(contains("TIG welding"))
+        let source = app.descendants(matching: .any)["research.work.web.counterpart"].firstMatch
+        for _ in 0..<4 where !source.isHittable { app.swipeUp() }
+        XCTAssertTrue(source.isHittable)
+        XCTAssertTrue(app.staticTexts["Different process"].exists)
+        XCTAssertTrue(app.staticTexts["Different material"].exists)
+        XCTAssertTrue(contains("MIG welding"))
+        let screen = XCTAttachment(screenshot: app.screenshot())
+        screen.name = "Requested and performed job fields"; screen.lifetime = .keepAlways; add(screen)
+        app.buttons["fixture.switch-account"].tap()
+        XCTAssertTrue(app.staticTexts["Sign in to see your work evidence"].waitForExistence(timeout: 10))
+        XCTAssertFalse(source.exists)
+    }
+
     func testWorkRecordShowsDeclaredAndSupportedSkillsFromResearch() {
         let app = launch()
         openMap(app)

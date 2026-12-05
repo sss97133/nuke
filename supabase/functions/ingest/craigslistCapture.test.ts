@@ -296,6 +296,27 @@ Deno.test("source prose reaches the real writer; a retry deduplicates and change
   assert(!writes(w.calls, "vehicle_observations", "update").length, "prior testimony is never overwritten");
 });
 
+Deno.test("a capture-qualified post lands an active listing episode and marks the vehicle for sale", async () => {
+  const w = world();
+  const capture = { ...classic(), source_capture: {
+    snapshot_id: "33333333-3333-4333-8333-333333333333", observed_at: "2026-01-04T01:02:03.000Z",
+  } };
+  const landing = await landCraigslistCapture(
+    { supabase: w.client, writeObservation },
+    { vehicleId: VEHICLE, listingUrl: URL1, capture, written: WRITTEN },
+  );
+  // The episode a new post creates is 'active' (feed_event_items' new_listing status), not 'unknown'.
+  const events = writes(w.calls, "vehicle_events", "insert");
+  equal(events.length, 1);
+  const row = (op(events[0], "insert") as any[])[0];
+  equal([row.event_type, row.event_status, row.source_platform, row.source_listing_id], ["listing", "active", "craigslist", capture.post_id]);
+  // And the vehicle is marked for sale on this re-read path, not only at creation.
+  const forSale = w.calls.filter((c) => c.table === "vehicles" && c.ops.some((o) => o[0] === "update")
+    && JSON.stringify(op(c, "update")?.[0]) === JSON.stringify({ is_for_sale: true }));
+  equal(forSale.length, 1);
+  assert(landing.for_sale === "set" || landing.for_sale === "already", "the landing reports the for-sale outcome");
+});
+
 Deno.test("through the real observation writer: the VIN is on the observation, in the evidence, and filled on the vehicle with provenance", async () => {
   const w = world();
   const landing = await landCraigslistCapture(

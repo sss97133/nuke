@@ -66,7 +66,7 @@ export interface SweepDeps {
   now?: () => Date;
 }
 
-/** Check up to `max` landed Craigslist listings that are still `unknown`, oldest check first. Never throws. */
+/** Check up to `max` landed Craigslist listings that are still open (`unknown` or `active`), oldest check first. Never throws. */
 export async function sweepCraigslistRemovals(deps: SweepDeps, max = 5, minAgeMs = 24 * 3600_000, spacingMs = 2000, maxMs = Infinity) {
   const startedAt = Date.now();
   const out = { checked: 0, ended: 0, live: 0, unknown: 0, stopped: null as string | null, errors: [] as string[] };
@@ -75,7 +75,9 @@ export async function sweepCraigslistRemovals(deps: SweepDeps, max = 5, minAgeMs
     const before = new Date((deps.now?.() ?? new Date()).getTime() - minAgeMs).toISOString();
     const { data, error } = await deps.supabase.from("vehicle_events")
       .select("id, vehicle_id, source_listing_id, source_url, metadata")
-      .eq("source_platform", "craigslist").eq("event_status", "unknown").lt("updated_at", before)
+      // 'active' joined 'unknown' when craigslistCapture began landing new episodes as 'active'
+      // (a capture-qualified live sighting); without it those episodes could never be ended here.
+      .eq("source_platform", "craigslist").in("event_status", ["unknown", "active"]).lt("updated_at", before)
       .not("source_url", "is", null).not("source_listing_id", "is", null)
       // A search-card episode (cards.ts) ends on its sighting clock; a post check is spent only on detail episodes.
       .not("source_listing_id", "like", "card:%")
@@ -105,8 +107,10 @@ export async function sweepCraigslistRemovals(deps: SweepDeps, max = 5, minAgeMs
       const result = verdict === "ended"
         ? await writeVehicleEventByKey(deps.supabase, endedRow(base, probe), { sourceObservedAt: probe.observed_at })
         : await writeVehicleEventByKey(deps.supabase, {
-          ...base, source_platform: "craigslist", updated_at: probe.observed_at, metadata: { last_checked_at: probe.observed_at, source_observed_at: probe.observed_at },
-        }, { preserveEventStatus: true, sourceObservedAt: probe.observed_at });
+          // A 200 probe is a live sighting, so it also promotes a legacy 'unknown' episode to 'active'
+          // (no preserveEventStatus): 'unknown' episodes otherwise had no path to 'active' at all.
+          ...base, source_platform: "craigslist", event_type: "listing", event_status: "active", updated_at: probe.observed_at, metadata: { last_checked_at: probe.observed_at, source_observed_at: probe.observed_at },
+        }, { sourceObservedAt: probe.observed_at });
       if (result.action === "error") out.errors.push(result.error);
       else if (verdict === "ended") out.ended++; else out.live++;
       await deps.sleep(spacingMs);

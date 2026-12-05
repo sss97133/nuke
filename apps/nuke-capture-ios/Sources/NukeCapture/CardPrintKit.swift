@@ -224,45 +224,34 @@ struct CardVarnish: View {
     }
 }
 
-/// The set mark: the set's symbol (its initial, card_foil_sets by era) on a cut badge, filled by rarity the way a set
-/// symbol is (black common, silver uncommon, gold rare, orange-red for the top tiers; vehicle_card_scarcity).
+/// The cabinet and the cited vehicle production tier remain independently readable.
 struct CardSetMark: View {
     let k: CardKit
-    var size: CGFloat = 3.2   // mm
+    var size: CGFloat = 3.2
 
     var body: some View {
-        // No foil read, no set: no mark (never a letter no row backs).
-        if let foil = k.print.foil { mark(foil) }
-    }
-
-    private func mark(_ foil: CardFoilRecipe) -> some View {
-        let tier = foil.tier
-        let badge = ChamferShape(cut: k.mm(size * 0.28))
-        let dark = tier == "common"
-        return ZStack {
-            badge.fill(fill(tier)).printInk(k, mottle: 0.02, tooth: 0.03, seed: 9)
-            badge.strokeBorder(CardInk.black.opacity(0.85), lineWidth: max(0.5, k.mm(0.14)))
-            // The car's cabinet (card_cohort: 1 top case … 5 commons), never the era's initial; a dash until folded.
-            Text(k.cohort.map { String($0.cabinet) } ?? "–")
-                .font(.system(size: k.mm(size * 0.62), weight: .black, design: .serif))  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                .foregroundStyle(dark ? Color.white : CardInk.black.opacity(tier == "unrated" ? 0.6 : 1))
+        HStack(spacing: k.mm(0.3)) {
+            if let cohort = k.cohort {
+                let badge = ChamferShape(cut: k.mm(size * 0.28))
+                Text(String(cohort.cabinet))
+                    .font(.system(size: k.mm(size * 0.62), weight: .black, design: .serif))  // native-first-allow: printed 63x88 card
+                    .foregroundStyle(CardInk.black)
+                    .frame(width: k.mm(size), height: k.mm(size))
+                    .background(CardInk.paper, in: badge)
+                    .overlay { badge.strokeBorder(CardInk.black.opacity(0.85), lineWidth: 0.6) }
+                    .accessibilityLabel(Text(cohort.cabinetLabel))
+            }
+            if let tier = k.print.productionTier {
+                CardProductionMark(tier: tier, height: k.mm(size))
+            } else if k.cohort == nil {
+                // The evidence panel remains a door for family references at compact sizes.
+                Image(systemName: "info.circle")
+                    .font(.system(size: max(8, k.mm(size * 0.9)), weight: .semibold))
+                    .foregroundStyle(CardInk.silverHi)
+                    .background(CardInk.black, in: Circle())
+                    .accessibilityLabel(Text("Production sources"))
+            }
         }
-        .frame(width: k.mm(size), height: k.mm(size))
-        .overlay(CardBevel(shape: badge, u: k.u, raised: true, keyline: .clear, depth: 0.16))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(NukeDisplay.joined([k.cohort?.cohortLabel, k.cohort?.cabinetLabel, foil.tierLabel]) ?? foil.tierLabel))
-    }
-
-    private func fill(_ tier: String?) -> AnyShapeStyle {
-        switch tier {
-        case "common": return AnyShapeStyle(CardInk.black)
-        case "unrated": return AnyShapeStyle(CardInk.paper)  // no cited production: an unfilled mark, never a rarity
-        case "uncommon": return AnyShapeStyle(CardMetal.silver.sheen)
-        case "rare": return AnyShapeStyle(CardMetal.gold.sheen)
-        case "ultra", "grail", "one_off":
-            return AnyShapeStyle(LinearGradient(colors: [Color(red: 1, green: 0.62, blue: 0.3), Color(red: 0.78, green: 0.22, blue: 0.08)],  // native-first-allow: printed 63x88 card (fixed ink and mm type)
-                                                startPoint: .topLeading, endPoint: .bottomTrailing))
-        default: return AnyShapeStyle(CardInk.paper)
-        }
+        .accessibilityElement(children: .combine)
     }
 }

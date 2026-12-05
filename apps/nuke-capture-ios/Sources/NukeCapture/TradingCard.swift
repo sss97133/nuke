@@ -460,31 +460,23 @@ struct TradingCardPrint {
     var ink: Color { Color(hex: foil?.ink) ?? Color(red: 0.75, green: 0.78, blue: 0.8) }  // native-first-allow: printed 63x88 card (fixed ink and mm type)
     var inkName: String? { foil?.inkName }
 
-    var tierSymbol: String? {
-        switch foil?.tier {
-        case "common": return "circle.fill"
-        case "uncommon": return "diamond.fill"
-        case "rare": return "star.fill"
-        case "ultra": return "star.circle.fill"
-        case "grail": return "sparkles"
-        case "one_off": return "1.circle.fill"
-        default: return nil
-        }
+    /// vehicle_card_foil carries the scoped production read independently from
+    /// the cohort's cosmetic parallel. A mismatched or uncited read earns no mark.
+    var productionTier: CardProductionTier? {
+        guard let foil, foil.vehicleId == item.vehicleId, let count = foil.produced, count > 0,
+              CardProductionEvidence.sourceURL(foil.productionUrl) != nil else { return nil }
+        return CardProductionTier(rawValue: foil.tier)
     }
 
-    /// "Wave · Refractor": the foil's set and parallel.
-    var setLine: String? {
-        guard let foil else { return nil }
-        return foil.parallelKey == "base" ? foil.setName : foil.setName + " · " + foil.parallelName
-    }
-
-    /// "Rare · 1,200 built", when the production is cited.
     var builtLine: String? {
-        guard let foil, let built = foil.builtText else { return nil }
-        return foil.tierLabel + " · " + built
+        guard let tier = productionTier, let built = foil?.builtText else { return nil }
+        return tier.title + " · " + built
     }
 
-    var productionURL: URL? { foil?.productionUrl.flatMap(URL.init(string:)) }
+    var productionSummary: String {
+        guard let foil, foil.vehicleId == item.vehicleId else { return "Production sources" }
+        return builtLine ?? "Production rarity unrated"
+    }
 
     func stat(_ label: String) -> String? { stats.first { $0.label == label }?.value }
 }
@@ -534,6 +526,7 @@ struct TradingCard<Art: View>: View {
     var onDrill: ((ExploreCardDrill) -> Void)? = nil
     /// Opens the why sheet (the analysis line's door); nil leaves the analysis zone on its panel.
     var onWhy: (() -> Void)? = nil
+    var onPanelOpen: ((CardZoneTap) -> Void)? = nil
     @ViewBuilder let art: () -> Art
 
     @Environment(\.openURL) private var openURL
@@ -583,7 +576,10 @@ struct TradingCard<Art: View>: View {
                     let issue = imprintRequest.flatMap { credit?.issue(for: $0) }
                     let kit = CardKit(u: u, print: print, onOpen: onOpen, onPrice: onPrice, onDrill: onDrill,
                                       openURL: { openURL($0) },
-                                      onZone: { tap in withAnimation(ExploreGlassMotion.curve) { openZone = tap } },
+                                      onZone: { tap in
+                                          withAnimation(ExploreGlassMotion.curve) { openZone = tap }
+                                          onPanelOpen?(tap)
+                                      },
                                       frame: frame, onWhy: onWhy, marks: marks, engagement: engagement,
                                       palettes: palettes, venueInks: venueInks, density: density, cohort: cohort, identityArtwork: artwork)
                     // The art slot: every photo in it follows the art zone's doctrine (fit: whole, on the stock).
@@ -620,7 +616,8 @@ struct TradingCard<Art: View>: View {
                                                   if z == "imprint" { return "Digital design" }
                                                   return z == "state" ? NukeDisplay.joined([print.face?.kindLine, mark?.label]) : print.zoneValue(z)
                                               }, mark: mark,
-                                              sourceLink: tap.zone == "set" ? print.productionURL : nil,
+                                              sourceLink: tap.zone == "set" && print.productionTier != nil
+                                                  ? CardProductionEvidence.sourceURL(print.foil?.productionUrl) : nil,
                                               listingURL: print.item.link,
                                               identitySubject: .init(vehicleID: print.item.vehicleId?.uuidString,
                                                                      year: print.item.year, make: print.item.make,
@@ -714,6 +711,9 @@ struct CardKit {
         case .source:
             guard let onDrill else { return panel }
             return { onDrill(ExploreCardDrill(kind: .source, item: item)) }
+        case .county:
+            guard let onDrill, item.vehicleId != nil else { return panel }
+            return { onDrill(ExploreCardDrill(kind: .county, item: item)) }
         case .panel: return panel
         }
     }
@@ -1805,7 +1805,7 @@ private struct TechFrame: View {
                     if k.prints("specs"), e != nil, !cells.isEmpty {
                         specRow(p).frame(height: k.mm(3.6), alignment: .leading).padding(.horizontal, k.mm(1))
                     } else if k.prints("location"), let loc = p.item.location {
-                        k.zone("move2", Label { Text(loc) } icon: { Image(systemName: "mappin.and.ellipse") }
+                        k.zone("location", Label { Text(loc) } icon: { Image(systemName: "mappin.and.ellipse") }
                             .labelStyle(.titleAndIcon).lineLimit(1).minimumScaleFactor(0.85))
                             .font(k.font(1.4, .semibold, width: .condensed)).foregroundStyle(.white.opacity(0.78))
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1832,7 +1832,7 @@ private struct TechFrame: View {
                     k.zone("set", HStack(spacing: k.mm(0.8)) {
                         CardSetMark(k: k, size: 2.5)
                         if k.prints("set") {
-                            Text(NukeDisplay.joined([k.cohort?.cohortLabel, p.face?.cardNumber, p.builtLine ?? rarityAbsent(p)]) ?? "Rarity not rated")
+                            Text(NukeDisplay.joined([k.cohort?.cohortLabel, p.face?.cardNumber, p.productionSummary]) ?? "Rarity not rated")
                                 .lineLimit(2).minimumScaleFactor(0.85).monospacedDigit()
                         }
                     })
@@ -2055,10 +2055,7 @@ private struct TechFrame: View {
     }
 
     /// Rarity's honest absence: the tier the reader gave, without a cited production count.
-    private func rarityAbsent(_ p: TradingCardPrint) -> String? {
-        guard let foil = p.foil else { return nil }
-        return foil.tierLabel + " · production not on record"
-    }
+
 
     private var cell: some View {
         k.plate(ChamferShape(cut: k.mm(1.4)), Color.white.opacity(0.07), raised: false, keyline: .white.opacity(0.28))
@@ -2159,7 +2156,7 @@ private struct HouseFrame: View {
 
             k.doubleRule(CardInk.black.opacity(0.3)).box(k, 3.6, 68.8 + dy, 55.8, 0.6)
             if let flavor {
-                k.zone("move2", Label { Text(flavor) } icon: { Image(systemName: "mappin.and.ellipse") }
+                k.zone("location", Label { Text(flavor) } icon: { Image(systemName: "mappin.and.ellipse") }
                     .font(k.font(1.8)).foregroundStyle(CardInk.black.opacity(0.68)).lineLimit(2))
                     .box(k, 3.6, 70, 55.8, 9, .leading)
             }
@@ -2185,7 +2182,7 @@ private struct HouseFrame: View {
                 k.built(HStack(spacing: k.mm(0.6)) {
                     if k.prints("set") {
                         Text(NukeDisplay.joined([k.cohort?.cohortLabel, p.face?.cardNumber,
-                                                 p.builtLine ?? p.foil.map { $0.tierLabel + " · production not on record" }])
+                                                 p.productionSummary])
                              ?? "Rarity not rated")
                             .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.trailing).monospacedDigit()
                     }
@@ -2519,16 +2516,15 @@ private extension CardKit {
     /// and the rarity with its cited production, or the rarity's honest absence.
     var setWords: String {
         NukeDisplay.joined([cohort?.cohortLabel, print.face?.cardNumber,
-                            print.builtLine ?? print.foil.map { $0.tierLabel + " · production not on record" }])
+                            print.productionSummary])
             ?? "Rarity not rated"
     }
 
-    /// The set words on one line, never onto the frame: whole when they fit, else without the "production not on
-    /// record" tail (the tier stays), else cut at the end. Wrapping put the second line on the bottom border (live
+    /// The set words stay on one line. The shorter form retains the catalogue and rarity status. Wrapping put the second line on the bottom border (live
     /// lot, Battle, 2026-12-04).
     func setText(_ alignment: TextAlignment) -> some View {
         let short = NukeDisplay.joined([cohort?.cohortLabel, print.face?.cardNumber,
-                                        print.builtLine ?? print.foil?.tierLabel]) ?? "Rarity not rated"
+                                        print.productionTier?.title ?? print.productionSummary]) ?? "Rarity not rated"
         return ViewThatFits(in: .horizontal) {
             Text(setWords).lineLimit(1).fixedSize()
             Text(short).lineLimit(1).fixedSize()
@@ -2878,8 +2874,11 @@ extension TradingCardPrint {
             let f = face?.listingFacts().first { CardFace.zone(of: $0) == zone }
             return f.map { "\($0.label) \($0.value)" }
         case "flavor": return note ?? item.location
+        case "location": return item.location
         case "imprint": return CardPrintCredit.installedNotice
-        case "set": return NukeDisplay.joined([setLine, face?.cardNumber, builtLine])
+        case "set":
+            let current = face?.vehicleId == item.vehicleId ? face : nil
+            return NukeDisplay.joined([current?.cardNumber.map { "Catalogue " + $0 }, current?.trim]) ?? item.model
         case "cost", "mana": return year
         case "combo": return face?.torque.map { "\($0) lb-ft" }
         case "pt": return face.flatMap { f in f.horsepower.flatMap { hp in f.torque.map { "\(hp) hp / \($0) lb-ft" } } }
@@ -3108,15 +3107,19 @@ struct CardZonePanel: View {
             }
         case .reader:
             VStack(alignment: .leading, spacing: 4) {
-                line("Source", CardZonePresentation.source(tap.zone))
-                if tap.zone == "make", let stats = makeStats { makeMarket(stats) }
-                if let link = sourceLink {
-                    Button { openURL(link) } label: {
-                        Label("Open the source", systemImage: "arrow.up.right.square").font(.footnote.weight(.semibold))
-                            .frame(minHeight: 44)
+                if tap.zone == "set", let vehicleId {
+                    CardProductionEvidencePanel(vehicle: vehicleId).id(vehicleId)
+                } else {
+                    line("Source", CardZonePresentation.source(tap.zone))
+                    if let link = sourceLink {
+                        Button { openURL(link) } label: {
+                            Label("Open the source", systemImage: "arrow.up.right.square").font(.footnote.weight(.semibold))
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                if tap.zone == "make", let stats = makeStats { makeMarket(stats) }
             }
         }
     }
