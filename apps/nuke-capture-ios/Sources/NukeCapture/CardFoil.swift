@@ -138,6 +138,13 @@ enum CardFoilReads {
 
     static func recipe(_ vehicleId: UUID?) async -> CardFoilRecipe? { await recipe(vehicleId?.uuidString) }
 
+    /// The recipe already read for this car, with no wait (see VehicleBatchRead.cached).
+    static func cached(_ vehicleId: UUID?) -> CardFoilRecipe? {
+        guard let id = vehicleId?.uuidString.lowercased(), let hit = cache[id],
+              hit.at.timeIntervalSinceNow > -3600 else { return nil }
+        return hit.recipe
+    }
+
     /// Reads ids before their cards ask (the feed's next page) in the same batched read; never waits and never
     /// re-reads an id that is cached or already in flight.
     static func prefetch(_ vehicleIds: [UUID]) {

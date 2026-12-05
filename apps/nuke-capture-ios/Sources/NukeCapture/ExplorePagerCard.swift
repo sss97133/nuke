@@ -162,6 +162,21 @@ struct ExplorePagerCard: View {
     /// Opens the cohort page from the card's back (the price stack beside the card on a wide screen).
     var onCohort: (CohortTarget) -> Void = { _ in }
 
+    /// Seeds the foil and the face from the rows the feed's prefetch already read (as CachedAsyncImage seeds its
+    /// bitmap), so a card that scrolls in draws its final frame first instead of a bare one it then replaces.
+    init(item: ExploreFeedItem, position: Int, hasBidReading: Bool = false, finish: FinishEstimate? = nil,
+         finishFresh: Bool = false, onDrill: @escaping (ExploreCardDrill) -> Void,
+         onOpenProfile: @escaping (ExploreFeedItem) -> Void, onOpenDiscussion: @escaping (ExploreFeedItem) -> Void,
+         onChoice: @escaping (ExploreSignalEvent.Choice, ExploreFeedItem) -> Void,
+         onWhy: @escaping (ExploreFeedItem) -> Void, onCohort: @escaping (CohortTarget) -> Void = { _ in }) {
+        self.item = item; self.position = position; self.hasBidReading = hasBidReading
+        self.finish = finish; self.finishFresh = finishFresh
+        self.onDrill = onDrill; self.onOpenProfile = onOpenProfile; self.onOpenDiscussion = onOpenDiscussion
+        self.onChoice = onChoice; self.onWhy = onWhy; self.onCohort = onCohort
+        _foil = State(initialValue: CardFoilReads.cached(item.vehicleId))
+        _face = State(initialValue: CardFaceReads.cached(item.vehicleId))
+    }
+
     private enum PageID: Hashable {
         case photo(Int), location, analytics, listing
 
@@ -285,8 +300,16 @@ struct ExplorePagerCard: View {
         .sensoryFeedback(.selection, trigger: tick)
         .sensoryFeedback(.success, trigger: followTick)
         // The foil and the face are read once per car (batched across the feed), for every card shape.
-        .task(id: item.vehicleId) { foil = await CardFoilReads.recipe(item.vehicleId) }
-        .task(id: item.vehicleId) { face = await CardFaceReads.face(item.vehicleId) }
+        .task(id: item.vehicleId) {
+            // One pass for both reads, and no write when the seeded row is already the answer: a prefetched card
+            // draws once, a card that was not prefetched redraws once (not once per read).
+            async let f = CardFoilReads.recipe(item.vehicleId)
+            async let c = CardFaceReads.face(item.vehicleId)
+            let (recipe, printed) = await (f, c)
+            guard !Task.isCancelled else { return }
+            if foil != recipe { foil = recipe }
+            if face != printed { face = printed }
+        }
         .sheet(isPresented: $showFrames) {
             NavigationStack {
                 TradingCardGallery(print: cardPrint, photoURL: NukeImage.thumb(item.image, width: 1080))

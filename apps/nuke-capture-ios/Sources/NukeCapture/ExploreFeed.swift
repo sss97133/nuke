@@ -720,6 +720,8 @@ struct ExploreFeedView: View {
         moreFailure = nil
         morePaused = false
         feed = ExplorePreferences.apply(page.cards, prefs)
+        // The first page's faces and foils, asked for before its cards mount (later pages: prefetch(after:)).
+        CardFaceReads.prefetch(feed.prefix(20).compactMap(\.vehicleId))
         let hadRows = !liveRows.isEmpty || !askAll.isEmpty || !shown.isEmpty
         caughtUp = feed.isEmpty && !hasMore && hadRows && !shown.isEmpty && !liveFailed && !askFailed
         loaded = true
