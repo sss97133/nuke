@@ -32,7 +32,7 @@ enum ListingBoundaries {
     }
 }
 
-@MainActor private final class ListingMapResults: ObservableObject {
+@MainActor final class ListingMapResults: ObservableObject {
     struct Request: Hashable {
         let query: MapListingQuery
         let offset, limit, revision: Int
@@ -56,10 +56,48 @@ enum ListingBoundaries {
     }
     private static let nationalKey = "map.publicListingStateCounts.v1"
 
-    init() {
-        guard let data = UserDefaults.standard.data(forKey: Self.nationalKey),
+    private static var nationalRead: Task<MapListingPage, Error>?
+    private static var latestNational: (date: Date, page: MapListingPage)?
+    private static var preparedThisLaunch = false
+
+    private static var storedNational: NationalSummary? {
+        guard let data = UserDefaults.standard.data(forKey: nationalKey),
               let stored = try? JSONDecoder().decode(NationalSummary.self, from: data),
-              Date().timeIntervalSince(stored.at) < 86400 else { return }
+              Date().timeIntervalSince(stored.at) < 86400 else { return nil }
+        return stored
+    }
+
+    private static var recentNational: MapListingPage? {
+        guard let latestNational, Date().timeIntervalSince(latestNational.date) < 60 else { return nil }
+        return latestNational.page
+    }
+
+    /// Explore warms only the public national count on first use. A tap during the request joins the same read.
+    static func prepareFirstMapVisit() async {
+        guard !preparedThisLaunch, storedNational == nil, recentNational == nil else { return }
+        preparedThisLaunch = true
+        _ = try? await nationalAggregate(allowRecent: true)
+    }
+
+    private static func nationalAggregate(allowRecent: Bool) async throws -> MapListingPage {
+        if allowRecent, let recentNational { return recentNational }
+        if let nationalRead { return try await nationalRead.value }
+        let read = Task { try await MapListingPage.read(.init(), offset: 0, limit: 0) }
+        nationalRead = read
+        defer { nationalRead = nil }
+        let page = try await read.value
+        if page.coverage_ready, page.area_level == "state", page.total >= 0, page.coarse_count >= 0 {
+            latestNational = (Date(), page)
+        }
+        return page
+    }
+
+    init() {
+        if let recent = Self.recentNational {
+            displayed = MapListingQuery(); page = recent
+            return
+        }
+        guard let stored = Self.storedNational else { return }
         displayed = MapListingQuery()
         let coarseCount = stored.coarseCount ?? max(0, stored.total - stored.areas.reduce(0) { $0 + $1.count })
         page = MapListingPage(total: stored.total, coarse_count: coarseCount, area_level: "state", areas: stored.areas,
@@ -87,7 +125,12 @@ enum ListingBoundaries {
                 opened = try await MapListingPage.openedVehicles(period, viewer: request.viewer)
             }
             try Task.checkCancellation()
-            let result = try await MapListingPage.read(query, offset: request.offset, limit: request.limit, opened: opened)
+            let result: MapListingPage
+            if query == MapListingQuery(), request.offset == 0, request.limit == 0 {
+                result = try await Self.nationalAggregate(allowRecent: request.revision == 0)
+            } else {
+                result = try await MapListingPage.read(query, offset: request.offset, limit: request.limit, opened: opened)
+            }
             try Task.checkCancellation()
             guard result.total >= 0, result.coarse_count >= 0 else { throw URLError(.cannotParseResponse) }
             if let next = result.next_offset, request.limit > 0, next <= request.offset { throw URLError(.cannotParseResponse) }

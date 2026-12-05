@@ -342,6 +342,7 @@ struct ExploreView: View {
             }
             .task(id: landingMode) { if landingMode == .metros { await loadMetros() } }
             .task { ExploreDebugOrientation.apply() }
+            .task(priority: .utility) { await ListingMapResults.prepareFirstMapVisit() }
             .onChange(of: query) { _, value in
                 if value.isEmpty || (landingMode == .map && CountyLocationRow.zip(value) != nil) { allAreas = false }
             }
