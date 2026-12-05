@@ -138,21 +138,23 @@ struct ExploreSourceSheet: View {
                         }
                         EvidenceSheetHeader(eyebrow: "Listing source",
                                             title: EvidenceWords.source(label: item.source, url: listingURL),
-                                            detail: item.kind == .live ? "Auction listing" : "Classified listing")
+                                            detail: item.kind == .live ? "Auction lot" : "Classified listing")
                         if let link = listingURL {
                             Button {
                                 Haptics.drill(depth: 1)
                                 openURL(link)
                             } label: {
-                                Label("Open original listing", systemImage: "arrow.up.right.square")
-                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                VStack(spacing: 3) {
+                                    Label("Open original listing", systemImage: "arrow.up.right.square")
+                                    if let host = ExploreCardDrill.host(link) {
+                                        Text(host).font(.footnote)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44)
                             }
                             .buttonStyle(.glassProminent)
                             .accessibilityIdentifier("source.open-listing")
                             .accessibilityHint(Text("Opens \(item.source) in the browser."))
-                            if let host = ExploreCardDrill.host(link) {
-                                Text(host).font(.footnote).foregroundStyle(.secondary)
-                            }
                         } else {
                             Text("No original listing link is recorded.").font(.body).foregroundStyle(.secondary)
                         }
@@ -162,7 +164,7 @@ struct ExploreSourceSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityIdentifier("source.content")
-            .navigationTitle("Source")
+            .navigationTitle("Listing source")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
