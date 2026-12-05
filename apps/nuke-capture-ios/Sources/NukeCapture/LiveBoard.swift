@@ -216,7 +216,10 @@ struct LiveBoard: Decodable {
     /// last poll is not an open lot, and neither is one with no recorded end time (the web's
     /// `Date.parse(null) > now` is false).
     func open(at now: Date) -> [LiveAuction] {
-        auctions.filter { lot in
+        #if DEBUG
+        let now = CardListingVenueFixture.replayTime ?? now
+        #endif
+        return auctions.filter { lot in
             guard let end = lot.endsAtDate else { return false }
             return end > now
         }
@@ -263,7 +266,12 @@ struct LiveBoard: Decodable {
 enum ServerClock {
     private(set) static var offset: TimeInterval = 0
 
-    static func now(_ device: Date = Date()) -> Date { device.addingTimeInterval(offset) }
+    static func now(_ device: Date = Date()) -> Date {
+        #if DEBUG
+        if let replay = CardListingVenueFixture.replayTime { return replay }
+        #endif
+        return device.addingTimeInterval(offset)
+    }
 
     static func observe(dateHeader: String?, at device: Date = Date()) {
         guard let header = dateHeader, let server = parse(header) else { return }
@@ -1833,6 +1841,9 @@ struct HeatReadingSheet: View {
     /// Explore's bid door opens this sheet from a card that already shows the bid and time left; it
     /// leaves that line out so the sheet only adds what the card could not say.
     var showsCurrentBid = true
+    /// Set when the estimate is the listing's own (the episode reader's): the sheet shows the analogs that reader
+    /// returned and does not call the estimate vehicle-level. Nil is the vehicle-keyed estimate.
+    var listingBoundAnalogs: [FinishAnalog]? = nil
     @State private var analogs: [FinishAnalog] = []
     @State private var loadedAnalogs = false
     @Environment(\.dismiss) private var dismiss
@@ -1846,8 +1857,10 @@ struct HeatReadingSheet: View {
                     }
                     if let est = finishEstimate {
                         line("Expected finish\(est.model.map { " (Model \($0))" } ?? "")", "\(LiveBoardView.bidNumber(est.estimate)) (80% interval \(LiveBoardView.bidNumber(est.low))–\(LiveBoardView.bidNumber(est.high))\(est.grade.map { " · grade \($0)" } ?? ""))")
-                        Text("Vehicle-level estimate; its match to this auction is unconfirmed.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                        if listingBoundAnalogs == nil {
+                            Text("Vehicle-level estimate; its match to this auction is unconfirmed.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                         if let sentence = est.sentence {
                             line("Calibration", sentence)
                         }
@@ -1908,6 +1921,7 @@ struct HeatReadingSheet: View {
             .task {
                 guard !loadedAnalogs else { return }
                 loadedAnalogs = true
+                if let listingBoundAnalogs { analogs = listingBoundAnalogs; return }
                 analogs = await FinishBoard.fetchAnalogs(vehicleId: lot.id)
             }
         }

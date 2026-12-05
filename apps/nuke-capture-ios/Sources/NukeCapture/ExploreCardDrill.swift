@@ -14,7 +14,7 @@ import SwiftUI
 
 /// Which door on a card was tapped. Identifiable so it drives one `.sheet(item:)` for the feed.
 struct ExploreCardDrill: Identifiable, Equatable {
-    enum Kind: String, Equatable { case source, clock, bid }
+    enum Kind: String, Equatable { case source, clock, bid, county }
     let kind: Kind
     let item: ExploreFeedItem
     var id: String { kind.rawValue + "|" + item.id }
@@ -65,6 +65,7 @@ struct ExploreCardDrill: Identifiable, Equatable {
         case .source: return "Source, \(item.source)"
         case .clock: return "Time left, \(item.timeLeft(now: now) ?? "close time unknown")"
         case .bid: return "\(item.amountLabel), \(LiveBoardView.bidNumber(item.amount))"
+        case .county: return "Location, \(item.location ?? "not recorded")"
         }
     }
     static func accessibilityHint(_ kind: Kind) -> String {
@@ -72,6 +73,7 @@ struct ExploreCardDrill: Identifiable, Equatable {
         case .source: return "Opens the source and the original listing."
         case .clock: return "Opens the auction close time and bid count."
         case .bid: return "Opens comparable sales and the finish estimate."
+        case .county: return "Opens the county on a map, with its sales and the cars there."
         }
     }
 }
@@ -113,6 +115,7 @@ struct ExploreCardDrillSheet: View {
         case .clock: ExploreClockSheet(item: drill.item)
         case .bid:
             if let lot { ExploreBidSheet(lot: lot) } else { ExploreSourceSheet(item: drill.item) }
+        case .county: CardCountySheet(item: drill.item)
         }
     }
 }
@@ -127,12 +130,13 @@ struct ExploreSourceSheet: View {
         NavigationStack {
             List {
                 Section {
-                    HStack(spacing: NukeSpace.md) {
-                        if let url = item.sourceLogoURL { NukeSourceLogo(url: url, name: item.source) }
+                    if let url = item.sourceLogoURL {
+                        NukeSourceLogo(url: url, name: item.source, height: 38)
+                    } else {
                         Text(item.source).font(.headline)
                     }
-                    .accessibilityElement(children: .combine)
-                    drillLine("Record", item.kind == .live ? "Open auction lot" : "Classified listing")
+                    drillLine("Record", item.kind == .live ? "Auction lot" : "Classified listing")
+                    drillLine("Vehicle", item.title)
                 }
                 if let link = item.link {
                     Section {
@@ -157,7 +161,7 @@ struct ExploreSourceSheet: View {
                     Section { Text("No listing link is recorded for this card.").font(.footnote).foregroundStyle(.secondary) }
                 }
             }
-            .navigationTitle(item.source)
+            .navigationTitle("Listing source")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

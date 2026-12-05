@@ -53,6 +53,8 @@ enum ExploreCardReads {
 
 /// What a card has seen while it is in view; read when it leaves.
 final class ExploreCardTracker {
+    var inViewport = false
+    var uploadOwner: UUID?
     var visibleSince: Date?
     var maxPageIndex = 0
     var maxPageKind: ExplorePageKind = .photos
@@ -162,6 +164,21 @@ struct ExplorePagerCard: View {
     /// Opens the cohort page from the card's back (the price stack beside the card on a wide screen).
     var onCohort: (CohortTarget) -> Void = { _ in }
 
+    /// Seeds the foil and the face from the rows the feed's prefetch already read (as CachedAsyncImage seeds its
+    /// bitmap), so a card that scrolls in draws its final frame first instead of a bare one it then replaces.
+    init(item: ExploreFeedItem, position: Int, hasBidReading: Bool = false, finish: FinishEstimate? = nil,
+         finishFresh: Bool = false, onDrill: @escaping (ExploreCardDrill) -> Void,
+         onOpenProfile: @escaping (ExploreFeedItem) -> Void, onOpenDiscussion: @escaping (ExploreFeedItem) -> Void,
+         onChoice: @escaping (ExploreSignalEvent.Choice, ExploreFeedItem) -> Void,
+         onWhy: @escaping (ExploreFeedItem) -> Void, onCohort: @escaping (CohortTarget) -> Void = { _ in }) {
+        self.item = item; self.position = position; self.hasBidReading = hasBidReading
+        self.finish = finish; self.finishFresh = finishFresh
+        self.onDrill = onDrill; self.onOpenProfile = onOpenProfile; self.onOpenDiscussion = onOpenDiscussion
+        self.onChoice = onChoice; self.onWhy = onWhy; self.onCohort = onCohort
+        _foil = State(initialValue: CardFoilReads.cached(item.vehicleId))
+        _face = State(initialValue: CardFaceReads.cached(item.vehicleId))
+    }
+
     private enum PageID: Hashable {
         case photo(Int), location, analytics, listing
 
@@ -200,6 +217,7 @@ struct ExplorePagerCard: View {
     @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.rule
     @State private var showFrames = false
     @Environment(\.openURL) private var openURL
+    @AppStorage(ExploreSignalLog.uploadFlagKey) private var signalUpload = true
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.exploreCardBox) private var cardBox
     @Environment(\.displayScale) private var displayScale
@@ -258,17 +276,22 @@ struct ExplorePagerCard: View {
         }
         .padding(.horizontal, NukeSpace.lg)
         .onScrollVisibilityChange(threshold: 0.5) { visible in
-            if visible { began() } else { ended() }
+            tracker.inViewport = visible
+            updateExposure()
         }
-        .onDisappear { ended() }
+        .onDisappear { tracker.inViewport = false; ended() }
+        .onChange(of: signalUpload) { _, _ in ended(); updateExposure() }
         .onChange(of: selected) { _, now in selectionChanged(now) }
         .onChange(of: viewer) { _, _ in
+            ended()
+            updateExposure()
             followEpoch += 1; following = nil; followViewer = nil
             followNeedsCheck = false; followMessage = nil
             reelEpoch += 1; reel = nil; reelAsked = false; reelFailed = false
             selected = .photo(0)
         }
         .onChange(of: scenePhase) { _, phase in
+            updateExposure()
             guard phase != .active else { return }
             followEpoch += 1; following = nil; followViewer = nil
             if followBusy {
@@ -285,8 +308,16 @@ struct ExplorePagerCard: View {
         .sensoryFeedback(.selection, trigger: tick)
         .sensoryFeedback(.success, trigger: followTick)
         // The foil and the face are read once per car (batched across the feed), for every card shape.
-        .task(id: item.vehicleId) { foil = await CardFoilReads.recipe(item.vehicleId) }
-        .task(id: item.vehicleId) { face = await CardFaceReads.face(item.vehicleId) }
+        .task(id: item.vehicleId) {
+            // One pass for both reads, and no write when the seeded row is already the answer: a prefetched card
+            // draws once, a card that was not prefetched redraws once (not once per read).
+            async let f = CardFoilReads.recipe(item.vehicleId)
+            async let c = CardFaceReads.face(item.vehicleId)
+            let (recipe, printed) = await (f, c)
+            guard !Task.isCancelled else { return }
+            if foil != recipe { foil = recipe }
+            if face != printed { face = printed }
+        }
         .sheet(isPresented: $showFrames) {
             NavigationStack {
                 TradingCardGallery(print: cardPrint, photoURL: NukeImage.thumb(item.image, width: 1080))
@@ -932,7 +963,7 @@ struct ExplorePagerCard: View {
                 return
             }
             followTick += 1
-            record(.follow)
+            if actual { record(.follow) }
         } catch {
             guard current() else { return }
             following = nil; followNeedsCheck = true
@@ -1015,12 +1046,20 @@ struct ExplorePagerCard: View {
         if case .photo(let i) = selected { event.photoIndex = i }
         mutate?(&event)
         let final = event
-        Task { await ExploreSignalLog.shared.append(final) }
+        let owner = ExploreSignalLog.captureOwner(viewer: viewer)
+        let completesExposure = kind == .dwell || kind == .page || kind == .photo
+        let uploadOwner = completesExposure && owner != tracker.uploadOwner ? nil : owner
+        Task { await ExploreSignalLog.shared.append(final, uploadOwner: uploadOwner) }
+    }
+
+    private func updateExposure() {
+        if tracker.inViewport && scenePhase == .active { began() } else { ended() }
     }
 
     /// The card is more than half in view: one impression, and the pager's reach starts from where it is.
     private func began() {
         guard tracker.visibleSince == nil else { return }
+        tracker.uploadOwner = ExploreSignalLog.captureOwner(viewer: viewer)
         tracker.visibleSince = Date()
         tracker.maxPageIndex = pageIDs.firstIndex(of: selected) ?? 0
         tracker.maxPageKind = selected.kind

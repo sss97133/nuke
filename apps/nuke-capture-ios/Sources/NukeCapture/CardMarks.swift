@@ -22,7 +22,7 @@ enum CardZoneKey: String, CaseIterable {
     case state, name, figure, art, credit, move, move2, bar, counts, flavor, set
     case seller, title, cylinders, source, analysis, make
     case info, level, cost, mana, combo, pt, type
-    case engagement, specs
+    case engagement, specs, location, imprint
 }
 
 /// Where a tap on a zone goes. The photo pager's page bar and counter are not zones: they sit over the art with hit
@@ -40,6 +40,9 @@ enum CardZoneRoute: Equatable {
     case source
     /// The zone's own panel in place: the value, its rule row, its source and grade.
     case panel
+    /// The county sheet: the car's county on a small map and its folded numbers (card_county); the zone's panel when
+    /// the card has no sheet host or no vehicle.
+    case county
 }
 
 extension CardZoneKey {
@@ -51,8 +54,9 @@ extension CardZoneKey {
         case .analysis: return .why
         case .move2: return .clock
         case .source, .credit: return .source
+        case .location: return .county
         case .state, .figure, .bar, .counts, .flavor, .set, .seller, .title, .cylinders, .make, .info, .level, .cost,
-             .mana, .combo, .pt, .type, .engagement, .specs:
+             .mana, .combo, .pt, .type, .engagement, .specs, .imprint:
             return .panel
         }
     }
@@ -63,14 +67,15 @@ extension TradingCardFrame {
     /// asserts in DEBUG that nothing else prints.
     var printedZones: Set<CardZoneKey> {
         let specs: Set<CardZoneKey> = [.bar, .counts, .seller, .title, .cylinders]
-        let every: Set<CardZoneKey> = [.state, .name, .art, .move, .move2, .flavor, .set, .source, .analysis, .make]
+        let every: Set<CardZoneKey> = [.state, .name, .art, .move, .move2, .flavor, .set, .source, .analysis, .make,
+                                       .location, .imprint]
         switch self {
-        case .creature: return every.union(specs).union([.figure, .info, .credit])
-        case .battle: return every.union(specs).union([.figure, .cost, .combo])
-        case .stages: return every.union(specs).union([.level])
+        case .creature: return every.union(specs).union([.figure, .info, .credit, .engagement])
+        case .battle: return every.union(specs).union([.figure, .cost, .combo, .engagement])
+        case .stages: return every.union(specs).union([.level, .engagement])
         case .tech: return every.union(specs).union([.figure, .engagement, .specs])
         case .house: return every.union(specs)
-        case .arcane: return every.union(specs).union([.mana, .type, .pt])
+        case .arcane: return every.union(specs).union([.mana, .type, .pt, .engagement])
         }
     }
 }
@@ -319,7 +324,8 @@ extension CardKit {
     /// The make's wordmark; a tap opens the make zone.
     func makeMark(_ make: String, height: CGFloat, maxWidth: CGFloat) -> some View {
         // A make with no wordmark asset prints its name in the line's font: it shrinks to fit, never "Dat…".
-        zone("make", MakeIdentityView(make: make, height: mm(height), maxWidth: mm(maxWidth))
+        // The car's year picks the mark: a wordmark newer than the car is not printed on its card.
+        zone("make", MakeIdentityView(make: make, year: print.item.year, height: mm(height), maxWidth: mm(maxWidth))
             .lineLimit(1).minimumScaleFactor(0.4))
     }
 

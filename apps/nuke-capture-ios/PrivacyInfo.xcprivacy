@@ -11,9 +11,11 @@
                             gate and stored with each uploaded row.
     • Email Address       — sign-in credential (Supabase auth).
     • User ID             — Supabase user id keys storage paths and rows.
+    • Product Interaction — signed-in Explore views, opens and choices used
+                            for the person's private activity and Browse.
 
   All collection is linked to the user's identity (it lands in their own
-  account), used only for App Functionality, and NOT used for tracking.
+  account). Product Interaction also supports Product Personalization.
   No tracking domains, no third-party ad/analytics SDKs.
 
   Required-reason API: UserDefaults (CA92.1 — the app reads/writes only its
@@ -27,6 +29,19 @@
     <array/>
     <key>NSPrivacyCollectedDataTypes</key>
     <array>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeProductInteraction</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+                <string>NSPrivacyCollectedDataTypePurposeProductPersonalization</string>
+            </array>
+        </dict>
         <dict>
             <key>NSPrivacyCollectedDataType</key>
             <string>NSPrivacyCollectedDataTypePhotosorVideos</string>

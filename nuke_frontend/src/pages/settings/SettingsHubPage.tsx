@@ -21,6 +21,13 @@ interface SettingsSurface {
 
 const SURFACES: SettingsSurface[] = [
   {
+    path: '/settings/research',
+    label: 'Research activity',
+    description: 'See the vehicles you explored and manage your web history.',
+    group: 'Your account',
+    preload: () => import('./ResearchActivityPage'),
+  },
+  {
     path: '/capsule?tab=settings',
     label: 'Account',
     description: 'Profile, verification and account preferences.',

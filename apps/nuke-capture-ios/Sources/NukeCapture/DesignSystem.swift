@@ -183,9 +183,42 @@ extension View {
     /// Shimmer for a loading placeholder.
     func nukeShimmer() -> some View { modifier(NukeShimmer()) }
 
-    /// The standard card surface: soft fill, one corner radius, no hard edges.
+    /// The standard card surface: one corner radius, no hard edges. A soft fill by default; Liquid Glass on a
+    /// screen that sets `nukeSurfaceStyle` to `.glass`, so every card on that screen changes through this one
+    /// helper and none is restyled on its own.
     func nukeSurface(radius: CGFloat = NukeRadius.card) -> some View {
-        background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        modifier(NukeSurface(radius: radius))
+    }
+}
+
+/// How `nukeSurface` (and so `nukeCard`) draws on a screen.
+enum NukeSurfaceStyle: Equatable { case filled, glass }
+
+private struct NukeSurfaceStyleKey: EnvironmentKey {
+    static let defaultValue = NukeSurfaceStyle.filled
+}
+
+extension EnvironmentValues {
+    var nukeSurfaceStyle: NukeSurfaceStyle {
+        get { self[NukeSurfaceStyleKey.self] }
+        set { self[NukeSurfaceStyleKey.self] = newValue }
+    }
+}
+
+private struct NukeSurface: ViewModifier {
+    @Environment(\.nukeSurfaceStyle) private var style
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .filled:
+            content.background(Color(.secondarySystemGroupedBackground),
+                               in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        case .glass:
+            // The same glass the app's other controls use, in the card's own shape. Depth is the material's:
+            // no shadow is attached.
+            content.glassEffect(.regular, in: .rect(cornerRadius: radius))
+        }
     }
 }
 
@@ -376,7 +409,7 @@ struct NukePill: View {
 
 /// A source's hosted mark at pill height on a white rounded rectangle, never a circle: square marks
 /// (BaT's) carry their own white, and cropping them into a white disc cut the mark. VoiceOver reads
-/// the source's name; until the mark loads, or if it never does, the text pill shows instead.
+/// the source's name. Known venue artwork ships with the app and prints on the first frame.
 struct NukeSourceLogo: View {
     let url: URL
     let name: String
@@ -386,29 +419,80 @@ struct NukeSourceLogo: View {
     var plainFallback = false
 
     var body: some View {
-        CachedAsyncImage(url: url, maxPixel: 160) { image in
-            image.resizable().scaledToFit()
-                .frame(height: height)
-                .padding(.horizontal, height * 0.15)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
-        } placeholder: {
-            if plainFallback { Text(name).lineLimit(1) } else { NukePill(text: name) }
+        Group {
+            if let bundled = Self.bundledMark(url: url, name: name) {
+                artwork(Image(uiImage: bundled))
+            } else {
+                CachedAsyncImage(url: url, maxPixel: 160) { image in
+                    artwork(image)
+                } placeholder: {
+                    if plainFallback { Text(name).lineLimit(1) } else { NukePill(text: name) }
+                }
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(name))
+    }
+
+    static func bundledMark(url: URL, name: String) -> UIImage? {
+        guard url == VehicleFirstScreen.sourceMarkURL(label: name) else { return nil }
+        let file = url.deletingPathExtension().lastPathComponent
+        switch file {
+        case "bat", "cars-and-bids": return UIImage(named: file + "-listing-mark")
+        default: return UIImage(named: file)
+        }
+    }
+
+    private func artwork(_ image: Image) -> some View {
+        image.resizable().scaledToFit()
+            .frame(height: height)
+            .padding(.horizontal, height * 0.15)
+            .background(Color.white, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
     }
 }
 
 // MARK: Photos
 
 private struct NukePhotoWholeSubjectKey: EnvironmentKey { static let defaultValue = false }
+private struct NukePhotoMatteKey: EnvironmentKey { static let defaultValue: Color? = nil }
+private struct NukePhotoInsetKey: EnvironmentKey { static let defaultValue = EdgeInsets() }
 extension EnvironmentValues {
-    /// Card art (card_zone_doctrine 'art'): show the whole car. A photo wider than its box is fitted over a dimmed,
-    /// screened-back copy of itself instead of being cropped at the nose and tail; a taller photo still fills (it loses sky
-    /// and ground, not the car).
+    /// Card art (card_zone_doctrine 'art', photo_fit = 'fit'): the whole photo is drawn inside its box, centred, and
+    /// the card stock shows in what is left over. Nothing is cut off the car, whichever way the photo is longer than
+    /// the window. Off (everywhere outside a trading card), a photo fills its box.
     var nukePhotoWholeSubject: Bool {
         get { self[NukePhotoWholeSubjectKey.self] }
         set { self[NukePhotoWholeSubjectKey.self] = newValue }
+    }
+    /// The stock a fitted photo sits on (the card frame's own); nil leaves the photo's plain ground.
+    var nukePhotoMatte: Color? {
+        get { self[NukePhotoMatteKey.self] }
+        set { self[NukePhotoMatteKey.self] = newValue }
+    }
+    /// How far a card frame's own parts reach in over the photo's box (a bevel, a name plate, a slanted foot). A
+    /// whole-subject photo is drawn inside what is left, while its box, and so the stock and the foil printed over
+    /// it, still span the whole window. Zero everywhere else.
+    var nukePhotoInset: EdgeInsets {
+        get { self[NukePhotoInsetKey.self] }
+        set { self[NukePhotoInsetKey.self] = newValue }
+    }
+}
+
+/// Whether a photo is fitted or fills. A photo within `slack` of the box's shape fills it (a hairline of stock on two
+/// sides would read as a misprint, and it loses 3% a side at most); any other photo is fitted whole.
+enum NukePhotoFit {
+    static let slack: CGFloat = 1.06
+
+    /// `shot` and `box` are width over height.
+    static func fits(whole: Bool, shot: CGFloat, box: CGFloat) -> Bool {
+        guard whole, shot > 0, box > 0 else { return false }
+        return shot > box * slack || shot < box / slack
+    }
+
+    /// The part of a box a frame leaves open. An inset that would leave nothing is ignored.
+    static func open(_ size: CGSize, inset: EdgeInsets) -> CGSize {
+        let w = size.width - inset.leading - inset.trailing, h = size.height - inset.top - inset.bottom
+        return w > 1 && h > 1 ? CGSize(width: w, height: h) : size
     }
 }
 
@@ -420,6 +504,8 @@ struct NukePhoto: View {
     var emptyIcon = "car.side"
     @State private var image: UIImage?
     @Environment(\.nukePhotoWholeSubject) private var wholeSubject
+    @Environment(\.nukePhotoMatte) private var matte
+    @Environment(\.nukePhotoInset) private var inset
     @State private var loadedURL: URL?
     @State private var failedURL: URL?
 
@@ -452,22 +538,23 @@ struct NukePhoto: View {
                     }
                 } else if let url, loadedURL == url, let image {
                     GeometryReader { g in
-                        let box = g.size.width / max(g.size.height, 1)
+                        // What the frame leaves open of the box; the whole box when the photo need not be whole.
+                        let open = wholeSubject ? NukePhotoFit.open(g.size, inset: inset) : g.size
+                        let edges = open == g.size ? EdgeInsets() : inset
                         let shot = image.size.width / max(image.size.height, 1)
-                        if wholeSubject, shot > box * 1.06 {
-                            ZStack {
-                                // The same photo, filled and screened back, behind the fitted one: the window reads
-                                // as one photo, and the car is whole.
-                                Image(uiImage: image).resizable().scaledToFill()
-                                    .frame(width: g.size.width, height: g.size.height).clipped()
-                                    .opacity(0.28)
+                        ZStack {
+                            // The card's stock across the whole box, then the photo in the open part of it.
+                            if wholeSubject, let matte { matte }
+                            let box = open.width / max(open.height, 1)
+                            if NukePhotoFit.fits(whole: wholeSubject, shot: shot, box: box) {
                                 Image(uiImage: image).resizable().scaledToFit()
+                                    .frame(width: open.width, height: open.height).padding(edges)
+                            } else {
+                                Image(uiImage: image).resizable().scaledToFill()
+                                    .frame(width: open.width, height: open.height).clipped().padding(edges)
                             }
-                            .frame(width: g.size.width, height: g.size.height)
-                        } else {
-                            Image(uiImage: image).resizable().scaledToFill()
-                                .frame(width: g.size.width, height: g.size.height).clipped()
                         }
+                        .frame(width: g.size.width, height: g.size.height)
                     }
                     .accessibilityLabel("Photo")
                     .accessibilityIdentifier("nuke-photo-loaded")

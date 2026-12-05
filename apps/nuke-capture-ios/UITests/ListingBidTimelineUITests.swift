@@ -11,7 +11,9 @@ final class ListingBidTimelineUITests: XCTestCase {
 
     private func open(_ mode: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor", "-explore.signals.upload", "NO"]
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor",
+                               "-explore.tuning.v1", "reset", "-explore.preferences.v1", "reset",
+                               "-explore.signals.upload", "NO"]
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "social-browse",
                                  "NUKE_FIXTURE_BID_TIMELINE": mode]
         app.launch()

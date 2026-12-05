@@ -19,9 +19,10 @@ enum ProviderFixtures {
                                      "specialty_eras":["1973-1987"],"years_experience":12}]},
          "capabilities":{"items":[
            {"actor_id":"a1","capability_type":"engine_rebuild","complexity_tier":"advanced","evidence_count":14,
-            "first_demonstrated":"2025-04-02","last_demonstrated":"2026-09-30","basis_ids_recorded":0},
+            "first_demonstrated":"2025-04-02","last_demonstrated":"2026-09-30","derivation":"evidence_fold",
+            "strength":"direct","basis_counts":{"direct":2,"corroborating":12,"against":1},"basis_ids_recorded":15},
            {"actor_id":"a1","capability_type":"exhaust_fabrication","complexity_tier":null,"evidence_count":1,
-            "first_demonstrated":"2026-06-01","last_demonstrated":"2026-06-01","basis_ids_recorded":0},
+            "first_demonstrated":"2026-06-01","last_demonstrated":"2026-06-01","derivation":"legacy_hand_entered","basis_ids_recorded":0},
            {"broken":"row"}],
            "basis":"evidence-derived capability records of the subject's actor(s); self-claims are never counted here"},
          "tools":{"seen_in_frame":{"occurrences":312,"frames_analyzed":420,"frames_with_tools":181,

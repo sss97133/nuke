@@ -17,6 +17,10 @@ final class ProviderProfileTests: XCTestCase {
         XCTAssertEqual(p.subject?.place, "Fixture City, NV")
         XCTAssertEqual(p.capabilities.count, 2)                                 // a broken row is skipped
         XCTAssertEqual(p.capabilities[0].evidenceCount, 14)
+        XCTAssertTrue(p.capabilities[0].hasEvidenceBasis)
+        XCTAssertEqual(p.capabilities[0].basisLabel, "2 direct · 12 corroborating · 1 conflicting · last shown Sep 30, 2026")
+        XCTAssertFalse(p.capabilities[1].hasEvidenceBasis)
+        XCTAssertEqual(p.capabilities[1].basisLabel, "Hand-entered · basis unavailable")
         XCTAssertEqual(p.tools?.seenInFrame?.occurrences, 312)
         XCTAssertEqual(p.tools?.seenInFrame?.topLabels.first?.label, "floor jack")
         XCTAssertEqual(p.tools?.supportingAttestations, 0)

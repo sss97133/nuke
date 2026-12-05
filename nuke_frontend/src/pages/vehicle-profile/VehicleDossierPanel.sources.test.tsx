@@ -235,3 +235,19 @@ it('a claims reader that returns nothing renders no box, so no empty-claims note
   const box = host.querySelector('[aria-label="Structured source claims"]') as HTMLElement | null;
   expect(box === null || box.hidden).toBe(true);
 });
+
+it('opens the retained transmission on a populated token row and preserves its separate line items', async () => {
+  const stored = record();
+  Object.assign(stored.retained_record.attributes.transmission, { value: 'Automatic 4-Speed', value_status: 'retained_record_value' });
+  state.rpc.mockImplementation((_name, args) => ({ abortSignal: async () => response(args.p_include_typed_claims ? page([]) : stored) }));
+  const inspect = vi.fn();
+  const tokenItems = { transmission: [{ key: 'transmission.current.case_casting', facet: 'current', value: 'C-0001',
+    unit: null, status: 'reading', sources: [], rule: null, equation: null, needed: null }] };
+  await act(async () => root.render(<MemoryRouter><StructuredProfileData vehicleId={VEHICLE} tokenItems={tokenItems as any}
+    onInspect={inspect} /></MemoryRouter>));
+  const row = host.querySelector('[data-record-field="transmission"]')!;
+  expect(row.textContent).toContain('C-0001');
+  expect(inspect).not.toHaveBeenCalled();
+  await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label="Inspect recorded transmission sources"]')!.click());
+  expect(inspect).toHaveBeenCalledExactlyOnceWith('transmission', 'Transmission', 'Automatic 4-Speed');
+});

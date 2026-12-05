@@ -59,7 +59,7 @@ const applyPredicates = (values, q) => {
 
 function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], vin = [], vinLookup = null, vinLookupError = false, deep = [], fuzzy = [], parents = [], missingIds = [], tags = [], owned = [],
   rankedError = () => false, enrichmentError = () => false, directError = false, ilikeError = false,
-  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false, region = null } = {}) {
+  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false, region = null, urlIds = null } = {}) {
   const calls = [], allVehicles = new Map([...ranked, ...direct, ...ilike, ...year, ...vin, ...owned,
     ...deep.map(v => ({ ...v, id: v.vehicle_id })), ...fuzzy.map(v => ({ ...v, id: v.vehicle_id })), ...parents].map(v => [v.id, v]));
   for (const id of missingIds) allVehicles.delete(id);
@@ -104,6 +104,8 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
         : { data: vinLookup ?? vin.filter(v => v.is_public === true && !v.deleted_at
           && String(v.vin).trim().toUpperCase() === args.p_vin.trim().toUpperCase()).slice(0, 5).map(v => ({ id: v.id })) };
       if (name === 'search_vehicles_region') return region ? region(args) : { data: null, error: { code: '22023', message: 'no point for city' } };
+      // listing_url_vehicle_ids: absent (as before its migration) unless a fixture names its answer
+      if (name === 'listing_url_vehicle_ids') return urlIds ? urlIds(args) : { data: null, error: { code: 'PGRST202', message: 'not found' } };
       if (name === 'search_vehicles_deep') return { data: deep };
       if (name === 'search_vehicles_fuzzy') return { data: fuzzy };
       if (name === 'expand_search_query') {
@@ -461,6 +463,25 @@ test('a link to a private, deleted or unknown listing opens nothing and routes t
   assert.match(r.ai_suggestion, /extraction/);
   const unknown = await edgeFixture().search({ query: 'https://carsandbids.com/auctions/none' });
   assert.deepEqual(unknown.results, []);
+});
+test('a pasted Craigslist post page opens the vehicles its post id names, through the public filter, reader order kept', async () => {
+  const pasted = 'https://lasvegas.craigslist.org/cto/d/las-vegas-1972-chevy-k10/8010914250.html';
+  const first = { ...row(11), listing_url: 'https://craigslist.org/view/d/las-vegas-1972-chevy-k10/abc' };
+  const twin = { ...row(12), listing_url: null }, hidden = { ...row(13), is_public: false };
+  const f = edgeFixture({ parents: [twin, first, hidden], urlIds: args => ({ data: args.p_url === pasted
+    ? [first, twin, hidden].map(v => ({ vehicle_id: v.id, matched_by: 'craigslist_post_id' })) : [] }) });
+  const r = await f.search({ query: pasted });
+  assert.equal(r.status, 200);assert.equal(r.query_type, 'url');
+  assert.deepEqual(r.results.map(v => v.id), [first.id, twin.id]);
+  assert.equal(r.ai_suggestion, undefined);
+  assert.deepEqual(f.calls.find(c => c.rpc === 'listing_url_vehicle_ids').args, { p_url: pasted });
+  const q = f.calls.find(c => c.table === 'vehicles' && c.ops.some(op => op[0] === 'in' && op[1] === 'id'));
+  assert.ok(q.ops.some(op => op[0] === 'eq' && op[1] === 'is_public' && op[2] === true), 'public filter applied');
+  assert.ok(!f.calls.some(c => c.table === 'vehicles' && c.ops.some(op => op[0] === 'in' && op[1] === 'listing_url')));
+  const miss = await edgeFixture({ parents: [first], urlIds: () => ({ data: [] }) })
+    .search({ query: 'https://lasvegas.craigslist.org/cto/d/x/1000000001.html' });
+  assert.deepEqual(miss.results, []);
+  assert.match(miss.ai_suggestion, /extraction/);
 });
 test('VIN search reuses indexed locator and current rows without an exact ILIKE scan', async () => {
   const vin = '1HGCM82633A004352', vehicle = { ...row(7), vin: ' 1hgcm82633a004352 ' };

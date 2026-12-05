@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getLightboxImageUrl } from './imageOptimizer';
+import { getLightboxImageUrl, optimizeImageUrl } from './imageOptimizer';
 
 describe('lightbox capture display', () => {
   it.each(['HEIC', 'heif'])('renders a public %s capture without cropping either dimension', extension => {
@@ -19,5 +19,16 @@ describe('lightbox capture display', () => {
     '/photos/photo.HEIC',
   ])('preserves already displayable, private and external source %s', source => {
     expect(getLightboxImageUrl(source)).toBe(source);
+  });
+});
+
+describe('card-size resize by host', () => {
+  it.each([
+    ['https://bringatrailer.com/wp-content/uploads/2024/01/a.jpg?fit=940%2C627', 'https://bringatrailer.com/wp-content/uploads/2024/01/a.jpg?w=600'],
+    ['https://assets.basta.app/accounts/synthetic/images/synthetic-id', 'https://assets.basta.app/accounts/synthetic/images/synthetic-id?width=600'],
+    ['https://images.test/photo.jpg', 'https://images.test/photo.jpg'],
+    ['https://assets.basta.app.untrusted.test/images/a', 'https://assets.basta.app.untrusted.test/images/a'],
+  ])('%s', (source, expected) => {
+    expect(optimizeImageUrl(source, 'medium')).toBe(expected);
   });
 });

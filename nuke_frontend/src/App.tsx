@@ -5,6 +5,7 @@ import { BrandingProvider } from './branding/BrandingContext';
 import ModeAutoController from './branding/ModeAutoController';
 import { AuthProvider } from './contexts/AuthContext';
 import { ViewerWorkspace } from './components/auth/ViewerWorkspace';
+import { ResearchVisitScope } from './hooks/useResearchProfileOpen';
 import { ToastProvider } from './components/ui/Toast';
 import { ToastProvider as OldToastProvider } from './hooks/useToast';
 import { UploadStatusProvider } from './contexts/UploadStatusContext';
@@ -26,7 +27,7 @@ const ProductPage = React.lazy(() => import('./pages/landing/ProductPage'));
 const WorkingConceptFolio = React.lazy(() => import('./pages/vehicle-profile/WorkingConceptFolio'));
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 const conceptAddress = new RegExp('^/vehicle/(' + uuid + ')/?#working-concept-(' + uuid + ')$', 'i');
-const OneMap = React.lazy(() => import('./components/map/OneMap'));
+const MapHome = React.lazy(() => import('./components/map/MapHome'));
 const VehicleShowcase = React.lazy(() => import('./pages/showcase/VehicleShowcase'));
 const DeckPage = React.lazy(() => import('./pages/DeckPage'));
 // A shared harness is the same current schedule; never regenerate it from manifest defaults.
@@ -98,7 +99,7 @@ function RoutedApp() {
           <Route path="/" element={<HomeGate />} />
           <Route path="/products/:slug" element={<Suspense fallback={LazyFallback}><ProductPage /></Suspense>} />
           {/* One map: new listings per county. /atlas was the point map; it now opens the same map. */}
-          <Route path="/map" element={<Suspense fallback={LazyFallback}><div style={{ position: 'fixed', inset: 0 }}><OneMap /></div></Suspense>} />
+          <Route path="/map" element={<Suspense fallback={LazyFallback}><div style={{ position: 'fixed', inset: 0 }}><MapHome /></div></Suspense>} />
           <Route path="/atlas" element={<Navigate to="/map" replace />} />
           <Route path="/showcase" element={<Suspense fallback={LazyFallback}><VehicleShowcase /></Suspense>} />
           <Route path="/showcase/:vehicleId" element={<Suspense fallback={LazyFallback}><VehicleShowcase /></Suspense>} />
@@ -141,9 +142,9 @@ export default function App() {
         <OldToastProvider>
           <UploadStatusProvider>
             <Router>
-              <ViewerWorkspace fallback={LazyFallback}>
+              <ResearchVisitScope><ViewerWorkspace fallback={LazyFallback}>
                 <RoutedApp />
-              </ViewerWorkspace>
+              </ViewerWorkspace></ResearchVisitScope>
             </Router>
           </UploadStatusProvider>
 

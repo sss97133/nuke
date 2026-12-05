@@ -331,9 +331,11 @@ enum FixtureBackend {
         // The sources behind a labor segment (LaborSegmentSourcesBlock): a STABLE reader.
         "vehicle_labor_segment_sources",
         // The card face (20261202214000_card_frames.sql): a STABLE reader.
-        "vehicle_card_face",
+        "vehicle_card_face", "card_print_credit",
         // The card's engagement row (20261204141500) and cohort, cabinet and dress (20261204143000): STABLE readers.
         "card_lot_engagement", "card_cohort",
+        // The feed's cabinets and the card's county (20261204203500): STABLE readers.
+        "card_cabinets", "card_county",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that
@@ -391,6 +393,11 @@ enum FixtureBackend {
     static func respond(_ request: URLRequest) -> (Int, Data) {
         guard let url = request.url, url.host == baseURL.host else { return (404, Data()) }
         let path = url.path
+        if scenario == "listing-venue",
+           let key = ProcessInfo.processInfo.environment["NUKE_FIXTURE_LISTING_VENUE"],
+           let sample = CardListingVenueFixture(rawValue: key), let response = sample.response(path: path) {
+            return response
+        }
         if scenario.hasPrefix("zip-area-"), path == "/functions/v1/map-vehicles" { return zipAreaPage(request) }
         if scenario == "zip-search-controls", path == "/functions/v1/map-vehicles" {
             guard let data = FixtureURLProtocol.body(of: request),
@@ -566,6 +573,7 @@ enum FixtureBackend {
         if path.hasPrefix("/rest/v1/rpc/") {
             let name = String(path.dropFirst("/rest/v1/rpc/".count))
             let args = (FixtureURLProtocol.body(of: request)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            if let response = CardProductionFixtures.reply(name, args) { return response }
             if scenario == "garage-cards", name == "get_my_garage_owner_corrections", args["p_user_id"] != nil {
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 guard items.contains(where: { $0.name == "id" && $0.value == "eq.00000000-0000-4000-8000-00000000d301" }) else {
@@ -621,6 +629,8 @@ enum FixtureBackend {
                 }
             }
             return ok(#"{"can_publish":false,"own_head":null,"proposals":[]}"#)
+        case "get_my_research_activity", "get_my_research_activity_detail":
+            return ResearchActivityFixtures.read(name, args: args)
         case "get_make_market_stats":
             // The card make panel's reader: listings, share sold (a fraction) and the most-listed models.
             return ok(#"{"make":"fixture","total_listings":42,"sell_through_pct":0.5,"median_price":20000,"avg_price":21000,"top_models":[{"model":"Coupe","count":30,"avg_price":22000},{"model":"Roadster","count":12,"avg_price":19000}]}"#)
@@ -761,10 +771,13 @@ enum FixtureBackend {
         case "get_vehicle_contribution_days_batch":
             // The garage cards' day reader: rows for the cards scenario, a successful empty answer elsewhere.
             return ok(scenario == "garage-cards" ? GarageCardFixtures.timelines() : "[]")
+        case "vehicle_sale_read" where scenario == "garage-cards" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_RETRY_SALE"] == "1":
+            return GarageCardFixtures.saleReadAfterRetry()
         case "vehicle_profile_read" where scenario == "garage-cards":
             return ok(GarageCardFixtures.profileRead(args["p_vehicle_id"] as? String ?? ""))
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)
         case "vehicle_statements": return ok("null")
+        case "card_print_credit": return CardImprintFixtures.receipt(args)
         case "vehicle_card_foil": return ok("[]")
         case "vehicle_card_face" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
             return ok(CardClaimsFixtures.faces(args["p_vehicle_ids"] as? [String] ?? []))
@@ -811,6 +824,7 @@ enum FixtureBackend {
         case "vehicle_work_orders_read":
             let access = scenario == "post-job" ? #""vehicle_access":{"role":"owner","can_post_work_request":true},"# : ""
             return ok(JobFixtures.vehicleWorkOrders.replacingOccurrences(of: #""viewer":{"#, with: #""viewer":{\#(access)"#))
+        case "vehicle_work_now_read": return ok(VehicleWorkNowFixtures.owner)
         case "work_order_job_path_read" where scenario == "work-pagination":
             guard args["p_work_order_id"] as? String == JobFixtures.workOrderId else {
                 return (400, Data(#"{"message":"wrong active job"}"#.utf8))
@@ -1101,7 +1115,9 @@ enum FixtureBackend {
     // MARK: Tables (PostgREST selects)
 
     private static func table(_ name: String) -> (Int, Data) {
+        if let result = CardProductionFixtures.reply(name, [:]) { return result }
         switch name {
+        case "card_frame_zones" where CardImprintFixtures.enabled: return ok(CardImprintFixtures.zone)
         case "card_frame_zones" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
             return ok(CardClaimsFixtures.zones)
         // No rows: the card prints its built-in copy of the five state marks (CardStateMarks.builtIn).

@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { useViewHistory } from '../hooks/useViewHistory';
 import { useSearch, type BrowseParams, type BrowseResult } from '../components/layout/hooks/useSearch';
 import SourceBrowse from './browse/SourceBrowse';
+import ResilientImage from '../components/images/ResilientImage';
 
 // ────────────────────────────────────────────────────────────
 // TYPES
@@ -568,18 +569,21 @@ const VehicleResultCard: React.FC<{ v: BrowseResult }> = ({ v }) => {
       onMouseEnter={e => (e.currentTarget.style.borderColor = '#000')}
       onMouseLeave={e => (e.currentTarget.style.borderColor = '#ebebeb')}
     >
+      {/* A real lazy <img> at card size: a CSS background fetched every card's full-size original
+          (BaT/Basta run to 8,000px) and decoded it on the raster path, which dropped scroll frames. */}
       <div style={{
         width: '100%',
         height: 120,
-        background: v.primary_image_url
-          ? `url(${v.primary_image_url}) center/cover`
-          : '#ebebeb',
+        position: 'relative',
+        background: '#ebebeb',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         borderBottom: '2px solid #ebebeb',
       }}>
-        {!v.primary_image_url && (
+        {v.primary_image_url ? (
+          <ResilientImage sources={[v.primary_image_url]} alt={title} objectFit="cover" optimizeSize="medium" />
+        ) : (
           <span style={{
             fontSize: 9,
             fontWeight: 700,

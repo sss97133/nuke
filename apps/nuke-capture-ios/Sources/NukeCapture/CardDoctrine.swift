@@ -29,11 +29,13 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
     let watchers: Int?
     let watchRate: Double?
     let pageBasis: String?
+    /// When the venue page's views and watchers were read (the reader's page_read_at).
+    var pageReadAt: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case vehicleId = "vehicle_id", bids, bids24h = "bids_24h", bidders, comments, comments24h = "comments_24h"
         case questions, sellerReplies = "seller_replies", lastPostedAt = "last_posted_at", threadReadAt = "thread_read_at"
-        case views, watchers, watchRate = "watch_rate", pageBasis = "page_basis"
+        case views, watchers, watchRate = "watch_rate", pageBasis = "page_basis", pageReadAt = "page_read_at"
     }
 
     /// The doctrine's absence rule: a lot with no thread rows and no page counts yields the row to the specs.
@@ -68,7 +70,10 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
 @MainActor
 enum CardEngagementReads {
     private static let reader = VehicleBatchRead<CardLotEngagement>(rpc: "card_lot_engagement") { $0.vehicleId }
-    static func row(_ vehicleId: UUID?) async -> CardLotEngagement? { await reader.row(vehicleId?.uuidString) }
+    /// `maxAge` is how old a cached row may be: an hour for a card, seconds for a screen following a live lot.
+    static func row(_ vehicleId: UUID?, maxAge: TimeInterval = 3600) async -> CardLotEngagement? {
+        await reader.row(vehicleId?.uuidString, maxAge: maxAge)
+    }
     static func prefetch(_ vehicleIds: [UUID]) { reader.prefetch(vehicleIds.map(\.uuidString)) }
 }
 
@@ -259,8 +264,10 @@ enum CardVenueInks {
         return hex.flatMap { Color(hex: $0) }  // native-first-allow: printed 63x88 card (ink from card_venue_inks rows)
     }
 
-    /// The rows of migration 20261204131500, value for value.
+    /// The registered inks, available on the first frame.
     nonisolated static let builtIn: [CardVenueInk] = [
+        .init(mark_file: "cars-and-bids", ink_hex: "#4AD291"),
+        .init(mark_file: "gr-auto-gallery", ink_hex: "#D24446"),
         .init(mark_file: "craigslist", ink_hex: "#8B12CB"),
         .init(mark_file: "facebook_marketplace", ink_hex: "#0866FE"),
         .init(mark_file: "ebay-motors", ink_hex: "#FCB401"),
@@ -326,14 +333,14 @@ enum CardDensity {
             ?? builtIn.steps[0]
     }
 
-    /// The rows of migrations 20261204131500 and 20261204150500, value for value.
+    /// Fallback for the registered density steps and the latest doctrine ranks.
     nonisolated static let builtIn = Rules(
         steps: [
             .init(step_key: "full", min_pt_per_mm: 4.6, max_density_rank: 9, compact_analysis: false),
             .init(step_key: "mid", min_pt_per_mm: 3.6, max_density_rank: 5, compact_analysis: false),
             .init(step_key: "thumb", min_pt_per_mm: 0, max_density_rank: 2, compact_analysis: true),
         ],
-        ranks: ["art": 1, "state": 1, "name": 1, "price": 1, "analysis": 2, "source": 2, "engagement": 3, "figure": 3,
+        ranks: ["art": 1, "state": 1, "name": 1, "price": 1, "source": 1, "analysis": 2, "engagement": 3, "figure": 3,
                 "make": 4, "location": 5, "specs": 6, "set": 7]
     )
 }
@@ -343,6 +350,54 @@ extension CardKit {
     var densityStep: CardDensityStep { CardDensity.step(u: u, in: density) }
     /// Whether a doctrine zone prints at this card's size (an unranked zone prints only on a full-size card).
     func prints(_ zone: String) -> Bool { (density.ranks[zone] ?? 9) <= densityStep.max_density_rank }
+}
+
+// MARK: Art (card_zone_doctrine.photo_fit)
+
+/// How the art zone lays a photo into its window: the art row's `photo_fit`. One cached read; the built-in copy
+/// (the row of migration 20261204190500) holds until the table answers or when the read fails.
+enum CardArtFit: String, Sendable {
+    /// The whole photo inside the window, centred, the card stock showing in what is left over.
+    case fit
+    /// The photo covers the window and what does not fit is cut off.
+    case fill
+
+    nonisolated static let builtIn: CardArtFit = .fit
+
+    /// The art row's value; nil when no art row states one this build knows.
+    nonisolated static func decode(_ rows: [Row]) -> CardArtFit? {
+        rows.first { $0.zone_key == "art" }?.photo_fit.flatMap(CardArtFit.init(rawValue:))
+    }
+
+    struct Row: Decodable, Sendable {
+        let zone_key: String
+        let photo_fit: String?
+    }
+
+    @MainActor private(set) static var table: CardArtFit?
+    @MainActor private static var loading: Task<CardArtFit?, Never>?
+
+    @MainActor static func load() async -> CardArtFit {
+        if let table { return table }
+        if let loading { return await loading.value ?? builtIn }
+        let t = Task { () -> CardArtFit? in
+            let rows: [Row]? = try? await SupabaseService.client.from("card_zone_doctrine")
+                .select("zone_key,photo_fit").eq("zone_key", value: "art").execute().value
+            return decode(rows ?? [])
+        }
+        loading = t
+        let read = await t.value
+        loading = nil
+        if let read { table = read }
+        return table ?? builtIn
+    }
+}
+
+extension View {
+    /// The card's art slot: the photos in it are laid in the way the art zone's doctrine says, on the frame's stock.
+    func cardArt(_ fit: CardArtFit, stock: Color) -> some View {
+        environment(\.nukePhotoWholeSubject, fit == .fit).environment(\.nukePhotoMatte, stock)
+    }
 }
 
 // MARK: Cohort (card_cohort: the set the data places the car in, its cabinet and its earned dress)
