@@ -85,13 +85,13 @@ export async function editSavedVehicle(userId: string, row: SavedRow, notes: str
   const changed = (['notes', 'collection_name'] as const).filter((key) => (row[key] ?? null) !== values[key]);
   if (!changed.length) return;
   const patch = Object.fromEntries(changed.map((key) => [key, values[key]]));
-  let update = supabase.from('user_vehicle_preferences').update(patch).eq('user_id', userId)
+  const update = supabase.from('user_vehicle_preferences').update(patch).eq('user_id', userId)
     .eq('vehicle_id', row.vehicle_id).eq('is_favorite', true);
-  for (const key of changed) {
-    const before = row[key];
-    update = before == null ? update.is(key, null) : update.eq(key, before);
-  }
-  const { data, error } = await update.select('vehicle_id').maybeSingle();
+  // Compare the row version. Private notes and collection names belong only in the request body.
+  const current = row.updated_at == null
+    ? update.is('updated_at', null)
+    : update.eq('updated_at', row.updated_at);
+  const { data, error } = await current.select('vehicle_id').maybeSingle();
   if (error) throw error;
   if (!data) throw new Error('This save changed. Reopen the notes to review the latest values.');
 }

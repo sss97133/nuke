@@ -84,6 +84,7 @@ test('save, edit a plan, retain an imported discovery and remove only the explic
   const { ctx, page } = await open(owner);
   const writes = [];
   let isFavorite = false, refuseOnce = true, notes = null, collection = null;
+  let version = '2026-11-29T19:00:00Z';
   const rowId = '00000000-0000-4000-8000-000000000043';
   const reply = (route, data, total) =>
     route.fulfill({
@@ -119,8 +120,9 @@ test('save, edit a plan, retain an imported discovery and remove only the explic
         }
         assert.equal(q.get('vehicle_id'), 'eq.' + car.id);
         assert.equal(q.get('is_favorite'), 'eq.true');
-        assert.equal(q.get('notes'), 'is.null');
-        assert.equal(q.get('collection_name'), 'is.null');
+        assert.equal(q.has('notes'), false);
+        assert.equal(q.has('collection_name'), false);
+        if (q.get('updated_at') !== 'eq.' + version) return reply(route, null);
         ({ notes, collection_name: collection } = body);
         writes.push('details');
         return reply(route, { vehicle_id: car.id });
@@ -137,7 +139,7 @@ test('save, edit a plan, retain an imported discovery and remove only the explic
             vehicles: car,
             notes,
             collection_name: collection,
-            updated_at: '2026-11-29T19:00:00Z',
+            updated_at: version,
           }]
           : [],
         isFavorite ? 1 : 0,
@@ -172,6 +174,16 @@ test('save, edit a plan, retain an imported discovery and remove only the explic
     await page.getByRole('link', { name: 'Favorites', exact: true }).click();
     await page.getByRole('heading', { name: '1 favorite', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Edit details' }).click();
+    await page.getByLabel('Notes and plans').fill('Earlier draft');
+    // A separate session saved a new plan while the editor was open.
+    notes = 'Check the frame';
+    version = '2026-11-29T20:00:00Z';
+    await page.getByRole('button', { name: 'Save details' }).click();
+    await page.getByRole('alert').filter({ hasText: 'This save changed' }).waitFor();
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByText('Check the frame', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Edit details' }).click();
+    assert.equal(await page.getByLabel('Notes and plans').inputValue(), notes);
     await page.getByLabel('Notes and plans').fill('Keep the original finish. Inspect the frame first.');
     await page.getByLabel('Collection', { exact: true }).fill('Acquisition candidates');
     await page.getByRole('button', { name: 'Save details' }).click();
