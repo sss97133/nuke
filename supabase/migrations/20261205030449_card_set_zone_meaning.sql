@@ -6,3 +6,8 @@ SET conversion = 'The catalogue number locates this vehicle among recorded examp
     reasoning = 'Open the source to see the model year, trim, body or region it counted. Other figures remain available with their scope. A numbered physical print has its own issuer receipt.',
     run_id = 'card-set-zone-meaning-20261205'
 WHERE zone_key='set' AND frame_key IN ('*','creature') AND retired_at IS NULL;
+
+UPDATE public.card_zone_doctrine
+SET rule = 'The cohort supplies its cabinet and observed group. The catalogue number comes from the recorded make/model family. Only the selected scoped production source earns a production symbol. Tapping opens the underlying count, other sources and the reason each applies or is withheld.',
+    run_id = 'card-set-zone-meaning-20261205'
+WHERE zone_key='set' AND retired_at IS NULL;
