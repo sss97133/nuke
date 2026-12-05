@@ -82,7 +82,16 @@ create index if not exists nameplate_assets_lookup
 
 alter table public.nameplate_assets enable row level security;
 revoke all on public.nameplate_assets from anon, authenticated;
-grant select on public.nameplate_assets to anon, authenticated;
+-- Public read is column-scoped on purpose: source_image_id is a photo
+-- key (a subject key to the PII guardrail) and source_note is reviewer
+-- provenance; both stay service-role only. The app renders asset_path
+-- and never needs the witness key. The table-level read policy below
+-- is covered for source_image_id in
+-- scripts/guardrails/pii-exposure-allowlist.json.
+grant select (id, make, model, series, trim, year_from, year_to,
+              kind, variant, asset_path, verification_status,
+              priority, created_at, updated_at)
+  on public.nameplate_assets to anon, authenticated;
 drop policy if exists nameplate_assets_read on public.nameplate_assets;
 create policy nameplate_assets_read on public.nameplate_assets
   for select to anon, authenticated using (true);
