@@ -243,6 +243,15 @@ enum ItemText {
         return valued.first(where: \.lead) ?? valued.first(where: { $0.status == "established" }) ?? valued.first
     }
 
+    /// A canonical family can illustrate its explicitly recorded full model name,
+    /// but a similar prefix or a different source's alias cannot establish that link.
+    static func modelArtworkMatches(value: String, canonical: String, recorded: String?) -> Bool {
+        guard !canonical.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if value.caseInsensitiveCompare(canonical) == .orderedSame { return true }
+        guard let recorded, value.caseInsensitiveCompare(recorded) == .orderedSame else { return false }
+        return VehicleIdentity.modelSuffix(in: value, after: canonical) != nil
+    }
+
     /// The item's status on the app's one trust ladder. Nothing is proven from the read alone.
     static func rootStatus(_ status: String) -> RootStatus {
         switch status {
@@ -269,6 +278,7 @@ struct TokenItemsSheet: View {
     let drill: TokenDrill
     let carried: [FacetItem]
     let identity: VehicleIdentityArtwork.Subject
+    var recordedModel: String? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var loaded: [FacetItem]?
     @State private var loadFailed = false
@@ -292,29 +302,13 @@ struct TokenItemsSheet: View {
                         Text("Location evidence couldn’t be loaded.").foregroundStyle(.secondary)
                         Button("Try again") { Task { await loadLocation() } }.buttonStyle(.glass)
                     } else {
-                        identityMark
-                        if items.isEmpty {
-                            Text("No evidence is recorded here for \(drill.title).")
-                                .foregroundStyle(.secondary)
-                        }
-                        ForEach(Array(ItemText.groups(items).enumerated()), id: \.offset) { _, group in
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text(ItemText.facetTitle(group.facet))
-                                    .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                                ForEach(Array(group.items.enumerated()), id: \.offset) { index, item in
-                                    if index > 0 { Divider() }
-                                    TokenItemRow(item: item)
-                                }
+                        if ["make", "model"].contains(drill.dimension) {
+                            // Keep the read attached to visible content while artwork loads.
+                            VehicleIdentityArtworkReader(subject: identity) { art in
+                                evidenceContent(art)
                             }
-                        }
-                        if let claim = drill.claim {
-                            Button {
-                                claimDrill = ClaimDrill(title: drill.title, claim: claim, spec: drill.spec)
-                            } label: {
-                                Label("Inspect reported value", systemImage: "doc.text.magnifyingglass")
-                            }
-                            .buttonStyle(.glass)
-                            .accessibilityIdentifier("token-items-header-claim")
+                        } else {
+                            evidenceContent(.textOnly)
                         }
                     }
                 }
@@ -333,20 +327,50 @@ struct TokenItemsSheet: View {
         .sheet(item: $claimDrill) { d in ClaimSourceSheet(vehicleId: vehicleId, drill: d) }
     }
 
+    private func evidenceContent(_ art: VehicleIdentityArtwork) -> some View {
+        VStack(alignment: .leading, spacing: 24) {
+            identityMark(art)
+            if items.isEmpty {
+                Text("No evidence is recorded here for \(drill.title).")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(Array(ItemText.groups(items).enumerated()), id: \.offset) { _, group in
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(ItemText.facetTitle(group.facet))
+                        .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    ForEach(Array(group.items.enumerated()), id: \.offset) { index, item in
+                        if index > 0 { Divider() }
+                        TokenItemRow(item: item)
+                    }
+                }
+            }
+            if let claim = drill.claim {
+                Button {
+                    claimDrill = ClaimDrill(title: drill.title, claim: claim, spec: drill.spec)
+                } label: {
+                    Label("Inspect reported value", systemImage: "doc.text.magnifyingglass")
+                }
+                .buttonStyle(.glass)
+                .accessibilityIdentifier("token-items-header-claim")
+            }
+        }
+    }
+
     /// Show period artwork only for the current, unambiguous identity value.
-    @ViewBuilder private var identityMark: some View {
+    @ViewBuilder private func identityMark(_ art: VehicleIdentityArtwork) -> some View {
         if let head = ItemText.headline(items),
            let value = head.value?.string,
            ["make", "model"].contains(drill.dimension),
-           !items.contains(where: { $0.status == "conflict" }),
-           value.caseInsensitiveCompare((drill.dimension == "make" ? identity.make : identity.model) ?? "") == .orderedSame {
-            VehicleIdentityArtworkReader(subject: identity) { art in
-                if drill.dimension == "make", let mark = art.make, mark.names(value) {
-                    MakeIdentityView(make: value, year: identity.year, height: 36, maxWidth: 240, artwork: mark,
-                                     allowsBundledFallback: false)
-                } else if drill.dimension == "model", let mark = art.model, mark.names(value) {
-                    VehicleModelIdentityView(model: value, artwork: mark, height: 36)
-                }
+           !items.contains(where: { $0.status == "conflict" }) {
+            if drill.dimension == "make",
+               value.caseInsensitiveCompare(identity.make ?? "") == .orderedSame,
+               let mark = art.make, mark.names(value) {
+                MakeIdentityView(make: value, year: identity.year, height: 36, maxWidth: 240, artwork: mark,
+                                 allowsBundledFallback: false)
+            } else if drill.dimension == "model", let model = identity.model,
+                      ItemText.modelArtworkMatches(value: value, canonical: model, recorded: recordedModel),
+                      let mark = art.model, mark.names(model) {
+                VehicleModelIdentityView(model: model, artwork: mark, height: 36, title: value)
             }
         }
     }

@@ -447,7 +447,9 @@ struct ProfileHeaderBlock: View {
         .sheet(item: $tokenDrill) { d in
             TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: read.masthead?.tokenItems[d.dimension] ?? [],
                             identity: .init(vehicleID: vehicleId, year: read.masthead?.year,
-                                            make: read.masthead?.make, model: read.masthead?.model))
+                                            make: read.masthead?.make,
+                                            model: read.masthead?.identity_source.normalized_model ?? read.masthead?.model),
+                            recordedModel: read.masthead?.model)
         }
     }
 

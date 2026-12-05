@@ -7,6 +7,17 @@ import XCTest
 @testable import NukeCapture
 
 final class TokenItemsTests: XCTestCase {
+    func testModelArtworkRequiresCanonicalFamilyOrItsRecordedWholeWordSuffix() {
+        XCTAssertTrue(ItemText.modelArtworkMatches(value: "Corvette", canonical: "Corvette", recorded: nil))
+        XCTAssertTrue(ItemText.modelArtworkMatches(value: "Corvette Sting Ray", canonical: "Corvette", recorded: "Corvette Sting Ray"))
+        XCTAssertTrue(ItemText.modelArtworkMatches(value: "K10 SWB", canonical: "K10", recorded: "K10 SWB"))
+        XCTAssertFalse(ItemText.modelArtworkMatches(value: "Corvette Sting Ray", canonical: "Corvette", recorded: "Corvette Coupe"))
+        XCTAssertFalse(ItemText.modelArtworkMatches(value: "Corvette Sting Ray", canonical: "Corvette", recorded: nil))
+        XCTAssertFalse(ItemText.modelArtworkMatches(value: "K10 SWB", canonical: "K1", recorded: "K10 SWB"))
+        XCTAssertFalse(ItemText.modelArtworkMatches(value: "Sting Ray", canonical: "Corvette", recorded: "Sting Ray"))
+        XCTAssertFalse(ItemText.modelArtworkMatches(value: "", canonical: "", recorded: ""))
+    }
+
     // The fixtures' clocks are midnight UTC; the days below are the UTC days. The viewer's-zone case is in LaborAppraisalTests.
     private var zone: TimeZone!
     override func setUp() { super.setUp(); zone = ProfileClock.timeZone; ProfileClock.timeZone = TimeZone(identifier: "UTC")! }
