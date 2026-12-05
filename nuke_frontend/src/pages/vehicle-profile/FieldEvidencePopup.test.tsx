@@ -325,3 +325,19 @@ it('says a withheld field is private, in both presentations, and never reports m
   fixture.provenance = { isLoading: false, data: { ...withheld, field: null, withheld_reason: 'field_not_recognized' } };
   expect(render()).toContain('This record has no field by that name.');
 });
+
+it('shows the reported field, publisher and saved date from separate eBay listings', () => {
+  const base = { value: 'Automatic 4-Speed', source_slug: 'ebay_motors', source_value: null, content: '@font-face { font-display: optional; }',
+    ingested_at: '2026-12-03T10:45:48Z', source_url: 'https://www.ebay.com/itm/267862067471', id: 'first' };
+  fixture.provenance.data.observations = [base, { ...base, id: 'repeat' },
+    { ...base, id: 'second', source_url: 'https://www.ebay.com/itm/267855024964' }];
+  const html = renderToStaticMarkup(<FieldEvidencePopup vehicleId="vehicle" field="transmission" label="Transmission" value="Automatic"
+    presentation="citations" />);
+  expect(html.match(/Automatic 4-Speed/g)).toHaveLength(2);
+  expect(html).toContain('eBay Motors');
+  expect(html).toContain('source-logos/ebay_motors.png');
+  expect(html).toContain('2026-12-03T10:45:48Z');
+  expect(html).toContain('2 captures of this report');
+  expect(html).toContain('https://www.ebay.com/itm/267855024964');
+  expect(html).not.toContain('@font-face');
+});

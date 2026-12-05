@@ -167,6 +167,16 @@
 .field-citations small, .field-citations__note { color: var(--text-secondary); font-size: var(--text-caption); }
 .field-citations a { display: inline-flex; align-items: center; min-height: 44px; margin-right: 16px; color: var(--link); }
 .field-citations blockquote { margin: 0 0 8px; white-space: pre-wrap; }
+.field-citations .field-citations__report { padding: 14px 16px; }
+.field-citations__report header, .field-citations__report header strong, .field-citations__actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px;
+}
+.field-citations__report header { justify-content: space-between; }
+.field-citations__report header img { width: auto; max-width: 44px; height: 20px; object-fit: contain; }
+.field-citations .field-citations__reported-value { font-size: var(--text-headline); font-weight: 650; margin: 10px 0 0; }
+.field-citations__actions { gap: 0 18px; }
+.field-citations__actions a { margin: 0; }
+
 .field-correction-receipt { padding: 16px; margin-bottom: 20px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .field-correction-receipt h3 { margin: 16px 0 4px; font-size: var(--text-body); }
 .field-correction-receipt table { width: 100%; border-collapse: collapse; font-size: var(--text-callout); }
