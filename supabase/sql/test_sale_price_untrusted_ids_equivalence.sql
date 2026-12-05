@@ -18,7 +18,7 @@ CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(
 CREATE TYPE public.source_trust_t AS ENUM ('normal', 'low');
 CREATE TABLE public.vehicle_event_trust (event_id uuid NOT NULL, run_id text NOT NULL, writer text NOT NULL DEFAULT 'w',
   trust public.source_trust_t NOT NULL, retired_at timestamptz, PRIMARY KEY (event_id, run_id));
-CREATE TABLE public.vehicle_sale_price_untrusted_marks (id bigserial PRIMARY KEY, vehicle_id uuid NOT NULL, sale_price numeric NOT NULL,
+CREATE TABLE public.vehicle_sale_price_untrusted_marks (id bigserial PRIMARY KEY, vehicle_id uuid NOT NULL REFERENCES public.vehicles (id), sale_price numeric NOT NULL,
   reason text NOT NULL DEFAULT 'r', run_id text NOT NULL DEFAULT 'r', retired_at timestamptz);
 CREATE FUNCTION public.vehicle_event_low_trust(p_event_id uuid) RETURNS boolean LANGUAGE sql STABLE AS $f$
   select exists (select 1 from public.vehicle_event_trust t where t.event_id = p_event_id and t.retired_at is null and t.trust = 'low') $f$;
