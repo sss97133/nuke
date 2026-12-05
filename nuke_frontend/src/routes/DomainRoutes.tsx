@@ -108,6 +108,7 @@ const SellDashboard = React.lazy(() => import('../pages/SellDashboard'));
 const TeamInbox = React.lazy(() => import('../pages/TeamInbox'));
 
 const SettingsHubPage = React.lazy(() => import('../pages/settings/SettingsHubPage'));
+const ResearchActivityPage = React.lazy(() => import('../pages/settings/ResearchActivityPage'));
 const ConnectedInstagram = React.lazy(() => import('../pages/ConnectedInstagram'));
 const ApiKeysPage = React.lazy(() => import('../pages/settings/ApiKeysPage'));
 const AIAccessPage = React.lazy(() => import('../pages/settings/AIAccessPage'));
@@ -345,6 +346,7 @@ export const DomainRoutes = () => {
           {/* Settings (protected) */}
           <Route element={<ProtectedRoute />}>
             <Route path="/settings" element={<SettingsHubPage />} />
+            <Route path="/settings/research" element={<ResearchActivityPage />} />
             {/* Where instagram-connect's callback returns: the connected card, OK back to Settings. */}
             <Route path="/connected/instagram" element={<ConnectedInstagram />} />
             <Route path="/settings/api-keys" element={<ApiKeysPage />} />

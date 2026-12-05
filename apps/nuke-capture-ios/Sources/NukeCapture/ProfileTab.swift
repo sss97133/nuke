@@ -392,6 +392,12 @@ struct ProfileView: View {
                 } label: {
                     Label("Saved vehicles", systemImage: "bookmark")
                 }
+                NavigationLink {
+                    ResearchActivityView(accountID: userId)
+                } label: {
+                    Label("Research activity", systemImage: "chart.bar.xaxis")
+                }
+                .accessibilityIdentifier("profile.research")
             }
 
             // LIVE NOW — the owner's own live auction, joined from listing_exports to the

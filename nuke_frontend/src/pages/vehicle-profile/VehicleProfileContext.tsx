@@ -14,6 +14,7 @@ import { readCachedSession } from '../../utils/cachedSession';
 import { useVehiclePermissions } from '../../hooks/useVehiclePermissions';
 import { useAdminAccess } from '../../hooks/useAdminAccess';
 import { useViewHistory } from '../../hooks/useViewHistory';
+import { useResearchProfileOpen } from '../../hooks/useResearchProfileOpen';
 import { auctionSourceUrlVariants, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult } from './buildAuctionPulse';
 import { loadVehicleImpl, selectBestHeroImage, type RpcLoadResult, type TimelineReadState } from './loadVehicleData';
 import { isPromoGraphic } from './imageFilterUtils';
@@ -569,6 +570,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
   }, []);
 
   // ── View history tracking ──
+  useResearchProfileOpen(vehicle?.is_public === true && !vehicle.deleted_at && !vehicle.merged_into_vehicle_id ? vehicle.id : null);
   const { recordView: _recordView, endView: _endView } = useViewHistory();
   useEffect(() => {
     if (!vehicleId) return;

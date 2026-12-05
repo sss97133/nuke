@@ -5,6 +5,7 @@ import { BrandingProvider } from './branding/BrandingContext';
 import ModeAutoController from './branding/ModeAutoController';
 import { AuthProvider } from './contexts/AuthContext';
 import { ViewerWorkspace } from './components/auth/ViewerWorkspace';
+import { ResearchVisitScope } from './hooks/useResearchProfileOpen';
 import { ToastProvider } from './components/ui/Toast';
 import { ToastProvider as OldToastProvider } from './hooks/useToast';
 import { UploadStatusProvider } from './contexts/UploadStatusContext';
@@ -141,9 +142,9 @@ export default function App() {
         <OldToastProvider>
           <UploadStatusProvider>
             <Router>
-              <ViewerWorkspace fallback={LazyFallback}>
+              <ResearchVisitScope><ViewerWorkspace fallback={LazyFallback}>
                 <RoutedApp />
-              </ViewerWorkspace>
+              </ViewerWorkspace></ResearchVisitScope>
             </Router>
           </UploadStatusProvider>
 

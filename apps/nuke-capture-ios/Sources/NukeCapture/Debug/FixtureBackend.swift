@@ -331,7 +331,7 @@ enum FixtureBackend {
         // The sources behind a labor segment (LaborSegmentSourcesBlock): a STABLE reader.
         "vehicle_labor_segment_sources",
         // The card face (20261202214000_card_frames.sql): a STABLE reader.
-        "vehicle_card_face",
+        "vehicle_card_face", "card_print_credit",
         // The card's engagement row (20261204141500) and cohort, cabinet and dress (20261204143000): STABLE readers.
         "card_lot_engagement", "card_cohort",
     ]
@@ -622,6 +622,8 @@ enum FixtureBackend {
                 }
             }
             return ok(#"{"can_publish":false,"own_head":null,"proposals":[]}"#)
+        case "get_my_research_activity", "get_my_research_activity_detail":
+            return ResearchActivityFixtures.read(name, args: args)
         case "get_make_market_stats":
             // The card make panel's reader: listings, share sold (a fraction) and the most-listed models.
             return ok(#"{"make":"fixture","total_listings":42,"sell_through_pct":0.5,"median_price":20000,"avg_price":21000,"top_models":[{"model":"Coupe","count":30,"avg_price":22000},{"model":"Roadster","count":12,"avg_price":19000}]}"#)
@@ -768,6 +770,7 @@ enum FixtureBackend {
             return ok(GarageCardFixtures.profileRead(args["p_vehicle_id"] as? String ?? ""))
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)
         case "vehicle_statements": return ok("null")
+        case "card_print_credit": return CardImprintFixtures.receipt(args)
         case "vehicle_card_foil": return ok("[]")
         case "vehicle_card_face" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
             return ok(CardClaimsFixtures.faces(args["p_vehicle_ids"] as? [String] ?? []))
@@ -1115,6 +1118,7 @@ enum FixtureBackend {
 
     private static func table(_ name: String) -> (Int, Data) {
         switch name {
+        case "card_frame_zones" where CardImprintFixtures.enabled: return ok(CardImprintFixtures.zone)
         case "card_frame_zones" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
             return ok(CardClaimsFixtures.zones)
         // No rows: the card prints its built-in copy of the five state marks (CardStateMarks.builtIn).
