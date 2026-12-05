@@ -1583,7 +1583,7 @@ struct VehicleDetailView: View {
         let viewer = saveSession.viewerId
         guard let header = vehicle, header.id == UUID(uuidString: vehicleId),
               viewer == SupabaseService.currentUserId else { return nil }
-        let heroURL = NukeImage.thumb(heroImage?.image_url, width: 1200)
+        let heroURL = NukeImage.thumb(heroImage?.image_url ?? images.first?.image_url, width: 1200)
         let stripURLs = images.compactMap { NukeImage.thumb($0.image_url, width: 500) }
         let shareValuation = marketDefendsEstimate ? valuation : nil
         let hero = heroURL == nil ? nil : await RemoteImageCache.shared.image(heroURL!)
@@ -1597,7 +1597,7 @@ struct VehicleDetailView: View {
         let shareDays = await loadVehicleDays(reuseSnapshot: true)
         guard !Task.isCancelled, header.matchesShareTitle(vehicle), viewer == saveSession.viewerId,
               SupabaseService.currentUserId == viewer else { return nil }
-        return renderShareCard(hero: hero, title: header.title, identity: identity, valuation: shareValuation,
+        return renderShareCard(hero: hero ?? strip.first, title: header.title, identity: identity, valuation: shareValuation,
                                strip: strip, days: shareDays, vehicleId: header.id.uuidString.lowercased())
     }
 
