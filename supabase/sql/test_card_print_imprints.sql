@@ -32,7 +32,9 @@ CREATE FUNCTION pg_temp.check_it(ok boolean,label text) RETURNS void LANGUAGE pl
 BEGIN IF ok IS DISTINCT FROM true THEN RAISE EXCEPTION 'Failed: %',label; END IF; RAISE NOTICE 'PASS %',label; END $$;
 CREATE FUNCTION pg_temp.k(n int) RETURNS uuid LANGUAGE sql IMMUTABLE RETURN md5(n::text)::uuid;
 INSERT INTO public.vehicles VALUES (pg_temp.k(1),true,NULL,NULL,NULL),(pg_temp.k(2),true,NULL,NULL,NULL);
+COMMIT;
 \ir ../migrations/20261205023812_card_print_imprints.sql
+BEGIN;
 
 SELECT pg_temp.check_it(count(*)=1,'imprint fits the common bottom margin of the physical frame')
 FROM public.card_frame_layers WHERE zone_key='imprint' AND frame_key='*' AND y_mm+h_mm=88 AND x_mm+w_mm=63;

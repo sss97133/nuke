@@ -1,7 +1,8 @@
 -- Issuer of the original card design. The photo and the vehicle's manufacturer
 -- retain their independent credit zones. No print editions or copies are seeded.
-SET lock_timeout = '5s';
-SET statement_timeout = '30s';
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '8s';
 
 CREATE SCHEMA IF NOT EXISTS private;
 CREATE TABLE public.card_design_imprints (
@@ -152,3 +153,5 @@ VALUES ('*','publisher_imprint',95,'imprint','mark',0,84.8,63,3.2,'card_print_cr
 INSERT INTO public.card_zone_datums(zone_key,datum_key,run_id) VALUES
   ('imprint','design_credit','card-print-imprints-20261205'),
   ('imprint','print_copy','card-print-imprints-20261205');
+
+COMMIT;
