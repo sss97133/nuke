@@ -3,11 +3,12 @@ import XCTest
 final class CardImprintUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
-    private func open(_ frame: String, compact: Bool = false, copy: String? = nil) -> XCUIApplication {
+    private func open(_ frame: String, compact: Bool = false, copy: String? = nil, changed: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "cards", "NUKE_FIXTURE_IMPRINT": "1", "NUKE_DEBUG_CARD_FRAME": frame]
         app.launchEnvironment["NUKE_FIXTURE_PRINT_COPY"] = copy
+        if changed { app.launchEnvironment["NUKE_FIXTURE_CHANGED_PRINT"] = "1" }
         if compact { app.launchEnvironment["NUKE_FIXTURE_CARD_WIDTH"] = "compact" }
         app.launch()
         return app
@@ -58,17 +59,34 @@ final class CardImprintUITests: XCTestCase {
         if frame == "house" { proof(app, "House design provenance") }
     }
 
+    func testChangedArchiveWithholdsTheEditionArtwork() {
+        let app = open("stages", copy: "00000000-0000-4000-8000-00000000f021", changed: true)
+        let mark = app.buttons["card-zone-imprint"].firstMatch
+        XCTAssertTrue(mark.waitForExistence(timeout: 10))
+        mark.tap()
+        let view = app.buttons["View issued artwork"]
+        XCTAssertTrue(view.waitForExistence(timeout: 8))
+        view.tap()
+        XCTAssertTrue(app.staticTexts["The image differs from the issuer’s archived fingerprint."].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.images["Verified issued artwork"].exists)
+    }
+
     func testAnExactIssuedCopyOpensItsReceiptWhileTheSameCopyOnAnotherFrameStaysDigital() {
         let id = "00000000-0000-4000-8000-00000000f021"
         let app = open("stages", copy: id)
         let mark = app.buttons["card-zone-imprint"].firstMatch
         XCTAssertTrue(mark.waitForExistence(timeout: 10))
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "First edition · #7/25"), object: mark)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Linked print"), object: mark)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed)
-        proof(app, "Documented physical copy fixture")
+        XCTAssertFalse(mark.label.contains("First edition"))
+        proof(app, "Digital face with linked issue fixture")
         mark.tap()
         let panel = app.descendants(matching: .any)["card-zone-panel"].firstMatch
         XCTAssertTrue(panel.staticTexts["Run A · #7/25"].waitForExistence(timeout: 6))
+        panel.buttons["View issued artwork"].tap()
+        XCTAssertTrue(app.staticTexts["First edition · #7/25"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.images["Verified issued artwork"].exists)
+        app.buttons["Done"].tap()
         let source = panel.buttons["Issue receipt"]
         XCTAssertTrue(source.exists)
         for _ in 0..<3 where !source.isHittable { panel.swipeUp() }

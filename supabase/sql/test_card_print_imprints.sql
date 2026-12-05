@@ -26,6 +26,8 @@ CREATE TABLE public.card_frame_layers(frame_key text,layer_key text,ord smallint
 CREATE TABLE public.card_zone_doctrine(zone_key text PRIMARY KEY,purpose_class text,purpose text,shape text,label_role text,
   value_role text,palette_key text,capacity_lines smallint,capacity_figures smallint,overflow text,absence text,
   density_rank smallint,tap text,rule text,run_id text);
+CREATE TABLE public.card_zone_datums(zone_key text REFERENCES public.card_zone_doctrine(zone_key),
+  datum_key text UNIQUE,run_id text,PRIMARY KEY(zone_key,datum_key));
 CREATE FUNCTION pg_temp.check_it(ok boolean,label text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF ok IS DISTINCT FROM true THEN RAISE EXCEPTION 'Failed: %',label; END IF; RAISE NOTICE 'PASS %',label; END $$;
 CREATE FUNCTION pg_temp.k(n int) RETURNS uuid LANGUAGE sql IMMUTABLE RETURN md5(n::text)::uuid;
@@ -34,6 +36,8 @@ INSERT INTO public.vehicles VALUES (pg_temp.k(1),true,NULL,NULL,NULL),(pg_temp.k
 
 SELECT pg_temp.check_it(count(*)=1,'imprint fits the common bottom margin of the physical frame')
 FROM public.card_frame_layers WHERE zone_key='imprint' AND frame_key='*' AND y_mm+h_mm=88 AND x_mm+w_mm=63;
+SELECT pg_temp.check_it(count(*)=2,'design credit and copy record each have a registered owner')
+FROM public.card_zone_datums WHERE zone_key='imprint';
 SET LOCAL ROLE anon;
 SELECT pg_temp.check_it(count(*)=6 AND min(publication_year)=2026 AND max(rights_holder)='NUKE LTD','six released frames have design credits')
 FROM public.card_design_imprints;
@@ -50,9 +54,9 @@ SET LOCAL ROLE service_role;
 INSERT INTO private.card_print_editions(id,design_key,frame_key,set_code,edition_code,edition_name,first_edition,released_on,edition_source_url)
 VALUES (pg_temp.k(11),'nuke-frame-2026-v1','house','road','E1','First printing',true,current_date-10,'https://example.org/edition-1'),
        (pg_temp.k(12),'nuke-frame-2026-v1','house','road','E2','Second printing',false,current_date-2,'https://example.org/edition-2');
-INSERT INTO private.card_print_runs(id,edition_id,vehicle_id,run_code,run_size,printed_on,artwork_sha256,run_source_url)
-VALUES (pg_temp.k(21),pg_temp.k(11),pg_temp.k(1),'R1',5,current_date-9,repeat('a',64),'https://example.org/run-1'),
-       (pg_temp.k(22),pg_temp.k(12),pg_temp.k(1),'R2',NULL,current_date-1,repeat('b',64),'https://example.org/run-2');
+INSERT INTO private.card_print_runs(id,edition_id,vehicle_id,run_code,run_size,printed_on,artwork_sha256,artwork_url,run_source_url)
+VALUES (pg_temp.k(21),pg_temp.k(11),pg_temp.k(1),'R1',5,current_date-9,repeat('a',64),'https://example.org/face-1.png','https://example.org/run-1'),
+       (pg_temp.k(22),pg_temp.k(12),pg_temp.k(1),'R2',NULL,current_date-1,repeat('b',64),'https://example.org/face-2.png','https://example.org/run-2');
 INSERT INTO private.card_print_copies(id,run_id,serial_no,issued_on,issue_source_url)
 VALUES (pg_temp.k(31),pg_temp.k(21),3,current_date-4,'https://example.org/issue-3'),
        (pg_temp.k(32),pg_temp.k(22),1,current_date,'https://example.org/issue-1');
@@ -71,7 +75,7 @@ RESET ROLE;
 SET LOCAL ROLE anon;
 SELECT pg_temp.check_it(first_edition AND serial_no=3 AND run_size=5 AND set_code='road'
   AND edition_source_url <> run_source_url AND issue_source_url='https://example.org/issue-3'
-  AND artwork_sha256=repeat('a',64),'numbered first edition links release, run, artwork and dated copy')
+  AND artwork_sha256=repeat('a',64) AND artwork_url='https://example.org/face-1.png','numbered first edition links release, run, artwork and dated copy')
 FROM public.card_print_credit('nuke-frame-2026-v1','house',pg_temp.k(1),pg_temp.k(31));
 SELECT pg_temp.check_it(NOT first_edition AND serial_no=1 AND run_size IS NULL,'serial one on second issue with unpublished run size')
 FROM public.card_print_credit('nuke-frame-2026-v1','house',pg_temp.k(1),pg_temp.k(32));

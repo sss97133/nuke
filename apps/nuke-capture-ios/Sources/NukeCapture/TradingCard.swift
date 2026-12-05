@@ -552,7 +552,7 @@ struct TradingCard<Art: View>: View {
                         .frame(width: faceWidth, height: u * 88)
                         .overlay { CardVarnish(u: u, dark: !(frame == .creature || frame == .house)) }
                         kit.zone("imprint", CardImprintStrip(width: g.size.width, notice: credit?.notice ?? CardPrintCredit.installedNotice,
-                                                            issue: issue))
+                                                            hasPrintRecord: issue != nil))
                     }
                     .frame(width: g.size.width, height: g.size.height)
                     .background(frame.stock(venue: CardVenueInks.ink(for: print.item, in: venueInks)))
@@ -567,7 +567,7 @@ struct TradingCard<Art: View>: View {
                                 let mark = tap.zone == "state" ? kit.stateMarkRow(now: ServerClock.now()) : nil
                                 CardZonePanel(tap: tap, frame: frame, face: print.face, vehicleId: print.item.vehicleId,
                                               printed: { z in
-                                                  if z == "imprint" { return issue?.stamp ?? "Digital design" }
+                                                  if z == "imprint" { return "Digital design" }
                                                   return z == "state" ? NukeDisplay.joined([print.face?.kindLine, mark?.label]) : print.zoneValue(z)
                                               }, mark: mark,
                                               sourceLink: tap.zone == "set" ? print.productionURL : nil,

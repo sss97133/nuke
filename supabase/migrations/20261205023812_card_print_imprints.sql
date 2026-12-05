@@ -46,6 +46,7 @@ CREATE TABLE private.card_print_runs (
   vehicle_id uuid NOT NULL REFERENCES public.vehicles(id),
   run_code text NOT NULL CHECK (btrim(run_code) <> ''),
   run_size integer CHECK (run_size > 0),
+  artwork_url text NOT NULL CHECK (artwork_url LIKE 'https://%'),
   artwork_sha256 text NOT NULL CHECK (artwork_sha256 ~ '^[a-f0-9]{64}$'),
   printed_on date NOT NULL,
   run_source_url text NOT NULL CHECK (run_source_url LIKE 'https://%'),
@@ -105,15 +106,15 @@ CREATE FUNCTION public.card_print_credit(p_design_key text,p_frame_key text,p_ve
 RETURNS TABLE(design_key text,frame_key text,issuer_mark text,rights_holder text,publication_year integer,
   design_source_url text,rights_url text,copy_id uuid,edition_code text,edition_name text,first_edition boolean,
   run_code text,serial_no integer,run_size integer,issued_on date,issue_source_url text,
-  set_code text,edition_source_url text,run_source_url text,artwork_sha256 text)
+  set_code text,edition_source_url text,run_source_url text,artwork_sha256 text,artwork_url text)
 LANGUAGE sql STABLE SECURITY INVOKER
 BEGIN ATOMIC
   SELECT d.design_key,d.frame_key,d.issuer_mark,d.rights_holder,d.publication_year,d.design_source_url,d.rights_url,
          c.id,c.edition_code,c.edition_name,c.first_edition,c.run_code,c.serial_no,c.run_size,c.issued_on,c.issue_source_url,
-         c.set_code,c.edition_source_url,c.run_source_url,c.artwork_sha256
+         c.set_code,c.edition_source_url,c.run_source_url,c.artwork_sha256,c.artwork_url
   FROM public.card_design_imprints d LEFT JOIN LATERAL (
     SELECT i.id,e.edition_code,e.edition_name,e.first_edition,r.run_code,i.serial_no,r.run_size,i.issued_on,i.issue_source_url,
-           e.set_code,e.edition_source_url,r.run_source_url,r.artwork_sha256
+           e.set_code,e.edition_source_url,r.run_source_url,r.artwork_sha256,r.artwork_url
     FROM private.card_print_copies i JOIN private.card_print_runs r ON r.id=i.run_id
     JOIN private.card_print_editions e ON e.id=r.edition_id
     JOIN public.vehicles v ON v.id=r.vehicle_id
@@ -147,3 +148,7 @@ INSERT INTO public.card_frame_layers
 VALUES ('*','publisher_imprint',95,'imprint','mark',0,84.8,63,3.2,'card_print_credit',
   'The publisher mark and original design credit share the bottom edge. Compact screens reserve a legible mark and open the full credit in its panel.',
   'card-print-imprints-20261205');
+
+INSERT INTO public.card_zone_datums(zone_key,datum_key,run_id) VALUES
+  ('imprint','design_credit','card-print-imprints-20261205'),
+  ('imprint','print_copy','card-print-imprints-20261205');

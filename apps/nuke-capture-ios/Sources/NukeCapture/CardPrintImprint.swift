@@ -29,6 +29,8 @@ struct CardPrintCredit: Decodable {
     let serial_no, run_size: Int?
     let issued_on: String?
     let issue_source_url: URL?
+    let artwork_url: URL?
+    let artwork_sha256: String?
     let set_code: String?
     let edition_source_url, run_source_url: URL?
 
@@ -78,9 +80,10 @@ struct CardImprintLayout {
 struct CardImprintStrip: View {
     let width: CGFloat
     let notice: String
-    let issue: CardPrintCredit.Issue?
+    let hasPrintRecord: Bool
 
     var body: some View {
+        let label = hasPrintRecord ? "Linked print" : "Digital design"
         let h = CardImprintLayout.stripHeight(width: width)
         let markHeight = h * 0.73
         HStack(spacing: 5) {
@@ -96,7 +99,7 @@ struct CardImprintStrip: View {
             .frame(height: markHeight)
             .background(CardMetal.silver.sheen, in: ChamferShape(cut: 3))
             .overlay { ChamferShape(cut: 3).strokeBorder(CardInk.silverHi.opacity(0.9), lineWidth: 0.7) }
-            Text(issue?.stamp ?? "Digital design")
+            Text(label)
                 .font(.system(size: max(9, h * 0.47), weight: .semibold))
             Spacer(minLength: 0)
             if width >= 255 {
@@ -110,7 +113,7 @@ struct CardImprintStrip: View {
         .background(CardInk.black)
         .overlay(alignment: .top) { Rectangle().fill(CardInk.silverLo).frame(height: 0.6) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("NUKE, \(issue?.stamp ?? "Digital design"), \(notice)"))
+        .accessibilityLabel(Text("NUKE, \(label), \(notice)"))
     }
 }
 
@@ -140,13 +143,23 @@ struct CardImprintDetails: View {
     let credit: CardPrintCredit?
     let issue: CardPrintCredit.Issue?
 
+    @State private var showingPrint = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(credit?.notice ?? CardPrintCredit.installedNotice).font(.body.weight(.semibold))
             Text("Frame artwork and layout").font(.footnote).foregroundStyle(.secondary)
             if let issue {
                 Divider()
-                Text(issue.name).font(.headline)
+                Text("Related physical copy").font(.caption).foregroundStyle(.secondary)
+                Text(issue.stamp).font(.headline)
+                if let url = credit?.artwork_url, url.scheme == "https", let digest = credit?.artwork_sha256 {
+                    Button("View issued artwork") { showingPrint = true }
+                        .buttonStyle(.bordered)
+                        .sheet(isPresented: $showingPrint) {
+                            CardPrintedFace(url: url, digest: digest, issue: issue)
+                        }
+                }
                 if let set = credit?.set_code { Text("Set \(set) · Edition \(issue.code)") }
                 Text("Run \(issue.run) · \(issue.serial)")
                 Text("Issued \(issue.date)")
