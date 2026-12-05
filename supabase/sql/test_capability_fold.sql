@@ -113,10 +113,12 @@ SELECT t_assert((SELECT jsonb_agg(to_jsonb(b) - 'folded_at' ORDER BY capability_
  AND (:'all1'::jsonb) - 'actors_folded' = (:'all2'::jsonb) - 'actors_folded','refolding everything yields the same basis rows and counts');
 
 -- Capabilities follow only evidenced links: withdrawing the link drops the direct evidence that came through it.
+BEGIN;
 UPDATE account_link_claims SET status='rejected' WHERE user_id='10000000-0000-0000-0000-00000000000f' AND actor_id='60000000-0000-0000-0000-000000000001';
 SELECT t_assert(NOT caps('60000000-0000-0000-0000-000000000001') ? 'inspection'
  AND caps('60000000-0000-0000-0000-000000000001') @> '{"fabrication_exhaust":{"n":2,"strength":"corroborating"},"welding_tig":{"strength":"corroborating","direct":0}}',
  'a rejected identity link removes the direct evidence that flowed through it');
+ROLLBACK;
 
 SELECT t_assert(NOT has_function_privilege('authenticated','capability_fold_actor(uuid)','EXECUTE') AND NOT has_function_privilege('anon','capability_fold_all()','EXECUTE')
  AND has_function_privilege('service_role','capability_fold_actor(uuid)','EXECUTE')

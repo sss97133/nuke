@@ -74,6 +74,11 @@ final class RemoteImageCache {
         let cfg = URLSessionConfiguration.default
         cfg.urlCache = cache
         cfg.requestCachePolicy = .returnCacheDataElseLoad
+        #if DEBUG
+        if FixtureBackend.isActive && FixtureBackend.scenario == "research-photo" && !ResearchPhotoFixtures.usesPublicImage {
+            cfg.protocolClasses = [FixtureURLProtocol.self]
+        }
+        #endif
         session = URLSession(configuration: cfg)
         decoded.countLimit = 400
         decoded.totalCostLimit = 160 * 1024 * 1024   // decoded bytes, not a count of images
