@@ -305,6 +305,9 @@ struct VehicleModelIdentityView: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title ?? model)
+        // Replaces a plain Text in card titles, which UI tests and VoiceOver look up as a
+        // static text (see NukeVehicleCard.nameBlock); keep that element type.
+        .accessibilityAddTraits(.isStaticText)
     }
 }
 

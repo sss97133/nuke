@@ -170,6 +170,10 @@ struct RecordedVehicleName: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(title)
+                // The combined name must keep the plain Text's static-text type: Garage rows are
+                // found and opened by their title (staticTexts[title]) in UI tests and VoiceOver
+                // treats the recorded name as a label, not a control.
+                .accessibilityAddTraits(.isStaticText)
             }
         } else {
             Text(title)

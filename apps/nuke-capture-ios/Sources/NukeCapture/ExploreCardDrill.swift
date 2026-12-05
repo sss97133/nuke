@@ -181,10 +181,15 @@ struct ExploreClockSheet: View {
                         VStack(alignment: .leading, spacing: 12) {
                             if item.liveStatusUnavailable {
                                 EvidenceSheetHeader(eyebrow: "Auction clock", title: "Status unavailable")
+                                    .accessibilityElement(children: .combine)
                             } else {
                                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                                    // One combined element, as the old "Remaining" drill line was:
+                                    // the remaining time and its state ("Closing", "1m 05s") are a
+                                    // single reading, and accessibility finds them together.
                                     EvidenceSheetHeader(eyebrow: "Time remaining",
                                                         title: ExploreCardDrill.preciseRemaining(ends, now: ServerClock.now(ctx.date)))
+                                        .accessibilityElement(children: .combine)
                                         .monospacedDigit()
                                 }
                             }

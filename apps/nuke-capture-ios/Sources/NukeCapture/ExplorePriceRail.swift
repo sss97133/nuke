@@ -367,7 +367,7 @@ enum ExploreWhyStack {
                 }
                 out.append(ExploreWhyRow(label: "Estimated", value: e.estimatedAt.formatted(date: .abbreviated, time: .shortened)))
             } else {
-                out.append(ExploreWhyRow(label: "Closing bid projection", value: "No current projection for this lot"))
+                out.append(ExploreWhyRow(label: "Closing bid projection", value: "No fresh projection was returned for this lot"))
                 // The card's analysis line falls back to the lot's similar-sales band (market_pulse_live): its rows here.
                 if let b = item.band {
                     if b.comps > 0 { out.append(ExploreWhyRow(label: "Similar sales", value: b.comps.formatted())) }
@@ -638,6 +638,11 @@ struct ExploreWhySheet: View {
     /// Opens the existing cohort page; the feed closes this sheet first.
     let onCohort: (CohortTarget) -> Void
     @Environment(\.dismiss) private var dismiss
+    // Opens large: the unified identity header and taller rows pushed the comparable-lots
+    // section below the medium detent's fold, where a List does not materialise its rows
+    // (the failure state and its retry were unreachable without scrolling). Medium remains
+    // available by dragging down.
+    @State private var detent: PresentationDetent = .large
 
     var body: some View {
         NavigationStack {
@@ -646,7 +651,7 @@ struct ExploreWhySheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
         .presentationDragIndicator(.visible)
     }
 }

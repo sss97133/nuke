@@ -282,7 +282,7 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertEqual(Set(technical.map(\.label)), ["Model version", "Match grade", "Model factor"])
         XCTAssertFalse(visible.contains { $0.value == "33" || $0.value == "era: 1.02" })
         let stale = ExploreWhyStack.rows(item: lot, estimate: estimate(), fresh: false)
-        XCTAssertEqual(stale.first?.value, "No current projection for this lot")
+        XCTAssertEqual(stale.first?.value, "No fresh projection was returned for this lot")
         XCTAssertFalse(stale.contains(where: \.technical))
     }
 
