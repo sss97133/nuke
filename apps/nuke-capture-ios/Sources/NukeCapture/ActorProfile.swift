@@ -364,6 +364,9 @@ struct ActorVehiclesView: View {
 /// door to the actor. An auction house is where the vehicle sold, not who sold it: "Sold on".
 struct VehicleActorLinks: View {
     let vehicleId: String
+    /// The vehicle screen's market block draws the seller and the lot's venue; they are not repeated here.
+    var sellerShownElsewhere = false
+    var venueShownElsewhere: String? = nil
     struct Link: Hashable { let route: ActorRoute; let line: String; var venue: Bool = false; var source: String? = nil }
     @State private var links: [Link] = []
 
@@ -389,7 +392,20 @@ struct VehicleActorLinks: View {
         return joined.prefix(1).uppercased() + joined.dropFirst() + " by"
     }
 
+    /// The links this row draws: all of them, less the seller and the venue another block already states.
+    static func shown(_ links: [Link], sellerShownElsewhere: Bool, venueShownElsewhere: String?) -> [Link] {
+        links.filter { link in
+            if sellerShownElsewhere, link.route.kind == "identity" { return false }
+            if link.venue, let venue = venueShownElsewhere,
+               (link.route.name ?? "").trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(venue) == .orderedSame {
+                return false
+            }
+            return true
+        }
+    }
+
     var body: some View {
+        let links = Self.shown(self.links, sellerShownElsewhere: sellerShownElsewhere, venueShownElsewhere: venueShownElsewhere)
         if !links.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(links, id: \.self) { link in
@@ -422,7 +438,7 @@ struct VehicleActorLinks: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemBackground)))
+            .nukeSurface()
             .padding(.horizontal, 16)
         }
         Color.clear.frame(height: 0).task(id: vehicleId) { await load() }

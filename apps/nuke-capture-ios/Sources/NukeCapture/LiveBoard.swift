@@ -1828,6 +1828,8 @@ struct HeatReadingSheet: View {
     var finishEstimate: FinishEstimate? = nil
     let now: Date
     var showsCurrentBid = true
+    /// When the listing reader supplies analogs, keep that exact auction's comparisons.
+    var listingBoundAnalogs: [FinishAnalog]? = nil
     @State private var analogs: [FinishAnalog]?
     @State private var analogsFailed = false
     @Environment(\.dismiss) private var dismiss
@@ -1854,8 +1856,10 @@ struct HeatReadingSheet: View {
                             Text("Finish estimate").font(.headline).accessibilityAddTraits(.isHeader)
                             line("Expected finish", LiveBoardView.bidNumber(estimate.estimate))
                             line("80% interval", LiveBoardView.bidNumber(estimate.low) + " – " + LiveBoardView.bidNumber(estimate.high))
-                            Text("Vehicle-level estimate; its match to this auction is unconfirmed.")
-                                .font(.subheadline).foregroundStyle(.secondary)
+                            if listingBoundAnalogs == nil {
+                                Text("Vehicle-level estimate. Its match to this auction is unconfirmed.")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
                             if let grade = estimate.grade { line("Estimate grade", grade) }
                             if let sentence = estimate.sentence {
                                 Text(sentence).font(.subheadline).foregroundStyle(.secondary)
@@ -1891,7 +1895,7 @@ struct HeatReadingSheet: View {
                     }
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Comparable auctions").font(.headline).accessibilityAddTraits(.isHeader)
-                        if let analogs {
+                        if let analogs = listingBoundAnalogs ?? analogs {
                             if analogs.isEmpty {
                                 Text("No comparable auctions were returned for this estimate.").font(.subheadline).foregroundStyle(.secondary)
                             }
@@ -1928,7 +1932,9 @@ struct HeatReadingSheet: View {
             .navigationTitle("Auction reading")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task(id: lot.id) { await loadAnalogs() }
+            .task(id: listingBoundAnalogs == nil ? lot.id : nil) {
+                if listingBoundAnalogs == nil { await loadAnalogs() }
+            }
         }
         .presentationDragIndicator(.visible)
     }

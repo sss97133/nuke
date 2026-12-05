@@ -32,6 +32,30 @@ it('selects the documented script and nose emblem independently across model yea
   for (const year of [1962, 1966, 1967, 1968, 2026]) expect(roles(year)).toEqual([]);
 });
 
+it('uses the GM truck-kit make mark only for the documented 1984 Chevrolet K10', async () => {
+  const files = (make: string, model: string, year: number) =>
+    resolveVehicleArtwork({ make, model, year }).filter(asset => asset.role === 'make').map(asset => asset.file);
+  const truckMark = 'chevy-trucks-1984-gm-kit-p79-cut.png';
+  expect(files('Chevrolet', 'K10', 1984)).toEqual([truckMark]);
+  expect(files('Chevrolet', 'K5 Blazer', 1984)).not.toContain(truckMark);
+  expect(files('Chevrolet', 'C10', 1984)).not.toContain(truckMark);
+  expect(files('GMC', 'K10', 1984)).not.toContain(truckMark);
+  expect(files('Chevrolet', 'K10', 1983)).not.toContain(truckMark);
+  expect(files('Chevrolet', 'K10', 1985)).not.toContain(truckMark);
+
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement('div'), root = createRoot(host);
+  try {
+    await act(async () => root.render(<VehicleIdentity compact year={1984} make="Chevrolet" model="K10" />));
+    const image = host.querySelector('.vehicle-identity__maker img');
+    expect(image?.getAttribute('src')).toBe('/stacks/makes/' + truckMark);
+    expect(host.querySelector('.sr-only')?.textContent).toBe('1984 Chevrolet K10');
+    expect(host.querySelector('.vehicle-identity__model')?.textContent).toBe('K10');
+    await act(async () => image!.dispatchEvent(new Event('error')));
+    expect(host.querySelector('.vehicle-identity__maker')?.textContent).toBe('Chevrolet');
+  } finally { await act(async () => root.unmount()); }
+});
+
 it('does not give another model Corvette artwork or guess an absent/invalid year', () => {
   expect(resolveVehicleArtwork({ year: 1963, make: 'Chevrolet', model: 'Impala' }).map(a => a.role)).toEqual(['make']);
   expect(resolveVehicleArtwork({ year: 1963, make: 'Ford', model: 'Corvette' })).toEqual([]);

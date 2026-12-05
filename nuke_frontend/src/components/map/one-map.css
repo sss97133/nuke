@@ -1,7 +1,7 @@
 /* The web map as the iOS map: a standard light map with system-style cards. Colors live here, not in the component. */
 .om { position: relative; width: 100%; height: 100%; background: #f2f2f7; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; color: #1c1c1e;
   --om-blue: #007aff; --om-muted: #6e6e73; --om-card: rgba(255,255,255,0.92); --om-line: rgba(60,60,67,0.18); --om-warn: #b25000; }
-.om-canvas { position: absolute; inset: 0; }
+.om > .om-canvas { position: absolute; inset: 0; width:100%; height:100%; }
 .om-top { position: absolute; z-index: 5; top: 12px; left: 12px; width: 330px; max-width: calc(100% - 24px); background: var(--om-card); backdrop-filter: blur(12px); padding: 10px 12px; box-shadow: 0 1px 4px rgba(0,0,0,0.12); }
 .om-bottom { position: absolute; z-index: 5; left: 0; right: 0; bottom: 0; background: var(--om-card); backdrop-filter: blur(12px); padding: 10px 14px 12px; border-top: 1px solid var(--om-line); font-size: 15px; }
 .om-bottom input { width: 100%; margin-top: 8px; padding: 10px 12px; font-size: 16px; border: 1px solid var(--om-line); background: #fff; }
@@ -53,3 +53,6 @@
 .om-record { display: flex; justify-content: space-between; gap: 8px; color: var(--om-muted); }
 .om--focus { height: 240px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .om-focus-error { position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 9px 12px; border-radius: 8px; background: rgba(255,255,255,.94); color: #813326; font-size: 12px; }
+
+.om-sheet details {margin-top:16px}
+.om-sheet summary {min-height:44px;cursor:pointer;padding:10px 0;color:var(--om-blue);font-size:15px}

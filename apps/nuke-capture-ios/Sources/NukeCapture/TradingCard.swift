@@ -201,10 +201,13 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
         self.key = key
     }
 
-    func row(_ vehicleId: String?) async -> Row? {
+    func row(_ vehicleId: String?, maxAge: TimeInterval? = nil) async -> Row? {
         guard scopeIsCurrent(), let vehicleId, let uuid = UUID(uuidString: vehicleId) else { return nil }
         let id = uuid.uuidString.lowercased()
-        if let hit = cache[id], hit.at.timeIntervalSinceNow > -cacheLifetime { return hit.row }
+        let permittedAge = min(maxAge ?? cacheLifetime, cacheLifetime)
+        if permittedAge > 0, let hit = cache[id], hit.at.timeIntervalSinceNow > -permittedAge {
+            return hit.row
+        }
         return await withCheckedContinuation { k in
             if inFlight[id] != nil {
                 inFlight[id, default: []].append(k)

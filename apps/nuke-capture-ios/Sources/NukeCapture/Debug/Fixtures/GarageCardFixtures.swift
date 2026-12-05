@@ -7,6 +7,20 @@
 import Foundation
 
 enum GarageCardFixtures {
+    private static let saleReadLock = NSLock()
+    private static var saleReadAttempts = 0
+
+    /// Two failed reads exhaust the automatic retry. Opening the retry door returns the recorded fixture sale.
+    static func saleReadAfterRetry() -> (Int, Data) {
+        saleReadLock.withLock {
+            saleReadAttempts += 1
+            if saleReadAttempts <= 2 {
+                return (400, Data(#"{"message":"Fixture comparison is unavailable"}"#.utf8))
+            }
+            return (200, Data(#"{"sale":{"price":41500},"verdict_then":{"label":"on_the_money","pct":50,"n":20}}"#.utf8))
+        }
+    }
+
     static let owned = "00000000-0000-4000-8000-00000000c101"
     static let contributed = "00000000-0000-4000-8000-00000000c102"
     static let previous = "00000000-0000-4000-8000-00000000c103"

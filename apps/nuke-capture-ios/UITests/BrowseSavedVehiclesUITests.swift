@@ -68,8 +68,9 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
         XCTAssertTrue(viewSaved.waitForExistence(timeout: 15)); viewSaved.tap()
         let original = app.buttons["saved.vehicle.00000000-0000-4000-8000-00000000c001"]
         XCTAssertTrue(original.waitForExistence(timeout: 15)); original.tap()
-        let identity = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@", "Fixture", "Coupe")).firstMatch
-        XCTAssertTrue(identity.waitForExistence(timeout: 15), app.debugDescription); identity.tap()
+        waitForVehicleIdentity(app, year: 1973, make: "Fixture", model: "Coupe")
+        let cohort = app.buttons["vehicle.title.cohort"]
+        XCTAssertTrue(cohort.waitForExistence(timeout: 15), app.debugDescription); cohort.tap()
         let comp = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Coupe Touring")).firstMatch
         for _ in 0..<5 where !comp.isHittable { app.swipeUp() }
         XCTAssertTrue(comp.isHittable, app.debugDescription); comp.tap()
@@ -162,7 +163,8 @@ final class VehicleProfileNativeInteractionUITests: XCTestCase {
         guard let dimension = ProcessInfo.processInfo.environment["NUKE_UI_WITNESSED_TOKEN"],
               !dimension.isEmpty else { throw XCTSkip("Supply the dimension with a cited photo on the selected profile") }
         let app = try openRealProfile()
-        let token = app.buttons["header-token-" + dimension].firstMatch
+        let titleToken = app.buttons["vehicle.title.token." + dimension].firstMatch
+        let token = titleToken.exists ? titleToken : app.buttons["header-token-" + dimension].firstMatch
         for _ in 0..<20 where !token.isHittable { app.swipeUp() }
         XCTAssertTrue(token.isHittable)
         token.tap()

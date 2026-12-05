@@ -30,6 +30,9 @@ struct BuildStoryHero: View {
     /// Identity tokens from the document's masthead (the web's rule), nil before the read lands.
     var identityTokens: [String]? = nil
     var identitySubject: VehicleIdentityArtwork.Subject? = nil
+    /// The title tokens with recorded evidence, and the action that opens it.
+    var titleTokenDoors: Set<String> = []
+    var onTitleToken: ((VehicleFirstScreen.TitleToken) -> Void)? = nil
     /// When the lead photo was taken; shown on the lead page only.
     let takenAt: String?
     let loaded: Bool
@@ -72,8 +75,7 @@ struct BuildStoryHero: View {
                         if !dynamicTypeSize.isAccessibilitySize {
                             // The title sits on the scrim, which is dark whatever the photo: the make mark takes
                             // its dark-ground body (light all through, only the horizon line dark).
-                            VehicleIdentityTitle(words: words, make: identitySubject?.make ?? make, year: identitySubject?.year ?? year, onScrim: true,
-                                                 model: identitySubject?.model ?? model, artwork: artwork, onDrill: onDrillCohort)
+                            title(artwork: artwork, onScrim: true)
                                 .markGround(.dark)
                                 .padding(.horizontal, NukeSpace.lg)
                                 .padding(.bottom, pages.count > 1 ? NukeSpace.xl : NukeSpace.sm)
@@ -81,8 +83,7 @@ struct BuildStoryHero: View {
                     }
                 if dynamicTypeSize.isAccessibilitySize {
                     // Large text needs its own height instead of competing with the photo.
-                    VehicleIdentityTitle(words: words, make: identitySubject?.make ?? make, year: identitySubject?.year ?? year, onScrim: false,
-                                         model: identitySubject?.model ?? model, artwork: artwork, onDrill: onDrillCohort)
+                    title(artwork: artwork, onScrim: false)
                         .markGroundFollowsScheme()
                         .padding(NukeSpace.lg)
                 }
@@ -92,9 +93,8 @@ struct BuildStoryHero: View {
             // Loaded, no image — a flat plate, never a broken frame.
             VStack(spacing: NukeSpace.sm) {
                 Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.secondary)
-                VehicleIdentityTitle(words: words, make: identitySubject?.make ?? make, year: identitySubject?.year ?? year, onScrim: false,
-                                         model: identitySubject?.model ?? model, artwork: artwork, onDrill: onDrillCohort)
-                        .markGroundFollowsScheme()
+                title(artwork: artwork, onScrim: false)
+                    .markGroundFollowsScheme()
                 Text("No photo yet")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -110,6 +110,13 @@ struct BuildStoryHero: View {
                 .nukeShimmer()
                 .accessibilityHidden(true)
         }
+    }
+
+    private func title(artwork: VehicleIdentityArtwork?, onScrim: Bool) -> some View {
+        VehicleIdentityTitle(words: words, make: identitySubject?.make ?? make,
+                             year: identitySubject?.year ?? year, onScrim: onScrim,
+                             model: identitySubject?.model ?? model, artwork: artwork,
+                             tokenDoors: titleTokenDoors, onToken: onTitleToken, onDrill: onDrillCohort)
     }
 
     /// Swipe directly between photos; tap one to open the gallery there. Page dots only when
