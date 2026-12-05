@@ -20,8 +20,44 @@ final class MapSearchControlsUITests: XCTestCase {
         openMapSearch(app).typeText("1975-76 GM trucks\n")
         XCTAssertTrue(app.staticTexts["GM · Trucks · 1975–1976"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.navigationBars["Colorado"].exists)
-        XCTAssertTrue(card.exists)
-        XCTAssertTrue(app.descendants(matching: .any)["listing.source.00000000-0000-4000-8000-00000000e275"].exists)
+        XCTAssertTrue(card.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["listing.source.00000000-0000-4000-8000-00000000e275"].waitForExistence(timeout: 8), app.debugDescription)
+        app.buttons["listing.bookmark.00000000-0000-4000-8000-00000000e275"].tap()
+        XCTAssertTrue(app.buttons["Sign in to save"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["View saved vehicles"].exists)
+    }
+
+    func testMapBookmarkReturnsToTheSameTruckAndCanBeRemoved() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map", "NUKE_FIXTURE_SCENARIO": "map-bookmarks"]
+        app.launch()
+        waitForForegroundAndElement(app, app.buttons["explore.map.listings.scope"])
+        openMapSearch(app).typeText("1975-76 GM trucks in Colorado\n")
+        let id = "00000000-0000-4000-8000-00000000e275"
+        let bookmark = app.buttons["listing.bookmark." + id]
+        XCTAssertTrue(bookmark.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(bookmark.label.hasPrefix("Save "))
+        bookmark.tap()
+        func expectLabel(_ prefix: String) {
+            let label = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", prefix), object: bookmark)
+            XCTAssertEqual(XCTWaiter.wait(for: [label], timeout: 10), .completed, app.debugDescription)
+        }
+        expectLabel("Unsave ")
+        app.buttons["Saved vehicles"].tap()
+        XCTAssertTrue(app.buttons["saved.vehicle." + id].waitForExistence(timeout: 10))
+        app.navigationBars["Saved vehicles"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["Colorado"].waitForExistence(timeout: 8))
+        expectLabel("Unsave ")
+        bookmark.tap(); expectLabel("Save ")
+        app.buttons["Saved vehicles"].tap()
+        XCTAssertTrue(app.staticTexts["No saved vehicles"].waitForExistence(timeout: 10))
+        app.navigationBars["Saved vehicles"].buttons.element(boundBy: 0).tap()
+        app.buttons["Done"].tap()
+        openMapSearch(app).typeText("I saw a 1975-76 GM truck last week in Colorado\n")
+        XCTAssertTrue(app.buttons["listing.vehicle." + id].waitForExistence(timeout: 10), app.debugDescription)
+        expectLabel("Save ")
     }
 
     func testSellerListingsFromTypedZIPReturnToNationalListingMap() {
@@ -226,6 +262,7 @@ final class MapSearchControlsUITests: XCTestCase {
         }
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
+        if field.buttons.firstMatch.exists { field.buttons.firstMatch.tap() }
         return field
     }
 

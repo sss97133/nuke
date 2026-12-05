@@ -1,4 +1,5 @@
 import XCTest
+import MapKit
 @testable import NukeCapture
 
 final class MapListingQueryTests: XCTestCase {
@@ -21,6 +22,18 @@ final class MapListingQueryTests: XCTestCase {
         }
     }
 
+    func testExplicitZIPReplacesInheritedGeographyAndKeepsVehicleFilters() throws {
+        var co = try parse("1975 GM trucks in Colorado")
+        co.county = "08041"
+        let outside = try parse("89005", in: co)
+        XCTAssertNil(outside.state)
+        XCTAssertNil(outside.county)
+        XCTAssertEqual(outside.zip, "89005")
+        XCTAssertTrue(outside.trucks)
+        XCTAssertEqual(outside.make, "GM")
+        XCTAssertEqual(try parse("80904 Colorado", in: co).state, "CO")
+    }
+
     func testPostedWeekAndSevenDaysHaveSeparateDates() throws {
         let calendar = try parse("1975-76 GM trucks posted last week in Colorado")
         XCTAssertEqual(calendar.postedFrom, "2026-11-23T00:00:00Z")
@@ -40,6 +53,16 @@ final class MapListingQueryTests: XCTestCase {
         XCTAssertEqual(remembered.requestedViewPeriod, "last week")
         XCTAssertNil(remembered.postedFrom)
         XCTAssertEqual(remembered.state, "CO")
+    }
+
+    func testAlaskaAndHawaiiFocusOnTheirIslands() async throws {
+        let states = await ListingBoundaries.states.value
+        for (code, longitude) in [("AK", -159.0), ("HI", -158.0)] {
+            let area = try XCTUnwrap(states.first { ($0 as? MKShape)?.title == code })
+            let rect = ListingBoundaries.focusRect(area)
+            XCTAssertLessThan(rect.width, MKMapRect.world.width / 5)
+            XCTAssertEqual(MKMapPoint(x: rect.midX, y: rect.midY).coordinate.longitude, longitude, accuracy: 5)
+        }
     }
 
     func testARecognizedWordCannotDropAnUnsupportedConstraint() {

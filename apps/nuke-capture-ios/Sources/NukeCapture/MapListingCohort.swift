@@ -154,7 +154,11 @@ struct MapListingQuery: Hashable {
                 result.state = region.code; result.county = nil; result.zip = nil; result.coarseOnly = false; used = true; namesPlace = true; break
             }
         }
-        if let postal = take(#"\b[0-9]{5}\b"#) { result.zip = postal; result.coarseOnly = false; used = true }
+        if let postal = take(#"\b[0-9]{5}\b"#) {
+            if !namesPlace { result.state = nil }
+            result.county = nil; result.zip = postal; result.coarseOnly = false
+            used = true; namesPlace = true
+        }
         if let raw = take(#"\b(?:18|19|20)\d{2}(?:\s*[-–—]\s*(?:(?:18|19|20)\d{2}|\d{1,2}))?\b"#) {
             let years = raw.components(separatedBy: CharacterSet.decimalDigits.inverted).filter { !$0.isEmpty }
             guard let first = years.first, let low = Int(first) else { return .other }
@@ -226,7 +230,7 @@ struct MapListingPage: Decodable {
 
     enum HistoryError: Error { case unavailable, tooBroad }
 
-    /// The on-device upload queue has no account key. Only account-scoped, RLS-protected Explore opens qualify.
+    /// Older uploads have no capture-time account. The admission writer attests the account on new opens.
     static func openedVehicles(_ period: String, viewer: String?) async throws -> [UUID] {
         guard let viewer, ExploreSignalLog.uploadEnabled(), SupabaseService.currentUserId == viewer,
               case .filters(let dates, _) = MapListingQuery.parse("posted " + period, within: .init()),
@@ -238,11 +242,17 @@ struct MapListingPage: Decodable {
             try Task.checkCancellation()
             guard SupabaseService.currentUserId == viewer, ExploreSignalLog.uploadEnabled() else { throw HistoryError.unavailable }
             var query = SupabaseService.client.from("feed_signals").select("id,vehicle_id")
-                .eq("user_id", value: viewer).eq("surface", value: "explore_browse")
+                .eq("user_id", value: viewer).eq("capture_account_checked", value: true)
+                .eq("surface", value: "explore_browse")
                 .in("kind", values: ["open_profile", "open_listing"]).not("vehicle_id", operator: .is, value: "null")
                 .gte("at", value: start).lt("at", value: end)
             if let cursor { query = query.gt("id", value: cursor.uuidString) }
-            let batch: [Open] = try await query.order("id", ascending: true).limit(500).execute().value
+            let batch: [Open]
+            do {
+                batch = try await query.order("id", ascending: true).limit(500).execute().value
+            } catch let error as PostgrestError where error.code == "42703" || error.code == "PGRST204" {
+                throw HistoryError.unavailable
+            }
             ids.formUnion(batch.map(\.vehicle_id))
             guard ids.count <= 500 else { throw HistoryError.tooBroad }
             guard batch.count == 500, let next = batch.last?.id else { break }

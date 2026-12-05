@@ -184,10 +184,14 @@ enum FixtureBackend {
 
     private static let favoritesLock = NSLock()
     private static let comparableVehicleId = "00000000-0000-4000-8000-00000000c002"
+    private static let mapVehicleId = "00000000-0000-4000-8000-00000000e275"
     private static var favoritesByAccount: [String: Set<String>] = [:]
     private static var loseFirstReceipt = true
 
     private static func savedVehicleHeader(_ id: String) -> String {
+        if id == mapVehicleId {
+            return #"{"id":"\#(id)","year":1975,"make":"Chevrolet","model":"K10","city":"Alamosa","state":"CO","is_public":true}"#
+        }
         let trim = id == comparableVehicleId ? #""Touring""# : "null"
         return #"{"id":"\#(id)","year":1973,"make":"Fixture","model":"Coupe","trim":\#(trim),"city":"Las Vegas","state":"NV","is_public":true}"#
     }
@@ -206,18 +210,25 @@ enum FixtureBackend {
                   Set(row.keys) == Set(["user_id", "vehicle_id", "is_favorite"]),
                   row["user_id"] as? String == account,
                   let id = (row["vehicle_id"] as? String)?.lowercased(),
-                  [navigationVehicleId, comparableVehicleId].contains(id),
+                  [navigationVehicleId, comparableVehicleId, mapVehicleId].contains(id),
                   let value = row["is_favorite"] as? Bool,
                   matches("on_conflict", "user_id,vehicle_id") else { return (400, Data()) }
             log.record(rpc: "favorite", args: row)
             if value { favoritesByAccount[account, default: []].insert(id) }
             else { favoritesByAccount[account]?.remove(id) }
             // The insert took effect but could not be confirmed. Replaying it must preserve one save.
-            if value, loseFirstReceipt {
+            if value, loseFirstReceipt, id != mapVehicleId {
                 loseFirstReceipt = false
                 return ok("{}")
             }
             return (201, data)
+        }
+        if request.httpMethod == "GET", matches("select", "vehicle_id"), matches("user_id", "eq.\(account)"),
+           matches("is_favorite", "eq.true"), let filter = query.first(where: { $0.name == "vehicle_id" })?.value?.lowercased(),
+           filter.hasPrefix("in.("), filter.hasSuffix(")") {
+            let requested = Set(filter.dropFirst(4).dropLast().split(separator: ",").map(String.init))
+            let rows = (favoritesByAccount[account] ?? []).intersection(requested).sorted().map { ["vehicle_id": $0] }
+            return (200, (try? JSONSerialization.data(withJSONObject: rows)) ?? Data())
         }
         guard request.httpMethod == "GET",
               matches("user_id", "eq.\(account)"), matches("is_favorite", "eq.true"),
@@ -415,7 +426,16 @@ enum FixtureBackend {
             }.joined(separator: ",")
             return ok("[\(rows)]")
         }
-        if scenario == "saved-vehicles", path == "/rest/v1/user_vehicle_preferences" {
+        if scenario == "map-bookmarks", path == "/rest/v1/feed_signals" {
+            let filters = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            guard request.httpMethod == "GET", let account = userId,
+                  filters.contains(URLQueryItem(name: "user_id", value: "eq." + account)),
+                  filters.contains(URLQueryItem(name: "capture_account_checked", value: "eq.true")),
+                  filters.contains(URLQueryItem(name: "surface", value: "eq.explore_browse")),
+                  filters.filter({ $0.name == "at" }).count == 2 else { return (400, Data()) }
+            return ok(#"[{"id":"00000000-0000-4000-8000-00000000a024","vehicle_id":"\#(mapVehicleId)"}]"#)
+        }
+        if ["saved-vehicles", "map-bookmarks"].contains(scenario), path == "/rest/v1/user_vehicle_preferences" {
             return savedVehicles(request, url: url)
         }
         if scenario == "saved-vehicles", path == "/rest/v1/vehicles" {
@@ -568,7 +588,8 @@ enum FixtureBackend {
             let args = (FixtureURLProtocol.body(of: request)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
             if name == "map_listing_cohort" {
                 let state = args["p_state"] as? String
-                let count = state == nil || state == "CO" ? 1 : 0
+                let opened = (args["p_vehicle_ids"] as? [String])?.map { $0.lowercased() }
+                let count = (state == nil || state == "CO") && (opened?.contains(mapVehicleId) ?? true) ? 1 : 0
                 let areas = state == nil ? #"[{"key":"CO","label":"Colorado","count":1}]"# : "[]"
                 let page = (args["p_limit"] as? Int ?? 0) > 0 && count > 0
                 let rows = page ? #"[{"id":"00000000-0000-4000-8000-00000000e275","year":1975,"make":"Chevrolet","model":"K10","state":"CO","city":"Alamosa","place_precision":"city","listing_url":"https://example.com/truck"}]"# : "[]"

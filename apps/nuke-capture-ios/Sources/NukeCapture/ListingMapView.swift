@@ -2,7 +2,7 @@ import SwiftUI
 @preconcurrency import MapKit
 
 /// The same MapKit canvas as the ZIP inspector, painted with the public listing reader's current grain.
-private enum ListingBoundaries {
+enum ListingBoundaries {
     // Census static geometry is independent of listing data. A cold national paint need only decode 56 features.
     static let states = Task.detached(priority: .userInitiated) { () -> [MKOverlay] in
         let shapes = CountyChoropleth.Coordinator.parseOverlays(resource: "us-listing-states")
@@ -11,6 +11,20 @@ private enum ListingBoundaries {
         }
         return shapes
     }
+    /// MapKit's raw multipolygon rectangle covers the entire world for the Aleutian Islands.
+    /// Join components across the date line before fitting or labeling island jurisdictions.
+    static func focusRect(_ area: MKOverlay) -> MKMapRect {
+        let rect = area.boundingMapRect
+        let width = MKMapRect.world.width
+        guard rect.width > width / 2, let islands = area as? MKMultiPolygon else { return rect }
+        let wrapped = islands.polygons.reduce(MKMapRect.null) { bounds, polygon in
+            var part = polygon.boundingMapRect
+            if part.midX > width / 2 { part.origin.x -= width }
+            return bounds.union(part)
+        }
+        return wrapped.width < rect.width ? wrapped : rect
+    }
+
     static let counties = Task.detached(priority: .userInitiated) { () -> [String: [MKOverlay]] in
         Dictionary(grouping: CountyChoropleth.Coordinator.parseOverlays()) {
             MapListingQuery.codeByFIPS[String((($0 as? MKShape)?.title ?? "").prefix(2))] ?? ""
@@ -102,7 +116,7 @@ private enum ListingBoundaries {
             if let history = error as? MapListingPage.HistoryError {
                 historyIssue = history == .tooBroad
                     ? "This period contains more than 500 opened vehicles."
-                    : "Opened history requires a signed-in Explore history on this account."
+                    : "Account-verified Explore history is unavailable. You can search by the seller’s posting date."
                 page = nil; vehicles = []
             }
         }
@@ -111,6 +125,7 @@ private enum ListingBoundaries {
 
 struct ListingMapView: View {
     @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var saveSelection: VehicleSaveSelection
     @Binding var scope: MapListingQuery
     let submission: Int
     let showZIPActivity: (String) -> Void
@@ -132,9 +147,24 @@ struct ListingMapView: View {
     @State private var gestureGeography: Geography?
     @State private var lastCamera: MKCoordinateRegion?
     @State private var cameraRevision = 0
+    @State private var saveHost = UUID()
+    @State private var bookmarkAccount: String?
+    @State private var bookmarks: [UUID: Bool] = [:]
+    @State private var saving: Set<UUID> = []
+    @State private var bookmarkReadFailed = false
+    @State private var bookmarkRevision = 0
+    @State private var saveError: String?
+    private struct BookmarkRead: Hashable { let account: String?; let ids: [UUID]; let revision: Int }
+    private var bookmarkRead: BookmarkRead {
+        .init(account: session.viewerId, ids: sheet && path.isEmpty ? results.vehicles.map(\.id) : [], revision: bookmarkRevision)
+    }
+    private enum CollectionRoute: Hashable { case saved }
     private var page: MapListingPage? { results.displayed == scope && results.viewer == request.viewer ? results.page : nil }
     private var title: String {
         scope.county == nil || scope.zip != nil || scope.coarseOnly ? scope.geographicTitle : countyLabel ?? scope.geographicTitle
+    }
+    private var resultsDetent: PresentationDetent {
+        scope.filtersLabel.isEmpty && scope.requestedViewPeriod == nil ? .medium : .large
     }
     private var selectedArea: String? { scope.coarseOnly ? (scope.county ?? scope.state) : scope.zip }
     private var counts: [String: Int] {
@@ -186,6 +216,7 @@ struct ListingMapView: View {
             if let camera = lastCamera, cameraRevision > 0 { await followCamera(camera) }
         }
         .task(id: request) { await results.load(request) }
+        .task(id: bookmarkRead) { await readBookmarks(bookmarkRead) }
         .task(id: geography) { await updateGeometry() }
         .task(id: page?.coverage_ready) {
             while page?.coverage_ready == false {
@@ -219,7 +250,7 @@ struct ListingMapView: View {
             List {
                 if let period = scope.requestedViewPeriod {
                     Section {
-                        Text(results.historyIssue ?? "Opened in Explore " + period + " · profiles and original listings recorded by this account.")
+                        Text(results.historyIssue ?? "Opened in Explore " + period + " · includes profile and listing opens verified for this account at capture.")
                         Button("Use posted dates") {
                             if case .filters(let next, _) = MapListingQuery.parse("posted " + period, within: scope) { change(next) }
                         }
@@ -309,11 +340,15 @@ struct ListingMapView: View {
                                         }
                                     }
                                 }.accessibilityIdentifier("listing.vehicle.\(vehicle.id.uuidString.lowercased())")
-                                if let url = vehicle.link {
-                                    Link(destination: url) { Label("Original listing", systemImage: "arrow.up.right.square") }
-                                        .font(.subheadline).buttonStyle(.borderless)
-                                        .accessibilityIdentifier("listing.source.\(vehicle.id.uuidString.lowercased())")
+                                HStack {
+                                    if let url = vehicle.link {
+                                        Link(destination: url) { Label("Original listing", systemImage: "arrow.up.right.square") }
+                                            .accessibilityIdentifier("listing.source.\(vehicle.id.uuidString.lowercased())")
+                                    }
+                                    Spacer()
+                                    saveButton(vehicle)
                                 }
+                                .font(.subheadline).buttonStyle(.borderless)
                             }
                         }
                         if let next = page.next_offset, !results.loading, !results.failed, !results.vehicles.isEmpty {
@@ -333,19 +368,80 @@ struct ListingMapView: View {
                 }
             }
             .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = false } } }
+            .toolbar {
+                if session.viewerId != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        NavigationLink(value: CollectionRoute.saved) { Label("Saved vehicles", systemImage: "bookmark.square") }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = false } }
+            }
+            .navigationDestination(for: CollectionRoute.self) { _ in
+                if let account = session.viewerId { SavedVehiclesView(accountID: account).id(account) }
+            }
             .navigationDestination(for: UUID.self) { id in
                 VehicleDetailView(vehicleId: id.uuidString.lowercased(), embedInNavigationStack: false)
                     .environment(\.vehicleListingContext, true)
             }
         }
-        .onChange(of: path.isEmpty) { _, atRoot in detent = atRoot ? .medium : .large }
+        .onChange(of: path.isEmpty) { _, atRoot in detent = atRoot ? resultsDetent : .large }
+        .modifier(VehicleSaveHost(id: saveHost))
+        .alert("Couldn’t confirm the bookmark", isPresented: Binding(get: { saveError == session.viewerId && saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            Button("OK") { saveError = nil }
+        } message: { Text("Check the bookmark on this card and retry if needed.") }
         .presentationDetents([.medium, .large], selection: $detent)
         .presentationDragIndicator(.automatic)
     }
 
+    @ViewBuilder private func saveButton(_ vehicle: MapListingPage.Vehicle) -> some View {
+        if let account = session.viewerId {
+            if let saved = bookmarkAccount == account ? bookmarks[vehicle.id] : nil {
+                Button(saved ? "Saved" : "Save", systemImage: saved ? "bookmark.fill" : "bookmark") {
+                    Task { await setBookmark(!saved, vehicle: vehicle.id, account: account) }
+                }.disabled(saving.contains(vehicle.id))
+                .accessibilityLabel(saved ? "Unsave \(vehicle.title)" : "Save \(vehicle.title)")
+                .accessibilityIdentifier("listing.bookmark.\(vehicle.id.uuidString.lowercased())")
+            } else if bookmarkReadFailed {
+                Button("Retry bookmarks") { bookmarkRevision += 1 }
+            } else { ProgressView().accessibilityLabel("Reading bookmark") }
+        } else {
+            Button("Save", systemImage: "bookmark") {
+                saveSelection.select(vehicle.id, title: vehicle.title, viewer: nil, host: saveHost)
+            }.accessibilityIdentifier("listing.bookmark.\(vehicle.id.uuidString.lowercased())")
+        }
+    }
+
+    @MainActor private func readBookmarks(_ request: BookmarkRead) async {
+        if request.account != bookmarkAccount { bookmarks = [:]; saving = []; saveError = nil; bookmarkAccount = request.account }
+        bookmarkReadFailed = false
+        guard let account = request.account, !request.ids.isEmpty else { return }
+        do {
+            let saved = try await VehicleSaves.savedIDs(request.ids, accountID: account)
+            guard !Task.isCancelled, request == bookmarkRead else { return }
+            for id in request.ids where !saving.contains(id) { bookmarks[id] = saved.contains(id) }
+        } catch {
+            guard !Task.isCancelled, request == bookmarkRead else { return }
+            for id in request.ids where !saving.contains(id) { bookmarks.removeValue(forKey: id) }
+            bookmarkReadFailed = true
+        }
+    }
+
+    @MainActor private func setBookmark(_ value: Bool, vehicle: UUID, account: String) async {
+        guard session.viewerId == account, bookmarkAccount == account, saving.insert(vehicle).inserted else { return }
+        defer { if bookmarkAccount == account { saving.remove(vehicle) } }
+        do {
+            try await VehicleSaves.set(value, vehicleID: vehicle, accountID: account)
+            guard session.viewerId == account, bookmarkAccount == account else { return }
+            bookmarks[vehicle] = value
+        } catch {
+            guard session.viewerId == account, bookmarkAccount == account else { return }
+            bookmarks.removeValue(forKey: vehicle); saveError = account
+        }
+        bookmarkRevision += 1
+    }
+
     private func openSheet() {
-        wantsRows = true; inspectAreas = scope.state == nil; path = NavigationPath(); detent = .medium; sheet = true
+        wantsRows = true; inspectAreas = scope.state == nil; path = NavigationPath(); detent = resultsDetent; sheet = true
     }
 
     private func change(_ next: MapListingQuery) {
@@ -418,11 +514,12 @@ struct ListingMapView: View {
         }
         marks = shapes.compactMap { area in
             guard let key = (area as? MKShape)?.title else { return nil }
-            return ZIPAreaLabel(zip: key, coordinate: area.coordinate)
+            let rect = ListingBoundaries.focusRect(area)
+            return ZIPAreaLabel(zip: key, coordinate: MKMapPoint(x: rect.midX, y: rect.midY).coordinate)
         }
         let selectedZIP = snapshot.zip.flatMap { zip in shapes.first { ($0 as? MKShape)?.title == zip } }
         if geography != gestureGeography {
-            focus = selectedZIP?.boundingMapRect ?? selection?.boundingMapRect ?? Self.nationalRect
+            focus = (selectedZIP ?? selection).map(ListingBoundaries.focusRect) ?? Self.nationalRect
         }
         if snapshot.coarseOnly || snapshot.zip != nil {
             let selected = snapshot.coarseOnly ? selection : selectedZIP
