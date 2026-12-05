@@ -10,6 +10,7 @@ vi.mock('../../hooks/useAuth', () => ({useAuth: () => auth}));
 vi.mock('../../hooks/useIsMobile', () => ({ useIsMobile: () => false }));
 vi.mock('../../lib/supabase', () => ({ supabase: { rpc: fixture.rpc } }));
 import JobPage from './JobPage';
+import ResearchWorkEvidence from '../settings/ResearchWorkEvidence';
 
 const WO = '00000000-0000-4000-a000-0000000000aa';
 const visitor = { context: 'visitor', slots: [], actions: [], money_visible: false, party: false };
@@ -249,4 +250,43 @@ it('ignores a former viewer response that arrives after the public viewer mounts
   fixture.rpc.mockResolvedValue({data:path(visitor),error:null}); await render();
   await act(async()=>{ for(const finish of pending) finish({data:{...path({...visitor,party:true}),display_title:'PRIVATE LATE JOB'},error:null}); });
   expect(host.textContent).not.toContain('PRIVATE LATE JOB'); expect(host.querySelector('h1')?.textContent).toBe('Synthetic exhaust job');
+});
+
+it('opens job administration and focuses the exact requested specification from a research record', async () => {
+  const field = '10000000-0000-4000-8000-000000000007';
+  fixture.readers.work_order_job_path_read = { ...path(visitor), retained_work: {
+    visibility: 'included', responsibility_reports: [], scope_entries: [{scope_entry_id: 'fixture', label: 'Fixture work'}],
+  } };
+  fixture.readers.work_order_operations_read = { ...header, operations: [{
+    id: 'operation', task_type: 'fabricate', line_number: 3, specifications: [
+      { id: field, specification_stage: 'requested', process_key: 'welding.tig' },
+      { id: '10000000-0000-4000-8000-000000000008', specification_stage: 'reported_performed', process_key: 'welding.mig' },
+    ],
+  }] };
+  const original = HTMLElement.prototype.scrollIntoView;
+  const scroll = vi.fn();
+  HTMLElement.prototype.scrollIntoView = scroll;
+  try {
+    const witness = {
+      vehicle_id: header.vehicle_id, work_order_id: WO, operation_id: '10000000-0000-4000-8000-000000000003',
+      specification_id: field, kind: 'requested_spec_conflict', direction: 'against', strength: 'corroborating',
+      viewer_is_performer: true, public_job: true, process_key: 'welding.tig', capabilities: ['welding_tig'],
+      compared_performed: [{ specification_id: '10000000-0000-4000-8000-000000000008', process_key: 'welding.mig' }],
+    };
+    await act(async () => root.render(<MemoryRouter initialEntries={['/study']}><Routes>
+      <Route path="/study" element={<ResearchWorkEvidence vehicles={[{vehicle_id:header.vehicle_id,title:'Fixture truck'}]}
+        evidence={{total_witnesses:1,witnesses:[witness]}} />} />
+      <Route path="/jobs/:workOrderId" element={<JobPage />} />
+    </Routes></MemoryRouter>));
+    const link = [...host.querySelectorAll('a')].find(a => a.textContent === 'Open requested specification')!;
+    await act(async () => link.click());
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    const exact = document.getElementById('job-specification-' + field);
+    expect(exact?.textContent).toContain('welding.tig (requested)');
+    expect(exact?.closest('details')?.open).toBe(true);
+    expect(document.activeElement).toBe(exact);
+    expect(scroll).toHaveBeenCalled();
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original;
+  }
 });

@@ -775,6 +775,34 @@ Deno.serve(async (req: Request) => {
       console.log(`Errors encountered: ${results.errors.slice(0, 5).join('; ')}`);
     }
 
+    // Keep vehicles.image_count honest with what is actually banked. This pass sets
+    // primary_image_url but never moved the counter, so vehicles the Facebook integration
+    // promoted read 0 photos while holding a banked hero. Count the vehicle's non-duplicate
+    // image rows and raise the counter to that count; the lt guard never lowers a larger
+    // existing count. A chained continuation re-runs this after its own uploads.
+    if (results.uploaded > 0) {
+      try {
+        const { count: banked, error: countErr } = await supabase
+          .from('vehicle_images')
+          .select('id', { count: 'exact', head: true })
+          .eq('vehicle_id', vehicle_id)
+          .not('is_duplicate', 'is', true);
+        if (countErr) {
+          console.log(`⚠️  Failed to count banked images for image_count: ${countErr.message}`);
+        } else if (typeof banked === 'number' && banked > 0) {
+          mustWrite('vehicles image_count update', await supabase
+            .from('vehicles')
+            .update({ image_count: banked, updated_at: new Date().toISOString() })
+            .eq('id', vehicle_id)
+            .lt('image_count', banked));
+          console.log(`✅ Synced vehicle image_count to ${banked} banked images`);
+        }
+      } catch (countSyncErr) {
+        // Non-fatal - the photos are banked; the counter can be re-derived later.
+        console.log(`⚠️  Failed to sync vehicle image_count: ${(countSyncErr as any)?.message || String(countSyncErr)}`);
+      }
+    }
+
     // If requested, chain another backfill call to continue processing remaining images.
     // This is critical for dealer galleries with > max_images or when max_runtime_ms is hit.
     if (shouldContinue && chain_depth < 80) {

@@ -28,3 +28,13 @@ Deno.test("the seller class each classified source states", () => {
   assertEquals(sellerTypeFor("classiccars", "Hobby Car Corvettes")?.value, "dealer");
   assertEquals(sellerTypeFor("facebook_marketplace", "x"), null);
 });
+
+import { classifiedEventStatus } from "./classifiedEvent.ts";
+Deno.test("a live Facebook read is an active ask; the dealer classifieds stay unknown", () => {
+  assertEquals(classifiedEventStatus("facebook_marketplace"), "active");
+  assertEquals(classifiedEventStatus("ksl"), "unknown");
+  assertEquals(classifiedEventStatus("classiccars"), "unknown");
+  assertEquals(classifiedEventStatus("gateway_classics"), "unknown");
+  assertEquals(classifiedEventStatus("gr_auto_gallery"), "unknown");
+  assertEquals(classifiedEventStatus("streetside_classics"), "unknown");
+});
