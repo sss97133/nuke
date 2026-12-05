@@ -15,7 +15,7 @@ INSERT INTO fixture_options(ready_at,conflict,quantity) VALUES (null,false,7);
 CREATE TYPE public.sale_outcome_t AS ENUM ('bid_to','no_sale','sold','unknown','withdrawn');
 CREATE VIEW public.vehicles AS SELECT md5(i::text)::uuid AS id,1975 AS year,'Chevrolet'::text AS make,
  'Pickup '||i AS model,i<>6 AS is_public,NULL::timestamptz AS deleted_at,NULL::text AS listing_kind,
- NULL::uuid AS merged_into_vehicle_id,NULL::text AS status FROM public.fixture_options,generate_series(1,quantity) i;
+ NULL::uuid AS merged_into_vehicle_id,NULL::text AS status,NULL::text AS zip_code,NULL::text AS county FROM public.fixture_options,generate_series(1,quantity) i;
 CREATE FUNCTION public.map_listing_coverage_ready(text,int,int) RETURNS boolean LANGUAGE sql AS $$
  SELECT ready_at IS NOT NULL OR ($1 IS NOT NULL AND $2 IS NOT NULL AND $3 BETWEEN $2 AND $2+2)
  FROM public.fixture_options
@@ -64,6 +64,7 @@ CREATE FUNCTION public.vehicle_event_comp_excluded(uuid,text[]) RETURNS boolean 
 CREATE FUNCTION public.record_is_quarantined(text,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 CREATE FUNCTION public.vehicle_event_low_trust(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 \ir ../migrations/20261205002000_map_sale_timing.sql
+\ir ../migrations/20261205004000_map_sale_timing_scope.sql
 SET ROLE anon;
 DO $$ BEGIN
  IF map_sale_timing()->>'status'<>'indexing' THEN RAISE EXCEPTION 'unfinished index'; END IF;
