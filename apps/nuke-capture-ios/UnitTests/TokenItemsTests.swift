@@ -7,6 +7,28 @@ import XCTest
 @testable import NukeCapture
 
 final class TokenItemsTests: XCTestCase {
+    func testOnlyEmptyMissingChecksCanStartCompact() {
+        let empty = FacetItem(key: "make.decode", facet: "decode", status: "missing", needed: "Read the VIN plate")
+        XCTAssertTrue(ItemText.isUnfilledCheck(empty))
+        XCTAssertFalse(ItemText.hasRecordedContent(empty))
+        XCTAssertFalse(ItemText.hasRecordedContent(.init(key: "make.future", facet: "future", status: "unavailable")))
+        let retained = [
+            FacetItem(key: "make.decode", facet: "decode", value: .string("Example"), status: "missing"),
+            FacetItem(key: "make.decode", facet: "decode", status: "conflict"),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", sources: [FacetItemSource(kind: "image")]),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", rule: ["citation_url": .string("https://example.org/chart")]),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", stated: "Owner reports Example"),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", sides: [.init(value: .string("Example"), sources: [])]),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", candidates: [["code": .string("A")]]),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", examined: [["result": .string("Unreadable")]]),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", availability: [["available": .bool(false)]])
+        ]
+        for item in retained {
+            XCTAssertFalse(ItemText.isUnfilledCheck(item), String(describing: item))
+            XCTAssertTrue(ItemText.hasRecordedContent(item), String(describing: item))
+        }
+    }
+
     func testModelArtworkRequiresCanonicalFamilyOrItsRecordedWholeWordSuffix() {
         XCTAssertTrue(ItemText.modelArtworkMatches(value: "Corvette", canonical: "Corvette", recorded: nil))
         XCTAssertTrue(ItemText.modelArtworkMatches(value: "Corvette Sting Ray", canonical: "Corvette", recorded: "Corvette Sting Ray"))

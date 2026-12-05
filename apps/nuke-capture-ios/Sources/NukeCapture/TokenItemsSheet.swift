@@ -236,6 +236,19 @@ enum ItemText {
         return out
     }
 
+    /// Only an unmet check with no recorded content can start compact. A missing
+    /// status may still carry a witness, candidates or a rule worth seeing.
+    static func isUnfilledCheck(_ item: FacetItem) -> Bool {
+        item.status == "missing" && !hasRecordedContent(item)
+    }
+
+    static func hasRecordedContent(_ item: FacetItem) -> Bool {
+        valueText(item.value, unit: item.unit) != nil || NukeDisplay.text(item.stated) != nil
+            || item.status == "conflict" || !item.sources.isEmpty || !item.sides.isEmpty
+            || !item.candidates.isEmpty || !item.examined.isEmpty || !item.availability.isEmpty
+            || item.rule != nil || item.equation != nil
+    }
+
     /// The token's one value for the header row: the reader's lead item, else its first established
     /// item, else its first item with a value. Nil when the reader established nothing.
     static func headline(_ items: [FacetItem]) -> FacetItem? {
@@ -335,12 +348,25 @@ struct TokenItemsSheet: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(Array(ItemText.groups(items).enumerated()), id: \.offset) { _, group in
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(ItemText.facetTitle(group.facet))
-                        .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-                    ForEach(Array(group.items.enumerated()), id: \.offset) { index, item in
-                        if index > 0 { Divider() }
-                        TokenItemRow(item: item)
+                if items.contains(where: ItemText.hasRecordedContent),
+                   group.items.allSatisfy(ItemText.isUnfilledCheck) {
+                    DisclosureGroup {
+                        itemRows(group.items).padding(.top, 8)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label("Evidence still needed", systemImage: "questionmark.circle")
+                                .font(.subheadline.weight(.semibold))
+                            Text(ItemText.facetTitle(group.facet)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: NukeSize.minTap, alignment: .leading)
+                    }
+                    .tint(.primary)
+                    .accessibilityIdentifier("token-unfilled-\(group.facet)")
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(ItemText.facetTitle(group.facet))
+                            .font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        itemRows(group.items)
                     }
                 }
             }
@@ -352,6 +378,15 @@ struct TokenItemsSheet: View {
                 }
                 .buttonStyle(.glass)
                 .accessibilityIdentifier("token-items-header-claim")
+            }
+        }
+    }
+
+    private func itemRows(_ items: [FacetItem]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                if index > 0 { Divider() }
+                TokenItemRow(item: item)
             }
         }
     }
