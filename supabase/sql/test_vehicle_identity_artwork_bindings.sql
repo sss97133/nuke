@@ -129,27 +129,27 @@ DO $$ BEGIN
  IF EXISTS(SELECT 1 FROM public.vehicle_identity_artwork_bindings WHERE vehicle_id IN
    ('10000000-0000-4000-8000-000000000004','10000000-0000-4000-8000-000000000005'))
  THEN RAISE EXCEPTION 'Private/deleted relationship leaked'; END IF;
- IF (SELECT count(*) FROM public.vehicle_identity_artwork(ARRAY[
+ IF (SELECT count(*) FROM public.vehicle_identity_artwork_batch(ARRAY[
       '10000000-0000-4000-8000-000000000001'::uuid, '10000000-0000-4000-8000-000000000001'::uuid,
       '10000000-0000-4000-8000-000000000004'::uuid, '10000000-0000-4000-8000-000000000005'::uuid,
       '10000000-0000-4000-8000-000000000099'::uuid, NULL
     ]) r WHERE r.vehicle_id='10000000-0000-4000-8000-000000000001') <> 1
-    OR EXISTS (SELECT 1 FROM public.vehicle_identity_artwork(ARRAY[
+    OR EXISTS (SELECT 1 FROM public.vehicle_identity_artwork_batch(ARRAY[
       '10000000-0000-4000-8000-000000000004'::uuid, '10000000-0000-4000-8000-000000000005'::uuid,
       '10000000-0000-4000-8000-000000000099'::uuid, NULL
     ])) THEN RAISE EXCEPTION 'Batch failed identity deduplication or exposed a missing/private/deleted record'; END IF;
- IF (SELECT presentation FROM public.vehicle_identity_artwork(ARRAY['10000000-0000-4000-8000-000000000001'::uuid]))
-      IS DISTINCT FROM public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000001'::uuid)->'presentation'
+ IF (SELECT presentation FROM public.vehicle_identity_artwork_batch(ARRAY['10000000-0000-4000-8000-000000000001'::uuid]))
+      IS DISTINCT FROM public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000001')->'presentation'
  THEN RAISE EXCEPTION 'The batch selected different artwork from the singleton'; END IF;
- IF EXISTS (SELECT 1 FROM public.vehicle_identity_artwork(NULL::uuid[]))
-    OR EXISTS (SELECT 1 FROM public.vehicle_identity_artwork(ARRAY[]::uuid[]))
+ IF EXISTS (SELECT 1 FROM public.vehicle_identity_artwork_batch(NULL::uuid[]))
+    OR EXISTS (SELECT 1 FROM public.vehicle_identity_artwork_batch(ARRAY[]::uuid[]))
  THEN RAISE EXCEPTION 'A missing batch must not produce artwork'; END IF;
  BEGIN
-   PERFORM * FROM public.vehicle_identity_artwork(array_fill('10000000-0000-4000-8000-000000000001'::uuid, ARRAY[41]));
+   PERFORM * FROM public.vehicle_identity_artwork_batch(array_fill('10000000-0000-4000-8000-000000000001'::uuid, ARRAY[41]));
    RAISE EXCEPTION 'The batch accepted over 40 input IDs';
  EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
- IF public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000004'::uuid) IS NOT NULL
-   OR public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000005'::uuid) IS NOT NULL THEN RAISE EXCEPTION 'Private/deleted parent leaked'; END IF;
+ IF public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000004') IS NOT NULL
+   OR public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000005') IS NOT NULL THEN RAISE EXCEPTION 'Private/deleted parent leaked'; END IF;
  BEGIN
    INSERT INTO public.vehicle_identity_marks(id,brand,family,year_start,year_end,mark_kind,display_label,vetted)
     VALUES ('20000000-0000-4000-8000-000000000098','Example','Model',1970,1980,'model_wordmark','Untrusted insertion',true);
@@ -202,7 +202,7 @@ END $$;
 SELECT public.record_vehicle_identity_artwork_binding(pg_temp.binding('80000000-0000-4000-8000-000000000007'));
 SELECT pg_temp.assert_roles('10000000-0000-4000-8000-000000000001','conflict',1);
 DO $$ DECLARE slot jsonb; BEGIN
- SELECT r INTO slot FROM jsonb_array_elements(public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000001'::uuid)#>'{presentation,roles}') r WHERE r->>'role'='model';
+ SELECT r INTO slot FROM jsonb_array_elements(public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000001')#>'{presentation,roles}') r WHERE r->>'role'='model';
  IF slot->'selected' IS DISTINCT FROM 'null'::jsonb OR slot->>'eligible_bindings' IS DISTINCT FROM '2' THEN
    RAISE EXCEPTION 'Conflicting assignments selected an artwork winner'; END IF;
 END $$;
@@ -235,9 +235,9 @@ SELECT public.record_vehicle_identity_mark_asset(pg_temp.asset('60000000-0000-40
 SELECT pg_temp.assert_roles('10000000-0000-4000-8000-000000000001','missing');
 SELECT pg_temp.refuse_binding(pg_temp.binding('80000000-0000-4000-8000-000000000009','year'),'Catalogue artwork or source is not current and usable');
 DO $$ BEGIN
- IF public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000001'::uuid)#>'{presentation,managed}' IS DISTINCT FROM 'true'::jsonb THEN RAISE EXCEPTION 'Withdrawal reopened legacy artwork'; END IF;
- IF (SELECT presentation FROM public.vehicle_identity_artwork(ARRAY['10000000-0000-4000-8000-000000000001'::uuid]))
-      IS DISTINCT FROM public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000001'::uuid)->'presentation'
+ IF public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000001')#>'{presentation,managed}' IS DISTINCT FROM 'true'::jsonb THEN RAISE EXCEPTION 'Withdrawal reopened legacy artwork'; END IF;
+ IF (SELECT presentation FROM public.vehicle_identity_artwork_batch(ARRAY['10000000-0000-4000-8000-000000000001'::uuid]))
+      IS DISTINCT FROM public.vehicle_identity_artwork('10000000-0000-4000-8000-000000000001')->'presentation'
  THEN RAISE EXCEPTION 'Batch failed to preserve withdrawal'; END IF;
 END $$;
 COMMIT;

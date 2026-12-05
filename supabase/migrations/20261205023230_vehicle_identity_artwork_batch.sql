@@ -1,10 +1,10 @@
 -- Batch the canonical presentation reader for visible cards. The singleton
--- overload remains the only owner of visibility, applicability and retirement.
+-- reader remains the only owner of visibility, applicability and retirement.
 BEGIN;
 SET LOCAL statement_timeout = '10s';
 SET LOCAL lock_timeout = '5s';
 
-CREATE FUNCTION public.vehicle_identity_artwork(p_vehicle_ids uuid[])
+CREATE FUNCTION public.vehicle_identity_artwork_batch(p_vehicle_ids uuid[])
 RETURNS TABLE (vehicle_id uuid, presentation jsonb)
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = ''
 AS $function$
@@ -25,8 +25,8 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.vehicle_identity_artwork(uuid[]) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.vehicle_identity_artwork(uuid[]) TO anon, authenticated, service_role;
-COMMENT ON FUNCTION public.vehicle_identity_artwork(uuid[]) IS
+REVOKE ALL ON FUNCTION public.vehicle_identity_artwork_batch(uuid[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.vehicle_identity_artwork_batch(uuid[]) TO anon, authenticated, service_role;
+COMMENT ON FUNCTION public.vehicle_identity_artwork_batch(uuid[]) IS
   'Bounded canonical identity presentation for visible cards. Same selected, missing and conflict state as vehicle_identity_artwork(uuid).';
 COMMIT;
