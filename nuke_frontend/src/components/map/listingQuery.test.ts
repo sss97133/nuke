@@ -99,6 +99,13 @@ describe('listing searches and reachable records', () => {
     });
     expect(q.p_posted_from).toBeUndefined();
   });
+  it('replaces the previous place when typing a new ZIP and keeps vehicle filters', () => {
+    const previous = { p_state: 'CO', p_county: '08031', p_city: 'Denver', p_body: 'truck' as const };
+    expect(parseListingSearch('90210', previous)).toEqual({ p_zip: '90210', p_body: 'truck' });
+    const named = parseListingSearch('90210 California', previous);
+    expect(named).toMatchObject({ p_state: 'CA', p_zip: '90210', p_body: 'truck' });
+    expect(named.p_county).toBeUndefined();
+  });
   it('resets a prior GM/Colorado search for all US trucks, and handles Alaska, Hawaii and West Virginia', () => {
     const colorado = parseListingSearch('1975-6 GM trucks in Colorado');
     expect(parseListingSearch('all trucks in the USA', colorado)).toEqual(

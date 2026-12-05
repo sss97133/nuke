@@ -184,6 +184,8 @@ export function parseListingSearch(input: string, previous: CohortQuery = {}, no
   }
   const zip = take(/\b(\d{5})\b/);
   if (zip) {
+    if (!place) delete q.p_state;
+    delete q.p_county;
     q.p_zip = zip[1];
     delete q.p_city;
     delete q.p_coarse_only;

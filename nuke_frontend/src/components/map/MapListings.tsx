@@ -4,6 +4,8 @@ import { PrefetchLink as Link } from '../PrefetchLink';
 import { VehicleIdentity } from '../common/MakeIdentity';
 import { platformName } from './oneMapService';
 import { MapSaleTiming } from './MapSaleTiming';
+import { SaveVehicle } from './SaveVehicle';
+import { useSavedVehiclesOnPage } from '../../hooks/useSavedVehiclesOnPage';
 import {
   type CohortQuery,
   type ListingArea,
@@ -33,7 +35,7 @@ function safeHttp(url: string | null): string | undefined {
     if (/^https?:$/.test(u.protocol)) return u.href;
   } catch { /* An unrecognized source stays text. */ }
 }
-function VehicleTile({ v }: { v: ListingVehicle }) {
+function VehicleTile({ v, saved }: { v: ListingVehicle; saved?: boolean }) {
   const title = [v.year, v.make, v.model].filter(Boolean).join(' ') || 'Vehicle';
   const src = safeHttp(v.listing_url);
   const image = safeHttp(v.primary_image_url);
@@ -72,6 +74,7 @@ function VehicleTile({ v }: { v: ListingVehicle }) {
       {src
         ? <a className='lm-source' href={src} target='_blank' rel='noreferrer'>{platformName(v.source)} ↗</a>
         : <span className='lm-clock'>{platformName(v.source)}</span>}
+      <SaveVehicle id={v.id} title={title} saved={saved} />
     </article>
   );
 }
@@ -109,6 +112,7 @@ export default function MapListings() {
   const [expanded, setExpanded] = useState(false);
   const [canvasPainted, setCanvasPainted] = useState(false);
   const data = key && receipt?.key === key ? receipt.data : null;
+  const favorites = useSavedVehiclesOnPage(data?.vehicles.map(v => v.id) ?? []);
   const failure = decoded.error || (key && error?.key === key ? error.message : '');
   const queryRef = useRef(query);
   queryRef.current = query;
@@ -407,11 +411,13 @@ export default function MapListings() {
                 (data.total === 1 ? 'vehicle' : 'vehicles')
               : 'Listing map'}
           </h1>
+          <Link to="/map?view=favorites" state={{ listingMap: location.pathname + location.search }}>Favorites</Link>
           <Link to={'/map?' + activityParams} state={{ listingMap: location.pathname + location.search }}>
             Area activity ↗
           </Link>
         </header>
         <p className='lm-caption'>Where the recorded listings were posted from.</p>
+        {favorites.isError && <p role="alert">Couldn’t read favorite status. <button onClick={() => favorites.refetch()}>Retry</button></p>}
         {data?.coverage_ready === false && (
           <p className='lm-caption' role='status'>
             The listing index is updating. Counts show the records indexed so far{data.as_of
@@ -475,13 +481,20 @@ export default function MapListings() {
               )}
               {data.total === 0
                 ? (
-                  <p role='status'>
-                    {data.coverage_ready === false
-                      ? 'No matching listings indexed yet.'
-                      : 'No recorded listings match these filters.'}
-                  </p>
+                  <div>
+                    <p role='status'>
+                      {data.coverage_ready === false
+                        ? 'No matching listings indexed yet.'
+                        : 'No recorded listings match these filters.'}
+                    </p>
+                    {data.coverage_ready && (st || q.p_county || q.p_city || q.p_zip) && (
+                      st && (q.p_county || q.p_city || q.p_zip || q.p_coarse_only)
+                        ? <button onClick={() => apply({ ...withoutPlace(q), p_state: st.code })}>Search all of {st.name}</button>
+                        : <button onClick={() => apply(withoutPlace(q))}>Search nationwide</button>
+                    )}
+                  </div>
                 )
-                : <div className='lm-grid'>{data.vehicles.map((v) => <VehicleTile key={v.id} v={v} />)}</div>}
+                : <div className='lm-grid'>{data.vehicles.map((v) => <VehicleTile key={v.id} v={v} saved={favorites.data?.includes(v.id)} />)}</div>}
               {(offset > 0 || data.next_offset !== null) && (
                 <nav className='lm-pages' aria-label='Result pages'>
                   <button

@@ -458,3 +458,38 @@
   stroke: var(--lm-focus);
   stroke-width: 2px;
 }
+.lm .lm-save,
+.lm-favorite-actions button,
+.lm-favorite-editor button,
+.lm-favorites > button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--lm-field-line);
+  border-radius: 6px;
+  background: var(--lm-panel);
+  color: var(--lm-link);
+  text-decoration: none;
+}
+.lm-save[aria-pressed=true] { background: var(--lm-chip); font-weight: 650; }
+.lm-save:disabled { opacity: .65; }
+.lm.lm-favorites {
+  display: block;
+  overflow: auto;
+  padding: 20px max(16px, calc((100vw - 1100px) / 2)) 50px;
+}
+.lm-favorites header { display: grid; gap: 8px; }
+.lm-favorites nav, .lm-favorite-actions, .lm-favorite-editor > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.lm-favorites a { color: var(--lm-link); }
+.lm-favorites nav a { padding: 12px 4px; }
+.lm-favorites nav a[aria-current=page] { font-weight: 700; text-decoration: underline; }
+.lm-favorites .lm-grid { grid-template-columns: repeat(auto-fill,minmax(min(100%,230px),1fr)); margin-bottom: 20px; }
+.lm-favorites .lm-vehicle { background: var(--lm-panel); padding: 10px; border: 1px solid var(--lm-line); }
+.lm-saved-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+.lm-favorite-editor { display: grid; gap: 6px; margin-top: 8px; }
+.lm-favorite-editor label { display: grid; gap: 3px; }
+.lm .lm-favorite-editor input, .lm .lm-favorite-editor textarea {
+  width: 100%; background: var(--lm-field); color: var(--lm-text); border: 1px solid var(--lm-field-line);
+  padding: 6px; border-radius: 4px; font: inherit;
+}
