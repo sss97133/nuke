@@ -400,13 +400,39 @@ struct TokenItemsSheet: View {
             if drill.dimension == "make",
                value.caseInsensitiveCompare(identity.make ?? "") == .orderedSame,
                let mark = art.make, mark.names(value) {
-                MakeIdentityView(make: value, year: identity.year, height: 36, maxWidth: 240, artwork: mark,
-                                 allowsBundledFallback: false)
+                artworkReference(mark) {
+                    MakeIdentityView(make: value, year: identity.year, height: 36, maxWidth: 240, artwork: mark,
+                                     allowsBundledFallback: false)
+                }
             } else if drill.dimension == "model", let model = identity.model,
                       ItemText.modelArtworkMatches(value: value, canonical: model, recorded: recordedModel),
                       let mark = art.model, mark.names(model) {
-                VehicleModelIdentityView(model: model, artwork: mark, height: 36, title: value)
+                artworkReference(mark) {
+                    VehicleModelIdentityView(model: model, artwork: mark, height: 36, title: value)
+                }
             }
+        }
+    }
+
+    @ViewBuilder private func artworkReference<Content: View>(_ mark: VehicleIdentityArtwork.Mark,
+                                                               @ViewBuilder content: () -> Content) -> some View {
+        if let source = mark.sourceURL {
+            Link(destination: source) {
+                VStack(alignment: .leading, spacing: 8) {
+                    content()
+                    Label("View artwork source", systemImage: "arrow.up.right.square")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: NukeSize.minTap, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(mark.label) artwork source")
+            .accessibilityHint("Opens the original reference for this artwork")
+            .accessibilityIdentifier("token-artwork-source")
+        } else {
+            content()
+            Text("Reference artwork").font(.caption).foregroundStyle(.secondary)
         }
     }
 
