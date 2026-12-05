@@ -139,7 +139,7 @@ struct VehicleIdentityTitle: View {
 
     @ViewBuilder private func makeMark(_ make: String) -> some View {
         if let makeLettering {
-            VehicleEraLetteringView(lettering: makeLettering, height: 22, maxWidth: 150).accessibilityLabel(make)
+            VehicleEraLetteringView(lettering: makeLettering, year: year, height: 22, maxWidth: 150).accessibilityLabel(make)
         } else {
             Text(make)
         }

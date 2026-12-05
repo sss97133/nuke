@@ -719,12 +719,14 @@ struct ProfileHeaderBlock: View {
     }
 
     /// One chip's face, at the row's single height: what the record calls the value, over the value itself (its
-    /// dated mark or wordmark in the chip's own ink, or the word).
+    /// dated mark in the chip's own ink, the make's wordmark in chrome, or the word). The chips are glass on the
+    /// page, so a wordmark's ground is light or dark with the colour scheme.
     @ViewBuilder private func identityChipLabel(_ lettering: VehicleEraLettering, caption: String?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
-            VehicleEraLetteringView(lettering: lettering, height: caption == nil ? 22 : 16, maxWidth: 120)
+            VehicleEraLetteringView(lettering: lettering, year: recordedYear, height: caption == nil ? 22 : 16, maxWidth: 120)
                 .font(.subheadline.weight(.medium))
+                .markGroundFollowsScheme()
         }
         .frame(minHeight: Self.identityChipHeight)
         .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)

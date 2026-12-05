@@ -183,6 +183,24 @@ final class VehicleScreenStateTests: XCTestCase {
                                                         bundledApplies: { _, year in (year ?? 0) >= 1976 }), .text("Ford"))
     }
 
+    func testTheBundledWordmarkAppliesFromTheYearTheCatalogueCites() throws {
+        // A wordmark with a cited first year is drawn for a car of that year or later, and for no earlier car.
+        let first = try XCTUnwrap(MakeWordmarkCatalogue.era(for: "Ford")?.firstYear)
+        XCTAssertTrue(VehicleEraMarks.bundledWordmarkApplies(make: "Ford", year: first))
+        XCTAssertTrue(VehicleEraMarks.bundledWordmarkApplies(make: "ford", year: first + 20))
+        XCTAssertFalse(VehicleEraMarks.bundledWordmarkApplies(make: "Ford", year: first - 1))
+        XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Ford", year: first, candidates: []), .bundled("Ford"))
+        XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Ford", year: first - 1, candidates: []), .text("Ford"))
+        // A car with no year has no era to break: the catalogue's mark stands. A make with no mark has none.
+        XCTAssertTrue(VehicleEraMarks.bundledWordmarkApplies(make: "Ford", year: nil))
+        XCTAssertFalse(VehicleEraMarks.bundledWordmarkApplies(make: "Zzyzx Motor Works", year: nil))
+        XCTAssertFalse(VehicleEraMarks.bundledWordmarkApplies(make: "Zzyzx Motor Works", year: first))
+        // A source-backed dated mark still comes first.
+        let sourced = try dated(brand: "Ford", label: "Ford", from: first, to: first + 5, vetted: true, isPublic: true, source: "asset-1")
+        XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Ford", year: first, candidates: [.init(mark: sourced, image: cutOut)]),
+                       .ledger(sourced, image: cutOut))
+    }
+
     // MARK: Era lettering
 
     private func dated(id: String = "m", kind: String = "marque_emblem", brand: String = "Chevrolet", family: String? = nil,
@@ -203,7 +221,8 @@ final class VehicleScreenStateTests: XCTestCase {
         let candidates = [VehicleEraMarks.Candidate(mark: handTyped, image: cutOut)]
         XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Chevrolet", year: 1965, candidates: candidates,
                                                      bundledApplies: { _, _ in false }), .text("Chevrolet"))
-        // The catalogue states no years today, so it does not say its wordmark applies to a 1965 car.
+        // The catalogue cites no first year for this wordmark, so it does not say it applies to a 1965 car.
+        XCTAssertNil(MakeWordmarkCatalogue.era(for: "Chevrolet")?.firstYear)
         XCTAssertFalse(VehicleEraMarks.bundledWordmarkApplies(make: "Chevrolet", year: 1965))
         XCTAssertEqual(VehicleEraMarks.makeLettering(make: "Chevrolet", year: 1965, candidates: candidates), .text("Chevrolet"))
         // The bundled wordmark is the next answer only when the catalogue says it applies to the year.

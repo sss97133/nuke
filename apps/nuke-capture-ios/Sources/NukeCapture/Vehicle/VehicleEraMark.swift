@@ -3,7 +3,8 @@
 // The owner, 2026-12-04, on a 1965 Impala wearing the modern Chevrolet wordmark: "it violates the era
 // chevrolet asset visual". The order is: a dated mark from `vehicle_identity_marks` that has a source and
 // whose years cover the car's year; else the bundled wordmark, only when the catalogue says it applies to
-// that year; else the name as text. Whatever is drawn is one ink, the title's own, never the brand's colour.
+// that year; else the name as text. A dated mark is drawn in one ink, the title's own; the bundled wordmark
+// is drawn in chrome over the ground it is told it sits on (MarkFinish). Neither is the brand's colour.
 //
 // A dated mark is drawn only when it is source-backed: the row is a public reference (`public_reference`)
 // and was made from a retained source (`source_asset_id`, or a `vehicle_identity_mark_assets` row). Most of
@@ -29,13 +30,13 @@ enum VehicleEraMarks {
         let image: URL?
     }
 
-    /// The one place that asks whether the bundled wordmark belongs on a car of this year. The catalogue
-    /// states no years yet, so it cannot say its wordmark applies to any dated car, and a dated car prints the
-    /// make's name ("unknown" is the answer, not the modern mark). When `MakeWordmarkCatalogue.entry(for:year:)`
-    /// lands, the dated line below becomes `entry(for: make, year: year) != nil`: that is the whole switch.
+    /// The one place that asks whether the bundled wordmark belongs on a car of this year. The catalogue's era
+    /// table (make-wordmark-eras.json) cites the first model year of each wordmark it can date: a car of that
+    /// year or later draws it. An older car, or a make whose wordmark has no cited year, prints the make's name
+    /// ("unknown" is the answer, not the modern mark).
     static func bundledWordmarkApplies(make: String, year: Int?) -> Bool {
-        guard year == nil else { return false }
-        return MakeWordmarkCatalogue.entry(for: make) != nil
+        guard let year else { return MakeWordmarkCatalogue.entry(for: make) != nil }
+        return MakeWordmarkCatalogue.entry(for: make, year: year) != nil
     }
 
     /// The gate. `resolve_vehicle_identity_marks` returns every vetted row whether or not it has a source, so
@@ -110,20 +111,12 @@ enum VehicleEraMarks {
     }
 }
 
-/// Any mark in one ink: the view's own pixels become a mask over the foreground style, so a wordmark bundled
-/// in its brand colour prints in the title's colour.
-struct SingleInkMark<Mark: View>: View {
-    @ViewBuilder var mark: Mark
-
-    var body: some View {
-        // The mask is drawn opaque, so the ink's own opacity is applied once, not twice.
-        mark.hidden().overlay { Rectangle().fill(.foreground).mask { mark.foregroundStyle(.black) } }
-    }
-}
-
-/// One lettering, drawn in the ink of wherever it sits: the dated mark's cut-out, the bundled wordmark, or the word.
+/// One lettering: the dated mark's cut-out in the ink of wherever it sits, the bundled wordmark in chrome, or
+/// the word.
 struct VehicleEraLetteringView: View {
     let lettering: VehicleEraLettering
+    /// The car's model year, so the bundled wordmark drawn is the one the catalogue dates to it.
+    var year: Int? = nil
     var height: CGFloat = 22
     var maxWidth: CGFloat = 150
 
@@ -141,9 +134,8 @@ struct VehicleEraLetteringView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(mark.displayLabel)
         case .bundled(let make):
-            SingleInkMark { MakeIdentityView(make: make, height: height, maxWidth: maxWidth) }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(make)
+            // The make's vector in chrome, over the ground the surrounding view states (markGround).
+            MakeIdentityView(make: make, year: year, height: height, maxWidth: maxWidth)
         case .text(let word):
             // No line limit here: the title sets its own, and a chip prints its word whole.
             Text(word)
