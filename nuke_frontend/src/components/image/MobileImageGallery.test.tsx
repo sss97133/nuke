@@ -16,6 +16,7 @@ vi.mock('../popups/PopupStack', async () => { const { createContext } = await im
 vi.mock('../popups/MakePopup', () => ({ MakePopup: () => null }));
 vi.mock('../popups/ModelPopup', () => ({ ModelPopup: () => null }));
 vi.mock('../popups/SourcePopup', () => ({ SourcePopup: () => null }));
+import MobileImageGallery from './MobileImageGallery';
 import VehicleHeroImage from '../../pages/vehicle-profile/VehicleHeroImage';
 
 type Photo = { id: string; image_url: string; large_url?: string; caption: string; angle_tag: string; created_at: string };
@@ -26,7 +27,7 @@ const photos = (vehicle: string): Photo[] => [
   { id: `${vehicle}-lead`, image_url: lead(vehicle), caption: `${vehicle} lead`, angle_tag: 'FRONT', created_at: '2026-09-12T12:00:00Z' },
 ];
 let root: Root, host: HTMLDivElement, reads: Read[], frames: ReturnType<typeof galleryView>[];
-const gallery = () => host.querySelector<HTMLElement>('div[style*="position: fixed"]');
+const gallery = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Vehicle photo gallery"]');
 function galleryView() { const current = gallery(); return current ? { text: current.textContent,
   images: [...current.querySelectorAll('img')].map(img => ({ src: img.getAttribute('src'), alt: img.getAttribute('alt') })),
   buttons: [...current.querySelectorAll('button')].map(button => button.textContent) } : null; }
@@ -268,4 +269,39 @@ it('pending-navigation: a missing move endpoint leaves a useful pending selectio
   await prepareNavigation(false); const before = navigationView(); await touch('touchstart', [100, 100]); await touch('touchend', [200, 100]);
   expect(navigationView()).toEqual(before); const rows = photos('synthetic-a'); await settle(0, rows);
   expect(navigationView()).toEqual(navigationResult(rows, 0)); expect(reads).toHaveLength(1);
+});
+
+
+it('binds a visible mobile full-size load to its resolved row and an explicit navigation', async () => {
+  const first = vi.fn(), next = vi.fn(), begin = vi.fn(() => next);
+  await act(async () => root.render(<MobileImageGallery vehicleId="synthetic-a" leadImageUrl={lead('synthetic-a')}
+    onClose={() => {}} initialPhotoIntent={first} beginPhotoIntent={begin} />));
+  const load = async (width: number) => {
+    const img = gallery()!.querySelector('img')!;
+    Object.defineProperty(img, 'naturalWidth', { configurable: true, value: width });
+    await act(async () => img.dispatchEvent(new Event('load')));
+  };
+  await load(600);
+  expect(first).not.toHaveBeenCalled();
+  await settle(0);
+  await load(0);
+  expect(first).not.toHaveBeenCalled();
+  await load(800);
+  expect(first).toHaveBeenCalledExactlyOnceWith('synthetic-a-lead');
+  await click('›');
+  expect(begin).toHaveBeenCalledTimes(1);
+  expect(next).not.toHaveBeenCalled();
+  await load(800);
+  expect(next).toHaveBeenCalledExactlyOnceWith('synthetic-a-side');
+});
+
+it('renders the mobile fallback without assigning the unresolved lead to the first fetched image', async () => {
+  const initial = vi.fn();
+  await act(async () => root.render(<MobileImageGallery vehicleId="synthetic-a" leadImageUrl="https://photos.test/unknown.jpg"
+    onClose={() => {}} initialPhotoIntent={initial} />));
+  await settle(0);
+  const img = gallery()!.querySelector('img')!;
+  Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 800 });
+  await act(async () => img.dispatchEvent(new Event('load')));
+  expect(initial).not.toHaveBeenCalled();
 });

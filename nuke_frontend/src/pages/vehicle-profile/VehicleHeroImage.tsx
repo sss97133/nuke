@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useVehicleProfile } from './VehicleProfileContext';
 import MobileImageGallery from '../../components/image/MobileImageGallery';
+import { publicResearchVehicleId, useResearchPhotoIntent } from '../../hooks/useResearchProfileOpen';
 import { useIsMobile } from '../../hooks/useIsMobile';
 import { BadgePortal } from '../../components/badges/BadgePortal';
 import { openVehiclePhoto, openVehiclePhotoByUrl } from './VehiclePhotoLightbox';
@@ -39,10 +40,11 @@ function ContextualHero({ vehicleId, field, label, onClear }: { vehicleId: strin
 }
 
 const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
-  const { leadImageUrl, heroMeta, vehicleId, galleryFilter, setGalleryFilter } = useVehicleProfile();
+  const { leadImageUrl, heroMeta, vehicleId, vehicle, galleryFilter, setGalleryFilter } = useVehicleProfile();
+  const beginPhoto = useResearchPhotoIntent(publicResearchVehicleId(vehicleId, vehicle));
   // Show the complete selected photograph before any optional viewer crop.
   const [fitMode, setFitMode] = useState<'contain' | 'cover'>('contain');
-  const [showGallery, setShowGallery] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState<{ recordLoad?: (id: string) => void } | null>(null);
   const isMobile = useIsMobile();
 
   const getSupabaseRenderUrl = (publicObjectUrl: string, width: number, quality = 90): string | null => {
@@ -62,7 +64,6 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
     }
   };
 
-  const { vehicle } = useVehicleProfile();
   const v = vehicle as any;
 
   // The canonical reader has screened the lead image. Gallery URLs have not
@@ -216,7 +217,7 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
                 cursor: 'pointer',
               }}
               onClick={() => {
-                if (isMobile) setShowGallery(true);
+                if (isMobile) setGalleryOpen({ recordLoad: beginPhoto() });
                 else if (src) openVehiclePhotoByUrl(src);
               }}
             >
@@ -296,12 +297,14 @@ const VehicleHeroImage: React.FC<VehicleHeroImageProps> = ({ overlayNode }) => {
         </div>
       </div>
 
-      {isMobile && showGallery && (
+      {isMobile && galleryOpen && (
         <MobileImageGallery
           key={vehicleId}
           vehicleId={vehicleId}
           leadImageUrl={leadImageUrl}
-          onClose={() => setShowGallery(false)}
+          initialPhotoIntent={galleryOpen.recordLoad}
+          beginPhotoIntent={beginPhoto}
+          onClose={() => setGalleryOpen(null)}
         />
       )}
     </>

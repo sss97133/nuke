@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { useAuth } from '../../hooks/useAuth';
 import { usePageTitle } from '../../hooks/usePageTitle';
@@ -88,6 +88,17 @@ function StageBlock({ stage }: { stage: Stage }) {
 // MARK: - Sections, one per reader. Each renders nothing when its reader has nothing to say.
 
 function OperationsSection({ d, workOrderId }: { d: JsonObject; workOrderId: string }) {
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (!/^#job-specification-[0-9a-f-]{36}$/i.test(hash)) return;
+    const field = document.getElementById(hash.slice(1));
+    if (!field) return;
+    for (let parent = field.parentElement; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+    field.focus({ preventScroll: true });
+    field.scrollIntoView({ block: 'center' });
+  }, [d, hash]);
   const ops = arr(d.operations).map(obj).filter((o): o is JsonObject => !!o);
   const parts = arr(d.parts).map(obj).filter((o): o is JsonObject => !!o);
   const labor = arr(d.labor).map(obj).filter((o): o is JsonObject => !!o);
@@ -99,10 +110,14 @@ function OperationsSection({ d, workOrderId }: { d: JsonObject; workOrderId: str
     <Text role="caption" as="p">Prices are open: recorded line prices, not payments.</Text>
     <Rows title="Operations" count={ops.length}>
       {ops.map((o, i) => {
-        const specs = arr(o.specifications).map(obj).filter((s): s is JsonObject => !!s)
-          .map(s => [str(s.material_key), str(s.process_key)].filter(Boolean).join(' · ') + (str(s.specification_stage) ? ` (${sentence(str(s.specification_stage)!).toLowerCase()})` : ''));
+        const specs = arr(o.specifications).map(obj).filter((s): s is JsonObject => !!s);
         return <Row key={str(o.id) ?? i} label={`${num(o.line_number) ?? i + 1}. ${sentence(str(o.task_type) ?? 'operation')}`}>
-          {str(o.description) ?? 'No description'}{str(o.status) ? ` · ${sentence(str(o.status)!).toLowerCase()}` : ''}{specs.length ? ` · ${specs.join('; ')}` : ''}
+          {str(o.description) ?? 'No description'}{str(o.status) ? ` · ${sentence(str(o.status)!).toLowerCase()}` : ''}{specs.map((spec, index) => <React.Fragment key={str(spec.id) ?? index}>{index ? '; ' : ' · '}
+            <span className="job-specification" id={str(spec.id) ? 'job-specification-' + spec.id : undefined} tabIndex={-1}>
+              {[str(spec.material_key), str(spec.process_key)].filter(Boolean).join(' · ')}
+              {str(spec.specification_stage) ? ` (${sentence(str(spec.specification_stage)!).toLowerCase()})` : ''}
+            </span>
+          </React.Fragment>)}
         </Row>;
       })}
     </Rows>

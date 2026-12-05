@@ -58,6 +58,7 @@
 .job-sign__failure { padding-left: 6px; border-left: 2px solid var(--warning, var(--text)); }
 .job-button { all: unset; cursor: pointer; justify-self: start; padding: 4px 8px; border: 2px solid var(--text); background: var(--surface); }
 .job-button:hover { background: var(--surface-hover, var(--surface)); }
+.job-specification:target, .job-specification:focus { outline: 2px solid var(--text); outline-offset: 2px; }
 .job-button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .job-button:disabled { cursor: default; opacity: 0.5; }
 .job-button--primary { background: var(--text); }

@@ -14,6 +14,8 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { publicResearchVehicleId, useResearchPhotoIntent } from '../../hooks/useResearchProfileOpen';
+import { useAuthContext } from '../../contexts/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { useVehicleProfile } from './VehicleProfileContext';
 import { isBatHosted } from './auctionSequence';
@@ -45,6 +47,8 @@ export function highlightVehicleDays(days: string[] | null): void {
   window.dispatchEvent(new CustomEvent(DAYS_HIGHLIGHT_EVENT, { detail: { days } }));
 }
 export const VEHICLE_DAYS_HIGHLIGHT_EVENT = DAYS_HIGHLIGHT_EVENT;
+
+interface PhotoTarget { id?: string; url?: string; recordLoad?: (id: string) => void }
 
 interface PhotoRow {
   id: string;
@@ -96,9 +100,19 @@ const atomsCache = new Map<string, Record<string, unknown> | null>();
 
 const VehiclePhotoLightbox: React.FC = () => {
   const { vehicleId, vehicle } = useVehicleProfile();
-  // target: how the viewer was opened — by id (normal) or by URL (hero slots).
-  const [target, setTarget] = useState<{ id?: string; url?: string } | null>(null);
-  const [rows, setRows] = useState<PhotoRow[] | null>(null);
+  const { user } = useAuthContext();
+  const cacheKey = JSON.stringify([user?.id ?? null, vehicleId]);
+  const beginPhoto = useResearchPhotoIntent(publicResearchVehicleId(vehicleId, vehicle));
+  const [target, setTarget] = useState<PhotoTarget | null>(null);
+  const activeTarget = useRef<PhotoTarget | null>(null);
+  const [photoIndex, setPhotoIndex] = useState<{ key: string; rows: PhotoRow[] } | null>(null);
+  const rows = photoIndex?.key === cacheKey ? photoIndex.rows : null;
+  const setRows = useCallback((data: PhotoRow[]) => setPhotoIndex({ key: cacheKey, rows: data }), [cacheKey]);
+  const choose = useCallback((next: PhotoTarget, manual: boolean) => {
+    if (manual) next.recordLoad = beginPhoto();
+    activeTarget.current = next;
+    setTarget(next);
+  }, [beginPhoto]);
   const [readOutcome, setReadOutcome] = useState<{ target: { id?: string; url?: string }; vehicleId: string; outcome: 'unavailable' | 'empty' } | null>(null);
   const [atoms, setAtoms] = useState<Record<string, unknown> | null>(null);
   const [fullLoaded, setFullLoaded] = useState(false);
@@ -108,16 +122,30 @@ const VehiclePhotoLightbox: React.FC = () => {
   useEffect(() => {
     const onOpen = (e: Event) => {
       const d = (e as CustomEvent).detail || {};
-      if (d.imageId) { setTarget({ id: String(d.imageId) }); setPhotoParam(String(d.imageId)); }
-      else if (d.imageUrl) setTarget({ url: String(d.imageUrl) });
+      if (d.imageId) {
+        const id = String(d.imageId);
+        if (activeTarget.current?.id === id) choose({ ...activeTarget.current }, false);
+        else choose({ id }, true);
+        setPhotoParam(id);
+      } else if (d.imageUrl) {
+        const url = String(d.imageUrl);
+        if (activeTarget.current?.url === url) choose({ ...activeTarget.current }, false);
+        else choose({ url }, true);
+      }
     };
     window.addEventListener(OPEN_EVENT, onOpen);
-    const param = new URLSearchParams(window.location.search).get('photo');
-    if (param) setTarget({ id: param });
     return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  }, [choose]);
+
+  useEffect(() => {
+    const param = new URLSearchParams(window.location.search).get('photo');
+    const next = param ? { id: param } : null;
+    activeTarget.current = next;
+    setTarget(next);
   }, []);
 
   const close = useCallback(() => {
+    activeTarget.current = null;
     setTarget(null);
     setPhotoParam(null);
   }, []);
@@ -141,7 +169,7 @@ const VehiclePhotoLightbox: React.FC = () => {
   // ── Photo index for the vehicle (one light query, cached) ──
   useEffect(() => {
     if (!target || !vehicleId || rows) return;
-    const cached = photoIndexCache.get(vehicleId);
+    const cached = photoIndexCache.get(cacheKey);
     if (cached) { setRows(cached); return; }
     let cancelled = false;
     Promise.resolve(supabase
@@ -158,13 +186,13 @@ const VehiclePhotoLightbox: React.FC = () => {
           setReadOutcome({ target, vehicleId, outcome: 'unavailable' });
           return;
         }
-        photoIndexCache.set(vehicleId, data as PhotoRow[]);
+        photoIndexCache.set(cacheKey, data as PhotoRow[]);
         setRows(data as PhotoRow[]);
       }).catch(() => {
         if (!cancelled) setReadOutcome({ target, vehicleId, outcome: 'unavailable' });
       });
     return () => { cancelled = true; };
-  }, [target, vehicleId, rows]);
+  }, [target, vehicleId, rows, cacheKey, setRows]);
 
   // If the requested id isn't in the (REST-capped) index, fetch that single
   // row and merge it in — an id-open must never render an empty viewer.
@@ -187,13 +215,13 @@ const VehiclePhotoLightbox: React.FC = () => {
         if (!data) { setReadOutcome({ target, vehicleId, outcome: 'empty' }); return; }
         const merged = [...rows, data as PhotoRow].sort((a, b) =>
           String(a.taken_at || '9999').localeCompare(String(b.taken_at || '9999')));
-        photoIndexCache.set(vehicleId, merged);
+        photoIndexCache.set(cacheKey, merged);
         setRows(merged);
       }).catch(() => {
         if (!cancelled) setReadOutcome({ target, vehicleId, outcome: 'unavailable' });
       });
     return () => { cancelled = true; };
-  }, [rows, target, vehicleId]);
+  }, [rows, target, vehicleId, cacheKey, setRows]);
 
   const index = useMemo(() => (rows && photoId ? rows.findIndex(r => r.id === photoId) : -1), [rows, photoId]);
   const current = index >= 0 && rows ? rows[index] : null;
@@ -201,7 +229,7 @@ const VehiclePhotoLightbox: React.FC = () => {
   // ── Vision atoms for the current frame (cheap single-row query; omit when empty) ──
   useEffect(() => {
     if (!current) { setAtoms(null); return; }
-    const cached = atomsCache.get(current.id);
+    const cached = atomsCache.get(JSON.stringify([cacheKey, current.id]));
     if (cached !== undefined) { setAtoms(cached); return; }
     let cancelled = false;
     setAtoms(null);
@@ -213,17 +241,17 @@ const VehiclePhotoLightbox: React.FC = () => {
       .then(({ data }: { data: { ai_scan_metadata?: { byok_deep_analysis?: Record<string, unknown> } } | null }) => {
         if (cancelled) return;
         const byok = data?.ai_scan_metadata?.byok_deep_analysis || null;
-        atomsCache.set(current.id, byok);
+        atomsCache.set(JSON.stringify([cacheKey, current.id]), byok);
         setAtoms(byok);
       });
     return () => { cancelled = true; };
-  }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [current?.id, cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = useCallback((dir: -1 | 1) => {
     if (!rows || index < 0) return;
     const next = rows[index + dir];
-    if (next) { setTarget({ id: next.id }); setPhotoParam(next.id); setFullLoaded(false); }
-  }, [rows, index]);
+    if (next) { choose({ id: next.id }, true); setPhotoParam(next.id); setFullLoaded(false); }
+  }, [rows, index, choose]);
 
   // ── Keyboard: ESC closes, arrows navigate ──
   useEffect(() => {
@@ -312,7 +340,11 @@ const VehiclePhotoLightbox: React.FC = () => {
           key={photoId || stageUrl}
           src={renderUrl(stageUrl, 1260)}
           alt=""
-          onLoad={() => setFullLoaded(true)}
+          onLoad={event => {
+            if (activeTarget.current !== target) return;
+            setFullLoaded(true);
+            if (current && event.currentTarget.naturalWidth > 0) target.recordLoad?.(current.id);
+          }}
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', pointerEvents: 'none' }}
         />
         {/* Prev / Next */}

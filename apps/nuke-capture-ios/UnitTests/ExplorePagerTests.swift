@@ -8,10 +8,11 @@ final class ExplorePagerTests: XCTestCase {
     private func item(_ id: String = "ask:1", kind: ExploreFeedItem.Kind = .classified, amount: Double? = 25_000,
                       make: String? = "Chevrolet", model: String? = "Corvette", link: URL? = URL(string: "https://example.com/l"),
                       listedAt: Date? = nil, endsAt: Date? = nil, lat: Double? = nil, lng: Double? = nil,
-                      miles: Double? = nil, position: AskPosition? = nil, postedAt: Date? = nil) -> ExploreFeedItem {
+                      miles: Double? = nil, position: AskPosition? = nil, postedAt: Date? = nil,
+                      vehicleID: UUID? = nil) -> ExploreFeedItem {
         var out = ExploreFeedItem(id: id, kind: kind, title: id, image: "https://x/y.jpg", amount: amount,
                                   amountLabel: kind == .live ? "Current bid" : "Asking", endsAt: endsAt, source: "Craigslist",
-                                  location: "Charlotte, NC", facts: nil, seen: nil, vehicleId: nil,
+                                  location: "Charlotte, NC", facts: nil, seen: nil, vehicleId: vehicleID,
                                   year: 1968, make: make, model: model, link: link)
         out.listedAt = listedAt
         out.lat = lat; out.lng = lng
@@ -450,6 +451,35 @@ final class ExplorePagerTests: XCTestCase {
     }
 
     // MARK: Signals
+
+    func testPanelSignalsUseTheDeliveredFrameAndOnlyTheRegisteredDatum() throws {
+        let vehicle = UUID()
+        let card = item("live:fixture", vehicleID: vehicle)
+        let stat = CardFace.Stat(label: "Seller", value: "Private fixture detail", field: "seller_type", basis: "listing")
+        let seller = CardZoneTap(zone: "seller", stat: stat)
+        let event = try XCTUnwrap(ExploreSignalEvent.panel(seller, frame: .house, faceID: vehicle, item: card, position: 3))
+        let line = try XCTUnwrap(ExploreSignalLog.encode(event))
+        XCTAssertEqual(event.vehicleId, vehicle.uuidString.lowercased())
+        XCTAssertEqual(event.itemId, card.id)
+        XCTAssertEqual(event.kind, .zonePanelOpen)
+        XCTAssertEqual(event.frameKey, "house")
+        XCTAssertEqual(event.zoneKey, "seller")
+        XCTAssertEqual(event.datumKey, "seller_type")
+        XCTAssertFalse(line.contains("Private fixture detail"))
+        XCTAssertNil(ExploreSignalEvent.panel(seller, frame: .house, faceID: UUID(), item: card, position: 3))
+        XCTAssertNil(ExploreSignalEvent.panel(seller, frame: .house, faceID: nil, item: item(), position: 3))
+        let wrong = CardZoneTap(zone: "title", stat: stat)
+        XCTAssertNil(ExploreSignalEvent.panel(wrong, frame: .battle, faceID: vehicle, item: card, position: 3))
+        let count = CardZoneTap(zone: "cylinders", stat: .init(label: "Cyl", value: "8", field: "cylinders"))
+        let cylinder = try XCTUnwrap(ExploreSignalEvent.panel(count, frame: .house, faceID: vehicle, item: card, position: 3))
+        XCTAssertEqual(cylinder.zoneKey, "cylinders")
+        XCTAssertNil(cylinder.datumKey)
+        let set = try XCTUnwrap(ExploreSignalEvent.panel(.init(zone: "set"), frame: .creature, faceID: vehicle, item: card, position: 3))
+        XCTAssertEqual(set.zoneKey, "set")
+        XCTAssertNil(set.datumKey)
+        let imprint = try XCTUnwrap(ExploreSignalEvent.panel(.init(zone: "imprint"), frame: .house, faceID: vehicle, item: card, position: 3))
+        XCTAssertEqual(imprint.datumKey, "design_credit")
+    }
 
     func testEventEncodesWithWireNamesAndLeavesAbsentFieldsOut() throws {
         var e = ExploreSignalEvent.make(.openListing, item: item("ask:9"), position: 3)

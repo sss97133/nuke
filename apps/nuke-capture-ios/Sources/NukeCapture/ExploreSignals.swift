@@ -16,6 +16,7 @@ struct ExploreSignalEvent: Codable, Equatable {
         case openListing = "open_listing"
         case openProfile = "open_profile"
         case commentOpen = "comment_open"
+        case zonePanelOpen = "zone_panel_open"
     }
     enum Choice: String, Codable, Equatable { case more, less, hide }
 
@@ -38,6 +39,9 @@ struct ExploreSignalEvent: Codable, Equatable {
     var position: Int? = nil
     /// For kind "tune": comma-separated filter names (place, radius, era, make, price).
     var tuned: String? = nil
+    var frameKey: String? = nil
+    var zoneKey: String? = nil
+    var datumKey: String? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, at, source, kind, choice, position, tuned
@@ -48,6 +52,9 @@ struct ExploreSignalEvent: Codable, Equatable {
         case pageIndex = "page_index"
         case photoIndex = "photo_index"
         case dwellMs = "dwell_ms"
+        case frameKey = "frame_key"
+        case zoneKey = "zone_key"
+        case datumKey = "datum_key"
     }
 
     /// A new event stamped now, in this launch's session.
@@ -56,6 +63,24 @@ struct ExploreSignalEvent: Codable, Equatable {
                            sessionId: ExploreSignalLog.sessionID, itemId: item.id,
                            vehicleId: item.vehicleId?.uuidString.lowercased(), source: item.source,
                            kind: kind, position: position)
+    }
+
+    /// The control has opened its inline panel. A production panel may contain
+    /// several sources, so opening it supplies a slot without claiming a specific field.
+    static func panel(_ tap: CardZoneTap, frame: TradingCardFrame, faceID: UUID?,
+                      item: ExploreFeedItem, position: Int) -> ExploreSignalEvent? {
+        guard let vehicleID = item.vehicleId, faceID == vehicleID else { return nil }
+        let field = tap.stat?.field
+        var event = make(.zonePanelOpen, item: item, position: position)
+        switch (tap.zone, field) {
+        case ("seller", "seller_type"), ("title", "title_status"): event.datumKey = field
+        case ("cylinders", "cylinders"), ("set", nil): break
+        case ("imprint", nil): event.datumKey = "design_credit"
+        default: return nil
+        }
+        event.frameKey = frame.rawValue
+        event.zoneKey = tap.zone
+        return event
     }
 
     /// A tuning change: no card, so the item id is the sheet's name.
@@ -67,7 +92,13 @@ struct ExploreSignalEvent: Codable, Equatable {
 }
 
 actor ExploreSignalLog {
-    static let shared = ExploreSignalLog()
+    static let shared: ExploreSignalLog = {
+        #if DEBUG
+        // The test transport can only see an in-memory queue for this fixture launch.
+        if FixtureBackend.isActive { return ExploreSignalLog(fileURL: nil) }
+        #endif
+        return ExploreSignalLog()
+    }()
     /// The newest events kept. The file is rewritten when it passes this by `trimSlack`, so a busy
     /// session does not rewrite it on every event.
     static let maxEvents = 5_000
@@ -125,7 +156,7 @@ actor ExploreSignalLog {
 
     static func captureOwner(viewer: String?) -> UUID? {
         #if DEBUG
-        if FixtureBackend.isActive { return nil }
+        if FixtureBackend.isActive && !ResearchActivityFixtures.capturesPanels { return nil }
         #endif
         return captureOwner(viewer: viewer, authenticated: SupabaseService.currentUserId,
                             enabled: uploadEnabled(.standard))
@@ -253,7 +284,7 @@ actor ExploreSignalLog {
         guard !uploading, now >= notBefore, Self.uploadEnabled(defaults),
               let owner = currentUser().flatMap(UUID.init(uuidString:)) else { return }
         #if DEBUG
-        if FixtureBackend.isActive { return }
+        if FixtureBackend.isActive && !ResearchActivityFixtures.capturesPanels { return }
         #endif
         uploading = true
         defer { uploading = false }
