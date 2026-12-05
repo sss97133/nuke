@@ -127,12 +127,13 @@ struct ExploreSourceSheet: View {
         NavigationStack {
             List {
                 Section {
-                    HStack(spacing: NukeSpace.md) {
-                        if let url = item.sourceLogoURL { NukeSourceLogo(url: url, name: item.source) }
+                    if let url = item.sourceLogoURL {
+                        NukeSourceLogo(url: url, name: item.source, height: 38)
+                    } else {
                         Text(item.source).font(.headline)
                     }
-                    .accessibilityElement(children: .combine)
-                    drillLine("Record", item.kind == .live ? "Open auction lot" : "Classified listing")
+                    drillLine("Record", item.kind == .live ? "Auction lot" : "Classified listing")
+                    drillLine("Vehicle", item.title)
                 }
                 if let link = item.link {
                     Section {
@@ -157,7 +158,7 @@ struct ExploreSourceSheet: View {
                     Section { Text("No listing link is recorded for this card.").font(.footnote).foregroundStyle(.secondary) }
                 }
             }
-            .navigationTitle(item.source)
+            .navigationTitle("Listing source")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

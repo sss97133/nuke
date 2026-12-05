@@ -259,8 +259,10 @@ enum CardVenueInks {
         return hex.flatMap { Color(hex: $0) }  // native-first-allow: printed 63x88 card (ink from card_venue_inks rows)
     }
 
-    /// The rows of migration 20261204131500, value for value.
+    /// The registered inks, available on the first frame.
     nonisolated static let builtIn: [CardVenueInk] = [
+        .init(mark_file: "cars-and-bids", ink_hex: "#4AD291"),
+        .init(mark_file: "gr-auto-gallery", ink_hex: "#D24446"),
         .init(mark_file: "craigslist", ink_hex: "#8B12CB"),
         .init(mark_file: "facebook_marketplace", ink_hex: "#0866FE"),
         .init(mark_file: "ebay-motors", ink_hex: "#FCB401"),
@@ -326,14 +328,14 @@ enum CardDensity {
             ?? builtIn.steps[0]
     }
 
-    /// The rows of migrations 20261204131500 and 20261204150500, value for value.
+    /// Fallback for the registered density steps and the latest doctrine ranks.
     nonisolated static let builtIn = Rules(
         steps: [
             .init(step_key: "full", min_pt_per_mm: 4.6, max_density_rank: 9, compact_analysis: false),
             .init(step_key: "mid", min_pt_per_mm: 3.6, max_density_rank: 5, compact_analysis: false),
             .init(step_key: "thumb", min_pt_per_mm: 0, max_density_rank: 2, compact_analysis: true),
         ],
-        ranks: ["art": 1, "state": 1, "name": 1, "price": 1, "analysis": 2, "source": 2, "engagement": 3, "figure": 3,
+        ranks: ["art": 1, "state": 1, "name": 1, "price": 1, "source": 1, "analysis": 2, "engagement": 3, "figure": 3,
                 "make": 4, "location": 5, "specs": 6, "set": 7]
     )
 }

@@ -216,7 +216,10 @@ struct LiveBoard: Decodable {
     /// last poll is not an open lot, and neither is one with no recorded end time (the web's
     /// `Date.parse(null) > now` is false).
     func open(at now: Date) -> [LiveAuction] {
-        auctions.filter { lot in
+        #if DEBUG
+        let now = CardListingVenueFixture.replayTime ?? now
+        #endif
+        return auctions.filter { lot in
             guard let end = lot.endsAtDate else { return false }
             return end > now
         }
@@ -263,7 +266,12 @@ struct LiveBoard: Decodable {
 enum ServerClock {
     private(set) static var offset: TimeInterval = 0
 
-    static func now(_ device: Date = Date()) -> Date { device.addingTimeInterval(offset) }
+    static func now(_ device: Date = Date()) -> Date {
+        #if DEBUG
+        if let replay = CardListingVenueFixture.replayTime { return replay }
+        #endif
+        return device.addingTimeInterval(offset)
+    }
 
     static func observe(dateHeader: String?, at device: Date = Date()) {
         guard let header = dateHeader, let server = parse(header) else { return }

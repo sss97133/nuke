@@ -391,6 +391,11 @@ enum FixtureBackend {
     static func respond(_ request: URLRequest) -> (Int, Data) {
         guard let url = request.url, url.host == baseURL.host else { return (404, Data()) }
         let path = url.path
+        if scenario == "listing-venue",
+           let key = ProcessInfo.processInfo.environment["NUKE_FIXTURE_LISTING_VENUE"],
+           let sample = CardListingVenueFixture(rawValue: key), let response = sample.response(path: path) {
+            return response
+        }
         if scenario.hasPrefix("zip-area-"), path == "/functions/v1/map-vehicles" { return zipAreaPage(request) }
         if scenario == "zip-search-controls", path == "/functions/v1/map-vehicles" {
             guard let data = FixtureURLProtocol.body(of: request),
