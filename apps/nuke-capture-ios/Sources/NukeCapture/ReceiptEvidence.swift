@@ -119,6 +119,7 @@ struct ReceiptWorkContextLine: Decodable {
         let line_number: Int?
         let link_basis: String?
         let link_confidence: Double?
+        let page: Int?
         let page_reason: String?
     }
     struct Printed: Decodable {
@@ -187,6 +188,19 @@ struct ReceiptWorkWithdrawal: Decodable {
 
 enum ReceiptWorkWords {
     static let notAsserted = "Proposed from shared dates only. Not proof of installation, payment, ownership, or who did the work."
+    static func source(_ lineage: ReceiptWorkContextLine.Lineage) -> String {
+        let document = lineage.source_document_table == "vehicle_documents" ? "Vehicle document" : "Receipt record"
+        var parts = [document]
+        if let line = lineage.line_number { parts.append("line " + String(line)) }
+        if lineage.link_basis == "cited_document" { parts.append("cited by the receipt") }
+        return parts.joined(separator: " · ")
+    }
+
+    static func page(_ lineage: ReceiptWorkContextLine.Lineage) -> String {
+        if let page = lineage.page, page > 0 { return String(page) }
+        return "The receipt line hasn’t been matched to a page."
+    }
+
     static func conclusion(_ value: String) -> String {
         switch value {
         case "install_window_photographed": return "The zone was photographed in the window after this date"
@@ -425,7 +439,8 @@ struct ReceiptWorkContextDisclosure: View {
     let vehicleId: UUID
     private struct ReadingPhoto: Identifiable {
         let id: UUID
-        let url: String
+        let url: URL
+        let account: String?
         let takenAt: String?
     }
     private struct ReadingSession: Identifiable {
@@ -433,6 +448,7 @@ struct ReceiptWorkContextDisclosure: View {
         let session: ReceiptWorkContextLine.FrameContext.Session
         var id: UUID { session.id }
     }
+    @EnvironmentObject private var sessionStore: SessionStore
     @State private var selectedPhoto: ReadingPhoto?
     @State private var selectedSession: ReadingSession?
 
@@ -460,10 +476,13 @@ struct ReceiptWorkContextDisclosure: View {
                 RootedValueView(label: "Custodian", value: "The account the document is filed under" + (custodian.masked == true ? " (withheld)" : "")
                                 + "; custody only, not ownership or payment", status: .recorded)
             }
-            RootedValueView(label: "Source", value: [line.lineage.source_document_table.map(JobWords.humanize),
-                line.lineage.line_number.map { "line \($0)" },
-                line.lineage.link_basis.map { "linked by \(JobWords.humanize($0))" }].compactMap { $0 }.joined(separator: " · "), status: .recorded)
-            RootedValueView(label: "Page", value: "Not resolved: " + (line.lineage.page_reason ?? "line-to-page mapping unresolved"), status: .recorded)
+            RootedValueView(label: "Source", value: ReceiptWorkWords.source(line.lineage), status: .recorded)
+            RootedValueView(label: "Page", value: ReceiptWorkWords.page(line.lineage), status: .recorded)
+            if let basis = line.lineage.link_basis, basis != "cited_document" {
+                DisclosureGroup("Recorded link method") {
+                    Text(basis).font(.footnote.monospaced()).textSelection(.enabled)
+                }
+            }
             if let judgment = line.judgment {
                 RootedValueView(label: "Question", value: ReceiptWorkWords.judgment(judgment), status: judgment.status == "answered" ? .projected : .pending)
                 if let quote = judgment.answer?.quote { Text("“\(quote)”").font(.caption).textSelection(.enabled) }
@@ -474,11 +493,12 @@ struct ReceiptWorkContextDisclosure: View {
                 }
                 if let imageID = judgment.answer?.image_id,
                    let frame = line.frames.first(where: { $0.image_id == imageID }),
-                   let url = frame.image_url, !url.isEmpty {
+                   let raw = frame.image_url, let url = URL(string: raw),
+                   ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
                     Button("View photo cited by reading") {
-                        selectedPhoto = ReadingPhoto(id: imageID, url: url, takenAt: frame.taken_at)
+                        selectedPhoto = ReadingPhoto(id: imageID, url: url, account: sessionStore.viewerId, takenAt: frame.taken_at)
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.glass)
                 }
             }
             if let historical = line.historical_judgment {
@@ -489,11 +509,12 @@ struct ReceiptWorkContextDisclosure: View {
                         selectedSession = ReadingSession(context: context, session: session)
                     }
                 }
-                if let frame = historical.frame, let url = frame.image_url, !url.isEmpty {
+                if let frame = historical.frame, let raw = frame.image_url, let url = URL(string: raw),
+                   ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil {
                     Button("View photo from earlier reading") {
-                        selectedPhoto = ReadingPhoto(id: frame.image_id, url: url, takenAt: frame.taken_at)
+                        selectedPhoto = ReadingPhoto(id: frame.image_id, url: url, account: sessionStore.viewerId, takenAt: frame.taken_at)
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.glass)
                     Text("This opens the current photo record; the original image bytes were not recorded with the reading.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -501,10 +522,11 @@ struct ReceiptWorkContextDisclosure: View {
         }
         .font(.callout)
         .accessibilityElement(children: .contain)
+        .onChange(of: sessionStore.viewerId) { _, _ in selectedPhoto = nil; selectedSession = nil }
         .sheet(item: $selectedPhoto) { photo in
-            FullScreenGalleryView(photos: [VehicleGalleryImage(id: photo.id, image_url: photo.url, thumbnail_url: nil,
-                is_primary: nil, taken_at: photo.takenAt, labels: nil, ai_processing_status: nil,
-                image_category: nil, created_at: nil, vision_gate_agent_reasoning: nil)])
+            if photo.account == sessionStore.viewerId, photo.account == SupabaseService.currentUserId {
+                FullScreenGalleryView(recordedImageURL: photo.url, imageID: photo.id, takenAt: photo.takenAt)
+            }
         }
         .sheet(item: $selectedSession) { target in
             NavigationStack {

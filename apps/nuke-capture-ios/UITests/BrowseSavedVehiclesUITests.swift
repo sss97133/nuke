@@ -159,6 +159,37 @@ final class VehicleProfileNativeInteractionUITests: XCTestCase {
         return app
     }
 
+    func testRealConfigurationTokenOpensCitedPhotoAndReturns() throws {
+        guard let dimension = ProcessInfo.processInfo.environment["NUKE_UI_WITNESSED_TOKEN"],
+              !dimension.isEmpty else { throw XCTSkip("Supply the dimension with a cited photo on the selected profile") }
+        let app = try openRealProfile()
+        let titleToken = app.buttons["vehicle.title.token." + dimension].firstMatch
+        let token = titleToken.exists ? titleToken : app.buttons["header-token-" + dimension].firstMatch
+        for _ in 0..<20 where !token.isHittable { app.swipeUp() }
+        XCTAssertTrue(token.isHittable)
+        token.tap()
+        let sheet = app.scrollViews["token-items-" + dimension].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+        let witness = sheet.buttons["token-witness-photo"].firstMatch
+        XCTAssertTrue(witness.waitForExistence(timeout: 10))
+        // XCTest cannot compute activation points for images clipped to a sliver at
+        // the bottom of a sheet. Scroll its content until the actual control is visible.
+        for _ in 0..<18 {
+            let visible = sheet.frame.intersection(app.frame).insetBy(dx: 0, dy: 50)
+            if visible.contains(CGPoint(x: witness.frame.midX, y: witness.frame.midY)) { break }
+            sheet.swipeUp()
+        }
+        let center = CGPoint(x: witness.frame.midX, y: witness.frame.midY)
+        XCTAssertTrue(sheet.frame.intersection(app.frame).insetBy(dx: 0, dy: 50).contains(center))
+        XCTAssertTrue(witness.isHittable)
+        attach(app, "token-cited-witness")
+        witness.tap()
+        XCTAssertTrue(app.images["gallery.loaded-image"].firstMatch.waitForExistence(timeout: 30))
+        attach(app, "token-cited-photo-open")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(witness.waitForExistence(timeout: 10))
+    }
+
     @discardableResult private func wait(_ seconds: TimeInterval = 8, until condition: @escaping () -> Bool) -> Bool {
         let expected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
         return XCTWaiter.wait(for: [expected], timeout: seconds) == .completed

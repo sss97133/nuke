@@ -221,64 +221,97 @@ struct PhotoCohortStrip: View {
     @State private var loaded = false
     @State private var open: PhotoCohortEdge.Target?
 
-    private var viewerId: String? { SupabaseService.currentUserId }
+    @EnvironmentObject private var session: SessionStore
+    private struct ReadKey: Hashable { let photo: String; let viewer: String? }
+    private var key: ReadKey { ReadKey(photo: localIdentifier, viewer: session.viewerId) }
+    @State private var loadedKey: ReadKey?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("In these groups")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.7))
+            Text("In these groups").font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    if !loaded {
-                        ProgressView().tint(.white).padding(.horizontal, 8)
-                    } else if failed {
-                        chipLabel(icon: "wifi.exclamationmark", title: "Couldn't read this photo's groups", missing: true)
-                    } else {
-                        ForEach(PhotoCohorts.edges(read, viewerId: viewerId, deviceLocation: deviceLocation)) { edge in
-                            if let target = edge.target {
-                                Button { open = target } label: {
-                                    chipLabel(icon: edge.systemImage, title: edge.title, missing: false)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityHint("Opens this group")
-                            } else {
-                                chipLabel(icon: edge.systemImage, title: edge.title, missing: edge.missing)
-                            }
-                        }
+                if !loaded || loadedKey != key || session.viewerId != SupabaseService.currentUserId {
+                    ProgressView().padding(.horizontal, 16)
+                } else if failed {
+                    Label("Couldn’t read this photo’s groups", systemImage: "wifi.exclamationmark")
+                        .font(.footnote).padding(.horizontal, 16)
+                } else if let vehicle = read?.vehicle {
+                    VehicleIdentityArtworkReader(subject: .init(vehicleID: vehicle.id, year: vehicle.year,
+                                                                 make: vehicle.make, model: vehicle.model)) { artwork in
+                        groups(artwork)
                     }
+                } else {
+                    groups(.textOnly)
                 }
-                .padding(.horizontal, 16)
             }
         }
         .padding(.vertical, 10)
-        .background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
-        .task(id: localIdentifier) {
-            loaded = false; failed = false; read = nil
-            guard let uid = viewerId else { loaded = true; failed = true; return }
-            let r = await PhotoCohorts.read(localIdentifier: localIdentifier, userId: uid)
-            read = r; failed = (r == nil); loaded = true
+        .environment(\.colorScheme, .dark)
+        .task(id: key) {
+            let request = key
+            loaded = false; failed = false; read = nil; open = nil
+            guard let viewer = request.viewer else {
+                loadedKey = request; loaded = true; failed = true; return
+            }
+            let result = await PhotoCohorts.read(localIdentifier: request.photo, userId: viewer)
+            guard !Task.isCancelled, request == key, viewer == SupabaseService.currentUserId else { return }
+            read = result; failed = result == nil; loadedKey = request; loaded = true
         }
         .sheet(item: Binding(get: { open.map(CohortSheetItem.init) }, set: { open = $0?.target })) { item in
-            PhotoCohortDestination(target: item.target)
+            if loadedKey == key, session.viewerId == SupabaseService.currentUserId {
+                PhotoCohortDestination(target: item.target)
+            }
         }
     }
 
-    private func chipLabel(icon: String, title: String, missing: Bool) -> some View {
-        Label(title, systemImage: icon)
-            .font(.footnote.weight(missing ? .regular : .semibold))
-            .lineLimit(1)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .foregroundStyle(missing ? Color.white.opacity(0.55) : Color.white)
-            .background {
-                if missing {
-                    Capsule().strokeBorder(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+    private func groups(_ artwork: VehicleIdentityArtwork) -> some View {
+        HStack(spacing: 8) {
+            ForEach(PhotoCohorts.edges(read, viewerId: session.viewerId, deviceLocation: deviceLocation)) { edge in
+                if let target = edge.target {
+                    Button { open = target } label: {
+                        groupLabel(edge, artwork: artwork).frame(minHeight: 34)
+                    }
+                    .buttonStyle(.glass)
+                    .accessibilityLabel(edge.title)
+                    .accessibilityHint("Opens this group")
                 } else {
-                    Capsule().fill(Color.white.opacity(0.18))
+                    Label(edge.title, systemImage: edge.systemImage)
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            .contentShape(Capsule())
+        }
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder private func groupLabel(_ edge: PhotoCohortEdge, artwork: VehicleIdentityArtwork) -> some View {
+        if let vehicle = read?.vehicle {
+            switch edge.kind {
+            case .make:
+                MakeIdentityView(make: edge.title, year: vehicle.year, artwork: artwork.make,
+                                 allowsBundledFallback: artwork.allowsBundledMake)
+            case .model:
+                VehicleModelIdentityView(model: edge.title, artwork: artwork.model, height: 18)
+            case .vehicle, .cohort:
+                HStack(spacing: 5) {
+                    if let year = vehicle.year { Text(String(year)).monospacedDigit() }
+                    if edge.kind == .vehicle, let make = NukeDisplay.text(vehicle.make) {
+                        MakeIdentityView(make: make, year: vehicle.year, artwork: artwork.make,
+                                         allowsBundledFallback: artwork.allowsBundledMake)
+                    }
+                    if let model = NukeDisplay.text(vehicle.model) {
+                        VehicleModelIdentityView(model: model, artwork: artwork.model, height: 18)
+                    }
+                    if edge.kind == .cohort { Text("market") }
+                    if edge.kind == .vehicle && vehicle.year == nil && NukeDisplay.text(vehicle.make) == nil && NukeDisplay.text(vehicle.model) == nil {
+                        Text(edge.title)
+                    }
+                }
+            default: Label(edge.title, systemImage: edge.systemImage)
+            }
+        } else {
+            Label(edge.title, systemImage: edge.systemImage)
+        }
     }
 }
 

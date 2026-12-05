@@ -119,12 +119,29 @@ final class CardClaimsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["card-zone-title"].firstMatch.exists, app.debugDescription)
         XCTAssertTrue(app.buttons["MILES, 90,330"].firstMatch.exists, app.debugDescription)
         XCTAssertFalse(app.buttons["DRIVE, RWD"].firstMatch.exists, app.debugDescription)
+        XCTAssertTrue(seller.label.localizedCaseInsensitiveContains("Seller report"), app.debugDescription)
+        revealPopupCardControl(seller, in: app)
         XCTAssertTrue(seller.isHittable, app.debugDescription)
         seller.tap()
         let panel = app.descendants(matching: .any)["card-zone-panel"].firstMatch
         XCTAssertTrue(panel.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(panel.staticTexts["Seller Dealer"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(panel.staticTexts["Trainer / owner line"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(panel.staticTexts["Seller's claim · trust 0.50"].exists, app.debugDescription)
+        XCTAssertTrue(panel.staticTexts["Dealer"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(panel.staticTexts["Seller"].exists, app.debugDescription)
+        XCTAssertFalse(panel.staticTexts["Trainer / owner line"].exists, app.debugDescription)
+        XCTAssertTrue(panel.staticTexts["Seller's claim"].exists, app.debugDescription)
+        XCTAssertFalse(panel.staticTexts["Seller's claim · trust 0.50"].exists, app.debugDescription)
+        XCTAssertTrue(panel.staticTexts["Retained listing report · match to this listing unconfirmed"].exists, app.debugDescription)
+        for _ in 0..<4 {
+            if panel.buttons["Open the listing"].isHittable { break }
+            panel.scrollViews.firstMatch.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(panel.buttons["Open the listing"].isHittable, app.debugDescription)
+        XCTAssertFalse(panel.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "vehicle_card_claims")).firstMatch.exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Seller evidence popup"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        panel.buttons["Close"].tap()
+        XCTAssertTrue(seller.waitForExistence(timeout: 5), app.debugDescription)
     }
 }

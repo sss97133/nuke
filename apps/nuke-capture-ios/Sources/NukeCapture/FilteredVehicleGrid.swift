@@ -107,7 +107,7 @@ struct FilteredVehicleGrid: View {
     @ViewBuilder private func cell(_ v: VehicleHeaderRow) -> some View {
         NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(v.primary_image_url, width: 600),
                         name: NukeDisplay.vehicleName(year: v.year, make: v.make, model: v.model) ?? "Vehicle",
-                        detail: NukeDisplay.joined([v.city, v.state], separator: ", "), vehicleId: v.id.uuidString)
+                        year: v.year, make: v.make, model: v.model, detail: NukeDisplay.joined([v.city, v.state], separator: ", "), vehicleId: v.id.uuidString)
     }
 
     private func load() async {

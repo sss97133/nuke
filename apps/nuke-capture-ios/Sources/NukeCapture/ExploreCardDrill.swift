@@ -127,40 +127,43 @@ struct ExploreSourceSheet: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
+        let listingURL = WebLink.url(item.link?.absoluteString)
         NavigationStack {
-            List {
-                Section {
-                    if let url = item.sourceLogoURL {
-                        NukeSourceLogo(url: url, name: item.source, height: 38)
-                    } else {
-                        Text(item.source).font(.headline)
-                    }
-                    drillLine("Record", item.kind == .live ? "Auction lot" : "Classified listing")
-                    drillLine("Vehicle", item.title)
-                }
-                if let link = item.link {
-                    Section {
-                        Button {
-                            Haptics.drill(depth: 1)
-                            openURL(link)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Original listing").font(.body.weight(.semibold))
-                                Text(ExploreCardDrill.host(link) ?? link.absoluteString)
-                                    .font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    VehiclePopupIdentity(item: item)
+                    VStack(alignment: .leading, spacing: 14) {
+                        if let url = item.sourceLogoURL {
+                            NukeSourceLogo(url: url, name: item.source, height: 40, plainFallback: true)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint(Text("Opens \(item.source) in the browser."))
-                    } footer: {
-                        Text("The listing as \(item.source) publishes it.")
+                        EvidenceSheetHeader(eyebrow: "Listing source",
+                                            title: EvidenceWords.source(label: item.source, url: listingURL),
+                                            detail: item.kind == .live ? "Auction lot" : "Classified listing")
+                        if let link = listingURL {
+                            Button {
+                                Haptics.drill(depth: 1)
+                                openURL(link)
+                            } label: {
+                                VStack(spacing: 3) {
+                                    Label("Open original listing", systemImage: "arrow.up.right.square")
+                                    if let host = ExploreCardDrill.host(link) {
+                                        Text(host).font(.footnote)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.glassProminent)
+                            .accessibilityIdentifier("source.open-listing")
+                            .accessibilityHint(Text("Opens \(item.source) in the browser."))
+                        } else {
+                            Text("No original listing link is recorded.").font(.body).foregroundStyle(.secondary)
+                        }
                     }
-                } else {
-                    Section { Text("No listing link is recorded for this card.").font(.footnote).foregroundStyle(.secondary) }
                 }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .accessibilityIdentifier("source.content")
             .navigationTitle("Listing source")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -172,55 +175,56 @@ struct ExploreSourceSheet: View {
 /// Clock door: the close on the wall clock, to the second, and its bid count.
 struct ExploreClockSheet: View {
     let item: ExploreFeedItem
-    @State private var pulse: VehiclePulse?
-    @State private var pulseRead = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List {
-                if let ends = item.endsAt {
-                    Section {
-                        drillLine(item.liveStatusUnavailable ? "Last recorded close" : "Closes", ExploreCardDrill.absolute(ends))
-                        if item.liveStatusUnavailable {
-                            Text("Status unavailable").foregroundStyle(.secondary)
-                        } else {
-                            TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                                drillLine("Remaining", ExploreCardDrill.preciseRemaining(ends, now: ServerClock.now(ctx.date)))
-                                    .foregroundStyle(Color.red)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    VehiclePopupIdentity(item: item)
+                    if let ends = item.endsAt {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if item.liveStatusUnavailable {
+                                EvidenceSheetHeader(eyebrow: "Auction clock", title: "Status unavailable")
+                                    .accessibilityElement(children: .combine)
+                            } else {
+                                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                                    // One combined element, as the old "Remaining" drill line was:
+                                    // the remaining time and its state ("Closing", "1m 05s") are a
+                                    // single reading, and accessibility finds them together.
+                                    EvidenceSheetHeader(eyebrow: "Time remaining",
+                                                        title: ExploreCardDrill.preciseRemaining(ends, now: ServerClock.now(ctx.date)))
+                                        .accessibilityElement(children: .combine)
+                                        .monospacedDigit()
+                                }
                             }
+                            drillLine(item.liveStatusUnavailable ? "Last recorded close" : "Scheduled close", ExploreCardDrill.absolute(ends))
+                            Text("Your local time. Late bids may extend the auction.")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
-                    } footer: {
-                        Text("Shown in your time zone. The house may extend the close when bids arrive in the final minutes.")
-                    }
-                }
-                Section {
-                    if let p = pulse, p.is_live, p.bid_count > 0 {
-                        drillLine("Bids recorded", p.bid_count.formatted())
-                    } else if pulseRead {
-                        Text("No bid count is recorded for this lot.").font(.footnote).foregroundStyle(.secondary)
                     } else {
-                        ProgressView()
+                        EvidenceSheetHeader(eyebrow: "Auction clock", title: "Close time not recorded")
+                    }
+                    // vehicle_pulse carries a vehicle-level counter, not an
+                    // auction-episode count. It cannot qualify this listing.
+                    drillLine("Bid count", "Unavailable for this listing")
+                    if let url = WebLink.url(item.link?.absoluteString) {
+                        Link(destination: url) {
+                            Label("Open auction", systemImage: "arrow.up.right.square")
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.glass)
                     }
                 }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .accessibilityIdentifier("clock.content")
             .navigationTitle("Auction clock")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task { await loadPulse() }
         }
         .presentationDetents([.medium, .large])
-    }
-
-    /// The same row the vehicle page's live header reads (public.vehicle_pulse); read-only.
-    private func loadPulse() async {
-        defer { pulseRead = true }
-        guard let id = item.vehicleId else { return }
-        let rows: [VehiclePulse]? = try? await SupabaseService.client
-            .from("vehicle_pulse").select()
-            .eq("vehicle_id", value: id.uuidString).limit(1)
-            .execute().value
-        pulse = rows?.first
     }
 }
 
@@ -238,10 +242,73 @@ struct ExploreBidSheet: View {
     }
 }
 
+/// The same subject stays visible while a person inspects its listing or auction clock.
+/// Artwork comes from the current identity binding; the listing title is never used to guess a mark.
+struct VehiclePopupIdentity: View {
+    let item: ExploreFeedItem
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VehicleIdentityArtworkReader(subject: .init(vehicleID: item.vehicleId?.uuidString,
+                                                    year: item.year, make: item.make, model: item.model)) { artwork in
+            VStack(alignment: .leading, spacing: 12) {
+                if dynamicTypeSize.isAccessibilitySize {
+                    identity(artwork)
+                } else {
+                    HStack(alignment: .center, spacing: 16) {
+                        if let image = item.image, let url = NukeImage.thumb(image, width: 320) {
+                            CachedAsyncImage(url: url, maxPixel: 320) { image in
+                                image.resizable().scaledToFit()
+                            } placeholder: { Color.clear }
+                            .frame(width: 96, height: 72)
+                            .accessibilityHidden(true)
+                        }
+                        identity(artwork)
+                    }
+                }
+                if artwork.make?.sourceURL != nil || artwork.model?.sourceURL != nil {
+                    DisclosureGroup("Identity artwork sources") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if let mark = artwork.make, let url = mark.sourceURL {
+                                Link("Make reference", destination: url).frame(minHeight: 44)
+                            }
+                            if let mark = artwork.model, let url = mark.sourceURL {
+                                Link("Model reference", destination: url).frame(minHeight: 44)
+                            }
+                            Text("Reference artwork identifies the make or model. It does not establish which badges are fitted to this vehicle.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .font(.footnote)
+                }
+            }
+        }
+        .accessibilityIdentifier("popup.vehicle-identity")
+    }
+
+    private func identity(_ artwork: VehicleIdentityArtwork) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let year = item.year { Text(String(year)).font(.subheadline).foregroundStyle(.secondary) }
+            if let make = NukeDisplay.text(item.make) {
+                MakeIdentityView(make: make, year: item.year, height: 22, maxWidth: 210,
+                                 artwork: artwork.make, allowsBundledFallback: artwork.allowsBundledMake)
+            }
+            if let model = NukeDisplay.text(item.model) {
+                VehicleModelIdentityView(model: model, artwork: artwork.model, height: 30, maxWidth: 240)
+                    .font(.headline)
+            } else {
+                Text(item.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private func drillLine(_ label: String, _ value: String) -> some View {
     VStack(alignment: .leading, spacing: 2) {
-        Text(label.uppercased()).font(.caption2.monospaced()).foregroundStyle(.secondary)
-        Text(value).font(.footnote)
+        Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        Text(value).font(.body).fixedSize(horizontal: false, vertical: true)
     }
     .padding(.vertical, 2)
     .accessibilityElement(children: .combine)

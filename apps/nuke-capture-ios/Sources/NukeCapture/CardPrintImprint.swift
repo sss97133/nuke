@@ -179,7 +179,8 @@ struct CardImprintDetails: View {
     private func recordLink(_ title: String, _ url: URL) -> some View {
         Link(destination: url) {
             Label(title, systemImage: "arrow.up.right.square")
-                .frame(minHeight: 32, alignment: .leading)
+                .frame(minHeight: NukeSize.minTap, alignment: .leading)
+                .contentShape(Rectangle())
         }
     }
 }

@@ -797,8 +797,12 @@ private struct DebugCohortDeepLink: View {
     var body: some View {
         Group {
             if let c = parsed {
-                NavigationStack {
-                    CohortTerminalView(make: c.make, model: c.model, year: c.year)
+                if ProcessInfo.processInfo.environment["NUKE_DEBUG_PRODUCTION_ONLY"] == "1" {
+                    DebugProductionDeepLink(make: c.make, model: c.model, year: c.year)
+                } else {
+                    NavigationStack {
+                        CohortTerminalView(make: c.make, model: c.model, year: c.year)
+                    }
                 }
             } else {
                 Color(.systemBackground)
