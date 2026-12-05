@@ -474,8 +474,8 @@ final class ExplorePagerTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("explore-signals-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: url) }
         let first = ExploreSignalLog(fileURL: url)
-        await first.append(ExploreSignalEvent.make(.impression, item: item("ask:1"), position: 0))
-        await first.append(ExploreSignalEvent.make(.dwell, item: item("ask:1"), position: 0))
+        await first.append(ExploreSignalEvent.make(.impression, item: item("ask:1"), position: 0), uploadOwner: nil)
+        await first.append(ExploreSignalEvent.make(.dwell, item: item("ask:1"), position: 0), uploadOwner: nil)
         let second = ExploreSignalLog(fileURL: url)
         let events = await second.events()
         XCTAssertEqual(events.map(\.kind), [.impression, .dwell])
@@ -491,7 +491,7 @@ final class ExplorePagerTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("explore-signals-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: url) }
         let log = ExploreSignalLog(fileURL: url)
-        await log.append(ExploreSignalEvent.make(.impression, item: item(), position: 0))
+        await log.append(ExploreSignalEvent.make(.impression, item: item(), position: 0), uploadOwner: nil)
         await log.flushIfEnabled(defaults: defaults)   // turned off: returns without a request
         let count = await log.count
         XCTAssertEqual(count, 1)
@@ -508,9 +508,79 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertEqual(ExploreSignalLog.backoff(failures: 50), 1800)
     }
 
-    func testSignalUploadCountsOnlyAnExplicitOk() {
-        XCTAssertTrue(ExploreSignalLog.accepted(Data(#"{"ok":true,"accepted":3,"received":3}"#.utf8)))
-        XCTAssertFalse(ExploreSignalLog.accepted(Data(#"{"ok":false,"error":"invalid_event"}"#.utf8)))
-        XCTAssertFalse(ExploreSignalLog.accepted(Data("null".utf8)))
+    func testCaptureRequiresSameSignedInViewerAndEnabledUpload() {
+        let a = UUID().uuidString, b = UUID().uuidString
+        XCTAssertEqual(ExploreSignalLog.captureOwner(viewer: a.lowercased(), authenticated: a, enabled: true), UUID(uuidString: a))
+        XCTAssertNil(ExploreSignalLog.captureOwner(viewer: a, authenticated: b, enabled: true))
+        XCTAssertNil(ExploreSignalLog.captureOwner(viewer: nil, authenticated: a, enabled: true))
+        XCTAssertNil(ExploreSignalLog.captureOwner(viewer: a, authenticated: nil, enabled: true))
+        XCTAssertNil(ExploreSignalLog.captureOwner(viewer: a, authenticated: a, enabled: false))
+    }
+
+    func testFlushRespectsOriginalAccountAndRetainsLegacyDisabledAndSkippedRows() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let a = UUID(), b = UUID()
+        let legacy = ExploreSignalEvent.make(.press, item: item())
+        let deviceOnly = ExploreSignalEvent.make(.dwell, item: item())
+        let alice = ExploreSignalEvent.make(.openProfile, item: item())
+        let bob = ExploreSignalEvent.make(.openListing, item: item())
+        let invalid = ExploreSignalEvent.make(.share, item: item())
+        try (XCTUnwrap(ExploreSignalLog.encode(legacy)) + "\n").write(to: url, atomically: true, encoding: .utf8)
+        let first = ExploreSignalLog(fileURL: url)
+        await first.append(deviceOnly, uploadOwner: nil)
+        await first.append(alice, uploadOwner: a)
+        await first.append(bob, uploadOwner: b)
+        await first.append(invalid, uploadOwner: b)
+        let log = ExploreSignalLog(fileURL: url)
+        let defaults = UserDefaults(suiteName: "explore-test-\(UUID().uuidString)")!
+        await log.flushIfEnabled(defaults: defaults, currentUser: { b.uuidString }) { owner, events in
+            XCTAssertEqual(owner, b)
+            XCTAssertEqual(events, [bob, invalid])
+            return Data(#"{"ok":true,"received":2,"accepted":1,"skipped":1,"skipped_ids":["\#(invalid.id)"]}"#.utf8)
+        }
+        let reopened = ExploreSignalLog(fileURL: url)
+        await reopened.flushIfEnabled(defaults: defaults, currentUser: { b.uuidString }) { _, _ in
+            XCTFail("No remaining uploadable rows for B"); return Data()
+        }
+        await reopened.flushIfEnabled(defaults: defaults, currentUser: { a.uuidString }) { owner, events in
+            XCTAssertEqual(owner, a)
+            XCTAssertEqual(events, [alice])
+            // Duplicate from a lost earlier acknowledgement.
+            return Data(#"{"ok":true,"received":1,"accepted":0,"skipped":0,"skipped_ids":[]}"#.utf8)
+        }
+        let remaining = await reopened.events()
+        XCTAssertEqual(remaining, [legacy, deviceOnly, invalid])
+    }
+
+    func testAccountSwitchDuringFlushStopsTheNextBatch() async {
+        let a = UUID(), b = UUID()
+        var current = a.uuidString
+        let defaults = UserDefaults(suiteName: "explore-test-\(UUID().uuidString)")!
+        let log = ExploreSignalLog(fileURL: nil)
+        for _ in 0...ExploreSignalLog.uploadBatch {
+            await log.append(ExploreSignalEvent.make(.impression, item: item()), uploadOwner: a)
+        }
+        await log.flushIfEnabled(defaults: defaults, currentUser: { current }) { owner, events in
+            XCTAssertEqual(owner, a)
+            XCTAssertEqual(events.count, ExploreSignalLog.uploadBatch)
+            current = b.uuidString
+            return Data(#"{"ok":true,"received":200,"accepted":200,"skipped":0,"skipped_ids":[]}"#.utf8)
+        }
+        let count = await log.count
+        XCTAssertEqual(count, 1)
+        await log.flushIfEnabled(defaults: defaults, currentUser: { current }) { _, _ in
+            XCTFail("The remaining event belongs to A"); return Data()
+        }
+    }
+
+    func testIncompleteOrMismatchedAcknowledgementsKeepTheBatch() {
+        let event = ExploreSignalEvent.make(.photo, item: item())
+        for data in [#"{"ok":false}"#, #"{"ok":true}"#,
+                     #"{"ok":true,"received":0,"accepted":0,"skipped":0,"skipped_ids":[]}"#,
+                     #"{"ok":true,"received":1,"accepted":0,"skipped":1,"skipped_ids":[]}"#,
+                     #"{"ok":true,"received":1,"accepted":0,"skipped":1,"skipped_ids":["\#(UUID().uuidString)"]}"#] {
+            XCTAssertNil(ExploreSignalLog.skippedIDs(in: Data(data.utf8), batch: [event]))
+        }
     }
 }

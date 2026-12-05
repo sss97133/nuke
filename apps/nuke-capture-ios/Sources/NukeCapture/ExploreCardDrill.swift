@@ -14,7 +14,7 @@ import SwiftUI
 
 /// Which door on a card was tapped. Identifiable so it drives one `.sheet(item:)` for the feed.
 struct ExploreCardDrill: Identifiable, Equatable {
-    enum Kind: String, Equatable { case source, clock, bid }
+    enum Kind: String, Equatable { case source, clock, bid, county }
     let kind: Kind
     let item: ExploreFeedItem
     var id: String { kind.rawValue + "|" + item.id }
@@ -65,6 +65,7 @@ struct ExploreCardDrill: Identifiable, Equatable {
         case .source: return "Source, \(item.source)"
         case .clock: return "Time left, \(item.timeLeft(now: now) ?? "close time unknown")"
         case .bid: return "\(item.amountLabel), \(LiveBoardView.bidNumber(item.amount))"
+        case .county: return "Location, \(item.location ?? "not recorded")"
         }
     }
     static func accessibilityHint(_ kind: Kind) -> String {
@@ -72,6 +73,7 @@ struct ExploreCardDrill: Identifiable, Equatable {
         case .source: return "Opens the source and the original listing."
         case .clock: return "Opens the auction close time and bid count."
         case .bid: return "Opens comparable sales and the finish estimate."
+        case .county: return "Opens the county on a map, with its sales and the cars there."
         }
     }
 }
@@ -113,6 +115,7 @@ struct ExploreCardDrillSheet: View {
         case .clock: ExploreClockSheet(item: drill.item)
         case .bid:
             if let lot { ExploreBidSheet(lot: lot) } else { ExploreSourceSheet(item: drill.item) }
+        case .county: CardCountySheet(item: drill.item)
         }
     }
 }

@@ -1,16 +1,8 @@
 // ExploreSignals.swift — what a person does with Explore cards, kept on the phone as a local log.
 //
-// One JSON object per line in Application Support/explore-signals.jsonl, the newest 5,000 kept. The
-// events are the ordinary signals a feed has (a card was in view, how long, which page it reached,
-// which photo, a press, a choice, a follow, a share). They are the raw material for recommendations;
-// nothing in the app reads them back to rank anything yet.
-//
-// Upload is on unless the person turns it off (UserDefaults bool "explore.signals.upload", absent = on; the
-// switch is in Tune Browse). A signed-in session sends batches of at most 200 to `record_feed_signals(p_events
-// jsonb)` (migration 20261122063000, owner-approved 2026-11-21): the server stamps the caller, ignores a
-// repeated event id, and answers ok:false for a refused batch. Events leave the phone only on ok:true; a failure
-// keeps them and backs off (30 s doubling, at most 30 min). A signed-out session, and any fixture run, never sends.
-// No event carries a seller or bidder name: the only text is ids, the source's name and tuned filter names.
+// One local record per line. The upload account is fixed at the interaction; signed-out, disabled
+// and older ownerless records stay on this phone. Only a batch for the current account can reach
+// record_my_research_signals, which also checks the authenticated account at admission.
 
 import Foundation
 import Supabase
@@ -85,7 +77,10 @@ actor ExploreSignalLog {
     /// One id per app launch, carried on every event.
     static let sessionID = UUID().uuidString.lowercased()
 
-    private struct Stored { let id: String; let line: String }
+    private struct Stored: Codable {
+        let event: ExploreSignalEvent
+        let uploadOwner: UUID?
+    }
 
     private let fileURL: URL?
     private var stored: [Stored]?
@@ -121,31 +116,40 @@ actor ExploreSignalLog {
         return Array(items.suffix(keep))
     }
 
-    /// True only when the writer's answer says ok:true.
-    static func accepted(_ data: Data) -> Bool {
-        struct Answer: Decodable { let ok: Bool? }
-        return (try? JSONDecoder().decode(Answer.self, from: data))?.ok == true
+    /// Snapshot synchronously at the interaction, before hopping to the queue actor.
+    static func captureOwner(viewer: String?, authenticated: String?, enabled: Bool) -> UUID? {
+        guard enabled, let viewer, let owner = UUID(uuidString: viewer),
+              authenticated.flatMap(UUID.init(uuidString:)) == owner else { return nil }
+        return owner
+    }
+
+    static func captureOwner(viewer: String?) -> UUID? {
+        #if DEBUG
+        if FixtureBackend.isActive { return nil }
+        #endif
+        return captureOwner(viewer: viewer, authenticated: SupabaseService.currentUserId,
+                            enabled: uploadEnabled(.standard))
     }
 
     // MARK: Log
 
-    func append(_ event: ExploreSignalEvent) {
-        guard let line = Self.encode(event) else { return }
+    func append(_ event: ExploreSignalEvent, uploadOwner: UUID?) {
+        let entry = Stored(event: event, uploadOwner: uploadOwner)
         var all = load()
-        all.append(Stored(id: event.id, line: line))
+        all.append(entry)
         if all.count >= Self.maxEvents + Self.trimSlack {
-            all = Self.trimmed(all, keep: Self.maxEvents)
-            stored = all
+            stored = Self.trimmed(all, keep: Self.maxEvents)
             rewrite()
         } else {
             stored = all
-            appendToFile(line)
+            guard let line = try? JSONEncoder().encode(entry) else { return }
+            appendToFile(String(decoding: line, as: UTF8.self))
         }
     }
 
-    /// Every event kept, oldest first.
+    /// Every event kept, oldest first, including records kept only on the device.
     func events() -> [ExploreSignalEvent] {
-        load().compactMap { Self.decode($0.line) }
+        load().map(\.event)
     }
 
     var count: Int { load().count }
@@ -155,7 +159,11 @@ actor ExploreSignalLog {
         var out: [Stored] = []
         if let fileURL, let data = try? Data(contentsOf: fileURL), let text = String(data: data, encoding: .utf8) {
             for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-                if let e = Self.decode(String(line)) { out.append(Stored(id: e.id, line: String(line))) }
+                if let entry = try? JSONDecoder().decode(Stored.self, from: Data(line.utf8)) {
+                    out.append(entry)
+                } else if let legacy = Self.decode(String(line)) {
+                    out.append(Stored(event: legacy, uploadOwner: nil))
+                }
             }
         }
         out = Self.trimmed(out, keep: Self.maxEvents)
@@ -178,13 +186,49 @@ actor ExploreSignalLog {
 
     private func rewrite() {
         guard let fileURL else { return }
-        let text = (stored ?? []).map { $0.line + "\n" }.joined()
-        try? Data(text.utf8).write(to: fileURL, options: .atomic)
+        let encoder = JSONEncoder()
+        do {
+            var data = Data()
+            for entry in stored ?? [] {
+                data.append(try encoder.encode(entry))
+                data.append(0x0A)
+            }
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            NSLog("NukeCapture could not persist the Explore signal queue")
+        }
     }
 
-    // MARK: Upload (off by default)
+    // MARK: Upload
 
-    private struct Params: Encodable { let p_events: [ExploreSignalEvent] }
+    private struct Params: Encodable {
+        let p_events: [ExploreSignalEvent]
+        let p_capture_user_id: UUID
+    }
+
+    private struct Receipt: Decodable {
+        let ok: Bool
+        let received: Int
+        let accepted: Int
+        let skipped: Int
+        let skipped_ids: [UUID]
+    }
+
+    /// Repeats count as acknowledged. An invalid event stays in local history, outside the upload queue.
+    static func skippedIDs(in data: Data, batch: [ExploreSignalEvent]) -> Set<UUID>? {
+        guard let receipt = try? JSONDecoder().decode(Receipt.self, from: data), receipt.ok,
+              receipt.received == batch.count, receipt.skipped == receipt.skipped_ids.count,
+              (0...batch.count).contains(receipt.skipped),
+              (0...(batch.count - receipt.skipped)).contains(receipt.accepted) else { return nil }
+        let skipped = Set(receipt.skipped_ids)
+        let sent = Set(batch.compactMap { UUID(uuidString: $0.id) })
+        return skipped.count == receipt.skipped && skipped.isSubset(of: sent) ? skipped : nil
+    }
+
+    static func upload(owner: UUID, events: [ExploreSignalEvent]) async throws -> Data {
+        try await SupabaseService.client.rpc("record_my_research_signals",
+            params: Params(p_events: events, p_capture_user_id: owner)).execute().data
+    }
 
     /// Upload is on unless the person turned it off; an absent key means on.
     static func uploadEnabled(_ defaults: UserDefaults = .standard) -> Bool {
@@ -203,39 +247,40 @@ actor ExploreSignalLog {
     private var failures = 0
     private var notBefore: Date = .distantPast
 
-    /// Sends the kept events, oldest first, in batches of up to 200, when upload is on and someone is signed
-    /// in. Events leave the file only after the writer answers ok:true; any failure keeps them and backs off.
-    func flushIfEnabled(defaults: UserDefaults = .standard, now: Date = Date()) async {
-        guard Self.uploadEnabled(defaults), !uploading, now >= notBefore else { return }
+    func flushIfEnabled(defaults: UserDefaults = .standard, now: Date = Date(),
+                        currentUser: () -> String? = { SupabaseService.currentUserId },
+                        send: (UUID, [ExploreSignalEvent]) async throws -> Data = ExploreSignalLog.upload) async {
+        guard !uploading, now >= notBefore, Self.uploadEnabled(defaults),
+              let owner = currentUser().flatMap(UUID.init(uuidString:)) else { return }
         #if DEBUG
         if FixtureBackend.isActive { return }
         #endif
-        guard SupabaseService.currentUserId != nil else { return }
         uploading = true
         defer { uploading = false }
         for _ in 0..<Self.batchesPerFlush {
-            let batch = Array(load().prefix(Self.uploadBatch))
-            let events = batch.compactMap { Self.decode($0.line) }
-            guard !events.isEmpty else { return }
+            guard Self.uploadEnabled(defaults), currentUser().flatMap(UUID.init(uuidString:)) == owner else { return }
+            let eligible = load().lazy.filter { $0.uploadOwner == owner }
+            let batch: [ExploreSignalEvent] = eligible.prefix(Self.uploadBatch).map(\.event)
+            guard !batch.isEmpty else { return }
             do {
-                // The writer answers {"ok":false,...} for a refused batch instead of raising, so only an
-                // explicit ok:true removes events from the file.
-                let data = try await SupabaseService.client
-                    .rpc("record_feed_signals", params: Params(p_events: events))
-                    .execute().data
-                guard Self.accepted(data) else {
-                    NSLog("NukeCapture explore signals refused: %@", String(data: data, encoding: .utf8) ?? "")
+                let data = try await send(owner, batch)
+                guard let skipped = Self.skippedIDs(in: data, batch: batch) else {
+                    NSLog("NukeCapture Explore signal batch was not acknowledged")
                     failed(now)
                     return
                 }
                 let sent = Set(batch.map(\.id))
-                stored = load().filter { !sent.contains($0.id) }
+                stored = load().compactMap { entry in
+                    guard entry.uploadOwner == owner, sent.contains(entry.event.id) else { return entry }
+                    guard let id = UUID(uuidString: entry.event.id), skipped.contains(id) else { return nil }
+                    return Stored(event: entry.event, uploadOwner: nil)
+                }
                 rewrite()
                 failures = 0
                 notBefore = .distantPast
                 if batch.count < Self.uploadBatch { return }
             } catch {
-                NSLog("NukeCapture explore signals not sent: %@", String(describing: error))
+                NSLog("NukeCapture Explore signal upload failed")
                 failed(now)
                 return
             }

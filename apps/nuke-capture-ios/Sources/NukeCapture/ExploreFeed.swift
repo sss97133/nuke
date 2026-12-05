@@ -222,6 +222,7 @@ enum ExploreFeedPaging {
 }
 
 struct ExploreFeedView: View {
+    @EnvironmentObject private var session: SessionStore
     @State private var live: [ExploreFeedItem] = []
     @State private var classified: [ExploreFeedItem] = []
     /// The cards as shown: the two reads interleaved, then the person's saved choices applied, then this
@@ -266,6 +267,19 @@ struct ExploreFeedView: View {
     @State private var moreFailure: String?
     @State private var morePaused = false
     @State private var generation = 0
+    /// card_cabinets (CardCabinets): the shop's cabinets on the board now. Empty when the read fails or returns nothing,
+    /// and then the feed is every card, as before.
+    @State private var cabinets: [CardCabinet] = []
+    /// The cabinet the walk is in (its asks are read with p_cabinet); nil when the feed is not walking cabinets.
+    @State private var cabinet: Int?
+    /// The cabinet of the card last brought on screen, marked on the rail.
+    @State private var visibleCabinet: Int?
+    /// Each card's cabinet, for the plate over the first card of each.
+    @State private var cabinetOf: [String: Int] = [:]
+    /// The live board in feed order before the cabinet filter, so the walk can take the next cabinet's lots.
+    @State private var liveBoard: [ExploreFeedItem] = []
+    /// Where the walk starts, picked on the rail and kept on the phone: the top case until another is picked.
+    @AppStorage("explore.cabinet.start") private var cabinetPick = 1
     @Environment(\.exploreChromeHidden) private var chromeHidden
     @Environment(\.exploreTuneRequests) private var tuneRequests
     /// The scroll offset the current direction started from (ExploreChromeScroll).
@@ -394,6 +408,9 @@ struct ExploreFeedView: View {
                     VStack(spacing: 0) { tuneBar }
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { headerHeight = $0 }
                     LazyVStack(spacing: NukeSpace.xl) {
+                        if cabinet != nil {
+                            CardCabinetRail(cabinets: cabinets, current: visibleCabinet, onPick: pickCabinet)
+                        }
                         if let missingSource {
                             HStack(spacing: NukeSpace.sm) {
                                 Image(systemName: "wifi.exclamationmark")
@@ -426,7 +443,10 @@ struct ExploreFeedView: View {
                                 .onAppear {
                                     recordShown(item)
                                     prefetch(after: idx)
+                                    if let c = cabinetOf[item.id] { visibleCabinet = c }
                                 }
+                                .cardCabinetPlate(CardCabinets.opens(idx, feed: feed, cabinetOf: cabinetOf)
+                                    .flatMap { c in cabinets.first { $0.cabinet == c } })
                         }
                         pagingFooter
                         if !footer.isEmpty {
@@ -518,7 +538,11 @@ struct ExploreFeedView: View {
         }
     }
 
-    private var hasMore: Bool { liveShown < liveAll.count || askShown < askAll.count || !askExhausted }
+    private var hasMore: Bool {
+        liveShown < liveAll.count || askShown < askAll.count || !askExhausted || nextCabinet != nil
+    }
+    /// The cabinet the walk goes to when this one runs out.
+    private var nextCabinet: Int? { cabinet.flatMap { CardCabinets.next(after: $0, in: cabinets) } }
     private var liveFailed: Bool { liveFailure != nil }
     private var askFailed: Bool { askFailure != nil }
     private var moreFailed: Bool { moreFailure != nil }
@@ -580,6 +604,13 @@ struct ExploreFeedView: View {
 
     private func openDrill(_ d: ExploreCardDrill) { drill = d }
 
+    /// The rail: the walk starts again at the picked cabinet (kept on the phone for the next open).
+    private func pickCabinet(_ c: Int) {
+        guard c != cabinet || feed.isEmpty || CardCabinets.opens(0, feed: feed, cabinetOf: cabinetOf) != c else { return }
+        cabinetPick = c
+        Task { await load() }
+    }
+
     private func openWhy(_ item: ExploreFeedItem) {
         let estimate = item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount) }
         why = ExploreWhy(item: item, estimate: estimate, fresh: estimate != nil)
@@ -601,7 +632,8 @@ struct ExploreFeedView: View {
         tuning = new
         new.save()
         let event = ExploreSignalEvent.makeTune(changed)
-        Task { await ExploreSignalLog.shared.append(event) }
+        let owner = ExploreSignalLog.captureOwner(viewer: session.viewerId)
+        Task { await ExploreSignalLog.shared.append(event, uploadOwner: owner) }
         Task { await load(bypassCache: true) }
     }
 
@@ -675,10 +707,13 @@ struct ExploreFeedView: View {
         let askTarget = bypassCache ? ExploreFeedPaging.refreshAskPage : ExploreFeedPaging.askPage
         let askFillPages = bypassCache ? ExploreFeedFreshness.refreshAskFillPages : 1
         async let l = Self.readLive(bypassCache: bypassCache)
+        // The cabinets first (about 0.5 s, beside the live read): the ask read takes the walk's cabinet.
+        let cabs = (try? await CardCabinets.read(hours: ExploreFeedPaging.askHours)) ?? []
+        let start = CardCabinets.start(picked: cabinetPick, in: cabs)
         // A pull-to-refresh asks the board how many asks landed since the newest one this person was shown.
         async let a = Self.readUnseenClassified(tune, shown: shown, cursor: cursor,
                                                 target: askTarget, start: ExploreFeedPaging.AskKey(), fillPages: askFillPages,
-                                                newSince: bypassCache ? cursor : nil)
+                                                newSince: bypassCache ? cursor : nil, cabinet: start)
         let (lr, ar) = await (l, a)
         guard !Task.isCancelled, gen == generation else { return }
         let liveRows: [(item: ExploreFeedItem, lot: LiveAuction)]
@@ -702,8 +737,15 @@ struct ExploreFeedView: View {
         lots = Dictionary(liveRows.map { ($0.item.id, $0.lot) }, uniquingKeysWith: { first, _ in first })
         let rawLive = liveRows.map { $0.item }
         rawLoaded = ExploreFeedItem.interleave(live: rawLive, classified: askAll)
-        // Unseen lots, newly ingested first, then the unseen backlog. Not soonest-to-end.
-        liveAll = ExploreFeedFreshness.ordered(tune.apply(rawLive), shown: shown, cursor: cursor)
+        // Unseen lots, newly ingested first, then the unseen backlog. Not soonest-to-end. Walking cabinets, only the
+        // starting cabinet's lots; the walk takes the next cabinet's from liveBoard when this one runs out.
+        cabinets = cabs
+        cabinet = start
+        visibleCabinet = start
+        liveBoard = ExploreFeedFreshness.ordered(tune.apply(rawLive), shown: shown, cursor: cursor)
+        liveAll = start.map { CardCabinets.live(liveBoard, cabinet: $0, in: cabs) } ?? liveBoard
+        cabinetOf = [:]
+        if let start { for item in liveAll + askAll { cabinetOf[item.id] = start } }
         let page = ExploreFeedFreshness.firstPage(live: liveAll, classified: askAll, shown: [], cursor: cursor,
                                                   liveLimit: ExploreFeedPaging.refreshLivePage,
                                                   askLimit: askTarget)
@@ -753,17 +795,28 @@ struct ExploreFeedView: View {
         let shown = impressions.shownIds
         let cursor = impressions.ingestCursor
         for _ in 0..<ExploreFeedPaging.maxEmptyPages {
+            // This cabinet has run out: walk on to the next one, its lots after this one's, its asks from a fresh key.
+            if liveShown >= liveAll.count, askShown >= askAll.count, askExhausted, !moreFailed, let next = nextCabinet {
+                cabinet = next
+                let shelf = CardCabinets.live(liveBoard, cabinet: next, in: cabinets)
+                for item in shelf { cabinetOf[item.id] = next }
+                liveAll += shelf
+                askKey = ExploreFeedPaging.AskKey()
+                askExhausted = false
+                askLimited = false
+            }
             let nextLive = Array(liveAll.dropFirst(liveShown).prefix(ExploreFeedPaging.livePage))
             var nextAsks: [ExploreFeedItem] = []
             if askShown < askAll.count {
                 nextAsks = Array(askAll.dropFirst(askShown).prefix(ExploreFeedPaging.askPage))
             } else if !askExhausted && !moreFailed {
-                switch await Self.readClassified(tune, key: askKey, pageSize: ExploreFeedPaging.askPage) {
+                switch await Self.readClassified(tune, key: askKey, pageSize: ExploreFeedPaging.askPage, cabinet: cabinet) {
                 case .failure(let error):
                     guard !Task.isCancelled, gen == generation else { return }
                     moreFailure = ReadFailure.text(error)
                 case .success(let page):
                     appendRaw(page.items)
+                    if let cabinet { for item in page.items { cabinetOf[item.id] = cabinet } }
                     let progress = ExploreFeedPaging.advance(askKey, read: page.read, asked: page.asked, next: page.next)
                     askKey = progress.key
                     askExhausted = progress.exhausted
@@ -813,7 +866,7 @@ struct ExploreFeedView: View {
     /// board / fill cap is reached. Server paging is still by listed_at; freshness order is applied here.
     private static func readUnseenClassified(_ tune: ExploreTuning, shown: Set<String>, cursor: Date?,
                                              target: Int, start: ExploreFeedPaging.AskKey, fillPages: Int,
-                                             newSince since: Date? = nil) async
+                                             newSince since: Date? = nil, cabinet: Int? = nil) async
         -> Result<(items: [ExploreFeedItem], next: ExploreFeedPaging.AskKey, exhausted: Bool, limited: Bool, newSince: Int?), Error> {
         var collected: [ExploreFeedItem] = []
         var key = start
@@ -824,7 +877,8 @@ struct ExploreFeedView: View {
         // Always page the board 40 at a time (or the tuned size inside readClassified). The
         // larger refresh batch is built by walking more pages, not by asking the board for 80.
         pageLoop: for i in 0..<max(fillPages, 1) {
-            switch await readClassified(tune, key: key, pageSize: ExploreFeedPaging.askPage, newSince: i == 0 ? since : nil) {
+            switch await readClassified(tune, key: key, pageSize: ExploreFeedPaging.askPage, newSince: i == 0 ? since : nil,
+                                        cabinet: cabinet) {
             case .failure(let error):
                 lastError = error
                 break pageLoop
@@ -847,7 +901,7 @@ struct ExploreFeedView: View {
     /// (fewer returned than asked means the board has no more), the keyset for the next page, and the count of asks
     /// first seen after `newSince` when it was sent.
     private static func readClassified(_ tune: ExploreTuning, key: ExploreFeedPaging.AskKey, pageSize: Int,
-                                       newSince: Date? = nil) async
+                                       newSince: Date? = nil, cabinet: Int? = nil) async
         -> Result<(items: [ExploreFeedItem], read: Int, asked: Int, next: AskCursor?, newSince: Int?), Error> {
         let place = tune.place
         // A filter applied here to rows already read needs more rows to land on.
@@ -856,7 +910,7 @@ struct ExploreFeedView: View {
             let board = try await AskBoard.fetch(hours: ExploreFeedPaging.askHours, sort: .newest, limit: limit,
                                                  offset: key.offset,
                                                  lat: place?.lat, lng: place?.lng, radiusMiles: place?.radius,
-                                                 before: key.before, newSince: newSince)
+                                                 before: key.before, newSince: newSince, cabinet: cabinet)
             let asOf = ProfileClock.date(board.as_of)
             let items = board.rows.map { row -> ExploreFeedItem in
                 var card = ExploreFeedItem.from(row)

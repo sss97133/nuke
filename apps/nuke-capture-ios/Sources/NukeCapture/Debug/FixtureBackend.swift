@@ -334,6 +334,8 @@ enum FixtureBackend {
         "vehicle_card_face", "card_print_credit",
         // The card's engagement row (20261204141500) and cohort, cabinet and dress (20261204143000): STABLE readers.
         "card_lot_engagement", "card_cohort",
+        // The feed's cabinets and the card's county (20261204203500): STABLE readers.
+        "card_cabinets", "card_county",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that
@@ -622,6 +624,8 @@ enum FixtureBackend {
                 }
             }
             return ok(#"{"can_publish":false,"own_head":null,"proposals":[]}"#)
+        case "get_my_research_activity", "get_my_research_activity_detail":
+            return ResearchActivityFixtures.read(name, args: args)
         case "get_make_market_stats":
             // The card make panel's reader: listings, share sold (a fraction) and the most-listed models.
             return ok(#"{"make":"fixture","total_listings":42,"sell_through_pct":0.5,"median_price":20000,"avg_price":21000,"top_models":[{"model":"Coupe","count":30,"avg_price":22000},{"model":"Roadster","count":12,"avg_price":19000}]}"#)
@@ -815,6 +819,7 @@ enum FixtureBackend {
         case "vehicle_work_orders_read":
             let access = scenario == "post-job" ? #""vehicle_access":{"role":"owner","can_post_work_request":true},"# : ""
             return ok(JobFixtures.vehicleWorkOrders.replacingOccurrences(of: #""viewer":{"#, with: #""viewer":{\#(access)"#))
+        case "vehicle_work_now_read": return ok(VehicleWorkNowFixtures.owner)
         case "work_order_job_path_read" where scenario == "work-pagination":
             guard args["p_work_order_id"] as? String == JobFixtures.workOrderId else {
                 return (400, Data(#"{"message":"wrong active job"}"#.utf8))
