@@ -49,6 +49,8 @@ enum CommentsToAnswer {
         let citations: [Citation]?
         let needs_owner: [NeedsOwner]?
         let gallery_photo_refs: [Int]?
+        /// When the comment was posted (the reader's posted_at); absent in older payloads.
+        var posted_at: String? = nil
 
         var id: String { comment_id }
 
