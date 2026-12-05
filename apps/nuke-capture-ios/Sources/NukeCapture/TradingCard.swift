@@ -532,13 +532,18 @@ struct TradingCard<Art: View>: View {
                     let slot = AnyView(art().cardArt(artFit, stock: frame.stock(venue: CardVenueInks.ink(for: print.item, in: venueInks))))
                     VStack(spacing: 0) {
                         ZStack(alignment: .topLeading) {
-                            switch frame {
-                            case .creature: CreatureFrame(k: kit, art: slot)
-                            case .battle: BattleFrame(k: kit, art: slot)
-                            case .stages: StagesFrame(k: kit, art: slot)
-                            case .tech: TechFrame(k: kit, art: slot)
-                            case .house: HouseFrame(k: kit, art: slot)
-                            case .arcane: ArcaneFrame(k: kit, art: slot)
+                            // Under the full step the millimetre-box frames print the compact body (CardCompact.swift).
+                            if !kit.printsEveryZone, !frame.flowsItself {
+                                CardCompactBody(k: kit, frame: frame, art: slot)
+                            } else {
+                                switch frame {
+                                case .creature: CreatureFrame(k: kit, art: slot)
+                                case .battle: BattleFrame(k: kit, art: slot)
+                                case .stages: StagesFrame(k: kit, art: slot)
+                                case .tech: TechFrame(k: kit, art: slot)
+                                case .house: HouseFrame(k: kit, art: slot)
+                                case .arcane: ArcaneFrame(k: kit, art: slot)
+                                }
                             }
                         }
                         .frame(width: faceWidth, height: u * 88)
@@ -1889,11 +1894,19 @@ private struct TechFrame: View {
             // Compact step: the label and the amount on one line, the bar under it in the band's accent.
             return AnyView(VStack(alignment: .leading, spacing: k.mm(0.6)) {
                 k.price(
-                    HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
-                        CardPriceLabel(item: p.item).font(k.font(1.3, .semibold)).foregroundStyle(.white.opacity(0.65))
-                        Text(k.amountText).font(k.font(2.4, .heavy, width: .condensed)).monospacedDigit().foregroundStyle(.white)
+                    // The label over the amount when one line cannot hold both whole ("Bid on record · 3 min ago").
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
+                            CardPriceLabel(item: p.item).font(k.font(1.3, .semibold)).foregroundStyle(.white.opacity(0.65))
+                            Text(k.amountText).font(k.font(2.4, .heavy, width: .condensed)).monospacedDigit().foregroundStyle(.white)
+                        }
+                        .fixedSize()
+                        VStack(alignment: .leading, spacing: 0) {
+                            CardPriceLabel(item: p.item).font(k.font(1.3, .semibold)).foregroundStyle(.white.opacity(0.65))
+                            Text(k.amountText).font(k.font(2.4, .heavy, width: .condensed)).monospacedDigit().foregroundStyle(.white)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
                     }
-                    .lineLimit(1).minimumScaleFactor(0.8)
                 )
                 if let a {
                     CardAnalysisBar(a: a, u: k.u, ink: .white, band: accent.opacity(0.8))

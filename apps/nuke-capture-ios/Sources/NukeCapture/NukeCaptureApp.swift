@@ -55,6 +55,7 @@ struct NukeCaptureApp: App {
         Self.registerRecentUploads()
         #if DEBUG
         WorkLiveActivitySample.startIfAsked()
+        ExploreBrowseDensity.startFixtureRunOneAcross(fixtureRun: FixtureBackend.isActive)
         #endif
         // The removed "What brings you here?" screen left its answers on the phone: clear them once.
         LegacyPersonaCleanup.run()

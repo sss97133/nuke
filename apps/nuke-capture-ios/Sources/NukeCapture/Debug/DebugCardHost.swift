@@ -14,6 +14,44 @@ struct DebugCardHost: View {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
 
     var body: some View {
+        if let key = env["NUKE_DEBUG_CARD_FIXTURE"] { fixtureSheet(key) } else { liveCard }
+    }
+
+    /// NUKE_DEBUG_CARD_FIXTURE=<TradingCardFixtures key>: that fixture car printed in every frame (or the one
+    /// NUKE_DEBUG_CARD_FRAME pins) at NUKE_DEBUG_CARD_WIDTH points, 189 (a two-across browse cell) by default. No
+    /// network read picks the car, so CardDensityUITests can measure every frame at a size no phone screen pins.
+    private func fixtureSheet(_ key: String) -> some View {
+        let car = TradingCardFixtures.car(key)
+        // NUKE_DEBUG_CARD_CASE prints the same car as another feed row (TradingCardFixtures.print(_:as:)):
+        // no_reserve, unknown, last_hour or ask.
+        let print = TradingCardFixtures.print(car, as: env["NUKE_DEBUG_CARD_CASE"] ?? "")
+        let width = CGFloat(Double(env["NUKE_DEBUG_CARD_WIDTH"] ?? "") ?? 189)
+        let frames = TradingCardFrame(rawValue: env["NUKE_DEBUG_CARD_FRAME"] ?? "").map { [$0] } ?? TradingCardFrame.allCases
+        return GeometryReader { g in
+            let across = max(1, Int((g.size.width - 8) / (width + 8)))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(stride(from: 0, to: frames.count, by: across)), id: \.self) { at in
+                        HStack(alignment: .top, spacing: 8) {
+                            ForEach(frames[at..<min(at + across, frames.count)]) { frame in
+                                TradingCard(frame: frame, print: print) {
+                                    NukePhoto(url: car.photo, maxPixel: 600).cardFoil(print.foil, sheet: 0)
+                                }
+                                .frame(width: width)
+                                // The card's own outline for a UI test: the card element's frame also spans its photo,
+                                // which is drawn wider than the card and clipped.
+                                .background(Color.clear.accessibilityElement()
+                                    .accessibilityIdentifier("card-box-\(frame.rawValue)"))
+                            }
+                        }
+                    }
+                }
+                .padding(8)
+            }
+        }
+    }
+
+    private var liveCard: some View {
         ScrollView {
             if let item {
                 let frame = TradingCardFrame(rawValue: env["NUKE_DEBUG_CARD_FRAME"] ?? "") ?? .house

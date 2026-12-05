@@ -57,6 +57,45 @@ enum TradingCardFixtures {
 
     static func car(_ key: String) -> Car { cars.first { $0.key == key } ?? cars[0] }
 
+    /// The fixture car as another kind of feed row, for the states no open BaT lot covers: "no_reserve", "unknown"
+    /// (a refresh omitted the lot), "last_hour" (the bid is stamped with its age) and "ask" (a classified with a
+    /// seller and a cylinder count on its face). Any other word is the car as it is.
+    static func print(_ car: Car, as state: String) -> TradingCardPrint {
+        let o = car.print.item
+        let ask = state == "ask"
+        var item = ExploreFeedItem(id: ask ? "ask:" + car.key : o.id, kind: ask ? .classified : .live, title: o.title,
+                                   image: o.image, amount: o.amount, amountLabel: ask ? "Asking" : o.amountLabel,
+                                   endsAt: ask ? nil : (state == "last_hour" ? Date().addingTimeInterval(25 * 60) : o.endsAt),
+                                   source: ask ? "Craigslist" : o.source,
+                                   location: ask ? "Rancho Santa Margarita, California" : o.location, facts: o.facts,
+                                   seen: o.seen, vehicleId: o.vehicleId, year: o.year, make: o.make, model: o.model,
+                                   link: o.link, listingTitle: o.listingTitle)
+        switch state {
+        case "no_reserve": item.noReserve = true
+        case "unknown":
+            item.liveStatusUnavailable = true
+            item.recordUpdatedAt = Date().addingTimeInterval(-12 * 60)
+        case "last_hour": item.recordUpdatedAt = Date().addingTimeInterval(-3 * 60)
+        case "ask":
+            item.postedAt = Date().addingTimeInterval(-3 * 86_400)
+            item.postedWord = "posted"
+            item.miles = 69_000
+        default: item.noReserve = o.noReserve
+        }
+        return TradingCardPrint(item: item, face: ask ? askFace(car.key) ?? car.print.face : car.print.face,
+                                foil: car.print.foil, rail: ask ? nil : car.print.rail)
+    }
+
+    /// The car's face with the claims a classified carries: a private seller and eight cylinders.
+    private static func askFace(_ key: String) -> CardFace? {
+        guard let rows = (try? JSONSerialization.jsonObject(with: Data(carsJSON.utf8))) as? [[String: Any]],
+              var face = rows.first(where: { $0["key"] as? String == key })?["face"] as? [String: Any] else { return nil }
+        face["seller_type"] = "private"
+        face["cylinders"] = 8
+        guard let data = try? JSONSerialization.data(withJSONObject: face) else { return nil }
+        return try? JSONDecoder().decode(CardFace.self, from: data)
+    }
+
     static let sets: [CardFoilSet] = (try? JSONDecoder().decode([CardFoilSet].self, from: Data(setsJSON.utf8))) ?? []
     static let tiers: [CardFoilParallel] =
         (try? JSONDecoder().decode([CardFoilParallel].self, from: Data(tiersJSON.utf8))) ?? []
