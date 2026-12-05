@@ -114,7 +114,7 @@ final class ResearchActivityUITests: XCTestCase {
         let wrong = launch("research-wrong-account")
         openMap(wrong)
         XCTAssertTrue(wrong.staticTexts["Couldn’t load research activity"].waitForExistence(timeout: 10))
-        XCTAssertTrue(wrong.buttons["Retry"].exists)
+        XCTAssertTrue(wrong.buttons["Try again"].exists)
         XCTAssertFalse(wrong.staticTexts["Fixture Coupe"].exists)
     }
 
