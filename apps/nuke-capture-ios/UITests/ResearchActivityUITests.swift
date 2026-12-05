@@ -33,8 +33,23 @@ final class ResearchActivityUITests: XCTestCase {
         openTopic(app)
         let vehicle = app.buttons["research.vehicle.00000000-0000-4000-8000-00000000c001"]
         XCTAssertTrue(vehicle.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Browsed photos"].exists)
-        XCTAssertTrue(app.staticTexts["Opened vehicle profile"].exists)
+        for title in ["Browsed photos", "Opened vehicle profile"] {
+            let event = app.staticTexts[title]
+            for _ in 0..<5 {
+                if event.exists && event.isHittable { break }
+                app.swipeUp(velocity: .slow)
+            }
+            XCTAssertTrue(event.exists && event.isHittable, app.debugDescription)
+        }
+        let proof = XCTAttachment(screenshot: app.screenshot())
+        proof.name = "Readable research activity"
+        proof.lifetime = .keepAlways
+        add(proof)
+        for _ in 0..<5 {
+            if vehicle.exists && vehicle.isHittable { break }
+            app.swipeDown(velocity: .slow)
+        }
+        XCTAssertTrue(vehicle.exists && vehicle.isHittable, app.debugDescription)
         vehicle.tap()
         XCTAssertTrue(app.staticTexts["350 V8 Crate"].firstMatch.waitForExistence(timeout: 15))
     }

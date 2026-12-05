@@ -21,6 +21,11 @@ final class CardImprintUITests: XCTestCase {
         add(attachment)
     }
 
+    // SwiftUI Link is a Button on iOS 26 and a Link on iOS 27.
+    private func source(_ title: String, in panel: XCUIElement) -> XCUIElement {
+        panel.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+    }
+
     func testExploreFeedOpensThePublisherCreditWithoutAnEdition() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
@@ -33,7 +38,7 @@ final class CardImprintUITests: XCTestCase {
         mark.tap()
         let panel = app.descendants(matching: .any)["card-zone-panel"].firstMatch
         XCTAssertTrue(panel.staticTexts["Card design © 2026 NUKE LTD"].waitForExistence(timeout: 8))
-        XCTAssertFalse(panel.buttons["Issue receipt"].exists)
+        XCTAssertFalse(source("Issue receipt", in: panel).exists)
     }
 
     func testCreatureDesignCredit() { verifyDigitalDesign("creature") }
@@ -54,8 +59,8 @@ final class CardImprintUITests: XCTestCase {
         mark.tap()
         let panel = card.descendants(matching: .any)["card-zone-panel"].firstMatch
         XCTAssertTrue(panel.staticTexts["Card design © 2026 NUKE LTD"].waitForExistence(timeout: 8))
-        XCTAssertTrue(panel.buttons["Published design"].waitForExistence(timeout: 5), panel.debugDescription)
-        XCTAssertFalse(panel.buttons["Issue receipt"].exists)
+        XCTAssertTrue(source("Published design", in: panel).waitForExistence(timeout: 5), panel.debugDescription)
+        XCTAssertFalse(source("Issue receipt", in: panel).exists)
         if frame == "house" { proof(app, "House design provenance") }
     }
 
@@ -87,10 +92,14 @@ final class CardImprintUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["First edition · #7/25"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.images["Verified issued artwork"].exists)
         app.buttons["Done"].tap()
-        let source = panel.buttons["Issue receipt"]
-        XCTAssertTrue(source.exists)
-        for _ in 0..<3 where !source.isHittable { panel.swipeUp() }
-        XCTAssertTrue(source.isHittable)
+        let receipt = source("Issue receipt", in: panel)
+        XCTAssertTrue(receipt.waitForExistence(timeout: 5), panel.debugDescription)
+        let scroll = panel.scrollViews.firstMatch
+        for _ in 0..<4 {
+            if receipt.isHittable && scroll.frame.contains(receipt.frame) { break }
+            scroll.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(receipt.isHittable && scroll.frame.contains(receipt.frame), panel.debugDescription)
         proof(app, "Documented physical issue panel fixture")
         app.terminate()
         let other = open("house", compact: true, copy: id)
@@ -100,8 +109,8 @@ final class CardImprintUITests: XCTestCase {
         proof(other, "Compact House digital design")
         digital.tap()
         let compactPanel = other.descendants(matching: .any)["card-zone-panel"].firstMatch
-        XCTAssertTrue(compactPanel.buttons["Published design"].waitForExistence(timeout: 6))
+        XCTAssertTrue(source("Published design", in: compactPanel).waitForExistence(timeout: 6), compactPanel.debugDescription)
         XCTAssertTrue(compactPanel.staticTexts["Card design © 2026 NUKE LTD"].exists)
-        XCTAssertFalse(compactPanel.buttons["Issue receipt"].exists)
+        XCTAssertFalse(source("Issue receipt", in: compactPanel).exists)
     }
 }
