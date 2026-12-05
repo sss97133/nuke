@@ -7,8 +7,11 @@
  * priced, no listing event, is_for_sale false). This writes the same projection for them, and marks the vehicle for sale.
  *
  * The event is keyed by (vehicle, source_platform, source_listing_id) and written through writeVehicleEventByKey, so a
- * re-read of the same listing updates the row. event_status stays 'unknown' (preserveEventStatus): a classified is
- * live when read, and its ending is recorded by a removal read, never guessed here.
+ * re-read of the same listing updates the row. event_status stays 'unknown' (preserveEventStatus) for the dealer
+ * classifieds: a classified is live when read, and its ending is recorded by a removal read, never guessed here.
+ * Facebook Marketplace is the exception (classifiedEventStatus): a listing read live off Marketplace is an active
+ * ask, and the board and the feed read 'unknown' as no active ask — the silent gate the Craigslist projection had.
+ * A Facebook removal read still ends the event, and preserveEventStatus keeps a re-read from reviving an ended one.
  */
 import { vehicleEventWriterFor, type VehicleEventWriteResult } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("ingest:classified");
@@ -42,6 +45,14 @@ export function sellerTypeFor(platform: ClassifiedPlatform, raw: string | null |
   return null;
 }
 
+/**
+ * The status a live classified read establishes. The dealer classifieds stay 'unknown' (see header);
+ * a Facebook Marketplace listing read live is an active ask.
+ */
+export function classifiedEventStatus(platform: ClassifiedPlatform): "active" | "unknown" {
+  return platform === "facebook_marketplace" ? "active" : "unknown";
+}
+
 export interface ClassifiedLanding {
   event: VehicleEventWriteResult;
   for_sale: "set" | "already" | "error";
@@ -61,7 +72,7 @@ export async function landClassifiedListing(
     source_listing_id: a.listingId,
     source_url: a.listingUrl,
     event_type: "listing",
-    event_status: "unknown",
+    event_status: classifiedEventStatus(a.platform),
     ...(a.price != null && a.price > 0 ? { current_price: a.price } : {}),
     metadata: {
       source: "ingest",

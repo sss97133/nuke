@@ -50,6 +50,7 @@ const at = (b: any) => b.capture?.observed_at ?? "never";
 
 Deno.test("a titled, unlinked listing becomes a vehicle through ingest; its listing, observation and photos follow", async () => {
   const { db, calls, deps } = harness(async (batch) => batch.map(() => ({ status: "created", vehicle_id: "veh-1" })));
+  db.t.vehicles = [{ id: "veh-1", discovery_source: null }];
   listing(db, "L1", "111");
   const item = { mode: "direct", capture, facebook_id: "111", title: "1973 Volkswagen super beetle", price: 2200,
     location: "Example City, XX", seller_name: "A Person", image_url: photo,
@@ -63,10 +64,27 @@ Deno.test("a titled, unlinked listing becomes a vehicle through ingest; its list
     transmission: undefined, color: undefined, title_status: undefined, body_style: undefined, enrich: false });
   assert.ok(!("seller_name" in calls.ingest[0][0]), "a private seller's name never reaches the public vehicle row");
   assert.equal(db.t.marketplace_listings[0].vehicle_id, "veh-1");
+  assert.equal(db.t.vehicles[0].discovery_source, "facebook_marketplace", "promotion claims the discovery source the feed reads");
   assert.equal(calls.observations[0].vehicleId, "veh-1");
   assert.equal(calls.observations[0].observedAt, capture.observed_at, "the observation carries the capture clock");
   assert.equal(calls.events.length, 0, "ingest lands the new vehicle's listing event itself");
   assert.deepEqual(calls.photos, [{ vehicleId: "veh-1", urls: [photo], observedAt: capture.observed_at }]);
+});
+
+Deno.test("promotion claims discovery_source only where none is recorded; the first discoverer keeps it", async () => {
+  const { db, deps } = harness(async (batch) => batch.map((_, i) => i === 0
+    ? { status: "created", vehicle_id: "veh-a" } : { status: "matched", vehicle_id: "veh-b" }));
+  db.t.vehicles = [{ id: "veh-a", discovery_source: null }, { id: "veh-b", discovery_source: "craigslist" }];
+  listing(db, "DA", "301"); listing(db, "DB", "302");
+  const mk = (fb: string) => ({ mode: "direct", capture, facebook_id: fb, title: "1971 Chevrolet nova" }) as any;
+  const r = await integrateListings([mk("301"), mk("302")], [
+    { facebook_id: "301", listing_id: "DA", vehicle_id: null, listing_landed: true },
+    { facebook_id: "302", listing_id: "DB", vehicle_id: null, listing_landed: true },
+  ], deps, at);
+  assert.equal(r.vehicles_created, 1);
+  assert.equal(r.vehicles_matched, 1);
+  assert.equal(db.t.vehicles[0].discovery_source, "facebook_marketplace");
+  assert.equal(db.t.vehicles[1].discovery_source, "craigslist", "a recorded discovery source is never overwritten");
 });
 
 Deno.test("an already-linked listing lands its listing event at the capture clock; no ingest call", async () => {

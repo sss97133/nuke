@@ -193,6 +193,13 @@ export async function integrateListings(items: DirectInput[], landed: LandedResu
         if (link.error) { r.errors.push(`link ${x.body.facebook_id}: ${link.error.message}`); continue; }
         x.vehicleId = out.vehicle_id;
         promoted.add(x.listingId);
+        // ingest stamps platform_source but leaves discovery_source null, and the feed keys
+        // visibility on discovery_source (a null there hid 11,415 Facebook vehicles until the
+        // 2026-12-05 sweep claimed them by hand). Claim it for the vehicle this pass promoted,
+        // only where no discovery source is recorded yet — the first discoverer keeps the claim.
+        const claim = await deps.supabase.from("vehicles").update({ discovery_source: "facebook_marketplace" })
+          .eq("id", out.vehicle_id).is("discovery_source", null);
+        if (claim.error) r.errors.push(`discovery_source ${x.body.facebook_id}: ${claim.error.message}`);
         const obs = await writeListingObservation(x.body, deps, out.vehicle_id);
         x.observationId = obs.observation_id;
         if (obs.observation_id) r.observations++; else r.errors.push(...obs.errors.map((m) => `observation ${x.body.facebook_id}: ${m}`));
