@@ -341,3 +341,18 @@ it('shows the reported field, publisher and saved date from separate eBay listin
   expect(html).toContain('https://www.ebay.com/itm/267855024964');
   expect(html).not.toContain('@font-face');
 });
+
+it('keeps the source reachable without quoting a page title as a missing field reading', () => {
+  fixture.provenance.data.observations = [{ id: 'empty-field', value: null, source_value: null,
+    content: '1958 Chevrolet Bel Air Dealer Page', source_slug: 'gr_auto_gallery',
+    source_url: 'https://www.grautogallery.com/vehicles/example' }];
+  const renderCitations = () => renderToStaticMarkup(<FieldEvidencePopup vehicleId="vehicle" field="transmission"
+    label="Transmission" value="" presentation="citations" />);
+  const html = renderCitations();
+  expect(html).toContain('This report has no recorded field reading.');
+  expect(html).not.toContain('1958 Chevrolet Bel Air Dealer Page');
+  expect(html).toContain('https://www.grautogallery.com/vehicles/example');
+  expect(html).toContain('/vehicle/vehicle/observation/empty-field');
+  Object.assign(fixture.provenance.data.observations[0], { value: '   ', source_value: 0 });
+  expect(renderCitations()).toContain('<blockquote>0</blockquote>');
+});

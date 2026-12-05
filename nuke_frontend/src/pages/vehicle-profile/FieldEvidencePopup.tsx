@@ -275,14 +275,18 @@ const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
         const original = webSourceUrl(report.source_url);
         // A page snapshot's generic content can be a title or stylesheet. Only
         // the field reading and its quoted source value describe this datum.
-        const excerpt = report.source_value || (!report.value ? report.content : null);
+        const fieldValue = report.value?.trim() ? report.value : null;
+        const quoted: unknown = report.source_value;
+        const excerpt = typeof quoted === 'string' && quoted.trim() ? quoted
+          : typeof quoted === 'boolean' || (typeof quoted === 'number' && Number.isFinite(quoted)) ? String(quoted) : null;
         return <article key={report.id} className="field-citations__report">
           <header>
             <strong>{mark && <img src={mark} width={34} height={20} alt="" />}{publisher}</strong>
             {report.ingested_at && <small>Saved <time dateTime={report.ingested_at}>{day(report.ingested_at)}</time></small>}
           </header>
-          {report.value && <p className="field-citations__reported-value">{report.value}</p>}
-          {excerpt && excerpt !== report.value && <blockquote>{excerpt}</blockquote>}
+          {fieldValue && <p className="field-citations__reported-value">{fieldValue}</p>}
+          {excerpt && excerpt !== fieldValue && <blockquote>{excerpt}</blockquote>}
+          {!fieldValue && !excerpt && <p>This report has no recorded field reading.</p>}
           {repeats.length > 0 && <small>{repeats.length + 1} captures of this report</small>}
           <div className="field-citations__actions">
             {original && <a href={original} target="_blank" rel="noopener noreferrer">Open original source</a>}
