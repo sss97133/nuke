@@ -566,6 +566,7 @@ enum FixtureBackend {
         if path.hasPrefix("/rest/v1/rpc/") {
             let name = String(path.dropFirst("/rest/v1/rpc/".count))
             let args = (FixtureURLProtocol.body(of: request)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            if let response = CardProductionFixtures.reply(name, args) { return response }
             if scenario == "garage-cards", name == "get_my_garage_owner_corrections", args["p_user_id"] != nil {
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 guard items.contains(where: { $0.name == "id" && $0.value == "eq.00000000-0000-4000-8000-00000000d301" }) else {
@@ -1101,6 +1102,7 @@ enum FixtureBackend {
     // MARK: Tables (PostgREST selects)
 
     private static func table(_ name: String) -> (Int, Data) {
+        if let result = CardProductionFixtures.reply(name, [:]) { return result }
         switch name {
         case "card_frame_zones" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
             return ok(CardClaimsFixtures.zones)
