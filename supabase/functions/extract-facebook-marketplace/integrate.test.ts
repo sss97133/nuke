@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { batchIntegrationArgs, integrateListings, placeRow, sellerKey, type IntegrationDeps } from "./integrate.ts";
+import { batchIntegrationArgs, integrateListings, placeRow, promotedVehicleId, sellerKey, type IntegrationDeps } from "./integrate.ts";
 
 // A minimal PostgREST stand-in: select/eq/is/maybeSingle/insert/update over in-memory rows.
 class Db {
@@ -254,4 +254,57 @@ Deno.test("a saved-items batch integrates like a capture packet: promotion for t
   assert.equal(calls.events.length, 1);
   assert.equal(calls.events[0].listingId, "202");
   assert.equal(db.t.marketplace_listings[0].vehicle_id, "veh-new");
+});
+
+Deno.test("the receipt names the vehicle a created promotion produced, so the direct response carries it", async () => {
+  const { db, deps } = harness(async (batch) => batch.map(() => ({ status: "created", vehicle_id: "veh-new" })));
+  db.t.vehicles = [{ id: "veh-new", discovery_source: null }];
+  listing(db, "P1", "401");
+  const item = { mode: "direct", capture, facebook_id: "401", title: "1973 Volkswagen super beetle",
+    parsed_year: 1973, parsed_make: "Volkswagen", parsed_model: "super beetle" } as any;
+  const r = await integrateListings([item], [{ facebook_id: "401", listing_id: "P1", vehicle_id: null, listing_landed: true }], deps, at);
+  assert.deepEqual(r.promotions, { "401": "veh-new" });
+  // The direct handler's fold: the landing body was assembled before integration ran and said
+  // vehicle_id null; the response must name the vehicle this submission created.
+  const result: any = { vehicle_id: null, integration: r };
+  if (!result.vehicle_id) result.vehicle_id = promotedVehicleId(result.integration, "401");
+  assert.equal(result.vehicle_id, "veh-new");
+});
+
+Deno.test("a matched promotion names the matched vehicle; an already-linked listing is not a promotion", async () => {
+  const { db, deps } = harness(async (batch) => batch.map(() => ({ status: "matched", vehicle_id: "veh-match" })));
+  db.t.vehicles = [{ id: "veh-match", discovery_source: "craigslist" }];
+  listing(db, "P2", "402"); listing(db, "P3", "403", "veh-old");
+  const mk = (fb: string) => ({ mode: "direct", capture, facebook_id: fb, title: "1971 Chevrolet nova",
+    parsed_year: 1971, parsed_make: "Chevrolet", parsed_model: "nova" }) as any;
+  const r = await integrateListings([mk("402"), mk("403")], [
+    { facebook_id: "402", listing_id: "P2", vehicle_id: null, listing_landed: true },
+    { facebook_id: "403", listing_id: "P3", vehicle_id: "veh-old", listing_landed: true },
+  ], deps, at);
+  assert.equal(r.vehicles_matched, 1);
+  assert.equal(r.already_linked, 1);
+  assert.deepEqual(r.promotions, { "402": "veh-match" }, "only this pass's promotion is recorded, keyed by facebook_id");
+  const result: any = { vehicle_id: null, integration: r };
+  if (!result.vehicle_id) result.vehicle_id = promotedVehicleId(result.integration, "402");
+  assert.equal(result.vehicle_id, "veh-match");
+});
+
+Deno.test("no promotion, no vehicle: throttled and rejected listings stay out of the receipt's promotions", async () => {
+  const { db, calls, deps } = harness(async (batch) => batch.map(() => ({ status: "rejected", reason: "quality_gate_reject: score below acceptance threshold" })));
+  listing(db, "P4", "404"); listing(db, "P5", "405");
+  const mk = (fb: string) => ({ mode: "direct", capture, facebook_id: fb, title: "1971 Chevrolet nova",
+    parsed_year: 1971, parsed_make: "Chevrolet", parsed_model: "nova" }) as any;
+  calls.limit = 0;
+  const throttled = await integrateListings([mk("404")], [{ facebook_id: "404", listing_id: "P4", vehicle_id: null, listing_landed: true }], deps, at);
+  assert.equal(throttled.deferred, 1);
+  assert.deepEqual(throttled.promotions, {});
+  assert.equal(promotedVehicleId(throttled, "404"), null);
+  calls.limit = 40;
+  const rejected = await integrateListings([mk("405")], [{ facebook_id: "405", listing_id: "P5", vehicle_id: null, listing_landed: true }], deps, at);
+  assert.equal(rejected.rejected, 1);
+  assert.deepEqual(rejected.promotions, {});
+  const result: any = { vehicle_id: null, integration: rejected };
+  if (!result.vehicle_id) result.vehicle_id = promotedVehicleId(result.integration, "405");
+  assert.equal(result.vehicle_id, null, "the response invents no vehicle the pass did not promote");
+  assert.equal(promotedVehicleId({ error: "integration unavailable" }, "405"), null, "a failed integration pass promotes nothing");
 });
