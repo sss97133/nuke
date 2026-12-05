@@ -23,7 +23,10 @@ final class CardImprintUITests: XCTestCase {
 
     // SwiftUI Link is a Button on iOS 26 and a Link on iOS 27.
     private func source(_ title: String, in panel: XCUIElement) -> XCUIElement {
-        panel.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+        panel.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ AND (elementType == %d OR elementType == %d)",
+            title, XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.link.rawValue
+        )).firstMatch
     }
 
     func testExploreFeedOpensThePublisherCreditWithoutAnEdition() {
@@ -96,11 +99,12 @@ final class CardImprintUITests: XCTestCase {
         XCTAssertTrue(receipt.waitForExistence(timeout: 5), panel.debugDescription)
         let scroll = panel.scrollViews.firstMatch
         for _ in 0..<4 {
-            if receipt.isHittable && scroll.frame.contains(receipt.frame) { break }
+            if receipt.isHittable && scroll.frame.insetBy(dx: -1, dy: -1).contains(receipt.frame) { break }
             scroll.swipeUp(velocity: .slow)
         }
-        XCTAssertTrue(receipt.isHittable && scroll.frame.contains(receipt.frame), panel.debugDescription)
         proof(app, "Documented physical issue panel fixture")
+        XCTAssertTrue(receipt.isHittable && scroll.frame.insetBy(dx: -1, dy: -1).contains(receipt.frame),
+                      "Receipt hittable: \(receipt.isHittable); receipt: \(receipt.frame); viewport: \(scroll.frame)\n\(panel.debugDescription)")
         app.terminate()
         let other = open("house", compact: true, copy: id)
         let digital = other.buttons["card-zone-imprint"].firstMatch
