@@ -30,6 +30,10 @@ final class CardClaimsUITests: XCTestCase {
         XCTAssertTrue(panel.staticTexts["Seller's claim"].exists, app.debugDescription)
         XCTAssertFalse(panel.staticTexts["Seller's claim · trust 0.50"].exists, app.debugDescription)
         XCTAssertTrue(panel.staticTexts["Retained listing report · match to this listing unconfirmed"].exists, app.debugDescription)
+        for _ in 0..<4 {
+            if panel.buttons["Open the listing"].isHittable { break }
+            panel.scrollViews.firstMatch.swipeUp(velocity: .slow)
+        }
         XCTAssertTrue(panel.buttons["Open the listing"].isHittable, app.debugDescription)
         XCTAssertFalse(panel.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "vehicle_card_claims")).firstMatch.exists)
         let attachment = XCTAttachment(screenshot: app.screenshot())

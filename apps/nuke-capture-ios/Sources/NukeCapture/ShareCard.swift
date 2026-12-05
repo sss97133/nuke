@@ -11,9 +11,47 @@ import SwiftUI
 import UIKit
 import CoreImage.CIFilterBuiltins
 
+/// Synchronous render input. Both downloaded marks have already passed the same record and
+/// image checks as their on-screen counterparts before the renderer sees any artwork.
+struct ShareCardIdentity {
+    struct Mark {
+        let image: UIImage
+        let monochrome: Bool
+    }
+    let year: Int
+    let make: String
+    let model: String
+    let trim: String?
+    let makeMark: Mark?
+    let modelMark: Mark?
+
+    @MainActor static func prepare(header: VehicleHeaderRow, viewer: String?) async -> Self? {
+        guard let year = header.year, let make = NukeDisplay.text(header.make), let model = NukeDisplay.text(header.model),
+              let read = await VehicleIdentityArtworkBatch.row(header.id.uuidString, viewer: viewer),
+              SupabaseService.currentUserId == viewer else { return nil }
+        let artwork = read.artwork(for: .init(vehicleID: header.id.uuidString, year: year, make: make, model: model))
+        async let downloadedMake = decoded(artwork.make)
+        async let downloadedModel = decoded(artwork.model)
+        var (makeMark, modelMark) = await (downloadedMake, downloadedModel)
+        if makeMark == nil, artwork.make == nil, artwork.allowsBundledMake,
+           let entry = MakeWordmarkCatalogue.entry(for: make, year: year), let image = UIImage(named: entry.asset) {
+            makeMark = Mark(image: image, monochrome: true)
+        }
+        guard SupabaseService.currentUserId == viewer, !Task.isCancelled, makeMark != nil || modelMark != nil else { return nil }
+        return Self(year: year, make: make, model: model, trim: NukeDisplay.text(header.trim),
+                    makeMark: makeMark, modelMark: modelMark)
+    }
+
+    private static func decoded(_ mark: VehicleIdentityArtwork.Mark?) async -> Mark? {
+        guard let mark, let image = await mark.verifiedImage() else { return nil }
+        return Mark(image: image, monochrome: mark.monochrome)
+    }
+}
+
 struct ShareCardContent: View {
     let hero: UIImage?
     let title: String
+    var identity: ShareCardIdentity? = nil
     let valuation: VehicleValuation?
     let strip: [UIImage]
     let days: [DayRecord]
@@ -34,9 +72,25 @@ struct ShareCardContent: View {
                 LinearGradient(colors: [.clear, .black.opacity(0.85)],
                                startPoint: .center, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(title.isEmpty ? "VEHICLE" : title)
+                    if let identity {
+                        ViewThatFits(in: .horizontal) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(spacing: 18) {
+                                    Text(String(identity.year))
+                                    exportMark(identity.makeMark, text: identity.make, height: 46)
+                                }
+                                HStack(spacing: 16) {
+                                    exportMark(identity.modelMark, text: identity.model, height: 60)
+                                    if let trim = identity.trim { Text(trim) }
+                                }
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                            titleText
+                        }
                         .font(.system(size: 54, weight: .bold)).foregroundStyle(.white)
-                        .lineLimit(2).minimumScaleFactor(0.6)
+                    } else {
+                        titleText
+                    }
                     // The same rule as the screen (WorthBracketView): a thin or class-blind
                     // estimate is "Not priced yet" there, so it is nothing here. A shared
                     // image is the most public surface the app has; never a price it blocks.
@@ -98,6 +152,23 @@ struct ShareCardContent: View {
         .background(Color.black)
     }
 
+    private var titleText: some View {
+        Text(title.isEmpty ? "VEHICLE" : title)
+            .font(.system(size: 54, weight: .bold)).foregroundStyle(.white)
+            .lineLimit(2).minimumScaleFactor(0.6)
+    }
+
+    @ViewBuilder private func exportMark(_ mark: ShareCardIdentity.Mark?, text: String, height: CGFloat) -> some View {
+        if let mark {
+            Image(uiImage: mark.image).renderingMode(mark.monochrome ? .template : .original)
+                .resizable().scaledToFit()
+                .frame(width: min(470, height * mark.image.size.width / mark.image.size.height), height: height,
+                       alignment: .leading)
+        } else {
+            Text(text)
+        }
+    }
+
     @ViewBuilder private func worthLine(mid: Double, lo: Double?, hi: Double?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("WORTH")
@@ -121,10 +192,10 @@ struct ShareCardContent: View {
 
 /// Render the card to a UIImage. @MainActor — ImageRenderer is main-actor-bound.
 @MainActor
-func renderShareCard(hero: UIImage?, title: String,
+func renderShareCard(hero: UIImage?, title: String, identity: ShareCardIdentity? = nil,
                      valuation: VehicleValuation?, strip: [UIImage],
                      days: [DayRecord], vehicleId: String) -> UIImage? {
-    let content = ShareCardContent(hero: hero, title: title, valuation: valuation,
+    let content = ShareCardContent(hero: hero, title: title, identity: identity, valuation: valuation,
                                    strip: strip, days: days, vehicleId: vehicleId)
     let renderer = ImageRenderer(content: content)
     renderer.scale = 1   // the frame is already sized in pixels (1080×1350)

@@ -230,7 +230,7 @@ struct SellerMarketProfileSections: View {
                             VehicleDetailView(vehicleId: car.vehicle_id.uuidString.lowercased(), embedInNavigationStack: false)
                         } label: {
                             NukeVehicleCard(size: .tile, photoURL: SellerCompare.imageURL(car.image_url, width: 640),
-                                            maxPixel: 640, name: car.title,
+                                            maxPixel: 640, name: car.title, year: car.year, make: car.make, model: car.model,
                                             price: car.isSold ? NukeCardPrice("Sold", car.price) : nil,
                                             badge: badge(car), vehicleId: car.vehicle_id.uuidString)
                                 .frame(width: 240)
@@ -330,7 +330,7 @@ struct SellerMarketProfileSections: View {
             VehicleDetailView(vehicleId: car.vehicle_id.uuidString.lowercased(), embedInNavigationStack: false)
         } label: {
             NukeVehicleCard(size: .tile, photoURL: SellerCompare.imageURL(car.image_url, width: 480), maxPixel: 480,
-                            name: car.title,
+                            name: car.title, year: car.year, make: car.make, model: car.model,
                             detail: car.isSold ? nil : endedLine(car),
                             price: car.isSold ? NukeCardPrice(label: "Sold", amount: SellerCompare.dollars(car.price)) : nil,
                             badge: badge(car), vehicleId: car.vehicle_id.uuidString) {

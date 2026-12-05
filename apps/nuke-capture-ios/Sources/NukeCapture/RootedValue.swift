@@ -76,6 +76,8 @@ struct RootedValueView: View {
     /// A freshness line shown under the value (a date, or "aged · <date>"). NEVER
     /// fabricated — pass it only when the atom genuinely carries an observed date.
     var decay: String? = nil
+    var vehicleLabel: JobVehicleLabel? = nil
+    var vehicleId: String? = nil
     var onDrill: (() -> Void)? = nil
 
     private var drillable: Bool { status.isDrillable && onDrill != nil }
@@ -101,7 +103,13 @@ struct RootedValueView: View {
         LabeledContent {
             HStack(spacing: 6) {
                 VStack(alignment: .trailing, spacing: 1) {
-                    Text(value)
+                    Group {
+                        if let vehicleLabel {
+                            RecordedVehicleName(label: vehicleLabel, title: value, recordID: vehicleId)
+                        } else {
+                            Text(value)
+                        }
+                    }
                         .font(.system(.footnote, design: .monospaced))
                         .foregroundStyle(status.valueColor)
                         .strikethrough(status.strikethrough)
@@ -125,5 +133,46 @@ struct RootedValueView: View {
         }
         .padding(.vertical, 5)
         .contentShape(Rectangle())
+    }
+}
+
+/// Preserve the reader's exact title whenever its structured identity does not account for every word.
+struct RecordedVehicleName: View {
+    let label: JobVehicleLabel
+    let title: String
+    var recordID: String? = nil
+
+    private var subjectID: UUID? {
+        guard let id = (recordID ?? label.vehicleId).flatMap(UUID.init(uuidString:)) else { return nil }
+        if let declared = label.vehicleId, UUID(uuidString: declared) != id { return nil }
+        return id
+    }
+
+    var body: some View {
+        if let subjectID, let year = label.year, let make = NukeDisplay.text(label.make),
+           let model = NukeDisplay.text(label.model),
+           [String(year), make, model, NukeDisplay.text(label.trim)].compactMap({ $0 })
+            .joined(separator: " ").caseInsensitiveCompare(title) == .orderedSame {
+            VehicleIdentityArtworkReader(subject: .init(vehicleID: subjectID.uuidString, year: year, make: make, model: model),
+                                         batch: true) { art in
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        Text(String(year))
+                        MakeIdentityView(make: make, year: year, height: 16, maxWidth: 100,
+                                         artwork: art.make, allowsBundledFallback: art.allowsBundledMake)
+                            .markGroundFollowsScheme()
+                        VehicleModelIdentityView(model: model, artwork: art.model, height: 16,
+                                                 maxWidth: 140, title: [model, NukeDisplay.text(label.trim)]
+                                                    .compactMap { $0 }.joined(separator: " "))
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    Text(title).fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(title)
+            }
+        } else {
+            Text(title)
+        }
     }
 }

@@ -967,6 +967,7 @@ struct CapturedListingsView: View {
         let place = AskPlacement.placement(pos: row.position, ask: row.ask)
         let facts = row.listingFacts
         NukeVehicleCard(size: .board, photoURL: NukeImage.thumb(row.image, width: 1080), name: row.headline,
+                        year: row.year, make: row.make, model: row.model,
                         detail: NukeDisplay.joined([CapturedListings.sourceName(row.source), row.location]),
                         price: row.ask > 0 ? NukeCardPrice(label: "Asking", amount: AskPlacement.dollars(row.ask)) : nil,
                         vehicleId: row.vehicle_id, showsClaims: true) {
@@ -1022,7 +1023,7 @@ struct CapturedListingsView: View {
                 : Int(p.rounded()).formatted()
         }
         NukeVehicleCard(size: .board, photoURL: NukeImage.thumb(row.vehicle?.primary_image_url, width: 1080),
-                        name: row.headline,
+                        name: row.headline, year: row.vehicle?.year, make: row.vehicle?.make, model: row.vehicle?.model,
                         detail: NukeDisplay.joined([CapturedListings.sourceName(row.source_platform),
                                                     row.current_price == nil ? "Amount unrecorded" : nil]),
                         price: amount.map { NukeCardPrice(label: isUS ? "Asking" : "Recorded amount", amount: $0) },

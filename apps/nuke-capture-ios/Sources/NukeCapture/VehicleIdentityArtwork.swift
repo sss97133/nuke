@@ -214,7 +214,7 @@ struct VehicleIdentityArtwork {
 }
 
 @MainActor
-private enum VehicleIdentityArtworkBatch {
+enum VehicleIdentityArtworkBatch {
     // Each reader remains scoped to the session that queued its requests.
     private static var account: String?
     private static var reader = makeReader(viewer: nil)
@@ -335,21 +335,24 @@ struct VehicleIdentityMarkView<Fallback: View>: View {
         }
         .task(id: mark) {
             let requested = mark
-            let image = await Self.load(requested)
+            let image = await requested.verifiedImage()
             guard !Task.isCancelled else { return }
             loaded = image.map { (requested, $0) }
         }
     }
 
-    nonisolated private static func load(_ mark: VehicleIdentityArtwork.Mark) async -> UIImage? {
-        guard let (data, response) = try? await URLSession.shared.data(from: mark.url),
+}
+
+extension VehicleIdentityArtwork.Mark {
+    nonisolated func verifiedImage() async -> UIImage? {
+        guard let (data, response) = try? await URLSession.shared.data(from: self.url),
               let http = response as? HTTPURLResponse, http.statusCode == 200,
               http.url?.scheme == "https", http.url?.host == "nuke.ag",
-              data.count <= 8_000_000, Data(SHA256.hash(data: data)) == mark.sha256,
+              data.count <= 8_000_000, Data(SHA256.hash(data: data)) == self.sha256,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              decoded.width == mark.width, decoded.height == mark.height else { return nil }
-        if let crop = mark.crop {
+              decoded.width == self.width, decoded.height == self.height else { return nil }
+        if let crop = self.crop {
             return decoded.cropping(to: crop).map { UIImage(cgImage: $0) }
         }
         return UIImage(cgImage: decoded)

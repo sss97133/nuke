@@ -22,15 +22,18 @@ final class PopupVisualConsistencyUITests: XCTestCase {
         capture(app, "Listing source")
         app.buttons["Done"].firstMatch.tap()
         let clock = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Time left,")).firstMatch
+        XCTAssertTrue(clock.waitForExistence(timeout: 10), app.debugDescription)
         revealPopupCardControl(clock, in: app)
         XCTAssertTrue(waitForHittable(clock), app.debugDescription)
         clock.tap()
         XCTAssertTrue(app.navigationBars["Auction clock"].waitForExistence(timeout: 10), app.debugDescription)
         // A vehicle-level bid counter must not be presented as this listing's count.
         XCTAssertTrue(app.staticTexts["Unavailable for this listing"].exists, app.debugDescription)
-        XCTAssertTrue(app.buttons["Open auction"].exists, app.debugDescription)
-        reveal(app.buttons["Open auction"], in: app.scrollViews["clock.content"])
-        XCTAssertTrue(app.buttons["Open auction"].isHittable, app.debugDescription)
+        // SwiftUI Link is exposed as a Link on iOS 27 and a Button on iOS 26.
+        let auctionLink = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Open auction")).firstMatch
+        XCTAssertTrue(auctionLink.exists, app.debugDescription)
+        reveal(auctionLink, in: app.scrollViews["clock.content"])
+        XCTAssertTrue(auctionLink.isHittable, app.debugDescription)
         capture(app, "Listing clock")
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(source.waitForExistence(timeout: 10))

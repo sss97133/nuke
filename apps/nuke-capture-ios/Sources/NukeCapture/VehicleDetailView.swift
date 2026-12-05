@@ -50,6 +50,11 @@ struct VehicleHeaderRow: Decodable, Identifiable, Hashable {
         return parts.joined(separator: " ").uppercased()
     }
 
+    func matchesShareTitle(_ other: VehicleHeaderRow?) -> Bool {
+        guard let other else { return false }
+        return id == other.id && year == other.year && make == other.make && model == other.model && trim == other.trim
+    }
+
     // Identity by id is enough — two rows with the same vehicle id are the same
     // record. Avoids hashing every optional spec column.
     static func == (lhs: VehicleHeaderRow, rhs: VehicleHeaderRow) -> Bool { lhs.id == rhs.id }
@@ -676,6 +681,15 @@ struct VehicleDetailView: View {
             if loaded, debugCard == nil,
                ProcessInfo.processInfo.environment["NUKE_DEBUG_SHARECARD"] == "1" {
                 debugCard = await buildShareCard()
+                #if targetEnvironment(simulator)
+                if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPORT_SHARE_PNG"] == "1",
+                   let id = UUID(uuidString: vehicleId), let data = debugCard?.pngData() {
+                    let file = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("nuke-share-" + id.uuidString.lowercased() + ".png")
+                    do { try data.write(to: file, options: .atomic) }
+                    catch { NSLog("NukeCapture could not save the share preview: %@", error.localizedDescription) }
+                }
+                #endif
             }
         }
         .overlay {
@@ -1516,14 +1530,23 @@ struct VehicleDetailView: View {
     /// Compose the shareable card (image + the nuke.ag URL) and present the sheet.
     /// Fired by the nav-bar share button.
     private func shareRecord() {
-        guard !renderingShare else { return }
+        guard !renderingShare, let id = UUID(uuidString: vehicleId),
+              let url = URL(string: "https://nuke.ag/vehicle/" + id.uuidString.lowercased()) else { return }
+        let viewer = saveSession.viewerId
+        guard viewer == SupabaseService.currentUserId else { return }
+        guard let header = vehicle, header.id == id else {
+            presentShare([url])
+            return
+        }
+        renderingShare = true
         Task {
-            renderingShare = true
             let card = await buildShareCard()
             renderingShare = false
+            guard !Task.isCancelled, header.matchesShareTitle(vehicle), saveSession.viewerId == viewer,
+                  viewer == SupabaseService.currentUserId else { return }
             var items: [Any] = []
             if let card { items.append(card) }
-            if let url = URL(string: "https://nuke.ag/vehicle/\(vehicleId)") { items.append(url) }
+            items.append(url)
             presentShare(items)
         }
     }
@@ -1533,17 +1556,24 @@ struct VehicleDetailView: View {
     @MainActor private func buildShareCard() async -> UIImage? {
         // Match the on-screen hero (latest frame), not the drift-prone primary_image_url,
         // so the shared card shows the build's current state.
+        let viewer = saveSession.viewerId
+        guard let header = vehicle, header.id == UUID(uuidString: vehicleId),
+              viewer == SupabaseService.currentUserId else { return nil }
         let heroURL = NukeImage.thumb(heroImage?.image_url, width: 1200)
+        let stripURLs = images.compactMap { NukeImage.thumb($0.image_url, width: 500) }
+        let shareValuation = marketDefendsEstimate ? valuation : nil
+        let shareDays = days
         let hero = heroURL == nil ? nil : await RemoteImageCache.shared.image(heroURL!)
         var strip: [UIImage] = []
-        for img in images where strip.count < 3 {
-            if let u = NukeImage.thumb(img.image_url, width: 500),
-               let d = await RemoteImageCache.shared.image(u) { strip.append(d) }
+        for url in stripURLs where strip.count < 3 {
+            if let image = await RemoteImageCache.shared.image(url) { strip.append(image) }
         }
-        guard hero != nil || !strip.isEmpty else { return nil }   // nothing to show → URL only
-        // The card carries a worth line only when the screen would (the market defends it).
-        return renderShareCard(hero: hero, title: vehicle?.title ?? "", valuation: marketDefendsEstimate ? valuation : nil,
-                               strip: strip, days: days, vehicleId: vehicleId)
+        guard hero != nil || !strip.isEmpty else { return nil }
+        let identity = await ShareCardIdentity.prepare(header: header, viewer: viewer)
+        guard !Task.isCancelled, header.matchesShareTitle(vehicle), viewer == saveSession.viewerId,
+              SupabaseService.currentUserId == viewer else { return nil }
+        return renderShareCard(hero: hero, title: header.title, identity: identity, valuation: shareValuation,
+                               strip: strip, days: shareDays, vehicleId: header.id.uuidString.lowercased())
     }
 
     private func presentShare(_ items: [Any]) {
