@@ -222,7 +222,7 @@ struct ListingMapView: View {
         let cards = results.vehicles + (displayedSuggestions?.vehicles ?? [])
         return .init(account: session.viewerId, ids: sheet && path.isEmpty ? cards.map(\.id) : [], revision: bookmarkRevision)
     }
-    private enum CollectionRoute: Hashable { case saved }
+    private enum InspectorRoute: Hashable { case saved, timing(MapListingQuery) }
     private var page: MapListingPage? { results.displayed == scope && results.viewer == request.viewer ? results.page : nil }
     private var title: String {
         scope.county == nil || scope.zip != nil || scope.coarseOnly ? scope.geographicTitle : countyLabel ?? scope.geographicTitle
@@ -403,7 +403,7 @@ struct ListingMapView: View {
                         }
                     }
                     if scope.requestedViewPeriod == nil {
-                        NavigationLink { MapSaleTiming(query: scope.parameters) } label: { Label("Sale timing", systemImage: "calendar") }
+                        NavigationLink(value: InspectorRoute.timing(scope)) { Label("Sale timing", systemImage: "calendar") }
                     }
                     if let zip = scope.zip {
                         Button("Recorded ZIP activity", systemImage: "map") { sheet = false; showZIPActivity(zip) }
@@ -435,13 +435,18 @@ struct ListingMapView: View {
             .toolbar {
                 if session.viewerId != nil {
                     ToolbarItem(placement: .topBarLeading) {
-                        NavigationLink(value: CollectionRoute.saved) { Label("Saved vehicles", systemImage: "bookmark.square") }
+                        NavigationLink(value: InspectorRoute.saved) { Label("Saved vehicles", systemImage: "bookmark.square") }
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { sheet = false } }
             }
-            .navigationDestination(for: CollectionRoute.self) { _ in
-                if let account = session.viewerId { SavedVehiclesView(accountID: account).id(account) }
+            .navigationDestination(for: InspectorRoute.self) { route in
+                switch route {
+                case .saved:
+                    if let account = session.viewerId { SavedVehiclesView(accountID: account).id(account) }
+                case .timing(let query):
+                    MapSaleTiming(query: query.parameters, openProfile: openProfile, openSource: openSource)
+                }
             }
             .navigationDestination(for: UUID.self) { id in
                 VehicleDetailView(vehicleId: id.uuidString.lowercased(), embedInNavigationStack: false)
@@ -487,11 +492,24 @@ struct ListingMapView: View {
                                        sharing: ExploreSignalLog.uploadEnabled(), at: at)
     }
 
+    private func openProfile(_ id: UUID) {
+        remember(.profile, id, viewer: session.viewerId)
+        path.append(id)
+    }
+
+    private func openSource(_ id: UUID, _ url: URL) {
+        let viewer = sharingEnabled && MapOpenHistory.standard.enabled(viewer: session.viewerId, authenticated: SupabaseService.currentUserId)
+            ? session.viewerId : nil
+        let openedAt = Date()
+        openURL(url) { accepted in
+            if accepted { remember(.originalListing, id, viewer: viewer, at: openedAt) }
+        }
+    }
+
     private func listingCard(_ vehicle: MapListingPage.Vehicle) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
-                remember(.profile, vehicle.id, viewer: session.viewerId)
-                path.append(vehicle.id)
+                openProfile(vehicle.id)
             } label: {
                 NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640), maxPixel: 640,
                                 name: vehicle.title, year: vehicle.year, make: vehicle.make,
@@ -512,12 +530,7 @@ struct ListingMapView: View {
             HStack {
                 if let url = vehicle.link {
                     Button {
-                        let viewer = sharingEnabled && MapOpenHistory.standard.enabled(viewer: session.viewerId, authenticated: SupabaseService.currentUserId)
-                            ? session.viewerId : nil
-                        let openedAt = Date()
-                        openURL(url) { accepted in
-                            if accepted { remember(.originalListing, vehicle.id, viewer: viewer, at: openedAt) }
-                        }
+                        openSource(vehicle.id, url)
                     } label: { Label("Original listing", systemImage: "arrow.up.right.square") }
                     .accessibilityIdentifier("listing.source.\(vehicle.id.uuidString.lowercased())")
                 }

@@ -593,6 +593,13 @@ enum FixtureBackend {
         if path.hasPrefix("/rest/v1/rpc/") {
             let name = String(path.dropFirst("/rest/v1/rpc/".count))
             let args = (FixtureURLProtocol.body(of: request)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            if scenario == "map-timing-record", name == "map_sale_timing" {
+                let selected = args["p_bucket"] as? Int == 2
+                let records = selected ? #"[{"id":"00000000-0000-4000-8000-00000000e275","title":"Fixture truck","source":"fixture","listing_url":"","group_day":"2026-11-24","outcome":"sold"}]"# : "[]"
+                return ok("""
+                    {"status":"ready","sources":["fixture"],"total":1,"buckets":[{"bucket":2,"listings":1,"known":1,"priced":0,"timed":0,"sold_share":100}],"records":\(records)}
+                    """)
+            }
             if scenario == "map-county-unrecorded", name == "map_listing_cohort" {
                 let state = args["p_state"] as? String, county = args["p_county"] as? String
                 let coarse = args["p_coarse_only"] as? Bool == true

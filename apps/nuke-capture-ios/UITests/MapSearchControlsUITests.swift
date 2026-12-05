@@ -62,6 +62,31 @@ final class MapSearchControlsUITests: XCTestCase {
         expectLabel("Save ")
     }
 
+    func testTimingRecordOpensProfileAndBackKeepsItsSelectedMeasureAndDay() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map", "NUKE_FIXTURE_SCENARIO": "map-timing-record"]
+        app.launch()
+        waitForForegroundAndElement(app, app.buttons["explore.map.listings.scope"])
+        openMapSearch(app).typeText("trucks in Colorado\n")
+        app.buttons["Sale timing"].tap()
+        let measure = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Measure,'")).firstMatch
+        measure.tap()
+        app.buttons["Share sold"].tap()
+        let tuesday = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tue,'")).firstMatch
+        XCTAssertTrue(tuesday.waitForExistence(timeout: 8))
+        tuesday.tap()
+        let vehicle = app.buttons["timing.vehicle.00000000-0000-4000-8000-00000000e275"]
+        XCTAssertTrue(vehicle.waitForExistence(timeout: 8))
+        vehicle.tap()
+        let back = app.navigationBars.buttons["Sale timing"]
+        XCTAssertTrue(back.waitForExistence(timeout: 8), app.debugDescription)
+        back.tap()
+        XCTAssertTrue(vehicle.waitForExistence(timeout: 8))
+        XCTAssertTrue(measure.label.contains("Share sold"))
+    }
+
     func testCountyOutlineReopensVehiclesWithNoRecordedZIP() {
         continueAfterFailure = false
         let app = XCUIApplication()

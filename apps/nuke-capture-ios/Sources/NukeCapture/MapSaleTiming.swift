@@ -3,6 +3,8 @@ import SwiftUI
 /// Outcome evidence for the exact same seller-listed vehicles as the open map query.
 struct MapSaleTiming: View {
     let query: [String: String]
+    let openProfile: (UUID) -> Void
+    let openSource: (UUID, URL) -> Void
     @State private var clock = "posted"
     @State private var grain = "weekday"
     @State private var metric = TimingMeasure.listings
@@ -13,6 +15,8 @@ struct MapSaleTiming: View {
     @State private var retry = 0
     @State private var response: TimingReply?
     @State private var failed = false
+    @State private var loaded: TimingLoad?
+    @State private var returnTo: UUID?
 
     private var labels: [String] {
         grain == "weekday" ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] :
@@ -36,6 +40,20 @@ struct MapSaleTiming: View {
     }
 
     var body: some View {
+        ScrollViewReader { scroll in
+            chart
+                .task(id: TimingLoad(request: request, revision: retry)) {
+                    let key = TimingLoad(request: request, revision: retry)
+                    if loaded != key || response == nil { await load(key) }
+                    guard !Task.isCancelled, let id = returnTo else { return }
+                    await Task.yield()
+                    scroll.scrollTo(id, anchor: .center)
+                    returnTo = nil
+                }
+        }
+    }
+
+    private var chart: some View {
         List {
             Section {
                 Picker("Date", selection: $clock) {
@@ -86,7 +104,6 @@ struct MapSaleTiming: View {
         .onChange(of: metric) { _, _ in firstPage() }
         .onChange(of: source) { _, _ in firstPage() }
         .onChange(of: query) { _, _ in source = ""; firstPage() }
-        .task(id: TimingLoad(request: request, revision: retry)) { await load(request) }
     }
 
     @ViewBuilder private func comparison(_ reply: TimingReply) -> some View {
@@ -125,18 +142,20 @@ struct MapSaleTiming: View {
             Section("\(label(bucket)) · \(metric.title)") {
                 ForEach(reply.records ?? []) { row in
                     VStack(alignment: .leading, spacing: 4) {
-                        NavigationLink(value: row.id) {
-                            Text(row.title.isEmpty ? "Vehicle record" : row.title)
+                        Button(row.title.isEmpty ? "Vehicle record" : row.title) {
+                            returnTo = row.id
+                            openProfile(row.id)
                         }
+                            .accessibilityIdentifier("timing.vehicle.\(row.id.uuidString.lowercased())")
                         Text([row.group_day ?? "Date unknown",
                               row.outcome ?? "Outcome unknown"].joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                         if metric == .hammer { Text(metric.format(row.hammer_usd)) }
                         if metric == .days { Text("\(metric.format(row.days_to_sale)) days") }
                         if let url = URL(string: row.listing_url), ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
-                            Link("Original listing · \(row.source)", destination: url).font(.callout)
+                            Button("Original listing · \(row.source)") { openSource(row.id, url) }.font(.callout)
                         }
-                    }.buttonStyle(.borderless)
+                    }.buttonStyle(.borderless).id(row.id)
                 }
                 if offset > 0 {
                     Button("Previous") { offset = max(0, offset - 20); snapshot = reply.snapshot }
@@ -148,13 +167,15 @@ struct MapSaleTiming: View {
         }
     }
 
-    private func load(_ ticket: TimingRequest) async {
+    private func load(_ key: TimingLoad) async {
+        let ticket = key.request
         failed = false
         response = nil
         do {
             let result: TimingReply = try await SupabaseService.client.rpc("map_sale_timing", params: ticket).execute().value
             guard !Task.isCancelled, ticket == request else { return }
             response = result
+            loaded = key
         } catch {
             guard !Task.isCancelled, ticket == request else { return }
             failed = true
