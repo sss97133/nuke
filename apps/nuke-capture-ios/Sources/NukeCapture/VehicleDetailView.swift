@@ -1328,6 +1328,8 @@ struct VehicleDetailView: View {
     @ViewBuilder private var priceHeadline: some View {
         if let m = profile?.masthead, let price = m.price, pulse?.is_live != true, !marketLive {
             VehiclePriceHeadline(vehicleId: vehicleId, masthead: m, price: price)
+            // The headline's sold form: where that sale sat among like sales, and the same rank today.
+            VehicleSaleVerdictBlock(vehicleId: vehicleId, headlinePrice: price.value.number)
         }
     }
 
