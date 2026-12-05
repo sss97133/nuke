@@ -18,12 +18,14 @@ struct DebugCardHost: View {
             if let item {
                 let frame = TradingCardFrame(rawValue: env["NUKE_DEBUG_CARD_FRAME"] ?? "") ?? .house
                 let print = TradingCardPrint(item: item, face: face, foil: foil,
-                                             rail: ExplorePriceRail.make(item: item, estimate: nil, fresh: false))
+                                             rail: ExplorePriceRail.make(item: item, estimate: nil, fresh: false),
+                                             copyID: FixtureBackend.isActive ? CardImprintFixtures.requestedCopy : nil)
                 TradingCard(frame: frame, print: print) {
                     NukePhoto(url: NukeImage.thumb(item.image, width: 1080), maxPixel: 1280)
                         .cardFoil(foil, live: item.kind == .live ? CardFoilLive.strength(endsAt: item.endsAt) : nil, sheet: 0)
                 }
                 .overlay { if env["NUKE_DEBUG_CARD_ZONEMAP"] == "1" { CardZoneMapOverlay(frame: frame) } }
+                .frame(maxWidth: FixtureBackend.isActive && env["NUKE_FIXTURE_CARD_WIDTH"] == "compact" ? 185 : .infinity)
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
             } else if failed {
@@ -36,6 +38,11 @@ struct DebugCardHost: View {
     }
 
     private func load() async {
+        if FixtureBackend.isActive && CardImprintFixtures.enabled {
+            let sample = CardImprintFixtures.sample.print
+            (item, face, foil) = (sample.item, sample.face, sample.foil)
+            return
+        }
         guard let board = try? await LiveBoard.fetch(maxAge: 30) else { failed = true; return }
         let lots = board.open(at: Date()).map(ExploreFeedItem.from).filter { $0.image != nil }
         let i = Int(env["NUKE_DEBUG_CARD_INDEX"] ?? "") ?? 0
