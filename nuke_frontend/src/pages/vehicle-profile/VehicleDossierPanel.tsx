@@ -176,10 +176,27 @@ export const StructuredProfileData: React.FC<{ vehicleId: string; isReplica?: bo
             if (key === 'trim' && isReplica === true && !items) return null;
             if (items && key === 'engine_size') return null;
             // Full width: an item list in the 65% value column broke names letter by letter at desktop width.
-            if (items) return <tr key={key} data-record-field={key} data-token-items={FIELD_TOKEN[key]} className="vp-structured-record__items">
-              <td colSpan={2}><div className="vp-structured-record__items-label">{key === 'engine_type' ? 'Engine' : STRUCTURED_RECORD_LABELS[key]}</div>
-                <ItemList items={items} /></td>
-            </tr>;
+            if (items) {
+              const keys: RecordField[] = key === 'engine_type' ? ['engine_type', 'engine_size'] : [key];
+              const sourceFields = isReplica === true && key === 'trim' ? [] : keys.filter(field => {
+                const attr = current.attributes![field];
+                return attr.value_status === 'retained_record_value' && String(attr.value).trim() !== '';
+              });
+              return <tr key={key} data-record-field={key} data-token-items={FIELD_TOKEN[key]} className="vp-structured-record__items">
+                <td colSpan={2}><div className="vp-structured-record__items-label">
+                  <span>{key === 'engine_type' ? 'Engine' : STRUCTURED_RECORD_LABELS[key]}</span>
+                  {onInspect && sourceFields.map(field => {
+                    const attr = current.attributes![field];
+                    const label = STRUCTURED_RECORD_LABELS[field];
+                    return <button type="button" key={field} className="vp-structured-record__value"
+                      aria-label={`Inspect recorded ${label.toLowerCase()} sources`}
+                      onClick={() => onInspect(field, label, `${attr.value}${attr.unit ? ' ' + attr.unit : ''}`)}>
+                      {key === 'engine_type' ? `${label} sources` : 'Sources'}
+                    </button>;
+                  })}
+                </div><ItemList items={items} /></td>
+              </tr>;
+            }
             const derived = current.bindings?.filter(b => b.origin_column === key && (b.value !== a.value || b.unit !== a.unit || b.record_columns_disagree));
             return <tr key={key} data-record-field={key}>
               <th scope="row">{STRUCTURED_RECORD_LABELS[key]}</th>

@@ -9,6 +9,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
+import { humanSourceName, sourceLogoUrl } from '../../live/liveFloorDisplay';
 import { Rows, Row, day, itemLabel, valueText } from '../../kit';
 import PrefetchLink from '../../components/PrefetchLink';
 import { Button } from '../../components/ui/button';
@@ -268,12 +269,31 @@ const FieldEvidencePopup: React.FC<FieldEvidencePopupProps> = ({
         <p key={source.id}><PrefetchLink to={`/vehicle/${vehicleId}/image/${source.source_image_id}`} onClick={closeTop}>
           {source.field_value} · inspect cited image
         </PrefetchLink></p>)}
-      {reports.map(({ report }) => <article key={report.id}>
-        <blockquote>{report.source_value || report.content || report.value}</blockquote>
-        <small>{(report.source_slug || 'Source report').replace(/_/g, ' ')}</small>
-        {webSourceUrl(report.source_url) && <a href={webSourceUrl(report.source_url)!} target="_blank" rel="noopener noreferrer">Open original source</a>}
-        <PrefetchLink to={`/vehicle/${vehicleId}/observation/${report.id}`} onClick={closeTop}>Inspect source record</PrefetchLink>
-      </article>)}
+      {reports.map(({ report, repeats }) => {
+        const publisher = humanSourceName(report.source_slug) || 'Source report';
+        const mark = sourceLogoUrl(report.source_slug);
+        const original = webSourceUrl(report.source_url);
+        // A page snapshot's generic content can be a title or stylesheet. Only
+        // the field reading and its quoted source value describe this datum.
+        const fieldValue = report.value?.trim() ? report.value : null;
+        const quoted: unknown = report.source_value;
+        const excerpt = typeof quoted === 'string' && quoted.trim() ? quoted
+          : typeof quoted === 'boolean' || (typeof quoted === 'number' && Number.isFinite(quoted)) ? String(quoted) : null;
+        return <article key={report.id} className="field-citations__report">
+          <header>
+            <strong>{mark && <img src={mark} width={34} height={20} alt="" />}{publisher}</strong>
+            {report.ingested_at && <small>Saved <time dateTime={report.ingested_at}>{day(report.ingested_at)}</time></small>}
+          </header>
+          {fieldValue && <p className="field-citations__reported-value">{fieldValue}</p>}
+          {excerpt && excerpt !== fieldValue && <blockquote>{excerpt}</blockquote>}
+          {!fieldValue && !excerpt && <p>This report has no recorded field reading.</p>}
+          {repeats.length > 0 && <small>{repeats.length + 1} captures of this report</small>}
+          <div className="field-citations__actions">
+            {original && <a href={original} target="_blank" rel="noopener noreferrer">Open original source</a>}
+            <PrefetchLink to={`/vehicle/${vehicleId}/observation/${report.id}`} onClick={closeTop}>Inspect source record</PrefetchLink>
+          </div>
+        </article>;
+      })}
       {!correction && !imagesLoading && !claims.loading && !imageReadFailed && !claims.error && witnesses.length === 0 && imageIds.size === 0 && reports.length === 0 &&
         <p>{value ? `“${value}” has no supporting citation in this field’s reader.` : 'This field’s reader has no supporting citation.'}</p>}
       {(field === 'trim' || field === 'engine_type' || field === 'engine_size') && witnesses.length > 0 &&
