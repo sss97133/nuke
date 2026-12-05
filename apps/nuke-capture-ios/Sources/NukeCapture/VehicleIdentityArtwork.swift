@@ -215,19 +215,19 @@ struct VehicleIdentityArtwork {
 
 @MainActor
 private enum VehicleIdentityArtworkBatch {
-    // An outstanding request from a previous account can finish for its old
-    // caller, but a new session never sees the previous session's cache.
+    // Each reader remains scoped to the session that queued its requests.
     private static var account: String?
-    private static var reader = makeReader()
+    private static var reader = makeReader(viewer: nil)
 
-    private static func makeReader() -> VehicleBatchRead<VehicleIdentityArtwork.Read> {
-        VehicleBatchRead(rpc: "vehicle_identity_artwork_batch", batchSize: 40, cacheLifetime: 45, cacheCapacity: 240) { $0.vehicle_id }
+    private static func makeReader(viewer: String?) -> VehicleBatchRead<VehicleIdentityArtwork.Read> {
+        VehicleBatchRead(rpc: "vehicle_identity_artwork_batch", batchSize: 40, cacheLifetime: 45, cacheCapacity: 240,
+                         scopeIsCurrent: { SupabaseService.currentUserId == viewer }) { $0.vehicle_id }
     }
 
     static func row(_ id: String, viewer: String?) async -> VehicleIdentityArtwork.Read? {
         guard viewer == SupabaseService.currentUserId else { return nil }
         if account != viewer {
-            reader = makeReader()
+            reader = makeReader(viewer: viewer)
             account = viewer
         }
         return await reader.row(id)

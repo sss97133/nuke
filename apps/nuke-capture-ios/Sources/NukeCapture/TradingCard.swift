@@ -185,22 +185,24 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
     private let batchSize: Int
     private let cacheLifetime: TimeInterval
     private let cacheCapacity: Int
+    private let scopeIsCurrent: () -> Bool
     private var cache: [String: (row: Row?, at: Date)] = [:]
     private var waiting: [String: [CheckedContinuation<Row?, Never>]] = [:]
     private var inFlight: [String: [CheckedContinuation<Row?, Never>]] = [:]
     private var flushing = false
 
     init(rpc: String, batchSize: Int = 200, cacheLifetime: TimeInterval = 3600, cacheCapacity: Int = 2000,
-         key: @escaping (Row) -> UUID) {
+         scopeIsCurrent: @escaping () -> Bool = { true }, key: @escaping (Row) -> UUID) {
         self.rpc = rpc
         self.batchSize = batchSize
         self.cacheLifetime = cacheLifetime
         self.cacheCapacity = cacheCapacity
+        self.scopeIsCurrent = scopeIsCurrent
         self.key = key
     }
 
     func row(_ vehicleId: String?) async -> Row? {
-        guard let vehicleId, let uuid = UUID(uuidString: vehicleId) else { return nil }
+        guard scopeIsCurrent(), let vehicleId, let uuid = UUID(uuidString: vehicleId) else { return nil }
         let id = uuid.uuidString.lowercased()
         if let hit = cache[id], hit.at.timeIntervalSinceNow > -cacheLifetime { return hit.row }
         return await withCheckedContinuation { k in
@@ -216,7 +218,7 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
     /// The row already read for this car, with no wait: a card that scrolls in after its page was prefetched draws
     /// its final face on its first frame instead of drawing bare and redrawing when the task answers.
     func cached(_ vehicleId: String?) -> Row? {
-        guard let vehicleId, let uuid = UUID(uuidString: vehicleId),
+        guard scopeIsCurrent(), let vehicleId, let uuid = UUID(uuidString: vehicleId),
               let hit = cache[uuid.uuidString.lowercased()], hit.at.timeIntervalSinceNow > -cacheLifetime else { return nil }
         return hit.row
     }
@@ -224,6 +226,7 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
     /// Reads ids before their cards ask (the feed's next page), in the same batched RPC; never waits and never
     /// re-reads an id that is cached or already in flight.
     func prefetch(_ vehicleIds: [String]) {
+        guard scopeIsCurrent() else { return }
         for raw in vehicleIds {
             guard let uuid = UUID(uuidString: raw) else { continue }
             let id = uuid.uuidString.lowercased()
@@ -249,21 +252,31 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
         let ids = Array(inFlight.keys)
         var found: [String: Row] = [:]
         var read = Set<String>()
+        var invalidated = false
         for start in stride(from: 0, to: ids.count, by: batchSize) {
+            guard scopeIsCurrent() else {
+                invalidated = true
+                break
+            }
             let chunk = Array(ids[start..<min(start + batchSize, ids.count)])
             do {
                 let rows: [Row] = try await SupabaseService.client
                     .rpc(rpc, params: ["p_vehicle_ids": chunk])
                     .execute().value
+                guard scopeIsCurrent() else {
+                    invalidated = true
+                    break
+                }
                 for r in rows { found[key(r).uuidString.lowercased()] = r }
                 read.formUnion(chunk)
             } catch { continue }
         }
+        let acceptResults = !invalidated && scopeIsCurrent()
         let now = Date()
         cache = cache.filter { now.timeIntervalSince($0.value.at) < cacheLifetime }
         for (id, continuations) in inFlight {
-            let row = found[id]
-            if read.contains(id) { cache[id] = (row, now) }
+            let row = acceptResults ? found[id] : nil
+            if acceptResults, read.contains(id) { cache[id] = (row, now) }
             for continuation in continuations { continuation.resume(returning: row) }
         }
         if cache.count > cacheCapacity {
@@ -535,13 +548,15 @@ struct TradingCard<Art: View>: View {
 
     var body: some View {
         let item = print.item
-        if let id = item.vehicleId, item.year != nil, item.make != nil, item.model != nil {
-            VehicleIdentityArtworkReader(subject: .init(vehicleID: id.uuidString, year: item.year,
-                                                        make: item.make, model: item.model), batch: true) { artwork in
+        let subject = VehicleIdentityArtwork.Subject(vehicleID: item.vehicleId?.uuidString,
+                                                     year: item.year, make: item.make, model: item.model)
+        if subject.vehicleID != nil, subject.year != nil,
+           NukeDisplay.text(subject.make) != nil, NukeDisplay.text(subject.model) != nil {
+            VehicleIdentityArtworkReader(subject: subject, batch: true) { artwork in
                 face(artwork: artwork)
             }
         } else {
-            face(artwork: .textOnly)
+            face(artwork: subject.unlinkedArtwork)
         }
     }
 
@@ -2992,8 +3007,8 @@ struct CardZonePanel: View {
             let f = face
             VStack(alignment: .leading, spacing: 4) {
                 grade("Seller's claim", score: f?.claimTrust, scoreLabel: "Source trust")
-                if let claimKey = LiveListingURL.canonical(f?.claimURL),
-                   let cardKey = LiveListingURL.canonical(listingURL?.absoluteString), claimKey == cardKey {
+                if let claimKey = AuctionLocationClock.sourceKey(f?.claimURL),
+                   let cardKey = AuctionLocationClock.sourceKey(listingURL?.absoluteString), claimKey == cardKey {
                     Text("Reported in this listing.").font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("Retained listing report · match to this listing unconfirmed")

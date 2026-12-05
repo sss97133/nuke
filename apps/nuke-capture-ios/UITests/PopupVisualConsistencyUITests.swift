@@ -14,8 +14,9 @@ final class PopupVisualConsistencyUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(source), app.debugDescription)
         source.tap()
         XCTAssertTrue(app.navigationBars["Source"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.buttons["source.open-listing"].isHittable, app.debugDescription)
         XCTAssertTrue(app.staticTexts["Coupe"].exists, app.debugDescription)
+        reveal(app.buttons["source.open-listing"], in: app.scrollViews["source.content"])
+        XCTAssertTrue(app.buttons["source.open-listing"].isHittable, app.debugDescription)
         XCTAssertFalse(app.staticTexts["vehicle_pulse"].exists)
         capture(app, "Listing source")
         app.buttons["Done"].firstMatch.tap()
@@ -26,6 +27,8 @@ final class PopupVisualConsistencyUITests: XCTestCase {
         // A vehicle-level bid counter must not be presented as this listing's count.
         XCTAssertTrue(app.staticTexts["Unavailable for this listing"].exists, app.debugDescription)
         XCTAssertTrue(app.buttons["Open auction"].exists, app.debugDescription)
+        reveal(app.buttons["Open auction"], in: app.scrollViews["clock.content"])
+        XCTAssertTrue(app.buttons["Open auction"].isHittable, app.debugDescription)
         capture(app, "Listing clock")
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(source.waitForExistence(timeout: 10))
@@ -66,5 +69,12 @@ final class PopupVisualConsistencyUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    private func reveal(_ element: XCUIElement, in scroll: XCUIElement) {
+        for _ in 0..<4 {
+            if element.isHittable { return }
+            scroll.swipeUp(velocity: .slow)
+        }
     }
 }

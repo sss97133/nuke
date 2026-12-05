@@ -31,6 +31,18 @@ final class VehicleIdentityArtworkTests: XCTestCase {
         XCTAssertFalse(known.unlinkedArtwork.allowsBundledMake)
     }
 
+    func testUnlinkedArtworkRequiresCompleteStructuredIdentity() {
+        let cohort = VehicleIdentityArtwork.Subject(vehicleID: nil, year: 1963, make: "Chevrolet", model: "Corvette")
+        XCTAssertNotNil(cohort.unlinkedArtwork.model)
+        let missingYear = VehicleIdentityArtwork.Subject(vehicleID: nil, year: nil, make: "Chevrolet", model: "Corvette")
+        XCTAssertNil(missingYear.unlinkedArtwork.model)
+        XCTAssertFalse(missingYear.unlinkedArtwork.allowsBundledMake)
+        let vehicle = VehicleIdentityArtwork.Subject(vehicleID: UUID().uuidString, year: 1963,
+                                                     make: "Chevrolet", model: "Corvette")
+        XCTAssertNil(vehicle.unlinkedArtwork.model)
+        XCTAssertFalse(vehicle.unlinkedArtwork.allowsBundledMake)
+    }
+
     func testManagedAbsenceAndStaleIdentityCannotRestoreCatalogueArt() throws {
         let id = "75f11117-63f8-401f-a600-0315bbe03904"
         let data = Data("""

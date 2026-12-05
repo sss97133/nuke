@@ -35,6 +35,14 @@ final class ProductionProvenanceLiveUITests: XCTestCase {
         original.tap()
         let browser = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         XCTAssertTrue(browser.wait(for: .runningForeground, timeout: 15))
+        let openedSource = XCTAttachment(screenshot: browser.screenshot())
+        openedSource.name = "Original production source in Safari"
+        openedSource.lifetime = .keepAlways
+        add(openedSource)
+        let sourceLocation = XCTAttachment(string: browser.debugDescription)
+        sourceLocation.name = "Original production source browser location"
+        sourceLocation.lifetime = .keepAlways
+        add(sourceLocation)
         app.activate()
         XCTAssertTrue(second.waitForExistence(timeout: 10), app.debugDescription)
         app.navigationBars["Production"].buttons["Done"].tap()
