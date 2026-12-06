@@ -483,3 +483,26 @@ enum CaptureParse {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 }
+
+// MARK: - Photo lineup (what the inspection viewer opens)
+
+enum CapturePhotoLineup {
+    /// The list's photos in display order for the full-screen viewer: one entry per row whose
+    /// photo is on file (the store resolves them from vehicle_images by the row's own key —
+    /// image_id IS vehicle_images.id), in the order the rows are shown. `startIndex` is where
+    /// the tapped row's photo sits. nil when the tapped row's photo isn't on file yet, so
+    /// there is nothing to inspect. Map keys are lowercased image ids; row ids match
+    /// case-insensitively.
+    static func lineup(rows: [CaptureUploadRow], photos: [String: VehicleGalleryImage],
+                       selectedId: String) -> (photos: [VehicleGalleryImage], startIndex: Int)? {
+        var ordered: [VehicleGalleryImage] = []
+        var startIndex: Int?
+        for row in rows {
+            guard let photo = photos[row.id.lowercased()] else { continue }
+            if row.id == selectedId { startIndex = ordered.count }
+            ordered.append(photo)
+        }
+        guard let startIndex else { return nil }
+        return (ordered, startIndex)
+    }
+}
