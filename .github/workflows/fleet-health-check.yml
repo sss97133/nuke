@@ -105,21 +105,23 @@ jobs:
                       break
 
           # DB-outage collapse: if at least 5 of the 9 watched jobs failed
-          # within the same 3h window, that is one condition (the database
-          # not answering), not nine dead jobs.
+          # recently, that is one condition (the database not answering),
+          # not nine dead jobs. The window is 24h, not a few hours: the
+          # watched jobs run on 6h and daily cadences, so one ongoing
+          # outage spreads their failures across most of a day.
           state = "ok"
           detail_lines = []
           if latest_fail:
               newest_fail = max(latest_fail.values())
-              cluster = [f for f, t in latest_fail.items() if newest_fail - t <= timedelta(hours=3)]
+              cluster = [f for f, t in latest_fail.items() if newest_fail - t <= timedelta(hours=24)]
           else:
               cluster = []
           if len(cluster) >= 5:
               state = "db-down"
               detail_lines.append(
-                  "The database appears to be down: %d of %d watched jobs failed within "
-                  "the same 3 hours (%s). Jobs are collateral until it answers; "
-                  "individual job alarms are suppressed." % (len(cluster), len(WATCH), ", ".join(sorted(cluster))))
+                  "The database appears to be down: %d of %d watched jobs have failed "
+                  "runs inside the same 24 hours (%s). Jobs are collateral until it "
+                  "answers; individual job alarms are suppressed." % (len(cluster), len(WATCH), ", ".join(sorted(cluster))))
           elif dead:
               state = "dead:" + ",".join(sorted(dead))
               for wf in sorted(dead):
@@ -129,10 +131,11 @@ jobs:
           for line in detail_lines:
               print(line)
 
-          # Maintain the single tracking issue.
-          issues = api("GET", f"/repos/{REPO}/issues?state=open&labels=fleet-health&per_page=5").get("issues", None)
-          if issues is None:
-              issues = api("GET", f"/repos/{REPO}/issues?state=open&labels=fleet-health&per_page=5")
+          # Maintain the single tracking issue. The list-issues endpoint
+          # returns a bare JSON array, not an object.
+          issues = api("GET", f"/repos/{REPO}/issues?state=open&labels=fleet-health&per_page=5")
+          if isinstance(issues, dict):
+              issues = issues.get("issues", [])
           open_issue = issues[0] if issues else None
 
           def recorded_state(issue):
