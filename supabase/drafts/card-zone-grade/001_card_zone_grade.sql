@@ -1,0 +1,36 @@
+-- DRAFT, NOT APPLIED. Needs the owner's yes before it becomes a migration (a schema change on a doctrine table).
+--
+-- The grade as a card zone. The graded slab (PR #4577) prints one number as the main figure of its label. The zone
+-- doctrine is the rule for every printed zone (card_zone_doctrine: purpose, shape, type roles, capacity, overflow,
+-- absence, density rank), and the grade is not in it, so any phone code that draws it would draw it outside the
+-- doctrine. This adds the row, with the zone's one datum, so the grade is a declared zone like the other thirteen.
+--
+-- Owner, 2026-12-08: the Nuke grade is the main number on the label; the current formula is not good enough and is
+-- being redesigned (docs/features/nuke-grade/HANDOFF.md); until a real grade exists the card shows a designed
+-- ungraded state, never a made-up or placeholder number. That is the `print_unknown` absence below: the zone prints
+-- its UNGRADED state. This migration writes no grade value and reads none (vehicle_grades is not touched).
+--
+-- Additive: one CHECK is widened by one member, one doctrine row and one datum row are inserted. Nothing existing
+-- changes. The phone still needs the zone key in CardZoneKey and a frame that places it; those are not part of this.
+--
+-- REVERT: supabase/drafts/card-zone-grade/revert_001_card_zone_grade.sql
+
+SET lock_timeout = '5s';
+SET statement_timeout = '30s';
+
+-- purpose_class gains 'grade' (the six existing classes and the others stay).
+ALTER TABLE public.card_zone_doctrine DROP CONSTRAINT card_zone_doctrine_purpose_class_check;
+ALTER TABLE public.card_zone_doctrine ADD CONSTRAINT card_zone_doctrine_purpose_class_check
+  CHECK (purpose_class = ANY (ARRAY['identity','state','market','engagement','spec','provenance','set','art','grade']));
+
+INSERT INTO public.card_zone_doctrine
+  (zone_key, purpose_class, purpose, shape, label_role, value_role, palette_key, capacity_lines, capacity_figures,
+   overflow, absence, yields_to, density_rank, tap, rule, run_id) VALUES
+  ('grade', 'grade',
+   'How well Nuke knows this car: the Nuke grade, one number with its label, the main figure of the slab label.',
+   'plate', 'label', 'figure', 'cell', 1, 1, 'scale', 'print_unknown', NULL, 1, 'grade sheet',
+   'The one number a collector reads first. Prints the cited Nuke grade and nothing else; the formula is the grade handoff''s, not this row''s. With no grade the zone prints UNGRADED in its own designed state (the plate stays, the figure is replaced by the word), never a zero, a dash, a placeholder or an estimate. An example grade in a mockup is marked EXAMPLE. A tap opens the grade sheet: the dimensions, the evidence behind each, and the date the grade was read.',
+   'card-zone-grade-20261208');
+
+INSERT INTO public.card_zone_datums (zone_key, datum_key, run_id) VALUES
+  ('grade', 'grade', 'card-zone-grade-20261208');
