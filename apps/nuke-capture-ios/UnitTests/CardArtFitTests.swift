@@ -38,7 +38,8 @@ final class CardArtFitTests: XCTestCase {
         XCTAssertTrue(sql.contains("SET photo_fit = '\(CardArtFit.builtIn.rawValue)' WHERE zone_key = 'art'"))
     }
 
-    /// Fitted whichever way the photo is longer than the window; a photo within 6% of the window's shape fills it.
+    /// The art window is a window: a photo fills it and is cut to its shape. Only a photo that filling would cut by more
+    /// than 40% (an upright phone shot, a panorama) is fitted whole.
     /// A frame's own parts (bevel, name plate, slanted foot) take their reach out of the open part; the box does not shrink.
     func testAFramesReachComesOutOfTheOpenPart() {
         let box = CGSize(width: 630, height: 500)
@@ -51,12 +52,12 @@ final class CardArtFitTests: XCTestCase {
 
     func testWhenAPhotoIsFitted() {
         let box: CGFloat = 1.5
-        XCTAssertTrue(NukePhotoFit.fits(whole: true, shot: 16.0 / 9.0, box: box))   // wider: nose and tail kept
-        XCTAssertTrue(NukePhotoFit.fits(whole: true, shot: 3.0 / 4.0, box: box))    // a phone held upright: roof and wheels kept
-        XCTAssertTrue(NukePhotoFit.fits(whole: true, shot: 4.0 / 3.0, box: box))
+        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 16.0 / 9.0, box: box))  // wider: filled, the sides cut a little
+        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 4.0 / 3.0, box: box))
         XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 1.5, box: box))
-        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 1.55, box: box))
-        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 1.45, box: box))
+        XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 1.0, box: box))         // square keeps two thirds
+        XCTAssertTrue(NukePhotoFit.fits(whole: true, shot: 3.0 / 4.0, box: box))    // a phone held upright: roof and wheels kept
+        XCTAssertTrue(NukePhotoFit.fits(whole: true, shot: 3.0, box: box))          // a panorama: nose and tail kept
         // Outside a card nothing is fitted.
         XCTAssertFalse(NukePhotoFit.fits(whole: false, shot: 3.0 / 4.0, box: box))
         XCTAssertFalse(NukePhotoFit.fits(whole: true, shot: 0, box: box))
