@@ -123,11 +123,16 @@ export function vehicleColumnsFor(lot: JoopiterLot, phase: Phase, runId: string)
 /** Columns safe to set on a vehicle that already exists (held by another source): only where it holds nothing yet. Identity and listing keys are never filled here. */
 const FILLABLE = ['mileage', 'odometer_reading', 'odometer_unit', 'odometer_source_url', 'mileage_normalized_miles', 'mileage_normalized_method', 'mileage_normalized_confidence', 'mileage_normalized_source', 'color', 'interior_color', 'transmission', 'drivetrain', 'engine_type', 'description'] as const;
 
+/** One reading, several columns: filled together or not at all, and never beside a reading another source already stored (it would pair a km figure with someone else's miles). */
+const ODOMETER_GROUP = ['mileage', 'odometer_reading', 'odometer_unit', 'odometer_source_url', 'mileage_normalized_miles', 'mileage_normalized_method', 'mileage_normalized_confidence', 'mileage_normalized_source'];
+const isEmpty = (v: unknown) => v === null || v === undefined || v === '';
+
 export function fillOnly(existing: Record<string, unknown>, candidate: Record<string, unknown>): { patch: Record<string, unknown>; columns: string[] } {
   const patch: Record<string, unknown> = {};
+  const readingHeld = !isEmpty(existing.mileage) || !isEmpty(existing.odometer_reading);
   for (const c of FILLABLE) {
-    const have = existing[c];
-    if ((have === null || have === undefined || have === '') && candidate[c] !== null && candidate[c] !== undefined && candidate[c] !== '') patch[c] = candidate[c];
+    if (ODOMETER_GROUP.includes(c) && readingHeld) continue;
+    if (isEmpty(existing[c]) && !isEmpty(candidate[c])) patch[c] = candidate[c];
   }
   return { patch, columns: Object.keys(patch) };
 }
