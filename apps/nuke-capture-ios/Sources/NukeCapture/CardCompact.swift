@@ -435,7 +435,7 @@ struct CardCompactBody: View {
             if k.prints("source") { k.sourceMark(height: max(2.6, 10 / k.u)) }
             Spacer(minLength: k.mm(1))
             k.built(HStack(spacing: k.mm(0.6)) {
-                if k.prints("set"), let line = NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) ?? p.setLine {
+                if k.prints("set"), let line = NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) {
                     Text(line).monospacedDigit().multilineTextAlignment(.trailing)
                         .fixedSize(horizontal: false, vertical: true)
                 }
