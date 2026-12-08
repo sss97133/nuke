@@ -637,7 +637,7 @@ def fr_date(s):
 
 def ms_listing(path):
     s = open(path, encoding='utf-8', errors='replace').read()
-    t = re.sub(r'<script.*?</script>|<style.*?</style>', '', s, flags=re.S)
+    t = re.sub(r'<script\b.*?</script[^>]*>|<style\b.*?</style[^>]*>', '', s, flags=re.S | re.I)
     t = re.sub(r'<a[^>]*cle_dce=([A-Za-z0-9]+)[^>]*>', r'\nCLE_DCE=\1\n', t)
     lines = [x.strip() for x in htmllib.unescape(re.sub(r'<[^>]+>', '\n', t)).split('\n') if x.strip()]
     out = []
