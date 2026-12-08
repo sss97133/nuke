@@ -15,3 +15,6 @@ SELECT cron.alter_job(j.jobid, schedule := '*/2 * * * *') FROM cron.job j WHERE 
 SELECT cron.alter_job(j.jobid, schedule := '*/4 * * * *') FROM cron.job j WHERE j.jobname = 'card-claims';
 
 SELECT cron.alter_job(j.jobid, active := false) FROM cron.job j WHERE j.jobname = 'card-county-fold';
+
+-- model-fold-slow: SET client_min_messages = error first (a command that can emit notices can stall the pg_cron launcher; rule from 20261204213000, flagged by assay_cron_notice_risk).
+SELECT cron.alter_job(j.jobid, command := $c$SET client_min_messages = error; SET statement_timeout = '40s'; SET lock_timeout = '5s'; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run();$c$) FROM cron.job j WHERE j.jobname = 'model-fold-slow';
