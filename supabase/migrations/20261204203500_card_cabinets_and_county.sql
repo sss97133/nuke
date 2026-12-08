@@ -457,7 +457,7 @@ AS $function$
 $function$;
 
 COMMENT ON FUNCTION public.card_cabinets(integer, uuid[]) IS
-  'The feed''s cabinets (card_dress_tiers.cabinet; 0 = no card_cohort row yet): per cabinet, the live lots (p_live_ids, the caller's live board, else auction_events closing in the next 30 days) and the asks of classified_asks_live in the window on the board now, and the live lots'' vehicle ids. 20261204203500.';
+  'The feed''s cabinets (card_dress_tiers.cabinet; 0 = no card_cohort row yet): per cabinet, the live lots (p_live_ids, the caller''s live board, else auction_events closing in the next 30 days) and the asks of classified_asks_live in the window on the board now, and the live lots'' vehicle ids. 20261204203500.';
 GRANT EXECUTE ON FUNCTION public.card_cabinets(integer, uuid[]) TO anon, authenticated, service_role;
 
 -- ── card_county_stats: the county's numbers, folded ahead ─────────────────────────────────────────────────────────
