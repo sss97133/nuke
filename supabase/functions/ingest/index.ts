@@ -1204,6 +1204,10 @@ interface IngestInput {
   condition?: string;
   body_style?: string;
   title_status?: string;
+  /** When the listing went up, if the caller read it at the source (ISO). Used for the classified
+   * event's listing_posted_at when auto-enrichment did not supply one (e.g. extract-facebook-marketplace
+   * integration, which sends enrich: false with the capture's own clock). */
+  posted_at?: string | null;
   enrich?: boolean; // attempt to auto-enrich from source URL
   _source?: string; // source hint from caller (e.g. "facebook_saved")
   sold?: boolean; // sold status from caller
@@ -1826,7 +1830,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
         try {
           const landed = await landClassifiedListing(supabaseAdmin, {
             vehicleId: match.vehicleId, platform: classified, listingUrl: listingUrl ?? "", listingId,
-            price: typeof input.price === "number" ? input.price : null, postedAt: enrichedPostedAt,
+            price: typeof input.price === "number" ? input.price : null,
+            postedAt: enrichedPostedAt ?? (typeof input.posted_at === "string" ? input.posted_at : null),
             observedAt: new Date().toISOString(), sellerTypeRaw: enrichedSellerType,
           });
           if (landed.event.action === "error") console.error(`[ingest] ${classified} listing event ${match.vehicleId}: ${landed.event.error}`);
