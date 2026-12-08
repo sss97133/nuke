@@ -1195,7 +1195,7 @@ async function saveVehicle(
   // Create auction event
   const { data: existingEvent } = await supabase
     .from("auction_events")
-    .select("id, auction_end_date")
+    .select("id, auction_end_date, outcome")
     .eq("vehicle_id", vehicleId)
     .eq("source", "mecum")
     .eq("source_url", vehicle.url)
@@ -1208,6 +1208,18 @@ async function saveVehicle(
     const { error: upErr } = await supabase.from("auction_events").update({ auction_end_date: auctionEndDate } as never)
       .eq("id", (existingEvent as { id: string }).id).is("auction_end_date", null);
     if (upErr) console.warn(`[MECUM] auction_events end date update failed for ${vehicle.url}: ${upErr.message}`);
+  }
+  // A lot first landed from the upcoming roster is inserted as pending. When a later read of the page shows the result,
+  // the pending row takes it; only pending moves, so a settled result is never rewritten. Before this, 3,931 lots of
+  // sales that had ended stayed pending (measured 2026-12-08: 0 Mecum sold after Sept 2026 in auction_events).
+  const settled = auctionOutcome(vehicle.status);
+  if (existingEvent && (existingEvent as { outcome: string | null }).outcome === "pending" && settled !== "pending") {
+    const { error: setErr } = await supabase.from("auction_events").update({
+      outcome: settled,
+      winning_bid: settled === "sold" ? vehicle.sale_price || null : null,
+      high_bid: settled !== "sold" ? vehicle.sale_price || null : null,
+    } as never).eq("id", (existingEvent as { id: string }).id).eq("outcome", "pending");
+    if (setErr) console.warn(`[MECUM] auction_events settle failed for ${vehicle.url}: ${setErr.message}`);
   }
   if (!existingEvent) {
     {
