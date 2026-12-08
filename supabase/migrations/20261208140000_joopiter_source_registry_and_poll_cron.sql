@@ -13,12 +13,12 @@ SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '5s';
 
 INSERT INTO public.observation_sources (slug, display_name, category, base_url, base_trust_score, supported_observations, notes)
-VALUES ('joopiter', 'JOOPITER', 'auction', 'https://www.joopiter.com', 0.80, ARRAY['listing', 'sale_result'],
+VALUES ('joopiter', 'JOOPITER', 'auction', 'https://www.joopiter.com', 0.80, ARRAY['listing', 'sale_result']::public.observation_kind[],
   'Pharrell Williams'' auction house. Car lots are the ones with productType Vehicle (Icons, Michael Jordan Ferrari, Reventon). Read from the public Next.js page data; bids are Basta ledger amounts.')
 ON CONFLICT (slug) DO NOTHING;
 
 INSERT INTO public.observation_sources (slug, display_name, category, base_url, base_trust_score, business_id, supported_observations, notes)
-SELECT 'curated', 'CURATED', 'dealer', 'https://www.wearecurated.com', 0.70, o.id, ARRAY['listing'],
+SELECT 'curated', 'CURATED', 'dealer', 'https://www.wearecurated.com', 0.70, o.id, ARRAY['listing']::public.observation_kind[],
   'Miami dealer of 1970s-2000s European supercars; JOOPITER''s official automotive partner and consignor of its car sales. Its own inventory pages carry no price.'
 FROM public.organizations o WHERE o.id = 'a2bca111-5d6f-4046-b9f7-f342577316e8'
 ON CONFLICT (slug) DO NOTHING;
