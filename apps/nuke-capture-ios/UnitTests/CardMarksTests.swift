@@ -231,7 +231,9 @@ final class CardZoneRoutingTests: XCTestCase {
             if frame == .battle { printed.insert(.art) }
             XCTAssertTrue(printed.isSubset(of: frame.printedZones),
                           "\(name) prints undeclared zones \(printed.subtracting(frame.printedZones).map(\.rawValue))")
-            let required: Set<CardZoneKey> = [.state, .source, .analysis, .name, .move, .set, .art]
+            // The graded slab (v3, owner 2026-12-08: "fewer zones") drops the set line; its grade is the analysis door.
+            let required: Set<CardZoneKey> = frame == .graded ? [.state, .source, .analysis, .name, .move, .art]
+                                                              : [.state, .source, .analysis, .name, .move, .set, .art]
             XCTAssertTrue(required.isSubset(of: printed), "\(name) is missing \(required.subtracting(printed).map(\.rawValue))")
             // The old untappable prints are gone: a bare make wordmark, the venue's initial, the phase word.
             XCTAssertFalse(body.contains("MakeIdentityView("), "\(name) prints a make wordmark outside its zone")

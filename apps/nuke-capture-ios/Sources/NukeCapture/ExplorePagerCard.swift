@@ -195,6 +195,8 @@ struct ExplorePagerCard: View {
     @State private var selected: PageID = .photo(0)
     @State private var lastBeforeListing: PageID = .photo(0)
     @State private var reel: [GarageReelPhoto]?
+    /// The graded card's art: the photo CardArtGate chose from the stored frame geometry, and how it is drawn.
+    @State private var artChoice: (url: String, treatment: CardArtGate.Treatment, crop: CGRect)?
     @State private var reelAsked = false
     @State private var reelFailed = false
     @State private var reelEpoch = 0
@@ -318,6 +320,15 @@ struct ExplorePagerCard: View {
             guard !Task.isCancelled else { return }
             if foil != recipe { foil = recipe }
             if face != printed { face = printed }
+        }
+        // The graded card's art gate: one small read of the measured candidates (CardArtReads), only for that frame.
+        .task(id: item.vehicleId) {
+            guard TradingCardChoice.frame(pinned: pinnedFrame, face: face) == .graded,
+                  let vid = item.vehicleId?.uuidString.lowercased(), let frames = await CardArtReads.frames(vid),
+                  !Task.isCancelled else { return }
+            if let pick = CardArtGate.choose(frames), let url = frames[pick.index].image_url {
+                artChoice = (url, pick.treatment, pick.crop)
+            }
         }
         .sheet(isPresented: $showFrames) {
             NavigationStack {
@@ -637,7 +648,14 @@ struct ExplorePagerCard: View {
     private func photoPage(_ i: Int) -> some View {
         let urls = photoURLs
         let url = i < urls.count ? urls[i] : item.image
-        return NukePhoto(url: NukeImage.thumb(url, width: 1080), maxPixel: 1280)
+        return Group {
+            // The graded card's first page is the gate's photo, cropped from its vehicle box; the rest are fitted whole.
+            if i == 0, let art = artChoice, TradingCardChoice.frame(pinned: pinnedFrame, face: face) == .graded {
+                CardArtPhoto(url: NukeImage.thumb(art.url, width: 1080), treatment: art.treatment, crop: art.crop)
+            } else {
+                NukePhoto(url: NukeImage.thumb(url, width: 1080), maxPixel: 1280)
+            }
+        }
             .cardFoil(foil, live: item.kind == .live ? CardFoilLive.strength(endsAt: item.endsAt) : nil, sheet: i)
             .contentShape(Rectangle())
             .onTapGesture { openProfile() }
