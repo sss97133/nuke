@@ -6,8 +6,9 @@
 // is in it, and a crop from the vehicle box keeps the vehicle plus margin inside the window's safe area.
 //
 //   fill → a crop of the window's shape holds the whole vehicle plus margin: the photo fills the window.
-//   fit  → the vehicle is whole but wider than any window-shaped crop: the vehicle box plus margin is fitted into the
-//          window over a blurred, scaled-up copy of the same photo (the card's defined fallback; never a bad crop).
+//   fit  → the vehicle is whole but wider than any window-shaped crop: the widest real region around it (full photo
+//          height, at least the box plus margin) is fitted into the window over a blurred, scaled-up copy of the same
+//          photo (the card's defined fallback; never a bad crop).
 //   rejected → not card art (no box measured, people, cut by the frame edge, detail, interior or document, too small).
 //
 // Unmeasured photos are rejected, never guessed: people_present NULL is not "no people".
@@ -96,8 +97,12 @@ enum CardArtGate {
             let cy = min(max((ey1 + ey2) / 2, ch / 2), H - ch / 2)
             return .eligible(treatment: .fill, crop: CGRect(x: (cx - cw / 2) / W, y: (cy - ch / 2) / H, width: cw / W, height: ch / H), rank: rank)
         }
-        guard ew >= minWindowPixels else { return .rejected(reason: "too little resolution for the window") }
-        return .eligible(treatment: .fit, crop: CGRect(x: ex1 / W, y: ey1 / H, width: ew / W, height: eh / H), rank: rank)
+        // Fit: as much real photo as the window's shape allows around the vehicle (the full height, the box's width at
+        // least), so the blurred extension only fills the band the photo cannot.
+        let fh = min(H, max(eh, ew / windowAspect)), fw = min(W, max(ew, fh * windowAspect))
+        guard fw >= minWindowPixels else { return .rejected(reason: "too little resolution for the window") }
+        let fx = min(max((ex1 + ex2) / 2, fw / 2), W - fw / 2), fy = min(max((ey1 + ey2) / 2, fh / 2), H - fh / 2)
+        return .eligible(treatment: .fit, crop: CGRect(x: (fx - fw / 2) / W, y: (fy - fh / 2) / H, width: fw / W, height: fh / H), rank: rank)
     }
 
     /// The card art: the best filling photo (by view rank, then gallery order); else the best fitted one; nil when no

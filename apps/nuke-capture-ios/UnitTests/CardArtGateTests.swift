@@ -32,6 +32,7 @@ final class CardArtGateTests: XCTestCase {
         }
         XCTAssertEqual(t, .fit)
         XCTAssertLessThanOrEqual(crop.minX, 0.08); XCTAssertGreaterThanOrEqual(crop.maxX, 0.92)
+        XCTAssertEqual(crop.height, 1, accuracy: 0.001, "the fit keeps the photo's full height, so the blur band is small")
     }
 
     func testChoosePrefersFillThenViewRank() {
