@@ -651,6 +651,10 @@ Deno.serve(async (req) => {
     let vehicleSource: VehicleSource | null = null;
     let vehicleSearchFailed = false;
     const primaryVehicleIds = new Set<string>();
+    // Position of each vehicle in search_vehicles_fts's relevance order. The SQL reader ranks
+    // (match tier, term coverage, text rank, photos, freshness, for-sale, completeness, views);
+    // these rows keep that order here instead of being re-scored by title heuristics or photos.
+    const rpcRank = new Map<string, number>();
     const firstPage = offset === 0;
     const vehicleLimit = firstPage && allowedTypes.some(type => type !== 'vehicle')
       ? Math.max(sanitizedLimit - 6, Math.ceil(sanitizedLimit * 0.75)) : sanitizedLimit;
@@ -700,6 +704,7 @@ Deno.serve(async (req) => {
               const enriched = await publicVehiclesByIds(ranked.map((r: any) => r.id));
               const byId = new Map((enriched || []).map((v: any) => [v.id, v]));
               vehicles = ranked.map((r: any) => ({ ...byId.get(r.id), relevance: r.relevance })).filter((v: any) => v.id);
+              vehicles.forEach((v: any, i: number) => rpcRank.set(v.id, i));
             }
           }
         }
@@ -818,9 +823,10 @@ Deno.serve(async (req) => {
             const titleLower = `${v.year} ${v.make} ${v.model}`.toLowerCase();
             const queryLower = trimmedQuery.toLowerCase();
 
-            // Score based on match quality
+            // Score based on match quality (rows from the ranked reader keep its relevance)
             let score = v.relevance || (v._from_ilike ? 0.75 : 0.5);
-            if (titleLower === queryLower) score = Math.max(score, 1.0);
+            if (rpcRank.has(v.id)) { /* ranked in SQL */ }
+            else if (titleLower === queryLower) score = Math.max(score, 1.0);
             else if (titleLower.startsWith(queryLower)) score = Math.max(score, 0.9);
             else if (v.make?.toLowerCase() === queryLower || v.model?.toLowerCase() === queryLower) score = Math.max(score, 0.85);
             // Boost if ALL search terms appear in the title
@@ -1061,8 +1067,8 @@ Deno.serve(async (req) => {
                 existing.metadata = existing.metadata || {};
                 existing.metadata.deep_match_source = d.match_source;
                 existing.metadata.deep_snippet = d.snippet;
-                // Boost score slightly for multi-source match
-                existing.relevance_score = Math.min(existing.relevance_score + 0.1, 1.5);
+                // Boost score slightly for multi-source match (not for rows ranked in SQL)
+                if (!rpcRank.has(existing.id)) existing.relevance_score = Math.min(existing.relevance_score + 0.1, 1.5);
               }
               continue;
             }
@@ -1104,12 +1110,15 @@ Deno.serve(async (req) => {
 
     if (vehicleSearchFailed) throw new Error('Vehicle search failed; retry the same page');
 
-    // Sort by relevance, with image boost (results with photos rank higher)
-    results.sort((a, b) => {
-      const aScore = a.relevance_score + (a.image_url ? 0.15 : 0);
-      const bScore = b.relevance_score + (b.image_url ? 0.15 : 0);
-      return bScore - aScore || a.id.localeCompare(b.id);
-    });
+    // Sort by relevance. Other results get a photo boost; vehicles ranked in SQL already weigh
+    // photos, so they get the same flat boost and keep their SQL order among themselves.
+    const effectiveScore = (r: SearchResult) =>
+      r.relevance_score + (rpcRank.has(r.id) || r.image_url ? 0.15 : 0);
+    const compareResults = (a: SearchResult, b: SearchResult) =>
+      effectiveScore(b) - effectiveScore(a)
+      || (rpcRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rpcRank.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+      || a.id.localeCompare(b.id);
+    results.sort(compareResults);
 
     // --- FUZZY FALLBACK (typo tolerance) ---
     // If we have fewer than 3 vehicle results, try trigram fuzzy search
@@ -1145,7 +1154,7 @@ Deno.serve(async (req) => {
             });
           }
           // Re-sort after adding fuzzy results
-          results.sort((a, b) => b.relevance_score - a.relevance_score || a.id.localeCompare(b.id));
+          results.sort(compareResults);
         }
       } catch (e) {
         if (e instanceof PublicVehicleReadError) throw e;
