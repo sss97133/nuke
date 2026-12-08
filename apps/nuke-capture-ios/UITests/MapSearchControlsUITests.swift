@@ -153,8 +153,13 @@ final class MapSearchControlsUITests: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
         func setHistory(_ enabled: Bool) {
             let wanted = enabled ? "1" : "0"
-            if toggle.value as? String != wanted {
+            // Suggestions can land after the rows and move the sheet to its large detent; a tap during that
+            // slide lands beside the switch. Retry a tap the switch did not take; the value check below still decides.
+            for _ in 0..<3 where toggle.value as? String != wanted {
+                XCTAssertTrue(toggle.waitForExistence(timeout: 5), app.debugDescription)
                 toggle.coordinate(withNormalizedOffset: .init(dx: 0.90, dy: 0.5)).tap()
+                let took = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", wanted), object: toggle)
+                if XCTWaiter.wait(for: [took], timeout: 3) == .completed { break }
             }
             let value = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", wanted), object: toggle)
             XCTAssertEqual(XCTWaiter.wait(for: [value], timeout: 8), .completed, app.debugDescription)
