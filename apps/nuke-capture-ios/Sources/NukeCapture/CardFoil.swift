@@ -191,8 +191,10 @@ enum CardFoilReads {
 }
 
 /// Where the light sits over the cards, from how the phone is held. One motion manager for the whole app,
-/// running only while a foiled card is on screen or the work Live Activity wants the phone's tilt, never
-/// under Low Power Mode.
+/// running only while a foiled card is on screen or the work Live Activity wants the phone's tilt. It stops when
+/// the app is not active, under Low Power Mode and when the phone runs hot, and it publishes a new light only when
+/// the light has moved far enough to be seen, so a phone held still redraws nothing (every observer is a Metal
+/// foil or a mark's reflection: redrawing them is the cost, not reading the sensor).
 @MainActor @Observable
 final class FoilLight {
     static let shared = FoilLight()
@@ -205,13 +207,64 @@ final class FoilLight {
     @ObservationIgnored private var reference: CMAttitude?
     @ObservationIgnored private var users = 0
     @ObservationIgnored private var running = false
+    /// The smoothed light before it is published; `vector` follows it in steps of at least `deadband`.
+    @ObservationIgnored private var smooth = CGPoint(x: -0.35, y: -0.5)
+    /// True while the app is inactive or in the background: no sensor, no redraw.
+    @ObservationIgnored private var appPaused = false
     /// The Live Activity's reader (WorkLiveActivityController): gravity across the screen, x to the right and
     /// y toward the bottom edge, each -1...1. Not observed state: no view redraws when it is called.
     @ObservationIgnored private var tiltSink: ((Double, Double) -> Void)?
 
-    /// Cards need the light at the screen's rate; the activity alone needs a few readings a second.
-    nonisolated static let cardInterval: TimeInterval = 1.0 / 60.0
+    /// Cards follow the phone at 30 Hz (half that when the phone is warm); the activity alone needs a few
+    /// readings a second.
+    nonisolated static let cardInterval: TimeInterval = 1.0 / 30.0
+    nonisolated static let warmCardInterval: TimeInterval = 1.0 / 15.0
     nonisolated static let tiltInterval: TimeInterval = 1.0 / 5.0
+    /// The light must travel this far (of its -1.4...1.4 range, about a third of a degree of tilt) before the
+    /// cards redraw.
+    nonisolated static let deadband: CGFloat = 0.015
+    /// Smoothing per sample; 0.39 at 30 Hz settles like the 0.22 it replaced at 60 Hz.
+    nonisolated static let smoothing: CGFloat = 0.39
+
+    private init() {
+        let center = NotificationCenter.default
+        let reconcile: @Sendable (Notification) -> Void = { _ in
+            Task { @MainActor in FoilLight.shared.refresh() }
+        }
+        for name in [ProcessInfo.thermalStateDidChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange] {
+            center.addObserver(forName: name, object: nil, queue: .main, using: reconcile)
+        }
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in FoilLight.shared.setAppPaused(true) }
+            }
+        }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in FoilLight.shared.setAppPaused(false) }
+        }
+    }
+
+    /// Whether the sensor may run at all: the app is active, Low Power Mode is off and the phone is not hot.
+    nonisolated static func mayRun(appPaused: Bool, lowPower: Bool, thermal: ProcessInfo.ThermalState) -> Bool {
+        !appPaused && !lowPower && thermal.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+
+    /// How often the sensor reports for the most demanding reader.
+    nonisolated static func interval(cards: Bool, thermal: ProcessInfo.ThermalState) -> TimeInterval {
+        guard cards else { return tiltInterval }
+        return thermal.rawValue >= ProcessInfo.ThermalState.fair.rawValue ? warmCardInterval : cardInterval
+    }
+
+    /// Whether the cards redraw for a light that has moved from `published` to `next`.
+    nonisolated static func shouldPublish(from published: CGPoint, to next: CGPoint) -> Bool {
+        hypot(next.x - published.x, next.y - published.y) >= deadband
+    }
+
+    private func setAppPaused(_ paused: Bool) {
+        guard appPaused != paused else { return }
+        appPaused = paused
+        refresh()
+    }
 
     func attach() {
         users += 1
@@ -235,16 +288,23 @@ final class FoilLight {
         refresh()
     }
 
-    /// Runs the one motion manager while anything reads it, at the rate the most demanding reader needs.
+    /// Runs the one motion manager while anything reads it and the phone can spare it, at the rate the most
+    /// demanding reader needs; stops it otherwise.
     private func refresh() {
-        guard users > 0 || tiltSink != nil else {
-            if running { motion.stopDeviceMotionUpdates(); running = false }
+        let info = ProcessInfo.processInfo
+        guard users > 0 || tiltSink != nil,
+              Self.mayRun(appPaused: appPaused, lowPower: info.isLowPowerModeEnabled, thermal: info.thermalState) else {
+            if running {
+                motion.stopDeviceMotionUpdates()
+                running = false
+                reference = nil   // the next start measures level again
+            }
             return
         }
-        motion.deviceMotionUpdateInterval = users > 0 ? Self.cardInterval : Self.tiltInterval
-        guard !running, motion.isDeviceMotionAvailable,
-              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        motion.deviceMotionUpdateInterval = Self.interval(cards: users > 0, thermal: info.thermalState)
+        guard !running, motion.isDeviceMotionAvailable else { return }
         running = true
+        smooth = vector
         motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { [weak self] m, _ in
             guard let self, let m else { return }
             MainActor.assumeIsolated {
@@ -258,8 +318,10 @@ final class FoilLight {
                 // About 8 degrees of tilt walks the light across the card.
                 let tx = max(-1.4, min(1.4, -0.35 + a.roll * 4.0))
                 let ty = max(-1.4, min(1.4, -0.5 + a.pitch * 4.0))
-                self.vector = CGPoint(x: self.vector.x + (tx - self.vector.x) * 0.22,
-                                      y: self.vector.y + (ty - self.vector.y) * 0.22)
+                self.smooth = CGPoint(x: self.smooth.x + (tx - self.smooth.x) * Self.smoothing,
+                                      y: self.smooth.y + (ty - self.smooth.y) * Self.smoothing)
+                // A phone held still jitters by far less than the deadband: nothing redraws.
+                if Self.shouldPublish(from: self.vector, to: self.smooth) { self.vector = self.smooth }
             }
         }
     }

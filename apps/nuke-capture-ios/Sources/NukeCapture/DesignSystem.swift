@@ -176,6 +176,12 @@ struct NukeShimmer: ViewModifier {
                 guard !reduceMotion else { return }
                 withAnimation(.linear(duration: 1.25).repeatForever(autoreverses: false)) { phase = 1 }
             }
+            // A repeat-forever animation keeps the render server busy until it is replaced: end it offscreen.
+            .onDisappear {
+                var stop = Transaction()
+                stop.disablesAnimations = true
+                withTransaction(stop) { phase = 0 }
+            }
     }
 }
 
