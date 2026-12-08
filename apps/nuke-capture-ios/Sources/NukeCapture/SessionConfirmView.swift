@@ -372,15 +372,9 @@ private struct VehiclePickerSheet: View {
                 }
             }
         } label: {
-            HStack(spacing: 12) {
-                CachedAsyncImage(url: SessionConfirmView.thumb(v.primary_image_url), maxPixel: 300) { img in
-                    img.resizable().scaledToFill()
-                } placeholder: { Rectangle().fill(Color(.secondarySystemFill)) }
-                .frame(width: 48, height: 48).clipped()
-                Text(v.label.isEmpty ? "VEHICLE" : v.label)
-                    .font(.subheadline.weight(.medium))
-                Spacer()
-            }
+            NukeVehicleCard(size: .row, photoURL: SessionConfirmView.thumb(v.primary_image_url),
+                            name: v.label.isEmpty ? "Vehicle record" : v.label,
+                            year: v.year, make: v.make, model: v.model, vehicleId: v.id)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

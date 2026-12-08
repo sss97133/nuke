@@ -2344,6 +2344,7 @@ struct CountyZIPVehicles: View {
                         NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(evidence.vehicle.primary_image_url, width: 300),
                                         maxPixel: 300,
                                         name: evidence.vehicle.title.isEmpty ? "Vehicle record" : evidence.vehicle.title,
+                                        year: evidence.vehicle.year, make: evidence.vehicle.make, model: evidence.vehicle.model,
                                         detail: evidence.observations.first?.auctionClock.date
                                             .map { "Auction close: \(AuctionLocationClock.label($0)) · UTC" }
                                             ?? "Auction close date unknown",
@@ -2845,7 +2846,7 @@ struct MakePickerSheet: View {
                         selected = m.label; dismiss()
                     } label: {
                         HStack {
-                            Text(m.label).foregroundStyle(.primary)
+                            MakeIdentityView(make: m.label).markGroundFollowsScheme().foregroundStyle(.primary)
                             Spacer()
                             if showsCounts, let count = m.count {
                                 Text(count.formatted())

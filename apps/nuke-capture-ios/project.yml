@@ -52,6 +52,9 @@ targets:
       # US county polygons (FIPS-keyed GeoJSON) for the market choropleth map.
       - path: Resources
         buildPhase: resources
+      # Use the same attributed period reference catalogue as the web profile.
+      - path: ../../nuke_frontend/public/stacks/makes/vehicle-identities.json
+        buildPhase: resources
       # The ten venue marks shared with the web. BaT and Cars & Bids use native-size artwork in Resources.
       - path: ../../nuke_frontend/public/source-logos
         includes:

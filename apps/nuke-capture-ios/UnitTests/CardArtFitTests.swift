@@ -7,6 +7,7 @@ import SwiftUI
 
 @MainActor
 final class CardArtFitTests: XCTestCase {
+    private let session = SessionStore()
     func testTheArtRowDecodes() {
         typealias Row = CardArtFit.Row
         XCTAssertEqual(CardArtFit.decode([Row(zone_key: "art", photo_fit: "fit")]), .fit)
@@ -80,7 +81,7 @@ final class CardArtFitTests: XCTestCase {
     }
 
     private func host<V: View>(_ view: V) {
-        let c = UIHostingController(rootView: view.frame(width: 252, height: 352))
+        let c = UIHostingController(rootView: view.environmentObject(session).frame(width: 252, height: 352))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 252, height: 352))
         window.rootViewController = c
         window.makeKeyAndVisible()
@@ -136,7 +137,7 @@ final class CardArtFitTests: XCTestCase {
             for frame in TradingCardFrame.allCases {
                 let view = TradingCard(frame: frame, print: TradingCardFixtures.print(car)) { NukePhoto(url: file, maxPixel: 1200) }
                     .frame(width: 380, height: 380 * 88 / 63)
-                let r = ImageRenderer(content: view)
+                let r = ImageRenderer(content: view.environmentObject(session))
                 r.scale = 2
                 let data = try XCTUnwrap(r.uiImage?.pngData())
                 try data.write(to: URL(fileURLWithPath: out).appendingPathComponent("\(frame.rawValue)-\(name).png"))

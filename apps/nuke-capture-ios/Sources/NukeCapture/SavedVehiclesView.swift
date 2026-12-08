@@ -55,7 +55,7 @@ struct SavedVehiclesView: View {
                                 let car = row.vehicles
                                 NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(car.primary_image_url, width: 600),
                                     name: NukeDisplay.joined([NukeDisplay.vehicleName(year: car.year, make: car.make, model: car.model), car.trim], separator: " ") ?? "Vehicle",
-                                    year: car.year, make: car.make,
+                                    year: car.year, make: car.make, model: car.model,
                                     detail: NukeDisplay.joined([car.city, car.state], separator: ", "), vehicleId: row.id.uuidString)
                             }
                             .buttonStyle(.plain)

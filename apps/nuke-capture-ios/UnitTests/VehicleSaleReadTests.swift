@@ -300,9 +300,24 @@ final class VehicleSaleReadTests: XCTestCase {
             "Right on the money: inside the middle half.",
             "Oversold: above the rung's 75th percentile.",
         ])
-        // Without the rules table the read's own rule id is cited; no thresholds are written from memory.
+        // The cited identifier is retained for the technical details disclosure.
         XCTAssertEqual(VehicleSaleRules.ruleLines(r, rules: []),
-                       ["The nearest group with at least 10 like sales before the sale decides.", "Rule quartile_v1_over."])
+                       ["The nearest group with at least 10 like sales before the sale decides.", "The verdict's detailed ranges are unavailable."])
+        XCTAssertEqual(VehicleSaleRules.ruleIdentifier(r), "quartile_v1_over")
+    }
+
+    func testComparisonGroupTitlePreservesRecordedLabelsAndExplainsFallbacks() throws {
+        let rungs = try JSONDecoder().decode([VehicleSaleRead.Rung].self, from: Data(#"""
+        [{"rung_key":"year","label":"1968 Example"},
+         {"rung_key":"year_variant_gearbox"},
+         {"rung_key":"span","label":"span"},
+         {"rung_key":"a_new_rule","rank":9},
+         {"rung_key":"another_new_rule"}]
+        """#.utf8))
+        XCTAssertEqual(rungs.map(VehicleSaleRules.rungTitle), [
+            "1968 Example", "Same model year, variant and gearbox", "Nearby model years",
+            "Comparison group 9", "Comparison group",
+        ])
     }
 
     func testARungsSalesAreAskedForInFullOrTheShortfallIsSaid() throws {

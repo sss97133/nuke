@@ -975,7 +975,8 @@ struct MetroDetailView: View {
     @ViewBuilder private func makeRow(_ mk: MarketMake) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(mk.make).font(.system(.body, design: .rounded).weight(.semibold)).foregroundStyle(.primary)
+                MakeIdentityView(make: mk.make, height: 24, maxWidth: 180)
+                    .font(.system(.body, design: .rounded).weight(.semibold)).foregroundStyle(.primary)
                 Spacer(minLength: 0)
                 Text(NukeDisplay.count(mk.total_listings, "listing"))
                     .font(.footnote).foregroundStyle(.secondary)

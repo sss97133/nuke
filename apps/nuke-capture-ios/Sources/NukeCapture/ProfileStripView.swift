@@ -594,7 +594,11 @@ struct ProfileHeaderBlock: View {
             IdentityMarkSheet(mark: mark, vehicleId: vehicleId)
         }
         .sheet(item: $tokenDrill) { d in
-            TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: read.masthead?.tokenItems[d.dimension] ?? [])
+            TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: read.masthead?.tokenItems[d.dimension] ?? [],
+                            identity: .init(vehicleID: vehicleId, year: read.masthead?.year,
+                                            make: read.masthead?.make,
+                                            model: read.masthead?.identity_source.normalized_model ?? read.masthead?.model),
+                            recordedModel: read.masthead?.model)
         }
     }
 
@@ -630,18 +634,23 @@ struct ProfileHeaderBlock: View {
     // 2026-12-04: the make's chip was a large card beside small ones), and a chip that names something with a
     // mark draws the mark instead of the word.
     @ViewBuilder private var vehicleBadgeStrip: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 8) { identityButtons }
-            } else {
-                // The chips wrap onto a further line: a chip is never cut by the screen's edge.
-                FlowLayout(spacing: 8) { identityButtons }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
+        VehicleIdentityArtworkReader(subject: .init(vehicleID: vehicleId, year: recordedYear,
+                                                    make: recordedMake,
+                                                    model: read.masthead?.identity_source.normalized_model ?? read.masthead?.model),
+                                     batch: true) { art in
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 8) { identityButtons(art) }
+                } else {
+                    // The chips wrap onto a further line: a chip is never cut by the screen's edge.
+                    FlowLayout(spacing: 8) { identityButtons(art) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
+                }
             }
+            .padding(.horizontal, NukeSpace.lg)
+            .padding(.vertical, NukeSpace.sm)
         }
-        .padding(.horizontal, NukeSpace.lg)
-        .padding(.vertical, NukeSpace.sm)
     }
 
     /// The make as the record states it, for telling the make's chip from the others.
@@ -664,14 +673,15 @@ struct ProfileHeaderBlock: View {
         return VehicleEraMarks.candidates(marks: identityMarks, artwork: identityArtwork)
     }
 
-    @ViewBuilder private var identityButtons: some View {
+    @ViewBuilder private func identityButtons(_ artwork: VehicleIdentityArtwork) -> some View {
         ForEach(headerHUDChips) { chip in
             if let mark = chip.mark {
                 Button { selectedIdentityMark = mark } label: {
                     identityChipLabel(eraAnswered
                                         ? Self.chipLettering(chip: chip, make: recordedMake, year: recordedYear, candidates: eraCandidates)
                                         : .text(Self.isMakeChip(chip, make: recordedMake) ? (recordedMake ?? chip.label) : chip.label),
-                                      caption: nil)
+                                      caption: nil,
+                                      identityChip: chip, artwork: artwork)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.roundedRectangle(radius: 16))
@@ -724,12 +734,30 @@ struct ProfileHeaderBlock: View {
     /// One chip's face, at the row's single height: what the record calls the value, over the value itself (its
     /// dated mark in the chip's own ink, the make's wordmark in chrome, or the word). The chips are glass on the
     /// page, so a wordmark's ground is light or dark with the colour scheme.
-    @ViewBuilder private func identityChipLabel(_ lettering: VehicleEraLettering, caption: String?) -> some View {
+    @ViewBuilder private func identityChipLabel(_ lettering: VehicleEraLettering, caption: String?,
+                                               identityChip: ProfileHeaderHUDChip? = nil,
+                                               artwork: VehicleIdentityArtwork? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
-            VehicleEraLetteringView(lettering: lettering, year: recordedYear, height: caption == nil ? 22 : 16, maxWidth: 120)
-                .font(.subheadline.weight(.medium))
-                .markGroundFollowsScheme()
+            Group {
+                if let chip = identityChip, let artwork, Self.isMakeChip(chip, make: recordedMake) {
+                    MakeIdentityView(make: recordedMake ?? chip.mark?.brand ?? chip.label, year: recordedYear,
+                                     height: caption == nil ? 22 : 16, maxWidth: 120,
+                                     artwork: artwork.make, allowsBundledFallback: artwork.allowsBundledMake)
+                } else if let chip = identityChip, let artwork, chip.mark?.markKind == "model_wordmark" {
+                    if let model = read.masthead?.identity_source.normalized_model ?? read.masthead?.model,
+                       ItemText.modelArtworkMatches(value: chip.label, canonical: model, recorded: read.masthead?.model) {
+                        VehicleModelIdentityView(model: model, artwork: artwork.model,
+                                                 height: caption == nil ? 22 : 16, maxWidth: 120, title: chip.label)
+                    } else {
+                        Text(chip.label)
+                    }
+                } else {
+                    VehicleEraLetteringView(lettering: lettering, year: recordedYear, height: caption == nil ? 22 : 16, maxWidth: 120)
+                }
+            }
+            .font(.subheadline.weight(.medium))
+            .markGroundFollowsScheme()
         }
         .frame(minHeight: Self.identityChipHeight)
         .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
@@ -979,90 +1007,101 @@ struct ClaimSourceSheet: View {
     let drill: ClaimDrill
     @Environment(\.dismiss) private var dismiss
     @State private var fullProvenance: SpecDrill?
+    @EnvironmentObject private var session: SessionStore
+    @State private var initialAccount = SupabaseService.currentUserId
+
+    private var accountMatches: Bool {
+        initialAccount == session.viewerId && initialAccount == SupabaseService.currentUserId
+    }
+
+    private var sourceName: String {
+        EvidenceWords.source(label: drill.claim.source.label, kind: drill.claim.source.kind.rawValue,
+                             url: drill.claim.source.openableURL)
+    }
+
+    private var value: String {
+        let claim = drill.claim
+        if claim.unit == "USD", let amount = claim.value.number {
+            return amount.formatted(.currency(code: "USD").precision(.fractionLength(0...2)))
+        }
+        return [claim.value.text, NukeDisplay.text(claim.unit)].compactMap { $0 }.joined(separator: " ")
+    }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    LabeledContent("Value") {
-                        Text(drill.claim.value.text + (drill.claim.unit.map { $0 == "USD" || $0.isEmpty ? "" : " \($0)" } ?? ""))
-                            .font(.system(.footnote, design: .monospaced))
-                    }
-                    LabeledContent("Observed") {
-                        Text(ProfileClock.day(drill.claim.observed_at) ?? "unknown date")
-                            .font(.system(.footnote, design: .monospaced))
-                    }
-                    LabeledContent("Source") {
-                        Text(drill.claim.sourceLine)
-                            .font(.system(.footnote, design: .monospaced))
-                            .multilineTextAlignment(.trailing)
-                    }
-                    if let lotLine = drill.claim.source.lotLine {
-                        LabeledContent("Lot") {
-                            Text(lotLine)
-                                .font(.system(.footnote, design: .monospaced))
-                                .multilineTextAlignment(.trailing)
-                        }
-                    }
-                    LabeledContent("Trust") {
-                        Text("\(drill.claim.trustPercent)%")
-                            .font(.system(.footnote, design: .monospaced))
-                    }
-                } footer: {
-                    Text(drill.claim.source.kind == .legacy
-                         ? "A legacy value comes from the vehicle record itself, with no observation beneath it."
-                         : "Trust is the reader's calibration for this evidence class, or the row's own confidence when it carries one.")
-                }
-                if let qualification = drill.claim.qualification, qualification.hasContent {
-                    Section {
-                        ForEach(qualification.rows, id: \.label) { row in
-                            LabeledContent(row.label, value: row.value)
-                                .accessibilityIdentifier("claim.qualification.\(row.label)")
-                        }
-                        if let limitation = qualification.limitation,
-                           !limitation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text(limitation)
-                                .font(.footnote)
-                        }
-                    } header: {
-                        Text("What this establishes")
-                    }
-                }
-                if drill.claim.source.openableURL != nil || drill.claim.isAuctionSaleClaim {
-                    Section {
-                        if let videoUrl = drill.claim.source.video?.watchableURL {
-                            Link(destination: videoUrl) {
-                                let ts = drill.claim.source.video?.startLabel.map { " (@ \($0))" } ?? ""
-                                Label("Watch sale moment\(ts)", systemImage: "play.rectangle.fill")
+            ScrollView {
+                if accountMatches {
+                    VStack(alignment: .leading, spacing: 22) {
+                        EvidenceSheetHeader(eyebrow: drill.claim.source.kind.displayName, title: value)
+                        VStack(alignment: .leading, spacing: 8) {
+                            if VehicleFirstScreen.sourceMarkURL(label: sourceName, logoUrl: drill.claim.source.logoUrl) != nil {
+                                VehicleSourceMark(label: sourceName, logoUrl: drill.claim.source.logoUrl)
                             }
-                        } else if drill.claim.isAuctionSaleClaim, let ytUrl = drill.claim.youtubeSearchURL() {
-                            Link(destination: ytUrl) {
-                                Label("Find sale moment on YouTube", systemImage: "play.tv")
+                            Text(sourceName).font(.headline).accessibilityIdentifier("claim.source-name")
+                            if let lot = drill.claim.source.lotLine { Text(lot).font(.subheadline) }
+                            Label(ProfileClock.day(drill.claim.observed_at).map { "Observed " + $0 } ?? "Observation date unknown",
+                                  systemImage: "calendar").font(.subheadline).foregroundStyle(.secondary)
+                            if let url = drill.claim.source.openableURL {
+                                Link(destination: url) { Label("Open source", systemImage: "arrow.up.right") }
+                                    .buttonStyle(.glass)
+                            }
+                            if let url = drill.claim.source.video?.watchableURL {
+                                let time = drill.claim.source.video?.startLabel.map { " at " + $0 } ?? ""
+                                Link(destination: url) { Label("Watch sale moment" + time, systemImage: "play.rectangle") }
+                                    .buttonStyle(.glass)
+                            } else if drill.claim.isAuctionSaleClaim, let url = drill.claim.youtubeSearchURL() {
+                                Link(destination: url) { Label("Find sale moment on YouTube", systemImage: "play.tv") }
+                                    .buttonStyle(.glass)
                             }
                         }
-                        if let url = drill.claim.source.openableURL {
-                            Link(destination: url) {
-                                Label("Open source", systemImage: "arrow.up.right")
+                        if let qualification = drill.claim.qualification, qualification.hasContent {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("What this establishes").font(.headline).accessibilityAddTraits(.isHeader)
+                                ForEach(qualification.rows, id: \.label) { row in
+                                    LabeledContent(row.label, value: row.value)
+                                        .accessibilityIdentifier("claim.qualification.\(row.label)")
+                                }
+                                if let limitation = NukeDisplay.text(qualification.limitation) {
+                                    Text(limitation).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            LabeledContent("Source trust", value: "\(drill.claim.trustPercent)%").font(.subheadline.weight(.semibold))
+                            Text(drill.claim.source.kind == .legacy
+                                 ? "This value comes from the vehicle record. No underlying observation is cited."
+                                 : "Trust reflects the rating for this kind of evidence or the confidence supplied by its source.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        if let spec = drill.spec, drill.claim.source.kind != .legacy {
+                            Button { fullProvenance = spec } label: {
+                                Label("Where this came from", systemImage: "doc.text.magnifyingglass")
+                            }
+                            .buttonStyle(.glass)
+                        }
+                        if let method = NukeDisplay.text(drill.claim.source.method) {
+                            DisclosureGroup("Collection method") {
+                                Text(method).font(.footnote.monospaced()).textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
                             }
                         }
                     }
-                }
-                if let spec = drill.spec, drill.claim.source.kind != .legacy {
-                    Section {
-                        Button {
-                            fullProvenance = spec
-                        } label: {
-                            Label("Where this came from", systemImage: "doc.text.magnifyingglass")
-                        }
-                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(20)
+                } else {
+                    Text("Reopen this evidence for the current account.").foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle(drill.title)
+            .navigationTitle(accountMatches ? drill.title : "Evidence")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
-        .sheet(item: $fullProvenance) { spec in FieldProvenanceSheet(vehicleId: vehicleId, drill: spec) }
+        .presentationDragIndicator(.visible)
+        .onChange(of: session.viewerId) { _, _ in fullProvenance = nil; dismiss() }
+        .sheet(item: $fullProvenance) { spec in
+            if accountMatches { FieldProvenanceSheet(vehicleId: vehicleId, drill: spec) }
+        }
     }
 }
 

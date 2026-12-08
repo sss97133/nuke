@@ -88,7 +88,7 @@ struct ResearchActivityView: View {
             state = next
         } catch {
             guard ownAccount, requests.isCurrent(request), !Task.isCancelled else { return }
-            state = .failed(ReadFailure.text(error))
+            state = .failed(ReadFailure.text(error, fallback: "Try again to load your research record."))
         }
     }
 
@@ -121,7 +121,7 @@ struct ResearchActivityView: View {
                             ResearchActivityView(accountID: accountID, topic: row.id)
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(row.id.label).font(.headline)
+                                topicIdentity(row.id)
                                 Text("\(ResearchCount.format(row.event_count, "event")) · \(ResearchCount.format(row.vehicle_count, "vehicle")) · \(ResearchCount.format(row.active_days, "active day"))")
                                     .font(.subheadline).foregroundStyle(.secondary)
                             }
@@ -139,6 +139,31 @@ struct ResearchActivityView: View {
             }
             .refreshable { await load() }
         }
+    }
+
+    private func topicIdentity(_ topic: ResearchTopicKey) -> some View {
+        let make = Group {
+            if let name = NukeDisplay.text(topic.make) {
+                MakeIdentityView(make: name).markGroundFollowsScheme()
+            } else {
+                Text("Unknown make")
+            }
+        }
+        let model = Text(topic.modelName)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                make
+                model
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 4) {
+                make
+                model.fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.headline)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(topic.label)
     }
 
     @ViewBuilder private func vehiclesList(_ result: ResearchVehicles) -> some View {
@@ -300,8 +325,9 @@ private enum ResearchCount {
 private struct ResearchTopicKey: Hashable {
     let make: String
     let model: String
+    var modelName: String { NukeDisplay.text(model) ?? "Unknown model" }
     var label: String {
-        [make.isEmpty ? "Unknown make" : make, model.isEmpty ? "Unknown model" : model].joined(separator: " ")
+        "\(NukeDisplay.text(make) ?? "Unknown make") \(modelName)"
     }
 }
 
@@ -384,6 +410,17 @@ private struct ResearchVehicles: Decodable, ResearchWindow {
         let zone_key: String?
         let datum_key: String?
         let image_id: Lossy<UUID>?
+
+        private var pageName: String? {
+            switch page_kind.flatMap(ExplorePageKind.init(rawValue:)) {
+            case .photos: return "Photos"
+            case .location: return "Map"
+            case .analytics: return "Listing clock"
+            case .listing: return "Listing preview"
+            case nil: return nil
+            }
+        }
+
         var label: String {
             if kind == "zone_panel_open" {
                 guard let frame_key, let zone_key else { return "Opened card panel" }
@@ -394,7 +431,7 @@ private struct ResearchVehicles: Decodable, ResearchWindow {
             case "open_listing": "Selected listing"
             case "photo": "Browsed photos"
             case "photo_open": image_id?.value != nil ? "Opened photograph" : "Photo activity"
-            case "page": page_kind.map { "Furthest page · \($0)" } ?? "Card page depth"
+            case "page": pageName.map { "Furthest page · \($0)" } ?? "Card page depth"
             case "impression": "Card appeared"
             case "dwell": "Viewing interval"
             case "press": "Pressed card"

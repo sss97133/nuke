@@ -51,6 +51,18 @@ final class ReceiptEvidenceTests: XCTestCase {
         XCTAssertEqual(context.session?.id, UUID(uuidString: "00000000-0000-4000-8000-00000000e201"))
         XCTAssertEqual(context.session?.session_date, "2026-03-12")
     }
+    func testWorkCitationNamesDocumentAndPreservesUnknownPage() throws {
+        let decoder = JSONDecoder()
+        let resolved = try decoder.decode(ReceiptWorkContextLine.Lineage.self, from: Data(
+            #"{"source_document_table":"vehicle_documents","line_number":3,"link_basis":"cited_document","page":2}"#.utf8))
+        XCTAssertEqual(ReceiptWorkWords.source(resolved), "Vehicle document · line 3 · cited by the receipt")
+        XCTAssertEqual(ReceiptWorkWords.page(resolved), "2")
+        let unknown = try decoder.decode(ReceiptWorkContextLine.Lineage.self, from: Data(
+            #"{"source_document_table":"unknown_ingest_v2","page":null}"#.utf8))
+        XCTAssertEqual(ReceiptWorkWords.source(unknown), "Receipt record")
+        XCTAssertEqual(ReceiptWorkWords.page(unknown), "The receipt line hasn’t been matched to a page.")
+    }
+
     func testSessionReadingKeepsReceiptItemPhotoAndSourceDateSeparate() throws {
         let read = try JSONDecoder().decode(ReceiptSessionReadings.self, from: Data(ReceiptDepthFixtures.sessionReadings.utf8))
         XCTAssertTrue(read.available)

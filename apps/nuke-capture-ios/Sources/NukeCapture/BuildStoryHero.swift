@@ -29,10 +29,8 @@ struct BuildStoryHero: View {
     let trim: String?
     /// Identity tokens from the document's masthead (the web's rule), nil before the read lands.
     var identityTokens: [String]? = nil
-    /// What the make draws for this car's year (VehicleEraMarks); nil until the ledger has answered, and the
-    /// make is its name until then, so a car never flashes a mark from the wrong era.
-    var makeLettering: VehicleEraLettering? = nil
-    /// The header tokens that have line items, and what opens them: each title word is then its own door.
+    var identitySubject: VehicleIdentityArtwork.Subject? = nil
+    /// The title tokens with recorded evidence, and the action that opens it.
     var titleTokenDoors: Set<String> = []
     var onTitleToken: ((VehicleFirstScreen.TitleToken) -> Void)? = nil
     /// When the lead photo was taken; shown on the lead page only.
@@ -52,6 +50,16 @@ struct BuildStoryHero: View {
     }
 
     var body: some View {
+        if let identitySubject {
+            VehicleIdentityArtworkReader(subject: identitySubject) { artwork in
+                hero(artwork: artwork)
+            }
+        } else {
+            hero(artwork: .textOnly)
+        }
+    }
+
+    @ViewBuilder private func hero(artwork: VehicleIdentityArtwork?) -> some View {
         if !pages.isEmpty {
             // The ordinary title is an overlay sized to the pager, so it cannot widen the photo.
             // At accessibility sizes it flows below. Its tap opens the cohort; photo taps open the gallery.
@@ -67,7 +75,7 @@ struct BuildStoryHero: View {
                         if !dynamicTypeSize.isAccessibilitySize {
                             // The title sits on the scrim, which is dark whatever the photo: the make mark takes
                             // its dark-ground body (light all through, only the horizon line dark).
-                            VehicleIdentityTitle(words: words, make: make, makeLettering: makeLettering, onScrim: true, year: year, tokenDoors: titleTokenDoors, onToken: onTitleToken, onDrill: onDrillCohort)
+                            title(artwork: artwork, onScrim: true)
                                 .markGround(.dark)
                                 .padding(.horizontal, NukeSpace.lg)
                                 .padding(.bottom, pages.count > 1 ? NukeSpace.xl : NukeSpace.sm)
@@ -75,7 +83,7 @@ struct BuildStoryHero: View {
                     }
                 if dynamicTypeSize.isAccessibilitySize {
                     // Large text needs its own height instead of competing with the photo.
-                    VehicleIdentityTitle(words: words, make: make, makeLettering: makeLettering, onScrim: false, year: year, tokenDoors: titleTokenDoors, onToken: onTitleToken, onDrill: onDrillCohort)
+                    title(artwork: artwork, onScrim: false)
                         .markGroundFollowsScheme()
                         .padding(NukeSpace.lg)
                 }
@@ -85,7 +93,7 @@ struct BuildStoryHero: View {
             // Loaded, no image — a flat plate, never a broken frame.
             VStack(spacing: NukeSpace.sm) {
                 Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.secondary)
-                VehicleIdentityTitle(words: words, make: make, makeLettering: makeLettering, onScrim: false, year: year, tokenDoors: titleTokenDoors, onToken: onTitleToken, onDrill: onDrillCohort)
+                title(artwork: artwork, onScrim: false)
                     .markGroundFollowsScheme()
                 Text("No photo yet")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -102,6 +110,13 @@ struct BuildStoryHero: View {
                 .nukeShimmer()
                 .accessibilityHidden(true)
         }
+    }
+
+    private func title(artwork: VehicleIdentityArtwork?, onScrim: Bool) -> some View {
+        VehicleIdentityTitle(words: words, make: identitySubject?.make ?? make,
+                             year: identitySubject?.year ?? year, onScrim: onScrim,
+                             model: identitySubject?.model ?? model, artwork: artwork,
+                             tokenDoors: titleTokenDoors, onToken: onTitleToken, onDrill: onDrillCohort)
     }
 
     /// Swipe directly between photos; tap one to open the gallery there. Page dots only when

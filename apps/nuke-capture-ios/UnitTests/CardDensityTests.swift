@@ -7,6 +7,7 @@ import SwiftUI
 
 @MainActor
 final class CardDensityTests: XCTestCase {
+    private let session = SessionStore()
     private func kitWidth(_ pt: CGFloat) -> CGFloat { pt / 63 }
 
     func testStepsBySize() {
@@ -73,7 +74,7 @@ final class CardDensityTests: XCTestCase {
                 for w in [180.0, 240.0, 380.0] {
                     let view = TradingCardSample(frame: frame, print: print, photo: nil)
                         .frame(width: w, height: w * 88 / 63)
-                    let r = ImageRenderer(content: view)
+                    let r = ImageRenderer(content: view.environmentObject(session))
                     r.scale = 3
                     let data = try XCTUnwrap(r.uiImage?.pngData())
                     try data.write(to: URL(fileURLWithPath: out).appendingPathComponent("\(frame.rawValue)-\(kind)-\(Int(w)).png"))
@@ -89,7 +90,7 @@ final class CardDensityTests: XCTestCase {
             for print in [TradingCardFixtures.car("creature").print, Self.banded(), Self.ask()] {
                 for w in [180.0, 240.0, 340.0, 380.0] {
                     let r = ImageRenderer(content: TradingCardSample(frame: frame, print: print, photo: nil)
-                        .frame(width: w, height: w * 88 / 63))
+                        .environmentObject(session).frame(width: w, height: w * 88 / 63))
                     XCTAssertNotNil(r.uiImage, "\(frame.rawValue) at \(Int(w)) pt")
                 }
             }
