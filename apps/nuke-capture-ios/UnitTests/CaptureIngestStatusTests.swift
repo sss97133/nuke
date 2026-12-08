@@ -259,4 +259,47 @@ final class CaptureIngestStatusTests: XCTestCase {
         XCTAssertFalse(r.stageLabel(names: [:]).contains("_"))
         XCTAssertFalse(CaptureIngestSummary(rows: [r]).text.contains("_"))
     }
+
+    // MARK: Photo lineup (inspection)
+
+    private func galleryPhoto(_ id: UUID) -> VehicleGalleryImage {
+        VehicleGalleryImage(id: id, image_url: "https://example.com/\(id.uuidString).jpg",
+                            thumbnail_url: nil, is_primary: nil, taken_at: nil, labels: nil,
+                            ai_processing_status: nil, image_category: nil, created_at: nil,
+                            vision_gate_agent_reasoning: nil)
+    }
+
+    func testLineupKeepsListOrderAndStartsAtTheTappedPhoto() {
+        let a = UUID(), b = UUID(), c = UUID()
+        let rows = [make(a.uuidString, stage: "uploaded"),
+                    make(b.uuidString, stage: "classifying"),
+                    make(c.uuidString, stage: "uploaded")]
+        let photos = [a.uuidString.lowercased(): galleryPhoto(a),
+                      b.uuidString.lowercased(): galleryPhoto(b),
+                      c.uuidString.lowercased(): galleryPhoto(c)]
+        let lineup = CapturePhotoLineup.lineup(rows: rows, photos: photos, selectedId: b.uuidString)
+        XCTAssertEqual(lineup?.photos.map { $0.id }, [a, b, c])
+        XCTAssertEqual(lineup?.startIndex, 1)
+    }
+
+    func testLineupSkipsRowsWhosePhotoIsNotOnFileYet() {
+        let a = UUID(), b = UUID(), c = UUID()
+        let rows = [make(a.uuidString, stage: "uploaded"),
+                    make(b.uuidString, stage: "uploaded"),
+                    make(c.uuidString, stage: "uploaded")]
+        let photos = [a.uuidString.lowercased(): galleryPhoto(a),
+                      c.uuidString.lowercased(): galleryPhoto(c)]
+        let lineup = CapturePhotoLineup.lineup(rows: rows, photos: photos, selectedId: c.uuidString)
+        XCTAssertEqual(lineup?.photos.map { $0.id }, [a, c])
+        XCTAssertEqual(lineup?.startIndex, 1)
+    }
+
+    func testLineupIsNilWhenTheTappedPhotoIsNotOnFile() {
+        let a = UUID(), b = UUID()
+        let rows = [make(a.uuidString, stage: "uploaded"),
+                    make(b.uuidString, stage: "uploaded")]
+        let photos = [a.uuidString.lowercased(): galleryPhoto(a)]
+        XCTAssertNil(CapturePhotoLineup.lineup(rows: rows, photos: photos, selectedId: b.uuidString))
+        XCTAssertNil(CapturePhotoLineup.lineup(rows: rows, photos: [:], selectedId: a.uuidString))
+    }
 }
