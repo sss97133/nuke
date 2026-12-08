@@ -325,7 +325,7 @@ Deno.serve(async (req) => {
     const results: SearchResult[] = [];
 
     // Shared rich vehicle SELECT — includes all fields needed for tier calculation and UI display
-    const VEHICLE_SELECT = 'id, year, make, model, vin, color, status, sale_price, current_value, asking_price, primary_image_url, seller_name, bat_seller, data_quality_score, view_count, bat_view_count, profile_origin, discovery_source, sale_status, auction_status, ownership_verified, comment_count, mileage, transmission, engine_size, canonical_vehicle_type, canonical_body_style, body_style, image_count, observation_count, city, state, listing_location, updated_at';
+    const VEHICLE_SELECT = 'id, year, make, model, vin, color, status, sale_price, current_value, asking_price, primary_image_url, seller_name, bat_seller, data_quality_score, view_count, bat_view_count, profile_origin, discovery_source, sale_status, auction_status, ownership_verified, comment_count, mileage, transmission, engine_size, canonical_vehicle_type, canonical_body_style, body_style, trim, image_count, observation_count, city, state, listing_location, updated_at';
 
     // Keep eligibility and optional match groups in one logical expression.
     // Repeated PostgREST .or() calls must not replace or weaken the public gate.
@@ -365,14 +365,29 @@ Deno.serve(async (req) => {
     // kept in sync by triggers on vehicle_images and vehicle_observations.
     // The platform a vehicle was listed on, as one code per platform (the phone maps it to a logo).
     const listingSource = (v: any): string | undefined => {
-      const raw = String(v.discovery_source || '').toLowerCase();
+      // discovery_source is null on rows made by manual entry; their events still name the platform (attachEventPlatforms).
+      const raw = String(v.discovery_source || v._event_platform || '').toLowerCase();
       if (!raw) return undefined;
       if (raw.includes('craigslist')) return 'craigslist';
       if (raw.includes('facebook')) return 'facebook_marketplace';
-      if (raw === 'bat' || raw.includes('bringatrailer') || raw.includes('bring_a_trailer')) return 'bat';
+      if (raw === 'bat' || raw.startsWith('bat_') || raw.includes('bringatrailer') || raw.includes('bring_a_trailer')) return 'bat';
       if (raw.includes('carsandbids') || raw.includes('cars_and_bids')) return 'cars_and_bids';
       if (raw.includes('ebay')) return 'ebay_motors';
       return raw.replace(/[^a-z0-9_-]/g, '_');
+    };
+    // The platform a listing came from, read from its events when the vehicle row carries no discovery_source:
+    // the newest event with a source_platform. One bounded read for the whole page; a failure leaves the rows as they are.
+    const attachEventPlatforms = async (rows: any[]) => {
+      const ids = [...new Set(rows.filter((v: any) => v?.id && !String(v.discovery_source || '').trim()).map((v: any) => v.id))];
+      if (!ids.length) return;
+      const { data, error } = await supabase.from('vehicle_events')
+        .select('vehicle_id, source_platform')
+        .in('vehicle_id', ids).not('source_platform', 'is', null)
+        .order('created_at', { ascending: false }).limit(ids.length * 10);
+      if (error) { console.error('event platform lookup failed (non-fatal):', error.message); return; }
+      const newest = new Map<string, string>();
+      for (const e of data || []) if (!newest.has(e.vehicle_id)) newest.set(e.vehicle_id, e.source_platform);
+      for (const v of rows) if (newest.has(v.id)) v._event_platform = newest.get(v.id);
     };
     const AUCTION_SOURCES = new Set(['bat', 'cars_and_bids', 'mecum', 'barrett_jackson', 'barrett-jackson', 'rm_sothebys',
       'rm-sothebys', 'gooding', 'bonhams', 'pcarmarket', 'collecting_cars', 'collecting-cars', 'broad_arrow', 'ebay_motors']);
@@ -409,6 +424,7 @@ Deno.serve(async (req) => {
       transmission: v.transmission,
       engine_size: v.engine_size,
       body_style: v.body_style || v.canonical_body_style || undefined,
+      trim: v.trim || undefined,
       source: listingSource(v),
       sale_status: v.sale_status || undefined,
       auction_status: v.auction_status || undefined,
@@ -812,10 +828,19 @@ Deno.serve(async (req) => {
             if (requestedSource === 'ilike') throw new Error('Vehicle precision search failed; retry the same page');
             console.error('ILIKE query error:', ilikeError.message);
           } else if (ilikeResults?.length || requestedSource === 'ilike') {
-            // The selected ILIKE population now owns continuation as well.
-            vehicles = useCandidates(ilikeResults || [], 'ilike');
+            // The selected ILIKE population now owns continuation as well. Rows the ranked reader already
+            // returned on this first page stay in the page, ahead of the ILIKE rows (their relevance and
+            // rpcRank are untouched): ILIKE matches only make/model/color text, so replacing the ranked page
+            // dropped rows ranked on candidate edges and search_vector ("1975 k10" lost the 1975 Silverado K10).
+            const rankedKept: any[] = firstPage && !requestedSource ? vehicles : [];
+            const keptIds = new Set(rankedKept.map((v: any) => v.id));
+            const ilikeRows = useCandidates(ilikeResults || [], 'ilike');
+            vehicles = [...rankedKept, ...ilikeRows.filter((v: any) => !keptIds.has(v.id))];
           }
         }
+
+        // Platform from events where discovery_source is null, before the scope filter reads it.
+        if (vehicles?.length) await attachEventPlatforms(vehicles);
 
         // JS-level post-filter for location/body_style (FTS results bypass PostgREST filters)
         if (vehicles?.length && (locationFilter || bodyStyleFilter || vehicleScope)) {
