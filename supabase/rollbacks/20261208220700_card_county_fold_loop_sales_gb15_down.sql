@@ -1,4 +1,18 @@
 -- Rollback for 20261208220700_card_county_fold_loop_sales_gb15.sql (GB-15 r3). Disables rather than deletes; drops no data columns.
+-- r3_839_refresh_slice UNDO: inverse replace restores the exact previous body (md5 de53180d756356b6a727f52c95c5a00d)
+DO $gb15$
+DECLARE d text; src text; n int;
+BEGIN
+  SELECT pg_get_functiondef('public.card_county_fold_run(integer)'::regprocedure), prosrc INTO d, src FROM pg_proc WHERE oid = 'public.card_county_fold_run(integer)'::regprocedure;
+  IF md5(src) = 'de53180d756356b6a727f52c95c5a00d' THEN RAISE NOTICE 'r3_839_refresh_slice_undo: already applied'; RETURN; END IF;
+  IF md5(src) <> 'f1d839ba714a2fd21d0133d4c9f8445d' THEN RAISE EXCEPTION 'r3_839_refresh_slice_undo: live body md5 % is not the expected f1d839ba714a2fd21d0133d4c9f8445d', md5(src); END IF;
+  n := (length(d) - length(replace(d, $gbq$PERFORM public.card_county_home_refresh(1000);   -- GB-15 r3: 1,000 per run re-probes all ~79k board cars within a day at */15$gbq$, ''))) / length($gbq$PERFORM public.card_county_home_refresh(1000);   -- GB-15 r3: 1,000 per run re-probes all ~79k board cars within a day at */15$gbq$);
+  IF n <> 1 THEN RAISE EXCEPTION 'r3_839_refresh_slice_undo: anchor found % times', n; END IF;
+  d := replace(d, $gbq$PERFORM public.card_county_home_refresh(1000);   -- GB-15 r3: 1,000 per run re-probes all ~79k board cars within a day at */15$gbq$, $gbq$PERFORM public.card_county_home_refresh(4000);$gbq$);
+  EXECUTE d;
+END $gb15$;
+-- verify: SELECT md5(prosrc) = 'de53180d756356b6a727f52c95c5a00d' FROM pg_proc WHERE oid = 'public.card_county_fold_run(integer)'::regprocedure;
+
 -- r3_839_loop_sales UNDO: inverse replace restores the exact previous body (md5 f1c7786906494e7c61014b66b36be0c4)
 DO $gb15$
 DECLARE d text; src text; n int;

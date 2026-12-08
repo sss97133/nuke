@@ -84,3 +84,16 @@ $gbq$);
   EXECUTE d;
 END $gb15$;
 SELECT cron.alter_job(j.jobid, command := $c$SET client_min_messages = error; SET statement_timeout = '55s'; SELECT public.card_county_fold_run(30000)$c$, schedule := '41-59/15 * * * *') FROM cron.job j WHERE j.jobname = 'card-county-fold';
+
+-- r3_839_refresh_slice forward patch of public.card_county_fold_run(integer) (guarded by md5 of the live body)
+DO $gb15$
+DECLARE d text; src text; n int;
+BEGIN
+  SELECT pg_get_functiondef('public.card_county_fold_run(integer)'::regprocedure), prosrc INTO d, src FROM pg_proc WHERE oid = 'public.card_county_fold_run(integer)'::regprocedure;
+  IF md5(src) = 'f1d839ba714a2fd21d0133d4c9f8445d' THEN RAISE NOTICE 'r3_839_refresh_slice: already applied'; RETURN; END IF;
+  IF md5(src) <> 'de53180d756356b6a727f52c95c5a00d' THEN RAISE EXCEPTION 'r3_839_refresh_slice: live body md5 % is not the expected de53180d756356b6a727f52c95c5a00d', md5(src); END IF;
+  n := (length(d) - length(replace(d, $gbq$PERFORM public.card_county_home_refresh(4000);$gbq$, ''))) / length($gbq$PERFORM public.card_county_home_refresh(4000);$gbq$);
+  IF n <> 1 THEN RAISE EXCEPTION 'r3_839_refresh_slice: anchor found % times', n; END IF;
+  d := replace(d, $gbq$PERFORM public.card_county_home_refresh(4000);$gbq$, $gbq$PERFORM public.card_county_home_refresh(1000);   -- GB-15 r3: 1,000 per run re-probes all ~79k board cars within a day at */15$gbq$);
+  EXECUTE d;
+END $gb15$;
