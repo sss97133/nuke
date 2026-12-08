@@ -2289,7 +2289,7 @@ private struct ArcaneFrame: View {
                                 .padding(.horizontal, k.mm(1.4)).padding(.vertical, k.mm(0.5))
                                 .background(k.tone(RoundedRectangle(cornerRadius: k.mm(0.8), style: .continuous), bar))
                                 .offset(x: k.mm(1.2), y: k.mm(2.2))
-                                .accessibilityLabel(Text("\(hp) horsepower, \(tq) pound-feet"))
+                                .accessibilityLabel(Text("\(hp) horsepower, \(tq) pound-feet")))
                         }
                     }
 
