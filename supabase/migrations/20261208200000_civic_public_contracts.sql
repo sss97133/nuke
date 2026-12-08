@@ -15,10 +15,13 @@
 --   civic.v_contract_amount, civic.v_award, civic.v_entity_wins, civic.v_open_notices.
 -- Writers (service_role only, SECURITY DEFINER, idempotent upserts):
 --   public.civic_land_document(p jsonb), public.civic_land_record(p jsonb), public.civic_land_budget_line(p jsonb).
--- Touches no existing table. Schema civic is not exposed through PostgREST.
+-- Existing tables: only a foreign key from civic.legal_entity.organization_id to public.organizations(id) (brief SHARE ROW
+-- EXCLUSIVE lock there; no rows change). Schema civic is not exposed through PostgREST. The file runs as one transaction.
 
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
+
+BEGIN;
 
 CREATE SCHEMA IF NOT EXISTS civic;
 COMMENT ON SCHEMA civic IS
@@ -752,3 +755,5 @@ $$;
 GRANT SELECT ON ALL TABLES IN SCHEMA civic TO service_role;
 
 NOTIFY pgrst, 'reload schema';
+
+COMMIT;
