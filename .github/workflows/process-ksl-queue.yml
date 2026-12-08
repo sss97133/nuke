@@ -21,7 +21,7 @@ on:
 
 jobs:
   process-queue:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 480
     
     steps:
