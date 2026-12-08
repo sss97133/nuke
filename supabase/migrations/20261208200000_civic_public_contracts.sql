@@ -540,6 +540,7 @@ WITH aw AS (
          c.contract_form, c.notified_on, c.published_on, c.url,
          a.base_kind, a.amount_initial_eur, a.amount_current_eur, a.n_modifications,
          (SELECT h.entity_id FROM civic.holder h WHERE h.contract_id = c.id ORDER BY h.ordinal LIMIT 1) AS first_holder_entity_id,
+         (SELECT count(*) FROM civic.holder h WHERE h.contract_id = c.id) AS n_holders,
          CASE c.source_code WHEN 'decp' THEN 1 WHEN 'boamp' THEN 2 WHEN 'ted' THEN 3 WHEN 'derived_csv' THEN 4 ELSE 5 END AS source_rank,
          CASE c.feed WHEN 'pes_marche_2024' THEN 1 WHEN 'decp_colmo' THEN 2 WHEN 'pes_marche_legacy' THEN 3 ELSE 4 END AS feed_rank
   FROM civic.contract c
@@ -549,22 +550,60 @@ WITH aw AS (
     ORDER BY CASE x.base_kind WHEN 'award' THEN 1 WHEN 'ceiling' THEN 2 ELSE 3 END LIMIT 1
   ) a ON true
   WHERE c.stage = 'awarded'
+), refgroup AS (
+  SELECT buyer_siren, buyer_ref, count(DISTINCT lot) FILTER (WHERE lot <> '') AS n_lots
+  FROM aw
+  WHERE buyer_ref IS NOT NULL AND buyer_siren IS NOT NULL
+  GROUP BY buyer_siren, buyer_ref
 ), keyed AS (
   SELECT aw.*,
          CASE WHEN aw.buyer_ref IS NOT NULL AND aw.buyer_siren IS NOT NULL
-              THEN 'ref:' || aw.buyer_siren || ':' || aw.buyer_ref || ':' || aw.lot END AS ref_key
+              THEN 'ref:' || aw.buyer_siren || ':' || aw.buyer_ref || ':' || CASE WHEN g.n_lots <= 1 THEN '' ELSE aw.lot END
+         END AS ref_key
   FROM aw
-), folded AS (
-  SELECT k.*,
+  LEFT JOIN refgroup g ON g.buyer_siren = aw.buyer_siren AND g.buyer_ref = aw.buyer_ref
+), decp_fold AS (
+  -- stage 1: DECP records. A ref-keyed record keeps its ref key; a record without buyer_ref joins a ref-keyed DECP record.
+  SELECT k.id,
          coalesce(
            k.ref_key,
            (SELECT min(o.ref_key) FROM keyed o
-             WHERE o.ref_key IS NOT NULL
+             WHERE o.source_code = 'decp' AND o.ref_key IS NOT NULL AND o.id <> k.id
                AND o.buyer_siren = k.buyer_siren
-               AND o.first_holder_entity_id = k.first_holder_entity_id
-               AND abs(o.amount_current_eur - k.amount_current_eur) <= 1
-               AND k.amount_current_eur > 1),
+               AND k.amount_current_eur >= 1000
+                 AND least(abs(o.amount_current_eur - k.amount_current_eur), abs(o.amount_initial_eur - k.amount_initial_eur),
+                           abs(o.amount_initial_eur - k.amount_current_eur), abs(o.amount_current_eur - k.amount_initial_eur)) <= 1
+                 AND (o.first_holder_entity_id = k.first_holder_entity_id
+                      OR ((o.first_holder_entity_id IS NULL OR k.first_holder_entity_id IS NULL)
+                          AND k.amount_current_eur <> round(k.amount_current_eur, -3)))
+                 AND (o.notified_on IS NULL OR k.notified_on IS NULL OR abs(o.notified_on - k.notified_on) <= 365)),
            'rec:' || k.source_code || ':' || k.source_id || ':' || k.lot_no) AS fold_key
+  FROM keyed k
+  WHERE k.source_code = 'decp'
+), anchors AS (
+  SELECT k.*, d.fold_key AS anchor_key
+  FROM keyed k
+  JOIN decp_fold d ON d.id = k.id
+  WHERE k.buyer_siren IS NOT NULL
+), folded AS (
+  -- stage 2: other sources. A ref key that some DECP record carries wins; otherwise the record joins a DECP fold by amount.
+  SELECT k.*,
+         CASE
+           WHEN k.source_code = 'decp' THEN (SELECT d.fold_key FROM decp_fold d WHERE d.id = k.id)
+           WHEN k.ref_key IS NOT NULL AND EXISTS (SELECT 1 FROM decp_fold d WHERE d.fold_key = k.ref_key) THEN k.ref_key
+           ELSE coalesce(
+             (SELECT min(o.anchor_key) FROM anchors o
+               WHERE (o.buyer_siren = k.buyer_siren OR k.buyer_siren IS NULL)
+                 AND k.amount_current_eur >= 1000
+                 AND least(abs(o.amount_current_eur - k.amount_current_eur), abs(o.amount_initial_eur - k.amount_initial_eur),
+                           abs(o.amount_initial_eur - k.amount_current_eur), abs(o.amount_current_eur - k.amount_initial_eur)) <= 1
+                 AND (o.first_holder_entity_id = k.first_holder_entity_id
+                      OR ((o.first_holder_entity_id IS NULL OR k.first_holder_entity_id IS NULL)
+                          AND k.amount_current_eur <> round(k.amount_current_eur, -3)))
+                 AND (o.notified_on IS NULL OR k.notified_on IS NULL OR abs(o.notified_on - k.notified_on) <= 365)),
+             k.ref_key,
+             'rec:' || k.source_code || ':' || k.source_id || ':' || k.lot_no)
+         END AS fold_key
   FROM keyed k
 ), ranked AS (
   SELECT f.*,
@@ -576,6 +615,10 @@ WITH aw AS (
            OVER (PARTITION BY f.fold_key) AS member_records,
          min(f.notified_on) OVER (PARTITION BY f.fold_key) AS first_notified_on
   FROM folded f
+), reps AS (
+  SELECT r.*, count(*) OVER (PARTITION BY r.buyer_siren, r.buyer_ref, r.amount_current_eur) AS n_same_amount_in_ref
+  FROM ranked r
+  WHERE r.rn = 1
 )
 SELECT fold_key,
        id AS contract_id,
@@ -583,17 +626,27 @@ SELECT fold_key,
        n_records, member_records,
        buyer_entity_id, buyer_siren, buyer_name, buyer_ref, buyer_ref_from, lot,
        object, cpv, nature, contract_form,
+       CASE WHEN (cpv LIKE '71%' AND cpv NOT LIKE '717%')
+                 OR coalesce(object, '') ~* '(ma[iî]trise d.?(oe|œ|¿œ)uvre|contr[oô]le technique|coordination sps|\mSPS\M|\mOPC\M)' THEN 'engineering'
+            WHEN cpv LIKE '45%' OR nature ~* '(travaux|works)' THEN 'works'
+            ELSE 'other' END AS category,
        coalesce(first_notified_on, notified_on, published_on) AS notified_on,
        base_kind AS amount_kind,
        amount_initial_eur, amount_current_eur, n_modifications,
+       (base_kind = 'award'
+        AND coalesce(contract_form, '') !~* 'subs[eé]quent'
+        AND ((coalesce(contract_form, '') ~* 'accord' OR coalesce(object, '') ~* '(accord[- ]cadre|bons? de commande)')
+             OR (buyer_ref IS NOT NULL AND n_same_amount_in_ref > 1 AND amount_current_eur >= 100000)
+             OR (amount_current_eur >= 500000 AND amount_current_eur % 100000 = 0
+                 AND coalesce(object, '') ~* '(entretien|divers|ponctuel|marquage|maintenance)'))) AS ceiling_suspect,
+       n_holders,
        url
-FROM ranked
-WHERE rn = 1;
-COMMENT ON VIEW civic.v_award IS 'Awarded contracts folded across sources. Fold rule: (1) records of the same buyer SIREN with the same buyer_ref and normalised lot are one contract; (2) a record without buyer_ref joins the ref-keyed contract of the same buyer whose first holder has the same SIREN and whose current amount is within 1 EUR (amount > 1); (3) any other record stands alone. Representative record: one with an amount first, then source decp > boamp > ted > derived_csv > other, then DECP feed pes_marche_2024 > decp_colmo > pes_marche_legacy > other, then most modifications, then latest notification. amount_kind is the representative''s base kind (award / ceiling / estimate) as published; amounts of different kinds are never added. notified_on = earliest notification among members.';
+FROM reps;
+COMMENT ON VIEW civic.v_award IS 'Awarded contracts folded across sources. Fold rule: (1) records of one buyer SIREN with the same buyer_ref and normalised lot are one contract; when a buyer_ref has at most one distinct lot across all records its lot is ignored (a single-lot consultation published as LOT-0001 in one source and without lot in another). A ref key is kept as the fold when it holds a DECP record, or when nothing below matches. (2) Otherwise a record (non-DECP, or a DECP record without buyer_ref) joins a DECP record of the same buyer (or of any buyer when the record published no buyer identifier, as older BOAMP notices did not) whose initial or current amount is within 1 EUR of its own (amount >= 1000), notified within 365 days when both dates are known, and whose first holder has the same SIREN, or one side has no holder SIREN and the amount is not a round thousand; a DECP record without buyer_ref only joins a ref-keyed DECP record; the smallest matching DECP key wins. This catches the buyer''s two reference schemes (2021/DST/SO/44 in BOAMP, 22MF12 in DECP). (3) Any other record stands alone. Representative record: one with an amount first, then source decp > boamp > ted > derived_csv > other, then DECP feed pes_marche_2024 > decp_colmo > pes_marche_legacy > other, then most modifications, then latest notification. amount_kind is the representative''s base kind (award / ceiling / estimate) as published; amounts of different kinds are never added. category (label, judgment): engineering = CPV 71 except 717, or an object naming maîtrise d''oeuvre / contrôle technique / SPS / OPC; works = CPV 45 or a works nature; other. ceiling_suspect (judgment, never applied to amount_kind): an award, not a marché subséquent, whose amount may be a framework maximum: its form or object names an accord-cadre or bons de commande; or the same amount (>= 100k) sits on several lots of one buyer_ref; or it is a round 100k multiple of at least 500k for entretien / divers / ponctuel / marquage / maintenance work. notified_on = earliest notification among members.';
 
 CREATE VIEW civic.v_entity_wins WITH (security_invoker = true) AS
 WITH holders AS (
-  SELECT v.fold_key, v.amount_kind, v.amount_current_eur, h.ordinal, h.entity_id, h.name_raw, h.id_raw,
+  SELECT v.fold_key, v.amount_kind, v.amount_current_eur, v.ceiling_suspect, h.ordinal, h.entity_id, h.name_raw, h.id_raw,
          count(*) OVER (PARTITION BY v.fold_key) AS n_holders
   FROM civic.v_award v
   JOIN civic.holder h ON h.contract_id = v.contract_id
@@ -606,6 +659,7 @@ SELECT coalesce('siren:' || le.siren, 'name:' || lower(btrim(h.name_raw)), 'id:'
        count(DISTINCT h.fold_key) FILTER (WHERE h.amount_kind = 'award') AS n_awards,
        sum(h.amount_current_eur) FILTER (WHERE h.amount_kind = 'award') AS award_eur_full,
        round(sum(h.amount_current_eur / h.n_holders) FILTER (WHERE h.amount_kind = 'award'), 2) AS award_eur_equal_split,
+       round(sum(h.amount_current_eur / h.n_holders) FILTER (WHERE h.amount_kind = 'award' AND NOT h.ceiling_suspect), 2) AS award_eur_equal_split_firm,
        count(DISTINCT h.fold_key) FILTER (WHERE h.amount_kind = 'ceiling') AS n_ceilings,
        sum(h.amount_current_eur) FILTER (WHERE h.amount_kind = 'ceiling') AS ceiling_eur_full,
        round(sum(h.amount_current_eur / h.n_holders) FILTER (WHERE h.amount_kind = 'ceiling'), 2) AS ceiling_eur_equal_split,
@@ -613,7 +667,7 @@ SELECT coalesce('siren:' || le.siren, 'name:' || lower(btrim(h.name_raw)), 'id:'
 FROM holders h
 LEFT JOIN civic.legal_entity le ON le.id = h.entity_id
 GROUP BY 1, 2, 3, le.name, 5;
-COMMENT ON VIEW civic.v_entity_wins IS 'Wins per holder over civic.v_award (one row per folded contract), using the holders of the representative record. Holder identity: SIREN when published, else the lower-cased raw name string (a groupement string is one holder). award_eur_full credits every co-holder with the whole current amount; award_eur_equal_split divides it equally among the record''s holders, because shares between co-holders are not published. Ceilings (framework maxima) are reported apart and never added to awards.';
+COMMENT ON VIEW civic.v_entity_wins IS 'Wins per holder over civic.v_award (one row per folded contract), using the holders of the representative record. Holder identity: SIREN when published, else the lower-cased raw name string (a groupement string is one holder). award_eur_full credits every co-holder with the whole current amount; award_eur_equal_split divides it equally among the record''s holders, because shares between co-holders are not published; award_eur_equal_split_firm leaves out awards flagged ceiling_suspect in civic.v_award. Ceilings (framework maxima) are reported apart and never added to awards.';
 
 CREATE VIEW civic.v_open_notices WITH (security_invoker = true) AS
 SELECT c.id AS contract_id, c.source_code, c.source_id, c.lot_no, c.lot_title, c.buyer_entity_id, le.siren AS buyer_siren,
@@ -627,6 +681,73 @@ FROM civic.contract c
 LEFT JOIN civic.legal_entity le ON le.id = c.buyer_entity_id
 WHERE c.stage = 'notice' AND c.deadline_at > now();
 COMMENT ON VIEW civic.v_open_notices IS 'Notice lots whose offer deadline is still ahead (deadline_at > now()), with every published amount (estimates and ceilings, per term or per period) as a list; amounts of different kinds or periods are not added.';
+
+-- View column comments: a column named as in civic.contract / civic.amount / civic.legal_entity carries that comment;
+-- the derived columns are described here.
+DO $$
+DECLARE
+  r record;
+  v_text text;
+  derived constant jsonb := jsonb_build_object(
+    'v_contract_amount.contract_id', 'The contract row.',
+    'v_contract_amount.base_kind', 'award, ceiling or estimate: the kind of the whole-term base amount.',
+    'v_contract_amount.amount_initial_eur', 'Base amount as published (largest across tenders of one lot).',
+    'v_contract_amount.amount_current_eur', 'amendment_total with the highest modification number, else the base amount.',
+    'v_contract_amount.n_modifications', 'Highest modification number with a published total (0 when none).',
+    'v_contract_amount.n_tenders', 'Number of tender rows behind the base amount.',
+    'v_contract_amount.basis', 'HT or TTC when every row agrees, else unknown.',
+    'v_award.fold_key', 'Identity of the folded contract: ref:<buyer SIREN>:<buyer_ref>:<lot> or rec:<source>:<source_id>:<lot_no> (see the view comment for the rule).',
+    'v_award.contract_id', 'The representative contract row.',
+    'v_award.n_records', 'Number of source records folded into this contract.',
+    'v_award.member_records', 'The folded records as source:source_id#lot_no.',
+    'v_award.buyer_siren', 'Buyer SIREN of the representative record.',
+    'v_award.lot', 'Normalised lot (civic.lot_norm).',
+    'v_award.category', 'Label (judgment): engineering, works or other; rule in the view comment.',
+    'v_award.notified_on', 'Earliest notification date among the folded records (else the representative''s publication date).',
+    'v_award.amount_kind', 'Base kind of the representative amount: award, ceiling or estimate. Never add rows of different kinds.',
+    'v_award.amount_initial_eur', 'Representative record''s published base amount.',
+    'v_award.amount_current_eur', 'Representative record''s amount after its last published modification.',
+    'v_award.n_modifications', 'Representative record''s highest published modification number.',
+    'v_award.ceiling_suspect', 'Judgment flag: this award may be a framework maximum (rule in the view comment). amount_kind is not changed.',
+    'v_award.n_holders', 'Number of holder rows on the representative record.',
+    'v_entity_wins.holder_key', 'siren:<SIREN> when a SIREN was published, else name:<lower-cased raw name> or id:<raw id>.',
+    'v_entity_wins.entity_id', 'civic.legal_entity id when the holder has a SIREN.',
+    'v_entity_wins.name', 'Entity name (first seen) or the raw name string.',
+    'v_entity_wins.n_awards', 'Folded contracts with amount_kind award the holder appears on.',
+    'v_entity_wins.award_eur_full', 'Sum of current award amounts, each co-holder credited with the whole amount.',
+    'v_entity_wins.award_eur_equal_split', 'Sum of current award amounts divided equally among each contract''s holders.',
+    'v_entity_wins.award_eur_equal_split_firm', 'award_eur_equal_split without awards flagged ceiling_suspect.',
+    'v_entity_wins.n_ceilings', 'Folded contracts with amount_kind ceiling the holder appears on.',
+    'v_entity_wins.ceiling_eur_full', 'Sum of framework maxima, each co-holder credited with the whole amount (capacity, not money won).',
+    'v_entity_wins.ceiling_eur_equal_split', 'Sum of framework maxima divided equally among co-holders.',
+    'v_entity_wins.n_without_amount', 'Folded contracts the holder appears on that carry no amount.',
+    'v_open_notices.contract_id', 'The notice lot row.',
+    'v_open_notices.buyer_siren', 'Buyer SIREN when the notice published the buyer''s identifier.',
+    'v_open_notices.amounts', 'Every amount published for the lot: [{kind, amount_eur, basis, period_scope, period_no}]; not added together.');
+BEGIN
+  FOR r IN
+    SELECT c.relname AS view_name, a.attname AS col
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    WHERE n.nspname = 'civic' AND c.relkind = 'v'
+  LOOP
+    v_text := derived ->> (r.view_name || '.' || r.col);
+    IF v_text IS NULL THEN
+      SELECT col_description(t.oid, a.attnum) INTO v_text
+      FROM pg_class t JOIN pg_namespace tn ON tn.oid = t.relnamespace
+      JOIN pg_attribute a ON a.attrelid = t.oid AND a.attname = r.col
+      WHERE tn.nspname = 'civic' AND t.relname IN ('contract', 'amount', 'legal_entity')
+        AND col_description(t.oid, a.attnum) IS NOT NULL
+      ORDER BY array_position(ARRAY['contract', 'amount', 'legal_entity'], t.relname::text)
+      LIMIT 1;
+    END IF;
+    IF v_text IS NULL THEN
+      RAISE EXCEPTION 'civic view column %.% has no comment', r.view_name, r.col;
+    END IF;
+    EXECUTE format('COMMENT ON COLUMN civic.%I.%I IS %L', r.view_name, r.col, v_text);
+  END LOOP;
+END
+$$;
 
 GRANT SELECT ON ALL TABLES IN SCHEMA civic TO service_role;
 
