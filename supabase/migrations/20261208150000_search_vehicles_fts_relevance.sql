@@ -14,7 +14,8 @@
 --   text_rank ts_rank_cd({D,C,B,A} = {0.1,0.2,0.4,1.0}, search_vector, AND query, 32), text-only matches
 --   (make/model/edge matches count full coverage and do not read search_vector)
 --   tie-break 0..1.4: 0.20 has image, 0.30 image count (cap 20), 0.40 freshness (exp(-age/45d) on
---             created_at), 0.30 for sale now (sale_status available / auction active or live), 0.10 data
+--             created_at), 0.30 for sale now (sale_status available / auction active or live, record not
+--             merged, duplicate, rejected, archived or inactive), 0.10 data
 --             completeness (vin, price, mileage, body), 0.10 views (log, cap 50k)
 -- relevance = 0.85 + 0.149 * least(score, 7.5) / 7.5, so every row clears universal-search's 0.85 gate and the
 -- order is the score order. Deep pages end where the pool ends.
@@ -168,7 +169,10 @@ BEGIN
               + 0.20 * (v.primary_image_url IS NOT NULL)::int
               + 0.30 * least(COALESCE(v.image_count, 0), 20) / 20.0
               + 0.40 * exp(-greatest(extract(epoch FROM (now() - COALESCE(v.created_at, now() - interval '10 years'))) / 86400.0, 0) / 45.0)
-              + 0.30 * ((v.sale_status = 'available' OR v.auction_status IN ('active', 'live')) IS TRUE)::int
+              + 0.30 * ((v.sale_status = 'available' OR v.auction_status IN ('active', 'live')) IS TRUE
+                        AND v.status IS DISTINCT FROM 'merged' AND v.status IS DISTINCT FROM 'duplicate'
+                        AND v.status IS DISTINCT FROM 'rejected' AND v.status IS DISTINCT FROM 'archived'
+                        AND v.status IS DISTINCT FROM 'inactive')::int
               + 0.10 * ((v.vin IS NOT NULL)::int + (COALESCE(v.sale_price, v.asking_price, v.current_value) IS NOT NULL)::int
                         + (v.mileage IS NOT NULL)::int + (v.canonical_body_style IS NOT NULL)::int) / 4.0
               + 0.10 * least(ln(1 + greatest(COALESCE(v.bat_view_count, v.view_count, 0), 0)) / ln(50001.0), 1)
