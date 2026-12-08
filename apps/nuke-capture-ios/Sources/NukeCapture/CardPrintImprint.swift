@@ -375,20 +375,32 @@ struct CardArtPhoto: View {
     let crop: CGRect
     var maxPixel: CGFloat = 1280
     @State private var image: UIImage?
+    @State private var failed = false
 
     var body: some View {
         GeometryReader { g in
             ZStack {
                 Color(.tertiarySystemFill)
-                if let image { drawn(image, in: g.size) } else { Color(.tertiarySystemFill).nukeShimmer() }
+                if let image {
+                    drawn(image, in: g.size)
+                } else if failed {
+                    Image(systemName: "photo.badge.exclamationmark").font(.title2).foregroundStyle(.secondary)
+                        .accessibilityLabel("Photo unavailable")
+                } else {
+                    Color(.tertiarySystemFill).nukeShimmer()
+                }
             }
             .frame(width: g.size.width, height: g.size.height)
             .clipped()
         }
         .task(id: url) {
-            guard let url else { image = nil; return }
+            failed = false
+            guard let url else { image = nil; failed = true; return }
             if let hit = RemoteImageCache.shared.cached(url, maxPixel: maxPixel) { image = hit; return }
-            image = await RemoteImageCache.shared.image(url, maxPixel: maxPixel)
+            image = nil
+            let read = await RemoteImageCache.shared.image(url, maxPixel: maxPixel)
+            guard !Task.isCancelled else { return }
+            image = read; failed = read == nil
         }
         .accessibilityLabel("Photo")
         .accessibilityIdentifier("card-art-photo")
