@@ -15,7 +15,7 @@ UPDATE touches at most --batch rows, so every statement is well under 55 s.
 
 Selecting rows (live cards first): see scripts/card-art/live-card-photos.sql.
 """
-import argparse, concurrent.futures as cf, hashlib, io, json, os, sys, time, urllib.request, uuid
+import argparse, concurrent.futures as cf, hashlib, io, json, os, re, sys, time, urllib.request, uuid
 import numpy as np
 from PIL import Image, ImageOps
 
@@ -158,6 +158,9 @@ def main():
     so = ort.SessionOptions(); so.intra_op_num_threads = max(1, (os.cpu_count() or 2) - 1)
     session = ort.InferenceSession(model_path(), so, providers=["CPUExecutionProvider"])
     rows = [json.loads(l) for l in (open(a.inp) if a.inp else sys.stdin) if l.strip()]
+    if os.path.exists(a.out_sql):  # resume: rows already written to the output are not read again
+        seen = set(re.findall(r"\('([0-9a-f-]{36})'::uuid", open(a.out_sql).read()))
+        rows = [r for r in rows if r["id"] not in seen]
     run = f"frame-{time.strftime('%Y%m%dT%H%M%S', time.gmtime())}-{uuid.uuid4().hex[:6]}"
     print(f"run {run}: {len(rows)} photos", file=sys.stderr)
     done, failed, buf = 0, 0, []
@@ -174,23 +177,35 @@ def main():
             subprocess.run(["psql", os.environ["SUPABASE_DB_URL"], "-v", "ON_ERROR_STOP=1", "-q", "-c", "SET statement_timeout = '50s'", "-c", sql], check=True)
         buf = []
 
-    # downloads in threads, inference on this thread (onnxruntime already uses the cores)
+    # downloads in threads, at most 2 x workers in flight (bounded memory); inference on this thread
+    def handle(r, fu):
+        nonlocal done, failed
+        try:
+            img = ImageOps.exif_transpose(Image.open(io.BytesIO(fu.result()))).convert("RGB")
+            g = judge(detect(session, img), r.get("angle"))
+            g.update(id=r["id"], pixel_width=img.size[0], pixel_height=img.size[1])
+            buf.append(g); done += 1
+        except Exception as e:  # an unreadable photo stays unmeasured (NULL), never guessed
+            failed += 1
+            print(f"skip {r['id']}: {type(e).__name__}: {e}", file=sys.stderr)
+        if len(buf) >= a.batch:
+            flush()
+        if (done + failed) % 250 == 0:
+            print(f"{done} measured, {failed} skipped", file=sys.stderr)
+
     with cf.ThreadPoolExecutor(a.workers) as ex:
-        futs = {ex.submit(fetch, r["image_url"]): r for r in rows}
-        for fu in cf.as_completed(futs):
-            r = futs[fu]
-            try:
-                img = ImageOps.exif_transpose(Image.open(io.BytesIO(fu.result()))).convert("RGB")
-                g = judge(detect(session, img), r.get("angle"))
-                g.update(id=r["id"], pixel_width=img.size[0], pixel_height=img.size[1])
-                buf.append(g); done += 1
-            except Exception as e:  # an unreadable photo stays unmeasured (NULL), never guessed
-                failed += 1
-                print(f"skip {r['id']}: {type(e).__name__}: {e}", file=sys.stderr)
-            if len(buf) >= a.batch:
-                flush()
-            if (done + failed) % 250 == 0:
-                print(f"{done} measured, {failed} skipped", file=sys.stderr)
+        pending, it = {}, iter(rows)
+        while True:
+            while len(pending) < 2 * a.workers:
+                r = next(it, None)
+                if r is None:
+                    break
+                pending[ex.submit(fetch, r["image_url"])] = r
+            if not pending:
+                break
+            finished, _ = cf.wait(pending, return_when=cf.FIRST_COMPLETED)
+            for fu in finished:
+                handle(pending.pop(fu), fu)
     flush()
     print(json.dumps({"run": run, "measured": done, "skipped": failed}))
 
