@@ -58,3 +58,11 @@ Deno.test('fillOnly never overwrites what another source already holds', () => {
   assertEquals(patch.description, 'text');
   assertEquals(columns.includes('year') || columns.includes('vin') || columns.includes('discovery_url'), false);
 });
+
+Deno.test('fillOnly leaves the odometer alone when another source stored a reading', () => {
+  const cand = vehicleColumnsFor(lot(), 'live', 'r');
+  const held = fillOnly({ mileage: 1907, odometer_reading: null }, cand);
+  assertEquals(Object.keys(held.patch).some((c) => c.startsWith('odometer') || c.startsWith('mileage')), false);
+  const empty = fillOnly({ mileage: null, odometer_reading: null }, cand);
+  assertEquals([empty.patch.odometer_reading, empty.patch.odometer_unit, empty.patch.mileage], [32244, 'km', 20035]);
+});
