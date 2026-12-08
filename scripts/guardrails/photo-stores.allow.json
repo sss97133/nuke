@@ -71,6 +71,10 @@
     "scripts/photo-pipeline/subscription_gate_reader.py": {
       "reason": "Subscription gate reader and landing drain driver from #3184/#3246; its pull request says the reader stays off.",
       "approved": "Owner (Skylar), 2026-11-12, in the Claude Code session that opened this pull request: asked whether he approves the existing capture log tables and reader, he answered \"Of course I approve\". No schema_proposals row was filed."
+    },
+    "scripts/card-art/detect-vehicle-frame.py": {
+      "reason": "Frame geometry for the trading card's art gate: vehicle box, people present, shot type and pixel size of a photo, written to the existing vehicle_images row (bbox, which was reserved, plus the columns of migration 20261208215000). No new table, no prompt vocabulary; one open detector (YOLOv8n ONNX) on CPU, no metered key, never the BYOK loop.",
+      "approved": "Owner (Skylar), 2026-12-08, relayed by Grok Bot: asked for per-photo analysis data for the art gate (vehicle bbox, view class, shot type, people_present, pixel size, provenance) on vehicle_images, populated by \"a cheap, batched backfill using an open segmentation or detection model on the box\"; heads-up given in chat. No schema_proposals row was filed."
     }
   }
 }
