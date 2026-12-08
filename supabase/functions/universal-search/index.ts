@@ -812,8 +812,14 @@ Deno.serve(async (req) => {
             if (requestedSource === 'ilike') throw new Error('Vehicle precision search failed; retry the same page');
             console.error('ILIKE query error:', ilikeError.message);
           } else if (ilikeResults?.length || requestedSource === 'ilike') {
-            // The selected ILIKE population now owns continuation as well.
-            vehicles = useCandidates(ilikeResults || [], 'ilike');
+            // The selected ILIKE population now owns continuation as well. Rows the ranked reader already
+            // returned on this first page stay in the page, ahead of the ILIKE rows (their relevance and
+            // rpcRank are untouched): ILIKE matches only make/model/color text, so replacing the ranked page
+            // dropped rows ranked on candidate edges and search_vector ("1975 k10" lost the 1975 Silverado K10).
+            const rankedKept: any[] = firstPage && !requestedSource ? vehicles : [];
+            const keptIds = new Set(rankedKept.map((v: any) => v.id));
+            const ilikeRows = useCandidates(ilikeResults || [], 'ilike');
+            vehicles = [...rankedKept, ...ilikeRows.filter((v: any) => !keptIds.has(v.id))];
           }
         }
 
