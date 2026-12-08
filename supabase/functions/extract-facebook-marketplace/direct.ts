@@ -50,6 +50,10 @@ export interface DirectInput {
   seller_profile_url?: string;
   contact_info?: Record<string, unknown>;
   status?: string;
+  /** When the listing went up on Facebook, if the capture read it (ISO). Integration lands it on the
+   * classified event as metadata.listing_posted_at, the board fold's posted_at — the real listing age,
+   * as opposed to first_seen_at, which is only when Nuke's custody first saw the listing. */
+  posted_at?: string;
   /** Set by withListingFacts: what this input's own text states, with the reader's method. */
   listing_facts?: ListingFacts;
   /** A revisit that saw the listing gone: the evidence, never a sale. removed_at is fill-only. */

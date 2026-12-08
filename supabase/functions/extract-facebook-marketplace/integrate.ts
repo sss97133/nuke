@@ -195,7 +195,7 @@ export async function integrateListings(items: DirectInput[], landed: LandedResu
         url: itemUrl(b.facebook_id!), year: b.parsed_year, make: b.parsed_make, model: b.parsed_model,
         price: b.current_price ?? b.price, location: b.location, description: b.description, mileage: b.mileage,
         transmission: b.transmission, color: b.exterior_color, title_status: b.listing_facts?.vehicle?.title_status,
-        body_style: b.listing_facts?.title?.body_style, enrich: false,
+        body_style: b.listing_facts?.title?.body_style, posted_at: b.posted_at ?? null, enrich: false,
       })));
     } catch (e) { r.errors.push(`ingest: ${e instanceof Error ? e.message : String(e)}`); }
     for (const [i, x] of promotable.entries()) {
@@ -243,7 +243,7 @@ export async function integrateListings(items: DirectInput[], landed: LandedResu
       } else if (!promoted.has(x.listingId)) {
         const price = x.body.current_price ?? x.body.price ?? null;
         const landedEvent = await deps.landEvent(deps.supabase, { vehicleId: x.vehicleId, platform: "facebook_marketplace",
-          listingUrl, listingId: x.body.facebook_id, price: typeof price === "number" ? price : null, postedAt: null,
+          listingUrl, listingId: x.body.facebook_id, price: typeof price === "number" ? price : null, postedAt: x.body.posted_at ?? null,
           observedAt: x.observedAt });
         count(landedEvent.event.action);
         if (landedEvent.event.action === "error") r.errors.push(`event ${x.body.facebook_id}: ${landedEvent.event.error}`);
