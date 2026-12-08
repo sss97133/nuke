@@ -119,11 +119,14 @@ enum CardArtGate {
     }
 }
 
-/// The frame geometry of a vehicle's gallery photos, for the gate. Same source, filters and order as the card's photo
-/// reel (ExploreCardReads.photos); nil when the read fails.
+/// The frame geometry of a vehicle's candidate photos, for the gate: the card reel's source, filters and order
+/// (ExploreCardReads.photos), narrowed in the query to measured whole-vehicle photos with no people, at most
+/// `limit` rows, so a card costs one small indexed read. The gate still judges every row. nil when the read fails.
 @MainActor
 enum CardArtReads {
     private static let cache = CoalescingCache<[CardArtGate.Frame]>(ttl: 300, limit: 200)
+
+    static let limit = 12
 
     static func frames(_ vehicleId: String) async -> [CardArtGate.Frame]? {
         let viewer = SupabaseService.currentUserId
@@ -133,10 +136,12 @@ enum CardArtReads {
                 .select(CardArtGate.Frame.columns)
                 .eq("vehicle_id", value: vehicleId))
                 .not("is_sensitive", operator: .is, value: "true")
+                .eq("shot_type", value: "whole_vehicle")
+                .eq("people_present", value: false)
                 .order("is_primary", ascending: false, nullsFirst: false)
                 .order("position", ascending: true, nullsFirst: false)
                 .order("created_at", ascending: true)
-                .limit(ExplorePhotos.cap)
+                .limit(limit)
                 .execute().value
         }
         do {
