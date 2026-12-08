@@ -18,6 +18,8 @@ struct UniversalSearchRequest: Encodable {
     let types: [String]
     /// A later page continues the reader page one selected (the door refuses a source change mid-walk).
     let vehicle_source: String?
+    /// The search scope (for_sale, sold, auction); nil searches everything.
+    var vehicle_scope: String? = nil
 }
 
 struct UniversalSearchHit: Decodable, Identifiable {
@@ -30,6 +32,15 @@ struct UniversalSearchHit: Decodable, Identifiable {
         let state: String?
         let image_count: Int?
         let observation_count: Int?
+        var sale_price: Double? = nil
+        var asking_price: Double? = nil
+        var current_value: Double? = nil
+        var mileage: Double? = nil
+        var body_style: String? = nil
+        /// The listing platform as one code (bat, craigslist, mecum…), for its logo.
+        var source: String? = nil
+        var sale_status: String? = nil
+        var auction_status: String? = nil
     }
     let id: String
     let type: String
@@ -102,12 +113,104 @@ enum UniversalSearch {
     /// One page of vehicle hits for a query, through the door the web uses. Pages after the
     /// first carry the door's `next_offset` and the `vehicle_source` it chose on page one.
     static func vehicles(query: String, limit: Int = pageSize, offset: Int = 0, source: String? = nil,
-                         types: [String] = ["vehicle"]) async throws -> UniversalSearchResponse {
+                         types: [String] = ["vehicle"], scope: VehicleSearchScope = .all) async throws -> UniversalSearchResponse {
         try await SupabaseService.client.functions.invoke(
             "universal-search",
-            options: FunctionInvokeOptions(body: UniversalSearchRequest(query: query, limit: limit, offset: offset, types: types, vehicle_source: source))
+            options: FunctionInvokeOptions(body: UniversalSearchRequest(query: query, limit: limit, offset: offset, types: types,
+                                                                        vehicle_source: source, vehicle_scope: scope.requestValue))
         )
     }
     /// Page one also asks for the actors the door matches by name (organizations and people, first page only).
     static let firstPageTypes = ["vehicle", "organization", "user", "external_identity"]
+}
+
+/// The search bar's scopes. The door filters its ranked page by listing state; "All" asks for everything.
+enum VehicleSearchScope: String, CaseIterable, Identifiable, Hashable {
+    case all, forSale, sold, auctions
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .forSale: return "For Sale"
+        case .sold: return "Sold"
+        case .auctions: return "Auctions"
+        }
+    }
+    var requestValue: String? {
+        switch self {
+        case .all: return nil
+        case .forSale: return "for_sale"
+        case .sold: return "sold"
+        case .auctions: return "auction"
+        }
+    }
+}
+
+/// A search-bar chip: a year, a make or a model the query is pinned to. Chips print before the typed text
+/// in the query the door receives ("1975" "Chevrolet" + "k10" → "1975 Chevrolet k10"), so the door's
+/// year parse and make/model ranking see them in that order.
+enum VehicleSearchToken: Identifiable, Hashable {
+    case year(Int)
+    case make(String)
+    case model(String)
+
+    var id: String {
+        switch self {
+        case .year(let y): return "year:\(y)"
+        case .make(let m): return "make:" + m.lowercased()
+        case .model(let m): return "model:" + m.lowercased()
+        }
+    }
+    var text: String {
+        switch self {
+        case .year(let y): return String(y)
+        case .make(let m), .model(let m): return m
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .year: return "calendar"
+        case .make: return "car"
+        case .model: return "tag"
+        }
+    }
+    /// Year chips first, then make, then model, whatever order they were added in.
+    var order: Int {
+        switch self {
+        case .year: return 0
+        case .make: return 1
+        case .model: return 2
+        }
+    }
+
+    /// The query the door receives: the chips in year/make/model order, then the typed text.
+    static func query(tokens: [VehicleSearchToken], text: String) -> String {
+        let chips = tokens.sorted { $0.order < $1.order }.map(\.text)
+        return (chips + [text.trimmingCharacters(in: .whitespaces)])
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    /// Chips to offer for the current text and results: a leading model year, then the makes and models
+    /// that lead the ranked results (in result order), minus chips already in the bar.
+    static func suggestions(text: String, tokens: [VehicleSearchToken], rows: [VehicleHeaderRow], limit: Int = 4) -> [VehicleSearchToken] {
+        var out: [VehicleSearchToken] = []
+        var seen = Set(tokens.map(\.id))
+        func add(_ t: VehicleSearchToken) {
+            guard out.count < limit, seen.insert(t.id).inserted else { return }
+            out.append(t)
+        }
+        let first = text.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? ""
+        if first.count == 4, let y = Int(first), (1886...2030).contains(y), !tokens.contains(where: { if case .year = $0 { return true } else { return false } }) {
+            add(.year(y))
+        }
+        let hasMake = tokens.contains { if case .make = $0 { return true } else { return false } }
+        let hasModel = tokens.contains { if case .model = $0 { return true } else { return false } }
+        for row in rows.prefix(40) {
+            if !hasMake, let make = row.make?.trimmingCharacters(in: .whitespaces), !make.isEmpty { add(.make(make)) }
+            if !hasModel, let model = row.model?.trimmingCharacters(in: .whitespaces), !model.isEmpty, model.count <= 24 { add(.model(model)) }
+            if out.count >= limit { break }
+        }
+        return out
+    }
 }
