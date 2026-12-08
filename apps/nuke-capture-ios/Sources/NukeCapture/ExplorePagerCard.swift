@@ -214,7 +214,7 @@ struct ExplorePagerCard: View {
     /// The printed face (vehicle_card_face: the frame the rule picked, the headline number, the stats).
     @State private var face: CardFace?
     /// "rule" (the frame card_frames picks), a frame's key pinned for every car, or "classic" (the 4:3 card).
-    @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.rule
+    @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.standard
     @State private var showFrames = false
     @Environment(\.openURL) private var openURL
     @AppStorage(ExploreSignalLog.uploadFlagKey) private var signalUpload = true

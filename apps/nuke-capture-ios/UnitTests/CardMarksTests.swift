@@ -205,7 +205,8 @@ final class CardZoneRoutingTests: XCTestCase {
             .appendingPathComponent("../Sources/NukeCapture/TradingCard.swift").standardized
         let src = try String(contentsOf: url, encoding: .utf8)
         let names: [TradingCardFrame: String] = [.creature: "CreatureFrame", .battle: "BattleFrame", .stages: "StagesFrame",
-                                                 .tech: "TechFrame", .house: "HouseFrame", .arcane: "ArcaneFrame"]
+                                                 .tech: "TechFrame", .house: "HouseFrame", .arcane: "ArcaneFrame",
+                                                 .graded: "GradedFrame"]
         let doors: [String: CardZoneKey] = ["k.name(": .name, "k.price(": .move, "k.clock(": .move2, "k.source(": .source,
                                             "k.sourceMark(": .source, "k.built(": .set, "k.stateMark(": .state,
                                             "k.analysis(": .analysis, "k.makeMark(": .make, "k.window(": .art,

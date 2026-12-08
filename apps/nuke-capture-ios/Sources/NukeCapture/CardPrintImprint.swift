@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import CoreImage.CIFilterBuiltins
 
 /// A design credit belongs to a particular revision of the frame. A physical copy
 /// additionally belongs to one vehicle, frame and issuer receipt.
@@ -88,21 +90,132 @@ struct CardImprintLayout {
     }
 }
 
-/// The clear holder: Liquid Glass with one highlight edge. The glass is the only surface; its depth is the material's.
+/// The holder: a thick, rigid block of clear acrylic, not a soft case. The outer edge is bevelled (a bright facet, a dark
+/// step, a second facet), the block lifts off the screen on a hard shadow, and its face is barely tinted so the card
+/// reads through it. The glare across the face is drawn over the card by CardSlabGlare.
 struct CardSlab: View {
     let radius: CGFloat
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         ZStack {
-            if #available(iOS 26, *) {
-                Color.clear.glassEffect(Glass.clear, in: shape)
-            } else {
-                shape.fill(.ultraThinMaterial)
+            // The block's body: what it does to the screen behind it, and the light it gathers at the top.
+            shape.fill(Color.black.opacity(0.34))
+                .shadow(color: .black.opacity(0.55), radius: 1.5, y: 2)  // native-first-allow: graded slab (acrylic block sits on the glass)
+                .shadow(color: .black.opacity(0.5), radius: 12, y: 12)  // native-first-allow: graded slab (acrylic block sits on the glass)
+            shape.fill(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.06), .white.opacity(0.035), .white.opacity(0.12)],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing))
+            // The bevel: a dark outer hairline (it holds the edge on a light screen), the bright facet, a step, the second facet.
+            shape.strokeBorder(Color.black.opacity(0.5), lineWidth: 0.5)
+            shape.inset(by: 0.5).strokeBorder(LinearGradient(colors: [.white.opacity(0.92), .white.opacity(0.35), .white.opacity(0.62)],
+                                                            startPoint: .top, endPoint: .bottom), lineWidth: 1.25)
+            shape.inset(by: 1.75).strokeBorder(Color.black.opacity(0.32), lineWidth: 1)
+            shape.inset(by: 2.75).strokeBorder(Color.white.opacity(0.24), lineWidth: 1)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The light on the acrylic's face, over everything it holds: one long diagonal streak and a fainter second one.
+struct CardSlabGlare: View {
+    let radius: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(LinearGradient(stops: [
+                .init(color: .clear, location: 0.24), .init(color: .white.opacity(0.13), location: 0.30),
+                .init(color: .white.opacity(0.03), location: 0.38), .init(color: .clear, location: 0.45),
+                .init(color: .clear, location: 0.70), .init(color: .white.opacity(0.07), location: 0.75),
+                .init(color: .clear, location: 0.80)
+            ], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The graded slab's measures, in millimetres on the 63 x 88 box: the acrylic rim, the label insert across the top, the
+/// acrylic between label and well, and the well the card sits in (its gap and the inner edge of the block).
+enum GradedSlabLayout {
+    static let rim: CGFloat = 1.9
+    static let labelHeight: CGFloat = 16.5
+    static let gap: CGFloat = 1.7
+    static let wellPad: CGFloat = 1.1
+    static let wellRadius: CGFloat = 1.9
+    static let cardRadius: CGFloat = 1.4
+    static let radius: CGFloat = 2.6
+
+    /// The card in the well, in millimetres.
+    static var card: CGSize {
+        CGSize(width: 63 - 2 * rim - 2 * wellPad, height: 88 - 2 * rim - labelHeight - gap - 2 * wellPad)
+    }
+}
+
+/// What the graded slab's label prints, kept pure so tests hold it to "no datum twice".
+enum GradedSlab {
+    static var gold: LinearGradient { LinearGradient(colors: [CardInk.goldHi, CardInk.gold, CardInk.goldLo], startPoint: .top, endPoint: .bottom) }
+    static let labelTop = CardInk.night.mix(with: .white, by: 0.07)
+    static let labelBottom = CardInk.night
+
+    /// The identity line over the model: the year and the make, once ("1979 · PORSCHE"); nil when the row has neither.
+    static func identityLine(year: String?, make: String?) -> String? {
+        NukeDisplay.joined([year, NukeDisplay.text(make)?.uppercased()])
+    }
+
+    /// Up to two of the record's specs for the label's one secondary line: miles first, then the gearbox, the engine, the
+    /// colour. A spec whose words the model line already prints ("7-Speed" in the name) is left off, never printed twice.
+    static func specs(_ stats: [CardFace.Stat], name: String) -> [CardFace.Stat] {
+        let printed = name.lowercased()
+        let order = ["Miles", "Trans", "Engine", "Color"]
+        return order.compactMap { label in stats.first { $0.label == label } }
+            .filter { s in
+                guard !TradingCardPrint.placeholder(s.value) else { return false }
+                let lead = s.value.split(separator: " ").first.map { $0.lowercased() } ?? ""
+                return lead.count < 3 || !printed.contains(lead)
             }
-            shape.fill(LinearGradient(colors: [.white.opacity(0.10), .clear], startPoint: .top, endPoint: .center))
-            shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.08), .white.opacity(0.28)],
-                                              startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.75)
+            .prefix(2).map { $0 }
+    }
+
+    /// A spec as the label prints it: miles carry their unit, everything else is the record's words.
+    static func specText(_ s: CardFace.Stat) -> String {
+        s.label == "Miles" ? "\(s.value) mi" : s.value
+    }
+
+    /// The certificate number: the vehicle id's first eight characters, as the slab prints it and its barcode carries it.
+    static func cert(_ id: UUID?) -> String? {
+        id.map { String($0.uuidString.prefix(8)).uppercased() }
+    }
+
+    private static let context = CIContext(options: [.useSoftwareRenderer: false])
+    private static let cache = NSCache<NSString, UIImage>()
+
+    /// A Code 128 barcode of `text`: the bars opaque, the space clear, so the label tints it.
+    static func barcode(_ text: String) -> UIImage? {
+        if let hit = cache.object(forKey: text as NSString) { return hit }
+        let f = CIFilter.code128BarcodeGenerator()
+        f.message = Data(text.utf8)
+        f.quietSpace = 0
+        guard let bars = f.outputImage?.applyingFilter("CIColorInvert").applyingFilter("CIMaskToAlpha"),
+              let cg = context.createCGImage(bars, from: bars.extent) else { return nil }
+        let image = UIImage(cgImage: cg)
+        cache.setObject(image, forKey: text as NSString)
+        return image
+    }
+}
+
+/// The well the card sits in: a recess cut into the block, dark where its top wall falls away and lit along its
+/// bottom lip, with the block's inner edge visible all round.
+struct GradedSlabWell: View {
+    let radius: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack {
+            shape.fill(Color.black.opacity(0.28))
+            shape.strokeBorder(LinearGradient(colors: [.black.opacity(0.9), .white.opacity(0.12), .white.opacity(0.5)],
+                                              startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            shape.inset(by: 1).strokeBorder(LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .center),
+                                            lineWidth: 2)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
