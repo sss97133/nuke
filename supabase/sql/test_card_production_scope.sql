@@ -118,6 +118,11 @@ GRANT SELECT ON public.card_frames,public.card_number_state,public.card_number_f
 
 \ir ../migrations/20261204143000_card_cohort_dress_cabinet_fold.sql
 \ir ../migrations/20261204161000_card_cohort_watchers_change.sql
+-- Production's fold is the 20261204203500 body (720-hour ask window). Load only
+-- that function; the rest of the file needs cron and the classified board.
+\set live_fold `sed -n '/^CREATE OR REPLACE FUNCTION public.card_cohort_fold_run(/,/^\$function\$$/p' supabase/migrations/20261204203500_card_cabinets_and_county.sql`
+:live_fold
+;
 -- Existing feed owner starts with its normal production-free LX row. Simulate
 -- the retained, incorrectly counted row as the newest result, preserving all
 -- nonproduction score inputs so the changed-basis predicate is decisive.
