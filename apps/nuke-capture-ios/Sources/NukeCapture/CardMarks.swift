@@ -312,7 +312,7 @@ extension CardKit {
         return zone("source", HStack(spacing: mm(0.6)) {
             if let prefix { Text(prefix).lineLimit(1) }
             if let url = print.item.sourceLogoURL {
-                NukeSourceLogo(url: url, name: name, height: mm(height), plainFallback: true)
+                NukeSourceLogo(url: url, name: name, height: mm(height), plainFallback: true, bare: true)
             } else {
                 Text(uppercased ? name.uppercased() : name).lineLimit(1)
             }

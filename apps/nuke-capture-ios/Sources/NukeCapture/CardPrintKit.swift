@@ -153,9 +153,19 @@ extension CardKit {
     /// The art window: the photos sized and clipped, sunk under the frame with shaded edges and a keyline.
     func window(_ art: AnyView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> some View {
         art.frame(width: mm(w), height: mm(h)).clipped()
-            .overlay(CardWindowShade(u: u).allowsHitTesting(false))
-            .overlay(Rectangle().strokeBorder(CardInk.black.opacity(0.8), lineWidth: max(0.6, 0.15 * u)).allowsHitTesting(false))
+            .overlay(windowEdge())
             .offset(x: mm(x), y: mm(y))
+    }
+
+    /// The art window's one edge: a hairline where the window is cut in the card. No bevel, no shade, no second stroke.
+    func windowEdge() -> some View {
+        Rectangle().strokeBorder(CardInk.black.opacity(0.35), lineWidth: max(0.5, 0.1 * u)).allowsHitTesting(false)
+    }
+
+    /// A tonal zone: a step of the card's own ink or stock, printed with tooth. It has no stroke and no bevel; it is
+    /// read by its tone, not by an edge.
+    func tone<S: Shape>(_ shape: S, _ fill: Color, seed: Float = 1) -> some View {
+        shape.fill(fill).printInk(self, mottle: 0.02, tooth: 0.06, seed: seed)
     }
 
     /// A metal frame around a window: `band` mm of brushed metal outside the art's box.
@@ -215,9 +225,6 @@ struct CardVarnish: View {
                            startRadius: 20 * u, endRadius: 52 * u)
             RoundedRectangle(cornerRadius: 3.2 * u, style: .continuous)
                 .strokeBorder(CardInk.core.opacity(dark ? 0.55 : 0.9), lineWidth: max(0.6, 0.22 * u))
-            RoundedRectangle(cornerRadius: 3.2 * u, style: .continuous)
-                .inset(by: 0.22 * u)
-                .strokeBorder(Color.black.opacity(0.12), lineWidth: 0.5)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -238,7 +245,6 @@ struct CardSetMark: View {
                     .foregroundStyle(CardInk.black)
                     .frame(width: k.mm(size), height: k.mm(size))
                     .background(CardInk.paper, in: badge)
-                    .overlay { badge.strokeBorder(CardInk.black.opacity(0.85), lineWidth: 0.6) }
                     .accessibilityLabel(Text(cohort.cabinetLabel))
             }
             if let tier = k.print.productionTier {
@@ -247,8 +253,6 @@ struct CardSetMark: View {
                 // The evidence panel remains a door for family references at compact sizes.
                 Image(systemName: "info.circle")
                     .font(.system(size: max(8, k.mm(size * 0.9)), weight: .semibold))
-                    .foregroundStyle(CardInk.silverHi)
-                    .background(CardInk.black, in: Circle())
                     .accessibilityLabel(Text("Production sources"))
             }
         }
