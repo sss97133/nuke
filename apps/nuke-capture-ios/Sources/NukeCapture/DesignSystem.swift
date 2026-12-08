@@ -183,9 +183,42 @@ extension View {
     /// Shimmer for a loading placeholder.
     func nukeShimmer() -> some View { modifier(NukeShimmer()) }
 
-    /// The standard card surface: soft fill, one corner radius, no hard edges.
+    /// The standard card surface: one corner radius, no hard edges. A soft fill by default; Liquid Glass on a
+    /// screen that sets `nukeSurfaceStyle` to `.glass`, so every card on that screen changes through this one
+    /// helper and none is restyled on its own.
     func nukeSurface(radius: CGFloat = NukeRadius.card) -> some View {
-        background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        modifier(NukeSurface(radius: radius))
+    }
+}
+
+/// How `nukeSurface` (and so `nukeCard`) draws on a screen.
+enum NukeSurfaceStyle: Equatable { case filled, glass }
+
+private struct NukeSurfaceStyleKey: EnvironmentKey {
+    static let defaultValue = NukeSurfaceStyle.filled
+}
+
+extension EnvironmentValues {
+    var nukeSurfaceStyle: NukeSurfaceStyle {
+        get { self[NukeSurfaceStyleKey.self] }
+        set { self[NukeSurfaceStyleKey.self] = newValue }
+    }
+}
+
+private struct NukeSurface: ViewModifier {
+    @Environment(\.nukeSurfaceStyle) private var style
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .filled:
+            content.background(Color(.secondarySystemGroupedBackground),
+                               in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        case .glass:
+            // The same glass the app's other controls use, in the card's own shape. Depth is the material's:
+            // no shadow is attached.
+            content.glassEffect(.regular, in: .rect(cornerRadius: radius))
+        }
     }
 }
 
@@ -374,9 +407,12 @@ struct NukePill: View {
     }
 }
 
-/// A source's hosted mark at pill height on a white rounded rectangle, never a circle: square marks
-/// (BaT's) carry their own white, and cropping them into a white disc cut the mark. VoiceOver reads
-/// the source's name; until the mark loads, or if it never does, the text pill shows instead.
+/// A source's hosted mark at pill height on Liquid Glass shaped to the mark's own bounds, never a
+/// circle: square marks (BaT's) carry their own ground, and cropping them into a white disc cut the
+/// mark. The glass is the mark's only surface — no white card under it and no pill around it; a
+/// selected mark (the filter sheet's source chips) reads through a tint on this same glass.
+/// VoiceOver reads the source's name. Known venue artwork ships with the app and prints on the
+/// first frame.
 struct NukeSourceLogo: View {
     let url: URL
     let name: String
@@ -384,22 +420,96 @@ struct NukeSourceLogo: View {
     var height: CGFloat = 26
     /// Until the file loads (or when it fails) the name prints as plain text in the caller's font, not a pill.
     var plainFallback = false
+    /// Selected state (a filter chip): the mark's own glass takes an accent tint.
+    var prominent = false
+    /// The mark itself is the control (a filter chip): its glass answers the touch.
+    var interactive = false
 
     var body: some View {
-        CachedAsyncImage(url: url, maxPixel: 160) { image in
-            image.resizable().scaledToFit()
-                .frame(height: height)
-                .padding(.horizontal, height * 0.15)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
-        } placeholder: {
-            if plainFallback { Text(name).lineLimit(1) } else { NukePill(text: name) }
+        Group {
+            if let bundled = Self.bundledMark(url: url, name: name) {
+                artwork(Image(uiImage: bundled))
+            } else {
+                CachedAsyncImage(url: url, maxPixel: 160) { image in
+                    artwork(image)
+                } placeholder: {
+                    if plainFallback { Text(name).lineLimit(1) } else { NukePill(text: name) }
+                }
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(name))
     }
+
+    static func bundledMark(url: URL, name: String) -> UIImage? {
+        guard url == VehicleFirstScreen.sourceMarkURL(label: name) else { return nil }
+        let file = url.deletingPathExtension().lastPathComponent
+        switch file {
+        case "bat", "cars-and-bids": return UIImage(named: file + "-listing-mark")
+        default: return UIImage(named: file)
+        }
+    }
+
+    /// The mark's glass: plain Liquid Glass, accent-tinted while the mark is the selected one.
+    private var glass: Glass {
+        var glass = Glass.regular
+        if prominent { glass = glass.tint(Color.accentColor.opacity(0.45)) }
+        if interactive { glass = glass.interactive() }
+        return glass
+    }
+
+    private func artwork(_ image: Image) -> some View {
+        image.resizable().scaledToFit()
+            .frame(height: height)
+            .padding(.horizontal, height * 0.15)
+            .glassEffect(glass, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
+    }
 }
 
 // MARK: Photos
+
+private struct NukePhotoWholeSubjectKey: EnvironmentKey { static let defaultValue = false }
+private struct NukePhotoMatteKey: EnvironmentKey { static let defaultValue: Color? = nil }
+private struct NukePhotoInsetKey: EnvironmentKey { static let defaultValue = EdgeInsets() }
+extension EnvironmentValues {
+    /// Card art (card_zone_doctrine 'art', photo_fit = 'fit'): the whole photo is drawn inside its box, centred, and
+    /// the card stock shows in what is left over. Nothing is cut off the car, whichever way the photo is longer than
+    /// the window. Off (everywhere outside a trading card), a photo fills its box.
+    var nukePhotoWholeSubject: Bool {
+        get { self[NukePhotoWholeSubjectKey.self] }
+        set { self[NukePhotoWholeSubjectKey.self] = newValue }
+    }
+    /// The stock a fitted photo sits on (the card frame's own); nil leaves the photo's plain ground.
+    var nukePhotoMatte: Color? {
+        get { self[NukePhotoMatteKey.self] }
+        set { self[NukePhotoMatteKey.self] = newValue }
+    }
+    /// How far a card frame's own parts reach in over the photo's box (a bevel, a name plate, a slanted foot). A
+    /// whole-subject photo is drawn inside what is left, while its box, and so the stock and the foil printed over
+    /// it, still span the whole window. Zero everywhere else.
+    var nukePhotoInset: EdgeInsets {
+        get { self[NukePhotoInsetKey.self] }
+        set { self[NukePhotoInsetKey.self] = newValue }
+    }
+}
+
+/// Whether a photo is fitted or fills. A photo within `slack` of the box's shape fills it (a hairline of stock on two
+/// sides would read as a misprint, and it loses 3% a side at most); any other photo is fitted whole.
+enum NukePhotoFit {
+    static let slack: CGFloat = 1.06
+
+    /// `shot` and `box` are width over height.
+    static func fits(whole: Bool, shot: CGFloat, box: CGFloat) -> Bool {
+        guard whole, shot > 0, box > 0 else { return false }
+        return shot > box * slack || shot < box / slack
+    }
+
+    /// The part of a box a frame leaves open. An inset that would leave nothing is ignored.
+    static func open(_ size: CGSize, inset: EdgeInsets) -> CGSize {
+        let w = size.width - inset.leading - inset.trailing, h = size.height - inset.top - inset.bottom
+        return w > 1 && h > 1 ? CGSize(width: w, height: h) : size
+    }
+}
 
 /// A cached photo that fills its frame. A failed read is not left shimmering
 /// forever; a later appearance retries it, and a different URL starts fresh.
@@ -408,6 +518,9 @@ struct NukePhoto: View {
     var maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel
     var emptyIcon = "car.side"
     @State private var image: UIImage?
+    @Environment(\.nukePhotoWholeSubject) private var wholeSubject
+    @Environment(\.nukePhotoMatte) private var matte
+    @Environment(\.nukePhotoInset) private var inset
     @State private var loadedURL: URL?
     @State private var failedURL: URL?
 
@@ -439,9 +552,27 @@ struct NukePhoto: View {
                         Image(systemName: emptyIcon).font(.largeTitle).foregroundStyle(.tertiary)
                     }
                 } else if let url, loadedURL == url, let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                        .accessibilityLabel("Photo")
-                        .accessibilityIdentifier("nuke-photo-loaded")
+                    GeometryReader { g in
+                        // What the frame leaves open of the box; the whole box when the photo need not be whole.
+                        let open = wholeSubject ? NukePhotoFit.open(g.size, inset: inset) : g.size
+                        let edges = open == g.size ? EdgeInsets() : inset
+                        let shot = image.size.width / max(image.size.height, 1)
+                        ZStack {
+                            // The card's stock across the whole box, then the photo in the open part of it.
+                            if wholeSubject, let matte { matte }
+                            let box = open.width / max(open.height, 1)
+                            if NukePhotoFit.fits(whole: wholeSubject, shot: shot, box: box) {
+                                Image(uiImage: image).resizable().scaledToFit()
+                                    .frame(width: open.width, height: open.height).padding(edges)
+                            } else {
+                                Image(uiImage: image).resizable().scaledToFill()
+                                    .frame(width: open.width, height: open.height).clipped().padding(edges)
+                            }
+                        }
+                        .frame(width: g.size.width, height: g.size.height)
+                    }
+                    .accessibilityLabel("Photo")
+                    .accessibilityIdentifier("nuke-photo-loaded")
                 } else if url == nil {
                     Image(systemName: emptyIcon).font(.largeTitle).foregroundStyle(.tertiary)
                 } else if failedURL == url {
@@ -541,6 +672,7 @@ struct NukeVehicleCard<Footer: View>: View {
     /// When either is set, the shown title drops a leading year and make (`NukeDisplay.modelTitle`).
     var year: Int? = nil
     var make: String? = nil
+    var model: String? = nil
     var detail: String? = nil
     var price: NukeCardPrice? = nil
     var badge: NukeCardBadge? = nil
@@ -657,29 +789,45 @@ struct NukeVehicleCard<Footer: View>: View {
         showsIdentity ? NukeDisplay.modelTitle(name, year: year, make: make) : name
     }
 
-    @ViewBuilder private var identityParts: some View {
+    @ViewBuilder private func identityParts(artwork: VehicleIdentityArtwork?) -> some View {
         if let year {
             Text(String(year)).font(size == .searchRecord ? .headline.monospacedDigit() :
                                     size == .feed ? .nukeCardTitle : nameFont)
                 .lineLimit(1).fixedSize(horizontal: true, vertical: false)
         }
         if let make = NukeDisplay.text(make) {
-            MakeIdentityView(make: make, height: size == .feed || size == .board || size == .searchRecord ? 20 : 16,
-                             maxWidth: size == .searchResult ? 96 : 140)
+            MakeIdentityView(make: make, year: year, height: size == .feed || size == .board || size == .searchRecord ? 20 : 16,
+                             maxWidth: size == .searchResult ? 96 : 140, artwork: artwork?.make,
+                             allowsBundledFallback: artwork?.allowsBundledMake ?? true)
         }
     }
 
-    private var nameBlock: some View {
+    @ViewBuilder private var nameBlock: some View {
+        if let year, let make = NukeDisplay.text(make), let model = NukeDisplay.text(model) {
+            if let vehicleId {
+                VehicleIdentityArtworkReader(subject: .init(vehicleID: vehicleId, year: year, make: make, model: model),
+                                             batch: true) { artwork in
+                    nameBlock(artwork: artwork)
+                }
+            } else {
+                nameBlock(artwork: .catalogue(year: year, make: make, model: model))
+            }
+        } else {
+            nameBlock(artwork: .textOnly)
+        }
+    }
+
+    private func nameBlock(artwork: VehicleIdentityArtwork?) -> some View {
         VStack(alignment: .leading, spacing: size == .tile || size == .searchRecord ? 2 : NukeSpace.xs) {
             if showsIdentity {
                 Group {
                     if expandsIdentity || size == .searchResult || size == .searchRecord {
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: NukeSpace.sm) { identityParts }.fixedSize()
-                            VStack(alignment: .leading, spacing: 2) { identityParts }
+                            HStack(spacing: NukeSpace.sm) { identityParts(artwork: artwork) }.fixedSize()
+                            VStack(alignment: .leading, spacing: 2) { identityParts(artwork: artwork) }
                         }
                     } else {
-                        HStack(alignment: .center, spacing: NukeSpace.sm) { identityParts }
+                        HStack(alignment: .center, spacing: NukeSpace.sm) { identityParts(artwork: artwork) }
                     }
                 }
                 .accessibilityHidden(true)
@@ -687,7 +835,14 @@ struct NukeVehicleCard<Footer: View>: View {
             // A Text, so VoiceOver and UI tests that look up staticTexts[name] find it. When the identity line
             // already shows the year and make, the title shows only the rest (model and trim) and VoiceOver
             // still reads the whole name.
-            Text(shownName)
+            Group {
+                if let model, let mark = artwork?.model {
+                    VehicleModelIdentityView(model: model, artwork: mark, height: size == .searchRecord ? 32 : 20,
+                                             maxWidth: size == .searchResult ? 145 : 200, title: shownName)
+                } else {
+                    Text(shownName)
+                }
+            }
                 .font(nameFont)
                 .foregroundStyle(.primary)
                 .lineLimit(expandsIdentity || size == .searchResult || size == .searchRecord ? nil : 2)
@@ -724,11 +879,11 @@ private struct NukeOpenTap: ViewModifier {
 
 extension NukeVehicleCard where Footer == EmptyView {
     init(size: NukeVehicleCardSize, photoURL: URL? = nil, maxPixel: CGFloat? = nil, name: String,
-         year: Int? = nil, make: String? = nil, detail: String? = nil, price: NukeCardPrice? = nil,
+         year: Int? = nil, make: String? = nil, model: String? = nil, detail: String? = nil, price: NukeCardPrice? = nil,
          badge: NukeCardBadge? = nil, vehicleId: String? = nil, live: Double? = nil, showsChevron: Bool = false,
          media: AnyView? = nil) {
         // No closure parameter here, so a trailing closure always means the footer.
-        self.init(size: size, photoURL: photoURL, maxPixel: maxPixel, name: name, year: year, make: make,
+        self.init(size: size, photoURL: photoURL, maxPixel: maxPixel, name: name, year: year, make: make, model: model,
                   detail: detail, price: price, badge: badge, vehicleId: vehicleId, live: live,
                   showsChevron: showsChevron, media: media,
                   onOpen: nil, footer: { EmptyView() })
@@ -882,3 +1037,4 @@ struct NukeTileGridSkeleton: View {
         .accessibilityLabel(message)
     }
 }
+

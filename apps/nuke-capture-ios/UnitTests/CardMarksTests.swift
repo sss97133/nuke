@@ -209,7 +209,11 @@ final class CardZoneRoutingTests: XCTestCase {
         let doors: [String: CardZoneKey] = ["k.name(": .name, "k.price(": .move, "k.clock(": .move2, "k.source(": .source,
                                             "k.sourceMark(": .source, "k.built(": .set, "k.stateMark(": .state,
                                             "k.analysis(": .analysis, "k.makeMark(": .make, "k.window(": .art,
-                                            "CardFace.zone(of:": .bar, "k.facts(": .seller]
+                                            "CardFace.zone(of:": .bar, "k.facts(": .seller,
+                                            // The drawn frames' shared doors (TradingCard.swift, "What the four drawn
+                                            // frames share"): the state plate, the band block, the compact bar, the art.
+                                            "CardStatePlate(": .state, "k.bandBlock(": .analysis, "k.compactBar(": .analysis,
+                                            "k.flexWindow(": .art]
         for (frame, name) in names {
             guard let start = src.range(of: "private struct \(name): View") else { XCTFail("no \(name)"); continue }
             let rest = src[start.upperBound...]

@@ -10,8 +10,6 @@ name: Image Perceptual Hash
 #   gh workflow run image-perceptual-hash.yml -f vehicles=1
 
 on:
-  schedule:
-    - cron: '5 * * * *'
   workflow_dispatch:
     inputs:
       vehicles:

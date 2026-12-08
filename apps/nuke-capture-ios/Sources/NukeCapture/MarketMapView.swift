@@ -16,7 +16,25 @@ struct MarketMapView: View {
     @Binding var selectedZIP: String?
     let searchingArea: Bool
     let searchAll: () -> Void
-    var body: some View { CountyZIPDrill(query: $query, selectedZIP: $selectedZIP, searchingArea: searchingArea, searchAll: searchAll) }
+    @Binding var listingScope: MapListingQuery
+    let listingSubmission: Int
+
+    private var typedZIP: String? { CountyLocationRow.zip(query) }
+
+    var body: some View {
+        if selectedZIP != nil || (typedZIP != nil && listingScope == MapListingQuery()) {
+            CountyZIPDrill(query: $query, selectedZIP: $selectedZIP, searchingArea: searchingArea, searchAll: searchAll,
+                           showListings: { zip in
+                               if listingScope.zip != zip { listingScope.selectZIP(zip) }
+                               selectedZIP = nil; query = ""
+                           })
+                .onAppear { if selectedZIP == nil, let typedZIP, CountyEvidenceSummary.zipCounties[typedZIP] != nil { selectedZIP = typedZIP } }
+        } else {
+            ListingMapView(scope: $listingScope, submission: listingSubmission) { zip in
+                query = zip; selectedZIP = zip
+            }
+        }
+    }
 }
 
 // County-tagged public observations are a different grain from the map snapshot.
@@ -903,6 +921,7 @@ struct CountyZIPDrill: View {
     @Binding var selectedZIP: String?
     let searchingArea: Bool
     let searchAll: () -> Void
+    let showListings: (String) -> Void
     @State private var showInfo = false
     @State private var inspectingSearchMap = false
     @State private var showGaps = false
@@ -1013,10 +1032,12 @@ struct CountyZIPDrill: View {
         return MKMapRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
     }
 
-    init(query: Binding<String>, selectedZIP: Binding<String?>, searchingArea: Bool, searchAll: @escaping () -> Void) {
+    init(query: Binding<String>, selectedZIP: Binding<String?>, searchingArea: Bool, searchAll: @escaping () -> Void,
+         showListings: @escaping (String) -> Void) {
         _selectedZIP = selectedZIP
         self.searchingArea = searchingArea
         self.searchAll = searchAll
+        self.showListings = showListings
         _query = query
         #if DEBUG
         if let fips = ProcessInfo.processInfo.environment["NUKE_DEBUG_COUNTY"] {
@@ -1158,6 +1179,7 @@ struct CountyZIPDrill: View {
             }
         }
         .task {
+            if searchingArea, CountyLocationRow.zip(query) != nil { searchZIP() }
             #if DEBUG
             if focus == nil, let fips = ProcessInfo.processInfo.environment["NUKE_DEBUG_COUNTY"],
                let boundary = try? await Task.detached(priority: .userInitiated, operation: { try CountyZIPGeometry.county(fips) }).value {
@@ -1292,6 +1314,7 @@ struct CountyZIPDrill: View {
                 Button { showGaps = true } label: { Label("Location coverage", systemImage: "info.circle") }
             }
             if let zip = selectedZIP {
+                Button("Seller listings in ZIP \(zip)", systemImage: "car.2") { showListings(zip) }
                 Button("Clear ZIP \(zip)", systemImage: "xmark") {
                     requestedZIP = nil
                     selectedZIP = nil
@@ -1481,6 +1504,8 @@ struct CountyZIPDrill: View {
 }
 
 struct MapDateWindowPicker: View {
+    enum Clock { case auctionClose, sellerPosted }
+    let clock: Clock
     @Binding var window: MapObservationWindow
     let earliest: Date?
     let latest: Date?
@@ -1492,7 +1517,8 @@ struct MapDateWindowPicker: View {
 
     private enum Bound: String { case from = "From", through = "Through" }
 
-    init(window: Binding<MapObservationWindow>, earliest: Date?, latest: Date?, undatedRecords: Int?) {
+    init(window: Binding<MapObservationWindow>, earliest: Date?, latest: Date?, undatedRecords: Int?, clock: Clock = .auctionClose) {
+        self.clock = clock
         _window = window
         self.earliest = earliest
         self.latest = latest
@@ -1530,7 +1556,7 @@ struct MapDateWindowPicker: View {
                         dismiss()
                     }.disabled(end < start)
                 } header: { Text("Any time interval") }
-                if let earliest, let latest {
+                if clock == .auctionClose, let earliest, let latest {
                     Section("Matched auction close dates · UTC") {
                         Text("\(AuctionLocationClock.label(earliest)) – \(AuctionLocationClock.label(latest))")
                         Text("Filters the close date of the auction matched to each location source. A close does not establish a sale.")
@@ -1538,14 +1564,15 @@ struct MapDateWindowPicker: View {
                     }
                 }
                 Section {
-                    Text(undatedRecords.map { "\($0.formatted()) location records have no matched auction close date. All time includes them." }
-                         ?? "All time includes vehicles without a matched auction close date.")
+                    Text(clock == .sellerPosted ? "Dates follow the seller’s posting date in UTC. All time includes listings without a recorded posting date."
+                         : undatedRecords.map { "\($0.formatted()) location records have no matched auction close date. All time includes them." }
+                           ?? "All time includes vehicles without a matched auction close date.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .environment(\.timeZone, AuctionLocationClock.calendar.timeZone)
             .environment(\.calendar, AuctionLocationClock.calendar)
-            .navigationTitle("Auction dates").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(clock == .sellerPosted ? "Seller posting dates" : "Auction dates").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .onChange(of: start) { _, value in if end < value { end = value } }
         }
@@ -2317,6 +2344,7 @@ struct CountyZIPVehicles: View {
                         NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(evidence.vehicle.primary_image_url, width: 300),
                                         maxPixel: 300,
                                         name: evidence.vehicle.title.isEmpty ? "Vehicle record" : evidence.vehicle.title,
+                                        year: evidence.vehicle.year, make: evidence.vehicle.make, model: evidence.vehicle.model,
                                         detail: evidence.observations.first?.auctionClock.date
                                             .map { "Auction close: \(AuctionLocationClock.label($0)) · UTC" }
                                             ?? "Auction close date unknown",
@@ -2381,6 +2409,8 @@ struct CountyChoropleth: UIViewRepresentable {
     var areaLabels: [ZIPAreaLabel] = []
     var pulses: [ZIPPulseAnnotation] = []
     var drawsAreas = true
+    var listingGeography = false
+    var onUserCamera: ((MKCoordinateRegion) -> Void)? = nil
     var onScaleChange: ((GeographicScale) -> Void)? = nil
     var onViewportChange: ((ZIPMapViewport) -> Void)? = nil
     var onCountyFocus: ((String) -> Void)? = nil
@@ -2431,11 +2461,14 @@ struct CountyChoropleth: UIViewRepresentable {
         private var countyContextIDs: [ObjectIdentifier] = []
         private var reportedViewport: String?
         private var appliedFocus: MKMapRect?
+        private var gestureMoved = false
         init(_ parent: CountyChoropleth) { self.parent = parent }
 
         // Parse the bundled polygons once, off the main thread, then add them.
         func attach(_ map: MKMapView) {
             applyGeometry(map)
+            // Listing geography already supplies the current level's immutable shapes.
+            guard !parent.listingGeography else { return }
             DispatchQueue.global(qos: .userInitiated).async { [weak self, weak map] in
                 let parsed = Self.parseOverlays()
                 DispatchQueue.main.async {
@@ -2471,20 +2504,21 @@ struct CountyChoropleth: UIViewRepresentable {
             // At neighborhood scale keep only readable, separated ZIP names.
             let visible = map.bounds.inset(by: UIEdgeInsets(top: 170, left: 32, bottom: 140, right: 32))
             var occupied: [CGRect] = []
-            let candidates = parent.areaLabels.filter {
-                parent.drawsAreas && parent.counts[$0.zip, default: 0] > 0 &&
-                    ($0.zip == parent.highlighted || map.region.span.longitudeDelta <= 0.35)
+            let center = CGPoint(x: map.bounds.midX, y: map.bounds.midY)
+            let allowsUnselected = parent.listingGeography || map.region.span.longitudeDelta <= 0.35
+            let candidates = parent.areaLabels.compactMap { area -> (area: ZIPAreaLabel, point: CGPoint, distance: CGFloat)? in
+                guard parent.drawsAreas, parent.counts[area.zip, default: 0] > 0,
+                      allowsUnselected || area.zip == parent.highlighted else { return nil }
+                let point = map.convert(area.coordinate, toPointTo: map)
+                guard visible.contains(point) else { return nil }
+                let dx = point.x - center.x, dy = point.y - center.y
+                return (area, point, dx * dx + dy * dy)
             }.sorted {
-                if ($0.zip == parent.highlighted) != ($1.zip == parent.highlighted) { return $0.zip == parent.highlighted }
-                let a = map.convert($0.coordinate, toPointTo: map)
-                let b = map.convert($1.coordinate, toPointTo: map)
-                let center = CGPoint(x: map.bounds.midX, y: map.bounds.midY)
-                return hypot(a.x - center.x, a.y - center.y) < hypot(b.x - center.x, b.y - center.y)
+                if ($0.area.zip == parent.highlighted) != ($1.area.zip == parent.highlighted) { return $0.area.zip == parent.highlighted }
+                return $0.distance < $1.distance
             }
             var labels: [ZIPAreaLabel] = []
-            for area in candidates {
-                let point = map.convert(area.coordinate, toPointTo: map)
-                guard visible.contains(point) else { continue }
+            for (area, point, _) in candidates {
                 let frame = CGRect(x: point.x - 38, y: point.y - 20, width: 76, height: 40)
                 guard !occupied.contains(where: { $0.intersects(frame) }) else { continue }
                 occupied.append(frame); labels.append(area)
@@ -2517,9 +2551,16 @@ struct CountyChoropleth: UIViewRepresentable {
         func applyCountsIfReady(_ map: MKMapView) {
             var groups: [Int: [MKOverlay]] = [:]
             if parent.drawsAreas {
+                // The nationwide cohort spans orders of magnitude. Color by log share of the current
+                // maximum at this level; the labels and drill always show the exact counts.
+                let ceiling = log1p(Double(parent.counts.values.max() ?? 1))
                 for area in overlays {
                     let count = parent.counts[(area as? MKShape)?.title ?? "", default: 0]
-                    if count > 0 { groups[ZIPMapPalette.bin(count), default: []].append(area) }
+                    if count > 0 {
+                        let bin = parent.listingGeography
+                            ? min(3, Int(4 * log1p(Double(count)) / ceiling)) : ZIPMapPalette.bin(count)
+                        groups[bin, default: []].append(area)
+                    }
                 }
             }
             for bin in ZIPMapPalette.labels.indices {
@@ -2590,7 +2631,7 @@ struct CountyChoropleth: UIViewRepresentable {
             view.annotation = area
             view.subviews.forEach { $0.removeFromSuperview() }
             let label = UILabel()
-            label.text = area.zip
+            label.text = parent.listingGeography ? parent.counts[area.zip]?.formatted(.number.notation(.compactName)) : area.zip
             label.font = .monospacedSystemFont(ofSize: 11, weight: .semibold)
             label.textColor = .label; label.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.80)
             label.sizeToFit(); view.frame.size = CGSize(width: label.bounds.width + 8, height: 22)
@@ -2598,7 +2639,9 @@ struct CountyChoropleth: UIViewRepresentable {
             view.displayPriority = .defaultLow
             view.collisionMode = .rectangle
             view.layer.cornerRadius = 5; view.clipsToBounds = true
-            view.accessibilityLabel = "ZIP \(area.zip), \(parent.counts[area.zip, default: 0]) vehicles with location evidence"
+            view.accessibilityLabel = parent.listingGeography
+                ? "\(area.zip), \(parent.counts[area.zip, default: 0]) listed vehicles"
+                : "ZIP \(area.zip), \(parent.counts[area.zip, default: 0]) vehicles with location evidence"
             return view
         }
 
@@ -2610,9 +2653,18 @@ struct CountyChoropleth: UIViewRepresentable {
             }
         }
 
+        func mapViewDidChangeVisibleRegion(_ mapView: MKMapView) {
+            guard parent.onUserCamera != nil, !gestureMoved else { return }
+            gestureMoved = (mapView.subviews.first?.gestureRecognizers ?? []).contains { $0.state == .began || $0.state == .changed }
+        }
+
         func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
             applyLabels(mapView)
-            reportRegion(mapView)
+            if gestureMoved {
+                gestureMoved = false
+                parent.onUserCamera?(mapView.region)
+            }
+            if !parent.listingGeography { reportRegion(mapView) }
         }
 
         private func reportRegion(_ mapView: MKMapView) {
@@ -2660,6 +2712,7 @@ struct CountyChoropleth: UIViewRepresentable {
             let mapPoint = MKMapPoint(map.convert(gr.location(in: map), toCoordinateFrom: map))
             for o in overlays where o.boundingMapRect.contains(mapPoint) {
                 if !parent.drawsAreas { continue }
+                if parent.listingGeography, parent.counts[(o as? MKShape)?.title ?? "", default: 0] == 0 { continue }
                 if (o as? MKShape)?.title?.hasPrefix("county:") == true { continue }
                 if let poly = o as? MKPolygon, Self.contains(poly, mapPoint) {
                     parent.onTap(poly.title ?? ""); return
@@ -2678,7 +2731,7 @@ struct CountyChoropleth: UIViewRepresentable {
             }
         }
 
-        nonisolated private static func contains(_ overlay: MKOverlay, _ point: MKMapPoint) -> Bool {
+        nonisolated static func contains(_ overlay: MKOverlay, _ point: MKMapPoint) -> Bool {
             guard overlay.boundingMapRect.contains(point) else { return false }
             if let polygon = overlay as? MKPolygon { return contains(polygon, point) }
             if let polygons = overlay as? MKMultiPolygon { return polygons.polygons.contains { contains($0, point) } }
@@ -2725,8 +2778,8 @@ struct CountyChoropleth: UIViewRepresentable {
             return r.path?.contains(r.point(for: mp), using: .evenOdd) ?? false
         }
 
-        private static func parseOverlays() -> [MKOverlay] {
-            guard let url = Bundle.main.url(forResource: "us-counties", withExtension: "geojson"),
+        nonisolated static func parseOverlays(resource: String = "us-counties") -> [MKOverlay] {
+            guard let url = Bundle.main.url(forResource: resource, withExtension: "geojson"),
                   let data = try? Data(contentsOf: url),
                   let objs = try? MKGeoJSONDecoder().decode(data) else { return [] }
             var out: [MKOverlay] = []
@@ -2740,7 +2793,7 @@ struct CountyChoropleth: UIViewRepresentable {
             return out
         }
 
-        private static func fipsFromProps(_ data: Data?) -> String {
+        nonisolated private static func fipsFromProps(_ data: Data?) -> String {
             guard let data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let f = obj["fips"] as? String else { return "" }
             return f
@@ -2793,7 +2846,7 @@ struct MakePickerSheet: View {
                         selected = m.label; dismiss()
                     } label: {
                         HStack {
-                            Text(m.label).foregroundStyle(.primary)
+                            MakeIdentityView(make: m.label).markGroundFollowsScheme().foregroundStyle(.primary)
                             Spacer()
                             if showsCounts, let count = m.count {
                                 Text(count.formatted())

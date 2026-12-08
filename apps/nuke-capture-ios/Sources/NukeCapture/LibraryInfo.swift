@@ -72,13 +72,15 @@ struct LibraryInfoView: View {
                     }
                 } else if let review = sourceReview {
                     Section("On-device source read") {
-                        row("Method", review.methodVersion)
                         row("Read", relativeText(review.analyzedAt))
-                        row("Source SHA256", review.inputSHA256)
                         if !review.textLines.isEmpty {
                             ForEach(Array(review.textLines.enumerated()), id: \.offset) { _, text in
-                                Text(text).font(.caption).textSelection(.enabled)
+                                Text(text).font(.body).textSelection(.enabled)
                             }
+                        }
+                        DisclosureGroup("Technical details") {
+                            row("Reading method", review.methodVersion)
+                            row("Source file SHA-256", review.inputSHA256)
                         }
                     }
                 }
@@ -87,18 +89,27 @@ struct LibraryInfoView: View {
                 //    climbed, from a real value. No "in process", no implied progress;
                 //    an empty rung is simply absent.
                 Section("Nuke") {
-                    // Floor rung — true for nearly the whole library (located + dated).
-                    row("Status", asset.location != nil ? "Located · dated" : "Dated")
-
                     if let l = ledger, l.classified {
                         row("Type", l.isVehicle ? "Vehicle / work" : (l.isPersonal ? "Personal" : "Unclassified"))
                         if !l.labels.isEmpty {
                             row("Apple tags", l.labels.prefix(8).joined(separator: ", "))
                         }
-                        if let p = l.phashHex {
-                            row("Identity", String(p.prefix(12)) + "…")
+                        if let record = l.vehicleId, UUID(uuidString: record) != nil {
+                            if localOnly {
+                                row("Vehicle", "Linked record")
+                            } else {
+                                NavigationLink {
+                                    VehicleDetailView(vehicleId: record, embedInNavigationStack: false)
+                                } label: {
+                                    Label("Open linked vehicle", systemImage: "car")
+                                }
+                            }
                         }
-                        if let v = l.vehicleId { row("Vehicle", String(v.prefix(8))) }
+                        if let fingerprint = l.phashHex {
+                            DisclosureGroup("Image fingerprint") {
+                                Text(fingerprint).font(.footnote.monospaced()).textSelection(.enabled)
+                            }
+                        }
                         if let d = l.sessionDate { row("Day", d) }
                         if let a = l.analyzedAt { row("Analyzed", relativeText(a)) }
                     } else if isAnalyzing {
@@ -123,7 +134,9 @@ struct LibraryInfoView: View {
                         if let v = l.cloudBuildPhase { row("Build phase", token(v)) }
                         if let c = l.cloudConfidence { row("Confidence", "\(Int((c * 100).rounded()))%") }
                         if let a = l.cloudAnalyzedAt { row("Read", relativeText(a)) }
-                        if let m = l.cloudAgentModel { row("By", m) }
+                        if let model = l.cloudAgentModel {
+                            DisclosureGroup("Analysis method") { row("Model", model) }
+                        }
                     }
                 } else if showRetainedNarrative && loadingCloud {
                     Section("Read by Nuke") {
@@ -237,7 +250,7 @@ struct LibraryInfoView: View {
         // True EXIF capture time when we have it — the same date the photo is filed under.
         if let exif = ledger?.takenAt { return f.string(from: exif) }
         // Fall back to the device re-add date, honestly tagged (HARD_RULES §7).
-        guard let d = asset.creationDate else { return "—" }
+        guard let d = asset.creationDate else { return "Capture date unknown" }
         return f.string(from: d) + "  (device, unverified)"
     }
 

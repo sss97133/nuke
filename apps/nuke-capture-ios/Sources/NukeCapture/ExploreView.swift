@@ -72,6 +72,8 @@ struct ExploreView: View {
         return ""
     }()
     @State private var mapZIP: String?
+    @State private var mapListingScope = MapListingQuery()
+    @State private var mapListingSubmission = 0
     @State private var mapSearchPresented = false
     @State private var allAreas = false
     @State private var metros: [MarketMetro] = []
@@ -90,6 +92,12 @@ struct ExploreView: View {
     /// Browse rolls its bars away while the person scrolls down the cards and brings them back on the way up
     /// (ExploreFeedView reports the direction through `exploreChromeHidden`).
     @State private var chromeHidden = false
+    /// The rail stands beside Browse's cards on a wide screen (not in a system column) and holds search and the
+    /// filter, so the top bar has nothing left to carry (owner, 2026-12-04: "those controls aint need to be ther").
+    @State private var barInRail = false
+    @State private var searchPresented = false
+    /// Bumped by the rail's filter button; Browse opens its filter sheet on each change.
+    @State private var tuneRequests = 0
     // Landing has two lenses on the SAME market: the metro list (where) and the
     // treemap (what, by volume). Both drill into the cohort terminal.
     @State private var landingMode: LandingMode = {
@@ -123,7 +131,7 @@ struct ExploreView: View {
         let term = query.trimmingCharacters(in: .whitespaces)
         // Keep ZIP entry on the map, including intermediate digits while typing.
         // Vehicle searches still use the established result/cohort destinations.
-        if landingMode == .map && mapZIP != nil && !allAreas { return false }
+        if landingMode == .map && !allAreas { return false }
         if landingMode == .map && !allAreas && !term.isEmpty && term.count <= 10 &&
             term.allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "-" }) { return false }
         return term.count >= 2
@@ -276,8 +284,8 @@ struct ExploreView: View {
                             // Dismissing system search also clears its field. Keep the term
                             // driving the selected ZIP and results until the next edit.
                             if mapSearchPresented { query = text }
-                        }), isPresented: $mapSearchPresented, placement: .toolbar, prompt: "ZIP code or car")
-                        .onSubmit(of: .search) { mapSearchPresented = false }
+                        }), isPresented: $mapSearchPresented, placement: .toolbar, prompt: "State, ZIP or vehicle")
+                        .onSubmit(of: .search) { submitMapSearch() }
                         .searchToolbarBehavior(.minimize)
                         .searchPresentationToolbarBehavior(.avoidHidingContent)
                         .toolbarBackgroundVisibility(.hidden, for: .navigationBar, .tabBar)
@@ -290,7 +298,11 @@ struct ExploreView: View {
                         }
                         .toolbar {
                             if !usesSideRail(geometry) || isSearching {
-                                ToolbarItem(placement: .topBarLeading) { sectionMenu }
+                                if inSystemColumn(geometry) {
+                                    ToolbarItem(placement: .topBarTrailing) { sectionMenu(iconOnly: true) }
+                                } else {
+                                    ToolbarItem(placement: .topBarLeading) { sectionMenu() }
+                                }
                             }
                             // The title stays "Explore" so a pushed page's back button says where it returns; the
                             // slot itself shows nothing (the treemap puts its path there instead).
@@ -304,9 +316,12 @@ struct ExploreView: View {
                     }
                     .navigationTitle("Explore")
                     .navigationBarTitleDisplayMode(.inline)
-                    .searchable(text: $query, placement: .toolbar, prompt: "Search cars: year, make or model")
+                    .searchable(text: $query, isPresented: $searchPresented, placement: .toolbar,
+                                prompt: "Search cars: year, make or model")
                     .searchToolbarBehavior(.minimize)
-                    .toolbarVisibility(chromeHidden && !isSearching ? .hidden : .visible, for: .navigationBar, .tabBar)
+                    .toolbarVisibility((chromeHidden || barInRail) && !isSearching && !searchPresented ? .hidden : .visible,
+                                       for: .navigationBar)
+                    .toolbarVisibility(chromeHidden && !isSearching ? .hidden : .visible, for: .tabBar)
                     .onChange(of: landingMode) { _, _ in chromeHidden = false }
                     .onChange(of: isSearching) { _, _ in chromeHidden = false }
                 }
@@ -326,6 +341,8 @@ struct ExploreView: View {
                 MetroDetailView(metro: m)
             }
             .task(id: landingMode) { if landingMode == .metros { await loadMetros() } }
+            .task { ExploreDebugOrientation.apply() }
+            .task(priority: .utility) { await ListingMapResults.prepareFirstMapVisit() }
             .onChange(of: query) { _, value in
                 if value.isEmpty || (landingMode == .map && CountyLocationRow.zip(value) != nil) { allAreas = false }
             }
@@ -337,6 +354,20 @@ struct ExploreView: View {
                 guard !Task.isCancelled, searchRequests.isCurrent(request) else { return }
                 await search(term, request: request)
             }
+        }
+    }
+
+    private func submitMapSearch() {
+        mapSearchPresented = false
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return }
+        if CountyLocationRow.zip(term) != nil && (mapZIP != nil || mapListingScope == MapListingQuery()) { return }
+        switch MapListingQuery.parse(term, within: mapListingScope) {
+        case .filters(let filters, let namesPlace) where mapZIP == nil || namesPlace:
+            allAreas = false; mapZIP = nil; mapListingScope = filters; mapListingSubmission += 1
+        default:
+            // A selected ZIP retains its original source-qualified vehicle search.
+            if mapZIP == nil { allAreas = true }
         }
     }
 
@@ -361,7 +392,11 @@ struct ExploreView: View {
             }
             .toolbar {
                 if !rail || isSearching {
-                    ToolbarItem(placement: .topBarLeading) { sectionMenu }
+                    if inSystemColumn(geometry) {
+                        ToolbarItem(placement: .topBarTrailing) { sectionMenu(iconOnly: true) }
+                    } else {
+                        ToolbarItem(placement: .topBarLeading) { sectionMenu() }
+                    }
                 }
                 DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
             }
@@ -370,8 +405,9 @@ struct ExploreView: View {
 
     /// The section switcher, the same control in every section: the section's name with a chevron, opening the
     /// five sections. Where the device gives a trailing column (iPhone landscape, iPhone Duo) the rail holds them.
-    private var sectionMenu: some View {
-        let title = Self.sections.first { $0.mode == landingMode }?.title ?? "Explore"
+    private func sectionMenu(iconOnly: Bool = false) -> some View {
+        let current = Self.sections.first { $0.mode == landingMode }
+        let title = current?.title ?? "Explore"
         return Menu {
             Picker("Explore section", selection: Binding(get: { landingMode }, set: selectSection)) {
                 ForEach(Self.sections, id: \.mode) { section in
@@ -379,9 +415,13 @@ struct ExploreView: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
-                Text(title).fontWeight(.semibold)
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+            if iconOnly {
+                Image(systemName: current?.symbol ?? "rectangle.grid.2x2")
+            } else {
+                HStack(spacing: 4) {
+                    Text(title).fontWeight(.semibold)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                }
             }
         }
         .menuIndicator(.hidden)
@@ -398,12 +438,32 @@ struct ExploreView: View {
         landingMode = mode
     }
 
+    /// The system leaves a trailing column for the status items (iPhone on its side, the iPhone Duo).
+    private func inSystemColumn(_ geometry: GeometryProxy) -> Bool { geometry.safeAreaInsets.trailing >= 54 }
+
+    private func railButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("explore.rail." + title)
+    }
+
     /// The rail replaces the menu on a wide landscape screen, and wherever the system leaves a trailing column
     /// (iPhone landscape, the iPhone Duo's status column) that would otherwise stay empty.
     private func usesSideRail(_ geometry: GeometryProxy) -> Bool {
         guard !resultTypeSize.isAccessibilitySize else { return false }
         let size = geometry.size
-        return (size.width >= 600 && size.width > size.height) || geometry.safeAreaInsets.trailing >= 54
+        // A system column (iPhone on its side, the Duo's status column) already holds the status items, the bar's
+        // buttons and the tab bar; a rail there collided with the tab bar (owner's Duo cover, 2026-12-04). The
+        // sections join the bar's glass group in the column instead (sectionMenu, icon form).
+        if inSystemColumn(geometry) { return false }
+        // Upright, only Browse takes the rail (it carries Browse's search and filter, so the bar can go); the map keeps
+        // its bar, whose controls it lays out for an upright screen.
+        return size.width >= 600 && (size.width > size.height || landingMode == .feed)
     }
 
     private var marketLanding: some View {
@@ -412,11 +472,14 @@ struct ExploreView: View {
             // In the system's trailing column the rail costs the content nothing; elsewhere it reserves 58 pt.
             let column = geometry.safeAreaInsets.trailing
             let inColumn = rail && column >= 54
+            let carriesBar = rail && !inColumn && landingMode == .feed
             ZStack(alignment: inColumn ? .bottomTrailing : .trailing) {
                 Group {
                     switch landingMode {
                     case .metros: metroList
-                    case .map: MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas, searchAll: { allAreas = true })
+                    case .map: MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas,
+                                             searchAll: { allAreas = true }, listingScope: $mapListingScope,
+                                             listingSubmission: mapListingSubmission)
                     // The one market treemap: confirmed-sale dollars, makes as glass groups with
                     // their families inside, drilled in place (LedgerMap.swift + GlassTreemap.swift).
                     case .treemap: LedgerMapView()
@@ -434,6 +497,8 @@ struct ExploreView: View {
                     withAnimation(ExploreGlassMotion.curve) { chromeHidden = hidden }
                 }))
                 .padding(.trailing, rail && !inColumn ? 58 : 0)
+                .environment(\.exploreTuneRequests, tuneRequests)
+                .onChange(of: rail) { _, now in if !now { barInRail = false } }
 
                 if rail {
                     ScrollView(.vertical) {
@@ -456,10 +521,17 @@ struct ExploreView: View {
                                 .accessibilityIdentifier("explore.rail." + section.title)
                                 .accessibilityAddTraits(landingMode == section.mode ? .isSelected : [])
                             }
+                            if carriesBar {
+                                Divider().padding(.horizontal, 10).padding(.vertical, 4)
+                                railButton("Search", "magnifyingglass") { searchPresented = true }
+                                railButton("Tune Browse", "line.3.horizontal.decrease") { tuneRequests += 1 }
+                            }
                         }.padding(3)
                     }
                     .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
-                    .frame(width: 50, height: min(geometry.size.height, 226))
+                    .frame(width: 50, height: min(geometry.size.height, carriesBar ? 330 : 226))
+                    .onAppear { barInRail = carriesBar }
+                    .onChange(of: carriesBar) { _, now in barInRail = now }
                     .glassEffect(.regular, in: .capsule)
                     // Centred in the column, at its foot (the status items sit at its head).
                     .offset(x: inColumn ? (column + 50) / 2 : 0)
@@ -903,7 +975,8 @@ struct MetroDetailView: View {
     @ViewBuilder private func makeRow(_ mk: MarketMake) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(mk.make).font(.system(.body, design: .rounded).weight(.semibold)).foregroundStyle(.primary)
+                MakeIdentityView(make: mk.make, height: 24, maxWidth: 180)
+                    .font(.system(.body, design: .rounded).weight(.semibold)).foregroundStyle(.primary)
                 Spacer(minLength: 0)
                 Text(NukeDisplay.count(mk.total_listings, "listing"))
                     .font(.footnote).foregroundStyle(.secondary)
@@ -974,7 +1047,9 @@ extension EnvironmentValues {
     @Entry var exploreChromeHidden: Binding<Bool> = .constant(false)
     /// Set by Explore: puts a term in its search field (a card's make panel searches a make and model).
     @Entry var exploreSearch: ((String) -> Void)? = nil
-    /// The height Browse's scroll shows between its bars; a framed card is never taller than this, so the
-    /// whole card is on screen in any orientation (a wide screen would otherwise size it by width, off the bottom).
-    @Entry var exploreCardMaxHeight: CGFloat? = nil
+    /// The space a Browse card may take: the scroll's visible size between its bars, less the row's margins. The
+    /// card starts at life size inside it and shrinks only to stay whole (ExploreCardSize).
+    @Entry var exploreCardBox: CGSize? = nil
+    /// Changes each time Explore's rail asks Browse to open its filter sheet.
+    @Entry var exploreTuneRequests = 0
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { batchIntegrationArgs, integrateListings, placeRow, sellerKey, type IntegrationDeps } from "./integrate.ts";
+import { batchIntegrationArgs, integrateListings, placeRow, promotedVehicleId, sellerKey, type IntegrationDeps } from "./integrate.ts";
 
 // A minimal PostgREST stand-in: select/eq/is/maybeSingle/insert/update over in-memory rows.
 class Db {
@@ -50,6 +50,7 @@ const at = (b: any) => b.capture?.observed_at ?? "never";
 
 Deno.test("a titled, unlinked listing becomes a vehicle through ingest; its listing, observation and photos follow", async () => {
   const { db, calls, deps } = harness(async (batch) => batch.map(() => ({ status: "created", vehicle_id: "veh-1" })));
+  db.t.vehicles = [{ id: "veh-1", discovery_source: null }];
   listing(db, "L1", "111");
   const item = { mode: "direct", capture, facebook_id: "111", title: "1973 Volkswagen super beetle", price: 2200,
     location: "Example City, XX", seller_name: "A Person", image_url: photo,
@@ -60,13 +61,30 @@ Deno.test("a titled, unlinked listing becomes a vehicle through ingest; its list
   assert.equal(r.vehicles_created, 1);
   assert.deepEqual(calls.ingest[0][0], { url: "https://www.facebook.com/marketplace/item/111/", year: 1973, make: "Volkswagen",
     model: "super beetle", price: 2200, location: "Example City, XX", description: undefined, mileage: undefined,
-    transmission: undefined, color: undefined, title_status: undefined, body_style: undefined, enrich: false });
+    transmission: undefined, color: undefined, title_status: undefined, body_style: undefined, posted_at: null, enrich: false });
   assert.ok(!("seller_name" in calls.ingest[0][0]), "a private seller's name never reaches the public vehicle row");
   assert.equal(db.t.marketplace_listings[0].vehicle_id, "veh-1");
+  assert.equal(db.t.vehicles[0].discovery_source, "facebook_marketplace", "promotion claims the discovery source the feed reads");
   assert.equal(calls.observations[0].vehicleId, "veh-1");
   assert.equal(calls.observations[0].observedAt, capture.observed_at, "the observation carries the capture clock");
   assert.equal(calls.events.length, 0, "ingest lands the new vehicle's listing event itself");
   assert.deepEqual(calls.photos, [{ vehicleId: "veh-1", urls: [photo], observedAt: capture.observed_at }]);
+});
+
+Deno.test("promotion claims discovery_source only where none is recorded; the first discoverer keeps it", async () => {
+  const { db, deps } = harness(async (batch) => batch.map((_, i) => i === 0
+    ? { status: "created", vehicle_id: "veh-a" } : { status: "matched", vehicle_id: "veh-b" }));
+  db.t.vehicles = [{ id: "veh-a", discovery_source: null }, { id: "veh-b", discovery_source: "craigslist" }];
+  listing(db, "DA", "301"); listing(db, "DB", "302");
+  const mk = (fb: string) => ({ mode: "direct", capture, facebook_id: fb, title: "1971 Chevrolet nova" }) as any;
+  const r = await integrateListings([mk("301"), mk("302")], [
+    { facebook_id: "301", listing_id: "DA", vehicle_id: null, listing_landed: true },
+    { facebook_id: "302", listing_id: "DB", vehicle_id: null, listing_landed: true },
+  ], deps, at);
+  assert.equal(r.vehicles_created, 1);
+  assert.equal(r.vehicles_matched, 1);
+  assert.equal(db.t.vehicles[0].discovery_source, "facebook_marketplace");
+  assert.equal(db.t.vehicles[1].discovery_source, "craigslist", "a recorded discovery source is never overwritten");
 });
 
 Deno.test("an already-linked listing lands its listing event at the capture clock; no ingest call", async () => {
@@ -79,7 +97,29 @@ Deno.test("an already-linked listing lands its listing event at the capture cloc
   assert.equal(calls.events[0].listingId, "222");
   assert.equal(calls.events[0].observedAt, capture.observed_at);
   assert.equal(calls.events[0].price, 15000);
+  assert.equal(calls.events[0].postedAt, null, "no source posted time read, none lands");
   assert.equal(calls.photos.length, 0, "a repeat search sighting does not re-copy photos");
+});
+
+Deno.test("the source posted time reaches the classified event and the ingest promotion payload", async () => {
+  const posted = "2026-10-16T14:30:00.000Z";
+  // Already-linked: the event this pass lands carries the listing's real posted time,
+  // so the board fold reads metadata.listing_posted_at instead of collapsing to first_seen_at.
+  const linked = harness(async () => { throw new Error("must not be called"); });
+  listing(linked.db, "L11", "1111", "veh-11");
+  const linkedItem = { mode: "direct", capture, facebook_id: "1111", title: "1970 Chevrolet chevelle", price: 18000,
+    posted_at: posted, agent_context: { session_type: "browser_search_card" } } as any;
+  await integrateListings([linkedItem], [{ facebook_id: "1111", listing_id: "L11", vehicle_id: "veh-11", listing_landed: true }], linked.deps, at);
+  assert.equal(linked.calls.events[0].postedAt, posted);
+
+  // Promoted: ingest lands the new vehicle's event itself, so the posted time rides the
+  // ingest payload (ingest falls back to it when enrichment supplies none).
+  const promoted = harness(async (batch) => batch.map(() => ({ status: "created", vehicle_id: "veh-12" })));
+  listing(promoted.db, "L12", "1212");
+  const promotedItem = { mode: "direct", capture, facebook_id: "1212", title: "1969 Ford mustang", price: 25000,
+    posted_at: posted, agent_context: { session_type: "browser_search_card" } } as any;
+  await integrateListings([promotedItem], [{ facebook_id: "1212", listing_id: "L12", vehicle_id: null, listing_landed: true }], promoted.deps, at);
+  assert.equal(promoted.calls.ingest[0][0].posted_at, posted);
 });
 
 Deno.test("a repeat sighting copies its card photo only when the linked vehicle has none", async () => {
@@ -236,4 +276,57 @@ Deno.test("a saved-items batch integrates like a capture packet: promotion for t
   assert.equal(calls.events.length, 1);
   assert.equal(calls.events[0].listingId, "202");
   assert.equal(db.t.marketplace_listings[0].vehicle_id, "veh-new");
+});
+
+Deno.test("the receipt names the vehicle a created promotion produced, so the direct response carries it", async () => {
+  const { db, deps } = harness(async (batch) => batch.map(() => ({ status: "created", vehicle_id: "veh-new" })));
+  db.t.vehicles = [{ id: "veh-new", discovery_source: null }];
+  listing(db, "P1", "401");
+  const item = { mode: "direct", capture, facebook_id: "401", title: "1973 Volkswagen super beetle",
+    parsed_year: 1973, parsed_make: "Volkswagen", parsed_model: "super beetle" } as any;
+  const r = await integrateListings([item], [{ facebook_id: "401", listing_id: "P1", vehicle_id: null, listing_landed: true }], deps, at);
+  assert.deepEqual(r.promotions, { "401": "veh-new" });
+  // The direct handler's fold: the landing body was assembled before integration ran and said
+  // vehicle_id null; the response must name the vehicle this submission created.
+  const result: any = { vehicle_id: null, integration: r };
+  if (!result.vehicle_id) result.vehicle_id = promotedVehicleId(result.integration, "401");
+  assert.equal(result.vehicle_id, "veh-new");
+});
+
+Deno.test("a matched promotion names the matched vehicle; an already-linked listing is not a promotion", async () => {
+  const { db, deps } = harness(async (batch) => batch.map(() => ({ status: "matched", vehicle_id: "veh-match" })));
+  db.t.vehicles = [{ id: "veh-match", discovery_source: "craigslist" }];
+  listing(db, "P2", "402"); listing(db, "P3", "403", "veh-old");
+  const mk = (fb: string) => ({ mode: "direct", capture, facebook_id: fb, title: "1971 Chevrolet nova",
+    parsed_year: 1971, parsed_make: "Chevrolet", parsed_model: "nova" }) as any;
+  const r = await integrateListings([mk("402"), mk("403")], [
+    { facebook_id: "402", listing_id: "P2", vehicle_id: null, listing_landed: true },
+    { facebook_id: "403", listing_id: "P3", vehicle_id: "veh-old", listing_landed: true },
+  ], deps, at);
+  assert.equal(r.vehicles_matched, 1);
+  assert.equal(r.already_linked, 1);
+  assert.deepEqual(r.promotions, { "402": "veh-match" }, "only this pass's promotion is recorded, keyed by facebook_id");
+  const result: any = { vehicle_id: null, integration: r };
+  if (!result.vehicle_id) result.vehicle_id = promotedVehicleId(result.integration, "402");
+  assert.equal(result.vehicle_id, "veh-match");
+});
+
+Deno.test("no promotion, no vehicle: throttled and rejected listings stay out of the receipt's promotions", async () => {
+  const { db, calls, deps } = harness(async (batch) => batch.map(() => ({ status: "rejected", reason: "quality_gate_reject: score below acceptance threshold" })));
+  listing(db, "P4", "404"); listing(db, "P5", "405");
+  const mk = (fb: string) => ({ mode: "direct", capture, facebook_id: fb, title: "1971 Chevrolet nova",
+    parsed_year: 1971, parsed_make: "Chevrolet", parsed_model: "nova" }) as any;
+  calls.limit = 0;
+  const throttled = await integrateListings([mk("404")], [{ facebook_id: "404", listing_id: "P4", vehicle_id: null, listing_landed: true }], deps, at);
+  assert.equal(throttled.deferred, 1);
+  assert.deepEqual(throttled.promotions, {});
+  assert.equal(promotedVehicleId(throttled, "404"), null);
+  calls.limit = 40;
+  const rejected = await integrateListings([mk("405")], [{ facebook_id: "405", listing_id: "P5", vehicle_id: null, listing_landed: true }], deps, at);
+  assert.equal(rejected.rejected, 1);
+  assert.deepEqual(rejected.promotions, {});
+  const result: any = { vehicle_id: null, integration: rejected };
+  if (!result.vehicle_id) result.vehicle_id = promotedVehicleId(result.integration, "405");
+  assert.equal(result.vehicle_id, null, "the response invents no vehicle the pass did not promote");
+  assert.equal(promotedVehicleId({ error: "integration unavailable" }, "405"), null, "a failed integration pass promotes nothing");
 });

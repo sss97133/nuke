@@ -168,22 +168,22 @@ Install for Claude Code, Cursor and Claude Desktop: [`supabase/functions/mcp-con
 <summary>Daily measurements</summary>
 
 <!-- stats:start -->
-Measured 2026-12-04 06:36 UTC from the live database by [`scripts/data/readme-stats.mjs`](scripts/data/readme-stats.mjs), run daily by [`update-stats.yml`](.github/workflows/update-stats.yml). Rows are planner estimates to three figures; rates are block samples with their n. Read-only. Nothing here is typed by hand.
+Measured 2026-12-08 06:36 UTC from the live database by [`scripts/data/readme-stats.mjs`](scripts/data/readme-stats.mjs), run daily by [`update-stats.yml`](.github/workflows/update-stats.yml). Rows are planner estimates to three figures; rates are block samples with their n. Read-only. Nothing here is typed by hand.
 
 | | Rows | Coverage (sampled) |
 |---|---|---|
-| Auction comments (the auction log) | 25.2M | 95% author keyed to an identity · 8.5% sentiment-scored (n=51,699) |
+| Auction comments (the auction log) | 25.3M | 95% author keyed to an identity · 8.2% sentiment-scored (n=51,126) |
 | Bids | 5.24M |  |
 | Observations (the fact log) | 15.3M |  |
-| Images | 67.7M | 0.6% zone-classified · 0.5% vision-analyzed · 9.0% AI-processed (n=67,057) |
-| Vehicles | 1.53M | 50% active · 30% with a VIN · 79% public (n=31,121) |
+| Images | 68.0M | 0.5% zone-classified · 0.4% vision-analyzed · 8.6% AI-processed (n=66,101) |
+| Vehicles | 1.64M | 50% active · 30% with a VIN · 79% public (n=31,542) |
 | Listings (BaT) | 176K |  |
 | External identities | 1.01M |  |
-| Organizations | 8.44K |  |
+| Organizations | 5.76K |  |
 
-The database describing itself (`v_schema_atlas`, `v_job_health`): 1,963 tables (1,214 non-empty) · 6,813 of 43,801 columns described (16%) · 566 non-empty tables with no foreign key in or out · 5 tables with an undeclared writer in the last 30 days · 180 scheduled jobs active, 56 with a failure in the last 24 h · Postgres 17.6.
+The database describing itself (`v_schema_atlas`, `v_job_health`): 1,990 tables (1,233 non-empty) · 6,828 of 44,038 columns described (16%) · 572 non-empty tables with no foreign key in or out · 5 tables with an undeclared writer in the last 30 days · 164 scheduled jobs active, 4 with a failure in the last 24 h · Postgres 17.6.
 
-The stack registry (`v_stacks`): 66 stacks registered, 65 at status measured · 3 at coverage 0.9 or above · mean coverage 0.18. Coverage is the share of a stack's needs present in the live schema; partial needs do not count.
+The stack registry (`v_stacks`): 66 stacks registered, 65 at status measured · 3 at coverage 0.9 or above · mean coverage 0.16. Coverage is the share of a stack's needs present in the live schema; partial needs do not count.
 
 Invalid indexes in `public`: 0.
 
@@ -196,20 +196,20 @@ Owner-run views in `public` that anon or authenticated can write through, past r
 <summary>Intake and processing rates</summary>
 
 <!-- intake:start -->
-Measured 2026-12-04 06:37 UTC from the live database by [`scripts/data/readme-stats.mjs`](scripts/data/readme-stats.mjs), run daily by [`update-stats.yml`](.github/workflows/update-stats.yml). Rows landed per complete UTC day at each layer. Landed counts are exact; columns marked ≈ scale up a page sample whose n is in the header. Read-only. Nothing here is typed by hand.
+Measured 2026-12-08 06:38 UTC from the live database by [`scripts/data/readme-stats.mjs`](scripts/data/readme-stats.mjs), run daily by [`update-stats.yml`](.github/workflows/update-stats.yml). Rows landed per complete UTC day at each layer. Landed counts are exact; columns marked ≈ scale up a page sample whose n is in the header. Read-only. Nothing here is typed by hand.
 
-| Day (UTC) | Comments landed | Comments sentiment-scored ≈ (1% page sample, n=250,364) | Vehicles landed (BaT / Craigslist) | Images landed | Images vision-analyzed ≈ (0.1% page sample, n=66,769) | BaT lots read by the live pull (latest read per lot, so older days undercount) |
+| Day (UTC) | Comments landed | Comments sentiment-scored ≈ (1% page sample, n=252,561) | Vehicles landed (BaT / Craigslist) | Images landed | Images vision-analyzed ≈ (0.1% page sample, n=68,229) | BaT lots read by the live pull (latest read per lot, so older days undercount) |
 |---|---:|---:|---:|---:|---:|---:|
-| 2026-12-03 | 23,394 | 0 sampled | 4,202 (508 / 1,178) | 143,837 | 0 sampled | 544 |
-| 2026-12-02 | 11,483 | 0 sampled | 4,536 (227 / 934) | 142,920 | 0 sampled | 222 |
+| 2026-12-07 | 0 | 0 sampled | 0 (0 / 0) | 0 | 0 sampled | 0 |
+| 2026-12-06 | 5,402 | 0 sampled | 9,151 (72 / 3,422) | 108,813 | 0 sampled | 667 |
+| 2026-12-05 | 6,102 | 0 sampled | 8,355 (83 / 3,587) | 142,147 | 0 sampled | 66 |
+| 2026-12-04 | 21,496 | 0 sampled | 8,079 (434 / 5,040) | 174,496 | 0 sampled | 71 |
+| 2026-12-03 | 23,394 | 0 sampled | 4,202 (509 / 1,178) | 143,837 | 0 sampled | 56 |
+| 2026-12-02 | 11,483 | 0 sampled | 4,536 (229 / 934) | 142,920 | 0 sampled | 222 |
 | 2026-12-01 | 9,231 | 0 sampled | 5,370 (201 / 774) | 171,423 | 0 sampled | 161 |
-| 2026-11-30 | 7,823 | 0 sampled | 3,955 (136 / 298) | 110,953 | 0 sampled | 150 |
-| 2026-11-29 | 4,523 | 0 sampled | 3,781 (23 / 307) | 102,568 | 0 sampled | 49 |
-| 2026-11-28 | 10,221 | 0 sampled | 4,453 (31 / 348) | 136,645 | 0 sampled | 151 |
-| 2026-11-27 | 13,642 | 0 sampled | 5,570 (66 / 254) | 176,220 | 0 sampled | 329 |
 
-- **Live pull at measurement:** 0 of 932 live BaT lots are more than 2 h past their next scheduled read, and 0 live lots have never been read (`monitored_auctions.next_poll_at`, `last_synced_at`).
-- **Source coverage:** 157,483 of 973,797 known listing targets extracted (16%), across 18 sources (`source_target_coverage`).
+- **Live pull at measurement:** 592 of 1,167 live BaT lots are more than 2 h past their next scheduled read, and 82 live lots have never been read (`monitored_auctions.next_poll_at`, `last_synced_at`).
+- **Source coverage:** 157,968 of 973,828 known listing targets extracted (16%), across 18 sources (`source_target_coverage`).
 - **Clocks:** comments `auction_comments.created_at`, sentiment `auction_comments.analyzed_at`, vehicles `vehicles.created_at` split by `canonical_platform`, images `vehicle_images.created_at`, vision `vehicle_images.vision_analyzed_at`, live-pull reads `monitored_auctions.last_synced_at`, which keeps only each lot's latest read.
 - **Sampled zeros:** `tablesample system` keeps whole pages at random, so a day's rows reach the sample 95% of the time only when they span at least 299 comment pages or 2,995 image pages. "0 sampled" rules out steady processing, not a small run.
 <!-- intake:end -->

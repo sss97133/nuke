@@ -10,14 +10,19 @@ import UIKit
 struct FullScreenGalleryView: View {
     let photos: [VehicleGalleryImage]
     var onAnalyze: ((VehicleGalleryImage) -> Void)? = nil
+    /// Told which photo is showing as the viewer pages, for a caller that keeps a grid in step behind it.
+    var onIndexChange: ((Int) -> Void)? = nil
+    private var recordedImageURL: URL?
     @State private var index: Int
     @State private var showChrome = true
     @Environment(\.dismiss) private var dismiss
 
     init(photos: [VehicleGalleryImage], startIndex: Int = 0,
-         onAnalyze: ((VehicleGalleryImage) -> Void)? = nil) {
+         onAnalyze: ((VehicleGalleryImage) -> Void)? = nil,
+         onIndexChange: ((Int) -> Void)? = nil) {
         self.photos = photos
         self.onAnalyze = onAnalyze
+        self.onIndexChange = onIndexChange
         _index = State(initialValue: min(max(startIndex, 0), max(photos.count - 1, 0)))
     }
     // Legacy shim — the two callers that pass bare URL strings (hero fallback, cohort zoom).
@@ -29,6 +34,14 @@ struct FullScreenGalleryView: View {
         })
     }
 
+    /// A single cited photo. Its URL may be signed or already size-limited by the source.
+    init(recordedImageURL: URL, imageID: UUID = UUID(), takenAt: String? = nil) {
+        self.init(photos: [VehicleGalleryImage(id: imageID, image_url: recordedImageURL.absoluteString,
+            thumbnail_url: nil, is_primary: nil, taken_at: takenAt, labels: nil, ai_processing_status: nil,
+            image_category: nil, created_at: nil, vision_gate_agent_reasoning: nil)])
+        self.recordedImageURL = recordedImageURL
+    }
+
     private var current: VehicleGalleryImage? { photos.indices.contains(index) ? photos[index] : nil }
 
     var body: some View {
@@ -36,7 +49,7 @@ struct FullScreenGalleryView: View {
             Color.black.ignoresSafeArea()
             TabView(selection: $index) {
                 ForEach(Array(photos.enumerated()), id: \.offset) { i, img in
-                    ZoomableImage(url: img.image_url).tag(i).ignoresSafeArea()
+                    ZoomableImage(url: recordedImageURL ?? NukeImage.thumb(img.image_url, width: 2048)).tag(i).ignoresSafeArea()
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -73,12 +86,13 @@ struct FullScreenGalleryView: View {
                             .background(.black.opacity(0.4), in: Capsule())
                             .padding(.bottom, 6)
                     }
-                    scrubber.padding(.bottom, 8)
+                    if recordedImageURL == nil { scrubber.padding(.bottom, 8) }
                 }
                 .transition(.opacity)
             }
         }
         .statusBarHidden()
+        .onChange(of: index) { _, new in onIndexChange?(new) }
     }
 
     private var scrubber: some View {
@@ -121,7 +135,7 @@ struct FullScreenGalleryView: View {
 // (enough for 2× zoom on a phone), not the raw original: a 3–10 MB HEIC decoded whole per page
 // was the "loads full res" heat (owner, 2026-10-15). Resets on page change.
 private struct ZoomableImage: View {
-    let url: String?
+    let url: URL?
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -129,7 +143,7 @@ private struct ZoomableImage: View {
 
     var body: some View {
         GeometryReader { geo in
-            CachedAsyncImage(url: NukeImage.thumb(url, width: 2048)) { image in
+            CachedAsyncImage(url: url) { image in
                 image.resizable().scaledToFit()
                     .accessibilityLabel("Photo")
                     .accessibilityIdentifier("gallery.loaded-image")
@@ -145,6 +159,7 @@ private struct ZoomableImage: View {
                     lastScale = scale
                     if scale <= 1 { withAnimation(.spring) { offset = .zero; lastOffset = .zero } }
                 })
+            // Panning belongs to a zoomed photo only; at rest the drag is the pager's and the swipe-down close's.
             .simultaneousGesture(DragGesture()
                 .onChanged { v in
                     if scale > 1 {
@@ -152,7 +167,7 @@ private struct ZoomableImage: View {
                                         height: lastOffset.height + v.translation.height)
                     }
                 }
-                .onEnded { _ in lastOffset = offset })
+                .onEnded { _ in lastOffset = offset }, isEnabled: scale > 1)
             .onTapGesture(count: 2) {
                 withAnimation(.spring) {
                     if scale > 1 { scale = 1; lastScale = 1; offset = .zero; lastOffset = .zero }

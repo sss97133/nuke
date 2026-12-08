@@ -8,10 +8,11 @@ final class ExplorePagerTests: XCTestCase {
     private func item(_ id: String = "ask:1", kind: ExploreFeedItem.Kind = .classified, amount: Double? = 25_000,
                       make: String? = "Chevrolet", model: String? = "Corvette", link: URL? = URL(string: "https://example.com/l"),
                       listedAt: Date? = nil, endsAt: Date? = nil, lat: Double? = nil, lng: Double? = nil,
-                      miles: Double? = nil, position: AskPosition? = nil, postedAt: Date? = nil) -> ExploreFeedItem {
+                      miles: Double? = nil, position: AskPosition? = nil, postedAt: Date? = nil,
+                      vehicleID: UUID? = nil) -> ExploreFeedItem {
         var out = ExploreFeedItem(id: id, kind: kind, title: id, image: "https://x/y.jpg", amount: amount,
                                   amountLabel: kind == .live ? "Current bid" : "Asking", endsAt: endsAt, source: "Craigslist",
-                                  location: "Charlotte, NC", facts: nil, seen: nil, vehicleId: nil,
+                                  location: "Charlotte, NC", facts: nil, seen: nil, vehicleId: vehicleID,
                                   year: 1968, make: make, model: model, link: link)
         out.listedAt = listedAt
         out.lat = lat; out.lng = lng
@@ -107,6 +108,26 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertEqual(ExploreAnalytics.ago(now.addingTimeInterval(-12 * 60), now: now), "12m ago")
         XCTAssertEqual(ExploreAnalytics.ago(now.addingTimeInterval(-5 * 3600), now: now), "5h ago")
         XCTAssertEqual(ExploreAnalytics.ago(now.addingTimeInterval(-3 * 86_400), now: now), "3d ago")
+    }
+
+    // MARK: Face age
+
+    func testFaceAgeSpeaksTheReadingsWordsForARealPostedTime() {
+        let now = Date()
+        XCTAssertEqual(ExploreAnalytics.faceAge(for: item(postedAt: now.addingTimeInterval(-3 * 3600)), now: now),
+                       "posted 3h ago")
+        XCTAssertEqual(ExploreAnalytics.faceAge(for: item(postedAt: now.addingTimeInterval(-12 * 86_400)), now: now),
+                       "posted 12d ago")
+    }
+
+    func testFaceAgeIsNilWithoutARealPostedTime() {
+        let now = Date()
+        XCTAssertNil(ExploreAnalytics.faceAge(for: item(), now: now))
+        var listedOnly = item(postedAt: now.addingTimeInterval(-3 * 3600))
+        listedOnly.postedWord = "listed"
+        XCTAssertNil(ExploreAnalytics.faceAge(for: listedOnly, now: now),
+                     "a listed age is Nuke's first-seen clock, not the listing's own age")
+        XCTAssertNil(ExploreAnalytics.faceAge(for: item(kind: .live, postedAt: now.addingTimeInterval(-3600)), now: now))
     }
 
     func testLiveLotReadingShowsNoListedDateOrAuctionLength() {
@@ -258,7 +279,7 @@ final class ExplorePagerTests: XCTestCase {
         let rows = ExploreWhyStack.rows(item: item(position: position()), estimate: nil, fresh: false)
         let labels = rows.map(\.label)
         XCTAssertTrue(labels.contains("Sales"))
-        XCTAssertTrue(labels.contains("Basis"))
+        XCTAssertEqual(rows.first { $0.label == "Price basis" }?.value, "Recorded sale prices")
         XCTAssertTrue(labels.contains("Source"))
         XCTAssertEqual(rows.first { $0.label == "Source" }?.url, URL(string: "https://example.com/l"))
         XCTAssertNotNil(rows.first { $0.label == "Cohort" }?.cohort, "year, make and model give the existing cohort page")
@@ -272,10 +293,40 @@ final class ExplorePagerTests: XCTestCase {
 
     func testWhyStackForALotNeedsAFreshBoard() {
         let lot = item("live:abc", kind: .live, amount: 15_000)
-        let fresh = ExploreWhyStack.rows(item: lot, estimate: estimate(), fresh: true).map(\.label)
-        XCTAssertTrue(fresh.contains("Model") && fresh.contains("Grade") && fresh.contains("Comps through") && fresh.contains("Factor"))
+        let fresh = ExploreWhyStack.rows(item: lot, estimate: estimate(), fresh: true)
+        let visible = fresh.filter { !$0.technical }
+        let technical = fresh.filter(\.technical)
+        XCTAssertTrue(visible.contains { $0.label == "Projected closing bid" })
+        XCTAssertTrue(visible.contains { $0.value == "Few close matches from the same model page" })
+        XCTAssertTrue(visible.contains { $0.value == "80% of historical closing bids fell within their projected ranges." })
+        XCTAssertEqual(visible.first { $0.label == "Comparable sales through" }?.value, "Nov 1, 2026")
+        XCTAssertEqual(Set(technical.map(\.label)), ["Model version", "Match grade", "Model factor"])
+        XCTAssertFalse(visible.contains { $0.value == "33" || $0.value == "era: 1.02" })
         let stale = ExploreWhyStack.rows(item: lot, estimate: estimate(), fresh: false)
         XCTAssertEqual(stale.first?.value, "No fresh projection was returned for this lot")
+        XCTAssertFalse(stale.contains(where: \.technical))
+    }
+
+    func testFinishCutoffHidesInvalidDates() {
+        let lot = item("live:abc", kind: .live, amount: 15_000)
+        for cutoff in ["2026-02-30", "pricing_qa", ""] {
+            let e = estimate()
+            let bad = FinishEstimate(vehicleId: e.vehicleId, estimate: e.estimate, low: e.low, high: e.high,
+                                     grade: e.grade, coverage: e.coverage, sentence: e.sentence,
+                                     estimatedAt: e.estimatedAt, bidAtEstimate: e.bidAtEstimate,
+                                     compsThrough: cutoff, model: e.model, factors: e.factors)
+            let rows = ExploreWhyStack.rows(item: lot, estimate: bad, fresh: true)
+            XCTAssertFalse(rows.contains { $0.label == "Comparable sales through" })
+        }
+    }
+
+    func testUnknownFinishModelKeepsItsInputsInTechnicalDetails() {
+        let lot = item("live:abc", kind: .live, amount: 15_000)
+        var newModel = estimate()
+        newModel.model = "research_table_key"
+        let rows = ExploreWhyStack.rows(item: lot, estimate: newModel, fresh: true)
+        XCTAssertTrue(rows.contains { $0.value == "research_table_key" && $0.technical })
+        XCTAssertFalse(rows.contains { $0.label == "Past range performance" || $0.label == "Comparable auction matches" })
     }
 
     func testFactorLinesReadDictionariesAndLists() {
@@ -451,6 +502,35 @@ final class ExplorePagerTests: XCTestCase {
 
     // MARK: Signals
 
+    func testPanelSignalsUseTheDeliveredFrameAndOnlyTheRegisteredDatum() throws {
+        let vehicle = UUID()
+        let card = item("live:fixture", vehicleID: vehicle)
+        let stat = CardFace.Stat(label: "Seller", value: "Private fixture detail", field: "seller_type", basis: "listing")
+        let seller = CardZoneTap(zone: "seller", stat: stat)
+        let event = try XCTUnwrap(ExploreSignalEvent.panel(seller, frame: .house, faceID: vehicle, item: card, position: 3))
+        let line = try XCTUnwrap(ExploreSignalLog.encode(event))
+        XCTAssertEqual(event.vehicleId, vehicle.uuidString.lowercased())
+        XCTAssertEqual(event.itemId, card.id)
+        XCTAssertEqual(event.kind, .zonePanelOpen)
+        XCTAssertEqual(event.frameKey, "house")
+        XCTAssertEqual(event.zoneKey, "seller")
+        XCTAssertEqual(event.datumKey, "seller_type")
+        XCTAssertFalse(line.contains("Private fixture detail"))
+        XCTAssertNil(ExploreSignalEvent.panel(seller, frame: .house, faceID: UUID(), item: card, position: 3))
+        XCTAssertNil(ExploreSignalEvent.panel(seller, frame: .house, faceID: nil, item: item(), position: 3))
+        let wrong = CardZoneTap(zone: "title", stat: stat)
+        XCTAssertNil(ExploreSignalEvent.panel(wrong, frame: .battle, faceID: vehicle, item: card, position: 3))
+        let count = CardZoneTap(zone: "cylinders", stat: .init(label: "Cyl", value: "8", field: "cylinders"))
+        let cylinder = try XCTUnwrap(ExploreSignalEvent.panel(count, frame: .house, faceID: vehicle, item: card, position: 3))
+        XCTAssertEqual(cylinder.zoneKey, "cylinders")
+        XCTAssertNil(cylinder.datumKey)
+        let set = try XCTUnwrap(ExploreSignalEvent.panel(.init(zone: "set"), frame: .creature, faceID: vehicle, item: card, position: 3))
+        XCTAssertEqual(set.zoneKey, "set")
+        XCTAssertNil(set.datumKey)
+        let imprint = try XCTUnwrap(ExploreSignalEvent.panel(.init(zone: "imprint"), frame: .house, faceID: vehicle, item: card, position: 3))
+        XCTAssertEqual(imprint.datumKey, "design_credit")
+    }
+
     func testEventEncodesWithWireNamesAndLeavesAbsentFieldsOut() throws {
         var e = ExploreSignalEvent.make(.openListing, item: item("ask:9"), position: 3)
         e.pageKind = "listing"
@@ -474,8 +554,8 @@ final class ExplorePagerTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("explore-signals-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: url) }
         let first = ExploreSignalLog(fileURL: url)
-        await first.append(ExploreSignalEvent.make(.impression, item: item("ask:1"), position: 0))
-        await first.append(ExploreSignalEvent.make(.dwell, item: item("ask:1"), position: 0))
+        await first.append(ExploreSignalEvent.make(.impression, item: item("ask:1"), position: 0), uploadOwner: nil)
+        await first.append(ExploreSignalEvent.make(.dwell, item: item("ask:1"), position: 0), uploadOwner: nil)
         let second = ExploreSignalLog(fileURL: url)
         let events = await second.events()
         XCTAssertEqual(events.map(\.kind), [.impression, .dwell])
@@ -491,7 +571,7 @@ final class ExplorePagerTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("explore-signals-\(UUID().uuidString).jsonl")
         defer { try? FileManager.default.removeItem(at: url) }
         let log = ExploreSignalLog(fileURL: url)
-        await log.append(ExploreSignalEvent.make(.impression, item: item(), position: 0))
+        await log.append(ExploreSignalEvent.make(.impression, item: item(), position: 0), uploadOwner: nil)
         await log.flushIfEnabled(defaults: defaults)   // turned off: returns without a request
         let count = await log.count
         XCTAssertEqual(count, 1)
@@ -508,9 +588,79 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertEqual(ExploreSignalLog.backoff(failures: 50), 1800)
     }
 
-    func testSignalUploadCountsOnlyAnExplicitOk() {
-        XCTAssertTrue(ExploreSignalLog.accepted(Data(#"{"ok":true,"accepted":3,"received":3}"#.utf8)))
-        XCTAssertFalse(ExploreSignalLog.accepted(Data(#"{"ok":false,"error":"invalid_event"}"#.utf8)))
-        XCTAssertFalse(ExploreSignalLog.accepted(Data("null".utf8)))
+    func testCaptureRequiresSameSignedInViewerAndEnabledUpload() {
+        let a = UUID().uuidString, b = UUID().uuidString
+        XCTAssertEqual(ExploreSignalLog.captureOwner(viewer: a.lowercased(), authenticated: a, enabled: true), UUID(uuidString: a))
+        XCTAssertNil(ExploreSignalLog.captureOwner(viewer: a, authenticated: b, enabled: true))
+        XCTAssertNil(ExploreSignalLog.captureOwner(viewer: nil, authenticated: a, enabled: true))
+        XCTAssertNil(ExploreSignalLog.captureOwner(viewer: a, authenticated: nil, enabled: true))
+        XCTAssertNil(ExploreSignalLog.captureOwner(viewer: a, authenticated: a, enabled: false))
+    }
+
+    func testFlushRespectsOriginalAccountAndRetainsLegacyDisabledAndSkippedRows() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let a = UUID(), b = UUID()
+        let legacy = ExploreSignalEvent.make(.press, item: item())
+        let deviceOnly = ExploreSignalEvent.make(.dwell, item: item())
+        let alice = ExploreSignalEvent.make(.openProfile, item: item())
+        let bob = ExploreSignalEvent.make(.openListing, item: item())
+        let invalid = ExploreSignalEvent.make(.share, item: item())
+        try (XCTUnwrap(ExploreSignalLog.encode(legacy)) + "\n").write(to: url, atomically: true, encoding: .utf8)
+        let first = ExploreSignalLog(fileURL: url)
+        await first.append(deviceOnly, uploadOwner: nil)
+        await first.append(alice, uploadOwner: a)
+        await first.append(bob, uploadOwner: b)
+        await first.append(invalid, uploadOwner: b)
+        let log = ExploreSignalLog(fileURL: url)
+        let defaults = UserDefaults(suiteName: "explore-test-\(UUID().uuidString)")!
+        await log.flushIfEnabled(defaults: defaults, currentUser: { b.uuidString }) { owner, events in
+            XCTAssertEqual(owner, b)
+            XCTAssertEqual(events, [bob, invalid])
+            return Data(#"{"ok":true,"received":2,"accepted":1,"skipped":1,"skipped_ids":["\#(invalid.id)"]}"#.utf8)
+        }
+        let reopened = ExploreSignalLog(fileURL: url)
+        await reopened.flushIfEnabled(defaults: defaults, currentUser: { b.uuidString }) { _, _ in
+            XCTFail("No remaining uploadable rows for B"); return Data()
+        }
+        await reopened.flushIfEnabled(defaults: defaults, currentUser: { a.uuidString }) { owner, events in
+            XCTAssertEqual(owner, a)
+            XCTAssertEqual(events, [alice])
+            // Duplicate from a lost earlier acknowledgement.
+            return Data(#"{"ok":true,"received":1,"accepted":0,"skipped":0,"skipped_ids":[]}"#.utf8)
+        }
+        let remaining = await reopened.events()
+        XCTAssertEqual(remaining, [legacy, deviceOnly, invalid])
+    }
+
+    func testAccountSwitchDuringFlushStopsTheNextBatch() async {
+        let a = UUID(), b = UUID()
+        var current = a.uuidString
+        let defaults = UserDefaults(suiteName: "explore-test-\(UUID().uuidString)")!
+        let log = ExploreSignalLog(fileURL: nil)
+        for _ in 0...ExploreSignalLog.uploadBatch {
+            await log.append(ExploreSignalEvent.make(.impression, item: item()), uploadOwner: a)
+        }
+        await log.flushIfEnabled(defaults: defaults, currentUser: { current }) { owner, events in
+            XCTAssertEqual(owner, a)
+            XCTAssertEqual(events.count, ExploreSignalLog.uploadBatch)
+            current = b.uuidString
+            return Data(#"{"ok":true,"received":200,"accepted":200,"skipped":0,"skipped_ids":[]}"#.utf8)
+        }
+        let count = await log.count
+        XCTAssertEqual(count, 1)
+        await log.flushIfEnabled(defaults: defaults, currentUser: { current }) { _, _ in
+            XCTFail("The remaining event belongs to A"); return Data()
+        }
+    }
+
+    func testIncompleteOrMismatchedAcknowledgementsKeepTheBatch() {
+        let event = ExploreSignalEvent.make(.photo, item: item())
+        for data in [#"{"ok":false}"#, #"{"ok":true}"#,
+                     #"{"ok":true,"received":0,"accepted":0,"skipped":0,"skipped_ids":[]}"#,
+                     #"{"ok":true,"received":1,"accepted":0,"skipped":1,"skipped_ids":[]}"#,
+                     #"{"ok":true,"received":1,"accepted":0,"skipped":1,"skipped_ids":["\#(UUID().uuidString)"]}"#] {
+            XCTAssertNil(ExploreSignalLog.skippedIDs(in: Data(data.utf8), batch: [event]))
+        }
     }
 }

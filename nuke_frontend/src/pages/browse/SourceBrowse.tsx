@@ -19,6 +19,7 @@ import { PrefetchLink } from '../../components/PrefetchLink';
 import { MakeLogo } from '../../components/common/MakeIdentity';
 import { useViewHistory } from '../../hooks/useViewHistory';
 import { sourceLogoInk } from '../market/sourceLogoInk';
+import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import {
   PAGE_SIZE, SORTS, agree, appendRows, counted, labelsFor, priceLine, readSourceBrowse, statusLabel, totalHow, yearOfClock, yearSpan,
   type ListingRow, type SourceBoard, type SourceBrowseRead, type SourceHoldings, type SourceLabels, type SourceSort, type Tally, type TopModel,
@@ -305,6 +306,7 @@ function ModelsLevel({ read, labels }: { read: SourceBrowseRead; labels: SourceL
 
 function ListingCard({ row, labels, asOf, onOpen }: { row: ListingRow; labels: SourceLabels; asOf: string | null; onOpen: (id: string) => void }) {
   const [photoFailed, setPhotoFailed] = useState(false);
+  const [rawPhoto, setRawPhoto] = useState(false);
   const titleId = useId();
   const title = [row.year, row.make, row.model].filter(Boolean).join(' ') || 'Vehicle';
   const price = priceLine(row, labels);
@@ -330,7 +332,8 @@ function ListingCard({ row, labels, asOf, onOpen }: { row: ListingRow; labels: S
   return <article className="sb-card" aria-labelledby={titleId}>
     <PrefetchLink to={`/vehicle/${enc(row.vehicle_id)}`} className="sb-card__main" onClick={() => onOpen(row.vehicle_id)}>
       {row.image_url && !photoFailed
-        ? <img className="sb-card__photo" src={row.image_url} alt="" width="240" height="180" loading="lazy" onError={() => setPhotoFailed(true)} />
+        ? <img className="sb-card__photo" src={(!rawPhoto && optimizeImageUrl(row.image_url, 'medium')) || row.image_url} alt="" width="240" height="180" loading="lazy" decoding="async"
+            onError={() => (rawPhoto || optimizeImageUrl(row.image_url, 'medium') === row.image_url ? setPhotoFailed(true) : setRawPhoto(true))} />
         : <span className="sb-card__blank"><Text role="label">no photo</Text></span>}
       <span className="sb-card__body">
         <Text role="entity" dense id={titleId}>{title}</Text>

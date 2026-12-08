@@ -29,6 +29,10 @@ struct BuildStoryHero: View {
     let trim: String?
     /// Identity tokens from the document's masthead (the web's rule), nil before the read lands.
     var identityTokens: [String]? = nil
+    var identitySubject: VehicleIdentityArtwork.Subject? = nil
+    /// The title tokens with recorded evidence, and the action that opens it.
+    var titleTokenDoors: Set<String> = []
+    var onTitleToken: ((VehicleFirstScreen.TitleToken) -> Void)? = nil
     /// When the lead photo was taken; shown on the lead page only.
     let takenAt: String?
     let loaded: Bool
@@ -46,6 +50,16 @@ struct BuildStoryHero: View {
     }
 
     var body: some View {
+        if let identitySubject {
+            VehicleIdentityArtworkReader(subject: identitySubject) { artwork in
+                hero(artwork: artwork)
+            }
+        } else {
+            hero(artwork: .textOnly)
+        }
+    }
+
+    @ViewBuilder private func hero(artwork: VehicleIdentityArtwork?) -> some View {
         if !pages.isEmpty {
             // The ordinary title is an overlay sized to the pager, so it cannot widen the photo.
             // At accessibility sizes it flows below. Its tap opens the cohort; photo taps open the gallery.
@@ -59,14 +73,18 @@ struct BuildStoryHero: View {
                     }
                     .overlay(alignment: .bottomLeading) {
                         if !dynamicTypeSize.isAccessibilitySize {
-                            VehicleIdentityTitle(words: words, make: make, onScrim: true, onDrill: onDrillCohort)
+                            // The title sits on the scrim, which is dark whatever the photo: the make mark takes
+                            // its dark-ground body (light all through, only the horizon line dark).
+                            title(artwork: artwork, onScrim: true)
+                                .markGround(.dark)
                                 .padding(.horizontal, NukeSpace.lg)
                                 .padding(.bottom, pages.count > 1 ? NukeSpace.xl : NukeSpace.sm)
                         }
                     }
                 if dynamicTypeSize.isAccessibilitySize {
                     // Large text needs its own height instead of competing with the photo.
-                    VehicleIdentityTitle(words: words, make: make, onScrim: false, onDrill: onDrillCohort)
+                    title(artwork: artwork, onScrim: false)
+                        .markGroundFollowsScheme()
                         .padding(NukeSpace.lg)
                 }
             }
@@ -75,7 +93,8 @@ struct BuildStoryHero: View {
             // Loaded, no image — a flat plate, never a broken frame.
             VStack(spacing: NukeSpace.sm) {
                 Image(systemName: "car.side").font(.largeTitle).foregroundStyle(.secondary)
-                VehicleIdentityTitle(words: words, make: make, onScrim: false, onDrill: onDrillCohort)
+                title(artwork: artwork, onScrim: false)
+                    .markGroundFollowsScheme()
                 Text("No photo yet")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -91,6 +110,13 @@ struct BuildStoryHero: View {
                 .nukeShimmer()
                 .accessibilityHidden(true)
         }
+    }
+
+    private func title(artwork: VehicleIdentityArtwork?, onScrim: Bool) -> some View {
+        VehicleIdentityTitle(words: words, make: identitySubject?.make ?? make,
+                             year: identitySubject?.year ?? year, onScrim: onScrim,
+                             model: identitySubject?.model ?? model, artwork: artwork,
+                             tokenDoors: titleTokenDoors, onToken: onTitleToken, onDrill: onDrillCohort)
     }
 
     /// Swipe directly between photos; tap one to open the gallery there. Page dots only when
@@ -119,8 +145,10 @@ struct BuildStoryHero: View {
     }
 
     // Scrim — carries the title's legibility on the photo.
+    /// The scrim's darkest stop: black at this opacity along the photo's bottom edge.
+    static let scrimOpacity = 0.7
     private var heroScrim: some View {
-        LinearGradient(colors: [.clear, .black.opacity(0.7)],
+        LinearGradient(colors: [.clear, .black.opacity(Self.scrimOpacity)],
                        startPoint: .center, endPoint: .bottom)
     }
 
@@ -181,7 +209,7 @@ struct IdentityChips: View {
         Group {
             if let make, word.trimmingCharacters(in: .whitespacesAndNewlines)
                 .caseInsensitiveCompare(make.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame {
-                MakeIdentityView(make: make, height: 22, maxWidth: 150)
+                MakeIdentityView(make: make, year: year, height: 22, maxWidth: 150)
             } else {
                 Text(word)
             }

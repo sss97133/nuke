@@ -9,6 +9,9 @@ name: Frontend e2e (job loop)
 on:
   pull_request:
     paths:
+      - 'nuke_frontend/src/components/map/**'
+      - 'nuke_frontend/src/services/vehicleFavorites.ts'
+      - 'nuke_frontend/src/hooks/useSavedVehiclesOnPage.ts'
       - 'nuke_frontend/src/pages/jobs/**'
       - 'nuke_frontend/src/pages/providers/**'
       - 'nuke_frontend/src/pages/work/**'
@@ -47,3 +50,8 @@ jobs:
         env:
           NODE_PATH: /tmp/pw/node_modules
         run: node --test --test-reporter=spec e2e/jobs.e2e.mjs e2e/a11y.e2e.mjs e2e/activity.e2e.mjs e2e/captureLedgerAsk.e2e.mjs
+      - name: Verify map search and private saves
+        working-directory: ./nuke_frontend
+        env:
+          NODE_PATH: /tmp/pw/node_modules
+        run: node --test --test-reporter=spec e2e/mapFavorites.e2e.mjs

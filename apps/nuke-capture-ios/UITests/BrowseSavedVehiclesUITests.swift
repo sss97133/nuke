@@ -68,8 +68,9 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
         XCTAssertTrue(viewSaved.waitForExistence(timeout: 15)); viewSaved.tap()
         let original = app.buttons["saved.vehicle.00000000-0000-4000-8000-00000000c001"]
         XCTAssertTrue(original.waitForExistence(timeout: 15)); original.tap()
-        let identity = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@", "Fixture", "Coupe")).firstMatch
-        XCTAssertTrue(identity.waitForExistence(timeout: 15), app.debugDescription); identity.tap()
+        waitForVehicleIdentity(app, year: 1973, make: "Fixture", model: "Coupe")
+        let cohort = app.buttons["vehicle.title.cohort"]
+        XCTAssertTrue(cohort.waitForExistence(timeout: 15), app.debugDescription); cohort.tap()
         let comp = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Coupe Touring")).firstMatch
         for _ in 0..<5 where !comp.isHittable { app.swipeUp() }
         XCTAssertTrue(comp.isHittable, app.debugDescription); comp.tap()
@@ -156,6 +157,37 @@ final class VehicleProfileNativeInteractionUITests: XCTestCase {
         let ready = app.buttons[identityMark ? "identity-mark-artwork" : "vehicle.done"]
         XCTAssertTrue(ready.waitForExistence(timeout: 45), "The actual profile must load its requested surface before navigation is tested")
         return app
+    }
+
+    func testRealConfigurationTokenOpensCitedPhotoAndReturns() throws {
+        guard let dimension = ProcessInfo.processInfo.environment["NUKE_UI_WITNESSED_TOKEN"],
+              !dimension.isEmpty else { throw XCTSkip("Supply the dimension with a cited photo on the selected profile") }
+        let app = try openRealProfile()
+        let titleToken = app.buttons["vehicle.title.token." + dimension].firstMatch
+        let token = titleToken.exists ? titleToken : app.buttons["header-token-" + dimension].firstMatch
+        for _ in 0..<20 where !token.isHittable { app.swipeUp() }
+        XCTAssertTrue(token.isHittable)
+        token.tap()
+        let sheet = app.scrollViews["token-items-" + dimension].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+        let witness = sheet.buttons["token-witness-photo"].firstMatch
+        XCTAssertTrue(witness.waitForExistence(timeout: 10))
+        // XCTest cannot compute activation points for images clipped to a sliver at
+        // the bottom of a sheet. Scroll its content until the actual control is visible.
+        for _ in 0..<18 {
+            let visible = sheet.frame.intersection(app.frame).insetBy(dx: 0, dy: 50)
+            if visible.contains(CGPoint(x: witness.frame.midX, y: witness.frame.midY)) { break }
+            sheet.swipeUp()
+        }
+        let center = CGPoint(x: witness.frame.midX, y: witness.frame.midY)
+        XCTAssertTrue(sheet.frame.intersection(app.frame).insetBy(dx: 0, dy: 50).contains(center))
+        XCTAssertTrue(witness.isHittable)
+        attach(app, "token-cited-witness")
+        witness.tap()
+        XCTAssertTrue(app.images["gallery.loaded-image"].firstMatch.waitForExistence(timeout: 30))
+        attach(app, "token-cited-photo-open")
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(witness.waitForExistence(timeout: 10))
     }
 
     @discardableResult private func wait(_ seconds: TimeInterval = 8, until condition: @escaping () -> Bool) -> Bool {

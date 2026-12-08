@@ -67,11 +67,15 @@ final class MarketMapCountsTests: XCTestCase {
         XCTAssertNotEqual(AuctionLocationClock.sourceKey("https://" + lot.lowercased()), lot)
     }
 
-    func testLinkedAuctionVenueMarksShipWithTheApp() throws {
-        for label in ["Bring a Trailer", "Cars & Bids"] {
-            let canonical = try XCTUnwrap(VehicleFirstScreen.sourceMarkURL(label: label))
-            XCTAssertNotNil(Bundle.main.url(forResource: canonical.deletingPathExtension().lastPathComponent, withExtension: "png"))
+    @MainActor func testLinkedListingVenueMarksPrintFromTheAppBundle() throws {
+        for label in ["Bring a Trailer", "Cars & Bids", "GR Auto Gallery", "Craigslist",
+                      "Facebook Marketplace", "KSL", "Mecum", "Barrett-Jackson", "eBay Motors",
+                      "ClassicCars.com", "Gateway Classic Cars", "Streetside Classics"] {
+            let url = try XCTUnwrap(VehicleFirstScreen.sourceMarkURL(label: label))
+            XCTAssertNotNil(NukeSourceLogo.bundledMark(url: url, name: label), label)
         }
+        let bat = try XCTUnwrap(VehicleFirstScreen.sourceMarkURL(label: "Bring a Trailer"))
+        XCTAssertNil(NukeSourceLogo.bundledMark(url: bat, name: "GR Auto Gallery"))
     }
 
     func testMissingFunctionDetection() {

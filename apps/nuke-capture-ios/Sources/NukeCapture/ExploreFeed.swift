@@ -107,13 +107,20 @@ struct ExploreFeedItem: Identifiable, Equatable {
     }
 
     static func from(_ lot: LiveAuction) -> ExploreFeedItem {
-        ExploreFeedItem(id: "live:" + lot.id, kind: .live, title: lot.headline, image: lot.imageUrl,
+        let link = lot.listingUrl.flatMap(URL.init(string:))
+        let source: String
+        switch ExploreCardDrill.host(link)?.lowercased() {
+        case nil, "bringatrailer.com": source = "Bring a Trailer"
+        case "carsandbids.com": source = "Cars & Bids"
+        case let host?: source = host
+        }
+        return ExploreFeedItem(id: "live:" + lot.id, kind: .live, title: lot.headline, image: lot.imageUrl,
                         amount: lot.currentBid, amountLabel: "Current bid", endsAt: lot.endsAtDate,
-                        source: "Bring a Trailer", location: nil, facts: lot.noReserve ? "No reserve" : nil,
+                        source: source, location: nil, facts: lot.noReserve ? "No reserve" : nil,
                         seen: nil, vehicleId: lot.vehicleUUID, year: lot.year, make: lot.make, model: lot.model,
                         // No listedAt: the board's listed_at is vehicles.created_at (when Nuke first wrote the row), not
                         // when bidding opened, so no "listed" date or auction length is derived from it.
-                        link: lot.listingUrl.flatMap { URL(string: $0) },
+                        link: link,
                         recordUpdatedAt: ProfileClock.date(lot.updatedAt),
                         ingestedAt: lot.listedAtDate,
                         listingTitle: lot.title,
@@ -222,6 +229,7 @@ enum ExploreFeedPaging {
 }
 
 struct ExploreFeedView: View {
+    @EnvironmentObject private var session: SessionStore
     @State private var live: [ExploreFeedItem] = []
     @State private var classified: [ExploreFeedItem] = []
     /// The cards as shown: the two reads interleaved, then the person's saved choices applied, then this
@@ -266,7 +274,21 @@ struct ExploreFeedView: View {
     @State private var moreFailure: String?
     @State private var morePaused = false
     @State private var generation = 0
+    /// card_cabinets (CardCabinets): the shop's cabinets on the board now. Empty when the read fails or returns nothing,
+    /// and then the feed is every card, as before.
+    @State private var cabinets: [CardCabinet] = []
+    /// The cabinet the walk is in (its asks are read with p_cabinet); nil when the feed is not walking cabinets.
+    @State private var cabinet: Int?
+    /// The cabinet of the card last brought on screen, marked on the rail.
+    @State private var visibleCabinet: Int?
+    /// Each card's cabinet, for the plate over the first card of each.
+    @State private var cabinetOf: [String: Int] = [:]
+    /// The live board in feed order before the cabinet filter, so the walk can take the next cabinet's lots.
+    @State private var liveBoard: [ExploreFeedItem] = []
+    /// Where the walk starts, picked on the rail and kept on the phone: the top case until another is picked.
+    @AppStorage("explore.cabinet.start") private var cabinetPick = 1
     @Environment(\.exploreChromeHidden) private var chromeHidden
+    @Environment(\.exploreTuneRequests) private var tuneRequests
     /// The scroll offset the current direction started from (ExploreChromeScroll).
     @State private var scrollAnchor: CGFloat = 0
     /// When the bars last flipped (system uptime, seconds); they hold for ExploreChromeScroll.settle after it.
@@ -274,9 +296,11 @@ struct ExploreFeedView: View {
     /// Whether a finger is on the feed (scroll phase .interacting). Only a drag brings the bars back; a scroll moving by
     /// itself (coasting, settling) never does.
     @State private var feedDragging = false
-    /// The scroll's visible size with the bars shown (ExploreView's exploreCardMaxHeight); held while they roll
-    /// away so the cards don't resize mid-scroll, re-read when the width changes (a rotation or an unfold).
+    /// The scroll's visible size with the bars shown (ExploreView's exploreCardBox); held while they roll away so
+    /// the cards don't resize mid-scroll. A width change (a rotation or an unfold) brings the bars back and re-reads.
     @State private var viewport: CGSize = .zero
+    /// The filter chips' height above the first card (zero while no filter is on).
+    @State private var headerHeight: CGFloat = 0
 
     var body: some View {
         // The filter button sits in Explore's bar beside search; the chips of active filters ride at the top
@@ -287,6 +311,7 @@ struct ExploreFeedView: View {
                 ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
             }
         }
+        .onChange(of: tuneRequests) { _, _ in showTune = true }
         .sheet(isPresented: $showTune) {
             ExploreTuningSheet(current: tuning, sample: rawLoaded, onApply: applyTuning)
         }
@@ -386,8 +411,13 @@ struct ExploreFeedView: View {
                 .refreshable { await load(bypassCache: true) }
             } else {
                 ScrollView {
-                    tuneBar
+                    // Measured so the first card, which sits under the chips, still fits whole (exploreCardBox).
+                    VStack(spacing: 0) { tuneBar }
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { headerHeight = $0 }
                     LazyVStack(spacing: NukeSpace.xl) {
+                        if cabinet != nil {
+                            CardCabinetRail(cabinets: cabinets, current: visibleCabinet, onPick: pickCabinet)
+                        }
                         if let missingSource {
                             HStack(spacing: NukeSpace.sm) {
                                 Image(systemName: "wifi.exclamationmark")
@@ -416,11 +446,14 @@ struct ExploreFeedView: View {
                                              finishFresh: finish?.fresh == true,
                                              onDrill: openDrill, onOpenProfile: openProfile,
                                              onOpenDiscussion: { discussion = $0 }, onChoice: choose,
-                                             onWhy: openWhy)
+                                             onWhy: openWhy, onCohort: { openCohort = $0 })
                                 .onAppear {
                                     recordShown(item)
                                     prefetch(after: idx)
+                                    if let c = cabinetOf[item.id] { visibleCabinet = c }
                                 }
+                                .cardCabinetPlate(CardCabinets.opens(idx, feed: feed, cabinetOf: cabinetOf)
+                                    .flatMap { c in cabinets.first { $0.cabinet == c } })
                         }
                         pagingFooter
                         if !footer.isEmpty {
@@ -433,14 +466,21 @@ struct ExploreFeedView: View {
                     .padding(.top, NukeSpace.sm)
                 }
                 .refreshable { await load(bypassCache: true) }
-                .onGeometryChange(for: CGSize.self, of: {
-                    // The scroll runs under the glass bars; what shows is its frame less their insets.
-                    CGSize(width: $0.size.width,
-                           height: $0.size.height - $0.safeAreaInsets.top - $0.safeAreaInsets.bottom)
-                }) { size in
-                    if !chromeHidden.wrappedValue || size.width != viewport.width { viewport = size }
+                // The scroll's frame is already the space between the bars (measured on the Duo on its side: 553 pt
+                // of a 669 pt window, the 82 pt bar and 34 pt home strip outside it), so it is the box as it stands.
+                .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+                    if size.width != viewport.width, chromeHidden.wrappedValue {
+                        // Re-read with the bars shown, so the box is the smaller, stable one.
+                        chromeHidden.wrappedValue = false
+                        viewport = size
+                    } else if !chromeHidden.wrappedValue || size.width != viewport.width {
+                        viewport = size
+                    }
                 }
-                .environment(\.exploreCardMaxHeight, viewport.height > 0 ? viewport.height - NukeSpace.lg : nil)
+                .environment(\.exploreCardBox, viewport.height > 0
+                             ? CGSize(width: viewport.width - 2 * NukeSpace.lg,
+                                      height: viewport.height - headerHeight - NukeSpace.sm - NukeSpace.lg)
+                             : nil)
                 .onScrollGeometryChange(for: ExploreChromeScroll.Reading.self, of: {
                     ExploreChromeScroll.reading($0)
                 }) { old, new in
@@ -505,7 +545,11 @@ struct ExploreFeedView: View {
         }
     }
 
-    private var hasMore: Bool { liveShown < liveAll.count || askShown < askAll.count || !askExhausted }
+    private var hasMore: Bool {
+        liveShown < liveAll.count || askShown < askAll.count || !askExhausted || nextCabinet != nil
+    }
+    /// The cabinet the walk goes to when this one runs out.
+    private var nextCabinet: Int? { cabinet.flatMap { CardCabinets.next(after: $0, in: cabinets) } }
     private var liveFailed: Bool { liveFailure != nil }
     private var askFailed: Bool { askFailure != nil }
     private var moreFailed: Bool { moreFailure != nil }
@@ -567,6 +611,13 @@ struct ExploreFeedView: View {
 
     private func openDrill(_ d: ExploreCardDrill) { drill = d }
 
+    /// The rail: the walk starts again at the picked cabinet (kept on the phone for the next open).
+    private func pickCabinet(_ c: Int) {
+        guard c != cabinet || feed.isEmpty || CardCabinets.opens(0, feed: feed, cabinetOf: cabinetOf) != c else { return }
+        cabinetPick = c
+        Task { await load() }
+    }
+
     private func openWhy(_ item: ExploreFeedItem) {
         let estimate = item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount) }
         why = ExploreWhy(item: item, estimate: estimate, fresh: estimate != nil)
@@ -588,7 +639,8 @@ struct ExploreFeedView: View {
         tuning = new
         new.save()
         let event = ExploreSignalEvent.makeTune(changed)
-        Task { await ExploreSignalLog.shared.append(event) }
+        let owner = ExploreSignalLog.captureOwner(viewer: session.viewerId)
+        Task { await ExploreSignalLog.shared.append(event, uploadOwner: owner) }
         Task { await load(bypassCache: true) }
     }
 
@@ -662,10 +714,13 @@ struct ExploreFeedView: View {
         let askTarget = bypassCache ? ExploreFeedPaging.refreshAskPage : ExploreFeedPaging.askPage
         let askFillPages = bypassCache ? ExploreFeedFreshness.refreshAskFillPages : 1
         async let l = Self.readLive(bypassCache: bypassCache)
+        // The cabinets first (about 0.5 s, beside the live read): the ask read takes the walk's cabinet.
+        let cabs = (try? await CardCabinets.read(hours: ExploreFeedPaging.askHours)) ?? []
+        let start = CardCabinets.start(picked: cabinetPick, in: cabs)
         // A pull-to-refresh asks the board how many asks landed since the newest one this person was shown.
         async let a = Self.readUnseenClassified(tune, shown: shown, cursor: cursor,
                                                 target: askTarget, start: ExploreFeedPaging.AskKey(), fillPages: askFillPages,
-                                                newSince: bypassCache ? cursor : nil)
+                                                newSince: bypassCache ? cursor : nil, cabinet: start)
         let (lr, ar) = await (l, a)
         guard !Task.isCancelled, gen == generation else { return }
         let liveRows: [(item: ExploreFeedItem, lot: LiveAuction)]
@@ -689,8 +744,15 @@ struct ExploreFeedView: View {
         lots = Dictionary(liveRows.map { ($0.item.id, $0.lot) }, uniquingKeysWith: { first, _ in first })
         let rawLive = liveRows.map { $0.item }
         rawLoaded = ExploreFeedItem.interleave(live: rawLive, classified: askAll)
-        // Unseen lots, newly ingested first, then the unseen backlog. Not soonest-to-end.
-        liveAll = ExploreFeedFreshness.ordered(tune.apply(rawLive), shown: shown, cursor: cursor)
+        // Unseen lots, newly ingested first, then the unseen backlog. Not soonest-to-end. Walking cabinets, only the
+        // starting cabinet's lots; the walk takes the next cabinet's from liveBoard when this one runs out.
+        cabinets = cabs
+        cabinet = start
+        visibleCabinet = start
+        liveBoard = ExploreFeedFreshness.ordered(tune.apply(rawLive), shown: shown, cursor: cursor)
+        liveAll = start.map { CardCabinets.live(liveBoard, cabinet: $0, in: cabs) } ?? liveBoard
+        cabinetOf = [:]
+        if let start { for item in liveAll + askAll { cabinetOf[item.id] = start } }
         let page = ExploreFeedFreshness.firstPage(live: liveAll, classified: askAll, shown: [], cursor: cursor,
                                                   liveLimit: ExploreFeedPaging.refreshLivePage,
                                                   askLimit: askTarget)
@@ -707,6 +769,8 @@ struct ExploreFeedView: View {
         moreFailure = nil
         morePaused = false
         feed = ExplorePreferences.apply(page.cards, prefs)
+        // The first page's faces and foils, asked for before its cards mount (later pages: prefetch(after:)).
+        CardFaceReads.prefetch(feed.prefix(20).compactMap(\.vehicleId))
         let hadRows = !liveRows.isEmpty || !askAll.isEmpty || !shown.isEmpty
         caughtUp = feed.isEmpty && !hasMore && hadRows && !shown.isEmpty && !liveFailed && !askFailed
         loaded = true
@@ -738,17 +802,28 @@ struct ExploreFeedView: View {
         let shown = impressions.shownIds
         let cursor = impressions.ingestCursor
         for _ in 0..<ExploreFeedPaging.maxEmptyPages {
+            // This cabinet has run out: walk on to the next one, its lots after this one's, its asks from a fresh key.
+            if liveShown >= liveAll.count, askShown >= askAll.count, askExhausted, !moreFailed, let next = nextCabinet {
+                cabinet = next
+                let shelf = CardCabinets.live(liveBoard, cabinet: next, in: cabinets)
+                for item in shelf { cabinetOf[item.id] = next }
+                liveAll += shelf
+                askKey = ExploreFeedPaging.AskKey()
+                askExhausted = false
+                askLimited = false
+            }
             let nextLive = Array(liveAll.dropFirst(liveShown).prefix(ExploreFeedPaging.livePage))
             var nextAsks: [ExploreFeedItem] = []
             if askShown < askAll.count {
                 nextAsks = Array(askAll.dropFirst(askShown).prefix(ExploreFeedPaging.askPage))
             } else if !askExhausted && !moreFailed {
-                switch await Self.readClassified(tune, key: askKey, pageSize: ExploreFeedPaging.askPage) {
+                switch await Self.readClassified(tune, key: askKey, pageSize: ExploreFeedPaging.askPage, cabinet: cabinet) {
                 case .failure(let error):
                     guard !Task.isCancelled, gen == generation else { return }
                     moreFailure = ReadFailure.text(error)
                 case .success(let page):
                     appendRaw(page.items)
+                    if let cabinet { for item in page.items { cabinetOf[item.id] = cabinet } }
                     let progress = ExploreFeedPaging.advance(askKey, read: page.read, asked: page.asked, next: page.next)
                     askKey = progress.key
                     askExhausted = progress.exhausted
@@ -798,7 +873,7 @@ struct ExploreFeedView: View {
     /// board / fill cap is reached. Server paging is still by listed_at; freshness order is applied here.
     private static func readUnseenClassified(_ tune: ExploreTuning, shown: Set<String>, cursor: Date?,
                                              target: Int, start: ExploreFeedPaging.AskKey, fillPages: Int,
-                                             newSince since: Date? = nil) async
+                                             newSince since: Date? = nil, cabinet: Int? = nil) async
         -> Result<(items: [ExploreFeedItem], next: ExploreFeedPaging.AskKey, exhausted: Bool, limited: Bool, newSince: Int?), Error> {
         var collected: [ExploreFeedItem] = []
         var key = start
@@ -809,7 +884,8 @@ struct ExploreFeedView: View {
         // Always page the board 40 at a time (or the tuned size inside readClassified). The
         // larger refresh batch is built by walking more pages, not by asking the board for 80.
         pageLoop: for i in 0..<max(fillPages, 1) {
-            switch await readClassified(tune, key: key, pageSize: ExploreFeedPaging.askPage, newSince: i == 0 ? since : nil) {
+            switch await readClassified(tune, key: key, pageSize: ExploreFeedPaging.askPage, newSince: i == 0 ? since : nil,
+                                        cabinet: cabinet) {
             case .failure(let error):
                 lastError = error
                 break pageLoop
@@ -832,7 +908,7 @@ struct ExploreFeedView: View {
     /// (fewer returned than asked means the board has no more), the keyset for the next page, and the count of asks
     /// first seen after `newSince` when it was sent.
     private static func readClassified(_ tune: ExploreTuning, key: ExploreFeedPaging.AskKey, pageSize: Int,
-                                       newSince: Date? = nil) async
+                                       newSince: Date? = nil, cabinet: Int? = nil) async
         -> Result<(items: [ExploreFeedItem], read: Int, asked: Int, next: AskCursor?, newSince: Int?), Error> {
         let place = tune.place
         // A filter applied here to rows already read needs more rows to land on.
@@ -841,7 +917,7 @@ struct ExploreFeedView: View {
             let board = try await AskBoard.fetch(hours: ExploreFeedPaging.askHours, sort: .newest, limit: limit,
                                                  offset: key.offset,
                                                  lat: place?.lat, lng: place?.lng, radiusMiles: place?.radius,
-                                                 before: key.before, newSince: newSince)
+                                                 before: key.before, newSince: newSince, cabinet: cabinet)
             let asOf = ProfileClock.date(board.as_of)
             let items = board.rows.map { row -> ExploreFeedItem in
                 var card = ExploreFeedItem.from(row)

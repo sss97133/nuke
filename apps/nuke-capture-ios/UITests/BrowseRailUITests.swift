@@ -1,6 +1,7 @@
 import XCTest
 
-/// Both art-window rail layouts share the pager gesture without skipping photos or tapping an action.
+/// Both art-window rail layouts share the pager gesture without skipping photos or tapping an action. The actions
+/// sit in the perimeter off the card (2026-12-04), never over the art.
 final class BrowseRailUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
 
@@ -18,29 +19,42 @@ final class BrowseRailUITests: XCTestCase {
         XCTAssertTrue(follow.waitForExistence(timeout: 25), app.debugDescription)
         let save = app.buttons["Save to collection"].firstMatch
         let comments = app.buttons["Comments"].firstMatch
-        XCTAssertTrue(save.isHittable && comments.isHittable, app.debugDescription)
-        if vertical {
-            XCTAssertEqual(save.frame.midX, comments.frame.midX, accuracy: 2)
-            XCTAssertGreaterThan(comments.frame.midY - save.frame.midY, 20)
-        } else {
-            XCTAssertEqual(save.frame.midY, comments.frame.midY, accuracy: 2)
-            XCTAssertGreaterThan(comments.frame.midX - save.frame.midX, 20)
+        // The actions sit off the art (beside the card, or a row beneath it); a status banner above the card can push that
+        // row below the fold, so scroll the feed (from the trailing gutter, not the art, which pages photos) to reach it.
+        // Only as far as the row needs (a held, slow drag has no momentum), so the art stays on screen for the strokes.
+        // Decided by where the row sits, read again after each lift, never by `isHittable` at one instant: the search
+        // bar lands on the screen's bottom edge after the feed, and a row that read as hittable just before it landed
+        // was left under it.
+        for _ in 0..<3 {
+            let lift = max(save.frame.maxY, comments.frame.maxY) - (app.frame.maxY - 140)
+            // Within 40 pt of that line the row is already clear of the search bar.
+            if lift <= 40 { break }
+            let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.width - 12, dy: app.frame.height * 0.75))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -lift)),
+                       withVelocity: .slow, thenHoldForDuration: 0.5)
         }
-        func swipe(_ dx: CGFloat = -180) {
-            // Start on Save for the original regression. In the horizontal rail, Follow leaves room
-            // for the same 180pt left drag without taking its endpoint offscreen.
-            let action = vertical ? save : app.buttons["Follow"].firstMatch
-            XCTAssertTrue(action.isHittable, app.debugDescription)
-            let startPoint = CGPoint(x: action.frame.midX, y: action.frame.midY)
+        XCTAssertTrue(save.isHittable && comments.isHittable, app.debugDescription)
+        // The card itself; its art window is the upper part of the face, where the photos page.
+        let card = app.otherElements["trading-card-\(frame)"].firstMatch
+        XCTAssertTrue(card.exists, app.debugDescription)
+        for action in [save, comments, follow] {
+            XCTAssertFalse(card.frame.intersects(action.frame), "Actions sit off the card: \(action.frame) over \(card.frame)")
+        }
+        func swipe(back: Bool = false) {
+            // Start on the art's trailing side, where the page marks ride (its leading side for a stroke back).
+            let pager = app.descendants(matching: .any)["explore-card-pager"].firstMatch
+            let at = CGVector(dx: back ? 0.3 : 0.85, dy: 0.5)
+            // One page per stroke, either way. The art pages with the system pager, which settles a stroke released at
+            // rest on the nearer page and never moves more than one. So each stroke is a slow, held drag across 60% of
+            // the art's width: past half even after the pan's 10 pt slop, whatever speed the lift-off is read at. A
+            // short flick pages only when that speed reads as fast, which a loaded simulator does not do every time.
+            let dx = pager.frame.width * 0.6 * (back ? 1 : -1)
+            let startPoint = CGPoint(x: pager.frame.minX + pager.frame.width * at.dx, y: pager.frame.midY)
             let endPoint = CGPoint(x: startPoint.x + dx, y: startPoint.y)
             XCTAssertTrue(app.frame.contains(startPoint) && app.frame.contains(endPoint), "The rail stroke must stay inside the app window.")
-            let start = action.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            if dx > 0 {
-                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)),
-                            withVelocity: .fast, thenHoldForDuration: 0)
-            } else {
-                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
-            }
+            let start = pager.coordinate(withNormalizedOffset: at)
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)),
+                        withVelocity: .slow, thenHoldForDuration: 0.1)
         }
         func noAction() {
             XCTAssertFalse(app.navigationBars["Your collection"].exists, app.debugDescription)
@@ -59,11 +73,11 @@ final class BrowseRailUITests: XCTestCase {
             XCTAssertFalse(counter.frame.intersects(action.frame), "The photo counter must remain clear of every rail action.")
         }
         shot(app, "one-swipe-second-photo-" + frame)
-        // Each new stroke moves one page; a short reverse returns to the prior page inside the screen edge.
+        // Each new stroke moves one page; a stroke back returns to the prior page inside the screen edge.
         swipe()
         noAction()
         XCTAssertTrue(app.staticTexts["3 / 9"].waitForExistence(timeout: 3), app.debugDescription)
-        swipe(60)
+        swipe(back: true)
         noAction()
         XCTAssertTrue(app.staticTexts["2 / 9"].waitForExistence(timeout: 3), app.debugDescription)
 
@@ -87,18 +101,19 @@ final class BrowseRailUITests: XCTestCase {
         let start = save.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
         noAction()
-        XCTAssertLessThan(name.frame.minY, previousY - 40, "A vertical drag from the rail must keep scrolling Browse")
+        XCTAssertLessThan(name.frame.minY, previousY - 40, "A vertical drag from an action must keep scrolling Browse")
         XCTAssertTrue(app.staticTexts["2 / 9"].exists, "A vertical drag must not page the photos")
         // Return to the same visible card context before the next rail stroke; after a vertical fling
         // its controls can be beneath the DEBUG account-switch overlay at the top of the screen.
         app.scrollViews.firstMatch.swipeDown(velocity: .slow)
-        XCTAssertEqual(name.frame.minY, previousY, accuracy: 3, "Browse must return to the same card context")
+        // (The feed may sit at its top again rather than where the actions were scrolled into view.)
+        XCTAssertGreaterThanOrEqual(name.frame.minY, previousY - 3, "Browse must return to the same card context")
         XCTAssertTrue(app.staticTexts["2 / 9"].exists)
         noAction()
         swipe()
         noAction()
         XCTAssertTrue(app.staticTexts["3 / 9"].waitForExistence(timeout: 3), app.debugDescription)
-        swipe(60)
+        swipe(back: true)
         noAction()
         XCTAssertTrue(app.staticTexts["2 / 9"].waitForExistence(timeout: 3), app.debugDescription)
         noAction()

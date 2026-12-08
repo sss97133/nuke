@@ -93,6 +93,17 @@ struct NukeCaptureApp: App {
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "cards" {
                     // One live lot's printed card, pinned frame, optional zone map (DebugCardHost). DEBUG only.
                     DebugCardHost()
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "instagram-row" {
+                    // Connected accounts with the Social row shown (no server probe). DEBUG only.
+                    NavigationStack { ConnectedAccountsView() }
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "instagram-connected" {
+                    // The Connect Instagram end sheet over Connected accounts, from a fixture return URL
+                    // (InstagramConnect.swift). DEBUG only.
+                    NavigationStack { ConnectedAccountsView() }
+                        .sheet(isPresented: .constant(true)) {
+                            InstagramConnectedSheet(outcome: .init(url: URL(string:
+                                "ag.nuke.capture://instagram-connected?instagram=connected&handle=fixture_handle&posts=12")!))
+                        }
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "foils" {
                     // Every card finish on one car (CardFoil.swift). DEBUG only.
                     NavigationStack { FoilGalleryView() }
@@ -786,8 +797,12 @@ private struct DebugCohortDeepLink: View {
     var body: some View {
         Group {
             if let c = parsed {
-                NavigationStack {
-                    CohortTerminalView(make: c.make, model: c.model, year: c.year)
+                if ProcessInfo.processInfo.environment["NUKE_DEBUG_PRODUCTION_ONLY"] == "1" {
+                    DebugProductionDeepLink(make: c.make, model: c.model, year: c.year)
+                } else {
+                    NavigationStack {
+                        CohortTerminalView(make: c.make, model: c.model, year: c.year)
+                    }
                 }
             } else {
                 Color(.systemBackground)

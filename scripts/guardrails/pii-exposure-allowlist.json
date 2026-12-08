@@ -20,6 +20,7 @@
     { "table": "shoppable_tags_with_suppliers", "columns": ["exif_data"], "why": "View over image_tags; same camera settings, no location." },
     { "table": "org_mention_queue", "columns": ["extracted_phone"], "why": "Business phones extracted from organization mentions; 0 populated (2026-10-19). Residual: a writer that fills it with personal numbers would publish them." },
     { "table": "vehicle_views", "columns": ["ip_address"], "why": "0 populated of 13,310 (2026-10-19); the view counter does not record addresses. Residual: a writer that starts recording them would publish them (policy view_select is true)." },
-    { "table": "timeline_events", "columns": ["location_address"], "why": "0 populated in a 2% sample (25,876 rows, 2026-10-19). The table-wide 'Public can view all timeline events' (true) policy is an open owner decision (design-trunk, 2026-10-13)." }
+    { "table": "timeline_events", "columns": ["location_address"], "why": "0 populated in a 2% sample (25,876 rows, 2026-10-19). The table-wide 'Public can view all timeline events' (true) policy is an open owner decision (design-trunk, 2026-10-13)." },
+    { "table": "nameplate_assets", "columns": ["source_image_id"], "why": "Artwork provenance: the banked vehicle_images photo a nameplate was traced from (20261205150000). The photo is of a vehicle's own badge and is already public on that vehicle's profile; the id names no person. The column itself is withheld from anon/authenticated by column grant in the same migration - this entry covers the table's public read policy." }
   ]
 }

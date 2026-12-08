@@ -42,8 +42,23 @@ export interface LandedResult {
 export interface IntegrationReceipt {
   listings: number; already_linked: number; candidates: number; deferred: number; unresolved_identity: number;
   vehicles_created: number; vehicles_matched: number; rejected: number; rejected_reasons: Record<string, number>;
+  /** This pass's promotions, facebook_id → vehicle_id (created or matched). A listing that did not
+   *  promote — throttled (deferred), rejected, unresolved — is absent; the counts above say why. */
+  promotions: Record<string, string>;
   observations: number; events: Record<string, number>; ended: number; places: Record<string, number>; photo_jobs: number;
   seller_identities: number; errors: string[];
+}
+
+/**
+ * The vehicle this pass promoted for a listing, or null when it did not promote. The direct-mode
+ * landing body is assembled before integration runs, so its vehicle_id names only a vehicle custody
+ * already linked; the handler folds this back in so the response carries the vehicle the submission
+ * actually produced (the adapter pilot, 2026-12-05: creations came back vehicle_id null and every
+ * consumer had to re-read the custody row).
+ */
+export function promotedVehicleId(receipt: IntegrationReceipt | { error: string }, facebookId: string): string | null {
+  if ("error" in receipt) return null;
+  return receipt.promotions[facebookId] ?? null;
 }
 
 const itemUrl = (id: string) => `https://www.facebook.com/marketplace/item/${id}/`;
@@ -140,7 +155,7 @@ function photosFor(body: DirectInput): string[] {
 
 export async function integrateListings(items: DirectInput[], landed: LandedResult[], deps: IntegrationDeps, observedAtFor: (b: DirectInput) => string): Promise<IntegrationReceipt> {
   const r: IntegrationReceipt = { listings: 0, already_linked: 0, candidates: 0, deferred: 0, unresolved_identity: 0, vehicles_created: 0,
-    vehicles_matched: 0, rejected: 0, rejected_reasons: {}, observations: 0, events: {}, ended: 0, places: {}, photo_jobs: 0,
+    vehicles_matched: 0, rejected: 0, rejected_reasons: {}, promotions: {}, observations: 0, events: {}, ended: 0, places: {}, photo_jobs: 0,
     seller_identities: 0, errors: [] };
   const byId = new Map(items.filter((i) => i.facebook_id).map((i) => [String(i.facebook_id), i]));
   const rows: { body: DirectInput; listingId: string; vehicleId: string | null; observationId: string | null; observedAt: string; isDetail: boolean }[] = [];
@@ -180,7 +195,7 @@ export async function integrateListings(items: DirectInput[], landed: LandedResu
         url: itemUrl(b.facebook_id!), year: b.parsed_year, make: b.parsed_make, model: b.parsed_model,
         price: b.current_price ?? b.price, location: b.location, description: b.description, mileage: b.mileage,
         transmission: b.transmission, color: b.exterior_color, title_status: b.listing_facts?.vehicle?.title_status,
-        body_style: b.listing_facts?.title?.body_style, enrich: false,
+        body_style: b.listing_facts?.title?.body_style, posted_at: b.posted_at ?? null, enrich: false,
       })));
     } catch (e) { r.errors.push(`ingest: ${e instanceof Error ? e.message : String(e)}`); }
     for (const [i, x] of promotable.entries()) {
@@ -193,6 +208,14 @@ export async function integrateListings(items: DirectInput[], landed: LandedResu
         if (link.error) { r.errors.push(`link ${x.body.facebook_id}: ${link.error.message}`); continue; }
         x.vehicleId = out.vehicle_id;
         promoted.add(x.listingId);
+        r.promotions[String(x.body.facebook_id)] = out.vehicle_id;
+        // ingest stamps platform_source but leaves discovery_source null, and the feed keys
+        // visibility on discovery_source (a null there hid 11,415 Facebook vehicles until the
+        // 2026-12-05 sweep claimed them by hand). Claim it for the vehicle this pass promoted,
+        // only where no discovery source is recorded yet — the first discoverer keeps the claim.
+        const claim = await deps.supabase.from("vehicles").update({ discovery_source: "facebook_marketplace" })
+          .eq("id", out.vehicle_id).is("discovery_source", null);
+        if (claim.error) r.errors.push(`discovery_source ${x.body.facebook_id}: ${claim.error.message}`);
         const obs = await writeListingObservation(x.body, deps, out.vehicle_id);
         x.observationId = obs.observation_id;
         if (obs.observation_id) r.observations++; else r.errors.push(...obs.errors.map((m) => `observation ${x.body.facebook_id}: ${m}`));
@@ -220,7 +243,7 @@ export async function integrateListings(items: DirectInput[], landed: LandedResu
       } else if (!promoted.has(x.listingId)) {
         const price = x.body.current_price ?? x.body.price ?? null;
         const landedEvent = await deps.landEvent(deps.supabase, { vehicleId: x.vehicleId, platform: "facebook_marketplace",
-          listingUrl, listingId: x.body.facebook_id, price: typeof price === "number" ? price : null, postedAt: null,
+          listingUrl, listingId: x.body.facebook_id, price: typeof price === "number" ? price : null, postedAt: x.body.posted_at ?? null,
           observedAt: x.observedAt });
         count(landedEvent.event.action);
         if (landedEvent.event.action === "error") r.errors.push(`event ${x.body.facebook_id}: ${landedEvent.event.error}`);

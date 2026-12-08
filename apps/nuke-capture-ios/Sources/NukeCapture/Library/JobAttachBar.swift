@@ -55,9 +55,15 @@ struct JobAttachChooser: View {
                                 attaching = job
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(job.headline).foregroundStyle(.primary)
-                                    if let v = job.vehicle_label?.text, job.display_title != nil {
-                                        Text(v).font(.caption).foregroundStyle(.secondary)
+                                    if let title = job.display_title {
+                                        Text(title).foregroundStyle(.primary)
+                                    }
+                                    if let label = job.vehicle_label, let name = label.text {
+                                        RecordedVehicleName(label: label, title: name)
+                                            .font(job.display_title == nil ? .body : .caption)
+                                            .foregroundStyle(job.display_title == nil ? Color.primary : Color.secondary)
+                                    } else if job.display_title == nil {
+                                        Text(job.headline).foregroundStyle(.primary)
                                     }
                                     Text(fit.isEmpty ? "None of the selected photos fit this job"
                                          : "\(fit.count) of \(localIdentifiers.count) selected photo\(localIdentifiers.count == 1 ? "" : "s") fit this job")

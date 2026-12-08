@@ -1,0 +1,170 @@
+name: Fleet health check
+
+# The one monitor for Fleet 1 (GitHub Actions). Replaces job-health-alarm,
+# system-health-monitor and edge-function-health-check, whose schedules were
+# removed in PR #4555 after months of failing runs. Watches exactly the 9
+# surviving schedules on the shop board
+# (workspace/goals/repo-automation-cleanup.../files/fleet-inventory.md):
+# a watched job counts as dead only on two consecutive failures or a missed
+# schedule window (no run in 2x its cadence). A database outage is reported
+# once, as one condition, not as nine per-job alarms. Read-only against the
+# Actions API with this workflow's own GITHUB_TOKEN: no service key, no DB
+# connection, no DB writes. Speaks only on transitions, through one tracking
+# issue labelled "fleet-health".
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  issues: write
+
+concurrency:
+  group: fleet-health-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check watched workflows and maintain the fleet health issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, subprocess, sys, urllib.request
+          from datetime import datetime, timezone, timedelta
+
+          REPO = os.environ["REPO"]
+          TOKEN = os.environ["GH_TOKEN"]
+          API = "https://api.github.com"
+
+          # workflow file -> schedule cadence in hours (shop board, verified
+          # on origin/main after PR #4555 / #4554 merged 2026-12-07)
+          WATCH = {
+              "bat-scrape.yml": 6,
+              "mobile-smoke.yml": 6,
+              "update-stats.yml": 24,
+              "expire-new-arrivals.yml": 24,
+              "frontend-tests.yml": 24,
+              "live-job-loop-smoke.yml": 24,
+              "profile-contract.yml": 24,
+              "scrape-ksl-daily.yml": 24,
+              "process-ksl-queue.yml": 24,
+          }
+          FAILING = {"failure", "timed_out"}
+
+          def api(method, path, body=None):
+              req = urllib.request.Request(API + path, method=method)
+              req.add_header("Authorization", "Bearer " + TOKEN)
+              req.add_header("Accept", "application/vnd.github+json")
+              req.add_header("X-GitHub-Api-Version", "2022-11-28")
+              data = None
+              if body is not None:
+                  data = json.dumps(body).encode()
+                  req.add_header("Content-Type", "application/json")
+              with urllib.request.urlopen(req, data=data) as r:
+                  return json.loads(r.read().decode() or "{}")
+
+          def parse_ts(s):
+              return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+          now = datetime.now(timezone.utc)
+          dead = {}          # file -> reason
+          latest_fail = {}   # file -> datetime of latest completed failure
+
+          for wf, cadence_h in WATCH.items():
+              try:
+                  runs = api("GET", f"/repos/{REPO}/actions/workflows/{wf}/runs?per_page=10").get("workflow_runs", [])
+              except Exception as e:
+                  print(f"WARN: could not read runs for {wf}: {e}")
+                  continue
+              if not runs:
+                  dead[wf] = "no runs found at all"
+                  continue
+              newest = parse_ts(runs[0]["created_at"])
+              if now - newest > timedelta(hours=2 * cadence_h):
+                  dead[wf] = f"no run in {int((now - newest).total_seconds() // 3600)}h (runs every {cadence_h}h)"
+              completed = [r for r in runs if r["status"] == "completed"]
+              streak = []
+              for r in completed:
+                  if r["conclusion"] == "cancelled":
+                      continue
+                  streak.append(r)
+                  if len(streak) == 2:
+                      break
+              if len(streak) == 2 and all(r["conclusion"] in FAILING for r in streak):
+                  dead[wf] = "two consecutive failed runs (latest " + streak[0]["created_at"] + ")"
+              for r in completed:
+                  if r["conclusion"] in FAILING:
+                      latest_fail[wf] = parse_ts(r["created_at"])
+                      break
+
+          # DB-outage collapse: if at least 5 of the 9 watched jobs failed
+          # recently, that is one condition (the database not answering),
+          # not nine dead jobs. The window is 24h, not a few hours: the
+          # watched jobs run on 6h and daily cadences, so one ongoing
+          # outage spreads their failures across most of a day.
+          state = "ok"
+          detail_lines = []
+          if latest_fail:
+              newest_fail = max(latest_fail.values())
+              cluster = [f for f, t in latest_fail.items() if newest_fail - t <= timedelta(hours=24)]
+          else:
+              cluster = []
+          if len(cluster) >= 5:
+              state = "db-down"
+              detail_lines.append(
+                  "The database appears to be down: %d of %d watched jobs have failed "
+                  "runs inside the same 24 hours (%s). Jobs are collateral until it "
+                  "answers; individual job alarms are suppressed." % (len(cluster), len(WATCH), ", ".join(sorted(cluster))))
+          elif dead:
+              state = "dead:" + ",".join(sorted(dead))
+              for wf in sorted(dead):
+                  detail_lines.append(f"- `{wf}` — {dead[wf]}")
+
+          print("state:", state)
+          for line in detail_lines:
+              print(line)
+
+          # Maintain the single tracking issue. The list-issues endpoint
+          # returns a bare JSON array, not an object.
+          issues = api("GET", f"/repos/{REPO}/issues?state=open&labels=fleet-health&per_page=5")
+          if isinstance(issues, dict):
+              issues = issues.get("issues", [])
+          open_issue = issues[0] if issues else None
+
+          def recorded_state(issue):
+              for line in (issue.get("body") or "").splitlines():
+                  if line.startswith("state:"):
+                      return line.split(":", 1)[1].strip()
+              return None
+
+          ts = now.strftime("%Y-%m-%d %H:%M UTC")
+          if state == "ok":
+              if open_issue is not None:
+                  api("POST", f"/repos/{REPO}/issues/{open_issue['number']}/comments",
+                      {"body": f"All watched jobs are healthy again as of {ts}. Closing."})
+                  api("PATCH", f"/repos/{REPO}/issues/{open_issue['number']}", {"state": "closed"})
+                  print("recovered: closed issue", open_issue["number"])
+              else:
+                  print("healthy, no open issue: staying silent")
+          else:
+              body = ("Fleet health check — dead jobs as of %s.\n\n%s\n\nstate: %s\n"
+                      % (ts, "\n".join(detail_lines), state))
+              if open_issue is None:
+                  created = api("POST", f"/repos/{REPO}/issues",
+                                {"title": "Fleet health: dead jobs", "body": body, "labels": ["fleet-health"]})
+                  print("opened issue", created.get("number"))
+              elif recorded_state(open_issue) != state:
+                  api("POST", f"/repos/{REPO}/issues/{open_issue['number']}/comments",
+                      {"body": "Changed as of %s:\n\n%s" % (ts, "\n".join(detail_lines))})
+                  api("PATCH", f"/repos/{REPO}/issues/{open_issue['number']}", {"body": body})
+                  print("updated issue", open_issue["number"])
+              else:
+                  print("state unchanged: staying silent")
+          PYEOF

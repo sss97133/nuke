@@ -107,6 +107,12 @@ enum CardFoilLive {
     }
 }
 
+extension CardFoilRecipe {
+    /// Starlight over an open lot is dress too: a card whose earned parallel is "none" (card_dress_tiers, plain) wears
+    /// none of it, however close the clock.
+    var earnsStarlight: Bool { parallelKey != "none" && strength > 0 }
+}
+
 /// Reads vehicle_card_foil. Calls made within 40 ms are sent as one read of up to 200 cars, so a grid of tiles is
 /// one round trip. A car the reader has no row for (no model year) wears no foil.
 @MainActor
@@ -131,6 +137,13 @@ enum CardFoilReads {
     }
 
     static func recipe(_ vehicleId: UUID?) async -> CardFoilRecipe? { await recipe(vehicleId?.uuidString) }
+
+    /// The recipe already read for this car, with no wait (see VehicleBatchRead.cached).
+    static func cached(_ vehicleId: UUID?) -> CardFoilRecipe? {
+        guard let id = vehicleId?.uuidString.lowercased(), let hit = cache[id],
+              hit.at.timeIntervalSinceNow > -3600 else { return nil }
+        return hit.recipe
+    }
 
     /// Reads ids before their cards ask (the feed's next page) in the same batched read; never waits and never
     /// re-reads an id that is cached or already in flight.
@@ -178,7 +191,8 @@ enum CardFoilReads {
 }
 
 /// Where the light sits over the cards, from how the phone is held. One motion manager for the whole app,
-/// running only while a foiled card is on screen, never under Reduce Motion or Low Power Mode.
+/// running only while a foiled card is on screen or the work Live Activity wants the phone's tilt, never
+/// under Low Power Mode.
 @MainActor @Observable
 final class FoilLight {
     static let shared = FoilLight()
@@ -190,15 +204,54 @@ final class FoilLight {
     @ObservationIgnored private let motion = CMMotionManager()
     @ObservationIgnored private var reference: CMAttitude?
     @ObservationIgnored private var users = 0
+    @ObservationIgnored private var running = false
+    /// The Live Activity's reader (WorkLiveActivityController): gravity across the screen, x to the right and
+    /// y toward the bottom edge, each -1...1. Not observed state: no view redraws when it is called.
+    @ObservationIgnored private var tiltSink: ((Double, Double) -> Void)?
+
+    /// Cards need the light at the screen's rate; the activity alone needs a few readings a second.
+    nonisolated static let cardInterval: TimeInterval = 1.0 / 60.0
+    nonisolated static let tiltInterval: TimeInterval = 1.0 / 5.0
 
     func attach() {
         users += 1
-        guard users == 1, motion.isDeviceMotionAvailable,
+        refresh()
+    }
+
+    func detach() {
+        users = max(0, users - 1)
+        if users == 0 { reference = nil }
+        refresh()
+    }
+
+    /// Start handing the phone's tilt to `sink` (one reader at a time).
+    func attachTilt(_ sink: @escaping (Double, Double) -> Void) {
+        tiltSink = sink
+        refresh()
+    }
+
+    func detachTilt() {
+        tiltSink = nil
+        refresh()
+    }
+
+    /// Runs the one motion manager while anything reads it, at the rate the most demanding reader needs.
+    private func refresh() {
+        guard users > 0 || tiltSink != nil else {
+            if running { motion.stopDeviceMotionUpdates(); running = false }
+            return
+        }
+        motion.deviceMotionUpdateInterval = users > 0 ? Self.cardInterval : Self.tiltInterval
+        guard !running, motion.isDeviceMotionAvailable,
               !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-        motion.deviceMotionUpdateInterval = 1.0 / 60.0
+        running = true
         motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { [weak self] m, _ in
-            guard let self, let a = m?.attitude else { return }
+            guard let self, let m else { return }
             MainActor.assumeIsolated {
+                // Gravity is in the phone's own frame (y toward the top edge); the screen's y runs down.
+                self.tiltSink?(m.gravity.x, -m.gravity.y)
+                guard self.users > 0 else { return }
+                let a = m.attitude
                 // How the phone is held when the first foiled card appears becomes level.
                 if self.reference == nil { self.reference = a.copy() as? CMAttitude }
                 if let r = self.reference { a.multiply(byInverseOf: r) }
@@ -209,13 +262,6 @@ final class FoilLight {
                                       y: self.vector.y + (ty - self.vector.y) * 0.22)
             }
         }
-    }
-
-    func detach() {
-        users = max(0, users - 1)
-        guard users == 0 else { return }
-        motion.stopDeviceMotionUpdates()
-        reference = nil
     }
 }
 
@@ -242,7 +288,7 @@ struct CardFoilPrint: ViewModifier {
             let ink = r.inkRGB
             let args: (Float, Float, Float, Float, Float, Float, Float, Float, Float) = (
                 Float(r.pattern), Float(r.strength), Float(r.inkAmount), Float(r.sat), Float(r.gold),
-                Float(r.cutDeg), Float(r.cutX), Float(r.cutY), Float(live ?? 0))
+                Float(r.cutDeg), Float(r.cutX), Float(r.cutY), Float(r.earnsStarlight ? live ?? 0 : 0))
             let sheet = Float(sheet)
             content
                 .visualEffect { c, proxy in

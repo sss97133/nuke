@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { MyOrganizationsService } from '../../services/myOrganizationsService';
 import type { MyOrganization } from '../../services/myOrganizationsService';
+import { setVehicleFavorites } from '../../services/vehicleFavorites';
 import { useAuth } from '../../hooks/useAuth';
 
 interface BulkActionsToolbarProps {
@@ -62,17 +63,7 @@ const BulkActionsToolbar: React.FC<BulkActionsToolbarProps> = ({
       setAction(actionType);
 
       if (actionType === 'favorite') {
-        // Add to favorites
-        const { error } = await supabase
-          .from('user_vehicle_preferences')
-          .upsert(
-            selectedVehicleIds.map(vehicleId => ({
-              user_id: userId,
-              vehicle_id: vehicleId,
-              is_favorite: true
-            })),
-            { onConflict: 'user_id,vehicle_id' }
-          );
+        const { error } = await setVehicleFavorites(userId, selectedVehicleIds, true);
         if (error) {
           if (error.code === '42P01' || error.message?.includes('does not exist')) {
             alert('Please apply the database migration first. Run: supabase migration up');
@@ -81,12 +72,7 @@ const BulkActionsToolbar: React.FC<BulkActionsToolbarProps> = ({
           throw error;
         }
       } else if (actionType === 'unfavorite') {
-        // Remove from favorites
-        const { error } = await supabase
-          .from('user_vehicle_preferences')
-          .update({ is_favorite: false })
-          .eq('user_id', userId)
-          .in('vehicle_id', selectedVehicleIds);
+        const { error } = await setVehicleFavorites(userId, selectedVehicleIds, false);
         if (error) {
           if (error.code === '42P01' || error.message?.includes('does not exist')) {
             // Table doesn't exist, nothing to unfavorite

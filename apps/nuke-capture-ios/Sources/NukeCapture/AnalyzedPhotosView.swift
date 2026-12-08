@@ -301,18 +301,10 @@ struct AnalyzedEvidenceView: View {
                 Section {
                     ForEach(garage.filter { $0.vehicle_id.lowercased() != photo.vehicle_id?.uuidString.lowercased() }) { v in
                         Button { Task { await move(to: v) } } label: {
-                            HStack(spacing: 12) {
-                                CachedAsyncImage(url: NukeImage.thumb(v.image_url, width: 120)) { img in
-                                    img.resizable().scaledToFill()
-                                } placeholder: {
-                                    Image(systemName: "car.side").foregroundStyle(.secondary)
-                                }
-                                .frame(width: 44, height: 33).clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
-                                Text([v.year.map(String.init), v.make, v.model].compactMap { $0 }.joined(separator: " "))
-                                    .font(.callout)
-                                Spacer()
-                            }
+                            let title = [v.year.map(String.init), v.make, v.model].compactMap { $0 }.joined(separator: " ")
+                            NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(v.image_url, width: 200),
+                                            name: title.isEmpty ? "Vehicle record" : title, year: v.year, make: v.make,
+                                            model: v.model, vehicleId: v.vehicle_id)
                         }
                         .disabled(reassignBusy)
                     }
@@ -436,15 +428,10 @@ private struct EvidenceRail: View {
         [v.year.map(String.init), v.make, v.model].compactMap { $0 }.joined(separator: " ")
     }
 
-    // The three scene atoms that render as capsule chips, in reading order.
-    private var chips: [(String, String)] {
-        var out: [(String, String)] = []
-        if let s = photo.scene, !s.isEmpty  { out.append(("SCENE", s)) }
-        if let p = photo.phase, !p.isEmpty  { out.append(("PHASE", p)) }
-        if let i = photo.intent, !i.isEmpty { out.append(("INTENT", i)) }
-        return out
+    private var readings: [(field: PhotoReadingField, value: String)] {
+        [(PhotoReadingField.scene, photo.scene), (.phase, photo.phase), (.intent, photo.intent)]
+            .compactMap { field, raw in NukeDisplay.text(raw).map { (field, $0) } }
     }
-
     private var componentList: [String] {
         (photo.components ?? []).filter { !$0.isEmpty }
     }
@@ -462,7 +449,7 @@ private struct EvidenceRail: View {
     }
 
     private var hasAnyAtoms: Bool {
-        !chips.isEmpty || !componentList.isEmpty || hasDepth
+        !readings.isEmpty || !componentList.isEmpty || hasDepth
     }
 
     var body: some View {
@@ -499,16 +486,17 @@ private struct EvidenceRail: View {
                 }
 
                 if hasAnyAtoms {
-                    // scene · phase · intent as small capsule chips.
-                    if !chips.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(chips, id: \.1) { _, value in
-                                ChipLabel(text: value)
+                    ForEach(readings, id: \.field) { reading in
+                        if let words = reading.field.words(for: reading.value) {
+                            LabeledContent(reading.field.rawValue, value: words)
+                                .font(.subheadline).foregroundStyle(.white)
+                        } else {
+                            DisclosureGroup(reading.field.rawValue + " · additional reading") {
+                                Text(reading.value).font(.caption.monospaced()).textSelection(.enabled)
                             }
-                            Spacer(minLength: 0)
+                            .font(.subheadline).foregroundStyle(.white)
                         }
                     }
-
                     // Components — the extracted what's-in-frame, as record rows.
                     if !componentList.isEmpty {
                         VStack(alignment: .leading, spacing: 0) {
@@ -632,17 +620,21 @@ private struct EvidenceRail: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                // State observations as a compact monospaced record line,
-                // skipping any "unknown" reading.
-                let state = [d.paint_state.map { "paint \($0)" },
-                             d.rust_severity.map { "rust \($0)" },
-                             d.completeness]
-                    .compactMap { $0 }
-                    .filter { !$0.isEmpty && $0 != "unknown" }
-                if !state.isEmpty {
-                    Text(state.joined(separator: " · "))
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.55))
+                let condition: [(PhotoReadingField, String?)] = [
+                    (.paint, d.paint_state), (.rust, d.rust_severity), (.assembly, d.completeness),
+                ]
+                ForEach(condition, id: \.0) { field, raw in
+                    if let raw = NukeDisplay.text(raw), raw != "unknown" {
+                        if let words = field.words(for: raw) {
+                            LabeledContent(field.rawValue, value: words)
+                                .font(.subheadline).foregroundStyle(.white)
+                        } else {
+                            DisclosureGroup(field.rawValue + " · additional reading") {
+                                Text(raw).font(.caption.monospaced()).textSelection(.enabled)
+                            }
+                            .font(.subheadline).foregroundStyle(.white)
+                        }
+                    }
                 }
 
                 // Components WITH confidence — the depth the flat chip list lacks.
@@ -700,20 +692,44 @@ private struct EvidenceRail: View {
 }
 
 /// A small capsule chip in the rail (scene/phase/intent value).
-private struct ChipLabel: View {
-    let text: String
+/// Vocabulary from the existing checked photo verdict contract (byokImageVerdict.mjs).
+/// Unrecognized readings stay inspectable under their own field.
+enum PhotoReadingField: String, Hashable {
+    case scene = "Scene", phase = "Build phase", intent = "Inferred purpose"
+    case paint = "Paint", rust = "Rust", assembly = "Assembly"
 
-    var body: some View {
-        Text(text)
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(.white.opacity(0.9))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background {
-                Capsule().fill(Color.white.opacity(0.12))
-            }
-            .overlay {
-                Capsule().stroke(Color.white.opacity(0.25), lineWidth: 1)
-            }
+    func words(for code: String) -> String? {
+        if code == "unknown" { return "Undetermined" }
+        switch self {
+        case .scene: return Self.scenes[code]
+        case .phase: return Self.phases[code]
+        case .intent: return Self.intents[code]
+        case .paint:
+            return ["bare_metal": "Bare metal", "primer": "Primer", "sealer": "Sealer",
+                    "base": "Base coat", "clear": "Clear coat", "aged": "Aged finish"][code]
+        case .rust:
+            return ["none": "None observed", "surface": "Surface rust", "pitting": "Pitting",
+                    "perforation": "Perforation"][code]
+        case .assembly:
+            return ["stripped": "Stripped", "partial": "Partially assembled", "assembled": "Assembled"][code]
+        }
     }
+
+    private static let scenes = [
+        "engine_bay": "Engine bay", "body_exterior": "Body exterior", "body_interior": "Vehicle interior",
+        "undercarriage": "Undercarriage", "receipt_document": "Receipt or document", "data_plate": "Data plate",
+        "hand_drawn_diagram": "Hand-drawn diagram", "shop_context": "Workshop", "fabrication_in_progress": "Fabrication in progress",
+        "paint_booth": "Paint booth", "wheel_assembly": "Wheel assembly", "road_test": "Road test",
+        "off_property": "Off-site", "cross_reference": "Reference material", "product_screenshot": "Product screenshot",
+        "spreadsheet": "Spreadsheet",
+    ]
+    private static let phases = [
+        "discovery": "Discovery", "teardown": "Teardown", "metalwork": "Metalwork", "paint_prep": "Paint preparation",
+        "paint_application": "Painting", "mechanical_assembly": "Mechanical assembly", "wiring": "Wiring",
+        "interior": "Interior work", "final_assembly": "Final assembly", "drivable": "Drivable", "show_finish": "Show finish",
+    ]
+    private static let intents = [
+        "labor": "Work on the vehicle", "inspection": "Inspection", "parts_sourcing": "Finding parts",
+        "communication": "Communication", "acquisition": "Acquisition", "documentation": "Documentation",
+    ]
 }
