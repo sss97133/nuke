@@ -14,7 +14,7 @@ BEGIN
      OR md5((SELECT prosrc FROM pg_proc WHERE oid='public.vehicle_card_foil(uuid[])'::regprocedure))
        IS DISTINCT FROM 'e8b427c46e9d50ee0ef4bb5d3e867150'
      OR md5((SELECT prosrc FROM pg_proc WHERE oid='public.card_cohort_fold_run(integer)'::regprocedure))
-       IS DISTINCT FROM '552b017783a465a2a02577476e545ea4' THEN
+       IS DISTINCT FROM 'a18aad322263fd8366a0a542c0bec2ce' THEN
     RAISE EXCEPTION 'A card cohort consumer changed; rebase the scoped production guard on the current definitions';
   END IF;
 END $guard$;
