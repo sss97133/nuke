@@ -37,6 +37,9 @@ struct UniversalSearchHit: Decodable, Identifiable {
         var current_value: Double? = nil
         var mileage: Double? = nil
         var body_style: String? = nil
+        var trim: String? = nil
+        /// "City, ST" (or the listing's own place text), as the door composes it.
+        var location: String? = nil
         /// The listing platform as one code (bat, craigslist, mecum…), for its logo.
         var source: String? = nil
         var sale_status: String? = nil
@@ -61,7 +64,7 @@ struct UniversalSearchHit: Decodable, Identifiable {
         return nil
     }
 
-    /// The grid's row, from the door's vehicle hit. Trim is not in the hit; the detail page reads it.
+    /// The grid's row, from the door's vehicle hit. Trim is the recorded one when it reads as a trim (SearchRowText.trim).
     func headerRow(for query: String) -> VehicleHeaderRow? {
         guard let uuid = UUID(uuidString: id) else { return nil }
         if type != "vehicle" {
@@ -73,7 +76,7 @@ struct UniversalSearchHit: Decodable, Identifiable {
             else { return nil }
         }
         return VehicleHeaderRow(id: uuid, year: metadata?.year, make: metadata?.make, model: metadata?.model,
-                                trim: nil, primary_image_url: image_url, city: metadata?.city, state: metadata?.state)
+                                trim: SearchRowText.trim(metadata?.trim, model: metadata?.model), primary_image_url: image_url, city: metadata?.city, state: metadata?.state)
     }
 }
 
