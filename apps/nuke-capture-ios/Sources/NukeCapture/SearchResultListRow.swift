@@ -1,79 +1,64 @@
 import SwiftUI
 
-/// One search hit as a standard list row: thumbnail, year/make/model, trim or body, price and the
-/// platform's logo. The row shows what the search door returned for the hit and adds nothing.
+/// One search hit as the app's own vehicle row (`NukeVehicleCard` .row): a 4:3 thumbnail, the year and make's
+/// wordmark over the model, trim or body and miles, a labelled price, then where it is and the platform's logo.
+/// What the search door returned for the hit and nothing else; a field it did not return is left out.
 struct SearchResultListRow: View {
     let vehicle: VehicleHeaderRow
     let hit: UniversalSearchHit?
 
     private var meta: UniversalSearchHit.Metadata? { hit?.metadata }
+    private var model: String? { SearchRowText.model(vehicle.model, make: vehicle.make) }
 
-    private var title: String {
-        NukeDisplay.joined([vehicle.year.map(String.init), vehicle.make, vehicle.model], separator: " ")
-            ?? hit?.title ?? "Vehicle"
+    private var name: String {
+        NukeDisplay.vehicleName(year: vehicle.year, make: vehicle.make, model: model) ?? hit?.title ?? "Vehicle"
     }
 
     /// Trim, else body style, plus mileage when recorded.
-    private var subtitle: String? {
+    private var detail: String? {
         let miles = meta?.mileage.flatMap { $0 > 0 ? Int($0.rounded()).formatted() + " mi" : nil }
         return NukeDisplay.joined([vehicle.trim ?? meta?.body_style, miles])
     }
 
     /// The price that fits the listing state: a sale price once sold, else the ask, else an estimate.
-    private var price: (amount: String, label: String?)? {
-        if meta?.sale_status == "sold", let s = NukeDisplay.money(meta?.sale_price) { return (s, "Sold") }
-        if let a = NukeDisplay.money(meta?.asking_price) { return (a, meta?.sale_status == "available" ? "Asking" : nil) }
-        if let s = NukeDisplay.money(meta?.sale_price) { return (s, nil) }
-        if let v = NukeDisplay.money(meta?.current_value) { return (v, "Est.") }
+    private var price: NukeCardPrice? {
+        let status = meta?.sale_status
+        if status == "sold", let p = NukeCardPrice("Sold", meta?.sale_price) { return p }
+        if status != "sold", status != "ended", let p = NukeCardPrice("Asking", meta?.asking_price) { return p }
+        if status == nil, let p = NukeCardPrice("Price", meta?.sale_price) { return p }
+        if status != "sold", let p = NukeCardPrice("Est.", meta?.current_value) { return p }
         return nil
     }
 
+    private var place: String? {
+        NukeDisplay.text(meta?.location) ?? NukeDisplay.joined([meta?.city, meta?.state], separator: ", ")
+    }
+
+    private var isLive: Bool { meta?.auction_status == "live" || meta?.auction_status == "active" }
+
     var body: some View {
-        HStack(alignment: .center, spacing: NukeSpace.md) {
-            thumbnail
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.headline)
-                    .lineLimit(2)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                HStack(spacing: NukeSpace.sm) {
-                    if let price {
-                        if let label = price.label {
-                            Text(label).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Text(price.amount)
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
-                    }
-                    Spacer(minLength: 0)
-                    if let source = meta?.source, !source.isEmpty {
-                        SourceLogo(source: source)
-                            .frame(maxWidth: 72, maxHeight: 16, alignment: .trailing)
-                    }
-                }
+        NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 300), maxPixel: 300,
+                        name: name, year: vehicle.year, make: vehicle.make, model: model,
+                        detail: detail, price: price, vehicleId: vehicle.id.uuidString) {
+            HStack(spacing: NukeSpace.sm) {
+                if isLive { Text("Live auction").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor) }
+                if let place { Text(place).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                Spacer(minLength: 0)
+                sourceMark
             }
         }
         .padding(.vertical, 2)
-        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
-    private var thumbnail: some View {
-        CachedAsyncImage(url: vehicle.primary_image_url.flatMap(URL.init(string:)), maxPixel: 240) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            ZStack {
-                Color(.secondarySystemFill)
-                Image(systemName: "car.side").foregroundStyle(.tertiary)
+    @ViewBuilder private var sourceMark: some View {
+        if let label = SearchRowText.sourceName(meta?.source) {
+            if let url = VehicleFirstScreen.sourceMarkURL(label: label) {
+                NukeSourceLogo(url: url, name: label, height: 14, plainFallback: true)
+                    .frame(maxWidth: 84, alignment: .trailing)
+            } else {
+                Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
-        .frame(width: 88, height: 66)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .accessibilityHidden(true)
     }
 }

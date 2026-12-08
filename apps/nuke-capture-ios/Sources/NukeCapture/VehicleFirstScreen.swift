@@ -112,6 +112,7 @@ enum VehicleFirstScreen {
         "grautogallery": "gr-auto-gallery", "grautogallerycom": "gr-auto-gallery",
         "gatewayclassiccars": "gateway-classic-cars",
         "streetsideclassics": "streetside-classics",
+        "barnfinds": "barnfinds", "collectingcars": "collecting-cars", "pcarmarket": "pcarmarket", "hemmings": "hemmings",
     ]
 }
 
