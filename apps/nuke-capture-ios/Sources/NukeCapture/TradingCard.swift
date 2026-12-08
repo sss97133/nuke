@@ -2409,13 +2409,15 @@ private struct ArcaneFrame: View {
     }
 }
 
-// MARK: Graded (the card in a grader's slab)
+// MARK: Graded (a printed trading card held in a grader's slab)
 
-/// The card as it sits in a grader's slab (owner, 2026-12-08: "I hate the cases. They aren't slabs."). The label insert
-/// across the top carries the identity once (the year and the make, then the model), at most two of the record's specs,
-/// the one big number (the bid or the ask, under its own label) and the certificate line (the set words, a Code 128 of
-/// the certificate number, the number). Under it the card sits in its own well: the photo takes the face, and one black
-/// band prints the state and its clock, the venue's mark and the band's say on the price. Nothing prints twice.
+/// Three nested layers (owner, 2026-12-08: "what's a slab hold... a card... in your renders what's it holding"):
+/// 1. the acrylic slab (CardSlab, drawn by TradingCard): thick, clear, bevelled, a hard shadow;
+/// 2. the graded label insert across the top of the slab: the grader's mark, the lot's state and venue, the certificate
+///    number with its barcode, and the one big number (the bid or the ask). It never prints the car's name;
+/// 3. in the slab's well, with a visible gap and the acrylic's inner edge around it, a printed trading card on its own
+///    gold-bordered stock: the name bar (year and make, then the model: the only place they print), the art window at a
+///    fixed 3:2, the type line (the kind of car, the sold band) and the stat box (up to three specs).
 private struct GradedFrame: View {
     let k: CardKit
     let art: AnyView
@@ -2430,131 +2432,178 @@ private struct GradedFrame: View {
         .frame(width: k.mm(63), height: k.mm(88))
     }
 
-    // The label insert: identity and the big number, a rule, the certificate line.
+    // MARK: Layer 2 — the label insert
     private var label: some View {
-        VStack(alignment: .leading, spacing: k.mm(0.8)) {
-            HStack(alignment: .center, spacing: k.mm(1.6)) {
-                VStack(alignment: .leading, spacing: k.mm(0.35)) {
-                    identity
-                    if k.prints("specs") { specLine }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                bigNumber
+        let cert = GradedSlab.cert(k.print.item.vehicleId)
+        return HStack(spacing: 0) {
+            VStack(spacing: k.mm(0.2)) {
+                Text(verbatim: "NUKE").font(k.font(3.6, .black).italic())
+                Text(verbatim: "GRADED").font(k.font(1.2, .bold, width: .expanded)).tracking(k.mm(0.3))
             }
+            .foregroundStyle(Color.white)
+            .frame(width: k.mm(15))
             .frame(maxHeight: .infinity)
-            Rectangle().fill(Color.white.opacity(0.12)).frame(height: max(0.5, k.mm(0.1)))
-            certLine
-        }
-        .padding(.horizontal, k.mm(2)).padding(.top, k.mm(1.4)).padding(.bottom, k.mm(1.1))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(LinearGradient(colors: [GradedSlab.labelTop, GradedSlab.labelBottom], startPoint: .top, endPoint: .bottom))
-        .overlay(RoundedRectangle(cornerRadius: k.mm(0.5), style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
-        .clipShape(RoundedRectangle(cornerRadius: k.mm(0.5), style: .continuous))
-    }
+            .background(GradedSlab.labelBlue)
 
-    /// The year and the make in gold capitals, the model under them: the only place either prints.
-    private var identity: some View {
-        let p = k.print
-        return k.name(VStack(alignment: .leading, spacing: k.mm(0.2)) {
-            if let line = GradedSlab.identityLine(year: p.year, make: p.make) {
-                Text(line).font(k.font(1.7, .bold, width: .expanded)).tracking(k.mm(0.22))
-                    .foregroundStyle(GradedSlab.gold).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            Text(p.name.uppercased()).font(k.font(3.4, .heavy, width: .condensed))
-                .foregroundStyle(Color.white).lineLimit(2).minimumScaleFactor(0.55)
-                .fixedSize(horizontal: false, vertical: true)
-        })
-    }
-
-    /// The one secondary line: at most two specs, each its own zone.
-    @ViewBuilder private var specLine: some View {
-        let specs = GradedSlab.specs(k.print.stats, name: k.print.name)
-        if !specs.isEmpty {
-            HStack(spacing: k.mm(0.7)) {
-                ForEach(Array(specs.enumerated()), id: \.offset) { i, s in
-                    if i > 0 { Text(verbatim: "·") }
-                    k.zone(CardFace.zone(of: s), stat: s, Text(GradedSlab.specText(s)))
+            VStack(alignment: .leading, spacing: k.mm(0.5)) {
+                HStack(alignment: .firstTextBaseline, spacing: k.mm(1)) {
+                    stateLine
+                    Spacer(minLength: k.mm(0.6))
+                    CardPriceLabel(item: k.print.item)
+                        .font(k.font(1.25, .bold, width: .expanded)).textCase(.uppercase).tracking(k.mm(0.16))
+                        .foregroundStyle(GradedSlab.labelBlue).lineLimit(1).minimumScaleFactor(0.6)
+                }
+                HStack(alignment: .bottom, spacing: k.mm(1.2)) {
+                    VStack(alignment: .leading, spacing: k.mm(0.4)) {
+                        if let cert {
+                            k.zone("imprint", VStack(alignment: .leading, spacing: k.mm(0.4)) {
+                                Text("CERT \(cert)").font(k.font(1.45, .medium, .monospaced)).tracking(k.mm(0.12))
+                                if let bars = GradedSlab.barcode(cert) {
+                                    Image(uiImage: bars).renderingMode(.template).interpolation(.none).resizable()
+                                        .frame(width: k.mm(16), height: k.mm(1.8))
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(Text("Certificate \(cert)")))
+                        }
+                    }
+                    Spacer(minLength: k.mm(0.6))
+                    bigNumber
                 }
             }
-            .font(k.font(1.6, .medium)).foregroundStyle(Color.white.opacity(0.62))
-            .lineLimit(1).minimumScaleFactor(0.8)
+            .foregroundStyle(GradedSlab.labelInk)
+            .padding(.horizontal, k.mm(1.8)).padding(.vertical, k.mm(1.1))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(GradedSlab.labelPaper)
         }
+        .overlay(Rectangle().strokeBorder(GradedSlab.labelBlue, lineWidth: max(1, k.mm(0.35))))
+        .clipShape(RoundedRectangle(cornerRadius: k.mm(0.4), style: .continuous))
     }
 
-    /// The big number: the bid or the ask in gold, its label under it; a lot with no number says so in plain type.
+    /// The lot's state and its venue's mark, once, on the label.
+    private var stateLine: some View {
+        HStack(spacing: k.mm(0.8)) {
+            k.stateMark(uppercased: true).foregroundStyle(GradedSlab.liveRed)
+            Text(verbatim: "·").foregroundStyle(GradedSlab.labelInk.opacity(0.5))
+            k.sourceMark(height: 1.8, uppercased: true)
+        }
+        .font(k.font(1.45, .bold, width: .expanded)).tracking(k.mm(0.08))
+        .lineLimit(1).minimumScaleFactor(0.6)
+    }
+
+    /// The big number: the bid or the ask; a lot with no number says so in plain type.
     private var bigNumber: some View {
         let p = k.print
-        return k.price(VStack(alignment: .trailing, spacing: k.mm(0.3)) {
-            Text(k.amountText)
-                .font(p.hasAmountNumber ? k.font(6.4, .heavy, width: .compressed) : k.font(2.4, .bold, width: .condensed))
-                .monospacedDigit()
-                .foregroundStyle(p.hasAmountNumber ? AnyShapeStyle(GradedSlab.gold) : AnyShapeStyle(Color.white.opacity(0.8)))
-                .lineLimit(1).minimumScaleFactor(0.5)
-            CardPriceLabel(item: p.item)
-                .font(k.font(1.3, .bold, width: .expanded)).textCase(.uppercase).tracking(k.mm(0.18))
-                .foregroundStyle(Color.white.opacity(0.6)).lineLimit(1).minimumScaleFactor(0.6)
-        }
-        .frame(maxWidth: k.mm(27), alignment: .trailing))
+        return k.price(Text(k.amountText)
+            .font(p.hasAmountNumber ? k.font(6.2, .heavy, width: .condensed) : k.font(2.2, .bold, width: .condensed))
+            .monospacedDigit()
+            .foregroundStyle(GradedSlab.labelInk)
+            .lineLimit(1).minimumScaleFactor(0.5))
         .layoutPriority(1)
     }
 
-    /// The certificate line: the set words, the barcode, the certificate number (it opens the design credit).
-    private var certLine: some View {
-        let cert = GradedSlab.cert(k.print.item.vehicleId)
-        return HStack(spacing: k.mm(1.2)) {
-            k.built(k.setText(.leading)).layoutPriority(1)
-            if let cert {
-                k.zone("imprint", HStack(spacing: k.mm(1.2)) {
-                    if let bars = GradedSlab.barcode(cert) {
-                        Image(uiImage: bars).renderingMode(.template).interpolation(.none).resizable()
-                            .frame(minWidth: k.mm(6), maxWidth: k.mm(18)).frame(height: k.mm(1.6))
-                            .accessibilityHidden(true)
-                    }
-                    Text(cert).font(k.font(1.4, .medium, .monospaced)).tracking(k.mm(0.15))
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("Certificate \(cert)")))
-            }
-        }
-        .font(k.font(1.4, .medium, .monospaced))
-        .foregroundStyle(Color.white.opacity(0.55))
-        .lineLimit(1)
-    }
-
-    // The card in its well: the photo, then the one band.
+    // MARK: Layer 3 — the printed card in the well
     private var well: some View {
-        let card = RoundedRectangle(cornerRadius: k.mm(GradedSlabLayout.cardRadius), style: .continuous)
-        return VStack(spacing: 0) {
-            k.flexWindow(art, edge: false)
-                .layoutPriority(-1)
-            band
-        }
-        .background(CardInk.night)
-        .clipShape(card)
-        .overlay(card.strokeBorder(Color.black.opacity(0.9), lineWidth: 0.5))
-        .padding(k.mm(GradedSlabLayout.wellPad))
-        .background(GradedSlabWell(radius: k.mm(GradedSlabLayout.wellRadius)))
+        printedCard
+            .padding(k.mm(GradedSlabLayout.wellPad))
+            .background(GradedSlabWell(radius: k.mm(GradedSlabLayout.wellRadius)))
     }
 
-    /// The band under the photo: the state and its clock, the venue's mark, then where the price sits in its band.
-    private var band: some View {
-        VStack(alignment: .leading, spacing: k.mm(1.2)) {
-            HStack(alignment: .center, spacing: k.mm(1)) {
-                CardStatePlate(k: k, shape: Capsule(), size: 1.7, width: .expanded)
-                Spacer(minLength: k.mm(0.6))
-                k.sourceMark(height: 2.6, uppercased: true)
-                    .font(k.font(1.6, .heavy, width: .expanded)).foregroundStyle(Color.white.opacity(0.72))
+    private var printedCard: some View {
+        let card = RoundedRectangle(cornerRadius: k.mm(GradedSlabLayout.cardRadius), style: .continuous)
+        return VStack(spacing: k.mm(1.1)) {
+            VStack(spacing: 0) {
+                nameBar
+                artWindow
+                typeLine
+                statBox
             }
-            if k.densityStep.compact_analysis {
-                k.compactBar(ink: Color.white, onLight: false)
-            } else {
-                k.bandBlock(ink: Color.white, soft: Color.white.opacity(0.55), onLight: false, size: 1.6)
+            .background(GradedSlab.cardStock)
+            .clipShape(RoundedRectangle(cornerRadius: k.mm(0.8), style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: k.mm(0.8), style: .continuous)
+                .strokeBorder(GradedSlab.goldLine.opacity(0.6), lineWidth: max(0.5, k.mm(0.12))))
+        }
+        .padding(k.mm(GradedSlabLayout.cardBorder))
+        .background(GradedSlab.goldBorder)
+        .clipShape(card)
+        .overlay(card.strokeBorder(Color.black.opacity(0.35), lineWidth: 0.5))
+    }
+
+    /// The name bar: the year and the make on one small line, the model under it. The only place they print.
+    private var nameBar: some View {
+        let p = k.print
+        return k.name(VStack(alignment: .leading, spacing: k.mm(0.1)) {
+            if let line = GradedSlab.identityLine(year: p.year, make: p.make) {
+                Text(line.uppercased()).font(k.font(1.55, .heavy, width: .expanded)).tracking(k.mm(0.22))
+                    .foregroundStyle(GradedSlab.nameRed).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            Text(p.name.uppercased()).font(k.font(3.3, .heavy, width: .condensed))
+                .foregroundStyle(GradedSlab.labelInk).lineLimit(1).minimumScaleFactor(0.55)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading))
+        .padding(.horizontal, k.mm(1.8)).padding(.vertical, k.mm(1.1))
+        .background(GradedSlab.nameBar)
+        .overlay(alignment: .bottom) { Rectangle().fill(GradedSlab.goldLine).frame(height: max(0.5, k.mm(0.2))) }
+    }
+
+    /// The art window: a fixed 3:2, the shape of the listing photos, so a landscape photo is shown whole. Until a stored
+    /// vehicle box exists (see the data-model gap in the PR), the photo is fitted, never filled: no crop can cut the car.
+    private var artWindow: some View {
+        k.zone("art", art.environment(\.nukePhotoWholeSubject, true)
+            .aspectRatio(GradedSlabLayout.artAspect, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .clipped()
+            .overlay(alignment: .top) { Rectangle().fill(Color.black.opacity(0.25)).frame(height: 0.5) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Color.black.opacity(0.25)).frame(height: 0.5) })
+    }
+
+    /// The type line: the kind of car, and the sold band (median and range) where a reader gives one.
+    private var typeLine: some View {
+        let kind = NukeDisplay.joined(["Vehicle", k.print.face?.body.map { $0.capitalized }]) ?? "Vehicle"
+        let band = k.print.item.band.flatMap { b -> String? in
+            guard b.p10 > 0, b.p90 >= b.p10, b.p50 > 0 else { return nil }
+            return "Median \(LiveBoardView.bidNumber(b.p50, compact: true)) · \(LiveBoardView.bidNumber(b.p10, compact: true))–\(LiveBoardView.bidNumber(b.p90, compact: true))"
+        }
+        return HStack(spacing: k.mm(1)) {
+            k.zone("type", Text(kind.uppercased()).font(k.font(1.45, .heavy, width: .expanded)).tracking(k.mm(0.14)))
+            // The set (cohort, card number, rarity) is the card's set line, on its type line.
+            if k.prints("set") {
+                Text(verbatim: "·").opacity(0.5)
+                k.built(k.setText(.leading)).font(k.font(1.45, .semibold, width: .condensed)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            Spacer(minLength: k.mm(0.6))
+            if let band {
+                k.zone("analysis", Text(band.uppercased()).font(k.font(1.45, .bold, width: .condensed)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.7))
             }
         }
-        .padding(.horizontal, k.mm(2.2)).padding(.top, k.mm(1.9)).padding(.bottom, k.mm(2.1))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CardInk.night)
-        .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.1)).frame(height: 0.5) }
+        .foregroundStyle(GradedSlab.nameInk)
+        .padding(.horizontal, k.mm(1.8)).padding(.vertical, k.mm(0.7))
+        .background(GradedSlab.typeBand)
+        .overlay(alignment: .bottom) { Rectangle().fill(GradedSlab.goldLine.opacity(0.5)).frame(height: 0.5) }
+    }
+
+    /// The stat box: up to three of the record's specs, each its own cell and zone, never one the model line prints.
+    @ViewBuilder private var statBox: some View {
+        let specs = GradedSlab.specs(k.print.stats, name: k.print.name, limit: 3)
+        if !specs.isEmpty {
+            HStack(spacing: 0) {
+                ForEach(Array(specs.enumerated()), id: \.offset) { i, s in
+                    if i > 0 { Rectangle().fill(GradedSlab.goldLine.opacity(0.45)).frame(width: 0.5) }
+                    k.zone(CardFace.zone(of: s), stat: s, VStack(alignment: .leading, spacing: k.mm(0.2)) {
+                        Text(s.presentationLabel.uppercased()).font(k.font(1.2, .heavy, width: .expanded)).tracking(k.mm(0.16))
+                            .foregroundStyle(GradedSlab.goldInk)
+                        Text(s.label == "Miles" ? s.value : s.value).font(k.font(1.9, .bold, width: .condensed))
+                            .foregroundStyle(GradedSlab.labelInk).lineLimit(1).minimumScaleFactor(0.6)
+                    }
+                    .padding(.horizontal, k.mm(1.6)).padding(.vertical, k.mm(0.9))
+                    .frame(maxWidth: .infinity, alignment: .leading))
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .background(GradedSlab.cardStock)
+        }
     }
 }
 
