@@ -420,6 +420,8 @@ struct NukeSourceLogo: View {
     var height: CGFloat = 26
     /// Until the file loads (or when it fails) the name prints as plain text in the caller's font, not a pill.
     var plainFallback = false
+    /// The mark is printed straight on its surface: no glass plate, pill or box behind it (a trading card's venue mark).
+    var bare = false
     /// Selected state (a filter chip): the mark's own glass takes an accent tint.
     var prominent = false
     /// The mark itself is the control (a filter chip): its glass answers the touch.
@@ -458,11 +460,15 @@ struct NukeSourceLogo: View {
         return glass
     }
 
-    private func artwork(_ image: Image) -> some View {
-        image.resizable().scaledToFit()
-            .frame(height: height)
-            .padding(.horizontal, height * 0.15)
-            .glassEffect(glass, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
+    @ViewBuilder private func artwork(_ image: Image) -> some View {
+        if bare {
+            image.resizable().scaledToFit().frame(height: height)
+        } else {
+            image.resizable().scaledToFit()
+                .frame(height: height)
+                .padding(.horizontal, height * 0.15)
+                .glassEffect(glass, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
+        }
     }
 }
 
@@ -493,15 +499,17 @@ extension EnvironmentValues {
     }
 }
 
-/// Whether a photo is fitted or fills. A photo within `slack` of the box's shape fills it (a hairline of stock on two
-/// sides would read as a misprint, and it loses 3% a side at most); any other photo is fitted whole.
+/// Whether a photo is fitted or fills. A card's art window is a window: the photo fills it edge to edge, centred, and
+/// what does not fit is cut off. Only a photo so far from the window's shape that filling would cut away more than
+/// 40% of it (an upright phone shot, a panorama) is fitted whole on the card's stock, so the car is never lost.
 enum NukePhotoFit {
-    static let slack: CGFloat = 1.06
+    /// The least share of the photo a filled window may keep.
+    static let keep: CGFloat = 0.6
 
     /// `shot` and `box` are width over height.
     static func fits(whole: Bool, shot: CGFloat, box: CGFloat) -> Bool {
         guard whole, shot > 0, box > 0 else { return false }
-        return shot > box * slack || shot < box / slack
+        return min(shot / box, box / shot) < keep
     }
 
     /// The part of a box a frame leaves open. An inset that would leave nothing is ignored.

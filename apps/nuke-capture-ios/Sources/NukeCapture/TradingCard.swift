@@ -584,24 +584,34 @@ struct TradingCard<Art: View>: View {
                                       palettes: palettes, venueInks: venueInks, density: density, cohort: cohort, identityArtwork: artwork)
                     // The art slot: every photo in it follows the art zone's doctrine (fit: whole, on the stock).
                     let slot = AnyView(art().cardArt(artFit, stock: frame.stock(venue: CardVenueInks.ink(for: print.item, in: venueInks))))
-                    VStack(spacing: 0) {
-                        ZStack(alignment: .topLeading) {
-                            switch frame {
-                            case .creature: CreatureFrame(k: kit, art: slot)
-                            case .battle: BattleFrame(k: kit, art: slot)
-                            case .stages: StagesFrame(k: kit, art: slot)
-                            case .tech: TechFrame(k: kit, art: slot)
-                            case .house: HouseFrame(k: kit, art: slot)
-                            case .arcane: ArcaneFrame(k: kit, art: slot)
+                    let layout = CardImprintLayout(size: g.size)
+                    let stock = frame.stock(venue: CardVenueInks.ink(for: print.item, in: venueInks))
+                    // The slab is clear glass; the label sits at its top, then the card. Three levels, one edge each.
+                    ZStack(alignment: .top) {
+                        CardSlab(radius: layout.slabRadius)
+                        VStack(spacing: 0) {
+                            kit.zone("imprint", CardImprintStrip(width: layout.labelWidth, height: layout.stripHeight,
+                                                                notice: credit?.notice ?? CardPrintCredit.installedNotice,
+                                                                hasPrintRecord: issue != nil))
+                            Color.clear.frame(height: layout.gap)
+                            ZStack(alignment: .topLeading) {
+                                switch frame {
+                                case .creature: CreatureFrame(k: kit, art: slot)
+                                case .battle: BattleFrame(k: kit, art: slot)
+                                case .stages: StagesFrame(k: kit, art: slot)
+                                case .tech: TechFrame(k: kit, art: slot)
+                                case .house: HouseFrame(k: kit, art: slot)
+                                case .arcane: ArcaneFrame(k: kit, art: slot)
+                                }
                             }
+                            .frame(width: faceWidth, height: u * 88)
+                            .background(stock)
+                            .overlay { CardVarnish(u: u, dark: !(frame == .creature || frame == .house)) }
+                            .clipShape(RoundedRectangle(cornerRadius: 3.2 * u, style: .continuous))
                         }
-                        .frame(width: faceWidth, height: u * 88)
-                        .overlay { CardVarnish(u: u, dark: !(frame == .creature || frame == .house)) }
-                        kit.zone("imprint", CardImprintStrip(width: g.size.width, notice: credit?.notice ?? CardPrintCredit.installedNotice,
-                                                            hasPrintRecord: issue != nil))
+                        .padding(.top, layout.rim)
                     }
                     .frame(width: g.size.width, height: g.size.height)
-                    .background(frame.stock(venue: CardVenueInks.ink(for: print.item, in: venueInks)))
                     .overlay(alignment: .bottom) {
                         if let tap = openZone {
                             ZStack(alignment: .bottom) {
@@ -631,7 +641,7 @@ struct TradingCard<Art: View>: View {
                             .transition(.opacity)
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 3.2 * u, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: layout.slabRadius, style: .continuous))
                 }
             }
             .environment(\.colorScheme, frame == .creature || frame == .house ? .light : .dark)
@@ -1041,7 +1051,7 @@ private struct CreatureFrame: View {
                 .frame(minHeight: k.mm(5))
 
                 // The art window in its metal frame: the whole car, in the height the zones leave.
-                k.flexWindow(art)
+                k.flexWindow(art, edge: false)
                     .padding(k.mm(0.85))
                     .background(k.metalBand(Rectangle(), metal, width: 0.85, w: 52.3, h: 32))
                     .padding(.horizontal, k.mm(1.8))
@@ -2206,11 +2216,13 @@ private struct HouseFrame: View {
 
 // MARK: Arcane (fantasy TCG creature-frame grammar)
 
-/// A rich-black border, a textured frame in the field's ink (the venue's, else the make's), a bevelled title bar with
-/// the year pip, the art in a thin metal frame, the type line (the make, the state and its clock, the set mark), the
-/// rules box (the price, the band's verdict, the lot's engagement as rules text, the specs as rules text, flavour under
-/// a rule) and the horsepower/torque box when both are known. The set line prints inside the frame. A zone the card's
-/// size does not print (card_density_steps) is not drawn, and the art takes its height back.
+/// The border is the field's ink, edge to edge, heavily textured and light at the top; there is no black ring and no
+/// second frame inside it. Inside the border, tonal zones (a step of the ink, never a stroked box): the title bar with
+/// the year printed as type, the art window with its one hairline edge, the type line (the make, the state as type in
+/// its case's colour, the set mark), the parchment rules box (the price, the band's verdict, the lot's engagement as
+/// rules text, the specs as rules text, flavour under a rule) and the horsepower/torque tone when both are known. The
+/// set line prints on the border. A zone the card's size does not print (card_density_steps) is not drawn, and the art
+/// takes its height back.
 private struct ArcaneFrame: View {
     let k: CardKit
     let art: AnyView
@@ -2218,38 +2230,37 @@ private struct ArcaneFrame: View {
     var body: some View {
         let p = k.print
         let ink = k.fieldInk
-        let frameShape = RoundedRectangle(cornerRadius: k.mm(1.2))
-        let bar = ink.mix(with: .white, by: 0.72)
+        let bar = ink.mix(with: .white, by: 0.62)
+        let band = RoundedRectangle(cornerRadius: k.mm(0.9), style: .continuous)
         ZStack(alignment: .topLeading) {
-            CardInk.black.printInk(k, mottle: 0.03, tooth: 0.05)
-            // The frame: the field's ink, heavily textured, light at the top.
-            frameShape
-                .fill(LinearGradient(colors: [ink.mix(with: .white, by: 0.2), ink, ink.mix(with: .black, by: 0.4)],
-                                     startPoint: .top, endPoint: .bottom))
+            // The border: the field's ink, light at the top.
+            LinearGradient(colors: [ink.mix(with: .white, by: 0.2), ink, ink.mix(with: .black, by: 0.4)],
+                           startPoint: .top, endPoint: .bottom)
                 .printField(k, contrast: 0.16, center: CGPoint(x: 31.5, y: 30))
                 .printInk(k, mottle: 0.09, tooth: 0.08, seed: 2)
-                .overlay(CardBevel(shape: frameShape, u: k.u, raised: true, keyline: CardInk.black, depth: 0.3))
-                .box(k, 3, 3, 57, 82)
+                .box(k, 0, 0, 63, 88)
 
             VStack(alignment: .leading, spacing: k.mm(0.9)) {
-                // The title bar: the name opens the profile, the year pip is the name's year.
+                // The title bar: the name opens the profile; the model year is type at its end.
                 HStack(spacing: k.mm(1)) {
                     k.name(
                         k.modelName(p.name, height: 2.9).font(k.font(2.9, .bold, .serif)).lineLimit(1).minimumScaleFactor(0.55)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     )
-                    if let y = p.shortYear { k.zone("mana", pip(y).accessibilityLabel(Text(p.year ?? y))) }
+                    if let y = p.shortYear {
+                        k.zone("mana", Text(y).font(k.font(2.4, .bold, .serif)).monospacedDigit()
+                            .lineLimit(1).minimumScaleFactor(0.6)
+                            .accessibilityLabel(Text(p.year ?? y)))
+                    }
                 }
                 .foregroundStyle(CardInk.black)
                 .padding(.horizontal, k.mm(1.8)).padding(.vertical, k.mm(0.4))
                 .frame(maxWidth: .infinity, minHeight: k.mm(5.6))
-                .background(k.plate(Capsule(), bar, keyline: CardInk.black.opacity(0.75)))
+                .background(k.tone(band, bar))
                 .padding(.horizontal, -k.mm(1.2))
 
-                // The art in a thin metal frame: the whole car, in the height the zones leave.
+                // The art window: the whole car, in the height the zones leave, with the window's one hairline edge.
                 k.flexWindow(art)
-                    .padding(k.mm(0.5))
-                    .background(k.metalBand(Rectangle(), CardMetal.forTier(p.foil), width: 0.5, w: 53.2, h: 39.8))
                     .layoutPriority(-1)
 
                 // The type line: the make, the state and its clock, the set mark (rarity: it opens the set).
@@ -2259,13 +2270,14 @@ private struct ArcaneFrame: View {
                             .font(k.font(2.0, .bold, .serif)).lineLimit(1).minimumScaleFactor(0.6))
                     }
                     Spacer(minLength: k.mm(0.6))
-                    CardStatePlate(k: k, shape: Capsule(), size: 1.55, design: .serif, width: .standard, uppercased: false)
+                    CardStatePlate(k: k, shape: Capsule(), size: 1.55, design: .serif, width: .standard, uppercased: false,
+                                   plated: false)
                     k.built(CardSetMark(k: k, size: 3.2))
                 }
                 .foregroundStyle(CardInk.black)
                 .padding(.leading, k.mm(1.8)).padding(.trailing, k.mm(1)).padding(.vertical, k.mm(0.3))
                 .frame(maxWidth: .infinity, minHeight: k.mm(5))
-                .background(k.plate(Capsule(), bar, keyline: CardInk.black.opacity(0.75)))
+                .background(k.tone(band, bar))
                 .padding(.horizontal, -k.mm(1.2))
 
                 rulesBox(p, ink: ink)
@@ -2275,13 +2287,13 @@ private struct ArcaneFrame: View {
                                 .font(k.font(2.4, .bold, .serif)).monospacedDigit()
                                 .foregroundStyle(CardInk.black)
                                 .padding(.horizontal, k.mm(1.4)).padding(.vertical, k.mm(0.5))
-                                .background(k.plate(RoundedRectangle(cornerRadius: k.mm(0.8)), bar, keyline: CardInk.black.opacity(0.75))))
+                                .background(k.tone(RoundedRectangle(cornerRadius: k.mm(0.8), style: .continuous), bar))
                                 .offset(x: k.mm(1.2), y: k.mm(2.2))
                                 .accessibilityLabel(Text("\(hp) horsepower, \(tq) pound-feet"))
                         }
                     }
 
-                // The set line, inside the frame: the set words (cohort, number, rarity) and the venue's mark.
+                // The set line, on the border: the set words (cohort, number, rarity) and the venue's mark.
                 // The words take the room the P/T box leaves (it prints only with horsepower and torque).
                 HStack(spacing: k.mm(0.8)) {
                     k.sourceMark(height: 2.6)
@@ -2295,7 +2307,7 @@ private struct ArcaneFrame: View {
                 .frame(minHeight: k.mm(3.2))
                 .padding(.trailing, k.prints("figure") && p.face?.horsepower != nil && p.face?.torque != nil ? k.mm(13) : 0)
             }
-            .padding(.top, k.mm(4.2)).padding(.bottom, k.mm(3.6)).padding(.horizontal, k.mm(5.4))
+            .padding(.top, k.mm(3.8)).padding(.bottom, k.mm(3.2)).padding(.horizontal, k.mm(4.2))
             .frame(width: k.mm(63), height: k.mm(88), alignment: .top)
         }
     }
@@ -2372,16 +2384,7 @@ private struct ArcaneFrame: View {
         .foregroundStyle(CardInk.black)
         .padding(.horizontal, k.mm(1.8)).padding(.vertical, k.mm(1.3))
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(k.plate(Rectangle(), CardInk.parchment, raised: false, keyline: CardInk.black.opacity(0.8)))
-    }
-
-    private func pip(_ t: String) -> some View {
-        Text(t).font(k.font(1.5, .heavy)).foregroundStyle(CardInk.black)
-            .lineLimit(1).minimumScaleFactor(0.6)
-            .frame(width: k.mm(4.4), height: k.mm(4.4))
-            .background(Circle().fill(RadialGradient(colors: [CardInk.silverHi, CardInk.silver], center: UnitPoint(x: 0.35, y: 0.3),
-                                                     startRadius: 0, endRadius: k.mm(3))))
-            .overlay(CardBevel(shape: Circle(), u: k.u, raised: true, keyline: CardInk.black.opacity(0.6), depth: 0.2))
+        .background(k.tone(Rectangle(), CardInk.parchment, seed: 3))
     }
 }
 
@@ -2401,17 +2404,21 @@ private struct CardStatePlate<S: Shape>: View {
     var trailingPad: CGFloat = 1.4
     /// Lay out across a fixed plate (the battle's tab) and shrink to fit it, rather than size the plate to the words.
     var scaleToFit = false
+    /// False prints the state as type in the case's colour straight on the zone behind it, with no plate.
+    var plated = true
 
     var body: some View {
         let p = k.print
         TimelineView(ExploreClockSchedule(ends: p.item.endsAt)) { ctx in
             let now = ServerClock.now(ctx.date)
             let c = k.stateColors(now: now)
+            let ink = plated ? c.ink : c.fill
+            let accent = plated ? c.accent : c.fill
             let words = HStack(spacing: k.mm(0.8)) {
-                k.stateMark(uppercased: uppercased).foregroundStyle(c.ink)
+                k.stateMark(uppercased: uppercased).foregroundStyle(ink)
                 if k.clockRuns(now) {
-                    Rectangle().fill(c.ink.opacity(0.45)).frame(width: max(0.5, k.mm(0.15)), height: k.mm(size * 1.3))
-                    k.clock(CardClockText(item: p.item).foregroundStyle(c.accent).monospacedDigit())
+                    Rectangle().fill(ink.opacity(0.45)).frame(width: max(0.5, k.mm(0.15)), height: k.mm(size * 1.3))
+                    k.clock(CardClockText(item: p.item).foregroundStyle(accent).monospacedDigit())
                 }
             }
             .font(k.font(size, .black, design, width: width, italic: italic))
@@ -2420,16 +2427,15 @@ private struct CardStatePlate<S: Shape>: View {
             if scaleToFit {
                 words.minimumScaleFactor(0.5)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(plate(c.fill))
+                    .background { if plated { plate(c.fill) } }
             } else {
-                words.fixedSize().background(plate(c.fill))
+                words.fixedSize().background { if plated { plate(c.fill) } }
             }
         }
     }
 
     private func plate(_ fill: Color) -> some View {
         shape.fill(fill).printInk(k, mottle: 0.02, tooth: 0.05, seed: 6)
-            .overlay(shape.stroke(CardInk.black.opacity(0.85), lineWidth: max(0.5, k.mm(0.14))))
     }
 }
 
@@ -2541,10 +2547,10 @@ private extension CardKit {
     }
 
     /// The art window, flexible: the whole car in the height the zones leave, sunk with shaded edges and a keyline.
-    func flexWindow(_ art: AnyView) -> some View {
+    /// The window has one edge, a hairline; a frame that already rings it in metal passes `edge: false`.
+    func flexWindow(_ art: AnyView, edge: Bool = true) -> some View {
         art.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
-            .overlay(CardWindowShade(u: u).allowsHitTesting(false))
-            .overlay(Rectangle().strokeBorder(CardInk.black.opacity(0.8), lineWidth: max(0.6, 0.15 * u)).allowsHitTesting(false))
+            .overlay { if edge { windowEdge() } }
     }
 
     /// Whole specs on one line, as many as fit, then "+n" for the rest (doctrine: specs, overflow to the panel).
