@@ -72,6 +72,8 @@ export interface CaptureLanding {
   seller_type?: "private" | "dealer" | "unknown" | "error";
   /** The asking price: first reading logged, a changed one applied, an unchanged one left alone. */
   price?: "logged" | "changed" | "unchanged" | "error";
+  /** vehicles.is_for_sale, the column vehicle_valuation_feed copies and its deal gate reads as the active ask. */
+  for_sale?: "set" | "already" | "error";
 }
 
 /** Craigslist says "gas"; the column's dominant spelling (93,571 + 61,487 rows, 2026-10-06) is "gasoline". "other" is not a fuel. */
@@ -341,7 +343,14 @@ export async function landCraigslistCapture(
           source_listing_id: capture.post_id,
           source_url: listingUrl,
           event_type: "listing",
-          event_status: "unknown",
+          // A capture with its validated source receipt is a live sighting of the post, so a NEW episode is
+          // 'active' — the status feed_event_items emits as new_listing and the deal gate's readers expect.
+          // It used to land 'unknown', which no reader ever promoted: 22,309 of 46,253 craigslist listing
+          // episodes sat 'unknown' on 2026-12-05 and none could surface as a live ask. preserveEventStatus
+          // below keeps an existing episode's status on a re-read: an 'ended' episode is NOT resurrected
+          // here, because its ended_at clock is fill-only in the writer and its correction belongs to the
+          // episode supersession path, not to a capture re-read.
+          event_status: "active",
           ...(capture.asking_price != null ? { current_price: capture.asking_price } : {}),
           metadata: {
             source: "ingest", observation_id: result.observationId,
@@ -352,6 +361,23 @@ export async function landCraigslistCapture(
           },
         }, { preserveEventStatus: true, sourceObservedAt: capture.source_capture.observed_at }), args.timeoutMs ?? 8000);
         if (landing.listing_event.action === "error") landing.errors.push(`listing event: ${landing.listing_event.error}`);
+        // A live post is for sale. ingest sets is_for_sale only at vehicle creation (index.ts, since
+        // 2026-10-15), and landClassifiedListing sets it for the other classified sources, but this
+        // capture path — the one every re-read and relist takes — never did, so a vehicle created before
+        // that fix, or cleared since, stayed is_for_sale=false forever: on 2026-12-05, 21,219 craigslist
+        // vehicles held asking_price > 0 with is_for_sale=false, and vehicle_valuation_feed stamped every
+        // one deal_gate_reason='no_active_ask'. Mirror landClassifiedListing: set it when not already set.
+        if (landing.listing_event.action !== "error") {
+          try {
+            const { data, error } = await deps.supabase.from("vehicles").update({ is_for_sale: true })
+              .eq("id", vehicleId).not("is_for_sale", "is", true).select("id");
+            landing.for_sale = error ? "error" : data?.length ? "set" : "already";
+            if (error) landing.errors.push("for_sale: not applied");
+          } catch {
+            landing.for_sale = "error";
+            landing.errors.push("for_sale: not applied");
+          }
+        }
         // The seller class, one signal row per listing episode (record_lot_quality_signals; failures are counted, not thrown).
         const eventId = (landing.listing_event as { id?: string | null }).id;
         if (eventId) {

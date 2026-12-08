@@ -18,7 +18,7 @@ import { writeObservation } from "../_shared/observationWriter.ts";
 import { isGarbageMake } from "../_shared/normalizeVehicle.ts";
 import { handleDirect as landDirect, type DirectInput } from "./direct.ts";
 import { handleBrowserCapture } from "./capture.ts";
-import { batchIntegrationArgs, integrateListings, type DirectLandingOutcome, type IntegrationDeps, type IntegrationReceipt, type LandedResult } from "./integrate.ts";
+import { batchIntegrationArgs, integrateListings, promotedVehicleId, type DirectLandingOutcome, type IntegrationDeps, type IntegrationReceipt, type LandedResult } from "./integrate.ts";
 import { landClassifiedListing } from "../ingest/classifiedEvent.ts";
 import { vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-facebook-marketplace");
@@ -659,6 +659,12 @@ Deno.serve(async (req) => {
       const facebookId = body.facebook_id ?? extractFacebookItemId(body.url ?? "");
       if (resp.ok && result.success && facebookId) {
         result.integration = await integrate([{ ...body, facebook_id: facebookId }], [{ ...result, facebook_id: facebookId }]);
+        // The landing body was assembled before integration ran, so its vehicle_id names only a
+        // vehicle custody already linked. Fold back the vehicle integration just promoted (created
+        // or matched), or consumers re-read the custody row to learn what this submission produced.
+        // No promotion leaves it null; the receipt (deferred, rejected_reasons, unresolved_identity)
+        // says why.
+        if (!result.vehicle_id) result.vehicle_id = promotedVehicleId(result.integration, facebookId);
       }
       return jsonResponse(result, resp.status);
     }

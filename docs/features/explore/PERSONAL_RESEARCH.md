@@ -15,6 +15,18 @@ A member who spends several evenings examining Bronco listings should be able to
 
 Start with Postgres, the existing authenticated Supabase RPC transport, the native bounded queue and the web client. At this stage the indexed account/time read can calculate the map when the user opens it. Measure account-window size and query plans before adding caches, a warehouse, event streaming or a model service.
 
+## What the person opened on a card
+
+Explore records a deliberate opening of a seller, title, cylinder, catalogue or publisher panel on any of the six rendered frames. The user can return to Profile → Research activity → make/model and see the number of opens, distinct vehicles, UTC days, and the most recent vehicle for each field. The overview can group the same fields across all vehicles and model families. The same account can read these measurements on the web. A panel opened by the app itself contributes zero. The period covers 30 days, including events older than the five shown in each vehicle’s recent history.
+
+| Relationship | Evidence |
+| --- | --- |
+| Account and event → vehicle | The admitted event keys the panel receipt by account and event UUID. A retry retains the original receipt. Current public visibility of the vehicle governs the reader. |
+| Rendered frame → printed slot | The panel reports the frame actually painted, including a user-pinned frame, and the selected zone. The server identifies the active frame-specific rule or the shared rule at admission. |
+| Slot → field | Seller can carry the registered seller type. Title can carry title status. The publisher panel opens the design credit. The catalogue panel can contain several sources, so it supplies only a slot. A cylinder panel has its own slot; its field ID stays empty until an appropriate datum is registered. The history stores no displayed seller, title or engine values. |
+| Recorded actions → research focus | Six seller opens across two cars on two dates yield six opens, two vehicles and two active days. The grouped counts use the whole eligible window. The last-vehicle link opens the current profile. |
+| Research → work evidence | Research establishes which public vehicle the person inspected. A skill claim needs its own attributable assessment, direction and underlying work record. |
+
 ## Teams and delivery order
 
 The first path supplies a shared acceptance case for the following work. These are implementation responsibilities. Rows after the first path describe expansion.

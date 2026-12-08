@@ -1,10 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { supabase } from '../../lib/supabase';
 
 interface MobileImageGalleryProps {
   vehicleId: string | undefined;
   leadImageUrl: string | null;
   onClose: () => void;
+  initialPhotoIntent?: (id: string) => void;
+  beginPhotoIntent?: () => ((id: string) => void) | undefined;
 }
 
 interface VehicleImage {
@@ -16,10 +19,11 @@ interface VehicleImage {
   created_at: string;
 }
 
-const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, leadImageUrl, onClose }) => {
+const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, leadImageUrl, onClose, initialPhotoIntent, beginPhotoIntent }) => {
   const [images, setImages] = useState<VehicleImage[]>([]);
   const [readState, setReadState] = useState<'pending' | 'ready' | 'unavailable'>(vehicleId ? 'pending' : 'unavailable');
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [selection, setSelection] = useState<{ index: number; recordLoad?: (id: string) => void }>({ index: 0 });
+  const currentIndex = selection.index;
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
   const [touchStartY, setTouchStartY] = useState<number | null>(null);
   const [touchEndX, setTouchEndX] = useState<number | null>(null);
@@ -57,7 +61,7 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
       // Find index of lead image
       const leadIndex = data.findIndex(img => img.image_url === leadImageUrl || img.large_url === leadImageUrl);
       if (leadIndex >= 0) {
-        setCurrentIndex(leadIndex);
+        setSelection({ index: leadIndex, recordLoad: initialPhotoIntent });
       }
     }
   };
@@ -97,19 +101,19 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
     }
   };
 
-  const handlePrevious = () => {
-    setCurrentIndex((prev) => (images.length === 0 ? 0 : (prev > 0 ? prev - 1 : images.length - 1)));
+  const navigate = (direction: -1 | 1) => {
+    if (images.length < 2) return;
+    setSelection({ index: (currentIndex + direction + images.length) % images.length, recordLoad: beginPhotoIntent?.() });
   };
-
-  const handleNext = () => {
-    setCurrentIndex((prev) => (prev < images.length - 1 ? prev + 1 : 0));
-  };
+  const handlePrevious = () => navigate(-1);
+  const handleNext = () => navigate(1);
 
   const currentImage = images[currentIndex];
   const imageUrl = currentImage?.image_url || leadImageUrl || undefined;
 
-  return (
+  return createPortal(
     <div
+      role="dialog" aria-modal="true" aria-label="Vehicle photo gallery"
       ref={containerRef}
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
@@ -121,7 +125,7 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
         right: 0,
         bottom: 0,
         backgroundColor: 'var(--text)',
-        zIndex: 9999,
+        zIndex: 10050,
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden'
@@ -148,6 +152,7 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
               readState === 'unavailable' ? 'Gallery could not be read.' : 'No additional photos in this read.'}
         </div>
         <button
+          aria-label="Close photo gallery"
           onClick={onClose}
           style={{
             background: 'transparent',
@@ -176,7 +181,11 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
         }}
       >
         <img
+          key={currentImage?.id || 'unresolved-lead'}
           src={imageUrl}
+          onLoad={event => {
+            if (currentImage?.image_url && event.currentTarget.naturalWidth > 0) selection.recordLoad?.(currentImage.id);
+          }}
           alt={currentImage?.caption || 'Vehicle image'}
           style={{
             maxWidth: '100%',
@@ -189,6 +198,7 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
         {images.length > 1 && (
           <>
             <button
+              aria-label="Previous photo"
               onClick={handlePrevious}
               style={{
                 position: 'absolute',
@@ -209,6 +219,7 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
               ‹
             </button>
             <button
+              aria-label="Next photo"
               onClick={handleNext}
               style={{
                 position: 'absolute',
@@ -270,7 +281,7 @@ const MobileImageGallery: React.FC<MobileImageGalleryProps> = ({ vehicleId, lead
           </div>
         </div>
       )}
-    </div>
+    </div>, document.body,
   );
 };
 

@@ -490,6 +490,7 @@ struct TradingCard<Art: View>: View {
     var onDrill: ((ExploreCardDrill) -> Void)? = nil
     /// Opens the why sheet (the analysis line's door); nil leaves the analysis zone on its panel.
     var onWhy: (() -> Void)? = nil
+    var onPanelOpen: ((CardZoneTap) -> Void)? = nil
     @ViewBuilder let art: () -> Art
 
     @Environment(\.openURL) private var openURL
@@ -525,7 +526,10 @@ struct TradingCard<Art: View>: View {
                     let issue = imprintRequest.flatMap { credit?.issue(for: $0) }
                     let kit = CardKit(u: u, print: print, onOpen: onOpen, onPrice: onPrice, onDrill: onDrill,
                                       openURL: { openURL($0) },
-                                      onZone: { tap in withAnimation(ExploreGlassMotion.curve) { openZone = tap } },
+                                      onZone: { tap in
+                                          withAnimation(ExploreGlassMotion.curve) { openZone = tap }
+                                          onPanelOpen?(tap)
+                                      },
                                       frame: frame, onWhy: onWhy, marks: marks, engagement: engagement,
                                       palettes: palettes, venueInks: venueInks, density: density, cohort: cohort)
                     // The art slot: every photo in it follows the art zone's doctrine (fit: whole, on the stock).

@@ -416,7 +416,7 @@ Deno.test({
       equal(retry.listing_capture.capture_landing.listing_event.action, "inserted");
       equal([clWorld.event!.vehicle_id, clWorld.event!.source_platform, clWorld.event!.source_listing_id, clWorld.event!.source_url,
         clWorld.event!.event_type, clWorld.event!.event_status, clWorld.event!.current_price],
-        [first.vehicle_id, "craigslist", data.post_id, listingUrl, "listing", "unknown", data.price]);
+        [first.vehicle_id, "craigslist", data.post_id, listingUrl, "listing", "active", data.price]);
       const metadata = clWorld.event!.metadata as Record<string, unknown>;
       equal([metadata.observation_id, metadata.snapshot_id, metadata.source_observed_at],
         [clWorld.observationId, sourceCapture.snapshot_id, sourceCapture.observed_at]);

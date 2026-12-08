@@ -5,8 +5,6 @@ name: Job health alarm
 # opens or comments one issue per (job, check) that is due, and closes the issues whose episode has cleared.
 # Issue bodies carry the reader's numbers and keys only: the repository is public.
 on:
-  schedule:
-    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 permissions:

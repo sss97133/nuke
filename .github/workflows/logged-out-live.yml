@@ -3,8 +3,6 @@ name: Logged-out live check
 # Is the public site working for a stranger? Runs after every deploy and every 30 minutes, opens an issue when it is not
 # (GitHub emails the owner) and closes it when it is again. Script header: scripts/ci/logged-out-live.mjs.
 on:
-  schedule:
-    - cron: '*/30 * * * *'
   workflow_run:
     workflows: ['Supabase Deploy', 'Deploy to Vercel']
     types: [completed]

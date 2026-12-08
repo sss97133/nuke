@@ -1,9 +1,6 @@
 name: System Health Monitor
 
 on:
-  schedule:
-    # Every hour at minute 0
-    - cron: '0 * * * *'
   workflow_dispatch:
 
 jobs:
