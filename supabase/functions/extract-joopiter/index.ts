@@ -8,7 +8,7 @@
  *   POST { "backfill": true }                 -> also every sale slug in sitemap.xml (closed sales, one car each so far)
  *   POST { "url": "<lot url>" }               -> one lot
  *   POST { ..., "dry_run": true }             -> read and parse, resolve the vehicle, write nothing but the retained page captures; returns what would land
- *   POST { "action": "revert", "run_id": R }  -> report what run R wrote; with "confirm": true, undo it (below)
+ *   POST { "action": "revert", "run_id": R }  -> report what run R wrote; with "confirm": true, undo it (below); "scope": "fills" undoes only the columns it filled on existing vehicles
  *
  * Writes go through the shared landers: resolveExistingVehicleId (listing key, then discovery_url), a VIN lookup before any
  * insert (a car another source already holds gets this sale as one more vehicle_events row, never a second vehicle; its
@@ -200,8 +200,8 @@ async function discover(sb: Sb, opts: { backfill: boolean; dryRun: boolean; url?
   return out;
 }
 
-async function revert(sb: Sb, runId: string, confirm: boolean) {
-  const rep: Record<string, unknown> = { run_id: runId, confirm };
+async function revert(sb: Sb, runId: string, confirm: boolean, scope: 'run' | 'fills' = 'run') {
+  const rep: Record<string, unknown> = { run_id: runId, confirm, scope };
   const { data: events, error } = await sb.from('vehicle_events').select('id,vehicle_id,metadata').eq('extraction_run_id', runId).eq('source_platform', PLATFORM);
   if (error) throw new Error(`events read failed: ${error.message}`);
   const evs = (events ?? []) as { id: string; vehicle_id: string; metadata: { vehicle_fill?: { run_id: string; columns: string[]; values: Record<string, unknown> } } | null }[];
@@ -214,7 +214,7 @@ async function revert(sb: Sb, runId: string, confirm: boolean) {
   Object.assign(rep, { events: evs.length, images: imgs?.length ?? 0, vehicles_created: createdIds.length, vehicles_filled: fills.length });
   if (!confirm) return rep;
   const done = { images_deleted: 0, events_deleted: 0, fills_undone: 0, vehicles_soft_deleted: 0 };
-  if (imgs?.length) { mustWrite('images delete', await sb.from('vehicle_images').delete().in('id', imgs.map((i: { id: string }) => i.id))); done.images_deleted = imgs.length; }
+  if (scope === 'run' && imgs?.length) { mustWrite('images delete', await sb.from('vehicle_images').delete().in('id', imgs.map((i: { id: string }) => i.id))); done.images_deleted = imgs.length; }
   for (const e of fills) {
     const f = e.metadata!.vehicle_fill!;
     const { data: cur } = await sb.from('vehicles').select(f.columns.join(',')).eq('id', e.vehicle_id).maybeSingle();
@@ -222,6 +222,7 @@ async function revert(sb: Sb, runId: string, confirm: boolean) {
     for (const c of f.columns) if (cur && (cur as Record<string, unknown>)[c] === f.values[c]) undo[c] = null;
     if (Object.keys(undo).length) { mustWrite('fill undo', await sb.from('vehicles').update(undo).eq('id', e.vehicle_id)); done.fills_undone++; }
   }
+  if (scope === 'fills') return { ...rep, ...done };
   if (evs.length) { mustWrite('events delete', await sb.from('vehicle_events').delete().in('id', evs.map((e) => e.id))); done.events_deleted = evs.length; }
   for (const id of createdIds) {
     const { count } = await sb.from('vehicle_events').select('id', { count: 'exact', head: true }).eq('vehicle_id', id);
@@ -241,7 +242,7 @@ if (import.meta.main) Deno.serve(async (req) => {
     const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
     if (body.action === 'revert') {
       if (typeof body.run_id !== 'string' || !body.run_id.startsWith(`${WRITER}:`)) return json({ error: 'run_id of an extract-joopiter run is required' }, 400);
-      return json(await revert(sb, body.run_id, body.confirm === true));
+      return json(await revert(sb, body.run_id, body.confirm === true, body.scope === 'fills' ? 'fills' : 'run'));
     }
     return json(await discover(sb, { backfill: body.backfill === true, dryRun: body.dry_run === true, url: typeof body.url === 'string' ? body.url : null, runId: newRunId() }));
   } catch (e) {
