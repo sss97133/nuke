@@ -407,9 +407,12 @@ struct NukePill: View {
     }
 }
 
-/// A source's hosted mark at pill height on a white rounded rectangle, never a circle: square marks
-/// (BaT's) carry their own white, and cropping them into a white disc cut the mark. VoiceOver reads
-/// the source's name. Known venue artwork ships with the app and prints on the first frame.
+/// A source's hosted mark at pill height on Liquid Glass shaped to the mark's own bounds, never a
+/// circle: square marks (BaT's) carry their own ground, and cropping them into a white disc cut the
+/// mark. The glass is the mark's only surface — no white card under it and no pill around it; a
+/// selected mark (the filter sheet's source chips) reads through a tint on this same glass.
+/// VoiceOver reads the source's name. Known venue artwork ships with the app and prints on the
+/// first frame.
 struct NukeSourceLogo: View {
     let url: URL
     let name: String
@@ -417,6 +420,10 @@ struct NukeSourceLogo: View {
     var height: CGFloat = 26
     /// Until the file loads (or when it fails) the name prints as plain text in the caller's font, not a pill.
     var plainFallback = false
+    /// Selected state (a filter chip): the mark's own glass takes an accent tint.
+    var prominent = false
+    /// The mark itself is the control (a filter chip): its glass answers the touch.
+    var interactive = false
 
     var body: some View {
         Group {
@@ -443,11 +450,19 @@ struct NukeSourceLogo: View {
         }
     }
 
+    /// The mark's glass: plain Liquid Glass, accent-tinted while the mark is the selected one.
+    private var glass: Glass {
+        var glass = Glass.regular
+        if prominent { glass = glass.tint(Color.accentColor.opacity(0.45)) }
+        if interactive { glass = glass.interactive() }
+        return glass
+    }
+
     private func artwork(_ image: Image) -> some View {
         image.resizable().scaledToFit()
             .frame(height: height)
             .padding(.horizontal, height * 0.15)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
+            .glassEffect(glass, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
     }
 }
 
@@ -1022,3 +1037,4 @@ struct NukeTileGridSkeleton: View {
         .accessibilityLabel(message)
     }
 }
+

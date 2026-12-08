@@ -267,7 +267,8 @@ struct ExploreRelationTrack: View {
     }
 }
 
-/// The origin-of-data mark at its smallest: the venue's real logo file (nuke.ag/source-logos), or its name.
+/// The origin-of-data mark at its smallest: the venue's real logo file (nuke.ag/source-logos) on
+/// Liquid Glass shaped to its own bounds, or its name.
 struct ExploreOriginMark: View {
     let url: URL
     let name: String
@@ -278,7 +279,7 @@ struct ExploreOriginMark: View {
             image.resizable().scaledToFit()
                 .frame(height: height - 4)
                 .padding(2)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
         } placeholder: {
             Text(name).font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
         }
@@ -700,3 +701,4 @@ struct ExploreUserNoteSection: View {
         }
     }
 }
+

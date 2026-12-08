@@ -217,7 +217,7 @@ struct ExploreTuningSheet: View {
                 }
 
                 Section("Source") {
-                    chipRow {
+                    chipRow(glass: true) {
                         ForEach(ExploreTuning.sourceChoices, id: \.self) { name in
                             toggleChip(title: name, selected: draft.hasSource(name), logo: name) {
                                 draft.toggleSource(name)
@@ -298,25 +298,40 @@ struct ExploreTuningSheet: View {
         }
     }
 
-    private func chipRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    private func chipRow<Content: View>(glass: Bool = false, @ViewBuilder content: () -> Content) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: NukeSpace.sm) { content() }
+            if glass {
+                // The source row's chips live in one Liquid Glass container, so their glass
+                // blends as a family instead of stacking as separate framed cards.
+                GlassEffectContainer(spacing: NukeSpace.sm) {
+                    HStack(spacing: NukeSpace.sm) { content() }
+                }
+            } else {
+                HStack(spacing: NukeSpace.sm) { content() }
+            }
         }
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 
     private func toggleChip(title: String, selected: Bool, logo: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let logoURL = logo.flatMap { VehicleFirstScreen.sourceMarkURL(label: $0) }
+        return Button(action: action) {
             HStack(spacing: 6) {
-                if let logo, let url = VehicleFirstScreen.sourceMarkURL(label: logo) {
-                    NukeSourceLogo(url: url, name: title)
+                if let logoURL {
+                    // A source chip is the mark itself: its own glass carries the selected
+                    // tint, so no pill frames it. The capsule below is only the tap target.
+                    NukeSourceLogo(url: logoURL, name: title, prominent: selected, interactive: true)
                 } else {
                     Text(title).font(.subheadline)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, logoURL == nil ? 12 : 0)
             .frame(minHeight: NukeSize.minTap)
-            .background(selected ? Color.accentColor.opacity(0.15) : Color(.tertiarySystemFill), in: Capsule())
+            .background {
+                if logoURL == nil {
+                    Capsule().fill(selected ? Color.accentColor.opacity(0.15) : Color(.tertiarySystemFill))
+                }
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -347,3 +362,4 @@ struct ExploreTuningSheet: View {
         }
     }
 }
+
