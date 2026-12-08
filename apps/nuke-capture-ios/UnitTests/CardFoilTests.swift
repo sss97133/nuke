@@ -61,4 +61,30 @@ final class CardFoilTests: XCTestCase {
         XCTAssertNil(CardFoilLive.strength(endsAt: now, now: now))
         XCTAssertNil(CardFoilLive.strength(endsAt: nil, now: now))
     }
+
+    // MARK: The light's motion budget
+
+    func testMotionRunsOnlyWhileActiveCoolAndNotInLowPower() {
+        XCTAssertTrue(FoilLight.mayRun(appPaused: false, lowPower: false, thermal: .nominal))
+        XCTAssertTrue(FoilLight.mayRun(appPaused: false, lowPower: false, thermal: .fair))
+        XCTAssertFalse(FoilLight.mayRun(appPaused: true, lowPower: false, thermal: .nominal))
+        XCTAssertFalse(FoilLight.mayRun(appPaused: false, lowPower: true, thermal: .nominal))
+        XCTAssertFalse(FoilLight.mayRun(appPaused: false, lowPower: false, thermal: .serious))
+        XCTAssertFalse(FoilLight.mayRun(appPaused: false, lowPower: false, thermal: .critical))
+    }
+
+    func testCardsNeverReadFasterThan30HzAndSlowDownWhenWarm() {
+        XCTAssertLessThanOrEqual(1 / FoilLight.interval(cards: true, thermal: .nominal), 30.0001)
+        XCTAssertEqual(FoilLight.interval(cards: true, thermal: .fair), FoilLight.warmCardInterval)
+        XCTAssertGreaterThan(FoilLight.interval(cards: true, thermal: .fair), FoilLight.interval(cards: true, thermal: .nominal))
+        XCTAssertEqual(FoilLight.interval(cards: false, thermal: .nominal), FoilLight.tiltInterval)
+    }
+
+    func testAPhoneHeldStillPublishesNoNewLight() {
+        let at = CGPoint(x: -0.35, y: -0.5)
+        // Hand tremor and sensor noise (a few hundredths of a degree) stay inside the deadband.
+        XCTAssertFalse(FoilLight.shouldPublish(from: at, to: CGPoint(x: at.x + 0.006, y: at.y - 0.006)))
+        XCTAssertTrue(FoilLight.shouldPublish(from: at, to: CGPoint(x: at.x + 0.02, y: at.y)))
+        XCTAssertTrue(FoilLight.shouldPublish(from: at, to: CGPoint(x: at.x + 0.011, y: at.y + 0.011)))
+    }
 }
