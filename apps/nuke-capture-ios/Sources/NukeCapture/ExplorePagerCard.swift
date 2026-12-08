@@ -649,9 +649,15 @@ struct ExplorePagerCard: View {
         let urls = photoURLs
         let url = i < urls.count ? urls[i] : item.image
         return Group {
-            // The graded card's first page is the gate's photo, cropped from its vehicle box; the rest are fitted whole.
-            if i == 0, let art = artChoice, TradingCardChoice.frame(pinned: pinnedFrame, face: face) == .graded {
-                CardArtPhoto(url: NukeImage.thumb(art.url, width: 1080), treatment: art.treatment, crop: art.crop)
+            if TradingCardChoice.frame(pinned: pinnedFrame, face: face) == .graded {
+                // The graded card's square window never cuts a car: the first page is the gate's photo cropped from its
+                // vehicle box; every other photo (and the first, until the gate answers or when nothing passes) is the
+                // defined fallback, the whole photo fitted over its own blur.
+                if i == 0, let art = artChoice {
+                    CardArtPhoto(url: NukeImage.thumb(art.url, width: 1080), treatment: art.treatment, crop: art.crop)
+                } else {
+                    CardArtPhoto(url: NukeImage.thumb(url, width: 1080), treatment: .fit, crop: CGRect(x: 0, y: 0, width: 1, height: 1))
+                }
             } else {
                 NukePhoto(url: NukeImage.thumb(url, width: 1080), maxPixel: 1280)
             }
