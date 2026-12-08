@@ -14,7 +14,7 @@ final class PopupVisualConsistencyUITests: XCTestCase {
         revealPopupCardControl(source, in: app)
         XCTAssertTrue(waitForHittable(source), app.debugDescription)
         source.tap()
-        XCTAssertTrue(app.navigationBars["Source"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.navigationBars["Listing source"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Coupe"].exists, app.debugDescription)
         reveal(app.buttons["source.open-listing"], in: app.scrollViews["source.content"])
         XCTAssertTrue(app.buttons["source.open-listing"].isHittable, app.debugDescription)

@@ -36,7 +36,7 @@ final class CardClaimsUITests: XCTestCase {
         XCTAssertFalse(log.label.contains("zone_panel_open"))
         seller.tap()
         let panel = app.descendants(matching: .any)["card-zone-panel"].firstMatch
-        XCTAssertTrue(panel.staticTexts["Seller Dealer"].waitForExistence(timeout: 8))
+        XCTAssertTrue(panel.staticTexts["Dealer"].waitForExistence(timeout: 8))
         let recorded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "zone_panel_open"), object: log)
         XCTAssertEqual(XCTWaiter.wait(for: [recorded], timeout: 12), .completed, log.label)
         let calls = log.label.components(separatedBy: "\n").compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
