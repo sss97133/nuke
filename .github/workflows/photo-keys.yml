@@ -26,8 +26,6 @@ name: Photo Keys Lane
 #   gh workflow run photo-keys.yml -f step=stages
 
 on:
-  schedule:
-    - cron: '*/20 * * * *'
   workflow_dispatch:
     inputs:
       vehicle_id:
