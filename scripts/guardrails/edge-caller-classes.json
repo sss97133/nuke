@@ -406,6 +406,10 @@
       "class": "service",
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
     },
+    "extract-joopiter": {
+      "class": "service",
+      "reason": "new producer; no end-user caller (service key or admin only, cron and manual runs)"
+    },
     "extract-ksl": {
       "class": "service",
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
