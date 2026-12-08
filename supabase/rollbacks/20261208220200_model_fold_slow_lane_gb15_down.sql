@@ -10,6 +10,8 @@ DROP FUNCTION IF EXISTS public.model_fold_slow_run();
 DROP FUNCTION IF EXISTS public.model_fold_slow_begin();
 -- Optional, only if wanted later: ALTER TABLE public.model_fold_work DROP COLUMN fold_lane, DROP COLUMN weight_ms, ...;
 
+UPDATE public.platform_config SET config_value = config_value || '{"budget_ms": 6000}'::jsonb WHERE config_key = 'model_fold';
+
 -- r3_748_tick UNDO: inverse replace restores the exact previous body (md5 fd7d7a438db0f33ee63721ba67ed7ca7)
 DO $gb15$
 DECLARE d text; src text; n int;

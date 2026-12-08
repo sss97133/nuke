@@ -201,4 +201,8 @@ END $f$;
 COMMENT ON FUNCTION public.model_fold_slow_begin() IS 'GB-15 r3: slow lane claim/advance for heavy cars (model_fold_work.fold_lane = slow). Run as: begin(); COMMIT; run().';
 COMMENT ON FUNCTION public.model_fold_slow_run() IS 'GB-15 r3: folds the stage begin() chose, under the job''s 50 s limit.';
 
-SELECT cron.schedule('model-fold-slow', '1-59/3 * * * *', $c$SET statement_timeout = '50s'; SET lock_timeout = '5s'; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run();$c$);
+-- Up to four stages per run; each begin()/run() commits separately, pg_cron never overlaps a job with itself.
+SELECT cron.schedule('model-fold-slow', '*/2 * * * *', $c$SET statement_timeout = '40s'; SET lock_timeout = '5s'; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run();$c$);
+
+-- Tick budget 6000 -> 4000 ms: a car that starts late keeps >= 6 s before the role's 10 s statement limit.
+UPDATE public.platform_config SET config_value = config_value || '{"budget_ms": 4000}'::jsonb WHERE config_key = 'model_fold';

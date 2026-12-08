@@ -3,6 +3,7 @@
 -- GB-15 r3 (2026-12-08): card-county-fold setup cost. Side table keyed by vehicle_id holding each board car's home
 -- county (same rule as before: newest non-sighting observation with a 5-digit county and confidence >= 0.5, non-EXIF
 -- first). Refreshed in bounded slices so the fold no longer probes every car every run.
+-- guardrail-allow(center-key-fk): card_county_vehicle_home.vehicle_id: derived cache rebuilt by card_county_home_refresh(); an FK would take a KEY SHARE lock on vehicles for every refreshed row, the contention this round removes, and a stale row only skews one county count until its next probe
 CREATE TABLE IF NOT EXISTS public.card_county_vehicle_home (
   vehicle_id uuid PRIMARY KEY,
   county_fips text,
