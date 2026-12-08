@@ -205,16 +205,20 @@ async function revert(sb: Sb, runId: string, confirm: boolean, scope: 'run' | 'f
   const { data: events, error } = await sb.from('vehicle_events').select('id,vehicle_id,metadata').eq('extraction_run_id', runId).eq('source_platform', PLATFORM);
   if (error) throw new Error(`events read failed: ${error.message}`);
   const evs = (events ?? []) as { id: string; vehicle_id: string; metadata: { vehicle_fill?: { run_id: string; columns: string[]; values: Record<string, unknown> } } | null }[];
-  const { data: imgs, error: ie } = await sb.from('vehicle_images').select('id').eq('source', PLATFORM).eq('exif_data->>run_id', runId);
-  if (ie) throw new Error(`images read failed: ${ie.message}`);
-  const { data: created, error: ce } = await sb.from('vehicles').select('id').eq('origin_metadata->>joopiter_run_id', runId).is('deleted_at', null);
+  // Everything below is keyed by the run's vehicle ids (primary-key / vehicle_id reads), never by a JSON path over the whole table.
+  const vids = [...new Set(evs.map((e) => e.vehicle_id))];
+  const { data: vrows, error: ce } = vids.length ? await sb.from('vehicles').select('id,origin_metadata,deleted_at').in('id', vids) : { data: [], error: null };
   if (ce) throw new Error(`vehicles read failed: ${ce.message}`);
-  const createdIds = ((created ?? []) as { id: string }[]).map((v) => v.id);
+  const createdIds = ((vrows ?? []) as { id: string; origin_metadata: { joopiter_run_id?: string } | null; deleted_at: string | null }[])
+    .filter((v) => v.origin_metadata?.joopiter_run_id === runId && !v.deleted_at).map((v) => v.id);
+  const { data: irows, error: ie } = vids.length ? await sb.from('vehicle_images').select('id,exif_data').in('vehicle_id', vids).eq('source', PLATFORM).limit(5000) : { data: [], error: null };
+  if (ie) throw new Error(`images read failed: ${ie.message}`);
+  const imgs = ((irows ?? []) as { id: string; exif_data: { run_id?: string } | null }[]).filter((i) => i.exif_data?.run_id === runId);
   const fills = evs.filter((e) => e.metadata?.vehicle_fill?.run_id === runId && !createdIds.includes(e.vehicle_id));
-  Object.assign(rep, { events: evs.length, images: imgs?.length ?? 0, vehicles_created: createdIds.length, vehicles_filled: fills.length });
+  Object.assign(rep, { events: evs.length, images: imgs.length, vehicles_created: createdIds.length, vehicles_filled: fills.length });
   if (!confirm) return rep;
   const done = { images_deleted: 0, events_deleted: 0, fills_undone: 0, vehicles_soft_deleted: 0 };
-  if (scope === 'run' && imgs?.length) { mustWrite('images delete', await sb.from('vehicle_images').delete().in('id', imgs.map((i: { id: string }) => i.id))); done.images_deleted = imgs.length; }
+  if (scope === 'run' && imgs.length) { mustWrite('images delete', await sb.from('vehicle_images').delete().in('id', imgs.map((i) => i.id))); done.images_deleted = imgs.length; }
   for (const e of fills) {
     const f = e.metadata!.vehicle_fill!;
     const { data: cur } = await sb.from('vehicles').select(f.columns.join(',')).eq('id', e.vehicle_id).maybeSingle();
