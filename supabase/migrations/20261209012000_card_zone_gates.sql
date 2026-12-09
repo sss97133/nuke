@@ -16,7 +16,10 @@
 -- 3. card_zone_readiness(uuid[]): for each vehicle and zone, ready or absent, the doctrine absence action, and what
 --    is missing. Period make marks come from the existing vehicle_visual_assets / vehicle_identity_marks (no new
 --    brand table); model lettering from vehicle_identity_marks model_wordmark; the model line from canonical_models.
--- 4. card_zone_coverage(uuid[]): per zone, how many of the given cards can print it and the top missing items.
+-- 4. brand_marks (view): one reader over the brand art that already exists, with era range, vector flag and
+--    provenance: vehicle_visual_assets (make / emblem / model / variant art) and vehicle_identity_marks (marque
+--    emblems, model wordmarks, badges). A view, not a second table, so the two catalogues cannot drift.
+-- 5. card_zone_coverage(uuid[]): per zone, how many of the given cards can print it and the top missing items.
 --
 -- Gate: a zone prints only when every blocking requirement holds; otherwise it applies its doctrine absence
 -- (omit / yield / print_unknown). No generic substitute counts as an asset.
@@ -26,7 +29,7 @@
 -- card_lot_engagement(), live_finish_estimates(), classified_asks_live, card_production_rarity_scale,
 -- card_design_imprints, card_zone_doctrine. Writes: none at runtime. Batches are capped at 500 vehicles.
 --
--- REVERT: supabase/rollbacks/20261209012000_card_zone_requirements_down.sql
+-- REVERT: supabase/rollbacks/20261209012000_card_zone_gates_down.sql
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -57,7 +60,7 @@ INSERT INTO public.card_zone_requirements
   ('name', 'model_provenance', 'datum', 'vehicles.model_source', 'vehicles.id', 'vehicles.model_source names who asserted the model', NULL, true, 'No uncited model line.', 'card-zone-requirements-20261209'),
   ('name', 'period_model_lettering', 'asset', 'vehicle_identity_marks (mark_kind model_wordmark, vetted, svg_markup) for the brand and canonical model, year inside year_start..year_end', 'vehicle_identity_marks.id', 'provenance_note, source_asset_id', NULL, true, 'Where the brand''s own lettering for that model is recorded, the period-correct vetted vector covering the model year is required. Nuke''s name type role (card_type_roles.name) sets the model line only where no brand lettering is recorded; it never imitates a brand script.', 'card-zone-requirements-20261209'),
   ('make', 'canonical_make', 'datum', 'vehicles.canonical_make_id -> canonical_makes', 'canonical_makes.id', 'canonical_make_citations', NULL, true, 'The make resolved to its canonical entity; a raw make string never prints.', 'card-zone-requirements-20261209'),
-  ('make', 'period_make_mark', 'asset', 'resolve_vehicle_assets / vehicle_visual_assets role make (svg; era_basis evidenced covering the year, or current_at_pin only for years >= year_start) or vehicle_identity_marks marque_emblem (vetted, svg, era covering the year)', 'vehicle_visual_assets.id | vehicle_identity_marks.id', 'source_url, evidence_url, license, sha256_base64 | provenance_note', NULL, true, 'The period-correct vector wordmark or emblem for that make and model year (Pontiac 1975 is not Pontiac 2005). A stock font or typed make standing in for the mark is a FAIL; with no mark the zone is omitted (doctrine absence omit).', 'card-zone-requirements-20261209'),
+  ('make', 'period_make_mark', 'asset', 'brand_marks (view over vehicle_visual_assets and vehicle_identity_marks): usable, vector, mark_role make or emblem, era_basis evidenced with era_from..era_to covering the model year, or current_at_pin only for years >= era_from', 'vehicle_visual_assets.id | vehicle_identity_marks.id', 'source_url, evidence_url, license, sha256_base64 | provenance_note', NULL, true, 'The period-correct vector wordmark or emblem for that make and model year (Pontiac 1975 is not Pontiac 2005). A stock font or typed make standing in for the mark is a FAIL; with no mark the zone is omitted (doctrine absence omit).', 'card-zone-requirements-20261209'),
   ('art', 'gated_photo', 'asset', 'vehicle_images (vehicle_id, shot_type whole_vehicle, people_present false, bbox, is_sensitive not true, frame_read_at)', 'vehicle_images.id', 'frame_read_by, frame_read_run, frame_read_at', NULL, true, 'Art that passed the gate: a measured whole-vehicle photo with no people, fitted whole (photo_fit fit).', 'card-zone-requirements-20261209'),
   ('state', 'state_mark', 'asset', 'card_state_marks (label, symbol, rule)', 'card_state_marks.state_key', 'card_state_marks.reasoning', NULL, true, 'The mark for the first state rule that holds.', 'card-zone-requirements-20261209'),
   ('state', 'listing_status', 'datum', 'vehicle_card_cohort.listing_kind, classified_asks_live, vehicles.auction_status / sale_status', 'vehicles.id', 'vehicle_card_cohort.as_of', '48 hours', true, 'A status older than 48 hours on an open listing prints status unknown (doctrine absence print_unknown).', 'card-zone-requirements-20261209'),
@@ -146,6 +149,27 @@ DROP POLICY IF EXISTS card_venue_marks_read ON public.card_venue_marks;
 CREATE POLICY card_venue_marks_read ON public.card_venue_marks FOR SELECT TO anon, authenticated USING (true);
 GRANT SELECT ON public.card_zone_requirements, public.card_venue_marks TO anon, authenticated;
 
+
+CREATE OR REPLACE VIEW public.brand_marks AS
+  SELECT 'vehicle_visual_assets'::text AS catalogue, a.id::text AS mark_id, a.make AS brand,
+         CASE WHEN cardinality(a.models) > 0 THEN a.models[1] END AS family,
+         a.role AS mark_role, a.year_start AS era_from, a.year_end AS era_to, a.era_basis,
+         (a.mime = 'image/svg+xml' OR a.file_path ILIKE '%.svg') AS is_vector,
+         a.file_path AS asset, coalesce(a.source_url, a.evidence_url) AS source, a.license,
+         (a.era_basis = 'evidenced') AS era_evidenced, a.headline AS usable
+  FROM public.vehicle_visual_assets a
+  WHERE a.retired_at IS NULL
+  UNION ALL
+  SELECT 'vehicle_identity_marks', im.id::text, im.brand, im.family,
+         CASE im.mark_kind WHEN 'marque_emblem' THEN 'emblem' WHEN 'model_wordmark' THEN 'model' ELSE im.mark_kind END,
+         im.year_start, im.year_end, 'evidenced',
+         (im.svg_markup IS NOT NULL), 'vehicle_identity_marks.svg_markup', im.provenance_note, NULL,
+         true, coalesce(im.vetted, false)
+  FROM public.vehicle_identity_marks im;
+COMMENT ON VIEW public.brand_marks IS
+'Brand art with its era range and provenance, over vehicle_visual_assets and vehicle_identity_marks. A make zone may print only a usable vector mark whose era covers the model year (era_basis current_at_pin covers only years >= era_from). Reader: card_zone_readiness.';
+GRANT SELECT ON public.brand_marks TO anon, authenticated;
+
 CREATE OR REPLACE FUNCTION public.card_zone_readiness(p_vehicle_ids uuid[])
 RETURNS TABLE (vehicle_id uuid, zone_key text, status text, absence_action text, missing text[])
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $fn$
@@ -183,18 +207,13 @@ lettering AS (  -- the brand's own model lettering, where the brand's lettering 
    AND im.mark_kind = 'model_wordmark' AND lower(im.family) = lower(tax.canonical_model)
   GROUP BY v.id
 ),
-make_mark AS (  -- a period-correct vector make mark for that model year (no undated or current-only mark for an older car)
+make_mark AS (  -- a period-correct vector make mark for that model year (brand_marks; no current-only mark for an older car)
   SELECT v.id,
-         EXISTS (SELECT 1 FROM public.vehicle_visual_assets a
-                 WHERE a.role = 'make' AND a.headline AND a.retired_at IS NULL
-                   AND lower(a.make) IN (lower(mk.canonical_name), lower(coalesce(mk.display_name, mk.canonical_name)))
-                   AND (a.mime = 'image/svg+xml' OR a.file_path ILIKE '%.svg')
-                   AND ((a.era_basis = 'evidenced' AND v.year BETWEEN coalesce(a.year_start, 0) AND coalesce(a.year_end, 9999))
-                     OR (a.era_basis = 'current_at_pin' AND v.year >= a.year_start)))
-      OR EXISTS (SELECT 1 FROM public.vehicle_identity_marks im
-                 WHERE im.mark_kind = 'marque_emblem' AND im.vetted AND im.svg_markup IS NOT NULL
-                   AND lower(im.brand) IN (lower(mk.canonical_name), lower(coalesce(mk.display_name, mk.canonical_name)))
-                   AND v.year BETWEEN im.year_start AND coalesce(im.year_end, 9999)) AS ok
+         EXISTS (SELECT 1 FROM public.brand_marks b
+                 WHERE b.usable AND b.is_vector AND b.mark_role IN ('make', 'emblem')
+                   AND lower(b.brand) IN (lower(mk.canonical_name), lower(coalesce(mk.display_name, mk.canonical_name)))
+                   AND ((b.era_basis = 'evidenced' AND v.year BETWEEN coalesce(b.era_from, 0) AND coalesce(b.era_to, 9999))
+                     OR (b.era_basis = 'current_at_pin' AND v.year >= b.era_from))) AS ok
   FROM v JOIN mk ON mk.id = v.id
 ),
 art AS (
