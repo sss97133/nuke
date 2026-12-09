@@ -30,10 +30,25 @@ $$;
 COMMENT ON FUNCTION public.vehicles_hold_merged_status() IS
   'BEFORE UPDATE on vehicles: while merged_into_vehicle_id is set and unchanged, status stays ''merged''. Only the merge writers move the pointer (vehicles_merge_pointer_guard).';
 
-DROP TRIGGER IF EXISTS vehicles_hold_merged_status ON public.vehicles;
-CREATE TRIGGER vehicles_hold_merged_status
-  BEFORE UPDATE OF status, merged_into_vehicle_id ON public.vehicles
-  FOR EACH ROW EXECUTE FUNCTION public.vehicles_hold_merged_status();
+-- vehicles is written every few seconds: take the trigger's lock in short tries (the first deploy, 2026-12-09 18:14Z,
+-- failed on one 5 s lock wait).
+DO $$
+BEGIN
+  FOR i IN 1..25 LOOP
+    BEGIN
+      PERFORM set_config('lock_timeout', '2s', true);
+      DROP TRIGGER IF EXISTS vehicles_hold_merged_status ON public.vehicles;
+      CREATE TRIGGER vehicles_hold_merged_status
+        BEFORE UPDATE OF status, merged_into_vehicle_id ON public.vehicles
+        FOR EACH ROW EXECUTE FUNCTION public.vehicles_hold_merged_status();
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'vehicles_hold_merged_status: no lock on vehicles after 25 tries';
+END
+$$;
 
 -- Repair: stubs whose merge chain ends at a live vehicle go back to 'merged'.
 DO $$
