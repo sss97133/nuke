@@ -164,6 +164,10 @@
       "class": "service",
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
     },
+    "collecting-cars-results": {
+      "class": "service",
+      "reason": "cron-only settlement of Collecting Cars sold lots; no end-user caller (added 2026-12-09)"
+    },
     "complete-bat-import": {
       "class": "row_owner",
       "owns": "organization_id",

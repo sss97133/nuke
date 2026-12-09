@@ -13,12 +13,15 @@
  *   POST {"action": "extract", "url": "https://rmsothebys.com/auctions/pa26/lots/..."} - Extract single lot
  *   POST {"action": "process", "auction": "PA26", "save_to_db": true} - Process all lots from auction
  *   POST {"action": "auctions"} - List available auctions
+ *   POST {"action": "sweep"} - The scheduled read (job rmsothebys-discovery): RM's roster from /results/ and /upcoming/,
+ *     every sale in progress or closed in the last 3 days plus one more in turn, each checked after writing (see sweep())
  *
  * Only vehicles are written (see lotKind.ts): RM's lot search also lists automobilia, boats and other lots, and
  * those are skipped. Every action that lists lots reports how many it skipped and why (skipped_by_reason), and
  * how many lots RM reported against how many it read (api_reported_total, duplicates_dropped; see lotPaging.ts).
  *
- * Deploy: supabase functions deploy extract-rmsothebys --no-verify-jwt
+ * Deployed by supabase-deploy.yml when this folder changes (the 2026-12-09 sweep first shipped in #4653, whose deploy
+ * run stopped at a refused migration before its function step; this folder is touched again so the next run deploys it).
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -36,6 +39,9 @@ import { forEachConcurrent, readConcurrency } from './concurrency.ts';
 import { saveVehicle as saveVehicleWith, type ExtractedVehicle, type SaveDeps } from './saveVehicle.ts';
 import { extractVehicleFacets } from '../_shared/vehicleFacets.ts';
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts';
+import { normalizeListingUrlKey } from '../_shared/listingUrl.ts';
+import { archiveFetch } from '../_shared/archiveFetch.ts';
+import { mergeRoster, pickSweep, saleDaysFromAuctionPage, sweepSliceOffset, type RosterSale } from './auctionRoster.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -146,7 +152,7 @@ async function fetchAuctionLots(auctionCode: string): Promise<CollectedLots<RMSL
 }
 
 // Transform API item to extracted vehicle
-export function transformLotItem(item: RMSLotItem, auctionCode: string): ExtractedVehicle {
+export function transformLotItem(item: RMSLotItem, auctionCode: string, saleDays: ExtractedVehicle['sale_days'] = null): ExtractedVehicle {
   const { year, make, model } = parseTitle(item.publicName);
   const { amount, currency, text: valueText } = parseValue(item.value, item.valueType);
   const lotUrl = rmLotUrl(item.link);
@@ -197,9 +203,208 @@ export function transformLotItem(item: RMSLotItem, auctionCode: string): Extract
     collection: item.collection || null,
     category_id: typeof item.categoryId === 'number' ? item.categoryId : null,
     auctioned: typeof item.auctioned === 'boolean' ? item.auctioned : null,
+    sale_days: saleDays,
   };
 }
 
+
+// RM's two roster pages and each sale's own page, read directly (free; no Firecrawl) and archived by archiveFetch so a
+// sale day can cite the page it came from. See auctionRoster.ts for why the roster is read and not typed.
+const RM_RESULTS_URL = 'https://rmsothebys.com/results/';
+const RM_UPCOMING_URL = 'https://rmsothebys.com/upcoming/';
+
+async function readPage(url: string, maxAgeSec: number): Promise<{ html: string | null; source: string; error: string | null }> {
+  try {
+    const r = await archiveFetch(url, { platform: 'rmsothebys', useFirecrawl: false, maxAgeSec, callerName: 'extract-rmsothebys' });
+    return { html: r.html, source: r.snapshotId ? `listing_page_snapshots/${r.snapshotId}` : url, error: r.error };
+  } catch (e) {
+    return { html: null, source: url, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+async function readRoster(): Promise<{ roster: RosterSale[]; errors: string[] }> {
+  const [results, upcoming] = await Promise.all([readPage(RM_RESULTS_URL, 6 * 3600), readPage(RM_UPCOMING_URL, 6 * 3600)]);
+  const errors = [results, upcoming].filter((r) => !r.html).map((r) => `${r.source}: ${r.error ?? 'no page'}`);
+  return { roster: mergeRoster(results.html, upcoming.html), errors };
+}
+
+/** A sale's days: knownAuctions.ts, else its own page's schema.org Event; null when neither states them. */
+async function saleDaysFor(code: string): Promise<ExtractedVehicle['sale_days']> {
+  if (getKnownAuctions().some((a) => a.code === code.toUpperCase())) return null; // the table's line is used
+  const page = await readPage(`https://rmsothebys.com/auctions/${code.toLowerCase()}/`, 24 * 3600);
+  const days = page.html ? saleDaysFromAuctionPage(page.html) : null;
+  return days ? { ...days, source: page.source } : null;
+}
+
+interface AuctionRun {
+  auction: string;
+  sale_days: { date: string; lastDate: string; source: string } | null;
+  total_lots: number;
+  api_reported_total: number | null;
+  vehicle_lots: number;
+  processed: number;
+  created: number;
+  updated: number;
+  events: Record<string, number>;
+  sale_fields: Record<string, number>;
+  errors: number;
+  error_details: string[];
+  /** After the writes, the vehicle lots RM lists whose event is not in the ledger with RM's outcome (see verifyLanded). */
+  not_landed: number;
+  not_landed_sample: string[];
+  report: ReturnType<typeof lotReport>;
+}
+
+/** Read one auction and write its vehicle lots. offset/limit bound the lots written (process keeps its old contract). */
+async function processAuction(supabase: any, auction: string, opts: { limit?: number; offset?: number; sliceTurn?: number; concurrency: number }): Promise<AuctionRun> {
+  const code = auction.toUpperCase();
+  const saleDays = await saleDaysFor(code);
+  const collected = await fetchAuctionLots(code);
+  const vehicles = collected.items.map((item) => transformLotItem(item, code, saleDays));
+  const part = partitionLots(vehicles);
+  const report = lotReport(collected, part);
+  const offset = opts.sliceTurn !== undefined && opts.limit
+    ? sweepSliceOffset(part.writable.length, opts.limit, opts.sliceTurn)
+    : opts.offset ?? 0;
+  const applied = opts.limit ? part.writable.slice(offset, offset + opts.limit) : part.writable.slice(offset);
+  if (part.skipped.length > 0) {
+    console.log(`[RMS] ${code}: skipping ${part.skipped.length} non-vehicle lots ${JSON.stringify(part.skipped_by_reason)}`);
+  }
+  const run: AuctionRun = {
+    auction: code,
+    sale_days: saleDays ? { date: saleDays.date, lastDate: saleDays.lastDate, source: saleDays.source } : null,
+    total_lots: collected.items.length, api_reported_total: collected.reported_total, vehicle_lots: part.writable.length,
+    processed: applied.length, created: 0, updated: 0, events: {}, sale_fields: {}, errors: 0, error_details: [],
+    not_landed: 0, not_landed_sample: [], report,
+  };
+  const fail = (msg: string) => { run.errors++; if (run.error_details.length < 10) run.error_details.push(msg); };
+  await forEachConcurrent(applied, opts.concurrency, async (vehicle) => {
+    try {
+      const saved = await saveVehicle(supabase, vehicle);
+      if ('skipped' in saved) {
+        // Not reachable for a lot the partition let through, except a different car (raised as a revision item).
+        fail(`${vehicle.title}: refused at write (${saved.skipped})`);
+        return;
+      }
+      if (saved.isNew) run.created++; else run.updated++;
+      const ep = saved.episode ?? 'unknown';
+      run.events[ep] = (run.events[ep] ?? 0) + 1;
+      if (ep === 'error' || ep === 'skipped') fail(`${vehicle.title}: event ${ep}`);
+      if (saved.sale) run.sale_fields[saved.sale] = (run.sale_fields[saved.sale] ?? 0) + 1;
+      if (saved.sale === 'failed') fail(`${vehicle.title}: sale fields refused (${saved.saleError ?? 'unknown'})`);
+    } catch (err: any) {
+      fail(`${vehicle.title}: ${err.message}`);
+      console.error(`[RMS] Error processing ${vehicle.title}:`, err);
+    }
+  });
+  const v = await verifyLanded(supabase, applied);
+  run.not_landed = v.missing.length;
+  run.not_landed_sample = v.missing.slice(0, 5);
+  return run;
+}
+
+/**
+ * Success is rows landed, not exit 0: after the writes, read back the ledger's RM events for the lots just written and
+ * count the ones that are absent or whose status is behind RM's (a sold lot not 'sold', a held lot still 'pending').
+ * Reads by the listing key the writer uses (vehicle_events.source_listing_id), 50 keys a request.
+ */
+async function verifyLanded(supabase: any, lots: ExtractedVehicle[]): Promise<{ missing: string[] }> {
+  const missing: string[] = [];
+  const want = new Map<string, ExtractedVehicle>();
+  for (const lot of lots) {
+    const key = normalizeListingUrlKey(lot.url);
+    if (key) want.set(key, lot);
+  }
+  const keys = [...want.keys()];
+  const seen = new Map<string, string>();
+  for (let i = 0; i < keys.length; i += 50) {
+    const { data, error } = await supabase.from('vehicle_events').select('source_listing_id,event_status')
+      .eq('source_platform', 'rm-sothebys').in('source_listing_id', keys.slice(i, i + 50));
+    if (error) return { missing: [`verify read failed: ${error.message}`] };
+    for (const r of data ?? []) {
+      const prev = seen.get(r.source_listing_id);
+      if (!prev || r.event_status === 'sold') seen.set(r.source_listing_id, r.event_status);
+    }
+  }
+  for (const [key, lot] of want) {
+    const status = seen.get(key);
+    if (!status) missing.push(`${lot.lot_number} ${lot.title}: no event`);
+    else if (lot.sold && status !== 'sold') missing.push(`${lot.lot_number} ${lot.title}: RM sold, ledger ${status}`);
+    else if (lot.auctioned === true && status === 'pending') missing.push(`${lot.lot_number} ${lot.title}: RM held, ledger pending`);
+  }
+  return { missing };
+}
+
+// No new sale starts after 70 s. A sweep writes at most 80 vehicle lots of a sale (sweepSliceOffset): HF26 (168) and
+// MO26 (192) read whole ran out of worker resources on 2026-12-09.
+const SWEEP_BUDGET_MS = 70_000;
+const SWEEP_LOTS_PER_SALE = 80;
+
+/**
+ * The scheduled read (rmsothebys-discovery): the roster from RM's results and upcoming pages; every sale in progress or
+ * closed in the last 3 days, then one more in turn by hour; each read whole and checked by verifyLanded. The run's reading
+ * goes to job_assay_readings (rmsothebys_sweep_gauge_v1), which v_job_health shows, with status 'failed' when the roster
+ * reads empty, a lot did not land, or a write was refused.
+ */
+async function sweep(supabase: any, body: any, concurrency: number) {
+  const started = Date.now();
+  const { roster, errors: rosterErrors } = await readRoster();
+  const today = new Date().toISOString().slice(0, 10);
+  const days = new Map<string, { date: string; lastDate: string }>();
+  for (const a of getKnownAuctions()) days.set(a.code, { date: a.date, lastDate: a.lastDate ?? a.date });
+  // Sale days for the roster's other codes, from their own pages (cached a day): needed to see which are settling.
+  await forEachConcurrent(roster.filter((s) => !days.has(s.code)), 4, async (s) => {
+    const d = await saleDaysFor(s.code);
+    if (d) days.set(s.code, { date: d.date, lastDate: d.lastDate });
+  });
+  const turnIndex = typeof body.turn === 'number' ? body.turn : Math.floor(Date.now() / 3600_000);
+  const pick = pickSweep(roster, days, today, turnIndex);
+  const queue = [...pick.settling, ...(pick.turn ? [pick.turn] : [])];
+  const runs: AuctionRun[] = [];
+  const deferred: string[] = [];
+  for (const code of queue) {
+    if (Date.now() - started > SWEEP_BUDGET_MS) { deferred.push(code); continue; }
+    try {
+      // A settling sale moves one slice each hour; the turn sale moves one slice each pass of the roster.
+      const sliceTurn = code === pick.turn ? Math.floor(turnIndex / Math.max(roster.length, 1)) : turnIndex;
+      runs.push(await processAuction(supabase, code, { limit: SWEEP_LOTS_PER_SALE, sliceTurn, concurrency }));
+    } catch (e) {
+      runs.push({ auction: code, sale_days: null, total_lots: 0, api_reported_total: null, vehicle_lots: 0, processed: 0, created: 0,
+        updated: 0, events: {}, sale_fields: {}, errors: 1, error_details: [e instanceof Error ? e.message : String(e)],
+        not_landed: 0, not_landed_sample: [], report: null as any });
+    }
+  }
+  const sum = (f: (r: AuctionRun) => number) => runs.reduce((n, r) => n + f(r), 0);
+  const failures: string[] = [];
+  if (roster.length === 0) failures.push('roster_empty');
+  if (rosterErrors.length > 0) failures.push('roster_page_unread');
+  if (sum((r) => r.errors) > 0) failures.push('write_errors');
+  if (sum((r) => r.not_landed) > 0) failures.push('lots_not_landed');
+  const reading = {
+    status: failures.length > 0 ? 'failed' : 'passed',
+    failures,
+    run_at: new Date().toISOString(),
+    elapsed_ms: Date.now() - started,
+    roster_sales: roster.length,
+    roster_without_days: roster.filter((s) => !days.has(s.code)).map((s) => s.code),
+    roster_errors: rosterErrors,
+    settling: pick.settling,
+    turn: pick.turn,
+    deferred,
+    lots_read: sum((r) => r.total_lots),
+    vehicle_lots: sum((r) => r.vehicle_lots),
+    vehicles_created: sum((r) => r.created),
+    events_inserted: sum((r) => r.events.inserted ?? 0),
+    events_updated: sum((r) => (r.events.updated ?? 0) + (r.events.updated_clock_locked ?? 0)),
+    sale_fields_written: sum((r) => r.sale_fields.written ?? 0),
+    not_landed: sum((r) => r.not_landed),
+    errors: sum((r) => r.errors),
+    auctions: runs.map(({ report: _r, ...rest }) => rest),
+  };
+  const gauge = await supabase.rpc('rmsothebys_sweep_gauge_v1', { p_reading: reading });
+  if (gauge.error) console.error(`[RMS] sweep gauge not recorded: ${gauge.error.message}`);
+  return { success: true, ...reading, gauge_recorded: !gauge.error };
+}
 
 // The real writers saveVehicle uses; saveVehicle.test.ts passes stand-ins.
 const SAVE_DEPS: SaveDeps = {
@@ -308,70 +513,35 @@ if (import.meta.main) Deno.serve(async (req) => {
       if (!auction) {
         return okJson({ success: false, error: 'Auction code required' }, 400);
       }
-
       console.log(`[RMS] Processing auction: ${auction}`);
-      const collected = await fetchAuctionLots(auction);
-      const vehicles = collected.items.map((item) => transformLotItem(item, auction));
-
-      // Vehicles only. offset and limit bound the lots written, not the lots read, so limit is a write bound.
-      const part = partitionLots(vehicles);
-      const report = lotReport(collected, part);
-      const applied = limit ? part.writable.slice(offset, offset + limit) : part.writable.slice(offset);
-      if (part.skipped.length > 0) {
-        console.log(`[RMS] ${auction}: skipping ${part.skipped.length} non-vehicle lots ${JSON.stringify(part.skipped_by_reason)}`);
-      }
 
       if (!save_to_db) {
+        const code = String(auction).toUpperCase();
+        const saleDays = await saleDaysFor(code);
+        const collected = await fetchAuctionLots(code);
+        const vehicles = collected.items.map((item) => transformLotItem(item, code, saleDays));
+        const part = partitionLots(vehicles);
+        const applied = limit ? part.writable.slice(offset, offset + limit) : part.writable.slice(offset);
         return okJson({
           success: true,
           auction,
           message: 'Dry run - no data saved. Set save_to_db: true to save.',
           total: vehicles.length,
-          ...report,
+          sale_days: saleDays,
+          ...lotReport(collected, part),
           would_process: applied.length,
           sample: applied.slice(0, 5),
         });
       }
 
-      // Process each vehicle
-      const results = {
-        created: 0,
-        updated: 0,
-        errors: [] as string[],
-      };
+      const run = await processAuction(supabase, String(auction), { limit, offset, concurrency });
+      const { report, ...rest } = run;
+      return okJson({ success: true, ...report, ...rest, concurrency, errors: run.errors });
+    }
 
-      await forEachConcurrent(applied, concurrency, async (vehicle) => {
-        try {
-          const saved = await saveVehicle(supabase, vehicle);
-          if ('skipped' in saved) {
-            // Not reachable for a lot the partition let through; if it happens the two rules disagree, so say so.
-            results.errors.push(`${vehicle.title}: refused at write (${saved.skipped})`);
-            return;
-          }
-          const { vehicleId, isNew } = saved;
-          if (isNew) {
-            results.created++;
-          } else {
-            results.updated++;
-          }
-          console.log(`[RMS] ${isNew ? 'Created' : 'Updated'}: ${vehicle.title} (${vehicleId})`);
-        } catch (err: any) {
-          results.errors.push(`${vehicle.title}: ${err.message}`);
-          console.error(`[RMS] Error processing ${vehicle.title}:`, err);
-        }
-      });
-
-      return okJson({
-        success: true,
-        auction,
-        ...report,
-        concurrency,
-        processed: applied.length,
-        created: results.created,
-        updated: results.updated,
-        errors: results.errors.length,
-        error_details: results.errors.slice(0, 10),
-      });
+    // The scheduled read: RM's roster, settling sales every run, the rest in turn; reports to job_assay_readings.
+    if (action === 'sweep') {
+      return okJson(await sweep(supabase, body, concurrency));
     }
 
     // Process with HTML fallback — catches lots the API misses
@@ -589,7 +759,7 @@ if (import.meta.main) Deno.serve(async (req) => {
         return okJson({ success: false, error: 'Lot not found in auction data' }, 404);
       }
 
-      const vehicle = transformLotItem(item, auctionCode);
+      const vehicle = transformLotItem(item, auctionCode, await saleDaysFor(auctionCode));
 
       // A lot that is not a vehicle is reported the way the callers already read it: ingest takes skipped:true as
       // "not a vehicle listing", and process-import-queue files an error that says "No vehicle data found" as skipped.
@@ -629,7 +799,7 @@ if (import.meta.main) Deno.serve(async (req) => {
     return okJson({
       success: false,
       error: `Unknown action: ${action}`,
-      valid_actions: ['auctions', 'list', 'process', 'list_all', 'extract'],
+      valid_actions: ['auctions', 'list', 'process', 'sweep', 'list_all', 'extract'],
     }, 400);
 
   } catch (error: any) {
