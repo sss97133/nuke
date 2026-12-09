@@ -91,6 +91,8 @@ export async function saveVehicle(
   if (!verdict.write) return { skipped: verdict.reason };
 
   const status = lotStatus({ sold: vehicle.sold, auctioned: vehicle.auctioned, is_still_for_sale: vehicle.is_still_for_sale });
+  // The sale day of a sold lot, from the auction table (knownAuctions.ts), the same day sold_at carries below.
+  const saleDay = vehicle.sold ? (getKnownAuctions().find((a) => a.code === vehicle.auction_code)?.date ?? null) : null;
   const listingUrlKey = normalizeListingUrlKey(vehicle.url);
 
   // Extract deterministic collector facets (series, trim, body_style) from title, model, and URL slug
@@ -145,7 +147,7 @@ export async function saveVehicle(
     // revision item (identity_match / different_car / relink); nothing is written to that vehicle.
     const { data: idRow } = await supabase
       .from('vehicles')
-      .select('year,make,model,vin,series,trim,body_style,primary_image_url')
+      .select('year,make,model,vin,series,trim,body_style,primary_image_url,sale_date')
       .eq('id', resolvedId)
       .maybeSingle();
     const conflict = idRow ? identityConflict(idRow, { year: vehicle.year, make: vehicle.make, model: vehicle.model }) : null;
@@ -172,6 +174,9 @@ export async function saveVehicle(
     if (resolvedTrim && !idRow?.trim) updatePayload.trim = resolvedTrim;
     if (resolvedBodyStyle && !idRow?.body_style) updatePayload.body_style = resolvedBodyStyle;
     if (vehicle.image_url && !idRow?.primary_image_url) updatePayload.primary_image_url = vehicle.image_url;
+    // vehicles.sale_date is fill-only: the market board's dated sales (mv_family_sales) read it, and without it a sold
+    // lot counts in no month (Munich 2026: 54 of 55 sold lots had a price and no sale_date on 2026-12-09).
+    if (saleDay && !idRow?.sale_date) updatePayload.sale_date = saleDay;
 
     mustWrite('vehicles update', await supabase
       .from('vehicles')
@@ -214,6 +219,7 @@ export async function saveVehicle(
         ...(resolvedBodyStyle ? { body_style: resolvedBodyStyle } : {}),
         sale_price: vehicle.sold_price,
         sale_status: status.sale_status,
+        ...(saleDay ? { sale_date: saleDay } : {}),
         listing_url: vehicle.url,
         discovery_url: vehicle.url,
         discovery_source: 'rmsothebys',
