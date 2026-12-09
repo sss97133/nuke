@@ -25,20 +25,20 @@
 
 begin;
 set local lock_timeout = '5s';
-set local statement_timeout = '170s';
+set local statement_timeout = '200s';
 
 DO $retry$
 DECLARE i int;
 BEGIN
-  FOR i IN 1..12 LOOP
+  FOR i IN 1..20 LOOP
     BEGIN
-      LOCK TABLE public.marketplace_listings IN SHARE ROW EXCLUSIVE MODE;
+      LOCK TABLE public.vehicles, public.marketplace_listings IN SHARE ROW EXCLUSIVE MODE;
       RETURN;
     EXCEPTION WHEN lock_not_available THEN
-      PERFORM pg_sleep(4);
+      PERFORM pg_sleep(3);
     END;
   END LOOP;
-  RAISE EXCEPTION 'listing_observation_layer: marketplace_listings lock busy after 12 tries';
+  RAISE EXCEPTION 'listing_observation_layer: vehicles/marketplace_listings locks busy after 20 tries';
 END
 $retry$;
 
@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS public.listing_snapshots (
   platform text NOT NULL,
   source_url text NOT NULL,
   marketplace_listing_id uuid REFERENCES public.marketplace_listings(id) ON DELETE SET NULL,
-  vehicle_id uuid /* -> vehicles.id (FK deferred: vehicles is write-hot; adding it needs SHARE ROW EXCLUSIVE) */,
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE SET NULL,
   page_snapshot_id uuid,              -- listing_page_snapshots.id when the raw page was fetched
   captured_at timestamptz NOT NULL DEFAULT now(),
   title text,
@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS public.listing_outcomes (
   snapshot_id bigint REFERENCES public.listing_snapshots(id),
   marketplace_listing_id uuid REFERENCES public.marketplace_listings(id) ON DELETE SET NULL,
   auction_event_id uuid,
-  vehicle_id uuid /* -> vehicles.id (FK deferred: vehicles is write-hot; adding it needs SHARE ROW EXCLUSIVE) */,
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE SET NULL,
   outcome_kind text NOT NULL CHECK (outcome_kind IN ('sold','no_sale','delisted','price_cut','price_raise','relisted')),
   outcome_at timestamptz NOT NULL,
   price numeric,
@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS public.listing_reads (
   snapshot_id bigint REFERENCES public.listing_snapshots(id),
   marketplace_listing_id uuid REFERENCES public.marketplace_listings(id) ON DELETE SET NULL,
   auction_event_id uuid,
-  vehicle_id uuid /* -> vehicles.id (FK deferred: vehicles is write-hot; adding it needs SHARE ROW EXCLUSIVE) */,
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE SET NULL,
   source_url text NOT NULL,
   reader text NOT NULL,                 -- who read (agent id / model), versioned with read_version
   read_version text NOT NULL,
@@ -156,7 +156,7 @@ CREATE TABLE IF NOT EXISTS public.listing_observations (
   auction_event_id uuid,
   marketplace_listing_id uuid REFERENCES public.marketplace_listings(id) ON DELETE CASCADE,
   snapshot_id bigint REFERENCES public.listing_snapshots(id),
-  vehicle_id uuid /* -> vehicles.id (FK deferred: vehicles is write-hot; adding it needs SHARE ROW EXCLUSIVE) */,
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE SET NULL,
   read_id bigint REFERENCES public.listing_reads(id),
   type_key text NOT NULL REFERENCES public.listing_observation_types(type_key),
   value_text text NOT NULL,
@@ -183,7 +183,7 @@ CREATE TABLE IF NOT EXISTS public.listing_embeddings (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   auction_event_id uuid,
   snapshot_id bigint REFERENCES public.listing_snapshots(id),
-  vehicle_id uuid /* -> vehicles.id (FK deferred: vehicles is write-hot; adding it needs SHARE ROW EXCLUSIVE) */,
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE SET NULL,
   model text NOT NULL,
   modality text NOT NULL CHECK (modality IN ('image_mean','text','joint')),
   embedding vector(512) NOT NULL,
