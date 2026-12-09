@@ -289,7 +289,7 @@ export function readTreemapBrands(): Promise<TreemapNode[] | null> {
 }
 
 // The clock of the ledger's views: the latest treemap_refreshes row, written by treemap_refresh_all() since 2026-10-14
-// (job 175, daily 09:10 UTC), with the map's population receipt (treemap_populations()) since 20261014063000.
+// (job 175, daily 07:10 UTC), with the map's population receipt (treemap_populations()) since 20261014063000.
 // Absent or unreadable, the legend says what it always said, without a time or a population.
 export interface MapPopulations { measure?: string; public_records?: number; mapped_sales?: number; confirmed_sales?: number;
   by_house?: { house: string | null; sales: number; amount: number; qualified_measured?: boolean }[];
