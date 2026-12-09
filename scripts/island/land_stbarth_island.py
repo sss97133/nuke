@@ -42,7 +42,7 @@ HOSTS = {  # seeded in island.host by the migration; file stems must be one of t
     'stbarthvillarentals', 'uniquevillastbarth', 'villasofdistinction', 'elliman', 'stbarth', 'missimmo', 'idealstbarth',
     'terredestbarth', 'sbhrealty', 'luxuryhomes-stbarth', 'realstbarth', 'remax', 'bluewindow', 'luxurylivingstbarts',
     'sunbeachhouse', 'bordjel', 'coldwellbanker', 'elanimmo', 'sbre', 'sibarthrealestate', 'sothebys', 'stbarthimmo',
-    'stbarthinvest'}
+    'stbarthinvest', 'airbnb'}
 CONCIERGE_HOST = {'wimco.com': 'wimco', 'sibarth.com': 'sibarth', 'edenrockvillarental.com': 'edenrock',
                   'lebarthvillas.com': 'lebarth', 'elanvillarental.com': 'elan'}
 TAG_HOST = {'barnes-stbarth': 'barnes', 'corcoranstbarth': 'corcoran', 'icietlavillas': 'icietla', 'myvillainstbarth': 'myvilla',
@@ -53,10 +53,13 @@ OPEN_MARKERS = {'open': 'open', '': 'open', 'open_all_15_months': 'open',
                 'completely_blocked': 'blocked_all'}
 METHOD = [  # agent match_method / match_how -> island.identity_method (first pattern that matches)
     (r'^url_join', 'url_join'),
-    (r'^(no_name_match)$', None),
+    (r'^(no_name_match|unmatched)$', None),
     (r'^(ambiguous|title_substring_unresolved)', 'ambiguous'),
     (r'^name_area_mismatch$', 'name_area_mismatch'),
     (r'^(name\+area\+bedrooms|name_area_bedrooms|variant_name_area_bedrooms)$', 'name_area_bedrooms'),
+    (r'^name\+bedrooms\+400m$', 'name_area_bedrooms'),  # airbnb: name in title, same bedrooms, point within 400 m
+    (r'^name\+400m$', 'name_near'),  # airbnb: name and point, bedrooms <= the villa's (may be part of it)
+    (r'^villa_name\+bedrooms\+(1200m|no_villa_point)$', 'name_bedrooms'),  # airbnb: 'Villa <name>' + bedrooms
     (r'^(name\+adjacent-area\+bedrooms|name\+bedrooms\+adjacent_area|name_bedrooms_adjacent_area_nopoint)$',
      'name_adjacent_area_bedrooms'),
     (r'^(name\+area|name_area)', 'name_area'),
@@ -264,12 +267,12 @@ def parse(data):
                 raise SystemExit(f'{rel}: rates without fetched_at for {key}')
             n_rates += len(rates)
             extra = {k: v for k, v in r.items() if k not in LISTING_CORE and clean(v)}
-            specs = {k: intval(r[k]) for k in ('bedrooms', 'bathrooms', 'capacity', 'guests', 'sleeps', 'max_occupancy')
+            specs = {k: intval(r[k]) for k in ('bedrooms', 'bathrooms', 'capacity', 'guests', 'sleeps', 'max_occupancy', 'max_guests')
                      if intval(r.get(k)) is not None}
-            ext = next((clean(r.get(k)) for k in ('property_id', 'villa_id', 'house_id', 'site_id', 'post_id', 'vod_villa_id')
+            ext = next((clean(r.get(k)) for k in ('property_id', 'villa_id', 'house_id', 'site_id', 'post_id', 'vod_villa_id', 'listing_id')
                         if clean(r.get(k))), None)
             listings[(host, key)] = dict(
-                host=host, listing_key=key, url=url, name=clean(r.get('name')), area=clean(r.get('area')),
+                host=host, listing_key=key, url=url, name=clean(r.get('name') or r.get('title')), area=clean(r.get('area') or r.get('lieu_dit')),
                 lat=num(r.get('lat')), lon=num(r.get('lon')), listing_type='rental', specs=dict(specs, property_type_raw='villa'),
                 external_id=f'{host}:{ext}' if ext else None, island=dict(extra, file=rel, fetched_at=fetched, villa_key=clean(r.get('villa_key')),
                                              match=clean(r.get('match_method') or r.get('match_how'))),
@@ -362,7 +365,11 @@ def parse(data):
             raise SystemExit(f'unknown host file stem: {host}')
         rel = os.path.relpath(f, data)
         doc = docs.key(rel, f'{host} calendar')
+        clockless = collections.Counter()
         for r in rows(f):
+            if not clean(r.get('fetched_at')):  # a read with no clock cannot be placed in time: not landed
+                clockless[r['url']] += 1
+                continue
             rd = read_for(host, r['url'], ts(r['fetched_at'], host), doc)
             if rd is None:
                 continue
@@ -376,6 +383,8 @@ def parse(data):
                     raise SystemExit(f'{rel}: unknown open-calendar marker {marker!r}')
                 rd['status_raw'] = marker
                 rd['status'] = OPEN_MARKERS[marker]
+        for u, n in clockless.items():
+            problems.append(f'{rel}: {n} rows for {u} have no fetched_at; not landed')
     for rel, host in (('availability/missimmo_calendar_stale.csv', 'missimmo'),):
         doc = docs.key(rel, 'Miss Immo calendars that end before the fetch')
         for r in rows(os.path.join(data, rel)):
