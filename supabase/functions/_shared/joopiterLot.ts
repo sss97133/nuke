@@ -58,6 +58,8 @@ export interface JoopiterLot extends JoopiterLotRef {
   closeDate: string | null;
   currentBidUsd: number | null;
   bids: JoopiterBid[];
+  /** Basta's own close record for this lot (preSubscriptionData): item status, reserve status, final price (USD, cents / 100) and the bid flagged WON. */
+  house: { itemStatus: string | null; reserveStatus: string | null; finalPriceUsd: number | null; wonBidUsd: number | null; wonBidCount: number } | null;
   uniqueBidders: number;
   sourceRef: { bidding: 'basta_presubscription' | 'none' };
 }
@@ -337,7 +339,22 @@ export function parseLotPage(html: string, ref: JoopiterLotRef): JoopiterLot {
   const est = /"estimate":"USD \$([0-9,]+) - ([0-9,]+)"/.exec(text);
   const lastOwner = ownership.length ? ownership[ownership.length - 1] : null;
   const consignor = lastOwner && /^CURATED\b/i.test(lastOwner) ? 'CURATED' : null;
-  const lotStatus = /"key":"lot_status","value":"([A-Z_]+)"/.exec(text)?.[1] ?? ref.lotStatus;
+  // This lot's close, from the page. A single-lot (Shopify) page states it as the lot_status metafield. A multi-lot (Basta) page
+  // carries no such key: it states `status` ITEM_CLOSED with `reserveStatus` MET (sold) or NOT_MET (unsold) and, when sold, `finalPrice`.
+  const ownItem = !!pre && (!ref.bastaItemId || pre.id === ref.bastaItemId);
+  const itemBids = ownItem && Array.isArray(pre?.bids)
+    ? (pre!.bids as Record<string, any>[]).filter((b) => typeof b.amount === 'number' && (!ref.bastaItemId || b.itemId === ref.bastaItemId))
+    : [];
+  const won = itemBids.filter((b) => b.bidStatus === 'WON');
+  const house: JoopiterLot['house'] = ownItem
+    ? {
+      itemStatus: str(pre?.status), reserveStatus: str(pre?.reserveStatus),
+      finalPriceUsd: typeof pre?.finalPrice === 'number' ? pre.finalPrice / 100 : null,
+      wonBidUsd: won.length ? Math.max(...won.map((b) => b.amount as number)) / 100 : null, wonBidCount: won.length,
+    }
+    : null;
+  const metaStatus = /"key":"lot_status","value":"([A-Z_]+)"/.exec(text)?.[1];
+  const lotStatus = metaStatus ?? bastaLotStatus(house) ?? ref.lotStatus;
 
   return {
     ...ref,
@@ -365,9 +382,16 @@ export function parseLotPage(html: string, ref: JoopiterLotRef): JoopiterLot {
     closeDate: str(pre?.dates?.closingEnd),
     currentBidUsd: current,
     bids,
+    house,
     uniqueBidders: bidders.size,
     sourceRef: { bidding: pre ? 'basta_presubscription' : 'none' },
   };
+}
+
+/** Basta's close record to the house vocabulary: ITEM_CLOSED + MET = CLOSED_SOLD, ITEM_CLOSED + NOT_MET = CLOSED_UNSOLD; anything else (open, or a reserve state not seen yet) is null. */
+export function bastaLotStatus(h: { itemStatus: string | null; reserveStatus: string | null } | null): 'CLOSED_SOLD' | 'CLOSED_UNSOLD' | null {
+  if (!h || h.itemStatus !== 'ITEM_CLOSED') return null;
+  return h.reserveStatus === 'MET' ? 'CLOSED_SOLD' : h.reserveStatus === 'NOT_MET' ? 'CLOSED_UNSOLD' : null;
 }
 
 /** Where a lot is in its life, from the page's own clocks and status; null when the page does not say. */
