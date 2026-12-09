@@ -113,3 +113,48 @@ export function soldEventRow(d: CcSoldDocument, vehicleId: string, readAt: strin
     },
   };
 }
+
+/** The slug of a Collecting Cars lot URL (https://collectingcars.com/for-sale/<slug>), or null. */
+export function slugOfLot(url: string | null | undefined): string | null {
+  const m = /^https?:\/\/(?:www\.)?collectingcars\.com\/for-sale\/([a-z0-9][a-z0-9-]*)\/?(?:[?#].*)?$/i.exec(url ?? "");
+  return m ? m[1].toLowerCase() : null;
+}
+
+export interface CcClosedEvent {
+  vehicle_id: string; source_listing_id: string | null; source_url: string; ended_at: string | null;
+  current_price: number | null; high_bid: number | null; bid_count: number | null; currency_code: string | null;
+}
+
+/**
+ * A lot Nuke followed that closed at least `settleMs` ago and is absent from the house's index is recorded as not sold.
+ * The index lists a lot as sold, live or coming soon only, so an ended lot with no sold record is a no-sale (or a
+ * withdrawn lot, which the index does not distinguish). The high bid is the last one Nuke read before the close; it can
+ * miss bids placed in the final minutes, and the metadata says so. The row is keyed like the sold row, so a later sale
+ * (an accepted post-auction offer) still replaces it through the sold path.
+ */
+export function unsoldEventRow(e: CcClosedEvent, readAt: string, runId: string) {
+  const bid = typeof e.high_bid === "number" && e.high_bid > 0 ? e.high_bid : (typeof e.current_price === "number" && e.current_price > 0 ? e.current_price : null);
+  return {
+    vehicle_id: e.vehicle_id,
+    source_platform: PLATFORM,
+    source_listing_id: e.source_listing_id ?? normalizeListingUrlKey(e.source_url),
+    source_url: e.source_url,
+    event_type: "auction",
+    event_status: "unsold",
+    ended_at: e.ended_at,
+    final_price: null,
+    high_bid: bid,
+    high_bid_currency: bid != null ? e.currency_code : null,
+    price_kind: bid != null ? "high_bid_unsold" : "unknown",
+    price_kind_source: "collectingcars typesense: closed lot absent from the sold index",
+    sale_type: "online",
+    lot_category: "car",
+    metadata: {
+      cc_result: {
+        outcome: "not_sold", read_at: readAt, run_id: runId,
+        basis: "closed at least the settle window ago and absent from the house's index (Typesense production_listings lists sold, live and coming soon lots only); a withdrawn lot looks the same",
+        high_bid_basis: "the last bid Nuke read before the close; it can miss bids placed in the final minutes",
+      },
+    },
+  };
+}

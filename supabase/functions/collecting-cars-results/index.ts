@@ -20,6 +20,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
  *
  * POST {"mode": "recent", "days": 3, "limit": 60}            - lots that ended in the last N days (cron)
  * POST {"mode": "backfill", "since": 1769904000, "limit": 40} - oldest unsettled lots since a unix time (cron, throttled)
+ * POST {"mode": "unsold", "settle_hours": 12, "limit": 100}  - closed lots Nuke followed that the index does not list: not sold
  * POST {..., "dry_run": true}                                - read and report only
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -27,7 +28,7 @@ import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.t
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { writeVehicleEventByKey } from "../_shared/vehicleEventWrite.ts";
 import { normalizeListingUrlKey } from "../_shared/listingUrl.ts";
-import { type CcSoldDocument, lotUrl, PLATFORM, soldEventRow, validDoc, vehicleRow, WRITER } from "./results.ts";
+import { type CcClosedEvent, type CcSoldDocument, lotUrl, PLATFORM, slugOfLot, soldEventRow, unsoldEventRow, validDoc, vehicleRow, WRITER } from "./results.ts";
 
 const TYPESENSE_API_KEY = "0I2WvLvRUeeHNaDV74u0KRlkLnhhgH9S"; // the site's public search-only client key
 const TYPESENSE_COLLECTION = "production_listings";
@@ -67,7 +68,7 @@ Deno.serve(async (req) => {
   const deadline = started + 110_000;
   const db = createClient(Deno.env.get("SUPABASE_URL") ?? "", projectSecretKey() ?? "");
   const body = await req.json().catch(() => ({}));
-  const mode = body.mode === "backfill" ? "backfill" : "recent";
+  const mode = body.mode === "backfill" ? "backfill" : body.mode === "unsold" ? "unsold" : "recent";
   const limit = Math.min(100, Math.max(1, Number(body.limit) || (mode === "recent" ? 60 : 40)));
   const dryRun = body.dry_run === true;
   const createMissing = body.create_missing !== false;
@@ -84,6 +85,52 @@ Deno.serve(async (req) => {
     exhausted: false, duration_ms: 0 };
 
   try {
+    if (mode === "unsold") {
+      // Closed lots Nuke followed (active or ended, no result) that the house index no longer lists as live or sold.
+      const settleMs = Math.min(96, Math.max(6, Number(body.settle_hours) || 12)) * 3_600_000;
+      const cutoff = new Date(Date.now() - settleMs).toISOString();
+      const floor = new Date(Date.now() - 60 * 86_400_000).toISOString();
+      const { data, error } = await db.from("vehicle_events")
+        .select("vehicle_id, source_listing_id, source_url, ended_at, current_price, high_bid, bid_count, currency_code")
+        .eq("source_platform", PLATFORM).in("event_status", ["active", "ended"]).lt("ended_at", cutoff).gt("ended_at", floor)
+        .order("ended_at", { ascending: true }).limit(limit);
+      if (error) throw Error(`closed events: ${error.message}`);
+      const closed = ((data ?? []) as CcClosedEvent[]).filter((e) => slugOfLot(e.source_url));
+      out.seen = closed.length; out.candidates = closed.length;
+      out.oldest_candidate_end = closed[0]?.ended_at ?? null;
+      const listed = new Map<string, string>(); // slug -> stage in the house index
+      for (let i = 0; i < closed.length; i += 40) {
+        const slugs = closed.slice(i, i + 40).map((e) => "`" + slugOfLot(e.source_url) + "`").join(",");
+        const res = await fetch(`${TYPESENSE_ENDPOINT}?x-typesense-api-key=${TYPESENSE_API_KEY}`, { // guardrail-allow: raw-fetch (house JSON API)
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ searches: [{ collection: TYPESENSE_COLLECTION, q: "*", query_by: "title", per_page: 100,
+            filter_by: `slug:=[${slugs}]`, include_fields: "slug,stage" }] }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        const b = await res.json().catch(() => null);
+        const r = b?.results?.[0];
+        if (!res.ok || !r || r.error || !Array.isArray(r.hits)) throw Error(`index lookup failed: ${String(r?.error ?? res.status).slice(0, 120)}`);
+        for (const h of r.hits) listed.set(String(h.document.slug).toLowerCase(), String(h.document.stage));
+        await sleep(300);
+      }
+      // a lot the index lists (sold: the sold path settles it; live or coming soon: not closed after all) is left alone
+      const unsold = closed.filter((e) => !listed.has(slugOfLot(e.source_url)!));
+      out.already_settled = closed.length - unsold.length;
+      if (dryRun) { out.found = unsold.length; out.duration_ms = Date.now() - started; return json(out); }
+      for (let i = 0; i < unsold.length && Date.now() < deadline - 5_000; i += 4) {
+        await Promise.all(unsold.slice(i, i + 4).map(async (e) => {
+          const row = unsoldEventRow(e, readAt, runId);
+          const r = await writeVehicleEventByKey(db, row, { writer: WRITER, runId });
+          if (r.action === "inserted") out.inserted++;
+          else if (r.action === "updated" || r.action === "updated_clock_locked") out.updated++;
+          else { out.skipped++; out.errors.push(`${e.source_url}: ${r.action === "skipped" ? r.reason : r.error}`.slice(0, 200)); }
+        }));
+      }
+      out.found = unsold.length; out.exhausted = closed.length < limit;
+      out.duration_ms = Date.now() - started;
+      console.log(`[${WRITER}] unsold ${JSON.stringify({ ...out, errors: out.errors.length })}`);
+      return json(out, out.errors.length && !out.inserted && !out.updated ? 500 : 200);
+    }
     // 1. collect the oldest unsettled sold lots, page by page
     const todo: CcSoldDocument[] = [];
     for (let page = 1; page <= maxPages && todo.length < limit && Date.now() < deadline - 60_000; page++) {

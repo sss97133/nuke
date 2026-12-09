@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { ccTime, soldEventRow, validDoc, vehicleRow } from "./results.ts";
+import { ccTime, slugOfLot, soldEventRow, unsoldEventRow, validDoc, vehicleRow } from "./results.ts";
 
 const doc = { auctionId: 95159, slug: "1956-chevrolet-bel-air", priceSold: 80000, currencyCode: "aud", currentBid: 80000, noBids: 31,
   dtAuctionEndedUTC: "2026-12-09 05:59:18", dtSoldUTC: "2026-12-09 05:59:18", priceNormalisedUSD: 52608, lotType: "car",
@@ -31,4 +31,15 @@ Deno.test("only car lots with an identity and a clock are taken", () => {
 Deno.test("a never-seen lot gets an ended vehicles row with no sale claim", () => {
   const v = vehicleRow(doc, "2026-12-09T15:00:00.000Z");
   assertEquals([v.sale_status, v.sale_price, v.year, v.platform_source], ["ended", null, 1956, "collecting-cars"]);
+});
+
+Deno.test("unsold: slug parse and a not-sold row without a price", () => {
+  assertEquals(slugOfLot("https://collectingcars.com/for-sale/2003-bmw-e46-m3-csl-29"), "2003-bmw-e46-m3-csl-29");
+  assertEquals(slugOfLot("https://example.com/for-sale/x"), null);
+  const row = unsoldEventRow({ vehicle_id: "v", source_listing_id: null, source_url: "https://collectingcars.com/for-sale/a-b",
+    ended_at: "2026-11-10T08:00:00Z", current_price: 5000, high_bid: null, bid_count: 3, currency_code: "GBP" }, "2026-12-09T00:00:00Z", "run");
+  assertEquals(row.event_status, "unsold");
+  assertEquals(row.final_price, null);
+  assertEquals(row.high_bid, 5000);
+  assertEquals(row.price_kind, "high_bid_unsold");
 });
