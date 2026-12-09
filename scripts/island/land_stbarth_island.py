@@ -11,7 +11,7 @@ organisation edges) through the sanctioned public.island_* writers.
   edenrock_unavailable.csv, missimmo_calendar_stale.csv, agency_registry.csv, hotels.csv
   villas/villas.csv, villas/villa_listings.csv (the concierge rows already in public.properties, by property id)
   houses/cadastre.js, houses/buildings.csv, houses/houses_by_parcel.csv; construction_private/permits.csv (destinations only)
-  census/dvf/c97123_YYYY.csv (geo-DVF), census/dvf_history/raw_YYYY.txt (DGFiP text, St Barthélemy lines only),
+  census/dvf/c97123_YYYY.csv (geo-DVF), census/dvf_history/sbh_YYYY.txt (DGFiP text, St Barthélemy lines only),
   census/buyers_dvf_x_owner.csv; enterprise_graph/club_sponsors.csv, existing_relationships.csv, prospects.csv
 
 Idempotent: every writer upserts on its table key and leaves unchanged rows alone, so a rerun lands only what is new
@@ -570,8 +570,8 @@ def parse(data):
           'prefixe_de_section', 'section', 'no_plan', 'no_volume', 'lot1', 'carrez1', 'lot2', 'carrez2', 'lot3', 'carrez3',
           'lot4', 'carrez4', 'lot5', 'carrez5', 'nombre_de_lots', 'code_type_local', 'type_local', 'identifiant_local',
           'surface_reelle_bati', 'nombre_pieces_principales', 'nature_culture', 'nature_culture_speciale', 'surface_terrain']
-    for f in sorted(glob.glob(os.path.join(data, 'census/dvf_history/raw_*.txt'))):
-        year = int(re.search(r'raw_(\d{4})\.txt$', f).group(1))
+    for f in sorted(glob.glob(os.path.join(data, 'census/dvf_history/sbh_*.txt'))):
+        year = int(re.search(r'sbh_(\d{4})\.txt$', f).group(1))
         rel = os.path.relpath(f, data)
         occ = collections.Counter()
         kept = []
@@ -586,8 +586,11 @@ def parse(data):
                 if len(p) < len(DG) or p[0].startswith('Code service'):
                     continue
                 commune = unicodedata.normalize('NFKD', p[17]).encode('ascii', 'ignore').decode().upper().strip()
-                if not ((p[18] in ('971', '977') and commune in ('SAINT-BARTHELEMY', 'ST-BARTHELEMY', 'SAINT BARTHELEMY'))
-                        or (p[18] == '971' and p[19].lstrip('0') == '123') or (p[18] == '977' and p[19].lstrip('0') == '701')):
+                # DGFiP 2014-2020 files carry St Barthelemy as dept 971, commune code 23 (or 123), name "SAINT BARTHELEMY (ILE)".
+                # The street name "Saint Barthelemy" in metropolitan communes sits in another column and never matches.
+                if not ((p[18] == '971' and p[19].lstrip('0') in ('23', '123'))
+                        or (p[18] in ('971', '977') and commune.startswith('SAINT BARTHELEMY (ILE)'))
+                        or (p[18] == '977' and p[19].lstrip('0') == '701')):
                     continue
                 r = dict(zip(DG, p))
                 try:
