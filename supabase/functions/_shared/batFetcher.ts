@@ -67,6 +67,11 @@ export function isLoginPage(html: string): boolean {
   if (lower.includes('id="auth0-lock-container"')) return true;
   if (lower.includes('accounts.google.com/signin')) return true;
 
+  // RM Sotheby's renders its login dialog (id="loginModal", role="dialog") on every public page. Its password input is a
+  // modal, not a gate: on 2026-12-09 rmsothebys.com/results/, /upcoming/ and every /auctions/<code>/ page were refused as
+  // AUTH_REQUIRED by the fallback below, so extract-rmsothebys read no roster and no sale days. The gates above still apply.
+  if (lower.includes('id="loginmodal"') && lower.includes('rmsothebys.com')) return false;
+
   // Public listings also contain sign-in/register prompts (for bidding, comments,
   // and navigation). Those phrases alone do not establish an authentication gate.
   // Require a real credential input for this weak body-text fallback; explicit
