@@ -61,6 +61,11 @@ export interface ExtractedVehicle {
   category_id: number | null;
   /** RM's `auctioned`: true once the lot has been through the sale; null where unknown. */
   auctioned: boolean | null;
+  /**
+   * The sale's days as RM's own auction page states them (auctionRoster.ts), for a code knownAuctions.ts does not hold.
+   * `source` cites the page (its listing_page_snapshots id, else its URL).
+   */
+  sale_days?: { date: string; lastDate: string; name: string | null; locality: string | null; source: string } | null;
 }
 
 /** The writers saveVehicle calls, passed in so a test can stand in for them. index.ts passes the real ones. */
@@ -71,11 +76,21 @@ export interface SaveDeps {
   ) => Promise<{ vehicleId: string | null }>;
   // `any` parameters: the real writers type their inputs more tightly and are passed here as they are.
   writeObservation: (supabase: any, input: any) => Promise<unknown>;
-  writeEvent: (supabase: any, row: any) => Promise<{ action: string; error?: string; reason?: string }>;
+  writeEvent: (supabase: any, row: any) => Promise<{ action: string; id?: string | null; error?: string; reason?: string }>;
 }
 
+/**
+ * What became of the vehicle's own sale fields (sale_price, sale_price_currency, sale_date, sale_status), which a sold lot
+ * writes through correct_vehicle_sale_provenance_batch:
+ *   written    the writer set them;            unchanged  they already said this sale;
+ *   newer_sale the vehicle carries a later sale (an older lot never overwrites it);
+ *   undated    a non-USD price with no sale day cannot be converted, so it is left to the event;
+ *   failed     the writer refused (reported, never swallowed);  not_sold   nothing to write.
+ */
+export type SaleFieldsOutcome = 'written' | 'unchanged' | 'newer_sale' | 'undated' | 'failed' | 'not_sold';
+
 export type SaveResult =
-  | { vehicleId: string; isNew: boolean }
+  | { vehicleId: string; isNew: boolean; episode?: string; sale?: SaleFieldsOutcome; saleError?: string }
   | { skipped: LotSkipReason }
   | { skipped: 'different_car'; vehicleId: string; detail: string };
 
@@ -91,8 +106,10 @@ export async function saveVehicle(
   if (!verdict.write) return { skipped: verdict.reason };
 
   const status = lotStatus({ sold: vehicle.sold, auctioned: vehicle.auctioned, is_still_for_sale: vehicle.is_still_for_sale });
-  // The sale day of a sold lot, from the auction table (knownAuctions.ts), the same day sold_at carries below.
-  const saleDay = vehicle.sold ? (getKnownAuctions().find((a) => a.code === vehicle.auction_code)?.date ?? null) : null;
+  // The sale day of a sold lot: the auction table (knownAuctions.ts), else the days its own page states (sale_days), the same day sold_at carries below.
+  const saleDay = vehicle.sold
+    ? (getKnownAuctions().find((a) => a.code === vehicle.auction_code)?.date ?? vehicle.sale_days?.date ?? null)
+    : null;
   const listingUrlKey = normalizeListingUrlKey(vehicle.url);
 
   // Extract deterministic collector facets (series, trim, body_style) from title, model, and URL slug
@@ -140,6 +157,7 @@ export async function saveVehicle(
 
   let vehicleId: string;
   let isNew: boolean;
+  let priorSale: { sale_price?: number | null; sale_price_currency?: string | null; sale_date?: string | null; sale_status?: string | null } | null = null;
 
   if (resolvedId) {
     // Identity guard: a URL or listing-key match is not proof it is the same car. A lot whose VIN or make differs, whose
@@ -147,7 +165,7 @@ export async function saveVehicle(
     // revision item (identity_match / different_car / relink); nothing is written to that vehicle.
     const { data: idRow } = await supabase
       .from('vehicles')
-      .select('year,make,model,vin,series,trim,body_style,primary_image_url,sale_date')
+      .select('year,make,model,vin,series,trim,body_style,primary_image_url,sale_price,sale_price_currency,sale_date,sale_status')
       .eq('id', resolvedId)
       .maybeSingle();
     const conflict = idRow ? identityConflict(idRow, { year: vehicle.year, make: vehicle.make, model: vehicle.model }) : null;
@@ -164,8 +182,10 @@ export async function saveVehicle(
       return { skipped: 'different_car', vehicleId: resolvedId, detail: conflict };
     }
 
+    // A sold lot's price goes to the vehicle through the sale writer below, with its currency and day (it converts to USD
+    // at the sale-date rate). A raw sale_price here landed 54 MU26 EUR hammers with no currency, read as USD (2026-12-09).
     const updatePayload: Record<string, unknown> = {
-      sale_price: vehicle.sold_price,
+      ...(vehicle.sold ? {} : { sale_price: vehicle.sold_price }),
       sale_status: status.sale_status,
       status: 'active',
       updated_at: new Date().toISOString(),
@@ -203,6 +223,7 @@ export async function saveVehicle(
 
     vehicleId = resolvedId;
     isNew = false;
+    priorSale = idRow ?? null;
   } else {
     // Normalize before insert
     const normalized = normalizedFacets;
@@ -217,7 +238,8 @@ export async function saveVehicle(
         ...(resolvedSeries ? { series: resolvedSeries } : {}),
         ...(resolvedTrim ? { trim: resolvedTrim } : {}),
         ...(resolvedBodyStyle ? { body_style: resolvedBodyStyle } : {}),
-        sale_price: vehicle.sold_price,
+        // a sold lot's price is written below by the sale writer, with its currency and day
+        sale_price: vehicle.sold ? null : vehicle.sold_price,
         sale_status: status.sale_status,
         ...(saleDay ? { sale_date: saleDay } : {}),
         listing_url: vehicle.url,
@@ -293,15 +315,17 @@ export async function saveVehicle(
   // used to get only its price and status, so a lot that was upcoming when first read stayed 'pending' after the sale,
   // and a vehicle a listing feed wrote never got an episode at all.
   // Resolve the real auction (sale) date from the auction code, not extraction time.
+  // knownAuctions.ts first (each line cites the page header), else the days RM's own auction page states.
   const knownAuctionDate = getKnownAuctions()
-    .find(a => a.code === vehicle.auction_code)?.date || null;
+    .find(a => a.code === vehicle.auction_code)?.date || vehicle.sale_days?.date || null;
   const soldAtIso = vehicle.sold
     ? (knownAuctionDate ? new Date(`${knownAuctionDate}T12:00:00Z`).toISOString() : null)
     : null;
 
   // Calendar keys (the Mecum and Gooding contract): the sale's days from the table, the estimate as numbers. A lot read
   // before its sale has no sold_at; ended_at is the scheduled last day, so the auction calendar can place it.
-  const calendar = saleCalendar(vehicle.auction_code, vehicle.auction_name);
+  const calendar = saleCalendar(vehicle.auction_code, vehicle.auction_name, vehicle.sale_days ?? null);
+  const daysFromPage = !getKnownAuctions().some((a) => a.code === vehicle.auction_code) && !!vehicle.sale_days;
   const estimate = parseEstimate(vehicle.estimate_text);
 
   // Create vehicle_events record by its listing key (see _shared/vehicleEventWrite.ts for why not upsert)
@@ -327,6 +351,7 @@ export async function saveVehicle(
         sale_ends_on: calendar.sale_ends_on,
         auction_session_days: calendar.auction_session_days,
         sale_location: calendar.sale_location,
+        ...(daysFromPage ? { sale_days_source: vehicle.sale_days!.source } : {}),
       } : {}),
       ...(resolvedSeries ? { series: resolvedSeries } : {}),
       ...(resolvedTrim ? { trim: resolvedTrim } : {}),
@@ -359,5 +384,56 @@ export async function saveVehicle(
     }));
   }
 
-  return { vehicleId, isNew };
+  const sale = await writeSaleFields(supabase, vehicleId, vehicle, knownAuctionDate, priorSale,
+    episode.id ?? null);
+  return { vehicleId, isNew, episode: episode.action, sale: sale.outcome, ...(sale.error ? { saleError: sale.error } : {}) };
+}
+
+/**
+ * A sold lot's price, currency, day and status onto the vehicle, through the sanctioned sale writer, cited to the lot.
+ * Before 2026-12-09 the extractor never wrote sale_date (vehicles.sale_date is what the homepage fold reads: RM's newest
+ * sale there stayed 2026-10-31 while MU26, P226, S1026 and S1226 had sold events) and wrote sale_price raw, without its
+ * currency. Called after the event is written, so the writer's currency guard can see the event's price.
+ */
+async function writeSaleFields(
+  supabase: any,
+  vehicleId: string,
+  vehicle: ExtractedVehicle,
+  saleDay: string | null,
+  prior: { sale_price?: number | null; sale_price_currency?: string | null; sale_date?: string | null; sale_status?: string | null } | null,
+  eventId: string | null,
+): Promise<{ outcome: SaleFieldsOutcome; error?: string }> {
+  if (!vehicle.sold || !vehicle.sold_price || vehicle.sold_price <= 0) return { outcome: 'not_sold' };
+  const currency = (vehicle.currency ?? 'USD').toUpperCase();
+  if (!saleDay && currency !== 'USD') return { outcome: 'undated' };
+  if (saleDay && prior?.sale_date && String(prior.sale_date).slice(0, 10) > saleDay) return { outcome: 'newer_sale' };
+  if (Number(prior?.sale_price) === vehicle.sold_price
+    && String(prior?.sale_price_currency ?? 'USD').toUpperCase() === currency
+    && (saleDay === null || String(prior?.sale_date ?? '').slice(0, 10) === saleDay)
+    && prior?.sale_status === 'sold') {
+    return { outcome: 'unchanged' };
+  }
+  const corrections: Record<string, { value: unknown }> = {
+    sale_price: { value: vehicle.sold_price },
+    sale_price_currency: { value: currency },
+    sale_status: { value: 'sold' },
+    ...(saleDay ? { sale_date: { value: saleDay } } : {}),
+  };
+  const { data, error } = await supabase.rpc('correct_vehicle_sale_provenance_batch', {
+    p_rows: [{
+      vehicle_id: vehicleId,
+      reason: `RM Sotheby's ${vehicle.auction_code} lot ${vehicle.lot_number}: sold for ${vehicle.sold_price_text ?? vehicle.sold_price}`,
+      source: { type: 'rmsothebys_lot', ref: vehicle.url, ...(eventId ? { event_id: eventId } : {}) },
+      corrections,
+    }],
+    p_asserted_by: 'extract-rmsothebys',
+    p_reason: 'sale fields follow the RM Sotheby\'s lot result',
+  });
+  if (error) {
+    console.error(`[RMS] sale fields not written for ${vehicleId}: ${error.message}`);
+    return { outcome: 'failed', error: String(error.message).slice(0, 200) };
+  }
+  const d = data as { stale?: unknown[]; superseded?: unknown[] } | null;
+  if ((d?.superseded?.length ?? 0) > 0) return { outcome: 'newer_sale' };
+  return { outcome: 'written' };
 }

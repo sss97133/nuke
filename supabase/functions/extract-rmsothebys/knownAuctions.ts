@@ -37,12 +37,6 @@ export function getKnownAuctions(): KnownAuction[] {
     { code: 'S1226', name: 'Sealed December 2026', date: '2026-12-02' }, // page: "2 December 2026" · live page read 2026-10-15, not archived
     { code: 'AD26', name: 'Abu Dhabi 2026', date: '2026-12-09', lastDate: '2026-12-10' }, // page: "9 - 10 December 2026" · live page read 2026-10-15, not archived
     { code: 'PA27', name: 'Paris 2027', date: '2027-02-02', lastDate: '2027-02-03' }, // page: "2 - 3 February 2027" · live page read 2026-10-15, not archived
-    // Held 2026 sales the table and job 450 did not name, so no lot of theirs was ever read (none in vehicle_events on
-    // 2026-12-09). Each date is the header line of rmsothebys.com/auctions/<code>/ read 2026-12-09, not archived.
-    { code: 'WM26', name: 'The Willy Michiels Collection', date: '2026-09-08', lastDate: '2026-09-15' }, // page: "8 - 15 September 2026" (online)
-    { code: 'ZU26', name: 'Zurich 2026', date: '2026-09-26' }, // page: "26 September 2026"
-    { code: 'S0926', name: 'Sealed September 2026', date: '2026-09-30' }, // page: "30 September 2026" (bidding closes)
-    { code: 'HF26', name: 'Hershey 2026', date: '2026-10-07', lastDate: '2026-10-08' }, // page: "7 - 8 October 2026"
     { code: 'MO26', name: 'Monterey 2026', date: '2026-08-13', lastDate: '2026-08-15' }, // page: "13 - 15 August 2026" · live page read 2026-10-14, not archived
     { code: 'MC26', name: 'Monaco 2026', date: '2026-04-25', lastDate: '2026-04-25' }, // page: "25 April 2026" (the text says hosted 24–25 April) · live page read 2026-10-14, not archived
     { code: 'PA26', name: 'Paris 2026', date: '2026-01-28' }, // page: "28 January 2026" · listing_page_snapshots 0e9e873b-a054-45e0-ac23-481a9908d201

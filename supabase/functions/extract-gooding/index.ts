@@ -677,6 +677,10 @@ export async function saveToDatabase(
     if (idRow && !idRow.sale_date) saleDateFill = true;
   }
 
+  // vehicles.sale_price is a dollar column: a price in another currency (Geneva CHF, Paris EUR, London GBP) stays on the
+  // episode (vehicle_events.final_price with its currency_code) and is not written to the vehicle, as extract-broad-arrow does.
+  const vehicleSalePrice = (extracted.currency || 'USD').toUpperCase() === 'USD' ? extracted.sale_price : undefined;
+
   if (vehicleId) {
     // Update existing vehicle (vehicleId from listing, discovery_url, or slug match)
 
@@ -685,7 +689,7 @@ export async function saveToDatabase(
       make: extracted.make,
       model: extracted.model,
       vin: extracted.vin || undefined,
-      sale_price: extracted.sale_price,
+      sale_price: vehicleSalePrice,
       description: description || undefined,
       sale_status: extracted.status === 'sold' ? 'sold' : (extracted.status === 'active' ? 'available' : extracted.status),
       status: 'active',
@@ -759,7 +763,7 @@ export async function saveToDatabase(
       make: extracted.make,
       model: extracted.model,
       vin: extracted.vin,
-      sale_price: extracted.sale_price,
+      sale_price: vehicleSalePrice,
       sale_status: extracted.status === 'sold' ? 'sold' : (extracted.status === 'active' ? 'available' : extracted.status),
       ...(saleDay ? { sale_date: saleDay } : {}),
       status: 'active', // so feed shows vehicle (feed filters out status = 'pending')
@@ -1066,6 +1070,72 @@ if (import.meta.main) Deno.serve(async (req) => {
         }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
+    }
+
+    // Settle ended lots: a lot lands before its sale (event pending) and nothing read it again, because discover_and_enqueue
+    // only inserts new URLs and the queue consumer is paused (2026-12-09: 33 Geneva lots of 2026-11-08 and 170 Retromobile New
+    // York lots of 2026-11-20/21, whose two sessions leave ended_at NULL, all still pending). Re-reads the lot's page-data
+    // (free JSON) for events still pending or active whose ended_at is 2+ days past or NULL, not re-read in 3 days (the lot's
+    // import_queue row's processed_at is the mark). A lot whose last auction session is not 2 days past is only marked, so
+    // "no price, sale passed" is never read as unsold before the house posts results. dry: read and report, write nothing.
+    //   POST { "action": "settle_ended", "limit": 25, "dry": false }
+    if (action === 'settle_ended') {
+      const n = Math.min(Math.max(Math.floor(Number(body.limit)) || 25, 1), 40);
+      const dry = body.dry === true;
+      const now = Date.now();
+      const settleAfter = new Date(now - 2 * 864e5).toISOString();
+      const { data: due, error: dueErr } = await supabase.from('vehicle_events').select('source_url, ended_at, event_status')
+        .eq('source_platform', 'gooding').in('event_status', ['pending', 'active'])
+        .or(`ended_at.lt.${settleAfter},ended_at.is.null`)
+        .order('ended_at', { ascending: true, nullsFirst: false }).limit(400);
+      if (dueErr) throw new Error(`vehicle_events due read: ${dueErr.message}`);
+      const urls = [...new Set((due ?? []).map((r: { source_url: string | null }) => r.source_url)
+        .filter((u: string | null): u is string => typeof u === 'string' && /^https:\/\/www\.goodingco\.com\/lot\//.test(u)))];
+      const recent = new Set<string>();
+      const queued = new Set<string>();
+      const readAgainAfter = new Date(now - 3 * 864e5).toISOString();
+      for (let i = 0; i < urls.length; i += 40) {
+        const { data: q, error: qErr } = await supabase.from('import_queue').select('listing_url, processed_at').in('listing_url', urls.slice(i, i + 40));
+        if (qErr) throw new Error(`import_queue read: ${qErr.message}`);
+        for (const r of q ?? []) {
+          queued.add(r.listing_url);
+          if (r.processed_at && r.processed_at > readAgainAfter) recent.add(r.listing_url);
+        }
+      }
+      const picked = urls.filter((u) => !recent.has(u)).slice(0, n);
+      const out = { due_urls: urls.length, read_recently: recent.size, picked: picked.length, saved: 0, waiting: 0, failed: 0,
+        read_as: {} as Record<string, number>, settled: 0, still_open: 0, errors: [] as string[], dry };
+      const mark = async (u: string, status: string, error: string | null) => {
+        if (dry) return;
+        const patch = { status, error_message: error, processed_at: new Date().toISOString() };
+        const w = queued.has(u)
+          ? await supabase.from('import_queue').update(patch).eq('listing_url', u)
+          : await supabase.from('import_queue').insert({ listing_url: u, extractor_version: 'gooding-settle:1', ...patch });
+        softWrite('import_queue settle mark', w, out.errors);
+      };
+      for (const u of picked) {
+        if (Date.now() - now > 120_000) break;
+        try {
+          if (out.saved + out.waiting + out.failed > 0) await new Promise((r) => setTimeout(r, 500));
+          const extracted = extractFromPageData(await fetchGoodingPageData(u, dry ? undefined : supabase), u);
+          out.read_as[extracted.status] = (out.read_as[extracted.status] ?? 0) + 1;
+          const lastDay = extracted.event_dates.session_days[extracted.event_dates.session_days.length - 1];
+          if (!lastDay || Date.parse(`${lastDay}T00:00:00Z`) > now - 2 * 864e5) { out.waiting++; await mark(u, 'complete', 'settle: sale not 2 days past'); continue; }
+          if (!dry) await saveToDatabase(supabase, extracted);
+          out.saved++;
+          await mark(u, 'complete', null);
+        } catch (err: any) {
+          out.failed++;
+          if (out.errors.length < 5) out.errors.push(`${u}: ${String(err?.message ?? err).slice(0, 160)}`);
+          await mark(u, 'failed', `settle: ${String(err?.message ?? err).slice(0, 400)}`);
+        }
+      }
+      // What the episodes read now: a lot is settled when its event left pending/active.
+      if (!dry && picked.length) {
+        const { data: after } = await supabase.from('vehicle_events').select('event_status').eq('source_platform', 'gooding').in('source_url', picked);
+        for (const r of after ?? []) (['pending', 'active'].includes(r.event_status) ? out.still_open++ : out.settled++);
+      }
+      return new Response(JSON.stringify({ success: true, action: 'settle_ended', ...out }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
     // Backfill: re-extract specific URLs and save (fixes missing chassis, coachwork, estimate, etc.)

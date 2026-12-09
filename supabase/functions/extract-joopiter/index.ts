@@ -88,7 +88,7 @@ async function read(url: string): Promise<{ html: string; snapshotId: string | n
 async function fetchBastaItem(saleId: string, itemId: string) {
   const query = 'query($s:String!,$i:String!){ saleItem(saleId:$s,itemId:$i){ status reserveStatus totalBids dates{ openDate closingEnd } } }';
   try {
-    const r = await fetch('https://client.api.basta.app/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables: { s: saleId, i: itemId } }), signal: AbortSignal.timeout(20_000) });
+    const r = await fetch('https://client.api.basta.app/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables: { s: saleId, i: itemId } }), signal: AbortSignal.timeout(20_000) }); // guardrail-allow: raw-fetch (Basta JSON GraphQL POST API; archiveFetch reads pages)
     return r.ok ? parseBastaItem(await r.json()) : null;
   } catch { return null; }
 }
