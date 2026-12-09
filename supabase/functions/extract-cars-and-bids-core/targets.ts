@@ -101,6 +101,11 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
   const endedAfterDays = Math.max(8, Math.floor(Number(body.ended_after_days)) || 8);
   const todayStart = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z").toISOString();
   const listedBefore = new Date(Date.now() - endedAfterDays * 86_400_000).toISOString();
+  // sale_since: with ended_only, only lots that closed on or after this instant (a backfill window). A screened close date
+  // (sale_at) decides; a target with no screened date counts only if it was first listed inside [sale_since - 7 d, today - 8 d].
+  const saleSinceMs = Date.parse(String(body.sale_since ?? ""));
+  const saleSince = Number.isFinite(saleSinceMs) ? new Date(saleSinceMs).toISOString() : null;
+  const listedAfter = saleSinceMs && Number.isFinite(saleSinceMs) ? new Date(saleSinceMs - 7 * 86_400_000).toISOString() : null;
   const minTargetId = Math.max(0, Math.floor(Number(body.min_target_id)) || 0);
   const yearMin = Math.floor(Number(body.year_min)) || 0;
   const yearMax = Math.floor(Number(body.year_max)) || 0;
@@ -115,7 +120,11 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
   for (let page = 0; page < 10 && picked.length < limit * 3; page++) {
     let tq = supabase.from("source_targets").select("id, listing_url").eq("source_slug", "cars-and-bids").gt("id", cursor);
     if (yearRe) tq = tq.filter("listing_url", "match", yearRe);
-    if (endedOnly) tq = tq.or(`sale_at.lt.${todayStart},and(sale_at.is.null,first_discovered_at.lt.${listedBefore})`);
+    if (endedOnly) {
+      tq = saleSince && listedAfter
+        ? tq.or(`and(sale_at.gte.${saleSince},sale_at.lt.${todayStart}),and(sale_at.is.null,first_discovered_at.gte.${listedAfter},first_discovered_at.lt.${listedBefore})`)
+        : tq.or(`sale_at.lt.${todayStart},and(sale_at.is.null,first_discovered_at.lt.${listedBefore})`);
+    }
     const { data: targets, error } = await tq.order("id", { ascending: true }).limit(200);
     if (error) throw error;
     if (!targets?.length) break;
