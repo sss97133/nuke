@@ -78,13 +78,15 @@ const AUCTION_SOURCE_MAP = {
   'barrett-jackson': 'barrett-jackson',
 };
 
-// Map source to listing_source value used in vehicles table
+// listing_source names the venue the listing is on (the source_alias_mapping vocabulary), never this extractor: the
+// extractor is recorded in extractor_version. 'drain-no-ai' in listing_source left the card's source mark unresolvable
+// (owner: card zones print only with every asset established).
 const LISTING_SOURCE_MAP = {
-  'classic-driver': 'drain-no-ai',
-  'classiccars': 'drain-no-ai',
-  'bat': 'drain-no-ai',
-  'mecum': 'drain-no-ai',
-  'barrett-jackson': 'drain-no-ai',
+  'classic-driver': 'classic-driver',
+  'classiccars': 'classiccars',
+  'bat': 'bat',
+  'mecum': 'mecum',
+  'barrett-jackson': 'barrett-jackson',
 };
 
 // ─── Title case helper ───────────────────────────────────────────────────────
@@ -127,7 +129,7 @@ function parseClassicDriver(row) {
     make: normalizeMake(row.listing_make),
     model: row.listing_model ? titleCase(row.listing_model) : null,
     title: row.listing_title,
-    listing_source: 'drain-no-ai',
+    listing_source: 'classic-driver',
     auction_source: 'classic-driver',
     import_method: 'bulk_import',
     extractor_version: VERSION,
@@ -176,7 +178,7 @@ function parseClassicCars(row) {
     make: normalizeMake(row.listing_make),
     model: row.listing_model ? titleCase(row.listing_model) : null,
     title: row.listing_title,
-    listing_source: 'drain-no-ai',
+    listing_source: 'classiccars',
     auction_source: 'classiccars',
     import_method: 'bulk_import',
     extractor_version: VERSION,
@@ -219,7 +221,7 @@ function parseMecum(row) {
   const v = {
     listing_url: row.listing_url,
     year: row.listing_year,
-    listing_source: 'drain-no-ai',
+    listing_source: 'mecum',
     auction_source: 'mecum',
     import_method: 'bulk_import',
     extractor_version: VERSION,
@@ -265,7 +267,7 @@ function parseBarrettJackson(row) {
     make: normalizeMake(row.listing_make),
     model: row.listing_model,
     title: row.listing_title,
-    listing_source: 'drain-no-ai',
+    listing_source: 'barrett-jackson',
     auction_source: 'barrett-jackson',
     import_method: 'api',
     extractor_version: VERSION,
@@ -304,7 +306,7 @@ function parseBatSkeleton(row) {
     make: normalizeMake(row.listing_make),
     model: row.listing_model ? titleCase(row.listing_model) : null,
     title: row.listing_title,
-    listing_source: 'drain-no-ai',
+    listing_source: 'bat',
     auction_source: 'bat',
     import_method: 'bulk_import',
     extractor_version: VERSION,
