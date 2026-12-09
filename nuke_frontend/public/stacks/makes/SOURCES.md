@@ -200,3 +200,12 @@ Same method as batch 1. The Honda range continues 2002-2009 and the Ram range is
 | --- | --- | --- | --- |
 | honda-wordmark.svg (existing) | [Honda Wordmark.svg](https://github.com/cardog-ai/icons/blob/05c4001e83a0/core/optimized/Honda%20Wordmark.svg) | MIT | 2010-2022 |
 | ram-wordmark-2009-commons.svg | [Ram_Trucks_2009_wordmark.svg](https://commons.wikimedia.org/wiki/File:Ram_Trucks_2009_wordmark.svg) | Public domain (Commons) | 2010-2011 |
+
+### Nissan cardog wordmark retired (2026-12-09)
+`nissan-wordmark.svg` (cardog, was `current_at_pin` 2025+) is the pre-2020 heavy lettering, not Nissan's current mark. Scored against
+dated Nissan brochures on archive.org: 2015 Qashqai accessories brochure 0.956 (font control 0.779, the only pass); 2013-2015 other
+brochures 0.81-0.84; 2018 Sunny 0.853 (margin 0.089, under the 0.10 bar); 2010-2012 and 2016-2022 documents 0.36-0.74 (badge or other
+lockup); against nissanusa.com's 2023-2026 header logo 0.38. One passing document is not an era range, so the row is retired and the
+file is kept for reference. Guard: `current_at_pin` make marks now need a row in `vehicle_mark_current_checks` (brand document <= 400
+days old, IoU >= 0.85 and >= 0.10 above the best font) before they can go live; `vehicle_mark_current_unverified` lists the 32 existing
+rows that have none.
