@@ -1,6 +1,6 @@
--- Rollback for 20261209000000_slow_lane_error_path_gb15.sql (GB-15 r4). Restores the round-3 function bodies; drops no data.
--- r4 undo: back to the round-3 command
-SELECT cron.alter_job(j.jobid, command := $c$SET client_min_messages = error; SET statement_timeout = '40s'; SET lock_timeout = '5s'; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run();$c$) FROM cron.job j WHERE j.jobname = 'model-fold-slow';
+-- Rollback for 20261209000000_slow_lane_error_path_gb15.sql (GB-15 r4). Restores the round-3 function bodies, command and schedule; drops no data.
+-- r4 undo: back to the round-3 command and schedule
+SELECT cron.alter_job(j.jobid, schedule := '*/4 * * * *', command := $c$SET client_min_messages = error; SET statement_timeout = '40s'; SET lock_timeout = '5s'; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run();$c$) FROM cron.job j WHERE j.jobname = 'model-fold-slow';
 
 -- r4_labor_fold_one UNDO: inverse replace restores the exact previous body (md5 0bb8294caa60860f7188a926c0fcc68c)
 DO $gb15$

@@ -1,4 +1,4 @@
--- GB-15 round 4 (2026-12-08). model-fold-slow: a failed or cancelled stage is recorded and the run commits; no plpgsql call after a caught error in the same cron session (plpgsql_check pldbgapi2 stack); labor fold skipped when the stored appraisal is current.
+-- GB-15 round 4 (2026-12-08). model-fold-slow: a failed or cancelled stage is recorded and the run commits; one begin()/run() pair per cron session (plpgsql_check pldbgapi2 stack goes stale after any caught error); labor fold skipped when the stored appraisal is current.
 -- Applied to production by hand on 2026-12-08 (logged in the GB-15 audit log); recorded in recorded-applied-migrations.tsv.
 -- r4_846_slow_run forward patch of public.model_fold_slow_run() (guarded by md5 of the live body)
 DO $gb15$
@@ -74,5 +74,7 @@ BEGIN
   EXECUTE d;
 END $gb15$;
 
--- r4: pairs 2-4 of job 846 skip (plain SQL, no plpgsql call) once a run recorded an error in this session
-SELECT cron.alter_job(j.jobid, command := $c$SET client_min_messages = error; SET statement_timeout = '40s'; SET lock_timeout = '5s'; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run(); COMMIT; SELECT public.model_fold_slow_begin() WHERE coalesce(current_setting('gb15.fold_session_tainted', true), '') <> '1'; COMMIT; SELECT public.model_fold_slow_run() WHERE coalesce(current_setting('gb15.fold_session_tainted', true), '') <> '1'; COMMIT; SELECT public.model_fold_slow_begin() WHERE coalesce(current_setting('gb15.fold_session_tainted', true), '') <> '1'; COMMIT; SELECT public.model_fold_slow_run() WHERE coalesce(current_setting('gb15.fold_session_tainted', true), '') <> '1'; COMMIT; SELECT public.model_fold_slow_begin() WHERE coalesce(current_setting('gb15.fold_session_tainted', true), '') <> '1'; COMMIT; SELECT public.model_fold_slow_run() WHERE coalesce(current_setting('gb15.fold_session_tainted', true), '') <> '1';$c$) FROM cron.job j WHERE j.jobname = 'model-fold-slow';
+-- r4: one begin()/run() pair per cron session, every minute (same throughput as 4 pairs every 4 minutes). plpgsql_check's call
+-- stack goes stale after ANY error caught anywhere in a plpgsql chain (also inside the stage functions), so a session that
+-- ran one stage must not call plpgsql again.
+SELECT cron.alter_job(j.jobid, schedule := '* * * * *', command := $c$SET client_min_messages = error; SET statement_timeout = '40s'; SET lock_timeout = '5s'; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run();$c$) FROM cron.job j WHERE j.jobname = 'model-fold-slow';
