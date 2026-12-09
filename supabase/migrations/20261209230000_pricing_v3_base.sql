@@ -25,7 +25,7 @@
 
 begin;
 set local lock_timeout = '5s';
-set local statement_timeout = '60s';
+set local statement_timeout = '115s';
 
 CREATE OR REPLACE FUNCTION public.pricing_v3_text_features(p_title text, p_desc text)
 RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $fn$
@@ -116,10 +116,27 @@ LANGUAGE sql STABLE SET search_path = public AS $fn$
   FROM agg, med
 $fn$;
 
+-- the FK to vehicles needs SHARE ROW EXCLUSIVE on vehicles; long MV refreshes hold ACCESS SHARE (20261209220000):
+-- take the lock first, each try waiting at most 5s, up to 12 tries.
+DO $retry$
+DECLARE i int;
+BEGIN
+  FOR i IN 1..12 LOOP
+    BEGIN
+      LOCK TABLE public.vehicles IN SHARE ROW EXCLUSIVE MODE;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(4);
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'pricing_v3_base: vehicles lock busy after 12 tries';
+END
+$retry$;
+
 CREATE TABLE IF NOT EXISTS public.pricing_v3_backtest (
   run_id text NOT NULL,
   auction_event_id uuid NOT NULL REFERENCES public.auction_events(id) ON DELETE CASCADE,
-  vehicle_id uuid,
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE CASCADE,
   split text NOT NULL,
   platform text,
   event_at timestamptz,
