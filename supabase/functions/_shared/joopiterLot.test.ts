@@ -1,6 +1,6 @@
 import { assertEquals, assert } from 'jsr:@std/assert@1';
 import {
-  bastaLotStatus, canonicalJoopiterUrl, flightText, lotPhase, parseAuctionIndex, parseAuctionPage, parseLotPage, parseOdometer, sitemapAuctionSlugs, splitTitle,
+  applyBastaListing, bastaLotStatus, canonicalJoopiterUrl, flightText, isCarLotRef, lotPhase, parseAuctionIndex, parseAuctionPage, parseBastaItem, parseLotPage, parseOdometer, sitemapAuctionSlugs, sitemapStorySlugs, splitTitle,
 } from './joopiterLot.ts';
 
 const fx = (name: string) => Deno.readTextFileSync(new URL(`../extract-joopiter/fixtures/${name}`, import.meta.url));
@@ -129,4 +129,46 @@ Deno.test('Basta status that is not a close, or another lot\'s record, never sta
   assertEquals(bastaLotStatus(null), null);
   const other = parseLotPage(html, { ...ref, bastaItemId: 'some-other-item' });
   assertEquals([other.house, other.lotStatus], [null, null]);
+});
+
+Deno.test('sitemapStorySlugs reads story slugs: the only sitemap trace of a sale the house leaves out of /auctions', () => {
+  const xml = '<loc>https://www.joopiter.com/stories/clutch-2-ferraris</loc><loc>https://www.joopiter.com/ko/stories/clutch-2-ferraris</loc><loc>https://www.joopiter.com/auctions/a-sale</loc>';
+  assertEquals(sitemapStorySlugs(xml), ['clutch-2-ferraris']);
+});
+
+Deno.test('isCarLotRef: Vehicle type, or a marque brand with a model year; never marque-branded memorabilia', () => {
+  const ref = (name: string, brand: string | null, productType: string | null) => ({ name, brand, productType });
+  assertEquals(isCarLotRef(ref('2022 Ferrari 812 Competizione', 'FERRARI', 'Collectibles')), true);
+  assertEquals(isCarLotRef(ref('1992 Ferrari 512 TR', 'FERRARI', 'Vehicle')), true);
+  assertEquals(isCarLotRef(ref('Mike Tyson 1996 Lamborghini Diablo VT Roadster', 'LAMBORGHINI', 'Collectibles')), true);
+  assertEquals(isCarLotRef(ref('2014 Kimi Räikkönen Signed & Worn Scuderia Ferrari Formula 1 Helmet', 'FERRARI', 'Collectibles')), false);
+  assertEquals(isCarLotRef(ref('2005 Michael Schumacher Signed RF1 Replica Scuderia Ferrari Helmet', 'FERRARI', null)), false);
+  assertEquals(isCarLotRef(ref('Hasami Jaguar', 'JAGUAR', 'Collectibles')), false);
+  assertEquals(isCarLotRef(ref('2015 Fernando Alonso McLaren-Honda MP4-30 Formula 1 Show Car', 'Joopiter', 'Collectibles')), false);
+});
+
+Deno.test('Clutch: 2 Ferraris (not in /auctions or the sitemap, filed as Collectibles): both private-sale lots are read as car lots', () => {
+  const page = parseAuctionPage(asHtml(fx('auction_clutch_2_ferraris.flight.txt')), 'clutch-2-ferraris');
+  assertEquals(page.name, 'Clutch: 2 Ferraris');
+  assertEquals(page.bastaSaleId, '1da6abf33a-7887980000030008');
+  assertEquals(page.lots.map((l) => [l.lotNumber, l.name, l.isPrivateSale, l.productType]), [[1, '2022 Ferrari 812 Competizione', true, 'Collectibles'], [2, '2015 Ferrari 458 Speciale A', true, 'Collectibles']]);
+  assertEquals(page.lots[0].bastaSaleId, '1da6abf33a-7887980000030008');
+  assertEquals([page.lots[0].estimateLow, page.lots[0].estimateHigh], [2500000, 3500000]);
+});
+
+Deno.test('private-sale lot: no phase from the page alone; listed only while Basta holds the item open', () => {
+  const page = parseAuctionPage(asHtml(fx('auction_clutch_2_ferraris.flight.txt')), 'clutch-2-ferraris');
+  const lot = parseLotPage(asHtml(fx('lot_812_competizione_private.flight.txt')), page.lots[0]);
+  assertEquals([lot.year, lot.make, lot.model, lot.isPrivateSale, lot.house], [2022, 'Ferrari', '812 Competizione', true, null]);
+  assert((lot.description ?? '').includes('Nero Daytona'));
+  const now = new Date('2026-12-09T15:00:00Z');
+  assertEquals(lotPhase(lot, now), null);
+  const open = parseBastaItem({ data: { saleItem: { status: 'ITEM_OPEN', reserveStatus: 'NOT_MET', totalBids: 0, dates: { openDate: '2026-05-12T14:00:00Z', closingEnd: '2026-12-31T13:02:00Z' } } } });
+  assertEquals(open, { itemStatus: 'ITEM_OPEN', reserveStatus: 'NOT_MET', openDate: '2026-05-12T14:00:00Z', closingEnd: '2026-12-31T13:02:00Z', totalBids: 0 });
+  const listed = applyBastaListing(lot, open);
+  assertEquals(lotPhase(listed, now), 'listed');
+  assertEquals([listed.openDate, listed.closeDate, listed.sourceRef.bidding], ['2026-05-12T14:00:00Z', null, 'basta_public_api']);
+  // closed in Basta, or unreadable: the page states nothing, so nothing lands
+  assertEquals(lotPhase(applyBastaListing(lot, { ...open!, itemStatus: 'ITEM_CLOSED' }), now), null);
+  assertEquals(lotPhase(applyBastaListing(lot, parseBastaItem({ data: { saleItem: null } })), now), null);
 });
