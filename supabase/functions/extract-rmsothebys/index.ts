@@ -20,7 +20,8 @@
  * those are skipped. Every action that lists lots reports how many it skipped and why (skipped_by_reason), and
  * how many lots RM reported against how many it read (api_reported_total, duplicates_dropped; see lotPaging.ts).
  *
- * Deploy: supabase functions deploy extract-rmsothebys --no-verify-jwt
+ * Deployed by supabase-deploy.yml when this folder changes (the 2026-12-09 sweep first shipped in #4653, whose deploy
+ * run stopped at a refused migration before its function step; this folder is touched again so the next run deploys it).
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
