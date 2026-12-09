@@ -51,6 +51,12 @@ paths:
   metadata. Never infer a species from a name.
 - `source_species_gaps()` must stay empty; the deploy run fails while any source holding data lacks a species.
   Contract: `supabase/sql/test_source_species.sql`.
+- Register a source with `species`, `species_set` and `species_evidence` in the same INSERT as its `observation_sources` row, from
+  its own pages. Never register from `field_evidence.source_type` alone: the 2026-12-08 runs `obs_src_dealers_v1` and
+  `obs_src_auction_houses_v1` inserted 46 sources with a category and no species, 29 of them reached the Sources board the next
+  morning and the deploy failed (2026-12-09). `assay_source_species_unlabelled()` (hourly, in `cron-notice-risk-watch`) fails when
+  a listing-kind source is still unlabelled 3 days after it was created. A source whose pages do not settle its species is reported
+  to the owner and stays unlabelled; do not guess to make the gate pass.
 
 ## Before Building
 - Check `TOOLS.md` — does a tool already handle this intent?
