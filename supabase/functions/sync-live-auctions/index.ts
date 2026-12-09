@@ -37,6 +37,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { postObservations, postResultsBeforeBids, auctionDispatchBudget, type AuctionDispatchBudget } from "./postObservations.ts";
 import { retainCcBidCapture, type CcNativeCapture } from "./ccBidCapture.ts";
 import { projectCcEpisodes } from "./ccEpisodeState.ts";
+import { settleCcNotSold } from "./ccResultState.ts";
 import { planCcTransitions, refreshCcTransition } from "./ccSnapshotTransition.ts";
 import { ingestPcarBids } from "./pcarBidCapture.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
@@ -639,7 +640,9 @@ async function ingestCcPath(
 
   // Existing fresh bid/result captures run first. Held testimony retries this projection without another admission.
   const episodes = await projectCcEpisodes(supabase, transitions.posts, nativeOf, deadline);
-  return { read_at: readAt, bids, episodes, results: { ...results, days: resultsDays } };
+  // Closed lots: fold held not-sold results into their episodes (own 8 s window; sold lots settle from the sold index).
+  const settled = await settleCcNotSold(supabase, Math.max(deadline, Date.now() + 8_000));
+  return { read_at: readAt, bids, episodes, settled, results: { ...results, days: resultsDays } };
 }
 
 // ============================================
