@@ -417,9 +417,8 @@ struct ProfileView: View {
             if isOwn, !liveListings.isEmpty { liveNowSection }
 
             // POST-AUCTION SLOT — one hook for a future post-auction component (Skylar is deciding
-            // those states separately; nothing renders here yet). LiveListingReader.resolve returns
-            // only lots that are live now, so an ended lot's Live now card and its live-only buyer
-            // lists are hidden. A post-auction component can read the same listing_exports join.
+            // those states separately; nothing renders here yet). Keeping an ended lot out of Live now
+            // is handled by the live-listing reader (#4647), not here.
             postAuctionSlot
 
             // The user readers refused this viewer: one card with the door, in place of the

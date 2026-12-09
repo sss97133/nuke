@@ -161,23 +161,11 @@ enum LiveListingResolve {
     static let liveVehicleStatus: Set<String> = ["active", "auction_live"]
 
     /// One live listing per export that actually has a live auction for its URL or external id.
-    /// auction_events.outcome values that mean the lot is over, whatever a stale pulse still says.
-    static let terminalOutcomes: Set<String> = ["sold", "reserve_not_met", "no_sale", "bid_to", "cancelled"]
-
-    static func listings(from sources: LiveListingSources, now: Date = Date()) -> [LiveListing] {
-        sources.exports.compactMap { listing(for: $0, in: sources, now: now) }
+    static func listings(from sources: LiveListingSources) -> [LiveListing] {
+        sources.exports.compactMap { listing(for: $0, in: sources) }
     }
 
-    /// True once the lot has ended: auction_events.outcome is terminal, or its end time has passed.
-    /// A stale pulse (is_live still true after close) does not keep a lot live.
-    static func hasEnded(event: LiveListingSources.Event?, endsAt: Date?, now: Date) -> Bool {
-        if terminalOutcomes.contains(normalize(event?.outcome)) { return true }
-        if let endsAt, endsAt <= now { return true }
-        return false
-    }
-
-    static func listing(for export: LiveListingSources.Export, in sources: LiveListingSources,
-                        now: Date = Date()) -> LiveListing? {
+    static func listing(for export: LiveListingSources.Export, in sources: LiveListingSources) -> LiveListing? {
         let urls = Set(LiveListingURL.variants(export.url))
         let external = export.externalId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let events = sources.events.filter { event in
@@ -207,12 +195,12 @@ enum LiveListingResolve {
             || vehicle.map { liveOutcomes.contains(normalize($0.auctionStatus))
                 || liveVehicleStatus.contains(normalize($0.saleStatus)) } == true
             || (vehicleEvent.map { $0.eventType == "auction" && liveOutcomes.contains(normalize($0.eventStatus)) } == true)
-        // auction_events.auction_end_date first — pulse.endsAt has been truncated to a date.
-        let endsAt = date(event?.endsAt) ?? date(vehicle?.endsAt) ?? date(vehicleEvent?.endsAt) ?? date(pulse?.endsAt)
-        // Live only when a row says live AND the end has not passed AND the outcome is not terminal.
-        guard isLive, !hasEnded(event: event, endsAt: endsAt, now: now) else { return nil }
+        guard isLive else { return nil }
 
         let bidPick = bid(pulse: pulse, vehicle: vehicle, vehicleEvent: vehicleEvent, event: event)
+        // auction_events.auction_end_date first — pulse.endsAt has been truncated to a date.
+        let endsAt = date(event?.endsAt) ?? date(vehicle?.endsAt) ?? date(vehicleEvent?.endsAt) ?? date(pulse?.endsAt)
+
         var evidence: [LiveEvidence] = [LiveEvidence(table: "listing_exports", id: export.id)]
         if let event { evidence.append(LiveEvidence(table: "auction_events", id: event.id)) }
         if let vehicle { evidence.append(LiveEvidence(table: "vehicles", id: vehicle.id)) }
