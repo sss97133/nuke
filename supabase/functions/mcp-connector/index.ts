@@ -24,6 +24,7 @@ import {
   initAdvisorHandlers,
   isAdvisorSurface,
 } from "./advisor/mod.ts";
+import { readEstimateCurrent } from "../_shared/nukeEstimateCurrent.ts";
 
 // =============================================================================
 // NUKE MCP CONNECTOR — Full-Resolution Vehicle Digital Twin Access
@@ -5082,7 +5083,7 @@ async function handlePrepareListing(
         caption: p.caption,
       })),
     },
-    valuation: valuation || null,
+    valuation: (await readEstimateCurrent(supabase, vehicleId)) ?? valuation ?? null,
     _note:
       "This is a preview package. Full AI description generation and platform-specific formatting available in prepare_listing v2.",
   });

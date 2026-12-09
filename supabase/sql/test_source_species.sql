@@ -25,6 +25,7 @@ INSERT INTO public.observation_sources (slug, display_name, category, created_at
 
 \ir ../migrations/20261019050000_source_species.sql
 \ir ../migrations/20261019050000_source_species.sql
+\ir ../migrations/20261209210500_source_species_gaps_reference_kinds.sql
 
 SELECT pg_temp.ok('every source on the board has a species, a species set holding it, and evidence',
   NOT EXISTS (SELECT 1 FROM public.market_source_days d JOIN public.observation_sources o ON o.slug = d.source_slug
@@ -72,14 +73,17 @@ SELECT pg_temp.fails('a species with no evidence at all is refused',
 SELECT pg_temp.ok('no source holding data lacks a species once labelled', NOT EXISTS (SELECT 1 FROM public.source_species_gaps()));
 INSERT INTO public.observation_sources (slug, display_name, category, created_at) VALUES
   ('new-venue', 'New Venue', 'auction', '2025-01-01'), ('some-forum', 'Some Forum', 'forum', '2025-01-01'),
-  ('some-registry', 'Some Registry', 'registry', '2025-01-01');
-INSERT INTO public.market_source_days (day, source_slug, display_name, landed_lots)
-VALUES ((SELECT max(day) FROM public.market_source_days), 'new-venue', 'New Venue', 12);
+  ('some-registry', 'Some Registry', 'registry', '2025-01-01'), ('some-shop', 'Some Shop', 'shop', '2025-01-01');
+INSERT INTO public.market_source_days (day, source_slug, display_name, landed_lots, category)
+VALUES ((SELECT max(day) FROM public.market_source_days), 'new-venue', 'New Venue', 12, 'auction'),
+       ((SELECT max(day) FROM public.market_source_days), 'some-shop', 'Some Shop', 5, 'shop');
 INSERT INTO public.vehicle_observations (source_id, kind)
 SELECT id, 'comment' FROM public.observation_sources WHERE slug IN ('some-forum', 'some-registry');
-SELECT pg_temp.ok('a new source holding data and a forum with observations, both unlabelled, are the gaps; a registry is not asked',
+SELECT pg_temp.ok('a new source holding data and a forum with observations, both unlabelled, are the gaps; a registry and a builder shop (even one on the board) are not asked',
   (SELECT array_agg(slug || ':' || holds ORDER BY slug) FROM public.source_species_gaps())
     = ARRAY['new-venue:held lots on the Sources board', 'some-forum:observations']);
+-- the shop's board row served the gap check above; the board reader below counts any unlabelled board source, so take it off
+DELETE FROM public.market_source_days WHERE source_slug = 'some-shop';
 SET ROLE anon;
 SELECT pg_temp.fails('anon cannot run the gap check', $s$SELECT * FROM public.source_species_gaps()$s$);
 RESET ROLE;

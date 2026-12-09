@@ -12,6 +12,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage } from "../_shared/apiKeyAuth.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { readEstimatesCurrentMany } from "../_shared/nukeEstimateCurrent.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -123,6 +124,10 @@ Deno.serve(async (req) => {
         for (const v of valData) {
           valuations[v.vehicle_id] = { estimated_value: v.estimated_value, confidence_score: v.confidence_score };
         }
+      }
+      // Active pricing model wins over the legacy v1 row (same estimate the feed serves)
+      for (const [id, cur] of await readEstimatesCurrentMany(supabase, vehicleIds)) {
+        valuations[id] = { estimated_value: cur.estimated_value, confidence_score: cur.confidence_score };
       }
     }
 

@@ -163,3 +163,49 @@ Rod road test bundled with the Canadian scans (not Pontiac literature).
 The Chevrolet Motor Division identification on the last page of GM’s 1984 truck kit supplies the **CHEVY TRUCKS** make mark. The gasoline specification sheet identifies the K10/1500 four-wheel-drive regular cab and is dated February 1984. The catalogue entry is limited to the 1984 Chevrolet K10. [Maker mark, PDF page 79](https://news.chevrolet.com/content/dam/company/no_search/heritage-archive-docs/vehicle-information-kits/chevrolet-trucks/1984-Chevrolet-Truck.pdf#page=79) · [Model specification, PDF page 11](https://news.chevrolet.com/content/dam/company/no_search/heritage-archive-docs/vehicle-information-kits/chevrolet-trucks/1984-Chevrolet-Truck.pdf#page=11)
 
 The retained page PNG joins the eight original 1-bit CCITT image strips on page 79 in order at their native resolution, 1681 × 2192 pixels. The source PDF’s SHA-256 digest in base64 is `vTrpYTA3rEz8Ae8AbiaL9AgSYDydop0TfrRKtl/pEgA=`. The catalogue records the page PNG and cutout digests, the source rectangle and the command that produces the transparent ink mask. All geometry comes from the manufacturer’s print.
+
+
+## Era-dated make marks, batch 1 (2026-12-09)
+
+Same bar as the evidenced lettering above, with one added kind of dated manufacturer document: the brand's own website
+header logo file as captured by the Internet Archive. The CDX index gives every capture's timestamp and content digest;
+each distinct digest was downloaded once and scored (ink IoU after scaling vector and evidence to the same ink box;
+pass at >= 0.85 and >= 0.10 above the best of ~450 bold system fonts set on the same crop). Brochure pages
+(archive.org `*-brochure-YYYY` items) were located by multi-scale template matching, re-cut at full resolution and
+scored the same way; overlays were inspected by eye. A capture or brochure counts for the model year it is dated or
+titled; ranges stop where the evidence stops or the mark changes. Commons files are byte-identical downloads.
+Per-document scores are in `vehicle-identities.json` (`evidenceDocuments`).
+
+| Local artwork | Source | License | Evidenced model years |
+| --- | --- | --- | --- |
+| jeep-wordmark.svg (existing) | [Jeep Wordmark.svg](https://github.com/cardog-ai/icons/blob/05c4001e83a0/core/optimized/Jeep%20Wordmark.svg) | MIT | 2008-2026 |
+| ram-wordmark-2009-commons.svg | [Ram_Trucks_2009_wordmark.svg](https://commons.wikimedia.org/wiki/File:Ram_Trucks_2009_wordmark.svg) | Public domain (Commons) | 2021-2025 |
+| nissan-logo-2020-commons.svg | [Nissan_2020_logo.svg](https://commons.wikimedia.org/wiki/File:Nissan_2020_logo.svg) | Public domain (Commons) | 2023-2026 |
+| hyundai-logo-commons.svg | [Hyundai_Motor_Company_logo.svg](https://commons.wikimedia.org/wiki/File:Hyundai_Motor_Company_logo.svg) | Public domain (Commons) | 2020-2026 |
+| honda-wordmark.svg (existing) | [Honda Wordmark.svg](https://github.com/cardog-ai/icons/blob/05c4001e83a0/core/optimized/Honda%20Wordmark.svg) | MIT | 2002-2009 |
+
+Checked and not used (left as gaps): Toyota lettering (site 2020/2025 0.92-0.93 against Ubuntu Bold 0.89, block capitals
+are not proof); Kia (kia.com is not available from the Internet Archive; brochure ovals score 0.20-0.32); Tesla (site
+wordmark 0.36 against the Cardog drawing); Subaru and Dodge site headers (lettering 13-15 px tall, fonts within 0.02);
+Volkswagen 2019 roundel (0.847 at 2x header size); BMW roundel on 2006-07 brochures (0.78-0.84); GMC (site header is the
+chrome badge); Lamborghini (site header is the shield only); Nissan 2010s (one clean 2015 document; covers show the
+chrome badge at 0.81-0.85, margin under 0.10). The Cardog Nissan wordmark is the pre-2020 lettering, not the 2020 logo.
+
+
+### Batch 2 (2026-12-09)
+
+Same method as batch 1. The Honda range continues 2002-2009 and the Ram range is a separate earlier span (2012-2020 not found).
+
+| Local artwork | Source | License | Evidenced model years |
+| --- | --- | --- | --- |
+| honda-wordmark.svg (existing) | [Honda Wordmark.svg](https://github.com/cardog-ai/icons/blob/05c4001e83a0/core/optimized/Honda%20Wordmark.svg) | MIT | 2010-2022 |
+| ram-wordmark-2009-commons.svg | [Ram_Trucks_2009_wordmark.svg](https://commons.wikimedia.org/wiki/File:Ram_Trucks_2009_wordmark.svg) | Public domain (Commons) | 2010-2011 |
+
+### Nissan cardog wordmark retired (2026-12-09)
+`nissan-wordmark.svg` (cardog, was `current_at_pin` 2025+) is the pre-2020 heavy lettering, not Nissan's current mark. Scored against
+dated Nissan brochures on archive.org: 2015 Qashqai accessories brochure 0.956 (font control 0.779, the only pass); 2013-2015 other
+brochures 0.81-0.84; 2018 Sunny 0.853 (margin 0.089, under the 0.10 bar); 2010-2012 and 2016-2022 documents 0.36-0.74 (badge or other
+lockup); against nissanusa.com's 2023-2026 header logo 0.38. One passing document is not an era range, so the row is retired and the
+file is kept for reference. Guard: `current_at_pin` make marks now need a row in `vehicle_mark_current_checks` (brand document <= 400
+days old, IoU >= 0.85 and >= 0.10 above the best font) before they can go live; `vehicle_mark_current_unverified` lists the 32 existing
+rows that have none.

@@ -130,6 +130,17 @@ jobs:
               return results;
             });
             
+            if (listings.length === 0) {
+              try {
+                fs.mkdirSync('debug', { recursive: true });
+                fs.writeFileSync(`debug/page-${pageNum}.html`, await page.content());
+                await page.screenshot({ path: `debug/page-${pageNum}.png`, fullPage: true });
+                console.log(`   Debug capture saved: debug/page-${pageNum}.html + debug/page-${pageNum}.png`);
+              } catch (dbgErr) {
+                console.log(`   Debug capture failed: ${dbgErr.message}`);
+              }
+            }
+            
             await context.close();
             
             if (listings.length === 0) {
@@ -231,6 +242,15 @@ jobs:
         with:
           name: ksl-urls-${{ github.run_number }}
           path: data/ksl-urls-github-action.json
+          retention-days: 30
+      
+      - name: Upload debug capture (empty pages only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ksl-debug-empty-pages-${{ github.run_number }}
+          path: debug/
+          if-no-files-found: ignore
           retention-days: 30
       
       - name: Summary

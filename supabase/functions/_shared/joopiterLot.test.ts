@@ -1,6 +1,6 @@
 import { assertEquals, assert } from 'jsr:@std/assert@1';
 import {
-  canonicalJoopiterUrl, flightText, lotPhase, parseAuctionIndex, parseAuctionPage, parseLotPage, parseOdometer, sitemapAuctionSlugs, splitTitle,
+  bastaLotStatus, canonicalJoopiterUrl, flightText, lotPhase, parseAuctionIndex, parseAuctionPage, parseLotPage, parseOdometer, sitemapAuctionSlugs, splitTitle,
 } from './joopiterLot.ts';
 
 const fx = (name: string) => Deno.readTextFileSync(new URL(`../extract-joopiter/fixtures/${name}`, import.meta.url));
@@ -59,6 +59,9 @@ Deno.test('closed single-lot sale: the Shopify product is the lot, status and pa
   const l = page.lots[0];
   assertEquals([l.lotStatus, l.estimateLow, l.estimateHigh, l.hideFinalPrice], ['CLOSED_SOLD', 700000, 1300000, false]);
   assertEquals(l.slug, '1997-ferrari-550-maranello');
+  assertEquals(l.featuredImage?.startsWith('https://cdn.shopify.com/') && !l.featuredImage.includes('?'), true);
+  const lot = parseLotPage(asHtml(fx('auction_jordan_closed.flight.txt')), l);
+  assertEquals(lot.images, [l.featuredImage]); // a closed single-lot page has no gallery: the one image it states
 });
 
 Deno.test('lot page 512 TR: identity, specs, gallery and live bidding state', () => {
@@ -94,4 +97,36 @@ Deno.test('lotPhase from the page clocks and house status', () => {
   assertEquals(lotPhase(l, new Date('2026-12-08T13:00:00Z')), 'live');
   assertEquals(lotPhase(l, new Date('2026-12-09T02:00:00Z')), 'ended');
   assertEquals(lotPhase({ ...l, lotStatus: 'CLOSED_SOLD' }, new Date('2026-12-08T13:00:00Z')), 'sold');
+});
+
+// Closed multi-lot pages, saved from the live Icons sale after its close (2026-12-09 01:xx UTC): Basta states the close on the lot page.
+Deno.test('closed lot page, reserve MET: status ITEM_CLOSED + MET is sold, finalPrice and the WON bid are read in dollars', () => {
+  const ref = parseAuctionPage(asHtml(fx('auction_icons_closed.flight.txt')), 'icons-rare-and-extraordinary-automobiles').lots.find((l) => l.lotNumber === 1)!;
+  assertEquals(ref.lotStatus, null); // the Contentful lot carries no status; the lot page does
+  const lot = parseLotPage(asHtml(fx('lot_tyson_closed_sold.flight.txt')), ref);
+  assertEquals(lot.lotStatus, 'CLOSED_SOLD');
+  assertEquals(lot.house, { itemStatus: 'ITEM_CLOSED', reserveStatus: 'MET', finalPriceUsd: 700000, wonBidUsd: 700000, wonBidCount: 1 });
+  assertEquals([lot.bids.length, lot.currentBidUsd, lot.closeDate], [13, 700000, '2026-12-09T01:03:07Z']);
+  assertEquals(lotPhase(lot, new Date('2026-12-09T12:00:00Z')), 'sold');
+});
+
+Deno.test('closed lot page, reserve NOT_MET: ITEM_CLOSED + NOT_MET is unsold, no final price, top bid in the ledger', () => {
+  const ref = parseAuctionPage(asHtml(fx('auction_icons_closed.flight.txt')), 'icons-rare-and-extraordinary-automobiles').lots.find((l) => l.lotNumber === 2)!;
+  const lot = parseLotPage(asHtml(fx('lot_foreman_closed_unsold.flight.txt')), ref);
+  assertEquals(lot.lotStatus, 'CLOSED_UNSOLD');
+  assertEquals(lot.house, { itemStatus: 'ITEM_CLOSED', reserveStatus: 'NOT_MET', finalPriceUsd: null, wonBidUsd: null, wonBidCount: 0 });
+  assertEquals([lot.bids.length, lot.currentBidUsd, Math.max(...lot.bids.map((b) => b.amountUsd))], [7, 650000, 650000]);
+  assertEquals(lotPhase(lot, new Date('2026-12-09T12:00:00Z')), 'unsold');
+});
+
+Deno.test('Basta status that is not a close, or another lot\'s record, never states an outcome', () => {
+  const ref = parseAuctionPage(asHtml(fx('auction_icons_closed.flight.txt')), 'icons-rare-and-extraordinary-automobiles').lots.find((l) => l.lotNumber === 1)!;
+  const flight = fx('lot_tyson_closed_sold.flight.txt');
+  const html = asHtml(flight);
+  assertEquals(parseLotPage(asHtml(flight.replace('"status":"ITEM_CLOSED"', '"status":"ITEM_OPEN"')), ref).lotStatus, null);
+  assertEquals(parseLotPage(asHtml(flight.replace('"reserveStatus":"MET"', '"reserveStatus":"NO_RESERVE"')), ref).lotStatus, null);
+  assertEquals(bastaLotStatus({ itemStatus: 'ITEM_CLOSED', reserveStatus: 'NOT_MET' }), 'CLOSED_UNSOLD');
+  assertEquals(bastaLotStatus(null), null);
+  const other = parseLotPage(html, { ...ref, bastaItemId: 'some-other-item' });
+  assertEquals([other.house, other.lotStatus], [null, null]);
 });

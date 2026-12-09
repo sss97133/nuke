@@ -1000,13 +1000,16 @@ async function computeValuation(supabase: any, vehicleId: string): Promise<any> 
     return { error: upsertErr.message, vehicleId };
   }
 
-  // Denormalize to vehicles table
+  // Denormalize to vehicles table. Once another pricing model is active (pricing_config active_estimate_model,
+  // v2 since 2026-12-02) the v1 heuristic no longer writes vehicles.deal_score: deal labels come from the gated
+  // feed (vehicle_valuation_feed), and a v1 score here contradicted it. v1 rows still land in nuke_estimates.
+  const v1Active = (await activeEstimateModel(supabase)) === "v1";
   const { error: denormErr } = await supabase
     .from("vehicles")
     .update({
       nuke_estimate: estimatedValue,
       nuke_estimate_confidence: confidence,
-      deal_score: dealScore,
+      ...(v1Active ? { deal_score: dealScore } : {}),
       heat_score: heatScore,
       valuation_calculated_at: result.calculated_at,
     })
@@ -1035,6 +1038,17 @@ async function computeValuation(supabase: any, vehicleId: string): Promise<any> 
 
   return { ...result, qualification: 'legacy_estimate_not_an_evidence_qualified_vehicle_appraisal',
     assessment_reader: { action: 'assessment', vehicle_id: vehicleId } };
+}
+
+// Which pricing model is live (pricing_config.active_estimate_model). Unknown or unreadable => not v1, so the
+// legacy heuristic never overwrites a promoted model's deal labels by accident.
+let activeModelCache: { value: string; at: number } | null = null;
+async function activeEstimateModel(supabase: any): Promise<string> {
+  if (activeModelCache && Date.now() - activeModelCache.at < 60_000) return activeModelCache.value;
+  const { data, error } = await supabase.from("pricing_config").select("value").eq("key", "active_estimate_model").maybeSingle();
+  const value = error || !data?.value ? "unknown" : String(data.value);
+  activeModelCache = { value, at: Date.now() };
+  return value;
 }
 
 // ============================================================================
@@ -1143,13 +1157,14 @@ Deno.serve(async (req) => {
         // Re-denormalize cached results to vehicles table in case previous
         // denormalization failed (prevents infinite cron retry loop where
         // vehicles.nuke_estimate stays NULL while nuke_estimates has a row)
+        const v1Active = (await activeEstimateModel(supabase)) === "v1";
         for (const cached of existing) {
           await supabase
             .from("vehicles")
             .update({
               nuke_estimate: cached.estimated_value,
               nuke_estimate_confidence: cached.confidence_score,
-              deal_score: cached.deal_score,
+              ...(v1Active ? { deal_score: cached.deal_score } : {}),
               heat_score: cached.heat_score,
               valuation_calculated_at: cached.calculated_at,
             })

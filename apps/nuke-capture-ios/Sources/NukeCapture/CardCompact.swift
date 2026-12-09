@@ -21,9 +21,9 @@ extension CardKit {
 }
 
 extension TradingCardFrame {
-    /// The frame stacks its zones and gates them by size itself (TradingCard.swift); the others print CardCompactBody
-    /// under the full step.
-    var flowsItself: Bool { self == .tech }
+    /// The frame stacks its zones and gates them by size itself (TradingCard.swift), or, graded, draws whole in its
+    /// slab; the others print CardCompactBody under the full step.
+    var flowsItself: Bool { self == .tech || self == .graded }
 
     /// The zone key this frame prints the horsepower figure under (doctrine zone `figure`), or nil when the frame has
     /// no such zone (TradingCardFrame.printedZones).
@@ -31,7 +31,7 @@ extension TradingCardFrame {
         switch self {
         case .creature, .battle, .tech: return "figure"
         case .stages: return "level"
-        case .house, .arcane: return nil
+        case .house, .arcane, .graded: return nil
         }
     }
 }
@@ -154,7 +154,7 @@ struct CardCompactBody: View {
 
     @ViewBuilder private var board: some View {
         switch frame {
-        case .house:
+        case .house, .graded:  // graded draws whole in its slab (flowsItself); never compact
             // Border ink, the paper inside it and the inked keyline a hair inside the paper.
             p.ink.mix(with: .black, by: 0.1)
                 .printField(k, contrast: 0.1, center: CGPoint(x: 31.5, y: 88))
@@ -209,7 +209,7 @@ struct CardCompactBody: View {
 
     private var style: CardCompactStyle {
         switch frame {
-        case .house:
+        case .house, .graded:
             return CardCompactStyle(inset: 3.6, fieldInk: CardInk.black.opacity(0.75), nameInk: CardInk.black,
                                     panelInk: CardInk.black, panelSoft: CardInk.black.opacity(0.6),
                                     band: p.ink.mix(with: .black, by: 0.2).opacity(0.6), clock: CardInk.clockRed)
@@ -281,7 +281,7 @@ struct CardCompactBody: View {
 
     @ViewBuilder private var namePlate: some View {
         switch frame {
-        case .creature, .tech, .house:
+        case .creature, .tech, .house, .graded:
             // The creature and the house print the name on the field (the house on its paper): no plate.
             Color.clear
         case .battle:
@@ -411,7 +411,7 @@ struct CardCompactBody: View {
 
     @ViewBuilder private var pricePanel: some View {
         switch frame {
-        case .house:
+        case .house, .graded:
             // The house prints its price on the paper, under its double rule.
             VStack(spacing: 0) {
                 k.doubleRule(p.ink.mix(with: .black, by: 0.25).opacity(0.85)).frame(height: k.mm(0.6))

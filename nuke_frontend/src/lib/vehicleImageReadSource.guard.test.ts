@@ -83,3 +83,16 @@ describe('the scan document costs a call per row', () => {
     expect(all.filter(c => !without.includes(c))).toEqual(['ai_scan_metadata']);
   });
 });
+
+describe('signed-out reads name only columns a public page reads', () => {
+  it('the public list leaves out owner notes, anonymous-session and ghost-user keys, and the viewer filter drops them signed out', async () => {
+    const { VEHICLE_IMAGE_PUBLIC_COLUMNS, VEHICLE_IMAGE_ANON_EXCLUDED_COLUMNS } = await import('./vehicleImageColumns');
+    const all = VEHICLE_IMAGE_PUBLIC_COLUMNS.split(', ');
+    for (const c of ['user_notes', 'temp_session_id', 'ghost_user_id']) {
+      expect(all).not.toContain(c);
+      expect(VEHICLE_IMAGE_ANON_EXCLUDED_COLUMNS).toContain(c);
+    }
+    // kept on purpose: public pages read these (feed image URLs, photo dates, uploader attribution, file name on the image page)
+    for (const c of ['storage_path', 'taken_at', 'user_id', 'file_name']) expect(all).toContain(c);
+  });
+});
