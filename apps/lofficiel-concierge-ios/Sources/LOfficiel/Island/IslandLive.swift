@@ -1,0 +1,437 @@
+// IslandLive.swift — one store for the island's live state.
+//
+// Reads the public island views with PostgREST, keeps the last good answer on
+// disk so the hub opens instantly with no signal, and subscribes to Realtime on
+// the base tables as change signals (refetching the view on a change). The
+// daily jobs write villa calendars and booking values at 05:15 island time and
+// restaurant covers at 16:00, so "live" here means: show every number with its
+// as-of, swap it the moment a new row lands, and never animate an old number as
+// if it had just changed.
+
+import Foundation
+import Supabase
+import SwiftUI
+
+enum IslandEndpoint {
+    static let pins = "v_island_pin"
+    static let feed = "v_island_booking_feed"
+    static let header = "v_island_header"
+    static let nights = "v_unit_nights"
+    static let rates = "v_unit_rates"
+    static let listing = "v_unit_listing"
+    static let venueNight = "v_venue_night"
+    static let pulse = "concierge_pulse"
+    static let bookingHistory = "v_island_booking_feed"
+    /// Base tables used only as change signals.
+    static let realtimeTables = ["booking_event", "availability_observation", "concierge_pulse"]
+}
+
+enum LooseDate {
+    private static let isoFrac: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+    }()
+    private static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime]; return f
+    }()
+    private static let pg: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSSSSSXXXXX"; return f
+    }()
+    private static let pgShort: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ssXXXXX"; return f
+    }()
+    private static let day: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyy-MM-dd"; return f
+    }()
+    static func parse(_ s: String?) -> Date? {
+        guard let s, !s.isEmpty else { return nil }
+        if s.count == 10 { return day.date(from: s) }
+        let t = s.replacingOccurrences(of: " ", with: "T")
+        if let d = isoFrac.date(from: t) ?? iso.date(from: t) { return d }
+        let fixed = s.hasSuffix("+00") ? s + ":00" : s
+        return pg.date(from: fixed) ?? pgShort.date(from: fixed) ?? isoFrac.date(from: fixed.replacingOccurrences(of: " ", with: "T"))
+    }
+    static func dayString(_ d: Date) -> String { day.string(from: d) }
+}
+
+/// Decodes a number whether PostgREST sends it as a JSON number or a string (numeric).
+struct LooseNumber: Codable, Hashable {
+    func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(value) }
+    let value: Double?
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { value = nil }
+        else if let d = try? c.decode(Double.self) { value = d }
+        else if let s = try? c.decode(String.self) { value = Double(s) }
+        else { value = nil }
+    }
+}
+
+// ─── Server rows ────────────────────────────────────────────────────────────
+
+struct PinRow: Codable {
+    let unit_id: String
+    let kind: String?
+    let name: String?
+    let area: String?
+    let lat: Double?
+    let lon: Double?
+    let bedrooms: Int?
+    let tonight_state: String?
+    let tonight_fill: Double?
+    let as_of: String?
+    let org_id: String?
+
+    var pin: IslandPin? {
+        guard let lat, let lon, lat != 0 else { return nil }
+        return IslandPin(id: unit_id, kind: PinKind(loose: kind ?? "villa"), name: name ?? "Unnamed",
+                         area: area, lat: lat, lon: lon, bedrooms: bedrooms,
+                         state: PinState(loose: tonight_state), metric: tonight_fill,
+                         asOf: LooseDate.parse(as_of), orgId: org_id)
+    }
+}
+
+struct FeedRow: Codable {
+    let event_id: String
+    let unit_id: String
+    let area: String?
+    let bedrooms: Int?
+    let night_start: String?
+    let night_end: String?
+    let nights: Int?
+    let change: String?
+    let value_usd: Double?
+    let value_is_estimate: Bool?
+    let rate_source: String?
+    let observed_at: String?
+
+    var card: BookingCard {
+        BookingCard(id: event_id, unitId: unit_id, area: area, bedrooms: bedrooms,
+                    nightStart: LooseDate.parse(night_start), nightEnd: LooseDate.parse(night_end),
+                    nights: nights, valueUSD: value_usd, isEstimate: value_is_estimate ?? true,
+                    observedAt: LooseDate.parse(observed_at), change: change, rateSource: rate_source)
+    }
+}
+
+struct HeaderRow: Codable {
+    let key: String
+    let label: String?
+    let value: Double?
+    let low: Double?
+    let high: Double?
+    let unit: String?
+    let as_of: String?
+    let is_estimate: Bool?
+    let method: String?
+    let source: String?
+
+    var fact: IslandFact {
+        IslandFact(key: key, label: label, value: value, low: low, high: high, unit: unit,
+                   asOf: LooseDate.parse(as_of), isEstimate: is_estimate ?? false, method: method, source: source)
+    }
+}
+
+struct PulseRow: Codable {
+    let id: String
+    let org_id: String?
+    let headline: String
+    let note: String?
+    let starts_at: String?
+    let ends_at: String?
+    let source: String?
+    let venue: String?
+    let area: String?
+    let lat: Double?
+    let lon: Double?
+
+    var event: TonightEvent {
+        TonightEvent(id: id, headline: headline, note: note, startsAt: LooseDate.parse(starts_at),
+                     endsAt: LooseDate.parse(ends_at), source: source, venue: venue, area: area,
+                     lat: lat, lon: lon, orgId: org_id)
+    }
+}
+
+struct VenueNightRow: Codable {
+    let unit_id: String?
+    let venue: String
+    let date: String?
+    let shift: String?
+    let status: String?
+    let covers_fill: Double?
+    let baseline_fill: Double?
+    let request_only: Bool?
+    let platform: String?
+    let observed_at: String?
+
+    var night: VenueNight {
+        VenueNight(venue: venue, unitId: unit_id, date: date, shift: shift, status: status,
+                   coversFill: covers_fill, baselineFill: baseline_fill, requestOnly: request_only ?? false,
+                   platform: platform, observedAt: LooseDate.parse(observed_at))
+    }
+}
+
+// ─── Disk cache ─────────────────────────────────────────────────────────────
+
+enum IslandCache {
+    static var dir: URL {
+        let d = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("island", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    static func url(_ name: String) -> URL { dir.appendingPathComponent(name + ".json") }
+    static func read(_ name: String) -> (Data, Date)? {
+        let u = url(name)
+        guard let d = try? Data(contentsOf: u),
+              let at = (try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date else { return nil }
+        return (d, at)
+    }
+    static func write(_ name: String, _ data: Data) { try? data.write(to: url(name), options: .atomic) }
+}
+
+// ─── REST ───────────────────────────────────────────────────────────────────
+
+enum IslandREST {
+    /// Raw GET against PostgREST with the public anon key. Returns the body bytes.
+    static func get(_ path: String, query: [URLQueryItem]) async throws -> Data {
+        var comps = URLComponents(url: Config.supabaseURL.appendingPathComponent("rest/v1/\(path)"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = query
+        var req = URLRequest(url: comps.url!, timeoutInterval: 20)
+        req.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(Config.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard (200..<300).contains(http.statusCode) else {
+            throw NSError(domain: "IslandREST", code: http.statusCode,
+                          userInfo: [NSLocalizedDescriptionKey: "\(path) answered \(http.statusCode)"])
+        }
+        return data
+    }
+}
+
+// ─── The store ──────────────────────────────────────────────────────────────
+
+@MainActor
+@Observable
+final class IslandLive {
+    static let shared = IslandLive()
+
+    private(set) var pins: [IslandPin] = []
+    private(set) var feed: [BookingCard] = []
+    private(set) var facts: [String: IslandFact] = [:]
+    private(set) var tonight: [TonightEvent] = []
+    private(set) var venues: [VenueNight] = []
+    /// When each set was last fetched from the server (nil = never this launch).
+    private(set) var fetchedAt: [String: Date] = [:]
+    /// Which sets failed on the last attempt, with a plain reason.
+    private(set) var failures: [String: String] = [:]
+    /// Realtime: connected, and when the last change signal arrived.
+    private(set) var realtimeOn = false
+    private(set) var lastSignal: Date?
+    /// Measured timings (ms) for the proof report.
+    private(set) var timings: [String: Int] = [:]
+
+    private var realtimeTask: Task<Void, Never>?
+    private var channel: RealtimeChannelV2?
+
+    private init() {}
+
+    /// Instant: whatever the last good answer was.
+    func loadCached() {
+        let t0 = Date()
+        if let (d, at) = IslandCache.read("pins"), let rows = try? JSONDecoder().decode([PinRow].self, from: d) {
+            pins = rows.compactMap(\.pin); fetchedAt["pins.cache"] = at
+        }
+        if let (d, _) = IslandCache.read("feed"), let rows = try? JSONDecoder().decode([FeedRow].self, from: d) {
+            feed = rows.map(\.card)
+        }
+        if let (d, _) = IslandCache.read("header"), let rows = try? JSONDecoder().decode([HeaderRow].self, from: d) {
+            facts = Dictionary(rows.map { ($0.key, $0.fact) }, uniquingKeysWith: { a, _ in a })
+        }
+        if let (d, _) = IslandCache.read("pulse"), let rows = try? JSONDecoder().decode([PulseRow].self, from: d) {
+            tonight = rows.map(\.event)
+        }
+        if let (d, _) = IslandCache.read("venues"), let rows = try? JSONDecoder().decode([VenueNightRow].self, from: d) {
+            venues = rows.map(\.night)
+        }
+        timings["cache_ms"] = Int(Date().timeIntervalSince(t0) * 1000)
+    }
+
+    func refreshAll() async {
+        async let a: Void = refreshPins()
+        async let b: Void = refreshFeed()
+        async let c: Void = refreshHeader()
+        async let d: Void = refreshTonight()
+        async let e: Void = refreshVenues()
+        _ = await (a, b, c, d, e)
+    }
+
+    private func fetch<Row: Decodable>(_ name: String, _ path: String, _ q: [URLQueryItem], as: Row.Type) async -> [Row]? {
+        let t0 = Date()
+        do {
+            let data = try await IslandREST.get(path, query: q)
+            let rows = try JSONDecoder().decode([Row].self, from: data)
+            IslandCache.write(name, data)
+            fetchedAt[name] = .now
+            failures[name] = nil
+            timings["\(name)_ms"] = Int(Date().timeIntervalSince(t0) * 1000)
+            return rows
+        } catch {
+            failures[name] = (error as NSError).localizedDescription
+            return nil
+        }
+    }
+
+    func refreshPins() async {
+        if let rows = await fetch("pins", IslandEndpoint.pins, [
+            .init(name: "select", value: "unit_id,kind,name,area,lat,lon,bedrooms,tonight_state,tonight_fill,as_of,org_id"),
+            .init(name: "limit", value: "5000")], as: PinRow.self) {
+            let fresh = rows.compactMap(\.pin)
+            if fresh != pins { pins = fresh }
+        }
+    }
+
+    func refreshFeed() async {
+        if let rows = await fetch("feed", IslandEndpoint.feed, [
+            .init(name: "select", value: "event_id,unit_id,area,bedrooms,night_start,night_end,nights,change,value_usd,value_is_estimate,rate_source,observed_at"),
+            .init(name: "order", value: "observed_at.desc"),
+            .init(name: "limit", value: "60")], as: FeedRow.self) {
+            feed = rows.map(\.card)
+        }
+    }
+
+    func refreshHeader() async {
+        if let rows = await fetch("header", IslandEndpoint.header, [
+            .init(name: "select", value: "*")], as: HeaderRow.self) {
+            facts = Dictionary(rows.map { ($0.key, $0.fact) }, uniquingKeysWith: { a, _ in a })
+        }
+    }
+
+    func refreshTonight() async {
+        let now = Date()
+        let from = ISO8601DateFormatter().string(from: now.addingTimeInterval(-6 * 3600))
+        let to = ISO8601DateFormatter().string(from: now.addingTimeInterval(36 * 3600))
+        if let rows = await fetch("pulse", IslandEndpoint.pulse, [
+            .init(name: "select", value: "*"),
+            .init(name: "ends_at", value: "gte.\(from)"),
+            .init(name: "starts_at", value: "lte.\(to)"),
+            .init(name: "order", value: "starts_at.asc"),
+            .init(name: "limit", value: "200")], as: PulseRow.self) {
+            tonight = rows.map(\.event)
+        }
+    }
+
+    func refreshVenues() async {
+        let today = LooseDate.dayString(Date().addingTimeInterval(-4 * 3600)) // island time is UTC−4
+        if let rows = await fetch("venues", IslandEndpoint.venueNight, [
+            .init(name: "select", value: "*"),
+            .init(name: "date", value: "eq.\(today)"),
+            .init(name: "limit", value: "500")], as: VenueNightRow.self) {
+            venues = rows.map(\.night)
+        }
+    }
+
+    // ─── Realtime ───────────────────────────────────────────────────────────
+
+    func startRealtime() {
+        guard realtimeTask == nil else { return }
+        realtimeTask = Task { [weak self] in
+            guard let self else { return }
+            let ch = ConciergeService.client.realtimeV2.channel("island-live")
+            self.channel = ch
+            var streams: [AsyncStream<AnyAction>] = []
+            for t in IslandEndpoint.realtimeTables {
+                streams.append(ch.postgresChange(AnyAction.self, schema: "public", table: t))
+            }
+            do {
+                try await ch.subscribeWithError()
+                self.realtimeOn = true
+            } catch {
+                self.realtimeOn = false
+                self.realtimeTask = nil
+                return
+            }
+            await withTaskGroup(of: Void.self) { group in
+                for (i, s) in streams.enumerated() {
+                    let table = IslandEndpoint.realtimeTables[i]
+                    group.addTask { [weak self] in
+                        for await _ in s { await self?.signal(table) }
+                    }
+                }
+            }
+        }
+    }
+
+    private var pending: Set<String> = []
+    private var debounce: Task<Void, Never>?
+
+    /// A burst of row changes (a daily job lands thousands) coalesces into one refetch.
+    private func signal(_ table: String) {
+        lastSignal = .now
+        pending.insert(table)
+        debounce?.cancel()
+        debounce = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            let tables = self.pending; self.pending = []
+            if tables.contains("booking_event") { await self.refreshFeed(); await self.refreshHeader() }
+            if tables.contains("availability_observation") { await self.refreshPins(); await self.refreshHeader() }
+            if tables.contains("concierge_pulse") { await self.refreshTonight() }
+        }
+    }
+
+    /// Is a set fresh within its cadence? Villas and bookings: daily at 05:15; restaurants: 16:00.
+    func isStale(_ asOf: Date?, cadenceHours: Double = 26) -> Bool {
+        guard let h = AsOf.ageHours(asOf) else { return true }
+        return h > cadenceHours
+    }
+
+    // ─── Dossier reads ──────────────────────────────────────────────────────
+
+    struct NightRow: Codable { let unit_id: String; let night: String; let state: String?; let as_of: String? }
+    struct RateRow: Decodable {
+        let unit_id: String; let agency: String?; let rate: LooseNumber?; let currency: String?
+        let rate_unit: String?; let season_label: String?; let season_start: String?; let season_end: String?
+        let source_url: String?; let observed_at: String?
+    }
+    struct ListingRow: Codable {
+        let unit_id: String; let name: String?; let area: String?; let bedrooms: Int?; let guests: Int?
+        let lead_image: String?; let lead_image_source: String?; let listed_by: [String]?; let org_id: String?
+    }
+
+    func nights(unit: String) async throws -> [NightRow] {
+        let today = LooseDate.dayString(Date().addingTimeInterval(-4 * 3600))
+        let data = try await IslandREST.get(IslandEndpoint.nights, query: [
+            .init(name: "select", value: "unit_id,night,state,as_of"),
+            .init(name: "unit_id", value: "eq.\(unit)"),
+            .init(name: "night", value: "gte.\(today)"),
+            .init(name: "order", value: "night.asc"),
+            .init(name: "limit", value: "90")])
+        return try JSONDecoder().decode([NightRow].self, from: data)
+    }
+    func rates(unit: String) async throws -> [RateRow] {
+        let data = try await IslandREST.get(IslandEndpoint.rates, query: [
+            .init(name: "select", value: "*"),
+            .init(name: "unit_id", value: "eq.\(unit)"),
+            .init(name: "order", value: "season_start.asc.nullslast"),
+            .init(name: "limit", value: "200")])
+        return try JSONDecoder().decode([RateRow].self, from: data)
+    }
+    func listing(unit: String) async throws -> ListingRow? {
+        let data = try await IslandREST.get(IslandEndpoint.listing, query: [
+            .init(name: "select", value: "*"),
+            .init(name: "unit_id", value: "eq.\(unit)"),
+            .init(name: "limit", value: "1")])
+        return try JSONDecoder().decode([ListingRow].self, from: data).first
+    }
+    func history(unit: String) async throws -> [BookingCard] {
+        let data = try await IslandREST.get(IslandEndpoint.bookingHistory, query: [
+            .init(name: "select", value: "event_id,unit_id,area,bedrooms,night_start,night_end,nights,change,value_usd,value_is_estimate,rate_source,observed_at"),
+            .init(name: "unit_id", value: "eq.\(unit)"),
+            .init(name: "order", value: "observed_at.desc"),
+            .init(name: "limit", value: "100")])
+        return try JSONDecoder().decode([FeedRow].self, from: data).map(\.card)
+    }
+}

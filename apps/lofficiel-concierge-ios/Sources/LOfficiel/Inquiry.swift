@@ -27,7 +27,7 @@ struct InquiryForm: View {
             if sent {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.roomRed)
-                    Text("With the house — we’ll be in touch.").font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
+                    Text("With the house — follow it in Requests.").font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
                 }
                 .frame(maxWidth: .infinity, minHeight: 60)
             } else {
@@ -70,10 +70,16 @@ struct InquiryForm: View {
         sending = true
         Task {
             do {
-                try await MagazineService.inquire(subjectKind: subjectKind, subject: subject, slug: slug, page: page,
-                                                  message: message)
-                sent = true; sendFailed = false; Haptics.commit()
-            } catch { sendFailed = true; Haptics.reject() }
+                // Same instant-commit path as the island: remembered on the phone
+                // first, so it shows in the Requests tray with its status (nav
+                // audit trap M2: inquiries used to vanish after "sent").
+                let r = await RequestStore.shared.commit(
+                    kind: subjectKind, subject: subject,
+                    context: ["slug": slug, "page": String(page), "unit": "\(subjectKind):\(subject)"],
+                    message: message)
+                if r.status == "unsent" { throw URLError(.cannotConnectToHost) }
+                sent = true; sendFailed = false
+            } catch { sendFailed = true }
             sending = false
         }
     }

@@ -57,12 +57,11 @@ struct LOfficielApp: App {
                 slug: ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SLUG"] ?? "lofficiel-stbarth-01",
                 page: Int(ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_PAGE"] ?? "1") ?? 1)
         } else {
-            // The island is the front door (Skylar, 2026-07-02: forms get
-            // blank stares; the map got asked for). The brief is one tap in.
-            NavigationStack { IslandMapView() }
+            // The island is the front door; the hub is the one spine (overhaul 2026-12).
+            NavigationStack { HubView() }
         }
         #else
-        NavigationStack { IslandMapView() }
+        NavigationStack { HubView() }
         #endif
     }
 

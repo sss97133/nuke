@@ -20,6 +20,14 @@ import os
 
 enum Diagnostics {
     private static let log = Logger(subsystem: "ag.nuke.lofficiel", category: "organ")
+    private static let timing = Logger(subsystem: "ag.nuke.lofficiel", category: "timing")
+
+    /// A measured timing for the proof report: "TIMING <name> <ms> n=<count>".
+    /// Read with `xcrun simctl spawn booted log stream --predicate 'category == "timing"'`.
+    static func mark(_ name: String, since start: Date, count: Int = 0) {
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        timing.notice("TIMING \(name, privacy: .public) \(ms, privacy: .public)ms n=\(count, privacy: .public)")
+    }
 
     /// A degradation the user can SEE the consequence of but not the cause.
     /// `layer` is what the screen loses ("dossier", "map refresh"), `subject`
