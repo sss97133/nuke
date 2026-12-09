@@ -1,4 +1,4 @@
--- undo 20261209280000: restore calibration-split intervals and the raw report, drop the new functions.
+-- undo 20261210120000: restore calibration-split intervals and the raw report, drop the new functions.
 begin;
 set local lock_timeout = '5s';
 UPDATE public.pricing_v3_intervals SET q05 = (raw->>'q05')::float8, q10 = (raw->>'q10')::float8, q25 = (raw->>'q25')::float8,

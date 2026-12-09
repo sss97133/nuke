@@ -1,4 +1,4 @@
--- pricing v3: recalibrate confidence and intervals per segment, and a stricter deal gate for private asks (20261209280000).
+-- pricing v3: recalibrate confidence and intervals per segment, and a stricter deal gate for private asks (20261210120000).
 --
 -- WHY. Full OOT report for v3-exp-20261209: stated confidence above 0.5 was overconfident (0.755 stated -> 0.642
 -- realised) and 80% intervals under-covered d1|p3 (0.63-0.69) and d3|p2|full (0.57). Separately, live v2 plus labels on
@@ -11,11 +11,12 @@
 --    reliability stated/realised .361/.328, .435/.438, .550/.634. Applied here; v3 rows refreshed on the next cron passes.
 -- 2. pricing_v3_deal_gate_reason(vehicle, run): why a v3 ask is NOT a deal (null = deal). A deal is an ask below the
 --    pessimistic channel low with calibrated confidence >= deal_min_confidence, on a listing seen in the last 30 days,
---    with plausible mileage, an ask >= 20% of value, >= 3 photos, and no non-running / project text. On the 4,578
+--    with plausible mileage, an ask >= 20% of value, >= 3 photos, no non-running / project text, and none of the
+--    title / incomplete-or-race / not-running / scam cues found in full reads of live CL listings (READS.md). On the 4,578
 --    flagged CL/FB asks shadow-scored 2026-12-09 this keeps CL 129 of 3,572 and FB 0 of 1,006.
 --    The feed does not read it yet (needs the feed MV rebuild); a follow-up feed PR adds it before v3 promotes.
 --    adverse_private_mult stays 1.5: the backtest holds no private-sale outcomes to fit it on.
--- REVERT: supabase/rollbacks/20261209280000_pricing_v3_recalibrate_and_private_deal_gate_down.sql
+-- REVERT: supabase/rollbacks/20261210120000_pricing_v3_recalibrate_and_private_deal_gate_down.sql
 
 begin;
 set local lock_timeout = '5s';
@@ -92,8 +93,17 @@ RETURNS text LANGUAGE sql STABLE SET search_path = public AS $fn$
     WHEN v.asking_price < 0.2 * e.value_channel THEN 'implausible_ask'
     WHEN coalesce((e.terms->'evidence'->>'n_photos')::int, 0) < 3 THEN 'few_photos'
     WHEN jsonb_typeof(e.terms->'text') = 'object' AND (e.terms->'text') ?| ARRAY['nonrun', 'project_d', 'project_t', 'tmu'] THEN 'project_or_nonrunning'
+    -- cues from full reads of live CL listings (2026-12-09): every false plus_3 was one of these
+    WHEN coalesce(v.title_status, '') ~* '(missing|lost|none|salvage|parts|bill of sale)'
+      OR t.tx ~* '((no|without|missing|lost) (clean |clear )?title|title (is )?(missing|lost)|bill of sale only|salvage title|no vin)' THEN 'title_problem'
+    WHEN t.tx ~* '(roller|rolling chassis|\mshell\M|no (motor|engine|trans|transmission|drivetrain)|without (an? )?(motor|engine|trans)|drag (car|shell)|race car|parts (car|truck|only))' THEN 'incomplete_or_race'
+    WHEN t.tx ~* '(not running|doesn.?t run|does not run|non.?runn|needs (a |an )?(motor|engine|trans)|blown (motor|engine|head)|no brake)' THEN 'not_running'
+    WHEN t.tx ~* '((@|📧|\(at\)) ?(gmail|yahoo|hotmail|outlook|icloud|aol)|(gmail|yahoo|hotmail|outlook|icloud) ?(dot )?com|gift card|deployed|shipping (is )?included|ebay (motors )?protection|refundable deposit)'
+      OR (v.asking_price < 0.5 * e.value_channel AND coalesce((e.terms->'evidence'->>'n_photos')::int, 0) < 5) THEN 'scam_signals'
   END
   FROM public.vehicles v
+  CROSS JOIN LATERAL (SELECT lower(concat_ws(' ', v.listing_title, v.title::text, v.highlights::text, v.known_flaws::text, v.modifications::text,
+                                             left(coalesce(v.description, ''), 6000))) AS tx) t
   LEFT JOIN public.nuke_estimates_v2 e ON e.vehicle_id = v.id
        AND e.run_id = coalesce(p_run, (SELECT value FROM public.pricing_config WHERE key = 'scoring_v3_run'))
   WHERE v.id = p_vehicle
