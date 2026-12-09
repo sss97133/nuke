@@ -37,7 +37,7 @@ import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { postFromFlight } from "./rscPost.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
-import { extractStructuredLotFacets, indexLot, parseSaleFacet, priorSaleFacet, saleDay, summarizePriorSale, type IndexLot } from "./indexLot.ts";
+import { extractStructuredLotFacets, indexLot, parseSaleFacet, priorSaleFacet, saleDay, summarizePriorSale, termName, type IndexLot } from "./indexLot.ts";
 import { fillOnlyIdentity, landedStatus, vinConflictHolder } from "./identityFill.ts";
 import { patchForLiveRow, vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-mecum");
@@ -323,6 +323,23 @@ interface MecumVehicle {
   status: string | null;
   image_urls: string[];
   extraction_method: "next_data" | "markdown";
+  result_source?: string | null; // set when the result came from Mecum's lot index, not the page
+}
+
+/**
+ * The lot's result from Mecum's public lot index (the search its own site uses), read when the lot page states none.
+ * Measured 2026-12-08: re-read pages of lots from Kansas City and Dallas/Fort Worth 2026 carried no saleResults, while the
+ * index held them (lot 1182577: bid_goes_on 1, highest_bid_or_price 775000). Same mapping as indexLot().
+ */
+async function indexResultForLot(lotId: string): Promise<{ status: string; price: number | null } | null> {
+  const res = await algolia(`query=${encodeURIComponent(lotId)}&hitsPerPage=5&attributesToRetrieve=${encodeURIComponent('["permalink","sold","bid_goes_on","highest_bid_or_price","hammer_price_meta","taxonomies.sale_result"]')}&attributesToHighlight=[]&attributesToSnippet=[]`);
+  const hit = (res.hits ?? []).find((h: any) => typeof h?.permalink === "string" && h.permalink.includes(`/lots/${lotId}/`));
+  if (!hit) return null;
+  const slug = termName(hit.taxonomies ?? {}, "sale_result", "slug");
+  const status = hit.sold === 1 || slug === "sold" ? "sold" : (hit.bid_goes_on === 1 || slug === "bid-goes-on" ? "bid-goes-on" : null);
+  if (!status) return null;
+  const raw = Number(hit.highest_bid_or_price) || Number(hit.hammer_price_meta);
+  return { status, price: Number.isFinite(raw) && raw > 0 ? Math.round(raw) : null };
 }
 
 // ─── Parse description from blocks (HIGHLIGHTS + EQUIPMENT) ─────────────
@@ -919,6 +936,7 @@ async function writeMecumEpisode(supabase: any, vehicleId: string, vehicle: Mecu
     ...(vehicle.series ? { series: vehicle.series } : {}),
     ...(vehicle.trim ? { trim: vehicle.trim } : {}),
     ...(vehicle.body_style ? { body_style: vehicle.body_style } : {}),
+    ...(vehicle.result_source ? { result_source: vehicle.result_source } : {}),
   };
   if (lotStatuses.length) metadata.has_reserve = !lotStatuses.some((x) => /no-?reserve/i.test(x));
   if (sale) {
@@ -2015,6 +2033,15 @@ Deno.serve(async (req) => {
         try {
           const vehicle = await fetchAndParse(w.url, { skipFirecrawl: true });
           if (!vehicle.year && !vehicle.make) throw new Error("Could not parse vehicle data");
+          if (!vehicle.status || ["upcoming", "listed", "available"].includes(vehicle.status)) {
+            const lotId = w.url.match(/\/lots\/(\d+)/)?.[1];
+            const ix = lotId ? await indexResultForLot(lotId).catch(() => null) : null;
+            if (ix) {
+              vehicle.status = ix.status;
+              if (ix.price) vehicle.sale_price = ix.price;
+              vehicle.result_source = `algolia ${ALGOLIA_APP}/${ALGOLIA_INDEX}`;
+            }
+          }
           if (w.reverify?.event_id) {
             // Keep the backfill's claim on the event before the page's result replaces its state.
             const { data: ev } = await supabase.from("vehicle_events").select("metadata").eq("id", w.reverify.event_id).maybeSingle();
