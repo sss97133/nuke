@@ -91,7 +91,7 @@ export async function settleEnded(supabase: any, supabaseUrl: string, max: numbe
       if (status === 403 || status === 429) { out.stopped = "blocked_by_source"; break; }
       out.read++;
       if (!page.html || !page.html.includes("Car Details")) { out.not_vehicle++; await sleep(delayMs); continue; }
-      const res = await fetch(`${supabaseUrl}/functions/v1/import-pcarmarket-listing`, {
+      const res = await fetch(`${supabaseUrl}/functions/v1/import-pcarmarket-listing`, { // guardrail-allow: raw-fetch (our own function)
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, apikey: key },
         body: JSON.stringify({ url: `${SITE}/auction/${slug}`, html: page.html }),

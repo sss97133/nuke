@@ -640,8 +640,9 @@ async function ingestCcPath(
 
   // Existing fresh bid/result captures run first. Held testimony retries this projection without another admission.
   const episodes = await projectCcEpisodes(supabase, transitions.posts, nativeOf, deadline);
-  // Closed lots: fold held not-sold results into their episodes (own 8 s window; sold lots settle from the sold index).
-  const settled = await settleCcNotSold(supabase, Math.max(deadline, Date.now() + 8_000));
+  // Closed lots: fold held not-sold results into their episodes (sold lots settle from the sold index). Up to 8 s, but
+  // never more than 4 s past the CC deadline, so the PCarMarket bid reads after it keep their < 30 s window.
+  const settled = await settleCcNotSold(supabase, Math.max(deadline, Math.min(Date.now() + 8_000, deadline + 4_000)));
   return { read_at: readAt, bids, episodes, settled, results: { ...results, days: resultsDays } };
 }
 

@@ -7,7 +7,7 @@
  * the house's sold index writer; this fold writes only the other outcome, and only when no sold result exists for the
  * same auction. The house drops an unsold lot from its public index (a lot can still sell days after the close, e.g.
  * auction 95070 closed 12-07 and sold 12-09), so the fold waits 72 h after the close and leaves the price unverified:
- * the high bid is the board's last read, labelled high_bid_unsold, and the outcome cites the observation it came from.
+ * the high bid is the board's last read, labelled high_bid_unsold, and metadata.cc_not_sold cites the observation.
  * A later sold result still settles the row (its writer only skips episodes already 'sold').
  */
 import { writeVehicleEventByKey } from "../_shared/vehicleEventWrite.ts";
@@ -44,11 +44,9 @@ export function ccNotSoldRow(e: Event, results: Observation[], now: number, runI
     vehicle_id: e.vehicle_id, source_platform: PLATFORM, source_listing_id: e.source_listing_id, source_url: e.source_url,
     event_type: "auction", event_status: "unsold",
     price_kind: "high_bid_unsold", price_kind_source: `${WRITER}: sale_result observation ${o.id}`,
-    sale_outcome: "no_sale", sale_outcome_source_url: e.source_url,
-    sale_outcome_evidence: `Collecting Cars sold index (Typesense production_listings, stage sold) did not list auction ${aid} `
-      + `12 h after its close (sale_result observation ${o.id}); unchanged ${Math.round(CC_NOT_SOLD_WAIT_MS / 3_600_000)} h after the close`,
-    sale_outcome_run_id: runId, sale_outcome_observed_at: new Date(now).toISOString(),
-    metadata: { cc_not_sold: { observation_id: o.id, auction_id: aid, basis: f.basis ?? null, final_bid: bid, currency: cur,
+    // No sale_outcome: the sold-index writer does not clear it, so a lot that sells later would carry no_sale on a sold row.
+    metadata: { cc_not_sold: { observation_id: o.id, auction_id: aid, run_id: runId, final_bid: bid, currency: cur,
+      basis: `${f.basis ?? "absent from the house's sold index after the close"}; unchanged ${Math.round(CC_NOT_SOLD_WAIT_MS / 3_600_000)} h after the close`,
       final_bid_read_at: f.final_bid_read_at ?? null, settled_at: new Date(now).toISOString() } },
   };
   if (bid != null && cur) { row.high_bid = bid; row.high_bid_currency = cur; }
@@ -68,26 +66,30 @@ export async function settleCcNotSold(db: any, deadline: number, maxWrites = 15,
       .select("id,vehicle_id,source_url,source_listing_id,event_type,event_status,ended_at,sold_at,identity_check,source_suspect,metadata")
       .eq("source_platform", PLATFORM).eq("event_status", "active").not("source_listing_id", "is", null)
       .lt("ended_at", new Date(now - CC_NOT_SOLD_WAIT_MS).toISOString())
-      .order("ended_at", { ascending: true }).order("id", { ascending: true }).limit(100).abortSignal(signal());
+      .order("ended_at", { ascending: true }).order("id", { ascending: true }).limit(1000).abortSignal(signal());
     if (ev.error) throw Error(`CC result candidates: ${ev.error.message}`);
     const events = (ev.data ?? []) as Event[];
     out.candidates = events.length;
-    if (!events.length) return out;
-    const obs = await db.from("vehicle_observations")
-      .select("id,vehicle_id,source_identifier,source_url,observed_at,structured_data,is_superseded")
-      .eq("source_id", src.data.id).eq("kind", "sale_result").eq("is_superseded", false)
-      .in("vehicle_id", [...new Set(events.map(e => e.vehicle_id))]).limit(1000).abortSignal(signal());
-    if (obs.error || obs.data?.length === 1000) throw Error("CC result observations: bounded read failed");
+    // Read results 100 episodes at a time and stop once the writes are spoken for: rows this fold never writes (a sold
+    // result waiting for its writer, no result, refused) cannot hold the head of the queue.
     let writes = 0;
-    for (const e of events) {
-      const plan = ccNotSoldRow(e, (obs.data ?? []) as Observation[], now, runId);
-      if ("skip" in plan) { out[plan.skip]++; continue; }
-      if (writes >= maxWrites || Date.now() >= deadline - 1000) { out.deferred++; continue; }
-      writes++;
-      const r = await writer(db, plan.row as any, { writer: WRITER, runId, sourceObservedAt: plan.observedAt });
-      if (r.action === "updated" || r.action === "updated_clock_locked") out.settled++;
-      else if (r.action === "inserted") { out.refused++; out.errors.push(`${e.id}: unexpected insert`); }
-      else { out.refused++; out.errors.push(`${e.id}: ${r.action === "skipped" ? r.reason : r.action === "error" ? r.error : r.action}`.slice(0, 200)); }
+    for (let i = 0; i < events.length && writes < maxWrites && Date.now() < deadline - 1500; i += 100) {
+      const chunk = events.slice(i, i + 100);
+      const obs = await db.from("vehicle_observations")
+        .select("id,vehicle_id,source_identifier,source_url,observed_at,structured_data,is_superseded")
+        .eq("source_id", src.data.id).eq("kind", "sale_result").eq("is_superseded", false)
+        .in("vehicle_id", [...new Set(chunk.map(e => e.vehicle_id))]).limit(1000).abortSignal(signal());
+      if (obs.error || obs.data?.length === 1000) throw Error("CC result observations: bounded read failed");
+      for (const e of chunk) {
+        const plan = ccNotSoldRow(e, (obs.data ?? []) as Observation[], now, runId);
+        if ("skip" in plan) { out[plan.skip]++; continue; }
+        if (writes >= maxWrites || Date.now() >= deadline - 1000) { out.deferred++; continue; }
+        writes++;
+        const r = await writer(db, plan.row as any, { writer: WRITER, runId, sourceObservedAt: plan.observedAt, compactMetadataCas: true });
+        if (r.action === "updated" || r.action === "updated_clock_locked") out.settled++;
+        else if (r.action === "inserted") { out.refused++; out.errors.push(`${e.id}: unexpected insert`); }
+        else { out.refused++; out.errors.push(`${e.id}: ${r.action === "skipped" ? r.reason : r.action === "error" ? r.error : r.action}`.slice(0, 200)); }
+      }
     }
   } catch (err) { out.errors.push(String((err as Error).message).slice(0, 200)); }
   out.errors = out.errors.slice(0, 10);

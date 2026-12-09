@@ -19,7 +19,7 @@ Deno.test("a held not-sold result folds into the active episode as unsold, high 
   if ("skip" in plan) throw Error(plan.skip);
   const r = plan.row as any;
   assertEquals([r.event_status, r.price_kind, r.sale_outcome, r.high_bid, r.high_bid_currency, r.source_listing_id],
-    ["unsold", "high_bid_unsold", "no_sale", 22250, "EUR", event.source_listing_id]);
+    ["unsold", "high_bid_unsold", undefined, 22250, "EUR", event.source_listing_id]);
   assertEquals([r.final_price, r.sold_at, r.price_verification, r.ended_at], [undefined, undefined, undefined, undefined]);
   assertEquals(r.metadata.cc_not_sold.observation_id, "obs-ns");
   assertEquals(plan.observedAt, end);
@@ -48,6 +48,6 @@ Deno.test("the fold writes through the keyed episode writer with the result cloc
   try {
     const out = await settleCcNotSold(db, now + 10_000, 15, async (_db: any, row: any, policy: any) => { calls.push([row, policy]); return { action: "updated", id: "ev-1" }; });
     assertEquals([out.candidates, out.settled, out.errors.length], [1, 1, 0]);
-    assertEquals([calls[0][1].writer, calls[0][1].sourceObservedAt], ["sync-live-auctions:cc-result-settle", end]);
+    assertEquals([calls[0][1].writer, calls[0][1].sourceObservedAt, calls[0][1].compactMetadataCas], ["sync-live-auctions:cc-result-settle", end, true]);
   } finally { Date.now = realNow; }
 });
