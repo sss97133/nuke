@@ -62,7 +62,8 @@ END;
 $fn$;
 REVOKE ALL ON FUNCTION public.gooding_settle_enqueue() FROM PUBLIC, anon, authenticated;
 
--- One extract-gooding backfill call for up to p_limit queued lots not tried in the last 12 hours.
+-- One extract-gooding backfill call for up to p_limit queued lots not tried in the last 12 hours; lots still open after
+-- their sale first, then sold lots with no day, then vehicles missing sale_date.
 CREATE OR REPLACE FUNCTION public.gooding_settle_batch(p_limit integer DEFAULT 10)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -76,7 +77,7 @@ BEGIN
   SELECT coalesce(array_agg(source_url), ARRAY[]::text[]) INTO v_urls FROM (
     SELECT source_url FROM public.gooding_settle_queue
     WHERE attempts < 3 AND (attempted_at IS NULL OR attempted_at < now() - interval '12 hours')
-    ORDER BY attempts, added_at, source_url
+    ORDER BY attempts, (reason = 'open_after_sale') DESC, (reason = 'sold_without_day') DESC, added_at, source_url
     LIMIT p_limit
   ) x;
 
