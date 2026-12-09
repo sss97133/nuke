@@ -55,11 +55,70 @@ export async function discoverTargets(supabase: any) {
   return { success: true, sitemap_slugs: slugs.size, known_targets: known.size, added };
 }
 
+/**
+ * Settle lane. A lot landed while open got an event 'active' and a queue row, and the target walk below treats both as
+ * done, so nothing read it again after the close: on 2026-12-09, 104 PCARMARKET episodes were 'active' past their end
+ * (92 of them with a queue row) and 159 more had no end clock after 14 days. This lane re-reads those lots' /results/
+ * page (direct fetch, free, archived) and hands it to the single-lot path, which writes the outcome the page states.
+ * Candidates are bounded (500) and rotated by a 10-minute slot so an unreadable lot (a watch, a sign) never holds the lane.
+ */
+export function settleSlice<T>(rows: T[], max: number, now = Date.now()): T[] {
+  if (!rows.length || max <= 0) return [];
+  const start = (Math.floor(now / 600_000) * max) % rows.length;
+  return [...rows.slice(start), ...rows.slice(0, start)].slice(0, Math.min(max, rows.length));
+}
+
+export async function settleEnded(supabase: any, supabaseUrl: string, max: number, delayMs: number, deadline: number) {
+  const out = { candidates: 0, read: 0, settled: 0, still_open: 0, not_vehicle: 0, failed: 0, stopped: null as string | null, errors: [] as string[] };
+  if (max <= 0) return out;
+  const closedBefore = new Date(Date.now() - 30 * 60_000).toISOString();
+  const landedBefore = new Date(Date.now() - 3 * 86_400_000).toISOString();
+  const { data: rows, error } = await supabase.from("vehicle_events").select("id, source_url")
+    .eq("source_platform", "pcarmarket").eq("event_status", "active")
+    .or(`ended_at.lt.${closedBefore},and(ended_at.is.null,created_at.lt.${landedBefore})`)
+    .order("ended_at", { ascending: true, nullsFirst: false }).order("id", { ascending: true }).limit(500);
+  if (error) { out.errors.push(`settle candidates: ${error.message}`.slice(0, 200)); return out; }
+  out.candidates = rows?.length ?? 0;
+  const key = projectSecretKey()!;
+  for (const ev of settleSlice((rows ?? []) as { id: string; source_url: string }[], max)) {
+    if (Date.now() > deadline) { out.stopped = "time_budget"; break; }
+    const slug = slugOf(ev.source_url);
+    try {
+      const get = (u: string) => archiveFetch(u, { platform: "pcarmarket", useFirecrawl: false, skipCache: true, callerName: "import-pcarmarket-listing", directFetchOptions: { publicOnly: true, timeout: 25_000 } });
+      let page = await get(`${SITE}/results/${bareSlug(slug)}`);
+      if (!page.html || page.statusCode === 404) { await sleep(delayMs); page = await get(`${SITE}/auction/${bareSlug(slug)}`); }
+      const status = page.statusCode ?? 0;
+      if (status === 403 || status === 429) { out.stopped = "blocked_by_source"; break; }
+      out.read++;
+      if (!page.html || !page.html.includes("Car Details")) { out.not_vehicle++; await sleep(delayMs); continue; }
+      const res = await fetch(`${supabaseUrl}/functions/v1/import-pcarmarket-listing`, { // guardrail-allow: raw-fetch (our own function)
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, apikey: key },
+        body: JSON.stringify({ url: `${SITE}/auction/${slug}`, html: page.html }),
+        signal: AbortSignal.timeout(60_000),
+      });
+      const done = await res.json().catch(() => ({}));
+      if (!res.ok || !done.success || done.event_write_error) throw new Error(`import ${res.status}: ${done.event_write_error ?? done.error ?? "failed"}`);
+      const { data: after } = await supabase.from("vehicle_events").select("event_status").eq("id", ev.id).maybeSingle();
+      if (after?.event_status && after.event_status !== "active") out.settled++; else out.still_open++;
+    } catch (err: any) {
+      out.failed++;
+      if (out.errors.length < 5) out.errors.push(`${ev.source_url}: ${String(err?.message || err).slice(0, 200)}`);
+    }
+    await sleep(delayMs);
+  }
+  return out;
+}
+
 export async function batchFromTargets(supabase: any, supabaseUrl: string, body: Record<string, any>) {
   const limit = Math.min(Math.max(Math.floor(Number(body.limit)) || 30, 1), 40);
   const delayMs = Math.max(Math.floor(Number(body.delay_ms)) || 2000, 2000);
   const budgetMs = 110_000;
   const started = Date.now();
+  // Ended lots first, inside the same cron call and its free-fetch throttle: up to 6 a run (36 an hour), at most 45 s.
+  const settle = await settleEnded(supabase, supabaseUrl, Math.min(Math.max(Math.floor(Number(body.settle_limit ?? 6)) || 0, 0), 12),
+    delayMs, started + 45_000);
+  if (settle.stopped === "blocked_by_source") return { success: true, settle, picked: 0, landed: 0, stopped: "blocked_by_source" };
 
   const { data: last } = await supabase
     .from("import_queue").select("raw_data").eq("extractor_version", TARGETS_TAG).contains("raw_data", { lane: "backlog" })
@@ -145,7 +204,7 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, body:
     }
     await sleep(delayMs);
   }
-  return { success: true, cursor, ...results };
+  return { success: true, cursor, settle, ...results };
 }
 
 /** reparse_retained worker: re-run the current parser on the retained capture (no fetch). */
