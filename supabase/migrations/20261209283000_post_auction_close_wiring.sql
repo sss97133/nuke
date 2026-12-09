@@ -13,8 +13,6 @@
 -- This migration (no bulk rewrite of existing rows):
 --   0. arbitrate_vehicle_pulse: a closed, unsold auction reads mode 'ended' / 'High Bid' (it read
 --      'sold' / 'Asking'), and live_bid is cleared once the pulse is not live.
---   1. vehicle_events trigger: re-arbitrates an EXISTING vehicle_pulse row when an auction or
---      listing event's status / end / sale fields change. It never creates pulse rows.
 --   2. post_auction_close_sweep_v1(): every 5 minutes, (a) re-arbitrates pulse rows still live
 --      15+ minutes past ends_at, (b) closes owner listing_exports whose lot has a terminal
 --      auction_events outcome (sold -> 'sold', anything else -> 'expired'), recording the
@@ -117,30 +115,9 @@ begin
 end;
 $function$;
 
--- 1. Pulse re-arbitration on event change -------------------------------------------------
-CREATE OR REPLACE FUNCTION public.vehicle_events_rearbitrate_pulse()
- RETURNS trigger
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public'
-AS $function$
-BEGIN
-  IF NEW.vehicle_id IS NULL OR NEW.event_type NOT IN ('auction', 'listing') THEN
-    RETURN NULL;
-  END IF;
-  -- Only vehicles that already carry a pulse row; this trigger never seeds one.
-  IF EXISTS (SELECT 1 FROM public.vehicle_pulse p WHERE p.vehicle_id = NEW.vehicle_id) THEN
-    PERFORM public.arbitrate_vehicle_pulse(NEW.vehicle_id);
-  END IF;
-  RETURN NULL;
-END;
-$function$;
-
-DROP TRIGGER IF EXISTS vehicle_events_rearbitrate_pulse ON public.vehicle_events;
-CREATE TRIGGER vehicle_events_rearbitrate_pulse
-  AFTER INSERT OR UPDATE OF event_status, ended_at, sold_at, current_price, final_price
-  ON public.vehicle_events
-  FOR EACH ROW EXECUTE FUNCTION public.vehicle_events_rearbitrate_pulse();
+-- 1. (deferred) A vehicle_events trigger that re-arbitrates on event change is NOT in this migration:
+--    vehicle_events is a hot ingest table and the DDL lock timed out in rehearsal. The 5-minute sweep below
+--    covers the same ground; the trigger ships separately in a quiet moment.
 
 -- 2. Close sweep -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.post_auction_close_runs (

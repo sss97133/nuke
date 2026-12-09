@@ -1,8 +1,6 @@
 -- Down for 20261209283000_post_auction_close_wiring.sql. Keeps run/backup tables (receipts are history).
 BEGIN;
 SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'post-auction-close-sweep';
-DROP TRIGGER IF EXISTS vehicle_events_rearbitrate_pulse ON public.vehicle_events;
-DROP FUNCTION IF EXISTS public.vehicle_events_rearbitrate_pulse();
 DROP FUNCTION IF EXISTS public.post_auction_close_sweep_v1(integer);
 DROP FUNCTION IF EXISTS public.post_auction_restate_v1(uuid, uuid, text, text, boolean, text);
 DROP FUNCTION IF EXISTS public.post_auction_restate_revert_v1(text);
