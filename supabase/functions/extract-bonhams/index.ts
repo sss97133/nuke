@@ -1486,7 +1486,9 @@ async function saveVehicle(
       event_type: "auction",
       source_url: extracted.url,
       source_listing_id: extracted.event_key || listingUrlKey || extracted.lot_number || extracted.sale_id,
-      event_status: extracted.auction_status === "sold" ? "sold" : (extracted.auction_status === "upcoming" ? (opts.fast ? "upcoming" : "active") : "ended"),
+      // Bought in reads unsold (the house's stated result); withdrawn, or a lot past its sale with no stated result, reads ended.
+      event_status: extracted.auction_status === "sold" ? "sold" : extracted.auction_status === "unsold" ? "unsold"
+        : (extracted.auction_status === "upcoming" ? (opts.fast ? "upcoming" : "active") : "ended"),
       ended_at: extracted.sale_date,
       final_price: extracted.sale_price,
       starting_price: extracted.estimate_low,
