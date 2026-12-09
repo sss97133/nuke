@@ -775,6 +775,10 @@ async function saveToDatabase(
                      extracted.auction_status === 'not_sold' ? 'reserve_not_met' :
                      extracted.auction_status === 'withdrawn' ? 'no_sale' : null,
     auction_end_date: extracted.auction_date,
+    // The market's dated views read vehicles.sale_date (with bat_sale_date); without it a Broad Arrow sale was counted but never
+    // dated: 1,575 of 1,662 sold Broad Arrow vehicles had no sale_date on 2026-12-09. Same rule as extract-mecum.
+    sale_date: extracted.auction_status === 'sold' && extracted.auction_date && /^\d{4}-\d{2}-\d{2}/.test(extracted.auction_date)
+      ? extracted.auction_date.slice(0, 10) : null,
     listing_url: extracted.url,
     discovery_url: extracted.url,
     discovery_source: 'broad_arrow',
@@ -1395,6 +1399,31 @@ if (import.meta.main) Deno.serve(async (req) => {
           settling++;
         }
       }
+      // Then date: a sold Broad Arrow vehicle with no sale_date is re-read (replay) so the lot page and the sale's day write it.
+      // Its stored auction_end_date stands in when no page names the day. Same one-day wait as settling.
+      let dating = 0;
+      if (!forced.length && body.backfill_dates !== false && picked.length < batchLimit) {
+        const { data: undated, error: uErr } = await supabase.from('vehicles').select('listing_url, auction_end_date')
+          .eq('discovery_source', 'broad_arrow').eq('sale_status', 'sold').is('sale_date', null).is('deleted_at', null)
+          .like('listing_url', 'https://www.broadarrowauctions.com/vehicles/%')
+          .order('auction_end_date', { ascending: false, nullsFirst: false }).limit(60);
+        if (uErr) throw new Error(`vehicles undated read: ${uErr.message}`);
+        const rows = (undated ?? []) as { listing_url: string; auction_end_date: string | null }[];
+        const recent = new Set<string>();
+        const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+        for (let i = 0; i < rows.length; i += 40) {
+          const { data: q, error: qErr } = await supabase.from('import_queue').select('listing_url')
+            .in('listing_url', rows.slice(i, i + 40).map((r) => r.listing_url)).gt('processed_at', dayAgo);
+          if (qErr) throw new Error(`import_queue recent read: ${qErr.message}`);
+          for (const r of q ?? []) recent.add((r as { listing_url: string }).listing_url);
+        }
+        for (const r of rows) {
+          if (picked.length >= batchLimit) break;
+          if (recent.has(r.listing_url) || picked.some((p) => p.listing_url === r.listing_url)) continue;
+          picked.push({ id: null, listing_url: r.listing_url, known_day: r.auction_end_date ? r.auction_end_date.slice(0, 10) : null });
+          dating++;
+        }
+      }
       for (let page = 0; page < 10 && !forced.length && picked.length < batchLimit; page++) {
         const { data: targets, error: tErr } = await supabase.from('source_targets').select('id, listing_url').eq('source_slug', 'broad-arrow').gt('id', cursor).order('id', { ascending: true }).limit(200);
         if (tErr) throw tErr;
@@ -1421,7 +1450,7 @@ if (import.meta.main) Deno.serve(async (req) => {
         for (const t of targets) if (picked.length < batchLimit && !doneUrls.has(t.listing_url) && !doneKeys.has(normalizeListingUrlKey(t.listing_url) ?? t.listing_url)) picked.push(t);
       }
 
-      const res = { picked: picked.length, settling, landed: 0, created: 0, updated: 0, sold: 0, not_sold: 0, unknown_result: 0, gone: 0, failed: 0, claim_skipped: 0, stopped: null as string | null, errors: [] as string[] };
+      const res = { picked: picked.length, settling, dating, landed: 0, created: 0, updated: 0, sold: 0, not_sold: 0, unknown_result: 0, gone: 0, failed: 0, claim_skipped: 0, stopped: null as string | null, errors: [] as string[] };
       const saleDays = new Map<string, { starts_on: string | null; ends_on: string | null }>();
       const pastCache: { html?: string | null } = {};
       let streak = 0;
