@@ -190,3 +190,13 @@ wordmark 0.36 against the Cardog drawing); Subaru and Dodge site headers (letter
 Volkswagen 2019 roundel (0.847 at 2x header size); BMW roundel on 2006-07 brochures (0.78-0.84); GMC (site header is the
 chrome badge); Lamborghini (site header is the shield only); Nissan 2010s (one clean 2015 document; covers show the
 chrome badge at 0.81-0.85, margin under 0.10). The Cardog Nissan wordmark is the pre-2020 lettering, not the 2020 logo.
+
+
+### Batch 2 (2026-12-09)
+
+Same method as batch 1. The Honda range continues 2002-2009 and the Ram range is a separate earlier span (2012-2020 not found).
+
+| Local artwork | Source | License | Evidenced model years |
+| --- | --- | --- | --- |
+| honda-wordmark.svg (existing) | [Honda Wordmark.svg](https://github.com/cardog-ai/icons/blob/05c4001e83a0/core/optimized/Honda%20Wordmark.svg) | MIT | 2010-2022 |
+| ram-wordmark-2009-commons.svg | [Ram_Trucks_2009_wordmark.svg](https://commons.wikimedia.org/wiki/File:Ram_Trucks_2009_wordmark.svg) | Public domain (Commons) | 2010-2011 |

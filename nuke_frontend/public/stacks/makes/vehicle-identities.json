@@ -1446,5 +1446,187 @@
       "capHeight": 1,
       "baseline": 0
     }
+  },
+  {
+    "make": "Honda",
+    "models": [],
+    "years": [
+      2010,
+      2022
+    ],
+    "role": "make",
+    "file": "honda-wordmark.svg",
+    "viewport": "1.55 1.14 411.06 49.91",
+    "width": 99,
+    "height": 12,
+    "sourceWidth": 414.171206,
+    "sourceHeight": 52.277206,
+    "source": "https://github.com/cardog-ai/icons/blob/05c4001e83a0/core/optimized/Honda%20Wordmark.svg",
+    "sourceAsset": "https://raw.githubusercontent.com/cardog-ai/icons/05c4001e83a0/core/optimized/Honda%20Wordmark.svg",
+    "license": "MIT (CARDOG-LICENSE.txt)",
+    "evidence": "https://archive.org/details/2010-Honda-Odyssey-brochure",
+    "evidenceDocuments": [
+      {
+        "year": 2010,
+        "url": "https://archive.org/details/2010-Honda-Odyssey-brochure",
+        "page": 16,
+        "document": "Honda Odyssey brochure (2010), archive date 2009",
+        "iou": 0.902,
+        "control": "Coustard Black 0.673"
+      },
+      {
+        "year": 2011,
+        "url": "https://archive.org/details/honda-accord-car-brochure-2011",
+        "page": 9,
+        "document": "Honda Accord brochure (2011)",
+        "iou": 0.957,
+        "control": "Tangerine Bold 0.179"
+      },
+      {
+        "year": 2012,
+        "url": "https://archive.org/details/honda-fit-car-brochure-2012",
+        "page": 17,
+        "document": "Honda Fit brochure (2012)",
+        "iou": 0.922,
+        "control": "Tangerine Bold 0.177"
+      },
+      {
+        "year": 2017,
+        "url": "https://archive.org/details/Honda-Fit-2017-brochure",
+        "page": 1,
+        "document": "Honda Fit brochure (2017)",
+        "iou": 0.928,
+        "control": "Tangerine Bold 0.179"
+      },
+      {
+        "year": 2017,
+        "url": "https://archive.org/details/honda-accord-car-brochure-2017",
+        "page": 1,
+        "document": "Honda Accord brochure (2017)",
+        "iou": 0.92,
+        "control": "Tangerine Bold 0.178"
+      },
+      {
+        "year": 2018,
+        "url": "https://archive.org/details/honda-cr-v-car-brochure-2018",
+        "page": 1,
+        "document": "Honda CR-V brochure (2018)",
+        "iou": 0.933,
+        "control": "Tangerine Bold 0.181"
+      },
+      {
+        "year": 2018,
+        "url": "https://archive.org/details/Honda-Accord-brochure-2018",
+        "page": 1,
+        "document": "Honda Accord brochure (2018)",
+        "iou": 0.874,
+        "control": "Coustard Black 0.655"
+      },
+      {
+        "year": 2019,
+        "url": "https://archive.org/details/honda-city-car-brochure-2019",
+        "page": 1,
+        "document": "Honda City brochure (2019)",
+        "iou": 0.933,
+        "control": "Tangerine Bold 0.179"
+      },
+      {
+        "year": 2020,
+        "url": "https://archive.org/details/honda-us-range-brochure-2020",
+        "page": 1,
+        "document": "Honda US range brochure (2020), archive date 2019",
+        "iou": 0.915,
+        "control": "Tangerine Bold 0.177"
+      },
+      {
+        "year": 2021,
+        "url": "https://archive.org/details/honda-civic-car-brochure-2021",
+        "page": 1,
+        "document": "Honda Civic brochure (2021)",
+        "iou": 0.954,
+        "control": "Tangerine Bold 0.179"
+      },
+      {
+        "year": 2022,
+        "url": "https://archive.org/details/honda-cr-v-dealer-accessory-brochure-2022",
+        "page": 2,
+        "document": "Honda CR-V dealer accessory brochure (2022), dated 2022-03",
+        "iou": 0.935,
+        "control": "Tangerine Bold 0.175"
+      }
+    ],
+    "notes": "Continues the 2002-2009 range: the serif HONDA corporate lettering as printed in dated Honda brochures 2010-2022 (ink IoU 0.87-0.96; overlays inspected). Best bold system font within the aspect stays at or below 0.67 (Coustard Black), margin >= 0.22. The 2013-2016 brochures checked show only the H emblem, so the largest gap between documents is 2012-2017. Nothing after 2022 was found.",
+    "retrievedAt": "2026-12-09",
+    "attribution": "Honda trademarks belong to Honda Motor Co., Ltd. Reference artwork identifies the recorded vehicle; it does not establish which physical badge is installed.",
+    "sourceSha256Base64": "SESAQF6TxCs1QwBJpe/I2z5bKbJunmbepoXflosNVto=",
+    "localSha256Base64": "4Rcobfut5+AH281VVOAQcqFt3YiFFbcpHaDIlu2YcE8=",
+    "tone": "monochrome",
+    "textScale": {
+      "capHeight": 1,
+      "baseline": 0
+    }
+  },
+  {
+    "make": "Ram",
+    "models": [],
+    "years": [
+      2010,
+      2011
+    ],
+    "role": "make",
+    "file": "ram-wordmark-2009-commons.svg",
+    "viewport": "0.00 0.00 85.09 12.61",
+    "width": 81,
+    "height": 12,
+    "sourceWidth": 85.089996,
+    "sourceHeight": 12.620624,
+    "source": "https://commons.wikimedia.org/wiki/File:Ram_Trucks_2009_wordmark.svg",
+    "sourceAsset": "https://upload.wikimedia.org/wikipedia/commons/5/58/Ram_Trucks_2009_wordmark.svg",
+    "license": "Public domain (Wikimedia Commons; author FCA US LLC); trademark",
+    "evidence": "https://archive.org/details/2010-Ram-1500-brochure",
+    "evidenceDocuments": [
+      {
+        "year": 2010,
+        "url": "https://archive.org/details/2010-Ram-1500-brochure",
+        "page": 1,
+        "document": "Ram 1500 brochure (2010)",
+        "iou": 0.923,
+        "control": "no system font reaches the 6.7:1 extended block"
+      },
+      {
+        "year": 2010,
+        "url": "https://archive.org/details/2010-Ram-HD-brochure",
+        "page": 1,
+        "document": "Ram Heavy Duty brochure (2010)",
+        "iou": 0.868,
+        "control": "no candidate"
+      },
+      {
+        "year": 2011,
+        "url": "https://archive.org/details/2011-Ram-1500-Outdoorsman-brochure",
+        "page": 1,
+        "document": "Ram 1500 Outdoorsman brochure (2011)",
+        "iou": 0.92,
+        "control": "no candidate"
+      },
+      {
+        "year": 2011,
+        "url": "https://archive.org/details/dodge-ram-1500-truck-brochure-2011",
+        "page": 26,
+        "document": "Ram 1500 brochure (2011), back page",
+        "iou": 0.909,
+        "control": "no candidate"
+      }
+    ],
+    "notes": "The 2009 RAM wordmark on the first Ram-brand brochures, 2010-2011 (ink IoU 0.87-0.92). 2012-2020 Ram brochures were not found in the archive sweep, so this range and the 2021-2025 site-evidenced range are not joined.",
+    "retrievedAt": "2026-12-09",
+    "attribution": "Ram trademarks belong to FCA US LLC (Stellantis). Reference artwork identifies the recorded vehicle; it does not establish which physical badge is installed.",
+    "sourceSha256Base64": "fF/rob5w12V5Nx3USHrfdmgwBTeZ2A0LOJnkGqY52xQ=",
+    "localSha256Base64": "fF/rob5w12V5Nx3USHrfdmgwBTeZ2A0LOJnkGqY52xQ=",
+    "tone": "monochrome",
+    "textScale": {
+      "capHeight": 1,
+      "baseline": 0
+    }
   }
 ]
