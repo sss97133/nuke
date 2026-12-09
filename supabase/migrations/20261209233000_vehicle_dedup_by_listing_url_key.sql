@@ -108,7 +108,7 @@ END $$;
 SELECT cron.alter_job(
   job_id := j.jobid,
   schedule := '35 */3 * * *',
-  command := $c$SET statement_timeout = '5min'; SET lock_timeout = '5s'; SELECT public.run_vehicle_dedup_batch(300)$c$,
+  command := $c$SET client_min_messages = error; SET statement_timeout = '5min'; SET lock_timeout = '5s'; SELECT public.run_vehicle_dedup_batch(300)$c$,
   active := true
 )
 FROM cron.job j
