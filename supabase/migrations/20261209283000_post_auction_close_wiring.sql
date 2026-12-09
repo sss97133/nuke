@@ -26,7 +26,7 @@
 --   4. post_auction_restate_v1 / post_auction_restate_revert_v1: versioned, revert-by-run
 --      producer that restates one owner-held vehicle after a no-sale (backup first). Created
 --      here, NOT run here.
--- Down: 20261209270000_post_auction_close_wiring_down.sql
+-- Down: 20261209283000_post_auction_close_wiring_down.sql
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -153,7 +153,7 @@ ALTER TABLE public.post_auction_close_runs ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.post_auction_close_runs FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.post_auction_close_runs TO service_role;
 COMMENT ON TABLE public.post_auction_close_runs IS
-  'One tick of post_auction_close_sweep_v1: pulse rows re-arbitrated, exports closed, owner next-state questions opened. 20261209270000.';
+  'One tick of post_auction_close_sweep_v1: pulse rows re-arbitrated, exports closed, owner next-state questions opened. 20261209283000.';
 
 CREATE OR REPLACE FUNCTION public.post_auction_close_sweep_v1(p_limit integer DEFAULT 200)
  RETURNS jsonb
@@ -363,7 +363,7 @@ ALTER TABLE public.post_auction_restate_backup ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.post_auction_restate_runs, public.post_auction_restate_backup FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.post_auction_restate_runs, public.post_auction_restate_backup TO service_role;
 COMMENT ON TABLE public.post_auction_restate_runs IS
-  'One run of post_auction_restate_v1. Revert with post_auction_restate_revert_v1(run_id). 20261209270000.';
+  'One run of post_auction_restate_v1. Revert with post_auction_restate_revert_v1(run_id). 20261209283000.';
 
 -- p_state: 'for_sale' (still available after a no-sale) or 'not_for_sale' (kept / withdrawn).
 -- p_basis: where the owner said it (e.g. 'owner_statement:chat:2026-12-08'); required.
