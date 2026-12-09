@@ -88,7 +88,7 @@ RETURNS text LANGUAGE sql STABLE SET search_path = public AS $fn$
     WHEN e.confidence IS NULL OR e.confidence < coalesce((SELECT value::numeric FROM public.pricing_config WHERE key = 'deal_min_confidence'), 0.35) THEN 'low_confidence'
     WHEN e.value_channel_low IS NULL OR v.asking_price >= e.value_channel_low THEN 'not_below_pessimistic_low'
     WHEN coalesce(v.listing_updated_at, v.created_at) < now() - interval '30 days' THEN 'stale_listing'
-    WHEN (v.mileage < 1000 AND v.year < extract(year FROM now()) - 2) OR v.mileage IN (11111, 111111, 99999, 999999, 123456, 12345) THEN 'placeholder_mileage'
+    WHEN (v.mileage <= 1000 AND v.year < extract(year FROM now()) - 2) OR v.mileage IN (11111, 111111, 99999, 999999, 123456, 12345) THEN 'placeholder_mileage'
     WHEN v.asking_price < 0.2 * e.value_channel THEN 'implausible_ask'
     WHEN coalesce((e.terms->'evidence'->>'n_photos')::int, 0) < 3 THEN 'few_photos'
     WHEN jsonb_typeof(e.terms->'text') = 'object' AND (e.terms->'text') ?| ARRAY['nonrun', 'project_d', 'project_t', 'tmu'] THEN 'project_or_nonrunning'
