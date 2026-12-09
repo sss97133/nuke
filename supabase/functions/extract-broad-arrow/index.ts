@@ -43,7 +43,7 @@ import { archiveFetch } from '../_shared/archiveFetch.ts';
 import { fillOnlyIdentity, identityConflict } from '../_shared/identityMatch.ts';
 import { recordRevision } from '../_shared/revision.ts';
 import { type Odometer, odometerColumns, toMiles, unitFromText } from '../_shared/odometer.ts';
-import { parseEventPage, parseListingCards, type RosterCard } from './roster.ts';
+import { eventPageUrl, parseEventPage, parseListingCards, type RosterCard } from './roster.ts';
 import { estimateCurrency, galleryImageId, isVinClash, parseLotPage } from './lotPage.ts';
 
 // ============================================================================
@@ -721,6 +721,13 @@ async function saveToDatabase(
 ): Promise<{ vehicle_id: string; images_saved: number; is_new: boolean }> {
   const listingUrlKey = normalizeListingUrlKey(extracted.url);
 
+  // A result (sold / not sold) cannot be dated after tomorrow: such a date is a misread, so it is kept as text in the metadata
+  // and not written as the sale's date (the market reads sale dates; two SBX rows dated 2028 and 2034 showed the cost).
+  if (extracted.auction_date && (extracted.auction_status === 'sold' || extracted.auction_status === 'not_sold')
+      && Date.parse(`${extracted.auction_date.slice(0, 10)}T00:00:00Z`) > Date.now() + 86_400_000) {
+    extracted = { ...extracted, auction_date: null, extra_metadata: { ...(extracted.extra_metadata ?? {}), refused_future_result_date: extracted.auction_date } };
+  }
+
   // Resolve existing vehicle to avoid duplicates
   const { vehicleId: resolvedId } = await resolveExistingVehicleId(supabase, {
     url: extracted.url,
@@ -1255,7 +1262,7 @@ if (import.meta.main) Deno.serve(async (req) => {
       for (const [code, lots] of bySale) {
         const name = lots[0].sale_name ?? code;
         await sleep(CRAWL_DELAY_MS);
-        const ev = await archiveFetch(`https://www.broadarrowauctions.com/events/event/${encodeURIComponent(name.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))}`, {
+        const ev = await archiveFetch(eventPageUrl(name), {
           platform: 'broad_arrow', callerName: 'extract-broad-arrow-roster', useFirecrawl: false, skipCache: true, metadata: { source: 'broad-arrow-roster', sale: code },
         });
         const parsed = ev.html ? parseEventPage(ev.html, name) : { starts_on: null, ends_on: null, days: [], location: null };
@@ -1342,16 +1349,26 @@ if (import.meta.main) Deno.serve(async (req) => {
         cursor = targets[targets.length - 1].id;
         const urls = targets.map((t: { listing_url: string }) => t.listing_url);
         const keys = urls.map((u: string) => normalizeListingUrlKey(u) ?? u);
-        const [{ data: queued }, { data: landed }] = await Promise.all([
-          supabase.from('import_queue').select('listing_url').in('listing_url', urls),
-          supabase.from('vehicle_events').select('source_listing_id').eq('source_platform', 'broad_arrow').in('source_listing_id', keys),
-        ]);
-        const doneUrls = new Set((queued ?? []).map((r: { listing_url: string }) => r.listing_url));
-        const doneKeys = new Set((landed ?? []).map((r: { source_listing_id: string }) => r.source_listing_id));
+        // Read in chunks of 40: 200 lot urls in one .in() filter is a ~20 KB request line that the API refuses, and the error used
+        // to be dropped, so every target looked new. Already-queued lots were then picked, their claim insert hit the unique
+        // listing_url and was skipped, nothing new was inserted, the cursor (the newest queue row) never moved, and the same 12
+        // targets were picked every run from 2026-10-20. A failed read now ends the run instead of passing for "nothing done".
+        const doneUrls = new Set<string>();
+        const doneKeys = new Set<string>();
+        for (let i = 0; i < urls.length; i += 40) {
+          const [q, l] = await Promise.all([
+            supabase.from('import_queue').select('listing_url').in('listing_url', urls.slice(i, i + 40)),
+            supabase.from('vehicle_events').select('source_listing_id').eq('source_platform', 'broad_arrow').in('source_listing_id', keys.slice(i, i + 40)),
+          ]);
+          if (q.error) throw new Error(`import_queue read: ${q.error.message}`);
+          if (l.error) throw new Error(`vehicle_events read: ${l.error.message}`);
+          for (const r of q.data ?? []) doneUrls.add((r as { listing_url: string }).listing_url);
+          for (const r of l.data ?? []) doneKeys.add((r as { source_listing_id: string }).source_listing_id);
+        }
         for (const t of targets) if (picked.length < batchLimit && !doneUrls.has(t.listing_url) && !doneKeys.has(normalizeListingUrlKey(t.listing_url) ?? t.listing_url)) picked.push(t);
       }
 
-      const res = { picked: picked.length, landed: 0, created: 0, updated: 0, sold: 0, not_sold: 0, unknown_result: 0, gone: 0, failed: 0, stopped: null as string | null, errors: [] as string[] };
+      const res = { picked: picked.length, landed: 0, created: 0, updated: 0, sold: 0, not_sold: 0, unknown_result: 0, gone: 0, failed: 0, claim_skipped: 0, stopped: null as string | null, errors: [] as string[] };
       const saleDays = new Map<string, { starts_on: string | null; ends_on: string | null }>();
       let streak = 0;
       for (const t of picked) {
@@ -1362,7 +1379,7 @@ if (import.meta.main) Deno.serve(async (req) => {
           ({ data: row, error: claimErr } = await supabase.from('import_queue').update({ status: 'processing', locked_at: new Date().toISOString() })
             .eq('listing_url', t.listing_url).neq('status', 'processing').select('id').maybeSingle());
         }
-        if (claimErr || !row) continue;
+        if (claimErr || !row) { res.claim_skipped++; if (res.errors.length < 5 && claimErr) res.errors.push(`${t.listing_url}: claim ${claimErr.code ?? ''} ${claimErr.message ?? ''}`.slice(0, 200)); continue; }
         const finish = async (status: string, error?: string, vehicleId?: string) =>
           softWrite('import_queue update', await supabase.from('import_queue').update({ status, error_message: error?.slice(0, 500) ?? null, vehicle_id: vehicleId ?? null, processed_at: new Date().toISOString() }).eq('id', row.id), res.errors);
         try {
@@ -1377,7 +1394,7 @@ if (import.meta.main) Deno.serve(async (req) => {
           let days = lot.saleName ? saleDays.get(lot.saleName) : undefined;
           if (lot.saleName && !days) {
             await sleep(3000);
-            const ev = await archiveFetch(`https://www.broadarrowauctions.com/events/event/${encodeURIComponent(lot.saleName.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))}`, { platform: 'broad_arrow', callerName: 'extract-broad-arrow-targets', useFirecrawl: false, directFetchOptions: { publicOnly: true, timeout: 25_000 } });
+            const ev = await archiveFetch(eventPageUrl(lot.saleName), { platform: 'broad_arrow', callerName: 'extract-broad-arrow-targets', useFirecrawl: false, directFetchOptions: { publicOnly: true, timeout: 25_000 } });
             const parsed = ev.html ? parseEventPage(ev.html, lot.saleName) : { starts_on: null, ends_on: null };
             days = { starts_on: parsed.starts_on, ends_on: parsed.ends_on };
             saleDays.set(lot.saleName, days);

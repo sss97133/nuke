@@ -94,4 +94,14 @@ export function parseEventPage(html: string, saleName: string): RosterEvent {
   return { starts_on: starts, ends_on: ends, days, location: loc ? loc[1].trim() : null };
 }
 
+/**
+ * A sale's event page URL. The site's own links (read from /events on 2026-12-09) join the sale name with its spaces and colons
+ * removed: "Global Icons: Europe Online 2027" -> /events/event/GlobalIconsEuropeOnline2027. The spaced form
+ * (/events/event/The%20Paris%20Auction%202027) now answers 200 with an empty shell, so no run day was ever read from it.
+ */
+export function eventPageUrl(saleName: string): string {
+  const compact = saleName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\s:]+/g, '');
+  return `https://www.broadarrowauctions.com/events/event/${encodeURIComponent(compact).replace(/%27/g, "'")}`;
+}
+
 export { money };

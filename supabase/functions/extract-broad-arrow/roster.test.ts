@@ -42,3 +42,11 @@ Offered Without Reserve
   const [c] = parseListingCards(zurich);
   equal([c.estimate_low, c.estimate_high, c.currency], [5500000, 7500000, 'CHF']);
 });
+
+Deno.test('an event page url joins the sale name the way the site links it', async () => {
+  const { eventPageUrl } = await import('./roster.ts');
+  equal(eventPageUrl('The Paris Auction 2027'), 'https://www.broadarrowauctions.com/events/event/TheParisAuction2027');
+  equal(eventPageUrl('Global Icons: Europe Online 2027'), 'https://www.broadarrowauctions.com/events/event/GlobalIconsEuropeOnline2027');
+  equal(eventPageUrl("The Concorso d'Eleganza Villa d'Este Auction 2027"), "https://www.broadarrowauctions.com/events/event/TheConcorsod'EleganzaVillad'EsteAuction2027");
+  equal(eventPageUrl('The Zürich Auction 2026'), 'https://www.broadarrowauctions.com/events/event/TheZurichAuction2026');
+});
