@@ -64,6 +64,10 @@
     "capture_set_members": {
       "reason": "Membership edge, one row per (capture-set candidate, photo): candidate_id -> capture_set_candidates, image_id -> vehicle_images. The keyed form of capture_set_candidates.image_ids (20261126151500). Stores no reading.",
       "approved": "Owner (Skylar), 2026-11-25, in the lead Claude Code session, asked to approve this table: \"why are u asking me about one table id expect you dont have to ask approval. we need so much data expansion\". No schema_proposals row was filed."
+    },
+    "condition_findings": {
+      "reason": "Append-only photo condition readings from the on-device CLIP pass (open_clip ViT-B-32, CPU, $0) for pricing layer 2; one row per photo per run, rolled up into vehicle_condition_index (migration 20261209210000).",
+      "approved": "Owner (Skylar), 2026-12-02, answer to the approval card relayed in his chat: approved the condition_findings table and a free on-device CLIP condition pass under his photo rule ($0 only, no paid API). No schema_proposals row was filed."
     }
   },
   "functions": {},
@@ -75,6 +79,10 @@
     "scripts/card-art/detect-vehicle-frame.py": {
       "reason": "Frame geometry for the trading card's art gate: vehicle box, people present, shot type and pixel size of a photo, written to the existing vehicle_images row (bbox, which was reserved, plus the columns of migration 20261208215000). No new table, no prompt vocabulary; one open detector (YOLOv8n ONNX) on CPU, no metered key, never the BYOK loop.",
       "approved": "Owner (Skylar), 2026-12-08, relayed by Grok Bot: asked for per-photo analysis data for the art gate (vehicle bbox, view class, shot type, people_present, pixel size, provenance) on vehicle_images, populated by \"a cheap, batched backfill using an open segmentation or detection model on the box\"; heads-up given in chat. No schema_proposals row was filed."
+    },
+    "scripts/pricing/clip_condition_pass.py": {
+      "reason": "On-device CLIP condition pass for pricing layer 2 (open_clip ViT-B-32 on CPU, $0, no metered key). Writes INSERT batches for public.condition_findings; never calls a paid API.",
+      "approved": "Owner (Skylar), 2026-12-02, answer to the approval card relayed in his chat: approved the condition_findings table and a free on-device CLIP condition pass ($0 only). No schema_proposals row was filed."
     }
   }
 }
