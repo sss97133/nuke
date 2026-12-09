@@ -908,7 +908,7 @@ Deno.serve(async (req) => {
       }
       const lander: Record<string, unknown>[] = [];
       for (let i = 0; i < lots.length; i += 50) {
-        const landRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/extract-bonhams`, {
+        const landRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/extract-bonhams`, { // guardrail-allow: raw-fetch (own lander, not a page)
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: req.headers.get("authorization") ?? "" },
           body: JSON.stringify({ action: "land_lots", lots: lots.slice(i, i + 50), observed_at: observedAt }),
