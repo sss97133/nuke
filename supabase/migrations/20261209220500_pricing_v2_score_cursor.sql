@@ -19,9 +19,13 @@
 -- BUILD. The index is built CONCURRENTLY on deploy (psql -f, autocommit), as the 2026-12-08 index migrations are. It also drops
 -- idx_vehicles_pricing_v2_queue, an invalid leftover of a first attempt that timed out at the MCP's 10 s limit.
 SET statement_timeout = '20min';
-SET lock_timeout = '10s';
+-- CONCURRENTLY waits for every older transaction to finish; lock_timeout applies to those waits and cancelled the first deploy
+-- (2m15s in, psql line 27, with the index left invalid), so no lock timeout for the build. An invalid copy of this index from that
+-- attempt is dropped first so IF NOT EXISTS cannot keep it.
+SET lock_timeout = 0;
 
 DROP INDEX CONCURRENTLY IF EXISTS public.idx_vehicles_pricing_v2_queue;
+DROP INDEX CONCURRENTLY IF EXISTS public.idx_vehicles_pricing_v2_cursor;
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_vehicles_pricing_v2_cursor ON public.vehicles
   ((coalesce(is_for_sale OR sale_status = 'for_sale', false)), updated_at DESC, id DESC)
   WHERE deleted_at IS NULL AND year IS NOT NULL AND updated_at IS NOT NULL;
