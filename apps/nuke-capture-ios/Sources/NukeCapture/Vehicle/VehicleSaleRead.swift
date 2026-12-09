@@ -467,8 +467,7 @@ enum VehicleSaleRules {
         }
     }
 
-    /// The rule behind the verdict: which rung decides (its minimum from the reader's rung) and each verdict's
-    /// range in the rules table's own words. With no rules read, only the rule id the read cites.
+    /// The rule behind the verdict and the ranges supplied by the rule reader.
     static func ruleLines(_ read: VehicleSaleRead, rules: [SaleVerdictRule]) -> [String] {
         var lines: [String] = []
         let minN = (read.rungs.first(where: \.decides) ?? read.rungs.first)?.minN
@@ -479,8 +478,27 @@ enum VehicleSaleRules {
             return "\(words): \(note)."
         }
         if !ranges.isEmpty { lines.append(contentsOf: ranges) }
-        else if let id = NukeDisplay.text(read.verdict?.ruleId) { lines.append("Rule \(id).") }
+        else if ruleIdentifier(read) != nil { lines.append("The verdict's detailed ranges are unavailable.") }
         return lines
+    }
+
+    static func ruleIdentifier(_ read: VehicleSaleRead) -> String? {
+        NukeDisplay.text(read.verdict?.ruleId)
+    }
+
+    static func rungTitle(_ rung: VehicleSaleRead.Rung) -> String {
+        if let label = NukeDisplay.text(rung.label), label != rung.rungKey { return label }
+        switch rung.rungKey {
+        case "year_variant_gearbox": return "Same model year, variant and gearbox"
+        case "year_variant": return "Same model year and variant"
+        case "year_gearbox": return "Same model year and gearbox"
+        case "year": return "Same model year"
+        case "span_variant_gearbox": return "Nearby model years, same variant and gearbox"
+        case "span_variant": return "Nearby model years, same variant"
+        case "span": return "Nearby model years"
+        case "family": return "All model years in the family"
+        default: return rung.rank.map { "Comparison group \($0)" } ?? "Comparison group"
+        }
     }
 
     /// How many rows to ask the members reader for, and what to say when it cannot return them all.
@@ -695,6 +713,11 @@ struct VehicleSaleReadSheet: View {
                     ForEach(Array(VehicleSaleRules.ruleLines(read, rules: rules).enumerated()), id: \.offset) { _, line in
                         Text(line).font(.callout)
                     }
+                    if let identifier = VehicleSaleRules.ruleIdentifier(read) {
+                        DisclosureGroup("Technical details") {
+                            LabeledContent("Rule identifier", value: identifier)
+                        }
+                    }
                 }
             }
             .navigationTitle("Like sales")
@@ -708,7 +731,7 @@ struct VehicleSaleReadSheet: View {
     private func rungLabel(_ rung: VehicleSaleRead.Rung) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(rung.label ?? rung.rungKey).font(.body.weight(rung.decides ? .semibold : .regular))
+                Text(VehicleSaleRules.rungTitle(rung)).font(.body.weight(rung.decides ? .semibold : .regular))
                 if rung.decides {
                     Text("decides").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -768,8 +791,11 @@ struct VehicleSaleRungSales: View {
                     Text(short)
                 }
             }
+            DisclosureGroup("Technical details") {
+                LabeledContent("Comparison group identifier", value: rung.rungKey)
+            }
         }
-        .navigationTitle(rung.label ?? rung.rungKey)
+        .navigationTitle(VehicleSaleRules.rungTitle(rung))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: window) { await load() }
     }

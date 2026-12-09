@@ -56,62 +56,87 @@ struct CardPrintCredit: Decodable {
     }
 }
 
-/// The six 63 × 88 face drawings keep their proportions above the publisher strip.
+/// The slab: a clear holder around the card, the publisher's label at its top (where a grader puts theirs), and the
+/// 63 × 88 face drawing below it, which keeps its proportions in whatever room the glass leaves.
 struct CardImprintLayout {
     let size: CGSize
     static func stripHeight(width: CGFloat) -> CGFloat { min(24, max(17, width * 0.051)) }
     var stripHeight: CGFloat { Self.stripHeight(width: size.width) }
-    var faceWidth: CGFloat { min(size.width, max(0, size.height - stripHeight) * 63 / 88) }
+    /// The glass around the card.
+    var rim: CGFloat { size.width * 0.022 }
+    /// Glass between the label and the card.
+    var gap: CGFloat { rim * 0.6 }
+    var labelWidth: CGFloat { max(0, size.width - 2 * rim) }
+    var faceWidth: CGFloat {
+        max(0, min(size.width - 2 * rim, (size.height - stripHeight - gap - 2 * rim) * 63 / 88))
+    }
+    /// Where the face's top edge sits in the slab.
+    var faceTop: CGFloat { rim + stripHeight + gap }
+    /// Concentric with the card's own 3.2 mm corner.
+    var slabRadius: CGFloat { faceWidth * 3.2 / 63 + rim }
 
     func box(for layer: CardFrameLayer) -> CGRect {
         if layer.zone_key == "imprint" {
-            // The registry's footer is the final 3.2 mm on the 88 mm sheet.
-            let x = size.width / 63, y = stripHeight / 3.2
-            return CGRect(x: layer.x_mm * x, y: size.height - stripHeight + (layer.y_mm - 84.8) * y,
+            // The registry's footer is the final 3.2 mm on the 88 mm sheet; the label now sits at the top of the slab.
+            let x = labelWidth / 63, y = stripHeight / 3.2
+            return CGRect(x: rim + layer.x_mm * x, y: rim + (layer.y_mm - 84.8) * y,
                           width: layer.w_mm * x, height: layer.h_mm * y)
         }
         let unit = faceWidth / 63
-        return CGRect(x: (size.width - faceWidth) / 2 + layer.x_mm * unit, y: layer.y_mm * unit,
+        return CGRect(x: (size.width - faceWidth) / 2 + layer.x_mm * unit, y: faceTop + layer.y_mm * unit,
                       width: layer.w_mm * unit, height: layer.h_mm * unit)
     }
 }
 
-/// The publisher's die-struck wordmark and its credit occupy their own strip of stock.
+/// The clear holder: Liquid Glass with one highlight edge. The glass is the only surface; its depth is the material's.
+struct CardSlab: View {
+    let radius: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack {
+            if #available(iOS 26, *) {
+                Color.clear.glassEffect(Glass.clear, in: shape)
+            } else {
+                shape.fill(.ultraThinMaterial)
+            }
+            shape.fill(LinearGradient(colors: [.white.opacity(0.10), .clear], startPoint: .top, endPoint: .center))
+            shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.08), .white.opacity(0.28)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.75)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The publisher's label at the top of the slab: the die-struck mark and one short line, printed straight on the glass.
 struct CardImprintStrip: View {
     let width: CGFloat
+    let height: CGFloat
     let notice: String
     let hasPrintRecord: Bool
 
     var body: some View {
         let label = hasPrintRecord ? "Linked print" : "Digital design"
-        let h = CardImprintLayout.stripHeight(width: width)
-        let markHeight = h * 0.73
-        HStack(spacing: 5) {
+        let markHeight = height * 0.73
+        HStack(spacing: 6) {
             HStack(spacing: 2) {
-                PublisherDie().fill(CardInk.black)
+                PublisherDie()
                     .frame(width: markHeight * 0.76, height: markHeight * 0.65)
                 Text(verbatim: "NUKE")
                     .font(.system(size: markHeight * 0.71, weight: .black).width(.expanded).italic())
                     .tracking(-0.7)
-                    .foregroundStyle(CardInk.black)
             }
-            .padding(.horizontal, 4)
-            .frame(height: markHeight)
-            .background(CardMetal.silver.sheen, in: ChamferShape(cut: 3))
-            .overlay { ChamferShape(cut: 3).strokeBorder(CardInk.silverHi.opacity(0.9), lineWidth: 0.7) }
+            .foregroundStyle(.primary)
             Text(label)
-                .font(.system(size: max(9, h * 0.47), weight: .semibold))
+                .font(.system(size: max(9, height * 0.47), weight: .medium))
+                .foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            if width >= 255 {
-                Text(notice).font(.system(size: max(9, h * 0.47)))
-            }
         }
         .lineLimit(1)
-        .foregroundStyle(CardInk.silverHi)
-        .padding(.horizontal, max(7, width * 0.035))
-        .frame(width: width, height: h)
-        .background(CardInk.black)
-        .overlay(alignment: .top) { Rectangle().fill(CardInk.silverLo).frame(height: 0.6) }
+        .padding(.horizontal, max(5, width * 0.03))
+        .frame(width: width, height: height)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("NUKE, \(label), \(notice)"))
     }
@@ -179,7 +204,8 @@ struct CardImprintDetails: View {
     private func recordLink(_ title: String, _ url: URL) -> some View {
         Link(destination: url) {
             Label(title, systemImage: "arrow.up.right.square")
-                .frame(minHeight: 32, alignment: .leading)
+                .frame(minHeight: NukeSize.minTap, alignment: .leading)
+                .contentShape(Rectangle())
         }
     }
 }

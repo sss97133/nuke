@@ -245,7 +245,8 @@ private struct ZIPMatchList: View {
         return VStack(alignment: .leading, spacing: 0) {
             NavigationLink(value: vehicle) {
                 NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(vehicle.primary_image_url, width: 640),
-                                name: name, year: vehicle.year, make: vehicle.make, expandsIdentity: true) {
+                                name: name, year: vehicle.year, make: vehicle.make, model: vehicle.model,
+                                vehicleId: vehicle.id.uuidString, expandsIdentity: true) {
                     Text(evidence).font(.caption).foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                     if let sourceName {

@@ -143,11 +143,12 @@ struct GarageCard: View {
 
     private var head: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(vehicle.title.isEmpty ? "Unknown vehicle" : vehicle.title)
+            RecordedVehicleName(label: .init(vehicleId: vehicle.vehicle_id, year: vehicle.year, make: vehicle.make,
+                                             model: vehicle.model, trim: vehicle.trim_name),
+                                title: vehicle.title.isEmpty ? "Unknown vehicle" : vehicle.title)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onOpen)
@@ -315,6 +316,12 @@ struct GarageLogBookView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !vehicle.title.isEmpty {
+                    Section {
+                        NukeVehicleCard(size: .searchRecord, name: vehicle.title, year: vehicle.year,
+                                        make: vehicle.make, model: vehicle.model, vehicleId: vehicle.vehicle_id)
+                    }
+                }
                 Section {
                     TextField("What happened, what you know, what needs fixing", text: $text, axis: .vertical)
                         .lineLimit(3...8)
@@ -350,7 +357,7 @@ struct GarageLogBookView: View {
                     }
                 }
             }
-            .navigationTitle(vehicle.title.isEmpty ? "Log book" : vehicle.title)
+            .navigationTitle("Log book")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await read() }

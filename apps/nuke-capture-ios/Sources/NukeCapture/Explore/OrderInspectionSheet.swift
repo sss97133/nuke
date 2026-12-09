@@ -21,7 +21,7 @@ struct OrderInspectionSheet: View {
             List {
                 Section {
                     RootedValueView(label: "Vehicle", value: plan.vehicleLabel?.text ?? plan.recordLabel ?? "Vehicle not named",
-                                    status: .attributed)
+                                    status: .attributed, vehicleLabel: plan.vehicleLabel, vehicleId: params.p_vehicle_id)
                     RootedValueView(label: "Inspection", value: "Pre-purchase", status: .recorded)
                 } header: {
                     Text("You are ordering")

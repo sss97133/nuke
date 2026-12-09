@@ -2,8 +2,8 @@
 //
 // Real rows, copied read-only on 2026-12-03 17:30 UTC as a signed-out reader: market_pulse_live (the lot),
 // vehicle_card_face (frame, headline, specs), vehicle_card_foil (set, ink, tier), card_foil_sets and
-// card_foil_parallels (the rule rows). Nothing here reads or writes the database except the zone map, which
-// reads card_frame_layers live, as the app does. Photos load from the listing's own URL; offline they draw blank.
+// card_foil_parallels (the rule rows). The shared card reads the current public artwork and the zone map reads
+// card_frame_layers. Photos load from the listing's own URL; offline they draw blank.
 // Clocks are re-based to "now plus the hours left at capture" so the cards never print an ended lot.
 //
 //   creature     1987 Toyota Land Cruiser FJ60 4-Speed: creature frame by rule, Prism set, rare (Ink refractor).
@@ -241,8 +241,17 @@ struct TradingCardWorkbench: View {
     }
 }
 
+private struct TradingCardPreviewSession: ViewModifier {
+    @StateObject private var session = SessionStore()
+
+    func body(content: Content) -> some View {
+        content.environmentObject(session)
+    }
+}
+
 #Preview("Card workbench") {
     TradingCardWorkbench()
+        .modifier(TradingCardPreviewSession())
 }
 
 /// The eight era-set emblems in Liquid Glass over a real photo, so the glass has something to bend.
@@ -276,6 +285,7 @@ struct GlassEmblemSheet: View {
 #Preview("Every frame, one car") {
     let car = TradingCardFixtures.car("creature")
     return NavigationStack { TradingCardGallery(print: car.print, photoURL: car.photo) }
+        .modifier(TradingCardPreviewSession())
 }
 
 #Preview("Each car in its rule's frame") {
@@ -291,6 +301,7 @@ struct GlassEmblemSheet: View {
         }
         .padding(NukeSpace.md)
     }
+        .modifier(TradingCardPreviewSession())
 }
 
 #Preview("Every tier") {
@@ -307,6 +318,7 @@ struct GlassEmblemSheet: View {
         }
         .padding(NukeSpace.md)
     }
+        .modifier(TradingCardPreviewSession())
 }
 
 #Preview("Every era set") {
@@ -323,36 +335,43 @@ struct GlassEmblemSheet: View {
         }
         .padding(NukeSpace.md)
     }
+        .modifier(TradingCardPreviewSession())
 }
 
 #Preview("Creature frame") {
     let car = TradingCardFixtures.car("creature")
     return TradingCardSample(frame: .creature, print: car.print, photo: car.photo).padding(NukeSpace.md)
+        .modifier(TradingCardPreviewSession())
 }
 
 #Preview("Battle frame") {
     let car = TradingCardFixtures.car("battle")
     return TradingCardSample(frame: .battle, print: car.print, photo: car.photo).padding(NukeSpace.md)
+        .modifier(TradingCardPreviewSession())
 }
 
 #Preview("Stages frame") {
     let car = TradingCardFixtures.car("stages")
     return TradingCardSample(frame: .stages, print: car.print, photo: car.photo).padding(NukeSpace.md)
+        .modifier(TradingCardPreviewSession())
 }
 
 #Preview("Tech frame") {
     let car = TradingCardFixtures.car("tech")
     return TradingCardSample(frame: .tech, print: car.print, photo: car.photo).padding(NukeSpace.md)
+        .modifier(TradingCardPreviewSession())
 }
 
 #Preview("Nuke frame") {
     let car = TradingCardFixtures.car("house")
     return TradingCardSample(frame: .house, print: car.print, photo: car.photo).padding(NukeSpace.md)
+        .modifier(TradingCardPreviewSession())
 }
 
 #Preview("Arcane frame") {
     let car = TradingCardFixtures.car("creature")
     return TradingCardSample(frame: .arcane, print: car.print, photo: car.photo).padding(NukeSpace.md)
+        .modifier(TradingCardPreviewSession())
 }
 
 #Preview("Zone map") {
@@ -365,5 +384,6 @@ struct GlassEmblemSheet: View {
         }
         .padding(NukeSpace.md)
     }
+        .modifier(TradingCardPreviewSession())
 }
 #endif

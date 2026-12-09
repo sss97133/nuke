@@ -5,7 +5,7 @@
 // LANDING (no query): the live market pulse by metro — marketplace_metro_pulse
 //   (clean per-metro rollups: price, turnover, active, avg year). Tap a metro →
 //   its make breakdown (marketplace_velocity, the drill). Pure market data.
-// SEARCH (≥2 chars): the existing vehicles query → a photo grid of individuals,
+// SEARCH (≥2 chars): the existing vehicles query → a list of individuals,
 //   plus a COHORT row that pushes CohortTerminalView (the reverse-DSO instrument).
 // Cells/rows PUSH via .navigationDestination — back chevron, never a dead-end.
 // Reuses VehicleHeaderRow + CohortTerminalView. anon client only (explore-without-auth).
@@ -71,6 +71,11 @@ struct ExploreView: View {
         #endif
         return ""
     }()
+    /// Year / make / model chips in the search bar, and the bar's scope (All, For Sale, Sold, Auctions).
+    @State private var searchTokens: [VehicleSearchToken] = []
+    @State private var searchScope: VehicleSearchScope = .all
+    /// The door's hit for each listed vehicle (price, platform, body) for the list rows.
+    @State private var hitsByID: [UUID: UniversalSearchHit] = [:]
     @State private var mapZIP: String?
     @State private var mapListingScope = MapListingQuery()
     @State private var mapListingSubmission = 0
@@ -125,10 +130,13 @@ struct ExploreView: View {
 
     @Environment(\.dynamicTypeSize) private var resultTypeSize
 
-    /// Search is active once the user types ≥2 chars: the landing (market pulse)
-    /// gives way to the search-into-individuals grid + cohort.
+    /// The query the door receives: the bar's chips, then the typed text.
+    private var effectiveQuery: String { VehicleSearchToken.query(tokens: searchTokens, text: query) }
+
+    /// Search is active once the query (chips + text) has ≥2 chars: the landing (market pulse)
+    /// gives way to the search results list + cohort.
     private var isSearching: Bool {
-        let term = query.trimmingCharacters(in: .whitespaces)
+        let term = landingMode == .map ? query.trimmingCharacters(in: .whitespaces) : effectiveQuery
         // Keep ZIP entry on the map, including intermediate digits while typing.
         // Vehicle searches still use the established result/cohort destinations.
         if landingMode == .map && !allAreas { return false }
@@ -144,8 +152,8 @@ struct ExploreView: View {
     /// matched rows, year taken from those same rows. Grounded in real data, never a
     /// guess. When non-nil, a COHORT TERMINAL row leads the results.
     private var cohort: CohortTarget? {
-        if let strict = Self.detectCohort(query) { return strict }
-        guard query.trimmingCharacters(in: .whitespaces).count >= 2, !results.isEmpty else { return nil }
+        if let strict = Self.detectCohort(effectiveQuery) { return strict }
+        guard effectiveQuery.count >= 2, !results.isEmpty else { return nil }
         return Self.dominantCohort(in: results)
     }
 
@@ -316,8 +324,21 @@ struct ExploreView: View {
                     }
                     .navigationTitle("Explore")
                     .navigationBarTitleDisplayMode(.inline)
-                    .searchable(text: $query, isPresented: $searchPresented, placement: .toolbar,
-                                prompt: "Search cars: year, make or model")
+                    .searchable(text: $query, tokens: $searchTokens, isPresented: $searchPresented, placement: .toolbar,
+                                prompt: Text("Search cars: year, make or model")) { token in
+                        Label(token.text, systemImage: token.symbol)
+                    }
+                    .searchSuggestions {
+                        ForEach(VehicleSearchToken.suggestions(text: query, tokens: searchTokens, rows: results)) { token in
+                            Label(token.text, systemImage: token.symbol)
+                                .searchCompletion(token)
+                        }
+                    }
+                    .searchScopes($searchScope, activation: .onSearchPresentation) {
+                        ForEach(VehicleSearchScope.allCases) { scope in
+                            Text(scope.title).tag(scope)
+                        }
+                    }
                     .searchToolbarBehavior(.minimize)
                     .toolbarVisibility((chromeHidden || barInRail) && !isSearching && !searchPresented ? .hidden : .visible,
                                        for: .navigationBar)
@@ -346,8 +367,8 @@ struct ExploreView: View {
             .onChange(of: query) { _, value in
                 if value.isEmpty || (landingMode == .map && CountyLocationRow.zip(value) != nil) { allAreas = false }
             }
-            .task(id: isSearching ? query : "") {
-                let term = query.trimmingCharacters(in: .whitespaces)
+            .task(id: isSearching ? effectiveQuery + "\u{1F}" + searchScope.rawValue : "") {
+                let term = effectiveQuery
                 let request = beginSearch()
                 guard isSearching else { return }
                 try? await Task.sleep(nanoseconds: 300_000_000)   // debounce
@@ -569,38 +590,56 @@ struct ExploreView: View {
         }
     }
 
-    // ─── SEARCH — individuals + the cohort row (unchanged behavior) ─────────────
+    // ─── SEARCH — a standard list in the door's relevance order (no re-sort on the phone) ───
     @ViewBuilder private var searchResults: some View {
         if searched && searchError && results.isEmpty {
             NukeEmptyState(icon: "wifi.exclamationmark", title: "We couldn't search",
                            message: "Check your connection, then try again.",
                            actionTitle: "Try again") {
-                Task { await search(query.trimmingCharacters(in: .whitespaces)) }
+                Task { await search(effectiveQuery) }
             }
         } else if !searched && results.isEmpty && cohort == nil {
             // Debounce in flight — a labeled stage, never a premature "No matches".
             NukeTileGridSkeleton(message: "Looking for cars…")
         } else if results.isEmpty && actorHits.isEmpty && cohort == nil {
             NukeEmptyState(icon: "magnifyingglass", title: "No matches",
-                           message: "Try a different make, model or year.")
+                           message: searchScope == .all
+                               ? "Try a different make, model or year."
+                               : "Nothing \(searchScope.title.lowercased()) matches. Try All.",
+                           actionTitle: searchScope == .all ? nil : "Search all") { searchScope = .all }
         } else {
             ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: NukeSpace.sm) {
-                        // COHORT entry leads the results — pushes CohortTerminalView.
-                        if let c = cohort {
+                List {
+                    // COHORT entry leads the results — pushes CohortTerminalView.
+                    if let c = cohort {
+                        Section {
                             NavigationLink(value: c) { cohortRow(c) }
-                                .buttonStyle(.plain)
-                                .padding(.horizontal, NukeSpace.lg).padding(.top, NukeSpace.sm)
+                                .listRowInsets(EdgeInsets(top: NukeSpace.xs, leading: NukeSpace.lg, bottom: NukeSpace.xs, trailing: NukeSpace.lg))
+                                .listRowSeparator(.hidden)
                         }
-                        if !actorHits.isEmpty { actorRows }
-                        ExploreSearchResultGrid {
-                            ForEach(results) { v in
-                                NavigationLink(value: v) { ExploreSearchResultCard(vehicle: v) }
-                                    .buttonStyle(.plain)
+                    }
+                    if !actorHits.isEmpty {
+                        Section("People and organizations") {
+                            ForEach(actorHits) { hit in
+                                if let route = hit.actorRoute {
+                                    NavigationLink { ActorProfileView(route: route) } label: {
+                                        actorRow(hit, icon: route.kind == "identity" ? "person.crop.circle" : "building.2")
+                                    }
+                                } else {
+                                    NavigationLink { ProfileView(userId: hit.id.lowercased(), isOwn: false) } label: { actorRow(hit, icon: "person") }
+                                }
                             }
                         }
-                        .padding(.horizontal, NukeSpace.lg)
+                    }
+                    Section {
+                        ForEach(results) { v in
+                            NavigationLink(value: v) { SearchResultListRow(vehicle: v, hit: hitsByID[v.id]) }
+                        }
+                    } header: {
+                        if let meta = searchMeta, !results.isEmpty {
+                            Text(allAreas ? "All areas · " + meta.plainSentence : meta.plainSentence)
+                        }
+                    } footer: {
                         // The foot of the walk, as the web's search page ends it: the door's next page
                         // when it says one exists, the refine line when the door capped the walk, and
                         // the web's own failure sentence when a page did not come (never a silent stop;
@@ -617,33 +656,21 @@ struct ExploreView: View {
                                     .disabled(loadingMore)
                                 } else if m.limited {
                                     Text("Narrow your search to see more cars.")
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
+                                } else if !results.isEmpty {
+                                    Text("End of results")
                                 }
-                                if let e = loadMoreError {
-                                    Text(e)
-                                        .font(.footnote)
-                                        .foregroundStyle(.secondary)
-                                }
+                                if let e = loadMoreError { Text(e) }
                             }
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                             .id("more")
                         }
                     }
                 }
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if let meta = searchMeta, !results.isEmpty {
-                        HStack {
-                            Text(allAreas ? "All areas · " + meta.plainSentence : meta.plainSentence)
-                                .font(.subheadline).foregroundStyle(.secondary)
-                            Spacer()
-                            if results.count > 1 { ExploreSearchDensityControl() }
-                        }
-                        .padding(.horizontal, NukeSpace.lg).padding(.vertical, 2)
-                        .background(.background)
-                    }
-                }
+                .listStyle(.plain)
+                .refreshable { await search(effectiveQuery) }
                 .onChange(of: scrollToFootTick) { _, _ in proxy.scrollTo("more", anchor: .bottom) }
             }
         }
@@ -753,6 +780,7 @@ struct ExploreView: View {
     private func beginSearch() -> UUID {
         let request = searchRequests.begin()
         results = []
+        hitsByID = [:]
         actorHits = []
         searchMeta = nil
         searched = false
@@ -764,12 +792,13 @@ struct ExploreView: View {
     }
 
     private func search(_ term: String, request: UUID? = nil) async {
-        guard isSearching, query.trimmingCharacters(in: .whitespaces) == term else { return }
+        guard isSearching, effectiveQuery == term else { return }
         let request = request ?? beginSearch()
+        let scope = searchScope
         do {
-            let res = try await UniversalSearch.vehicles(query: term, types: UniversalSearch.firstPageTypes)
+            let res = try await UniversalSearch.vehicles(query: term, types: UniversalSearch.firstPageTypes, scope: scope)
             guard res.success else { throw URLError(.badServerResponse) }
-            guard !Task.isCancelled, searchRequests.isCurrent(request), query.trimmingCharacters(in: .whitespaces) == term else { return }
+            guard !Task.isCancelled, searchRequests.isCurrent(request), effectiveQuery == term, searchScope == scope else { return }
             // Actors only when the query doesn't look like a vehicle (make/model/year).
             // When someone searches "Mustang" or "911" they want cars, not BaT usernames like "MustangEd69".
             // Include actors only for queries that look like names (space-separated words without numbers
@@ -778,6 +807,7 @@ struct ExploreView: View {
             let looksLikeVehicle = !rows.isEmpty || Self.looksLikeVehicleQuery(term)
             actorHits = looksLikeVehicle ? [] : res.results.filter { $0.type == "organization" || $0.type == "external_identity" || ($0.type == "user" && UUID(uuidString: $0.id) != nil) }
             results = rows
+            hitsByID = Self.hits(res)
             loadMoreError = nil
             searchMeta = SearchCoverage(query: term, rows: rows, meta: res.meta, milliseconds: res.search_time_ms)
             searched = true
@@ -790,7 +820,7 @@ struct ExploreView: View {
             }
             #endif
         } catch {
-            guard !Task.isCancelled, searchRequests.isCurrent(request), query.trimmingCharacters(in: .whitespaces) == term else { return }
+            guard !Task.isCancelled, searchRequests.isCurrent(request), effectiveQuery == term else { return }
             searchError = true
             searchFailureText = ReadFailure.text(error)
             searched = true
@@ -805,28 +835,38 @@ struct ExploreView: View {
     /// button stays as the retry; a page that lands after the query moved on is dropped.
     private func loadMoreResults() async {
         guard let meta = searchMeta, let offset = meta.nextOffset, !loadingMore else { return }
-        guard let request = searchRequests.current, query.trimmingCharacters(in: .whitespaces) == meta.query else { return }
+        guard let request = searchRequests.current, effectiveQuery == meta.query else { return }
         guard let reader = meta.reader else { loadMoreError = Self.pageFailure; return }
         loadingMore = true
         loadMoreError = nil
         defer { if searchRequests.isCurrent(request) { loadingMore = false } }
         do {
-            let res = try await UniversalSearch.vehicles(query: meta.query, offset: offset, source: reader)
+            let res = try await UniversalSearch.vehicles(query: meta.query, offset: offset, source: reader, scope: searchScope)
             guard res.success, let m = res.meta, m.offset == offset, m.vehicle_source == reader, let more = m.has_more,
                   m.pagination_limited == true ? (more && m.next_offset == nil) : (more ? (m.next_offset ?? 0) > offset : m.next_offset == nil)
             else { throw URLError(.badServerResponse) }
             guard !Task.isCancelled, searchRequests.isCurrent(request), meta.query == searchMeta?.query,
-                  query.trimmingCharacters(in: .whitespaces) == meta.query else { return }
+                  effectiveQuery == meta.query else { return }
             let page = res.vehicleRows(for: meta.query, excluding: Set(results.map(\.id)))
             results = results + page
+            hitsByID.merge(Self.hits(res)) { first, _ in first }
             searchMeta = SearchCoverage(query: meta.query, rows: results, meta: m, milliseconds: res.search_time_ms)
         } catch {
-            guard !Task.isCancelled, searchRequests.isCurrent(request), query.trimmingCharacters(in: .whitespaces) == meta.query else { return }
+            guard !Task.isCancelled, searchRequests.isCurrent(request), effectiveQuery == meta.query else { return }
             NSLog("NukeCapture explore search page failed: %@", String(describing: error))
             loadMoreError = Self.pageFailure
         }
     }
     private static let pageFailure = "More results could not be loaded. Try again."
+
+    /// The door's vehicle hits by vehicle id (first occurrence wins, as in vehicleRows).
+    private static func hits(_ res: UniversalSearchResponse) -> [UUID: UniversalSearchHit] {
+        var out: [UUID: UniversalSearchHit] = [:]
+        for hit in res.results where hit.type == "vehicle" {
+            if let id = UUID(uuidString: hit.id), out[id] == nil { out[id] = hit }
+        }
+        return out
+    }
 
     /// What the grid is a window onto: how many public records the door returned so far, how
     /// many lack a photo, whether a next page exists, which reader answered. The door does not
@@ -874,22 +914,6 @@ struct ExploreView: View {
     @State private var searchMeta: SearchCoverage?
     @State private var actorHits: [UniversalSearchHit] = []
 
-    /// Organizations and people the door matched by name, each a door to its endpoint.
-    @ViewBuilder private var actorRows: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(actorHits) { hit in
-                Group {
-                    if let route = hit.actorRoute {
-                        NavigationLink { ActorProfileView(route: route) } label: { actorRow(hit, icon: route.kind == "identity" ? "person.crop.circle" : "building.2") }
-                    } else {
-                        NavigationLink { ProfileView(userId: hit.id.lowercased(), isOwn: false) } label: { actorRow(hit, icon: "person") }
-                    }
-                }
-                .buttonStyle(.plain)
-                Divider().padding(.leading, 52)
-            }
-        }
-    }
     private func actorRow(_ hit: UniversalSearchHit, icon: String) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon).font(.title3).foregroundStyle(.secondary).frame(width: 28)
@@ -897,10 +921,7 @@ struct ExploreView: View {
                 Text(hit.title ?? "Unnamed").font(.subheadline.weight(.semibold))
                 if let sub = hit.subtitle, !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(.secondary) }
             }
-            Spacer()
-            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
         .contentShape(Rectangle())
     }
     @State private var loadingMore = false
@@ -975,7 +996,8 @@ struct MetroDetailView: View {
     @ViewBuilder private func makeRow(_ mk: MarketMake) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(mk.make).font(.system(.body, design: .rounded).weight(.semibold)).foregroundStyle(.primary)
+                MakeIdentityView(make: mk.make, height: 24, maxWidth: 180)
+                    .font(.system(.body, design: .rounded).weight(.semibold)).foregroundStyle(.primary)
                 Spacer(minLength: 0)
                 Text(NukeDisplay.count(mk.total_listings, "listing"))
                     .font(.footnote).foregroundStyle(.secondary)

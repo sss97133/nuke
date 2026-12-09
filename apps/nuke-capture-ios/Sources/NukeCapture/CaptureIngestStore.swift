@@ -15,6 +15,9 @@ import Supabase
 final class CaptureIngestStore: ObservableObject {
     @Published private(set) var rows: [CaptureUploadRow] = []
     @Published private(set) var vehicleNames: [String: String] = [:]
+    /// The rows' photos, resolved from vehicle_images by the row's own key, keyed by
+    /// lowercased image id. A row with no entry here has no photo on file yet.
+    @Published private(set) var photos: [String: VehicleGalleryImage] = [:]
 
     /// Photos older than this belong to an earlier session. "Clear" moves it to now.
     private(set) var since: Date = Date().addingTimeInterval(-CaptureIngestStore.sessionWindow)
@@ -23,6 +26,7 @@ final class CaptureIngestStore: ObservableObject {
 
     private var userId: String?
     private var lookedUp: Set<String> = []
+    private var lookedUpPhotos: Set<String> = []
 
     var summary: CaptureIngestSummary { CaptureIngestSummary(rows: rows, names: vehicleNames) }
     var isHidden: Bool { rows.isEmpty }
@@ -74,6 +78,7 @@ final class CaptureIngestStore: ObservableObject {
         guard let fetched else { return }
         for row in fetched { merge(row) }
         await lookUpVehicleNames()
+        await lookUpPhotos()
     }
 
     // MARK: Realtime
@@ -94,6 +99,7 @@ final class CaptureIngestStore: ObservableObject {
         guard let row = CaptureUploadRow(json: Self.foundation(record)) else { return }
         merge(row)
         Task { await lookUpVehicleNames() }
+        Task { await lookUpPhotos() }
     }
 
     /// AnyJSON → loose Foundation objects, so the tolerant reader in CaptureIngestStatus.swift sees it.
@@ -137,6 +143,36 @@ final class CaptureIngestStore: ObservableObject {
             }
         } catch {
             NSLog("NukeCapture ingest vehicle names unavailable: %@", String(describing: error))
+        }
+    }
+
+    // MARK: Photos
+
+    /// The photo behind a row, once it is on file; nil while only the status row exists.
+    func photo(for row: CaptureUploadRow) -> VehicleGalleryImage? {
+        photos[row.id.lowercased()]
+    }
+
+    /// One quiet lookup per photo id, so a row can show its photo and open it full-screen.
+    /// Reads vehicle_images by the status row's own key (image_id IS vehicle_images.id).
+    /// The public-gallery eligibility predicate does not apply here: this is the owner's own
+    /// upload, still in motion — exactly the photos that predicate would exclude — and the
+    /// row policy on vehicle_images is the gate.
+    private func lookUpPhotos() async {
+        let ids = Set(rows.map { $0.id }).subtracting(lookedUpPhotos).subtracting(photos.keys)
+        guard !ids.isEmpty else { return }
+        lookedUpPhotos.formUnion(ids)
+        do {
+            let fetched: [VehicleGalleryImage] = try await SupabaseService.client
+                .from("vehicle_images")
+                .select("id,image_url,thumbnail_url,is_primary,taken_at,labels,ai_processing_status,image_category,created_at,vision_gate_agent_reasoning")
+                .in("id", values: Array(ids))
+                .execute().value
+            for photo in fetched where photo.image_url != nil {
+                photos[photo.id.uuidString.lowercased()] = photo
+            }
+        } catch {
+            NSLog("NukeCapture ingest photos unavailable: %@", String(describing: error))
         }
     }
 }

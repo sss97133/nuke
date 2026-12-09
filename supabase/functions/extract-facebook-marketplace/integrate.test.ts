@@ -61,7 +61,7 @@ Deno.test("a titled, unlinked listing becomes a vehicle through ingest; its list
   assert.equal(r.vehicles_created, 1);
   assert.deepEqual(calls.ingest[0][0], { url: "https://www.facebook.com/marketplace/item/111/", year: 1973, make: "Volkswagen",
     model: "super beetle", price: 2200, location: "Example City, XX", description: undefined, mileage: undefined,
-    transmission: undefined, color: undefined, title_status: undefined, body_style: undefined, enrich: false });
+    transmission: undefined, color: undefined, title_status: undefined, body_style: undefined, posted_at: null, enrich: false });
   assert.ok(!("seller_name" in calls.ingest[0][0]), "a private seller's name never reaches the public vehicle row");
   assert.equal(db.t.marketplace_listings[0].vehicle_id, "veh-1");
   assert.equal(db.t.vehicles[0].discovery_source, "facebook_marketplace", "promotion claims the discovery source the feed reads");
@@ -97,7 +97,29 @@ Deno.test("an already-linked listing lands its listing event at the capture cloc
   assert.equal(calls.events[0].listingId, "222");
   assert.equal(calls.events[0].observedAt, capture.observed_at);
   assert.equal(calls.events[0].price, 15000);
+  assert.equal(calls.events[0].postedAt, null, "no source posted time read, none lands");
   assert.equal(calls.photos.length, 0, "a repeat search sighting does not re-copy photos");
+});
+
+Deno.test("the source posted time reaches the classified event and the ingest promotion payload", async () => {
+  const posted = "2026-10-16T14:30:00.000Z";
+  // Already-linked: the event this pass lands carries the listing's real posted time,
+  // so the board fold reads metadata.listing_posted_at instead of collapsing to first_seen_at.
+  const linked = harness(async () => { throw new Error("must not be called"); });
+  listing(linked.db, "L11", "1111", "veh-11");
+  const linkedItem = { mode: "direct", capture, facebook_id: "1111", title: "1970 Chevrolet chevelle", price: 18000,
+    posted_at: posted, agent_context: { session_type: "browser_search_card" } } as any;
+  await integrateListings([linkedItem], [{ facebook_id: "1111", listing_id: "L11", vehicle_id: "veh-11", listing_landed: true }], linked.deps, at);
+  assert.equal(linked.calls.events[0].postedAt, posted);
+
+  // Promoted: ingest lands the new vehicle's event itself, so the posted time rides the
+  // ingest payload (ingest falls back to it when enrichment supplies none).
+  const promoted = harness(async (batch) => batch.map(() => ({ status: "created", vehicle_id: "veh-12" })));
+  listing(promoted.db, "L12", "1212");
+  const promotedItem = { mode: "direct", capture, facebook_id: "1212", title: "1969 Ford mustang", price: 25000,
+    posted_at: posted, agent_context: { session_type: "browser_search_card" } } as any;
+  await integrateListings([promotedItem], [{ facebook_id: "1212", listing_id: "L12", vehicle_id: null, listing_landed: true }], promoted.deps, at);
+  assert.equal(promoted.calls.ingest[0][0].posted_at, posted);
 });
 
 Deno.test("a repeat sighting copies its card photo only when the linked vehicle has none", async () => {

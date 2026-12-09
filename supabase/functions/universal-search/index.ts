@@ -51,6 +51,8 @@ interface SearchRequest {
   limit?: number;
   offset?: number;
   vehicle_source?: VehicleSource;
+  /** Narrow vehicle hits: for_sale (listed now), sold, auction (auction houses). Omitted = all. */
+  vehicle_scope?: 'for_sale' | 'sold' | 'auction';
   types?: string[]; // Filter to specific types: vehicle, organization, user, tag
   includeAI?: boolean; // Whether to use AI fallback
 }
@@ -289,6 +291,8 @@ Deno.serve(async (req) => {
     const includeAI: boolean = urlParams.has('includeAI') ? urlParams.get('includeAI') !== 'false' : (body.includeAI ?? true);
     const locationFilter: string | undefined = urlParams.get('location') || (body as any).location || undefined;
     const bodyStyleFilter: string | undefined = urlParams.get('body_style') || (body as any).body_style || undefined;
+    const scopeRaw = urlParams.get('vehicle_scope') ?? body.vehicle_scope;
+    const vehicleScope = scopeRaw === 'for_sale' || scopeRaw === 'sold' || scopeRaw === 'auction' ? scopeRaw : undefined;
 
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > MAX_SEARCH_OFFSET || !Number.isSafeInteger(limit) || limit < 1 ||
       (requestedSource != null && !['ranked', 'direct', 'ilike', 'year', 'region'].includes(requestedSource))) {
@@ -321,7 +325,7 @@ Deno.serve(async (req) => {
     const results: SearchResult[] = [];
 
     // Shared rich vehicle SELECT — includes all fields needed for tier calculation and UI display
-    const VEHICLE_SELECT = 'id, year, make, model, vin, color, status, sale_price, current_value, asking_price, primary_image_url, seller_name, bat_seller, data_quality_score, view_count, bat_view_count, profile_origin, ownership_verified, comment_count, mileage, transmission, engine_size, canonical_vehicle_type, canonical_body_style, body_style, image_count, observation_count, city, state, listing_location, updated_at';
+    const VEHICLE_SELECT = 'id, year, make, model, vin, color, status, sale_price, current_value, asking_price, primary_image_url, seller_name, bat_seller, data_quality_score, view_count, bat_view_count, profile_origin, discovery_source, sale_status, auction_status, ownership_verified, comment_count, mileage, transmission, engine_size, canonical_vehicle_type, canonical_body_style, body_style, trim, image_count, observation_count, city, state, listing_location, updated_at';
 
     // Keep eligibility and optional match groups in one logical expression.
     // Repeated PostgREST .or() calls must not replace or weaken the public gate.
@@ -359,6 +363,44 @@ Deno.serve(async (req) => {
     // Build a rich metadata object from a vehicle row.
     // image_count and observation_count are denormalized columns on vehicles,
     // kept in sync by triggers on vehicle_images and vehicle_observations.
+    // The platform a vehicle was listed on, as one code per platform (the phone maps it to a logo).
+    const listingSource = (v: any): string | undefined => {
+      // discovery_source is null on rows made by manual entry; their events still name the platform (attachEventPlatforms).
+      const raw = String(v.discovery_source || v._event_platform || '').toLowerCase();
+      if (!raw) return undefined;
+      if (raw.includes('craigslist')) return 'craigslist';
+      if (raw.includes('facebook')) return 'facebook_marketplace';
+      if (raw === 'bat' || raw.startsWith('bat_') || raw.includes('bringatrailer') || raw.includes('bring_a_trailer')) return 'bat';
+      if (raw.includes('carsandbids') || raw.includes('cars_and_bids')) return 'cars_and_bids';
+      if (raw.includes('ebay')) return 'ebay_motors';
+      return raw.replace(/[^a-z0-9_-]/g, '_');
+    };
+    // The platform a listing came from, read from its events when the vehicle row carries no discovery_source:
+    // the newest event with a source_platform. One bounded read for the whole page; a failure leaves the rows as they are.
+    const attachEventPlatforms = async (rows: any[]) => {
+      const ids = [...new Set(rows.filter((v: any) => v?.id && !String(v.discovery_source || '').trim()).map((v: any) => v.id))];
+      if (!ids.length) return;
+      const { data, error } = await supabase.from('vehicle_events')
+        .select('vehicle_id, source_platform')
+        .in('vehicle_id', ids).not('source_platform', 'is', null)
+        .order('created_at', { ascending: false }).limit(ids.length * 10);
+      if (error) { console.error('event platform lookup failed (non-fatal):', error.message); return; }
+      const newest = new Map<string, string>();
+      for (const e of data || []) if (!newest.has(e.vehicle_id)) newest.set(e.vehicle_id, e.source_platform);
+      for (const v of rows) if (newest.has(v.id)) v._event_platform = newest.get(v.id);
+    };
+    const AUCTION_SOURCES = new Set(['bat', 'cars_and_bids', 'mecum', 'barrett_jackson', 'barrett-jackson', 'rm_sothebys',
+      'rm-sothebys', 'gooding', 'bonhams', 'pcarmarket', 'collecting_cars', 'collecting-cars', 'broad_arrow', 'ebay_motors']);
+    const CLOSED_RECORD = new Set(['merged', 'duplicate', 'rejected', 'archived', 'inactive']);
+    const inVehicleScope = (v: any) => {
+      if (!vehicleScope) return true;
+      if (vehicleScope === 'for_sale') {
+        return (v.sale_status === 'available' || v.auction_status === 'active' || v.auction_status === 'live')
+          && !CLOSED_RECORD.has(v.status);
+      }
+      if (vehicleScope === 'sold') return v.sale_status === 'sold';
+      return !!v.auction_status || AUCTION_SOURCES.has(listingSource(v) || '');
+    };
     const buildVehicleMetadata = (v: any) => ({
       year: v.year,
       make: v.make,
@@ -382,6 +424,10 @@ Deno.serve(async (req) => {
       transmission: v.transmission,
       engine_size: v.engine_size,
       body_style: v.body_style || v.canonical_body_style || undefined,
+      trim: v.trim || undefined,
+      source: listingSource(v),
+      sale_status: v.sale_status || undefined,
+      auction_status: v.auction_status || undefined,
       city: v.city,
       state: v.state,
       location: v.city && v.state ? `${v.city}, ${v.state}` : v.listing_location || undefined,
@@ -651,6 +697,10 @@ Deno.serve(async (req) => {
     let vehicleSource: VehicleSource | null = null;
     let vehicleSearchFailed = false;
     const primaryVehicleIds = new Set<string>();
+    // Position of each vehicle in search_vehicles_fts's relevance order. The SQL reader ranks
+    // (match tier, term coverage, text rank, photos, freshness, for-sale, completeness, views);
+    // these rows keep that order here instead of being re-scored by title heuristics or photos.
+    const rpcRank = new Map<string, number>();
     const firstPage = offset === 0;
     const vehicleLimit = firstPage && allowedTypes.some(type => type !== 'vehicle')
       ? Math.max(sanitizedLimit - 6, Math.ceil(sanitizedLimit * 0.75)) : sanitizedLimit;
@@ -700,6 +750,7 @@ Deno.serve(async (req) => {
               const enriched = await publicVehiclesByIds(ranked.map((r: any) => r.id));
               const byId = new Map((enriched || []).map((v: any) => [v.id, v]));
               vehicles = ranked.map((r: any) => ({ ...byId.get(r.id), relevance: r.relevance })).filter((v: any) => v.id);
+              vehicles.forEach((v: any, i: number) => rpcRank.set(v.id, i));
             }
           }
         }
@@ -777,14 +828,24 @@ Deno.serve(async (req) => {
             if (requestedSource === 'ilike') throw new Error('Vehicle precision search failed; retry the same page');
             console.error('ILIKE query error:', ilikeError.message);
           } else if (ilikeResults?.length || requestedSource === 'ilike') {
-            // The selected ILIKE population now owns continuation as well.
-            vehicles = useCandidates(ilikeResults || [], 'ilike');
+            // The selected ILIKE population now owns continuation as well. Rows the ranked reader already
+            // returned on this first page stay in the page, ahead of the ILIKE rows (their relevance and
+            // rpcRank are untouched): ILIKE matches only make/model/color text, so replacing the ranked page
+            // dropped rows ranked on candidate edges and search_vector ("1975 k10" lost the 1975 Silverado K10).
+            const rankedKept: any[] = firstPage && !requestedSource ? vehicles : [];
+            const keptIds = new Set(rankedKept.map((v: any) => v.id));
+            const ilikeRows = useCandidates(ilikeResults || [], 'ilike');
+            vehicles = [...rankedKept, ...ilikeRows.filter((v: any) => !keptIds.has(v.id))];
           }
         }
 
+        // Platform from events where discovery_source is null, before the scope filter reads it.
+        if (vehicles?.length) await attachEventPlatforms(vehicles);
+
         // JS-level post-filter for location/body_style (FTS results bypass PostgREST filters)
-        if (vehicles?.length && (locationFilter || bodyStyleFilter)) {
+        if (vehicles?.length && (locationFilter || bodyStyleFilter || vehicleScope)) {
           vehicles = vehicles.filter((v: any) => {
+            if (!inVehicleScope(v)) return false;
             if (locationFilter) {
               const loc = locationFilter.toLowerCase();
               const matchesLoc = loc.length === 2
@@ -818,9 +879,10 @@ Deno.serve(async (req) => {
             const titleLower = `${v.year} ${v.make} ${v.model}`.toLowerCase();
             const queryLower = trimmedQuery.toLowerCase();
 
-            // Score based on match quality
+            // Score based on match quality (rows from the ranked reader keep its relevance)
             let score = v.relevance || (v._from_ilike ? 0.75 : 0.5);
-            if (titleLower === queryLower) score = Math.max(score, 1.0);
+            if (rpcRank.has(v.id)) { /* ranked in SQL */ }
+            else if (titleLower === queryLower) score = Math.max(score, 1.0);
             else if (titleLower.startsWith(queryLower)) score = Math.max(score, 0.9);
             else if (v.make?.toLowerCase() === queryLower || v.model?.toLowerCase() === queryLower) score = Math.max(score, 0.85);
             // Boost if ALL search terms appear in the title
@@ -1030,7 +1092,8 @@ Deno.serve(async (req) => {
     }
 
     // --- DEEP SEARCH (comments, descriptions, evidence via vehicle_search_index) ---
-    if (firstPage && allowedTypes.includes('vehicle') && queryType === 'text') {
+    // Deep and fuzzy rows carry no listing state, so a scoped search skips them.
+    if (firstPage && !vehicleScope && allowedTypes.includes('vehicle') && queryType === 'text') {
       searches.push((async () => {
         try {
           // search_vehicles_deep ranks every text match in vehicle_search_index (1.6 GB): 'porsche 911' matched
@@ -1061,8 +1124,8 @@ Deno.serve(async (req) => {
                 existing.metadata = existing.metadata || {};
                 existing.metadata.deep_match_source = d.match_source;
                 existing.metadata.deep_snippet = d.snippet;
-                // Boost score slightly for multi-source match
-                existing.relevance_score = Math.min(existing.relevance_score + 0.1, 1.5);
+                // Boost score slightly for multi-source match (not for rows ranked in SQL)
+                if (!rpcRank.has(existing.id)) existing.relevance_score = Math.min(existing.relevance_score + 0.1, 1.5);
               }
               continue;
             }
@@ -1104,16 +1167,19 @@ Deno.serve(async (req) => {
 
     if (vehicleSearchFailed) throw new Error('Vehicle search failed; retry the same page');
 
-    // Sort by relevance, with image boost (results with photos rank higher)
-    results.sort((a, b) => {
-      const aScore = a.relevance_score + (a.image_url ? 0.15 : 0);
-      const bScore = b.relevance_score + (b.image_url ? 0.15 : 0);
-      return bScore - aScore || a.id.localeCompare(b.id);
-    });
+    // Sort by relevance. Other results get a photo boost; vehicles ranked in SQL already weigh
+    // photos, so they get the same flat boost and keep their SQL order among themselves.
+    const effectiveScore = (r: SearchResult) =>
+      r.relevance_score + (rpcRank.has(r.id) || r.image_url ? 0.15 : 0);
+    const compareResults = (a: SearchResult, b: SearchResult) =>
+      effectiveScore(b) - effectiveScore(a)
+      || (rpcRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rpcRank.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+      || a.id.localeCompare(b.id);
+    results.sort(compareResults);
 
     // --- FUZZY FALLBACK (typo tolerance) ---
     // If we have fewer than 3 vehicle results, try trigram fuzzy search
-    if (firstPage && allowedTypes.includes('vehicle') && queryType === 'text' && results.filter(r => r.type === 'vehicle').length < 3) {
+    if (firstPage && !vehicleScope && allowedTypes.includes('vehicle') && queryType === 'text' && results.filter(r => r.type === 'vehicle').length < 3) {
       try {
         const { data: fuzzyResults } = await supabase.rpc('search_vehicles_fuzzy', {
           p_query: trimmedQuery,
@@ -1145,7 +1211,7 @@ Deno.serve(async (req) => {
             });
           }
           // Re-sort after adding fuzzy results
-          results.sort((a, b) => b.relevance_score - a.relevance_score || a.id.localeCompare(b.id));
+          results.sort(compareResults);
         }
       } catch (e) {
         if (e instanceof PublicVehicleReadError) throw e;

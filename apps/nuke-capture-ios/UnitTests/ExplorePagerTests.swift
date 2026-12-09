@@ -110,6 +110,26 @@ final class ExplorePagerTests: XCTestCase {
         XCTAssertEqual(ExploreAnalytics.ago(now.addingTimeInterval(-3 * 86_400), now: now), "3d ago")
     }
 
+    // MARK: Face age
+
+    func testFaceAgeSpeaksTheReadingsWordsForARealPostedTime() {
+        let now = Date()
+        XCTAssertEqual(ExploreAnalytics.faceAge(for: item(postedAt: now.addingTimeInterval(-3 * 3600)), now: now),
+                       "posted 3h ago")
+        XCTAssertEqual(ExploreAnalytics.faceAge(for: item(postedAt: now.addingTimeInterval(-12 * 86_400)), now: now),
+                       "posted 12d ago")
+    }
+
+    func testFaceAgeIsNilWithoutARealPostedTime() {
+        let now = Date()
+        XCTAssertNil(ExploreAnalytics.faceAge(for: item(), now: now))
+        var listedOnly = item(postedAt: now.addingTimeInterval(-3 * 3600))
+        listedOnly.postedWord = "listed"
+        XCTAssertNil(ExploreAnalytics.faceAge(for: listedOnly, now: now),
+                     "a listed age is Nuke's first-seen clock, not the listing's own age")
+        XCTAssertNil(ExploreAnalytics.faceAge(for: item(kind: .live, postedAt: now.addingTimeInterval(-3600)), now: now))
+    }
+
     func testLiveLotReadingShowsNoListedDateOrAuctionLength() {
         let now = Date()
         let listed = now.addingTimeInterval(-86_400)
@@ -259,7 +279,7 @@ final class ExplorePagerTests: XCTestCase {
         let rows = ExploreWhyStack.rows(item: item(position: position()), estimate: nil, fresh: false)
         let labels = rows.map(\.label)
         XCTAssertTrue(labels.contains("Sales"))
-        XCTAssertTrue(labels.contains("Basis"))
+        XCTAssertEqual(rows.first { $0.label == "Price basis" }?.value, "Recorded sale prices")
         XCTAssertTrue(labels.contains("Source"))
         XCTAssertEqual(rows.first { $0.label == "Source" }?.url, URL(string: "https://example.com/l"))
         XCTAssertNotNil(rows.first { $0.label == "Cohort" }?.cohort, "year, make and model give the existing cohort page")
@@ -273,10 +293,40 @@ final class ExplorePagerTests: XCTestCase {
 
     func testWhyStackForALotNeedsAFreshBoard() {
         let lot = item("live:abc", kind: .live, amount: 15_000)
-        let fresh = ExploreWhyStack.rows(item: lot, estimate: estimate(), fresh: true).map(\.label)
-        XCTAssertTrue(fresh.contains("Model") && fresh.contains("Grade") && fresh.contains("Comps through") && fresh.contains("Factor"))
+        let fresh = ExploreWhyStack.rows(item: lot, estimate: estimate(), fresh: true)
+        let visible = fresh.filter { !$0.technical }
+        let technical = fresh.filter(\.technical)
+        XCTAssertTrue(visible.contains { $0.label == "Projected closing bid" })
+        XCTAssertTrue(visible.contains { $0.value == "Few close matches from the same model page" })
+        XCTAssertTrue(visible.contains { $0.value == "80% of historical closing bids fell within their projected ranges." })
+        XCTAssertEqual(visible.first { $0.label == "Comparable sales through" }?.value, "Nov 1, 2026")
+        XCTAssertEqual(Set(technical.map(\.label)), ["Model version", "Match grade", "Model factor"])
+        XCTAssertFalse(visible.contains { $0.value == "33" || $0.value == "era: 1.02" })
         let stale = ExploreWhyStack.rows(item: lot, estimate: estimate(), fresh: false)
         XCTAssertEqual(stale.first?.value, "No fresh projection was returned for this lot")
+        XCTAssertFalse(stale.contains(where: \.technical))
+    }
+
+    func testFinishCutoffHidesInvalidDates() {
+        let lot = item("live:abc", kind: .live, amount: 15_000)
+        for cutoff in ["2026-02-30", "pricing_qa", ""] {
+            let e = estimate()
+            let bad = FinishEstimate(vehicleId: e.vehicleId, estimate: e.estimate, low: e.low, high: e.high,
+                                     grade: e.grade, coverage: e.coverage, sentence: e.sentence,
+                                     estimatedAt: e.estimatedAt, bidAtEstimate: e.bidAtEstimate,
+                                     compsThrough: cutoff, model: e.model, factors: e.factors)
+            let rows = ExploreWhyStack.rows(item: lot, estimate: bad, fresh: true)
+            XCTAssertFalse(rows.contains { $0.label == "Comparable sales through" })
+        }
+    }
+
+    func testUnknownFinishModelKeepsItsInputsInTechnicalDetails() {
+        let lot = item("live:abc", kind: .live, amount: 15_000)
+        var newModel = estimate()
+        newModel.model = "research_table_key"
+        let rows = ExploreWhyStack.rows(item: lot, estimate: newModel, fresh: true)
+        XCTAssertTrue(rows.contains { $0.value == "research_table_key" && $0.technical })
+        XCTAssertFalse(rows.contains { $0.label == "Past range performance" || $0.label == "Comparable auction matches" })
     }
 
     func testFactorLinesReadDictionariesAndLists() {

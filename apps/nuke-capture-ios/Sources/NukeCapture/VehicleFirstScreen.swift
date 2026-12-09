@@ -112,6 +112,7 @@ enum VehicleFirstScreen {
         "grautogallery": "gr-auto-gallery", "grautogallerycom": "gr-auto-gallery",
         "gatewayclassiccars": "gateway-classic-cars",
         "streetsideclassics": "streetside-classics",
+        "barnfinds": "barnfinds", "collectingcars": "collecting-cars", "pcarmarket": "pcarmarket", "hemmings": "hemmings",
     ]
 }
 
@@ -124,29 +125,27 @@ struct VehicleIdentityTitle: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let words: [String]
     let make: String?
-    /// What the make draws for this car's year (VehicleEraMarks). nil prints the make's name: before the
-    /// ledger has answered, a car shows no mark rather than one from the wrong era.
-    var makeLettering: VehicleEraLettering? = nil
-    var onScrim = true
-    /// The car's model year: it tells the year's word from the others, and the bundled wordmark is one that was
-    /// in use by then.
     var year: Int? = nil
-    /// The tokens that have line items to open. A word whose token is here is its own tap target.
+    var onScrim = true
+    var model: String? = nil
+    var artwork: VehicleIdentityArtwork? = nil
+    /// Each known title token opens its own evidence; the chevron opens the cohort.
     var tokenDoors: Set<String> = []
-    /// Opens a token's line items. With this set, the words are the doors to their evidence and the chevron
-    /// alone opens the cohort; without it the whole line opens the cohort, as before.
     var onToken: ((VehicleFirstScreen.TitleToken) -> Void)? = nil
     let onDrill: (() -> Void)?
 
-    @ViewBuilder private func makeMark(_ make: String) -> some View {
-        if let makeLettering {
-            VehicleEraLetteringView(lettering: makeLettering, year: year, height: 22, maxWidth: 150).accessibilityLabel(make)
-        } else {
-            Text(make)
+    var body: some View {
+        title.contextMenu {
+            if let url = artwork?.make?.sourceURL {
+                Link(destination: url) { Label("Make artwork source", systemImage: "doc.text.magnifyingglass") }
+            }
+            if let url = artwork?.model?.sourceURL {
+                Link(destination: url) { Label("Model artwork source", systemImage: "doc.text.magnifyingglass") }
+            }
         }
     }
 
-    var body: some View {
+    @ViewBuilder private var title: some View {
         if let onToken {
             tokenLine(onToken: onToken)
         } else if let onDrill {
@@ -202,7 +201,9 @@ struct VehicleIdentityTitle: View {
     }
 
     @ViewBuilder private func tokenWord(_ token: VehicleFirstScreen.TitleToken) -> some View {
-        if token.dimension == "make" { makeMark(token.text) } else { Text(token.text) }
+        if token.dimension == "make" { makeMark(token.text) }
+        else if token.dimension == "model" { modelLine(token.text) }
+        else { Text(token.text) }
     }
 
     @ViewBuilder private func line(chevron: Bool) -> some View {
@@ -216,7 +217,7 @@ struct VehicleIdentityTitle: View {
                         Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).opacity(0.8)
                     }
                 }
-                if !parts.after.isEmpty { Text(parts.after) }
+                if !parts.after.isEmpty { modelLine(parts.after) }
             }
             .font(.nukeHeadline)
             .foregroundStyle(onScrim ? Color.white : Color.primary)
@@ -229,11 +230,24 @@ struct VehicleIdentityTitle: View {
         }
     }
 
+    private func makeMark(_ name: String) -> some View {
+        MakeIdentityView(make: name, year: year, height: 22, maxWidth: 150, artwork: artwork?.make,
+                         allowsBundledFallback: artwork?.allowsBundledMake ?? true)
+    }
+
+    @ViewBuilder private func modelLine(_ title: String) -> some View {
+        if let model = NukeDisplay.text(model) {
+            VehicleModelIdentityView(model: model, artwork: artwork?.model, height: 22, maxWidth: 138, title: title)
+        } else {
+            Text(title)
+        }
+    }
+
     private func compactLine(parts: (before: String, make: String?, after: String), chevron: Bool) -> some View {
         HStack(alignment: .center, spacing: 6) {
             if !parts.before.isEmpty { Text(parts.before) }
             if let m = parts.make { makeMark(m) }
-            if !parts.after.isEmpty { Text(parts.after) }
+            if !parts.after.isEmpty { modelLine(parts.after) }
             if chevron {
                 Image(systemName: "chevron.right")
                     .font(.subheadline.weight(.bold))

@@ -5,6 +5,16 @@ import CoreLocation
 final class PhotoCohortsTests: XCTestCase {
     private let me = "0b9f107a-d124-49de-9ded-94698f63c1c4"
 
+    func testPhotoReadingVocabularyPreservesUnknownProvenance() {
+        XCTAssertEqual(PhotoReadingField.scene.words(for: "engine_bay"), "Engine bay")
+        XCTAssertEqual(PhotoReadingField.phase.words(for: "paint_prep"), "Paint preparation")
+        XCTAssertEqual(PhotoReadingField.intent.words(for: "parts_sourcing"), "Finding parts")
+        XCTAssertEqual(PhotoReadingField.paint.words(for: "bare_metal"), "Bare metal")
+        XCTAssertEqual(PhotoReadingField.phase.words(for: "unknown"), "Undetermined")
+        XCTAssertNil(PhotoReadingField.scene.words(for: "paint_prep"))
+        XCTAssertNil(PhotoReadingField.intent.words(for: "future_method_v2"))
+    }
+
     func testMustangPhotoReachesEveryGroupItHas() {
         let read = PhotoCohortRead(onRecord: true, imageId: "img", uploaderId: me,
             vehicle: .init(id: "veh", year: 1967, make: "Ford", model: "Mustang"),

@@ -39,6 +39,16 @@ struct VehicleHeaderRow: Decodable, Identifiable, Hashable {
     var is_public: Bool? = nil
     var deleted_at: String? = nil
     var merged_into_vehicle_id: UUID? = nil
+    var normalized_model: String? = nil
+
+    var artworkSubject: VehicleIdentityArtwork.Subject {
+        .init(vehicleID: id.uuidString, year: year, make: make, model: normalized_model ?? model)
+    }
+
+    var printedModelSuffix: String? {
+        guard let model, let family = artworkSubject.model else { return nil }
+        return VehicleIdentity.modelSuffix(in: model, after: family)
+    }
 
     /// "YEAR MAKE MODEL TRIM" — only the parts that exist, never a lone "—".
     var title: String {
@@ -48,6 +58,11 @@ struct VehicleHeaderRow: Decodable, Identifiable, Hashable {
         if let model, !model.isEmpty { parts.append(model) }
         if let trim, !trim.isEmpty { parts.append(trim) }
         return parts.joined(separator: " ").uppercased()
+    }
+
+    func matchesShareTitle(_ other: VehicleHeaderRow?) -> Bool {
+        guard let other else { return false }
+        return artworkSubject == other.artworkSubject && model == other.model && trim == other.trim
     }
 
     // Identity by id is enough — two rows with the same vehicle id are the same
@@ -514,7 +529,19 @@ struct VehicleDetailView: View {
     @State private var reachedEnd = false          // last page returned < pageSize
     @State private var renderingShare = false      // share card is composing
     @State private var debugCard: UIImage?         // DEBUG: render the card on-screen to verify it
-    @State private var days: [DayRecord] = []      // the build's rhythm (get_vehicle_contribution_days)
+    private struct DayRead {
+        let vehicleID: String
+        let viewer: String?
+        let requestID = UUID()
+        let task: Task<[DayRecord], Error>
+    }
+    @State private var dayRead: DayRead?
+    @State private var daySnapshot: (vehicleID: String, viewer: String?, requestID: UUID, rows: [DayRecord])?
+    private var days: [DayRecord] {
+        guard let snapshot = daySnapshot, snapshot.vehicleID == vehicleId,
+              snapshot.viewer == saveSession.viewerId, saveSession.viewerId == SupabaseService.currentUserId else { return [] }
+        return snapshot.rows
+    }
     @State private var sales: [Sale] = []          // real sale history (deduped), each → its listing
     @State private var salesError = false
     @State private var pulse: VehiclePulse?        // live arbitrated signal (vehicle_pulse, Realtime)
@@ -557,8 +584,6 @@ struct VehicleDetailView: View {
     @State private var galleryOpen = false
     @State private var selectedPhoto: VehicleGalleryImage?  // photo→analysis drill
     @State private var dayDrill: DayRecord?                 // calendar cell → that day's evidence
-    @State private var heroArtwork: IdentityArtworkRead?    // the artwork reader's selection for the title
-    @State private var heroArtworkKey: String?              // which car and year that answer is for
     @State private var viewerStart: GalleryStart?           // grid tap → swipeable Photos-style viewer
     @State private var pendingAnalyze: VehicleGalleryImage? // viewer "Analysis" → atoms after dismiss
     @State private var provenanceDrill: SpecDrill?          // spec value → its source
@@ -581,13 +606,19 @@ struct VehicleDetailView: View {
         guard let items = profile?.masthead?.tokenItems else { return [] }
         return Set(items.tokens.filter { !items[$0].isEmpty })
     }
+    private var profileArtworkSubject: VehicleIdentityArtwork.Subject? {
+        guard let identity = profile?.masthead?.identity_source else { return vehicle?.artworkSubject }
+        return .init(vehicleID: vehicleId, year: identity.year, make: identity.make,
+                     model: identity.normalized_model ?? identity.model)
+    }
+
     /// The hero's title words with their tokens, as the hero draws them.
     private var heroTitleTokens: [VehicleFirstScreen.TitleToken] {
         VehicleFirstScreen.titleTokens(
             words: VehicleFirstScreen.titleWords(
                 year: vehicle?.year, make: vehicle?.make, model: vehicle?.model, trim: vehicle?.trim,
                 tokens: profile?.masthead.map { VehicleIdentity.tokens($0.identity_source).all }),
-            year: vehicle?.year, make: vehicle?.make)
+            year: profileArtworkSubject?.year ?? vehicle?.year, make: profileArtworkSubject?.make ?? vehicle?.make)
     }
     /// The day the open lot was listed (the board's listed_at): the one listing event that is not a past event.
     private var marketListedDay: String? { market.listedDay }
@@ -668,7 +699,9 @@ struct VehicleDetailView: View {
         .task(id: vehicleId) { if mapContext == nil { await subscribePulse() } }
         // Below the fold: start once the header/gallery pass has landed, so the
         // first screen's reads aren't competing with sections nobody sees yet.
-        .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadVehicleDays() } }
+        .task(id: belowFoldKey + "|" + (saveSession.viewerId ?? "anon")) {
+            if mapContext == nil, loaded { await loadVehicleDays() }
+        }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadSaleHistory() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadBookends() } }
         .task(id: belowFoldKey) { if mapContext == nil, loaded { await loadEngagement() } }
@@ -722,6 +755,15 @@ struct VehicleDetailView: View {
             if loaded, debugCard == nil,
                ProcessInfo.processInfo.environment["NUKE_DEBUG_SHARECARD"] == "1" {
                 debugCard = await buildShareCard()
+                #if targetEnvironment(simulator)
+                if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPORT_SHARE_PNG"] == "1",
+                   let id = UUID(uuidString: vehicleId), let data = debugCard?.pngData() {
+                    let file = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("nuke-share-" + id.uuidString.lowercased() + ".png")
+                    do { try data.write(to: file, options: .atomic) }
+                    catch { NSLog("NukeCapture could not save the share preview: %@", error.localizedDescription) }
+                }
+                #endif
             }
         }
         .overlay {
@@ -1080,14 +1122,16 @@ struct VehicleDetailView: View {
     // The hero keeps a stable layout height while scrolling. Resizing it from its own
     // scroll offset caused feedback between content geometry and the pinned header.
     @ViewBuilder private var heroLayer: some View {
+        let identity = profile?.masthead?.identity_source
+        let artworkSubject = profileArtworkSubject
         BuildStoryHero(
             pages: heroPages.compactMap { img in img.image_url.map { BuildStoryHero.Page(id: img.id.uuidString, url: $0) } },
             year: vehicle?.year, make: vehicle?.make,
             model: vehicle?.model, trim: vehicle?.trim,
             // The title from the document's identity tokens (normalized model, series, trim, a high-signal
             // transmission), the web's getVehicleIdentityTokens; the row's fields only before the read lands.
-            identityTokens: profile?.masthead.map { VehicleIdentity.tokens($0.identity_source).all },
-            makeLettering: heroMakeLettering,
+            identityTokens: identity.map { VehicleIdentity.tokens($0).all },
+            identitySubject: artworkSubject,
             titleTokenDoors: titleTokenDoors,
             onTitleToken: { token in titleTokenDrill = TokenDrill(dimension: token.dimension, title: token.text) },
             takenAt: heroImage?.isImported == true ? nil : heroImage?.taken_at,
@@ -1098,29 +1142,10 @@ struct VehicleDetailView: View {
         // A title word opens its token's line items: the sheet the table's row opened before the title's
         // values stopped being repeated there.
         .sheet(item: $titleTokenDrill) { d in
-            TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: profile?.masthead?.tokenItems[d.dimension] ?? [])
+            TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: profile?.masthead?.tokenItems[d.dimension] ?? [],
+                            identity: artworkSubject ?? .init(vehicleID: vehicleId, year: nil, make: nil, model: nil),
+                            recordedModel: profile?.masthead?.model ?? vehicle?.model)
         }
-        // What the artwork reader selected for this car's make, for the title: a dated mark is drawn only when
-        // it has a source and its years cover the car's year (VehicleEraMarks).
-        .task(id: heroMarkKey) {
-            heroArtwork = nil
-            heroArtworkKey = nil
-            let key = heroMarkKey
-            let read: IdentityArtworkRead? = try? await SupabaseService.client
-                .rpc("vehicle_identity_artwork", params: ["p_vehicle_id": vehicleId]).execute().value
-            guard !Task.isCancelled else { return }
-            heroArtwork = read
-            heroArtworkKey = key
-        }
-    }
-
-    private var heroMarkKey: String { "\(vehicleId)|\(vehicle?.make ?? "")|\(vehicle?.year.map(String.init) ?? "")" }
-
-    /// nil until the artwork reader has answered for this car; the make is its name until then.
-    private var heroMakeLettering: VehicleEraLettering? {
-        guard let make = NukeDisplay.text(vehicle?.make), heroArtworkKey == heroMarkKey else { return nil }
-        return VehicleEraMarks.makeLettering(make: make, year: vehicle?.year,
-                                             candidates: VehicleEraMarks.candidates(marks: [], artwork: heroArtwork))
     }
 
     // ─── Hero — sized render thumb (NOT the raw original), tap → full gallery.
@@ -1581,7 +1606,8 @@ struct VehicleDetailView: View {
             status: s.reported_conflict == true ? .conflicting : (s.rooted || s.reported_value != nil ? .attributed : .facade),
             decay: s.reported_conflict == true ? "reports disagree · not resolved" : (s.reported_value != nil ? "reported · not verified" : nil),
             onDrill: s.rooted || s.reported_value != nil || s.reported_conflict == true
-                ? { provenanceDrill = SpecDrill(label: s.label, value: s.value ?? s.reported_value ?? "Unknown", field: s.field) }
+                ? { provenanceDrill = SpecDrill(label: s.label, value: s.value ?? s.reported_value ?? "Unknown",
+                                                field: s.field, reportedConflict: s.reported_conflict == true) }
                 : nil
         )
         Divider()
@@ -1605,11 +1631,12 @@ struct VehicleDetailView: View {
                 Text("Unverified record description").font(.caption).foregroundStyle(.secondary)
             }
             if let source = spec.inline_source, !source.isEmpty {
-                Text(source).font(.caption).foregroundStyle(.secondary)
+                Text(EvidenceWords.provenanceSource(source)).font(.caption).foregroundStyle(.secondary)
             }
             if spec.rooted || spec.reported_value != nil || spec.reported_conflict == true {
                 Button {
-                    provenanceDrill = SpecDrill(label: spec.label, value: spec.value ?? spec.reported_value ?? "Unknown", field: spec.field)
+                    provenanceDrill = SpecDrill(label: spec.label, value: spec.value ?? spec.reported_value ?? "Unknown",
+                                               field: spec.field, reportedConflict: spec.reported_conflict == true)
                 } label: {
                     Label("Description source", systemImage: "doc.text.magnifyingglass")
                 }
@@ -1657,14 +1684,23 @@ struct VehicleDetailView: View {
     /// Compose the shareable card (image + the nuke.ag URL) and present the sheet.
     /// Fired by the nav-bar share button.
     private func shareRecord() {
-        guard !renderingShare else { return }
+        guard !renderingShare, let id = UUID(uuidString: vehicleId),
+              let url = URL(string: "https://nuke.ag/vehicle/" + id.uuidString.lowercased()) else { return }
+        let viewer = saveSession.viewerId
+        guard viewer == SupabaseService.currentUserId else { return }
+        guard let header = vehicle, header.id == id else {
+            presentShare([url])
+            return
+        }
+        renderingShare = true
         Task {
-            renderingShare = true
             let card = await buildShareCard()
             renderingShare = false
+            guard !Task.isCancelled, header.matchesShareTitle(vehicle), saveSession.viewerId == viewer,
+                  viewer == SupabaseService.currentUserId else { return }
             var items: [Any] = []
             if let card { items.append(card) }
-            if let url = URL(string: "https://nuke.ag/vehicle/\(vehicleId)") { items.append(url) }
+            items.append(url)
             presentShare(items)
         }
     }
@@ -1674,17 +1710,25 @@ struct VehicleDetailView: View {
     @MainActor private func buildShareCard() async -> UIImage? {
         // Match the on-screen hero (latest frame), not the drift-prone primary_image_url,
         // so the shared card shows the build's current state.
-        let heroURL = NukeImage.thumb(heroImage?.image_url, width: 1200)
+        let viewer = saveSession.viewerId
+        guard let header = vehicle, header.id == UUID(uuidString: vehicleId),
+              viewer == SupabaseService.currentUserId else { return nil }
+        let heroURL = NukeImage.thumb(heroImage?.image_url ?? images.first?.image_url, width: 1200)
+        let stripURLs = images.compactMap { NukeImage.thumb($0.image_url, width: 500) }
+        let shareValuation = marketDefendsEstimate ? valuation : nil
         let hero = heroURL == nil ? nil : await RemoteImageCache.shared.image(heroURL!)
         var strip: [UIImage] = []
-        for img in images where strip.count < 3 {
-            if let u = NukeImage.thumb(img.image_url, width: 500),
-               let d = await RemoteImageCache.shared.image(u) { strip.append(d) }
+        for url in stripURLs where strip.count < 3 {
+            if let image = await RemoteImageCache.shared.image(url) { strip.append(image) }
         }
-        guard hero != nil || !strip.isEmpty else { return nil }   // nothing to show → URL only
-        // The card carries a worth line only when the screen would (the market defends it).
-        return renderShareCard(hero: hero, title: vehicle?.title ?? "", valuation: marketDefendsEstimate ? valuation : nil,
-                               strip: strip, days: days, vehicleId: vehicleId)
+        guard hero != nil || !strip.isEmpty else { return nil }
+        let identity = await ShareCardIdentity.prepare(header: header, viewer: viewer)
+        guard viewer == saveSession.viewerId, viewer == SupabaseService.currentUserId else { return nil }
+        let shareDays = await loadVehicleDays(reuseSnapshot: true)
+        guard !Task.isCancelled, header.matchesShareTitle(vehicle), viewer == saveSession.viewerId,
+              SupabaseService.currentUserId == viewer else { return nil }
+        return renderShareCard(hero: hero ?? strip.first, title: header.title, identity: identity, valuation: shareValuation,
+                               strip: strip, days: shareDays, vehicleId: header.id.uuidString.lowercased())
     }
 
     private func presentShare(_ items: [Any]) {
@@ -2448,7 +2492,7 @@ struct VehicleDetailView: View {
             // One select covers header + spec table.
             let rows: [VehicleHeaderRow] = try await SupabaseService.client
                 .from("vehicles")
-                .select("id,year,make,model,trim,city,state,primary_image_url,image_count,is_public,deleted_at,merged_into_vehicle_id")
+                .select("id,year,make,model,normalized_model,trim,city,state,primary_image_url,image_count,is_public,deleted_at,merged_into_vehicle_id")
                 .eq("id", value: vehicleId)
                 .limit(1)
                 .execute()
@@ -2623,27 +2667,53 @@ struct VehicleDetailView: View {
 
     /// The build's working days for the timeline — same (day,kind,n) grouping as
     /// the profile (ProfileTab.loadContributionDays). Vehicle-scoped.
-    private func loadVehicleDays() async {
-        daysError = false
-        do {
-            let rows: [ContributionRow] = try await SupabaseService.client
-                .rpc("get_vehicle_contribution_days", params: ["p_vehicle_id": vehicleId])
-                .execute()
-                .value
-            var byDay: [String: DayRecord] = [:]
-            for row in rows {
-                var rec = byDay[row.day] ?? DayRecord(day: row.day)
-                switch row.kind {
-                case "photo": rec.photos += row.n
-                case "work":  rec.work += row.n
-                default:      rec.events += row.n
+    @MainActor @discardableResult private func loadVehicleDays(reuseSnapshot: Bool = false) async -> [DayRecord] {
+        let id = vehicleId
+        let viewer = saveSession.viewerId
+        guard viewer == SupabaseService.currentUserId else { return [] }
+        let read: DayRead
+        if let existing = dayRead, existing.vehicleID == id, existing.viewer == viewer {
+            read = existing
+        } else if reuseSnapshot, let snapshot = daySnapshot, snapshot.vehicleID == id, snapshot.viewer == viewer {
+            return snapshot.rows
+        } else {
+            let task = Task { () throws -> [DayRecord] in
+                guard viewer == SupabaseService.currentUserId else { throw CancellationError() }
+                let rows: [ContributionRow] = try await SupabaseService.client
+                    .rpc("get_vehicle_contribution_days", params: ["p_vehicle_id": id])
+                    .execute().value
+                var byDay: [String: DayRecord] = [:]
+                for row in rows {
+                    var rec = byDay[row.day] ?? DayRecord(day: row.day)
+                    switch row.kind {
+                    case "photo": rec.photos += row.n
+                    case "work": rec.work += row.n
+                    default: rec.events += row.n
+                    }
+                    byDay[row.day] = rec
                 }
-                byDay[row.day] = rec
+                return byDay.values.sorted { $0.day > $1.day }
             }
-            days = byDay.values.sorted { $0.day > $1.day }
+            read = DayRead(vehicleID: id, viewer: viewer, task: task)
+            dayRead = read
+            daysError = false
+        }
+        do {
+            let result = try await read.task.value
+            guard !Task.isCancelled, id == vehicleId, viewer == saveSession.viewerId,
+                  viewer == SupabaseService.currentUserId else { return [] }
+            if dayRead?.requestID == read.requestID {
+                daySnapshot = (id, viewer, read.requestID, result)
+                dayRead = nil
+            }
+            return daySnapshot?.requestID == read.requestID ? result : []
         } catch {
-            if days.isEmpty { daysError = true }
+            if dayRead?.requestID == read.requestID {
+                dayRead = nil
+                daysError = days.isEmpty
+            }
             NSLog("NukeCapture vehicle days load failed: %@", String(describing: error))
+            return []
         }
     }
 
@@ -3384,7 +3454,11 @@ struct SpecDrill: Identifiable {
     let label: String
     let value: String
     let field: String
+    var reportedConflict = false
     var id: String { field + value }
+
+    var provenanceHeadline: String { reportedConflict ? "Conflicting reports" : value }
+    var canCopyValue: Bool { !reportedConflict && NukeDisplay.text(value) != nil }
 }
 
 /// One row from get_vehicle_specs — a spec value tagged FACT vs FACADE.
@@ -3570,6 +3644,15 @@ struct FieldProvenance: Decodable {
         struct Reference: Decodable {
             let url: String?
             let pdf_page: Int?
+
+            var pageURL: URL? {
+                guard let target = WebLink.url(url) else { return nil }
+                guard let pdf_page, pdf_page > 0,
+                      var parts = URLComponents(url: target, resolvingAgainstBaseURL: false)
+                else { return target }
+                parts.fragment = "page=\(pdf_page)"
+                return parts.url ?? target
+            }
         }
     }
 
@@ -3651,564 +3734,6 @@ struct FieldProvenance: Decodable {
             }
         }
         return groups
-    }
-}
-
-struct FieldProvenanceSheet: View {
-    let vehicleId: String
-    let drill: SpecDrill
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var prov: FieldProvenance?
-    @State private var context: SpecContext?
-    @State private var loaded = false
-    @State private var loadFailed = false   // a failed trace ≠ "no source exists"
-    @State private var zoomURL: String?
-    @State private var zoomOpen = false
-    @State private var sheetDetent: PresentationDetent = .medium
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    valueHeader
-                    Divider()
-                    // Context section: what this value means + how it compares
-                    if let ctx = context { contextSection(ctx) }
-                    if let p = prov, p.withheld == true {
-                        // A field the caller may not read: private, never "no source" and never an empty card.
-                        Label(FieldProvenance.withheldWords(p.withheld_reason), systemImage: "lock")
-                            .font(.footnote).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-                            .accessibilityIdentifier("field-provenance-withheld")
-                    } else if let p = prov {
-                        sourceLine(p)
-                        if let img = p.source_image_url, !img.isEmpty { sourceImage(img) }
-                        if !p.imageObservations.isEmpty { imageObservationsSection(p) }
-                        let cited = Set(p.imageObservations.map(\.observation_id))
-                        let reports = p.observations.filter { !cited.contains($0.id) }
-                        if !reports.isEmpty { observationsSection(reports) }
-                        if !p.evidence.isEmpty { evidenceSection(p.evidence) }
-                        if hasNothing(p) { emptyState }
-                    } else if loadFailed {
-                        // The trace failed — don't claim "no source exists yet".
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("Couldn't trace the source", systemImage: "exclamationmark.triangle")
-                                .font(.footnote).foregroundStyle(.secondary)
-                            Button("Retry") { Task { await load() } }
-                                .font(.footnote)
-                        }.padding(16)
-                    } else if loaded {
-                        emptyState
-                    } else {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text("Tracing source…").font(.footnote).foregroundStyle(.secondary)
-                        }.padding(16)
-                    }
-                }
-            }
-            .refreshable { VehicleImageLoader.invalidate(vehicleId: vehicleId); await load() }
-            .navigationTitle(drill.label)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
-            }
-        }
-        .presentationDetents([.medium, .large], selection: $sheetDetent)
-        .task { await load() }
-        .fullScreenCover(isPresented: $zoomOpen) {
-            FullScreenGalleryView(images: zoomURL.map { [$0] } ?? [])
-        }
-    }
-
-    // ─── Value header — the figure, its confidence, copy ─────────────────────
-    private var valueHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(drill.value)
-                .font(.system(.title3, design: .monospaced).weight(.semibold))
-                .foregroundStyle(.primary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 14) {
-                if let c = confidenceText {
-                    Label(c, systemImage: "gauge.with.dots.needle.50percent")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Button { UIPasteboard.general.string = drill.value } label: {
-                    Label("Copy", systemImage: "doc.on.doc").font(.caption)
-                }
-            }
-            // Source acceptance and record time are not independent verification.
-            if let v = acceptedSource {
-                Label(v.aging ? "Accepted source recorded \(v.label) · may be out of date" : "Accepted source recorded \(v.label)",
-                      systemImage: v.aging ? "clock.badge.exclamationmark" : "doc.text")
-                    .font(.caption2)
-                    .foregroundStyle(v.aging ? Color.orange : Color.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-    }
-
-    @ViewBuilder private func imageObservationsSection(_ p: FieldProvenance) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("INTERPRETATIONS FROM PHOTOGRAPHS")
-                .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-            Text("Inspect the photographs behind each report. A citation does not verify the vehicle's recorded value.")
-                .font(.footnote).foregroundStyle(.secondary)
-            if p.hasSharedImageSource {
-                Text("These photographs share a source family. Multiple views are not independent confirmations.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            // Match the web's inspection order, preserving RPC order within each
-            // class. This is not a confidence or correctness ranking.
-            ForEach(p.imageObservations.enumerated().sorted {
-                $0.element.inspectionOrder == $1.element.inspectionOrder
-                    ? $0.offset < $1.offset
-                    : $0.element.inspectionOrder < $1.element.inspectionOrder
-            }.map(\.element)) { o in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(o.relationLabel).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    if let value = o.value, !value.isEmpty {
-                        Text(value).font(.footnote.weight(.medium)).textSelection(.enabled)
-                    }
-                    if let url = webURL(o.image_url) {
-                        Button { zoomURL = url.absoluteString; zoomOpen = true } label: {
-                            CachedAsyncImage(url: NukeImage.thumb(url.absoluteString, width: 700)) { image in
-                                image.resizable().scaledToFit()
-                            } placeholder: {
-                                Label("Photo unavailable · tap to open", systemImage: "photo")
-                                    .font(.caption).frame(maxWidth: .infinity, minHeight: 100)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Inspect cited photograph: \(o.value ?? drill.label)")
-                    }
-                    if let report = p.observations.first(where: { $0.id == o.observation_id })?.content,
-                       !report.isEmpty {
-                        Text(report).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let region = o.image_region?.label, !region.isEmpty {
-                        Text("Visible region: \(region)").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if o.is_inferred == true {
-                        Label("Interpretation · not independently verified", systemImage: "eye")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let limitation = o.limitation, !limitation.isEmpty {
-                        Text(limitation).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let confidence = pct(o.confidence) {
-                        Text("Stored confidence: \(confidence) · not calibrated")
-                            .font(.caption2).foregroundStyle(.secondary)
-                    }
-                    Text("Reviewed: \(reviewClock(o.observed_at) ?? "time not recorded")")
-                        .font(.caption2).foregroundStyle(.secondary)
-                    if let learned = reviewClock(o.ingested_at) {
-                        Text("Learned: \(learned)").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    Text("Photo capture time not recorded")
-                        .font(.caption2).foregroundStyle(.secondary)
-                    Text(o.agent_model.map { "Model: \($0)" } ?? "Model identifier not recorded")
-                        .font(.caption2).foregroundStyle(.secondary)
-                    if let method = o.extraction_method, !method.isEmpty {
-                        Text("Method: \(method)").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    if let url = webURL(o.source_url) { Link("View source", destination: url).font(.caption) }
-                    if let reference = o.reference, let url = webURL(reference.url) {
-                        let target = reference.pdf_page.flatMap { page -> URL? in
-                            guard page > 0, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-                            parts.fragment = "page=\(page)"
-                            return parts.url
-                        } ?? url
-                        Link("Manufacturer reference", destination: target).font(.caption)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
-            }
-        }
-        .padding(16)
-    }
-
-    @ViewBuilder private func sourceLine(_ p: FieldProvenance) -> some View {
-        if let src = p.inline_source, !src.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("RECORDED SOURCE")
-                    .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                Text(src).font(.footnote).foregroundStyle(.primary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            Divider()
-        }
-    }
-
-    @ViewBuilder private func sourceImage(_ url: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("SOURCE PHOTO")
-                .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-            Button { zoomURL = url; zoomOpen = true } label: {
-                CachedAsyncImage(url: NukeImage.thumb(url, width: 1000)) { i in
-                    i.resizable().scaledToFit()
-                } placeholder: {
-                    Color(.secondarySystemFill).frame(height: 200).overlay { ProgressView() }
-                }
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-            .buttonStyle(.plain)
-            Text("The on-vehicle evidence this value was read from. Tap to enlarge.")
-                .font(.caption2).foregroundStyle(.tertiary)
-        }
-        .padding(16)
-        Divider()
-    }
-
-    @ViewBuilder private func observationsSection(_ obs: [FieldProvenance.Observation]) -> some View {
-        let grouped = FieldProvenance.groupRepeatedObservations(obs)
-        VStack(alignment: .leading, spacing: 10) {
-            Text("OBSERVED")
-                .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-            ForEach(grouped) { g in
-                let o = g.observation
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        if let value = o.value, !value.isEmpty {
-                            Text("Reported: \(value)").font(.system(.footnote, design: .monospaced))
-                        }
-                        Spacer(minLength: 0)
-                        if g.repeatCount > 1 {
-                            Text("Repeated \(g.repeatCount)×")
-                                .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color(.tertiarySystemFill)))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    if let c = o.content, !c.isEmpty {
-                        Text(c).font(.footnote).foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    HStack(spacing: 6) {
-                        ForEach(observationFacets(o), id: \.self) { facet in
-                            Text(facet).font(.system(.caption2, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if g.repeatCount > 1,
-                           let first = whenLabel(g.firstObservedAt),
-                           let latest = whenLabel(g.latestObservedAt),
-                           first != latest {
-                            Text("\(first) – \(latest)").font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                        } else if let w = whenLabel(o.observed_at) {
-                            Text(w).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                        }
-                    }
-                    if let u = o.source_url, let link = URL(string: u) {
-                        Link("View source ↗", destination: link).font(.caption2)
-                    }
-                    if let learned = whenLabel(o.ingested_at) {
-                        Text("Learned \(learned)").font(.caption2).foregroundStyle(.secondary)
-                    }
-                    if let method = o.extraction_method, !method.isEmpty {
-                        Text(method).font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
-            }
-        }
-        .padding(16)
-    }
-
-    @ViewBuilder private func evidenceSection(_ ev: [FieldProvenance.Evidence]) -> some View {
-        let timeline = ev.sorted { ($0.at ?? "") > ($1.at ?? "") }   // newest first = the chronology
-        VStack(alignment: .leading, spacing: 10) {
-            Text("EVIDENCE · NEWEST FIRST")
-                .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-            ForEach(Array(timeline.enumerated()), id: \.element.id) { idx, e in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(e.source_type ?? "source").font(.footnote.weight(.medium))
-                        if idx == 0 {   // the current reading
-                            Text("LATEST").font(.system(.caption2, design: .monospaced).weight(.bold))
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(Capsule().fill(Color.accentColor.opacity(0.15)))
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        Spacer()
-                        if let w = whenLabel(e.at) {
-                            Text(w).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                        }
-                        if let c = pct(e.confidence) {
-                            Text(c).font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
-                        }
-                        if e.verified == true {
-                            Image(systemName: "checkmark.seal.fill").font(.caption2).foregroundStyle(.green)
-                        }
-                    }
-                    if let r = e.reasoning, !r.isEmpty {
-                        Text(r).font(.caption2).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
-            }
-        }
-        .padding(16)
-    }
-
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("We have this on file but haven't confirmed where it came from yet.")
-                .font(.footnote).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-    }
-
-    // ─── helpers ─────────────────────────────────────────────────────────────
-    private func hasNothing(_ p: FieldProvenance) -> Bool {
-        (p.inline_source?.isEmpty != false) && p.source_image_url == nil
-            && p.observations.isEmpty && p.evidence.isEmpty && p.imageObservations.isEmpty
-    }
-
-    private func webURL(_ raw: String?) -> URL? {
-        WebLink.url(raw)
-    }
-
-    private func reviewClock(_ iso: String?) -> String? {
-        guard let iso else { return nil }
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        var date = parser.date(from: iso)
-        if date == nil {
-            parser.formatOptions = [.withInternetDateTime]
-            date = parser.date(from: iso)
-        }
-        guard let date else { return nil }
-        let output = DateFormatter()
-        output.dateStyle = .medium
-        output.timeStyle = .short
-        return output.string(from: date) + " " + (output.timeZone.abbreviation(for: date) ?? "")
-    }
-
-    private func whenLabel(_ iso: String?) -> String? {
-        guard let iso, !iso.isEmpty else { return nil }
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
-        guard let d = f.date(from: String(iso.prefix(10))) else { return String(iso.prefix(10)) }
-        let out = DateFormatter(); out.dateFormat = "MMM yyyy"
-        return out.string(from: d)
-    }
-    private func monthsAgo(_ iso: String?) -> Int? {
-        guard let iso, !iso.isEmpty else { return nil }
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
-        guard let d = f.date(from: String(iso.prefix(10))) else { return nil }
-        return Calendar.current.dateComponents([.month], from: d, to: Date()).month
-    }
-    private var acceptedSource: (label: String, aging: Bool)? {
-        guard let newest = prov?.acceptedSourceRecordedAt(for: drill.value), let lbl = whenLabel(newest) else { return nil }
-        return (lbl, (monthsAgo(newest) ?? 0) > 14)   // a build-state value >~14mo old is likely stale
-    }
-
-    private func observationFacets(_ o: FieldProvenance.Observation) -> [String] {
-        var f: [String] = []
-        if let s = o.source_slug, !s.isEmpty { f.append(s) }
-        if let t = pct(o.trust) { f.append("trust \(t)") }
-        if let c = pct(o.confidence) { f.append(c) }
-        if let at = o.observed_at { f.append(String(at.prefix(10))) }
-        return f
-    }
-
-    private var confidenceText: String? {
-        guard let raw = prov?.inline_confidence, let v = Double(raw) else { return nil }
-        return pct(v).map { "Confidence \($0)" }
-    }
-
-    /// 0–1 fractions scale ×100; values already >1 are treated as whole percent.
-    private func pct(_ v: Double?) -> String? {
-        guard let v else { return nil }
-        let p = v <= 1.0 ? v * 100 : v
-        return "\(Int(p.rounded()))%"
-    }
-
-    private func load() async {
-        loadFailed = false
-        // Load context and provenance in parallel
-        async let contextTask: SpecContext? = {
-            do {
-                return try await SupabaseService.client
-                    .rpc("get_spec_context", params: [
-                        "p_vehicle_id": vehicleId,
-                        "p_field": drill.field,
-                        "p_value": drill.value
-                    ])
-                    .execute()
-                    .value
-            } catch {
-                NSLog("NukeCapture spec context failed: %@", String(describing: error))
-                return nil
-            }
-        }()
-        do {
-            prov = try await SupabaseService.client
-                .rpc("get_field_provenance",
-                     params: ["p_vehicle_id": vehicleId, "p_field": drill.field])
-                .execute()
-                .value
-            if !loaded, prov?.imageObservations.isEmpty == false { sheetDetent = .large }
-        } catch {
-            loadFailed = true
-            NSLog("NukeCapture field provenance failed: %@", String(describing: error))
-        }
-        context = await contextTask
-        loaded = true
-    }
-
-    // ─── Context section: what this value means + how it compares ─────────────
-    @ViewBuilder private func contextSection(_ ctx: SpecContext) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // OEM context for engines
-            if let oem = ctx.oem, drill.field == "engine_type" || drill.field == "engine_size" {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("ENGINE SPECIFICATIONS")
-                        .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                    HStack(spacing: 16) {
-                        if let cid = oem.displacement_cid {
-                            specPill(label: "CID", value: "\(cid)")
-                        }
-                        if let liters = oem.displacement_liters {
-                            specPill(label: "Liters", value: String(format: "%.1f", liters))
-                        }
-                        if let config = oem.engine_config {
-                            specPill(label: "Config", value: config)
-                        }
-                    }
-                    if let hp = oem.horsepower {
-                        HStack(spacing: 16) {
-                            specPill(label: "HP", value: "\(hp)")
-                            if let torque = oem.torque_ft_lbs {
-                                specPill(label: "Torque", value: "\(torque) ft-lb")
-                            }
-                        }
-                    }
-                    if let range = oem.year_range {
-                        Text("Production: \(range)")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let src = oem.source {
-                        Text("Source: \(src)")
-                            .font(.caption2).foregroundStyle(.tertiary)
-                    }
-                }
-                .padding(16)
-                Divider()
-            }
-
-            // Similar vehicles count
-            if ctx.similar_count > 0 {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("ON NUKE")
-                        .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                    HStack {
-                        Text("\(ctx.similar_count) other vehicles")
-                            .font(.footnote.weight(.medium))
-                        Text("with this \(drill.label.lowercased())")
-                            .font(.footnote).foregroundStyle(.secondary)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption).foregroundStyle(.tertiary)
-                    }
-                }
-                .padding(16)
-                Divider()
-            }
-
-            // Sales data if available
-            if let sales = ctx.sales, sales.count > 0 {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("MARKET")
-                        .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("\(sales.count) sales")
-                                .font(.footnote.weight(.medium))
-                            Text("with this spec")
-                                .font(.caption2).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if let avg = sales.avg_price {
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text("$\(avg.formatted())")
-                                    .font(.footnote.weight(.medium))
-                                Text("avg price")
-                                    .font(.caption2).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if let min = sales.min_price, let max = sales.max_price, min != max {
-                        Text("Range: $\(min.formatted()) – $\(max.formatted())")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(16)
-                Divider()
-            }
-        }
-    }
-
-    private func specPill(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label.uppercased())
-                .font(.system(size: 9, weight: .medium, design: .monospaced))
-                .foregroundStyle(.tertiary)
-            Text(value)
-                .font(.system(.footnote, design: .monospaced).weight(.semibold))
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 6))
-    }
-}
-
-// ─── SpecContext model ────────────────────────────────────────────────────────
-struct SpecContext: Codable {
-    let field: String
-    let value: String
-    let oem: OEMContext?
-    let similar_count: Int
-    let sales: SalesData?
-
-    struct OEMContext: Codable {
-        let engine_size: String?
-        let displacement_liters: Double?
-        let displacement_cid: Int?
-        let engine_config: String?
-        let horsepower: Int?
-        let torque_ft_lbs: Int?
-        let transmission: String?
-        let drivetrain: String?
-        let fuel_type: String?
-        let year_range: String?
-        let source: String?
-    }
-
-    struct SalesData: Codable {
-        let count: Int
-        let avg_price: Int?
-        let min_price: Int?
-        let max_price: Int?
     }
 }
 

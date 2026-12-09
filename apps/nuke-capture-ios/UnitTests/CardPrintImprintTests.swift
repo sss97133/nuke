@@ -2,7 +2,7 @@ import XCTest
 @testable import NukeCapture
 
 final class CardPrintImprintTests: XCTestCase {
-    func testRegistryBoxesMeetAtThePublisherStripAtFeedAndCompactWidths() {
+    func testRegistryBoxesSitInTheSlabWithTheLabelAboveTheCardAtFeedAndCompactWidths() {
         let face = CardFrameLayer(frame_key: "*", layer_key: "board", ord: 0, zone_key: nil, material: "board",
                                   x_mm: 0, y_mm: 0, w_mm: 63, h_mm: 88, driven_by: "fixed", reasoning: "")
         let imprint = CardFrameLayer(frame_key: "*", layer_key: "publisher_imprint", ord: 98, zone_key: "imprint", material: "mark",
@@ -13,9 +13,12 @@ final class CardPrintImprintTests: XCTestCase {
             let board = layout.box(for: face), strip = layout.box(for: imprint)
             XCTAssertEqual(board.width / board.height, 63.0 / 88.0, accuracy: 0.00001)
             XCTAssertEqual(board.midX, size.width / 2, accuracy: 0.001)
-            XCTAssertEqual(board.maxY, strip.minY, accuracy: 0.001)
-            XCTAssertEqual(strip.maxY, size.height, accuracy: 0.001)
-            XCTAssertEqual(strip.width, size.width, accuracy: 0.001)
+            // The label is the top of the slab, one rim in; the card is below it; the glass holds both.
+            XCTAssertEqual(strip.minY, layout.rim, accuracy: 0.001)
+            XCTAssertEqual(strip.width, size.width - 2 * layout.rim, accuracy: 0.001)
+            XCTAssertEqual(board.minY - strip.maxY, layout.gap, accuracy: 0.001)
+            XCTAssertLessThanOrEqual(board.maxY, size.height - layout.rim + 0.001)
+            XCTAssertGreaterThanOrEqual(board.minX, layout.rim - 0.001)
         }
     }
 

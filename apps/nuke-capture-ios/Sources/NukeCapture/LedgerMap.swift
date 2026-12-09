@@ -2473,9 +2473,6 @@ struct LedgerMapView: View {
         .sheet(item: $inspectedIdentityMark) { mark in
             IdentityMarkSheet(mark: mark)
         }
-        .sheet(isPresented: $showRelativityInfo) {
-            relativityInfoSheet
-        }
         .sheet(isPresented: $showDetails) {
             detailsSheet
         }
@@ -2632,6 +2629,22 @@ struct LedgerMapView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let make = selectedMake {
+                        let artwork = VehicleIdentityArtwork.catalogue(year: selectedYear, make: make, model: selectedModel)
+                        VStack(alignment: .leading, spacing: 6) {
+                            if let year = selectedYear { Text(String(year)).font(.subheadline).monospacedDigit() }
+                            MakeIdentityView(make: make, year: selectedYear, height: 26, maxWidth: 210,
+                                             artwork: artwork.make, allowsBundledFallback: artwork.allowsBundledMake)
+                            if let model = selectedModel {
+                                VehicleModelIdentityView(model: model, artwork: artwork.model, height: 28).font(.title2)
+                            } else if let family = selectedFamilyName {
+                                Text(family).font(.title2.weight(.semibold))
+                            }
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(headerTitle)
+                        .accessibilityAddTraits(.isHeader)
+                    }
                     Text(level == .families && !loading && familyNodesCache.isEmpty && !nodes.isEmpty
                          ? "Family grouping is unavailable. Choose a recorded model to explore its sales."
                          : browsePath.prompt)
@@ -2672,13 +2685,15 @@ struct LedgerMapView: View {
                 }
                 .padding(20)
             }
-            .navigationTitle(headerTitle)
+            .navigationTitle("Confirmed sales")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { showDetails = false } }
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .sheet(isPresented: $showRelativityInfo) { relativityInfoSheet }
     }
 
     private var headerTitle: String {
@@ -3741,17 +3756,10 @@ struct LedgerMapView: View {
                         Button {
                             showRelativityInfo = true
                         } label: {
-                            HStack(spacing: 3) {
-                                Text("RELATIVITY")
-                                Image(systemName: "info.circle")
-                                    .font(.system(.caption2))
-                            }
-                            .font(.system(.caption2, design: .monospaced, weight: .bold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 4))
+                            Label("Relativity", systemImage: "info.circle").font(.subheadline.weight(.semibold))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.glass)
+                        .accessibilityIdentifier("ledger.relativity-info")
                         Text(moverHorizon == .upcoming ? "Upcoming vs recent supply" : "What moved against the market")
                             .font(.system(.footnote, design: .monospaced).weight(.semibold))
                     }
@@ -3848,26 +3856,29 @@ struct LedgerMapView: View {
     private var relativityInfoSheet: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("How Relativity Is Measured")
-                        .font(.headline)
-                    Text("Activity share compares a brand or family against the reader’s declared cohort over the selected horizon. It is not a change in vehicle price or appreciation.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Text(comparisonScopeText).font(.footnote).foregroundStyle(.secondary)
-                    Text("move = (family_now / family_base) ÷ (market_now / market_base) − 1")
-                        .font(.system(.caption, design: .monospaced))
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 6))
-                    Text("• **Confidence gating**: On the Relativity board, a family only appears if its 95% Poisson log-ratio confidence band (`lo` to `hi`) stays entirely above or below 1.0× par.")
-                        .font(.footnote)
-                    Text("• **VS Baseline**: `PRIOR` compares the window against the immediately preceding window of the same length. Selecting `1D`–`5Y` compares the target window's per-day rate against the chosen baseline horizon.")
-                        .font(.footnote)
-                    Text("• **UPCOMING**: Compares currently live + scheduled + classified supply against the last 30 days of completed sales across all venues.")
-                        .font(.footnote)
+                VStack(alignment: .leading, spacing: 20) {
+                    EvidenceSheetHeader(eyebrow: "Sales activity", title: "Change in market share",
+                                        detail: "Relativity shows whether a make or model family gained or lost a share of recorded sales during the selected period.")
+                    Text(comparisonScopeText).font(.subheadline).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Comparison period").font(.headline)
+                        Text("Prior compares the selected period with the immediately preceding period of equal length. For a baseline from one day to five years, the comparison uses the daily sales rate in each period.")
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Upcoming supply").font(.headline)
+                        Text("Live auctions, scheduled lots and classified listings are compared with the last 30 days of completed sales across all venues.")
+                    }
+                    DisclosureGroup("Calculation and confidence") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Divide the family’s current sales rate by its baseline rate. Divide that result by the same ratio for the market, then subtract one.")
+                            Text("A family appears on the board when its 95% Poisson log-ratio confidence interval falls entirely above or below the market’s rate of change (1×).")
+                        }
+                        .font(.subheadline)
+                        .padding(.top, 6)
+                    }
                 }
-                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
             }
             .navigationTitle("Relativity")
             .navigationBarTitleDisplayMode(.inline)
@@ -3877,7 +3888,8 @@ struct LedgerMapView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 
     private func moverColumn(title: String, rows: [ShareMover], up: Bool) -> some View {

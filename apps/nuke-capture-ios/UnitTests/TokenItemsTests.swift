@@ -7,6 +7,39 @@ import XCTest
 @testable import NukeCapture
 
 final class TokenItemsTests: XCTestCase {
+    func testOnlyEmptyMissingChecksCanStartCompact() {
+        let empty = FacetItem(key: "make.decode", facet: "decode", status: "missing", needed: "Read the VIN plate")
+        XCTAssertTrue(ItemText.isUnfilledCheck(empty))
+        XCTAssertFalse(ItemText.hasRecordedContent(empty))
+        XCTAssertFalse(ItemText.hasRecordedContent(.init(key: "make.future", facet: "future", status: "unavailable")))
+        let retained = [
+            FacetItem(key: "make.decode", facet: "decode", value: .string("Example"), status: "missing"),
+            FacetItem(key: "make.decode", facet: "decode", status: "conflict"),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", sources: [FacetItemSource(kind: "image")]),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", rule: ["citation_url": .string("https://example.org/chart")]),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", stated: "Owner reports Example"),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", sides: [.init(value: .string("Example"), sources: [])]),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", candidates: [["code": .string("A")]]),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", examined: [["result": .string("Unreadable")]]),
+            FacetItem(key: "make.decode", facet: "decode", status: "missing", availability: [["available": .bool(false)]])
+        ]
+        for item in retained {
+            XCTAssertFalse(ItemText.isUnfilledCheck(item), String(describing: item))
+            XCTAssertTrue(ItemText.hasRecordedContent(item), String(describing: item))
+        }
+    }
+
+    func testModelArtworkRequiresCanonicalFamilyOrItsRecordedWholeWordSuffix() {
+        XCTAssertTrue(ItemText.modelArtworkMatches(value: "Corvette", canonical: "Corvette", recorded: nil))
+        XCTAssertTrue(ItemText.modelArtworkMatches(value: "Corvette Sting Ray", canonical: "Corvette", recorded: "Corvette Sting Ray"))
+        XCTAssertTrue(ItemText.modelArtworkMatches(value: "K10 SWB", canonical: "K10", recorded: "K10 SWB"))
+        XCTAssertFalse(ItemText.modelArtworkMatches(value: "Corvette Sting Ray", canonical: "Corvette", recorded: "Corvette Coupe"))
+        XCTAssertFalse(ItemText.modelArtworkMatches(value: "Corvette Sting Ray", canonical: "Corvette", recorded: nil))
+        XCTAssertFalse(ItemText.modelArtworkMatches(value: "K10 SWB", canonical: "K1", recorded: "K10 SWB"))
+        XCTAssertFalse(ItemText.modelArtworkMatches(value: "Sting Ray", canonical: "Corvette", recorded: "Sting Ray"))
+        XCTAssertFalse(ItemText.modelArtworkMatches(value: "", canonical: "", recorded: ""))
+    }
+
     // The fixtures' clocks are midnight UTC; the days below are the UTC days. The viewer's-zone case is in LaborAppraisalTests.
     private var zone: TimeZone!
     override func setUp() { super.setUp(); zone = ProfileClock.timeZone; ProfileClock.timeZone = TimeZone(identifier: "UTC")! }
@@ -182,13 +215,35 @@ final class TokenItemsTests: XCTestCase {
         let source = try XCTUnwrap(casting.sources.first)
         XCTAssertEqual(ItemText.sourceName(source), "photo reading")
         XCTAssertEqual(ItemText.day(source.observed_at), "Feb 3, 2026")
-        XCTAssertEqual(ItemText.decodedLine(source), "excluded models: Model Z · transmission speeds: 4 · vin derivative present: No")
-        XCTAssertEqual(ItemText.sourceName(FacetItemSource(slug: "example_chart")), "example_chart")
-        XCTAssertEqual(ItemText.sourceName(FacetItemSource(label: "", kind: "registry")), "registry")
-        XCTAssertEqual(ItemText.sourceName(FacetItemSource()), "source")
+        XCTAssertEqual(ItemText.decodedLine(source), "excluded models: Model Z · transmission speeds: 4 · partial VIN present: No")
+        XCTAssertEqual(ItemText.sourceName(FacetItemSource(slug: "example_chart")), "Recorded source")
+        XCTAssertEqual(ItemText.sourceName(FacetItemSource(label: "", kind: "registry")), "Reference")
+        XCTAssertEqual(ItemText.sourceName(FacetItemSource()), "Recorded source")
         // The witness thumb goes through the render endpoint, never the original.
         let thumb = try XCTUnwrap(NukeImage.thumb(source.witness?.thumb, width: 120)?.absoluteString)
         XCTAssertTrue(thumb.contains("/storage/v1/render/image/public/vehicle-photos/synthetic/t.HEIC?width=120"), thumb)
+    }
+
+    func testSourceLabelAndWitnessUseOnlyCitedEvidence() throws {
+        let signed = "https://example.com/storage/v1/object/sign/vehicle-photos/one.jpg?token=abc%2Bdef"
+        var source = FacetItemSource(slug: "vehicle_images", kind: "image", url: "https://publisher.example/story",
+                                     witness: .init(kind: "image", id: "one", thumb: signed))
+        XCTAssertEqual(ItemText.sourceName(source), "publisher.example")
+        XCTAssertEqual(ItemText.witnessPhoto(source)?.absoluteString, signed)
+        source.label = "Photographer’s archive"
+        XCTAssertEqual(ItemText.sourceName(source), "Photographer’s archive")
+        source.witness = .init(kind: "image", id: "one", thumb: "vehicle-photos/one.jpg")
+        XCTAssertNil(ItemText.witnessPhoto(source))
+        source.witness = .init(kind: "document", id: "one", thumb: signed)
+        XCTAssertNil(ItemText.witnessPhoto(source))
+        source.witness = nil
+        XCTAssertNil(ItemText.witnessPhoto(source))
+        XCTAssertEqual(EvidenceWords.source(label: nil, slug: "facebook_marketplace"), "Facebook Marketplace")
+        let unknown = FacetItemSource(decoded: ["future_reader_v2": .string("observed")])
+        XCTAssertNil(ItemText.decodedLine(unknown))
+        XCTAssertEqual(ItemText.otherDecodedFields(unknown), ["future_reader_v2: observed"])
+        XCTAssertEqual(EvidenceWords.source(label: "ai visual", slug: "ai_visual", kind: "legacy"), "Automated photo reading")
+        XCTAssertEqual(EvidenceWords.source(label: "vehicle_observations", kind: "observation"), "Recorded observation")
     }
 
     func testItemsGroupInRunsByFacetInTheReadersOrder() throws {

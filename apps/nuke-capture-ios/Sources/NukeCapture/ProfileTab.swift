@@ -770,7 +770,7 @@ struct ProfileView: View {
             // web's marketDefends), and the garage reader carries no such verdict. It returns when
             // the reader does (review round two, 2026-10-13).
             NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(v.image_url, width: 300), maxPixel: 480,
-                            name: v.title,
+                            name: v.title, year: v.year, make: v.make, model: v.model,
                             detail: v.image_count > 0 ? NukeDisplay.count(v.image_count, "photo") : "No photos yet",
                             vehicleId: v.vehicle_id, showsChevron: true) {
                 if v.relationship != "owner" {
@@ -1479,19 +1479,33 @@ private struct PhotoFullScreenView: View {
     /// distills the category from it out-of-band. A previously menu-confirmed photo
     /// still shows its confirmed value.
     @ViewBuilder private var intentHint: some View {
-        if let confirmed = confirmedValue {
-            Label("\(confirmed.capitalized) · confirmed", systemImage: "checkmark.circle.fill")
-                .font(.caption).foregroundStyle(.green)
-        } else if let intent = photo.intent {
-            HStack(spacing: 6) {
-                Text("reads as \(intent.replacingOccurrences(of: "_", with: " "))")
-                    .font(.caption).foregroundStyle(.white.opacity(0.55))
-                if let conf = photo.intent_confidence {
-                    Text(String(format: "%.0f%%", conf * 100))
-                        .font(.caption2).monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.4))
+        if let intent = confirmedValue ?? photo.intent {
+            let confirmed = confirmedValue != nil
+            if let words = PhotoReadingField.intent.words(for: intent) {
+                HStack(spacing: 6) {
+                    if confirmed {
+                        Label("\(words) · confirmed", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else {
+                        Text("Inferred purpose · \(words)").foregroundStyle(.white.opacity(0.65))
+                        intentConfidence
+                    }
                 }
+                .font(.caption)
+            } else {
+                DisclosureGroup(confirmed ? "Confirmed purpose" : "Additional inferred purpose") {
+                    Text(intent).textSelection(.enabled)
+                    if !confirmed { intentConfidence }
+                }
+                .font(.caption).foregroundStyle(.white.opacity(0.75))
             }
+        }
+    }
+
+    @ViewBuilder private var intentConfidence: some View {
+        if let confidence = photo.intent_confidence {
+            Text(String(format: "%.0f%%", confidence * 100))
+                .font(.caption2).monospacedDigit().foregroundStyle(.white.opacity(0.55))
         }
     }
 
