@@ -27,6 +27,10 @@ Owner decisions that bind the design (2026-12-08):
 - The grade is the main number on the label.
 - Until a real grade exists, the card shows a designed **ungraded** state. Never print a made-up or placeholder number.
 - The slab and the card inside it are portrait, never landscape.
+- Who can be graded: Skylar, 2026-12-08: "Classifieds are basically ungraded. The only graded equivalents would be
+  auctions like BaT, C&B and others that are all public scrutiny." A grade exists only for a lot from a
+  public-scrutiny auction venue. A classified listing is always ungraded, whatever evidence Nuke holds. The formula
+  decides the number for eligible lots; this rule decides who is eligible, and it comes first.
 
 ## 2. What exists today, and why it falls short
 
@@ -94,6 +98,14 @@ Counts are from 2026-12-08, read-only. "Sample" means `TABLESAMPLE` on `vehicles
 5. **Fixes go in the data model.** If a component needs a missing field (for example copy lineage, or VIN class),
    add it as a typed column, rule row or reference table with a test. Do not patch rows.
 6. **Honest absence.** Too little evidence means ungraded, not a middle number.
+7. **Eligibility comes from the venue, in the data.** Decide it from the listing source's venue type, never from a
+   list of names in code or in the formula. Today `public.auction_venues` (9 rows, `venue_type` live, online or
+   hybrid: bat, carsandbids, hagerty, pcarmarket, bonhams, gooding, mecum, rmsothebys, barrett-jackson, read
+   2026-12-08) is the only table of auction houses; a source with no row there (Craigslist, Facebook Marketplace,
+   and today Joopiter) is not gradable. Add a venue by adding its row, not by editing code. If `venue_type` turns out
+   not to carry "public scrutiny" (it describes the sale format), add a typed column to that table for it. Skylar
+   decides which venues count. An ineligible lot's status is `ungraded` with a reason that names the rule, so the card's
+   UNGRADED state can say why.
 
 ## 5. Hard cases (real vehicle ids, read 2026-12-08)
 
@@ -117,7 +129,7 @@ Also: `5df1233e-6404-4b9d-a66f-696f5348f64a` 1970 Cuda has a labeled chassis `BS
   (`k.amountText`, wrapped in the price tap `k.price`). No grade field exists in the code yet.
 - `CardPriceLabel` (top right of the label) prints the price label, and the cert line `CERT <8 chars>` with a
   barcode sits bottom left (`GradedSlab.cert`, `CardPrintImprint.swift`).
-- `card_zone_datums` has no grade datum. The price zone owns `price`.
+- `card_zone_datums` has no grade datum. The price zone owns `price`. PR #4588 drafts the `grade` zone row (not applied); its rule carries the eligibility rule above.
 
 So the grade needs: a grade datum with one owning zone on the label, a reader the app calls, and a designed
 ungraded state. Where the price goes once the grade takes the big-number slot is a design decision for Skylar.
@@ -146,7 +158,9 @@ ungraded state. Where the price goes once the grade takes the big-number slot is
 
 1. A written formula: what the number means, its scale, its components, how independent origins are counted,
    and the rule for ungraded. Each component cites the tables and columns it reads.
-2. A versioned, typed home for grade values with a component breakdown (section 6), applied only after backup
+2. The eligibility rule of principle 7 is enforced in the reader: it returns `ungraded` for a source with no auction
+   venue row, with a test that a Craigslist lot and a BaT lot get different answers from the same evidence.
+3. A versioned, typed home for grade values with a component breakdown (section 6), applied only after backup
    and heads-up.
 3. A validation table over the section 5 hard cases, showing the new grade, its components and its citations
    next to the current `vehicle_grades` number, with a one-line reason per case why the new result is right.
