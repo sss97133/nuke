@@ -30,10 +30,28 @@ $$;
 COMMENT ON FUNCTION public.vehicles_hold_merged_status() IS
   'BEFORE UPDATE on vehicles: while merged_into_vehicle_id is set and unchanged, status stays ''merged''. Only the merge writers move the pointer (vehicles_merge_pointer_guard).';
 
-DROP TRIGGER IF EXISTS vehicles_hold_merged_status ON public.vehicles;
-CREATE TRIGGER vehicles_hold_merged_status
-  BEFORE UPDATE OF status, merged_into_vehicle_id ON public.vehicles
-  FOR EACH ROW EXECUTE FUNCTION public.vehicles_hold_merged_status();
+-- The trigger DDL needs SHARE ROW EXCLUSIVE on vehicles, which pg_cron drains holding ROW EXCLUSIVE for up to 90 s
+-- block: one 5 s wait lost twice (deploy run 48370974532, 18:14Z and 18:32Z). Retry in short waits until a gap opens;
+-- each try is its own subtransaction, so a lost try leaves nothing behind.
+DO $$
+DECLARE
+  i int;
+BEGIN
+  FOR i IN 1..30 LOOP
+    BEGIN
+      DROP TRIGGER IF EXISTS vehicles_hold_merged_status ON public.vehicles;
+      CREATE TRIGGER vehicles_hold_merged_status
+        BEFORE UPDATE OF status, merged_into_vehicle_id ON public.vehicles
+        FOR EACH ROW EXECUTE FUNCTION public.vehicles_hold_merged_status();
+      RAISE NOTICE 'vehicles_hold_merged_status: trigger installed on try %', i;
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(3);
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'vehicles_hold_merged_status: no lock on vehicles after 30 tries';
+END
+$$;
 
 -- Repair: stubs whose merge chain ends at a live vehicle go back to 'merged'.
 DO $$
@@ -48,7 +66,8 @@ BEGIN
         WHERE s.merged_into_vehicle_id IS NOT NULL
           AND s.status IS DISTINCT FROM 'merged'
           AND public.vehicle_merge_terminal(s.id) IS NOT NULL
-        LIMIT 1000);
+        LIMIT 1000
+        FOR UPDATE OF s SKIP LOCKED);
     GET DIAGNOSTICS n = ROW_COUNT;
     total := total + n;
     EXIT WHEN n = 0;
@@ -65,7 +84,7 @@ DECLARE
   v_status text;
 BEGIN
   SELECT id INTO v_stub FROM public.vehicles
-   WHERE merged_into_vehicle_id IS NOT NULL AND status = 'merged' LIMIT 1;
+   WHERE merged_into_vehicle_id IS NOT NULL AND status = 'merged' LIMIT 1 FOR UPDATE SKIP LOCKED;
   IF v_stub IS NULL THEN RETURN; END IF;
   BEGIN
     UPDATE public.vehicles SET status = 'active' WHERE id = v_stub;
