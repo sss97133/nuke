@@ -10,6 +10,10 @@ final class LiveListingTests: XCTestCase {
     private let vehicleEventId = "fade4a22-20a2-4cf8-822c-16ffb49966d1"
     private let exportURL = "https://bringatrailer.com/listing/1973-pontiac-firebird-26/"
     private let storedURL = "https://bringatrailer.com/listing/1973-pontiac-firebird-26"
+    /// Before the Trans Am's close (2026-12-07 19:44 UTC), so the Dec 1 fixtures are still live.
+    private let beforeEnd = ProfileClock.date("2026-12-01T18:00:00Z")!
+    /// After the close.
+    private let afterEnd = ProfileClock.date("2026-12-09T13:00:00Z")!
 
     private func export() -> LiveListingSources.Export {
         .init(id: exportId, vehicleId: garageId, platform: "bat", url: exportURL,
@@ -46,7 +50,7 @@ final class LiveListingTests: XCTestCase {
     }
 
     func testTodaysFirebirdJoinsExportURLToTheUnlinkedLiveRow() throws {
-        let listing = try XCTUnwrap(LiveListingResolve.listings(from: todaySources()).first)
+        let listing = try XCTUnwrap(LiveListingResolve.listings(from: todaySources(), now: beforeEnd).first)
         XCTAssertEqual(listing.garageVehicleId, garageId)
         XCTAssertEqual(listing.liveVehicleId, liveId)
         XCTAssertEqual(listing.auctionEventId, eventId)
@@ -83,7 +87,7 @@ final class LiveListingTests: XCTestCase {
             headlineAmount: 21_000, endsAt: "2026-12-07T19:44:00+00:00",
             updatedAt: "2026-12-01T14:10:00Z")
         sources.pulses = [pulse]
-        let listing = try XCTUnwrap(LiveListingResolve.listing(for: export(), in: sources))
+        let listing = try XCTUnwrap(LiveListingResolve.listing(for: export(), in: sources, now: beforeEnd))
         XCTAssertEqual(listing.bid, 21_000)
         XCTAssertEqual(listing.bidAsOf, ProfileClock.date("2026-12-01T14:10:00Z"))
         XCTAssertEqual(listing.commentCount, 7)
@@ -100,7 +104,7 @@ final class LiveListingTests: XCTestCase {
             "external_listing_url": exportURL, "external_listing_id": "126086136",
             "updated_at": "2026-11-06T16:53:47Z"
         ]])
-        let live = try XCTUnwrap(LiveListingResolve.listings(from: todaySources()).first)
+        let live = try XCTUnwrap(LiveListingResolve.listings(from: todaySources(), now: beforeEnd).first)
         let page = try ListingSubmissionPage.decode(data, account: "0b9f107a-d124-49de-9ded-94698f63c1c4",
                                                     total: 1, live: [live])
         let row = try XCTUnwrap(page.rows.first)
@@ -117,7 +121,7 @@ final class LiveListingTests: XCTestCase {
                            outcome: "upcoming", highBid: nil, commentsCount: 0,
                            endsAt: nil, updatedAt: "2026-11-03T20:23:52Z")],
             vehicles: [], pulses: [], vehicleEvents: [])
-        XCTAssertTrue(LiveListingResolve.listings(from: sources).isEmpty)
+        XCTAssertTrue(LiveListingResolve.listings(from: sources, now: beforeEnd).isEmpty)
     }
 
     func testExternalIdJoinsWhenTheStoredURLDiffersOnlyBySlash() throws {
@@ -129,7 +133,7 @@ final class LiveListingTests: XCTestCase {
                                 canonicalURL: event.canonicalURL, sourceListingId: "126086136",
                                 outcome: event.outcome, highBid: event.highBid, commentsCount: event.commentsCount,
                                 endsAt: event.endsAt, updatedAt: event.updatedAt)]
-        let listing = try XCTUnwrap(LiveListingResolve.listings(from: sources).first)
+        let listing = try XCTUnwrap(LiveListingResolve.listings(from: sources, now: beforeEnd).first)
         XCTAssertEqual(listing.auctionEventId, eventId)
         XCTAssertEqual(listing.bid, 20_000)
     }
@@ -146,7 +150,7 @@ final class LiveListingTests: XCTestCase {
                                   updatedAt: "2026-12-01T17:42:48Z",
                                   pageViews: 3_313, watchers: 974,
                                   scrapedAt: "2026-12-01T17:42:46Z")
-        let listing = try XCTUnwrap(LiveListingResolve.listings(from: sources).first)
+        let listing = try XCTUnwrap(LiveListingResolve.listings(from: sources, now: beforeEnd).first)
         XCTAssertEqual(listing.endsAt, ProfileClock.date("2026-12-07T19:44:00+00:00"))
         XCTAssertNotEqual(listing.endsAt, ProfileClock.date("2026-12-07T00:00:00Z"))
         XCTAssertEqual(listing.commentCount, 19)
@@ -169,10 +173,38 @@ final class LiveListingTests: XCTestCase {
                                 outcome: event.outcome, highBid: event.highBid, commentsCount: 0,
                                 endsAt: event.endsAt, updatedAt: event.updatedAt,
                                 pageViews: 0, watchers: 0, scrapedAt: event.scrapedAt)]
-        let listing = LiveListingResolve.listings(from: sources).first
+        let listing = LiveListingResolve.listings(from: sources, now: beforeEnd).first
         XCTAssertNil(listing?.viewCount)
         XCTAssertNil(listing?.watcherCount)
         XCTAssertNil(listing?.commentCount)
         XCTAssertNil(listing.flatMap { LiveListingResolve.activityLine($0) })
+    }
+
+    /// The Trans Am as stored after close: pulse still is_live at $28,000 (updated Dec 1), the event says
+    /// reserve_not_met, the export is still active. It is not live, so no Live now card and no buyer lists.
+    private func endedSources(outcome: String?) -> LiveListingSources {
+        var sources = todaySources()
+        sources.exports = [.init(id: exportId, vehicleId: garageId, platform: "bat", url: exportURL,
+                                 externalId: "126086136", status: "active")]
+        sources.events[0] = .init(id: eventId, vehicleId: liveId, sourceURL: storedURL, canonicalURL: storedURL,
+                                  sourceListingId: "126086136", outcome: outcome, highBid: 32_513,
+                                  commentsCount: 70, endsAt: "2026-12-07T19:44:00+00:00",
+                                  updatedAt: "2026-12-08T07:17:46Z")
+        sources.pulses = [.init(vehicleId: liveId, isLive: true, liveBid: 28_000, headlineAmount: 28_000,
+                                endsAt: "2026-12-07T19:44:00+00:00", updatedAt: "2026-12-01T17:49:19Z")]
+        return sources
+    }
+
+    func testTerminalOutcomeHidesAStaleLivePulse() {
+        XCTAssertTrue(LiveListingResolve.listings(from: endedSources(outcome: "reserve_not_met"), now: beforeEnd).isEmpty,
+                      "reserve_not_met is terminal even before the end clock")
+        XCTAssertTrue(LiveListingResolve.listings(from: endedSources(outcome: "sold"), now: beforeEnd).isEmpty)
+    }
+
+    func testPassedEndTimeHidesAStaleLivePulse() {
+        XCTAssertTrue(LiveListingResolve.listings(from: endedSources(outcome: "live"), now: afterEnd).isEmpty,
+                      "the end time has passed, so the lot is not live whatever the pulse says")
+        XCTAssertEqual(LiveListingResolve.listings(from: endedSources(outcome: "live"), now: beforeEnd).count, 1,
+                       "before the end, a live outcome with a live pulse is still live")
     }
 }
