@@ -205,12 +205,12 @@ art AS (
   FROM v LEFT JOIN public.vehicle_images i ON i.vehicle_id = v.id
   GROUP BY v.id
 ),
-ff AS (SELECT f.* FROM public.vehicle_card_face_fold f WHERE f.vehicle_id = ANY (p_vehicle_ids[1:500])),
-co AS (SELECT c.* FROM public.vehicle_card_cohort c WHERE c.vehicle_id = ANY (p_vehicle_ids[1:500])),
-num AS (SELECT n.vehicle_id, n.n FROM public.vehicle_card_numbers n WHERE n.vehicle_id = ANY (p_vehicle_ids[1:500])),
-sc AS (SELECT s.* FROM public.vehicle_card_scarcity(p_vehicle_ids[1:500]) s),
-eng AS (SELECT e.* FROM public.card_lot_engagement(p_vehicle_ids[1:500]) e),
-cal AS (SELECT a.vehicle_id, a.source_platform, a.sold_positioned, a.seen_at FROM public.classified_asks_live a WHERE a.vehicle_id = ANY (p_vehicle_ids[1:500])),
+ff AS (SELECT DISTINCT ON (f.vehicle_id) f.* FROM public.vehicle_card_face_fold f WHERE f.vehicle_id = ANY (p_vehicle_ids[1:500]) ORDER BY f.vehicle_id, f.folded_at DESC NULLS LAST),
+co AS (SELECT DISTINCT ON (c.vehicle_id) c.* FROM public.vehicle_card_cohort c WHERE c.vehicle_id = ANY (p_vehicle_ids[1:500]) ORDER BY c.vehicle_id, c.as_of DESC NULLS LAST),
+num AS (SELECT DISTINCT ON (n.vehicle_id) n.vehicle_id, n.n FROM public.vehicle_card_numbers n WHERE n.vehicle_id = ANY (p_vehicle_ids[1:500]) ORDER BY n.vehicle_id, n.numbered_at DESC NULLS LAST),
+sc AS (SELECT DISTINCT ON (s.vehicle_id) s.* FROM public.vehicle_card_scarcity(p_vehicle_ids[1:500]) s ORDER BY s.vehicle_id, (s.produced IS NOT NULL AND s.source_url IS NOT NULL) DESC),
+eng AS (SELECT DISTINCT ON (e.vehicle_id) e.* FROM public.card_lot_engagement(p_vehicle_ids[1:500]) e ORDER BY e.vehicle_id, greatest(e.thread_read_at, e.page_read_at) DESC NULLS LAST),
+cal AS (SELECT DISTINCT ON (a.vehicle_id) a.vehicle_id, a.source_platform, a.sold_positioned, a.seen_at FROM public.classified_asks_live a WHERE a.vehicle_id = ANY (p_vehicle_ids[1:500]) ORDER BY a.vehicle_id, a.seen_at DESC NULLS LAST),
 est AS (SELECT DISTINCT (r ->> 0)::uuid AS vehicle_id FROM jsonb_array_elements(coalesce(public.live_finish_estimates(p_vehicle_ids[1:500]) -> 'rows', '[]'::jsonb)) r),
 checks AS (
   SELECT v.id, z.zone_key, z.missing
