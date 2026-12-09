@@ -78,6 +78,11 @@ struct HubView: View {
         }
         .task {
             let t0 = Date()
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["LOFFICIEL_RESET_CACHE"] == "1" {
+                try? FileManager.default.removeItem(at: IslandCache.dir)
+            }
+            #endif
             live.loadCached()
             Diagnostics.mark("hub.cache", since: t0, count: live.pins.count)
             await live.refreshAll()

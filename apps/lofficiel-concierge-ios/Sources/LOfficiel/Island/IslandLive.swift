@@ -279,7 +279,9 @@ final class IslandLive {
             timings["\(name)_ms"] = Int(Date().timeIntervalSince(t0) * 1000)
             return rows
         } catch {
-            failures[name] = (error as NSError).localizedDescription
+            let code = (error as NSError).code
+            failures[name] = code == 404 ? "Not published yet." : "Couldn't reach the island just now."
+            Diagnostics.degraded(name, subject: path, error)
             return nil
         }
     }
@@ -393,7 +395,8 @@ final class IslandLive {
     struct NightRow: Codable { let unit_id: String; let night: String; let state: String?; let as_of: String? }
     struct RateRow: Decodable {
         let unit_id: String; let agency: String?; let rate: LooseNumber?; let currency: String?
-        let rate_unit: String?; let season_label: String?; let season_start: String?; let season_end: String?
+        let rate_unit: String?; let rate_per_night: LooseNumber?; let bedrooms: Int?
+        let season_label: String?; let season_start: String?; let season_end: String?
         let source_url: String?; let observed_at: String?
     }
     struct ListingRow: Codable {
@@ -416,7 +419,7 @@ final class IslandLive {
             .init(name: "select", value: "*"),
             .init(name: "unit_id", value: "eq.\(unit)"),
             .init(name: "order", value: "season_start.asc.nullslast"),
-            .init(name: "limit", value: "200")])
+            .init(name: "limit", value: "1000")])
         return try JSONDecoder().decode([RateRow].self, from: data)
     }
     func listing(unit: String) async throws -> ListingRow? {

@@ -363,28 +363,32 @@ struct RateSpread: View {
     }
 
     var body: some View {
+        // One line per agency: the whole-villa rate (most bedrooms) for this season, per night.
         let rows = Dictionary(grouping: current, by: { $0.agency ?? "agency" })
             .compactMap { agency, rs -> (String, IslandLive.RateRow)? in
-                guard let r = rs.min(by: { ($0.rate?.value ?? .infinity) < ($1.rate?.value ?? .infinity) }) else { return nil }
+                let top = rs.map { $0.bedrooms ?? 0 }.max() ?? 0
+                guard let r = rs.filter({ ($0.bedrooms ?? 0) == top })
+                    .min(by: { ($0.rate_per_night?.value ?? .infinity) < ($1.rate_per_night?.value ?? .infinity) }) else { return nil }
                 return (agency, r)
             }
-            .sorted { ($0.1.rate?.value ?? 0) < ($1.1.rate?.value ?? 0) }
-        let vals = rows.compactMap { $0.1.rate?.value }
+            .sorted { ($0.1.rate_per_night?.value ?? 0) < ($1.1.rate_per_night?.value ?? 0) }
+        let usd = rows.filter { $0.1.currency == "USD" }.compactMap { $0.1.rate_per_night?.value }
+        let vals = usd.count > 1 ? usd : rows.compactMap { $0.1.rate_per_night?.value }
         SectionCard(title: current.first?.season_label.map { "Rates · \($0)" } ?? "Rates") {
             VStack(spacing: 8) {
                 ForEach(rows, id: \.0) { agency, r in
                     Button {
                         onTap(Datum(key: "rate.\(agency)", label: "\(agency) rate",
-                                    value: "\(r.currency ?? "") \(Fmt.count(r.rate?.value)) / \(r.rate_unit ?? "night")",
-                                    definition: "The rate \(agency) publishes for this villa for \(r.season_label ?? "this season") (\(r.season_start ?? "?") to \(r.season_end ?? "?")). Published, before any negotiation.",
+                                    value: "\(r.currency ?? "") \(Fmt.count(r.rate_per_night?.value)) / night",
+                                    definition: "The rate \(agency) publishes for this villa\(r.bedrooms.map { " with \($0) bedrooms open" } ?? "") for \(r.season_label ?? "this season") (\(r.season_start ?? "?") to \(r.season_end ?? "?")): \(r.currency ?? "") \(Fmt.count(r.rate?.value)) per \(r.rate_unit ?? "week"), shown per night. Published, before any negotiation.",
                                     cite: "agency rate table, \(agency)", asOf: LooseDate.parse(r.observed_at), isEstimate: false,
                                     sourceURL: r.source_url.flatMap(URL.init(string:))))
                     } label: {
                         HStack {
                             Text(agency).font(.subheadline)
                             Spacer()
-                            Text("\(r.currency ?? "") \(Fmt.count(r.rate?.value))").monospacedDigit().font(.subheadline.weight(.semibold))
-                            Text("/ \(r.rate_unit ?? "night")").font(.caption).foregroundStyle(.secondary)
+                            Text("\(r.currency ?? "") \(Fmt.count(r.rate_per_night?.value))").monospacedDigit().font(.subheadline.weight(.semibold))
+                            Text("/ night").font(.caption).foregroundStyle(.secondary)
                         }
                         .contentShape(Rectangle())
                     }
@@ -394,7 +398,7 @@ struct RateSpread: View {
                     Button {
                         onTap(Datum(key: "rate.spread", label: "spread between agencies",
                                     value: "\(Int(((hi - lo) / lo * 100).rounded()))%",
-                                    definition: "How much more the highest agency asks than the lowest, for the same villa and season.",
+                                    definition: "How much more the highest agency asks than the lowest, per night, for the same villa and season (compared in one currency).",
                                     cite: "agency rate tables", asOf: current.compactMap { LooseDate.parse($0.observed_at) }.max(), isEstimate: false))
                     } label: {
                         HStack {

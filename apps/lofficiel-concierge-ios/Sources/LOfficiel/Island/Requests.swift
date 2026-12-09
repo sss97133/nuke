@@ -86,6 +86,10 @@ final class RequestStore {
     /// The instant commit. Remembered first, then sent.
     @discardableResult
     func commit(kind: String, subject: String, context: [String: String], message: String? = nil) async -> IslandRequest {
+        var subject = subject
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LOFFICIEL_UITEST"] == "1" { subject = "TEST (app proof, ignore) — " + subject }
+        #endif
         var r = IslandRequest(id: UUID(), kind: kind, subject: subject, context: context,
                               createdAt: .now, status: "sending")
         requests.insert(r, at: 0)

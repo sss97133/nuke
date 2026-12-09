@@ -34,11 +34,12 @@ enum PinKind: String, Codable, CaseIterable, Identifiable {
 }
 
 enum PinState: String, Codable {
-    case taken, free, unknown, full, open, requestOnly = "request_only", live
+    case taken, free, unknown, closed, full, open, requestOnly = "request_only", live
     init(loose: String?) {
         switch (loose ?? "").lowercased() {
         case "taken", "booked", "blocked": self = .taken
         case "free", "available": self = .free
+        case "closed": self = .closed
         case "full": self = .full
         case "open": self = .open
         case "request_only", "request only", "request": self = .requestOnly
@@ -68,7 +69,7 @@ struct IslandPin: Identifiable, Hashable, Codable {
         case .free, .open: return Color(red: 0.16, green: 0.62, blue: 0.42)
         case .requestOnly: return Color(red: 0.86, green: 0.55, blue: 0.12)
         case .live: return Color(red: 0.45, green: 0.32, blue: 0.86)
-        case .unknown: return Color(white: 0.55)
+        case .unknown, .closed: return Color(white: 0.55)
         }
     }
 
@@ -76,6 +77,7 @@ struct IslandPin: Identifiable, Hashable, Codable {
         switch (kind, state) {
         case (.villa, .taken): return "taken tonight"
         case (.villa, .free): return "free tonight"
+        case (.villa, .closed): return "closed tonight"
         case (.restaurant, .full): return "full tonight"
         case (.restaurant, .open): return metric.map { "\(Int(($0 * 100).rounded()))% booked tonight" } ?? "open tonight"
         case (.restaurant, .requestOnly): return "request only"

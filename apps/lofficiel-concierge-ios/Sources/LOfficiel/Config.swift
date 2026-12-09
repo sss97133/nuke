@@ -11,10 +11,10 @@ import Foundation
 enum Config {
     // ─── Supabase project (the Nuke mainframe) ───────────────────────────────
     static let supabaseURL = URL(string: "https://qkgaybvrernstplzjaam.supabase.co")!
-    static let supabaseAnonKey =
-        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9." +
-        "eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFrZ2F5YnZyZXJuc3RwbHpqYWFtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3MzgzNjkwMjEsImV4cCI6MjA1Mzk0NTAyMX0." +
-        "lw3dTV1mE1vf7OXDpBLCulj82SoqqXR2eAVLc4wfDlk"
+    /// The project's PUBLISHABLE key (public by design, the same value nuke.ag ships).
+    /// The legacy JWT anon key was disabled on 2026-10-14: every request signed with it
+    /// answers 401 "Legacy API keys are disabled", which is why the August build went dark.
+    static let supabaseAnonKey = "sb_publishable_jJ4IIdHqsgd7Gd5c55t-5g_SceqkkXU"
 
     /// The grounding organ (P2). All fact reads go through here — the app
     /// never invents a price and never reads raw tables.

@@ -85,6 +85,22 @@ targets:
           - DidotHTF-Medium.ttf
         ITSAppUsesNonExemptEncryption: false
 
+  LOfficiel-UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: LOfficiel-iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ag.nuke.lofficiel.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: LOfficiel-iOS
+        CODE_SIGN_STYLE: Automatic
+
 schemes:
   LOfficiel-iOS:
     build:
@@ -92,5 +108,9 @@ schemes:
         LOfficiel-iOS: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - LOfficiel-UITests
     archive:
       config: Release

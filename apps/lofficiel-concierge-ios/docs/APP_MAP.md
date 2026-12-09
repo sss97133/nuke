@@ -20,7 +20,7 @@ Conventions
 
 - **A1 Root router** — `@main` scene. Env `LOFFICIEL_DEBUG_SCREEN` (DEBUG only) roots on
   `darkroom` / `reader` (shelf) / `reader_issue` (deep-link a slug+page) for the screenshot
-  loop; otherwise roots **I1 Island**. Session watched by `SessionStore` (Supabase auth).
+  loop; otherwise roots **H Hub** (`HubView`, 2026-12 overhaul; I1 below is no longer rooted). Session watched by `SessionStore` (Supabase auth).
 - **A2 SessionStore** — auth-state stream; `isSignedIn` gates the promote/order paths, never
   the reading room (public editorial layer is anon-readable).
 
@@ -183,7 +183,52 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
 
 ---
 
-## I — Island front door (`IslandMapView.swift`)  *(other agent's domain — structural)*
+## H — Hub (`Island/HubView.swift`) — the root since the 2026-12 overhaul
+One spine: the map is the hub; every other surface is a descent from it and returns to it.
+Data: `IslandLive` reads public views with PostgREST (publishable key; the legacy anon JWT
+was disabled 2026-10-14) and caches each answer on disk (`Caches/island/*.json`), then
+subscribes to Realtime on `booking_event`, `availability_observation`, `concierge_pulse` as
+change signals (2 s debounce, refetch the view).
+- **H1 Map** (`ClusterMap`, MKMapView) — pins from `v_island_pin`; glyph = kind
+  (house / fork.knife / sparkles / sailboat), colour = tonight (red taken/full, green
+  free/open, orange request-only, grey unknown/closed). MapKit clusters; only pins inside
+  the visible rect ±50 % are attached. Cluster tap zooms to its members (same-point stack
+  opens the first); pin tap → **H5**.
+- **H2 Top bar** (glass) — wordmark; marks only: reading room (→ R1, full-screen, its ✕
+  returns here), satellite toggle, requests tray (→ **H6**, badge = open requests),
+  what's new (→ **H7**, badge until seen for this build).
+- **H3 Header** (`IslandHeader`) — facts from `v_island_header`: stays booked since last
+  read, their value (estimate), New Year's Eve villa fill, tables taken tonight, people on
+  the island (estimate). Each tile → `DefinitionSheet` (value, plain definition, method,
+  source, as-of absolute + relative). Hidden while no fact is published.
+- **H4 Kind filter** — one glass capsule per kind with its count; empty kinds hidden;
+  none selected = all.
+- **H4.1 Drawer** (in-hierarchy, not a sheet, so map taps keep working) — two heights;
+  tabs *Latest bookings* (`v_island_booking_feed`; card tap → villa H5; value capsule →
+  definition) and *Tonight* (`concierge_pulse` events + restaurant fill vs own baseline from
+  `v_venue_night`; request-only marked).
+- **H5 Unit dossier** (`UnitDossier`, sheet medium/large) — sections follow kind: villa =
+  agency lead image (never Airbnb), shape, tonight line (→ definition), next-60-nights
+  squares (`v_unit_nights`, each night → definition), rates per agency per night with the
+  spread (`v_unit_rates`), listed by (`v_unit_listing`), booking history; restaurant =
+  tonight fill + usual, link to the org record (`DossierSheet`); event = when/where;
+  harbour = how berths work. All kinds: nearest dining/events (push), **Request**.
+- **H5.1 Request** (`RequestControl`) — confirm dialog → `concierge_request` RPC
+  (client-made id, idempotent); the row is remembered on the phone first, so a failed
+  send shows "Not sent — tap to retry". Once sent, the control shows the ladder state.
+- **H6 Requests tray** (`RequestsTray`) — every request from this device with its
+  seven-step ladder (`concierge_request_status`, polled every 20 s while open) and the
+  latest house reply; links to earlier trip quotes (H2 legacy `RequestsView`).
+  Magazine inquiries (`InquiryForm`) now go through the same store (nav audit M2).
+- **H7 What's new** (`WhatsNewSheet`) — this build's changes and what waits on the owner.
+
+DEBUG hooks: `LOFFICIEL_DEBUG_UNIT=<unit_id>|first`, `LOFFICIEL_DEBUG_SCREEN=requests|
+whatsnew|library|tonight|drawer`, `LOFFICIEL_DEBUG_KIND=<kind>`, `LOFFICIEL_RESET_CACHE=1`,
+`LOFFICIEL_UITEST=1` (prefixes request subjects "TEST (app proof, ignore)").
+Proof: `UITests/IslandProofTests.swift` walks H1–H7, screenshots to `PROOF_DIR`, and writes
+`timings.tsv` (hub first pins cold/warm, dossier open cold/warm).
+
+## I — Island front door (`IslandMapView.swift`)  *(unrooted since the 2026-12 overhaul; kept)*
 - **I1 Island map** — the app's default root: a map of St Barth with service pins, category
   filter chips, a search FAB, and the `L'Officiel` wordmark entry to the brief.
   - **I1.1 GreetingSheet** (first launch) — "The house, at your service" + optional name + "Enter the island".
