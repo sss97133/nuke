@@ -377,7 +377,7 @@ export async function saveVehicle(
   }
 
   const sale = await writeSaleFields(supabase, vehicleId, vehicle, knownAuctionDate, priorSale,
-    episode.id ?? null);
+    episode.id ?? null, calendar?.sale_ends_on ?? null);
   return { vehicleId, isNew, episode: episode.action, sale: sale.outcome, ...(sale.error ? { saleError: sale.error } : {}) };
 }
 
@@ -394,11 +394,17 @@ async function writeSaleFields(
   saleDay: string | null,
   prior: { sale_price?: number | null; sale_price_currency?: string | null; sale_date?: string | null; sale_status?: string | null } | null,
   eventId: string | null,
+  saleLastDay: string | null = null,
 ): Promise<{ outcome: SaleFieldsOutcome; error?: string }> {
   if (!vehicle.sold || !vehicle.sold_price || vehicle.sold_price <= 0) return { outcome: 'not_sold' };
   const currency = (vehicle.currency ?? 'USD').toUpperCase();
   if (!saleDay && currency !== 'USD') return { outcome: 'undated' };
-  if (saleDay && prior?.sale_date && String(prior.sale_date).slice(0, 10) > saleDay) return { outcome: 'newer_sale' };
+  // A day inside this sale's own window is this sale (MO26 vehicles hold 2026-08-15, its last session, while the lots
+  // carry the first day 2026-08-13): keep that day. Only a day after the window is a later sale.
+  const priorDay = prior?.sale_date ? String(prior.sale_date).slice(0, 10) : null;
+  const lastDay = saleLastDay && saleDay && saleLastDay > saleDay ? saleLastDay : saleDay;
+  if (saleDay && priorDay && lastDay && priorDay > lastDay) return { outcome: 'newer_sale' };
+  if (saleDay && priorDay && lastDay && priorDay >= saleDay && priorDay <= lastDay) saleDay = priorDay;
   if (Number(prior?.sale_price) === vehicle.sold_price
     && String(prior?.sale_price_currency ?? 'USD').toUpperCase() === currency
     && (saleDay === null || String(prior?.sale_date ?? '').slice(0, 10) === saleDay)
