@@ -1,4 +1,4 @@
--- market_venue_fb_and_future_sale_guard_v1_20261209  (NOT applied to prod by the author; review and apply)
+-- market_venue_fb_and_future_sale_guard_v1_20261209
 --
 -- 1) Facebook Marketplace gets a venue name. market_venue_label() is the allowlist every market reader goes through
 --    (mv_treemap_outcomes.source_name, the sources board, the sales-by-house bar). Facebook was not on it, so its
@@ -13,6 +13,10 @@
 --    2026-12-14..2027-04-10) legitimately carry a future date and are left alone. A sold row dated more than one day
 --    ahead keeps its row; the date is set aside in vehicle_future_sale_dates and the column left NULL until a reader
 --    with a real date writes it. Existing rows are not touched (list below for review).
+
+-- The trigger below takes a lock on public.vehicles; wait at most 5 s for it.
+SET lock_timeout = '5s';
+SET statement_timeout = '60s';
 
 CREATE OR REPLACE FUNCTION public.market_venue_label(p_source text)
  RETURNS text
