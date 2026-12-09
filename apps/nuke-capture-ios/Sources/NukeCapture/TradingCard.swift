@@ -345,7 +345,15 @@ enum TradingCardChoice {
     static let key = "nuke.card.frame.v2"
     static let rule = "rule"
     static let classic = "classic"
-    static let standard = TradingCardFrame.graded.rawValue
+    /// What a phone with no pinned frame draws. The fixture backend (DEBUG, UI tests) keeps the rule's frame: those tests
+    /// drive the controls of the frames the rule picks (the clock, the claims cells), which the graded slab prints in its own
+    /// way and covers in GradedSlabTests.
+    static var standard: String {
+        #if DEBUG
+        if FixtureBackend.isActive { return rule }
+        #endif
+        return TradingCardFrame.graded.rawValue
+    }
 
     /// nil draws the classic card. Until the face is read the house frame holds the card's shape.
     static func frame(pinned: String, face: CardFace?) -> TradingCardFrame? {
