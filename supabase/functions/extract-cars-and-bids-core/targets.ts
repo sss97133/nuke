@@ -93,19 +93,29 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
     if (remaining <= minBalance) return { success: true, stopped: "credit_floor_reached", remaining, min_balance: minBalance };
   }
   // Year window from the slug (/auctions/<id>/<year>-...): 1964-1991 first, per the owner's tiers.
+  // Ended lots only (2026-12-09). A scrape of a live auction is a wasted credit and a result that will change. A target is
+  // ended when its page's close date (source_targets.sale_at, read free from the page meta by screening) is before today,
+  // or, with no screened date, when the sitemap first listed it more than ended_after_days ago (C&B auctions run 7 days
+  // and soft-close by minutes, so 8+ days after first listing is always final).
+  const endedOnly = body.ended_only === true;
+  const endedAfterDays = Math.max(8, Math.floor(Number(body.ended_after_days)) || 8);
+  const todayStart = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z").toISOString();
+  const listedBefore = new Date(Date.now() - endedAfterDays * 86_400_000).toISOString();
+  const minTargetId = Math.max(0, Math.floor(Number(body.min_target_id)) || 0);
   const yearMin = Math.floor(Number(body.year_min)) || 0;
   const yearMax = Math.floor(Number(body.year_max)) || 0;
   const yearRe = yearMin && yearMax ? `/auctions/[^/]+/(${Array.from({ length: yearMax - yearMin + 1 }, (_, i) => yearMin + i).join("|")})-` : null;
   if ((tried ?? 0) >= maxTotal) return { success: true, stopped: "max_total_reached", tried, max_total: maxTotal };
 
   const { data: last } = await supabase.from("import_queue").select("raw_data").eq("extractor_version", TARGETS_TAG).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  let cursor = Number(body.after_id) || Number(last?.raw_data?.target_id) || 0;
+  let cursor = Math.max(minTargetId, Number(body.after_id) || Number(last?.raw_data?.target_id) || 0);
 
   const picked: { id: number; listing_url: string }[] = [];
   // Candidates beyond `limit`: a lot another run already claimed (unique import_queue.listing_url) is skipped for free.
   for (let page = 0; page < 10 && picked.length < limit * 3; page++) {
     let tq = supabase.from("source_targets").select("id, listing_url").eq("source_slug", "cars-and-bids").gt("id", cursor);
     if (yearRe) tq = tq.filter("listing_url", "match", yearRe);
+    if (endedOnly) tq = tq.or(`sale_at.lt.${todayStart},and(sale_at.is.null,first_discovered_at.lt.${listedBefore})`);
     const { data: targets, error } = await tq.order("id", { ascending: true }).limit(200);
     if (error) throw error;
     if (!targets?.length) break;
