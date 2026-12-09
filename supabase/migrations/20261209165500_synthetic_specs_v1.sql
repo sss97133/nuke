@@ -15,7 +15,7 @@
 -- 4. vehicle_synthetic_specs      the inferred value per vehicle and spec, always provenance_class 'synthetic', with the model
 --                                 version, confidence, evidence image ids and the reference rows used.
 -- 5. a trigger on (4) that refuses a write unless the model version has a justified ledger row whose threshold the confidence meets.
--- Rollback: supabase/rollbacks/20261209270000_synthetic_specs_v1_down.sql (drops only these objects).
+-- Rollback: supabase/rollbacks/20261209165500_synthetic_specs_v1_down.sql (drops only these objects).
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
