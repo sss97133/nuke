@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import CoreImage.CIFilterBuiltins
 
 /// A design credit belongs to a particular revision of the frame. A physical copy
 /// additionally belongs to one vehicle, frame and issuer receipt.
@@ -88,21 +90,173 @@ struct CardImprintLayout {
     }
 }
 
-/// The clear holder: Liquid Glass with one highlight edge. The glass is the only surface; its depth is the material's.
+/// The holder: a thick, rigid block of clear acrylic, not a soft case. The outer edge is bevelled (a bright facet, a dark
+/// step, a second facet), the block lifts off the screen on a hard shadow, and its face is barely tinted so the card
+/// reads through it. The glare across the face is drawn over the card by CardSlabGlare.
 struct CardSlab: View {
     let radius: CGFloat
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         ZStack {
-            if #available(iOS 26, *) {
-                Color.clear.glassEffect(Glass.clear, in: shape)
-            } else {
-                shape.fill(.ultraThinMaterial)
+            // The block's body: what it does to the screen behind it, and the light it gathers at the top.
+            shape.fill(Color.black.opacity(0.34))
+                .shadow(color: .black.opacity(0.55), radius: 1.5, y: 2)  // native-first-allow: graded slab (acrylic block sits on the glass)
+                .shadow(color: .black.opacity(0.5), radius: 12, y: 12)  // native-first-allow: graded slab (acrylic block sits on the glass)
+            shape.fill(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.06), .white.opacity(0.035), .white.opacity(0.12)],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing))
+            // The bevel: a dark outer hairline (it holds the edge on a light screen), the bright facet, a step, the second facet.
+            shape.strokeBorder(Color.black.opacity(0.5), lineWidth: 0.5)
+            shape.inset(by: 0.5).strokeBorder(LinearGradient(colors: [.white.opacity(0.92), .white.opacity(0.35), .white.opacity(0.62)],
+                                                            startPoint: .top, endPoint: .bottom), lineWidth: 1.25)
+            shape.inset(by: 1.75).strokeBorder(Color.black.opacity(0.32), lineWidth: 1)
+            shape.inset(by: 2.75).strokeBorder(Color.white.opacity(0.24), lineWidth: 1)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The light on the acrylic's face, over everything it holds: one long diagonal streak and a fainter second one.
+struct CardSlabGlare: View {
+    let radius: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .fill(LinearGradient(stops: [
+                .init(color: .clear, location: 0.24), .init(color: .white.opacity(0.13), location: 0.30),
+                .init(color: .white.opacity(0.03), location: 0.38), .init(color: .clear, location: 0.45),
+                .init(color: .clear, location: 0.70), .init(color: .white.opacity(0.07), location: 0.75),
+                .init(color: .clear, location: 0.80)
+            ], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The graded slab's measures, in millimetres on the 63 x 88 box: the acrylic rim, the label insert across the top, the
+/// acrylic between label and well, and the well the card sits in (its gap and the inner edge of the block).
+enum GradedSlabLayout {
+    static let rim: CGFloat = 1.3
+    static let labelHeight: CGFloat = 12.5
+    static let gap: CGFloat = 1.0
+    static let wellPad: CGFloat = 1.0
+    static let wellRadius: CGFloat = 1.9
+    static let cardRadius: CGFloat = 1.6
+    static let radius: CGFloat = 2.6
+    /// The printed card's own foil border.
+    static let cardBorder: CGFloat = 1.3
+    /// The card's three zones: the name line and the stat row; the art window takes the rest of the face.
+    static let nameHeight: CGFloat = 4.6
+    static let statsHeight: CGFloat = 6.2
+    /// The art window's fixed aspect (width over height): the gate's window, square on the portrait card.
+    static var artAspect: CGFloat { CardArtGate.windowAspect }
+
+    /// The card in the well, in millimetres.
+    static var card: CGSize {
+        CGSize(width: 63 - 2 * rim - 2 * wellPad, height: 88 - 2 * rim - labelHeight - gap - 2 * wellPad)
+    }
+
+    /// The art window's height on the face: the card less its border, the name line and the stat row.
+    static var artHeight: CGFloat { card.height - 2 * cardBorder - nameHeight - statsHeight - 1 }
+}
+
+/// What the graded slab's label prints, kept pure so tests hold it to "no datum twice".
+enum GradedSlab {
+    static var gold: LinearGradient { LinearGradient(colors: [CardInk.goldHi, CardInk.gold, CardInk.goldLo], startPoint: .top, endPoint: .bottom) }
+    static let labelTop = CardInk.night.mix(with: .white, by: 0.07)
+    static let labelBottom = CardInk.night
+    // The graded label insert (v3, slab-mockups/v3): ivory paper, black ink, a holographic strip.
+    static let labelPaper = Color(red: 0.976, green: 0.969, blue: 0.949)  // native-first-allow: printed graded label (fixed ink)
+    static let labelInk = Color(red: 0.067, green: 0.067, blue: 0.067)  // native-first-allow: printed graded label (fixed ink)
+    static let labelMuted = Color(red: 0.42, green: 0.40, blue: 0.37)  // native-first-allow: printed graded label (fixed ink)
+    static let labelRule = Color(red: 0.85, green: 0.83, blue: 0.78)  // native-first-allow: printed graded label (fixed ink)
+    static let liveRed = Color(red: 0.816, green: 0.125, blue: 0.122)  // native-first-allow: printed graded label (fixed ink)
+    static let holo = LinearGradient(colors: [Color(red: 0.85, green: 0.76, blue: 0.48), Color(red: 0.96, green: 0.93, blue: 0.78),
+                                              Color(red: 0.62, green: 0.83, blue: 0.91), Color(red: 0.84, green: 0.72, blue: 0.94),
+                                              Color(red: 0.95, green: 0.89, blue: 0.65), Color(red: 0.73, green: 0.60, blue: 0.27)],
+                                     startPoint: .top, endPoint: .bottom)  // native-first-allow: printed security strip (fixed ink)
+    /// The ungraded grade box: a fine diagonal hatch, so the empty slot reads as designed, not missing.
+    static var ungradedHatch: some View {
+        Canvas { ctx, size in
+            var path = Path()
+            var x: CGFloat = -size.height
+            while x < size.width { path.move(to: CGPoint(x: x, y: size.height)); path.addLine(to: CGPoint(x: x + size.height, y: 0)); x += 4 }
+            ctx.stroke(path, with: .color(.black.opacity(0.05)), lineWidth: 0.6)
+        }
+    }
+    // The printed trading card in the well: a black face inside a gold foil border.
+    static let foil = LinearGradient(colors: [Color(red: 0.48, green: 0.35, blue: 0.11), Color(red: 0.91, green: 0.83, blue: 0.56),
+                                              Color(red: 0.71, green: 0.54, blue: 0.20), Color(red: 1.0, green: 0.95, blue: 0.75),
+                                              Color(red: 0.66, green: 0.51, blue: 0.17), Color(red: 0.92, green: 0.83, blue: 0.60),
+                                              Color(red: 0.49, green: 0.36, blue: 0.12)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing)  // native-first-allow: printed card foil (fixed ink)
+    static let face = Color(red: 0.059, green: 0.059, blue: 0.063)  // native-first-allow: printed card (fixed ink)
+    static let goldHi = Color(red: 0.91, green: 0.79, blue: 0.47)  // native-first-allow: printed card (fixed ink)
+    static let goldLine = Color(red: 0.722, green: 0.573, blue: 0.227)  // native-first-allow: printed card (fixed ink)
+    static let goldInk = Color(red: 0.788, green: 0.647, blue: 0.306)  // native-first-allow: printed card (fixed ink)
+
+    /// The grade as the label prints it: "9", "8.5"; nil outside 1…10 (no grade is printed rather than a wrong one).
+    static func gradeText(_ grade: Double?) -> String? {
+        guard let g = grade, g.isFinite, (1...10).contains(g) else { return nil }
+        let half = (g * 2).rounded() / 2
+        return half == half.rounded() ? String(Int(half)) : String(format: "%.1f", half)
+    }
+
+    /// Up to `limit` of the record's specs for the card's stat row: miles first, then the gearbox, the engine, the
+    /// colour. A spec whose words the model line already prints ("7-Speed" in the name) is left off, never printed twice.
+    static func specs(_ stats: [CardFace.Stat], name: String, limit: Int = 2) -> [CardFace.Stat] {
+        let printed = name.lowercased()
+        let order = ["Miles", "Trans", "Engine", "Color"]
+        return order.compactMap { label in stats.first { $0.label == label } }
+            .filter { s in
+                guard !TradingCardPrint.placeholder(s.value) else { return false }
+                let lead = s.value.split(separator: " ").first.map { $0.lowercased() } ?? ""
+                return lead.count < 3 || !printed.contains(lead)
             }
-            shape.fill(LinearGradient(colors: [.white.opacity(0.10), .clear], startPoint: .top, endPoint: .center))
-            shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.08), .white.opacity(0.28)],
-                                              startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.75)
+            .prefix(limit).map { $0 }
+    }
+
+    /// A spec as the label prints it: miles carry their unit, everything else is the record's words.
+    static func specText(_ s: CardFace.Stat) -> String {
+        s.label == "Miles" ? "\(s.value) mi" : s.value
+    }
+
+    /// The certificate number: the vehicle id's first eight characters, as the slab prints it and its barcode carries it.
+    static func cert(_ id: UUID?) -> String? {
+        id.map { String($0.uuidString.prefix(8)).uppercased() }
+    }
+
+    private static let context = CIContext(options: [.useSoftwareRenderer: false])
+    private static let cache = NSCache<NSString, UIImage>()
+
+    /// A Code 128 barcode of `text`: the bars opaque, the space clear, so the label tints it.
+    static func barcode(_ text: String) -> UIImage? {
+        if let hit = cache.object(forKey: text as NSString) { return hit }
+        let f = CIFilter.code128BarcodeGenerator()
+        f.message = Data(text.utf8)
+        f.quietSpace = 0
+        guard let bars = f.outputImage?.applyingFilter("CIColorInvert").applyingFilter("CIMaskToAlpha"),
+              let cg = context.createCGImage(bars, from: bars.extent) else { return nil }
+        let image = UIImage(cgImage: cg)
+        cache.setObject(image, forKey: text as NSString)
+        return image
+    }
+}
+
+/// The well the card sits in: a recess cut into the block, dark where its top wall falls away and lit along its
+/// bottom lip, with the block's inner edge visible all round.
+struct GradedSlabWell: View {
+    let radius: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack {
+            shape.fill(Color.black.opacity(0.28))
+            shape.strokeBorder(LinearGradient(colors: [.black.opacity(0.9), .white.opacity(0.12), .white.opacity(0.5)],
+                                              startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            shape.inset(by: 1).strokeBorder(LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .center),
+                                            lineWidth: 2)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -206,6 +360,79 @@ struct CardImprintDetails: View {
             Label(title, systemImage: "arrow.up.right.square")
                 .frame(minHeight: NukeSize.minTap, alignment: .leading)
                 .contentShape(Rectangle())
+        }
+    }
+}
+
+/// The graded card's art: the photo the gate chose (CardArtGate.choose), drawn from its stored vehicle box.
+///   fill → the crop fills the window; the whole vehicle plus margin is inside it by construction.
+///   fit  → the crop (the photo's full height around the vehicle) is fitted whole over a blurred, scaled-up copy of
+///          the same photo, feathered at the seam, so the window has no bars and nothing is cut off the car.
+struct CardArtPhoto: View {
+    let url: URL?
+    let treatment: CardArtGate.Treatment
+    /// Normalised to the photo, 0…1.
+    let crop: CGRect
+    var maxPixel: CGFloat = 1280
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack {
+                Color(.tertiarySystemFill)
+                if let image {
+                    drawn(image, in: g.size)
+                } else if failed {
+                    Image(systemName: "photo.badge.exclamationmark").font(.title2).foregroundStyle(.secondary)
+                        .accessibilityLabel("Photo unavailable")
+                } else {
+                    Color(.tertiarySystemFill).nukeShimmer()
+                }
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .clipped()
+        }
+        .task(id: url) {
+            failed = false
+            guard let url else { image = nil; failed = true; return }
+            if let hit = RemoteImageCache.shared.cached(url, maxPixel: maxPixel) { image = hit; return }
+            image = nil
+            let read = await RemoteImageCache.shared.image(url, maxPixel: maxPixel)
+            guard !Task.isCancelled else { return }
+            image = read; failed = read == nil
+        }
+        .accessibilityLabel("Photo")
+        .accessibilityIdentifier("card-art-photo")
+    }
+
+    /// The photo placed so that `crop` lands centred in `box` at `scale` (points per photo point).
+    private func placed(_ image: UIImage, box: CGSize, scale: CGFloat) -> some View {
+        let w = image.size.width * scale, h = image.size.height * scale
+        // centred by default; move the crop's centre onto the box's centre
+        return Image(uiImage: image).resizable().frame(width: w, height: h)
+            .offset(x: w / 2 - crop.midX * w, y: h / 2 - crop.midY * h)
+            .frame(width: box.width, height: box.height)
+    }
+
+    @ViewBuilder private func drawn(_ image: UIImage, in box: CGSize) -> some View {
+        let cw = max(crop.width * image.size.width, 1), ch = max(crop.height * image.size.height, 1)
+        switch treatment {
+        case .fill:
+            placed(image, box: box, scale: max(box.width / cw, box.height / ch))
+        case .fit:
+            let fit = min(box.width / cw, box.height / ch)
+            ZStack {
+                placed(image, box: box, scale: max(box.width / cw, box.height / ch)).blur(radius: 14).brightness(-0.06)  // native-first-allow: the art fallback extends the photo with its own blur (printed art, not a material)
+                placed(image, box: box, scale: fit)
+                    .mask {
+                        // the fitted crop, its long edges feathered into the blur
+                        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06),
+                                               .init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(width: cw * fit, height: ch * fit)
+                    }
+            }
         }
     }
 }

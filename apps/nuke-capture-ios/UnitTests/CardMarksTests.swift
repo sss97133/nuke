@@ -205,7 +205,8 @@ final class CardZoneRoutingTests: XCTestCase {
             .appendingPathComponent("../Sources/NukeCapture/TradingCard.swift").standardized
         let src = try String(contentsOf: url, encoding: .utf8)
         let names: [TradingCardFrame: String] = [.creature: "CreatureFrame", .battle: "BattleFrame", .stages: "StagesFrame",
-                                                 .tech: "TechFrame", .house: "HouseFrame", .arcane: "ArcaneFrame"]
+                                                 .tech: "TechFrame", .house: "HouseFrame", .arcane: "ArcaneFrame",
+                                                 .graded: "GradedFrame"]
         let doors: [String: CardZoneKey] = ["k.name(": .name, "k.price(": .move, "k.clock(": .move2, "k.source(": .source,
                                             "k.sourceMark(": .source, "k.built(": .set, "k.stateMark(": .state,
                                             "k.analysis(": .analysis, "k.makeMark(": .make, "k.window(": .art,
@@ -230,7 +231,9 @@ final class CardZoneRoutingTests: XCTestCase {
             if frame == .battle { printed.insert(.art) }
             XCTAssertTrue(printed.isSubset(of: frame.printedZones),
                           "\(name) prints undeclared zones \(printed.subtracting(frame.printedZones).map(\.rawValue))")
-            let required: Set<CardZoneKey> = [.state, .source, .analysis, .name, .move, .set, .art]
+            // The graded slab (v3, owner 2026-12-08: "fewer zones") drops the set line; its grade is the analysis door.
+            let required: Set<CardZoneKey> = frame == .graded ? [.state, .source, .analysis, .name, .move, .art]
+                                                              : [.state, .source, .analysis, .name, .move, .set, .art]
             XCTAssertTrue(required.isSubset(of: printed), "\(name) is missing \(required.subtracting(printed).map(\.rawValue))")
             // The old untappable prints are gone: a bare make wordmark, the venue's initial, the phase word.
             XCTAssertFalse(body.contains("MakeIdentityView("), "\(name) prints a make wordmark outside its zone")

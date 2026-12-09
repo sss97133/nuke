@@ -76,6 +76,7 @@ extension TradingCardFrame {
         case .tech: return every.union(specs).union([.figure, .engagement, .specs])
         case .house: return every.union(specs)
         case .arcane: return every.union(specs).union([.mana, .type, .pt, .engagement])
+        case .graded: return every.union(specs)
         }
     }
 }
