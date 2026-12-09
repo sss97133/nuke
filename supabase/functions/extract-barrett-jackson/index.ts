@@ -1119,7 +1119,8 @@ async function saveVehicle(
     const { error: updateErr } = await supabase.from("vehicles").update(updateData).eq("id", existingId);
     if (updateErr) {
       // VIN unique constraint: another vehicle already has this VIN. Retry without VIN.
-      if (updateErr.code === "23505" && updateErr.message?.includes("vin")) {
+      // The VIN guard trigger says "VIN or chassis identifier ... already exists on vehicle ..." (not always 23505).
+      if ((updateErr.code === "23505" && updateErr.message?.includes("vin")) || /VIN or chassis identifier .* already exists/i.test(updateErr.message ?? "")) {
         console.warn(`[BJ] VIN conflict for ${existingId} (vin=${cleanData.vin}), retrying without VIN`);
         const { vin: _skipVin, ...dataWithoutVin } = updateData;
         const { error: retryErr } = await supabase.from("vehicles").update(dataWithoutVin).eq("id", existingId);
