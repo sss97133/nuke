@@ -7,7 +7,8 @@
 --
 -- Fix: a BEFORE UPDATE trigger holds status at 'merged' while the merge pointer is set and unchanged. The merge writers
 -- set the pointer and the status together; unmerge_vehicle clears the pointer, so both pass untouched. Existing stubs
--- are put back to 'merged' in 1,000-row batches. Rollback: drop the trigger and function (the status repair is the
+-- are put back to 'merged' by a self-unscheduling cron job in 5-row committed batches.
+-- Rollback: drop the trigger, function, procedure and cron job (the status repair is the
 -- state the merge writers left; nothing reads a revived stub's status as testimony).
 
 SET lock_timeout = '5s';
@@ -50,28 +51,75 @@ BEGIN
 END
 $$;
 
--- Repair: stubs whose merge chain ends at a live vehicle go back to 'merged'.
-DO $$
+-- Repair: stubs whose merge chain ends at a live vehicle go back to 'merged', committed in small batches by a cron
+-- job that unschedules itself when none are left. The first version ran the whole repair as one DO statement: every
+-- vehicles row update fires ~60 row triggers, so its first 1,000-row batch was cancelled at the 5 min statement
+-- timeout (run 48382785370, 2026-12-09 19:22Z) and nothing landed; 3,378 stubs were still unmerged at 19:40Z.
+-- A cron CALL runs under the postgres role's 10 s statement_timeout, so each call works for p_seconds (default 4)
+-- in batches of p_batch (default 5), committing after each batch (the vic_backfill_drive shape, 20261208131000).
+CREATE OR REPLACE PROCEDURE public.vehicles_merged_status_repair_drive(p_seconds int DEFAULT 4, p_batch int DEFAULT 5)
+LANGUAGE plpgsql
+AS $$
 DECLARE
-  n int;
-  total int := 0;
+  v_until timestamptz := clock_timestamp() + make_interval(secs => greatest(least(p_seconds, 240), 1));
+  v_ids uuid[];
+  v_chunk uuid[];
+  v_pos int := 1;
+  v_n int;
+  v_total int := 0;
+  v_skips int := 0;
+  v_left int;
 BEGIN
-  LOOP
-    UPDATE public.vehicles v SET status = 'merged'
-     WHERE v.id IN (
-       SELECT s.id FROM public.vehicles s
-        WHERE s.merged_into_vehicle_id IS NOT NULL
-          AND s.status IS DISTINCT FROM 'merged'
-          AND public.vehicle_merge_terminal(s.id) IS NOT NULL
-        LIMIT 1000);
-    GET DIAGNOSTICS n = ROW_COUNT;
-    total := total + n;
-    EXIT WHEN n = 0;
-    PERFORM pg_sleep(0.1);
+  -- Candidates once per call: the pointer index walks ~42k merged rows to find them.
+  SELECT coalesce(array_agg(s.id), '{}') INTO v_ids
+    FROM public.vehicles s
+   WHERE s.merged_into_vehicle_id IS NOT NULL
+     AND s.status IS DISTINCT FROM 'merged'
+     AND public.vehicle_merge_terminal(s.id) IS NOT NULL;
+  COMMIT;
+
+  WHILE v_pos <= cardinality(v_ids) AND clock_timestamp() < v_until LOOP
+    v_chunk := v_ids[v_pos : v_pos + greatest(p_batch, 1) - 1];
+    BEGIN
+      PERFORM set_config('lock_timeout', '2s', true);
+      UPDATE public.vehicles v SET status = 'merged'
+       WHERE v.id = ANY (v_chunk)
+         AND v.merged_into_vehicle_id IS NOT NULL
+         AND v.status IS DISTINCT FROM 'merged';
+      GET DIAGNOSTICS v_n = ROW_COUNT;
+      v_total := v_total + v_n;
+      -- Stall guard: a row this batch set must now read 'merged', or the job would re-fire on it every tick.
+      IF EXISTS (SELECT 1 FROM public.vehicles v
+                  WHERE v.id = ANY (v_chunk) AND v.merged_into_vehicle_id IS NOT NULL
+                    AND v.status IS DISTINCT FROM 'merged'
+                    AND public.vehicle_merge_terminal(v.id) IS NOT NULL) THEN
+        RAISE EXCEPTION 'vehicles_merged_status_repair_drive: batch at % did not hold status merged', v_pos;
+      END IF;
+    EXCEPTION WHEN lock_not_available THEN
+      v_skips := v_skips + 1;
+    END;
+    COMMIT;
+    v_pos := v_pos + greatest(p_batch, 1);
   END LOOP;
-  RAISE NOTICE 'vehicles_hold_merged_status: % stubs returned to merged', total;
+
+  -- Done only on a pass that found no candidates left (not a time-out, not a lock skip).
+  IF cardinality(v_ids) = 0 AND EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'vehicles-merged-status-repair') THEN
+    PERFORM cron.unschedule('vehicles-merged-status-repair');
+    COMMIT;
+  END IF;
+  v_left := cardinality(v_ids) - v_total;
+  RAISE NOTICE 'vehicles_merged_status_repair_drive: % returned to merged, % lock skips, % candidates left this pass',
+    v_total, v_skips, v_left;
 END
 $$;
+
+REVOKE ALL ON PROCEDURE public.vehicles_merged_status_repair_drive(int, int) FROM PUBLIC, anon, authenticated;
+
+COMMENT ON PROCEDURE public.vehicles_merged_status_repair_drive(int, int) IS
+  'Finite repair: puts merged stubs (merge chain ends at a live vehicle) back to status merged in committed batches; unschedules cron job vehicles-merged-status-repair when none remain.';
+
+SELECT cron.schedule('vehicles-merged-status-repair', '* * * * *',
+  'CALL public.vehicles_merged_status_repair_drive(4, 5)');
 
 -- Test: a writer setting status on a stub is held; clearing the pointer (unmerge) is not.
 DO $$
