@@ -33,6 +33,8 @@ export interface JoopiterLotRef {
   hideFinalPrice: boolean | null;
   /** The Shopify featured image of a closed single-lot sale (its page carries no gallery). */
   featuredImage?: string | null;
+  /** The sale's Basta id (auction page), which with bastaItemId addresses the lot in Basta's public client API. */
+  bastaSaleId?: string | null;
 }
 
 export interface JoopiterBid { amountUsd: number; date: string }
@@ -63,7 +65,9 @@ export interface JoopiterLot extends JoopiterLotRef {
   /** Basta's own close record for this lot (preSubscriptionData): item status, reserve status, final price (USD, cents / 100) and the bid flagged WON. */
   house: { itemStatus: string | null; reserveStatus: string | null; finalPriceUsd: number | null; wonBidUsd: number | null; wonBidCount: number } | null;
   uniqueBidders: number;
-  sourceRef: { bidding: 'basta_presubscription' | 'none' };
+  /** A private-sale lot (no bidding) carries no preSubscriptionData; Basta's public item record says whether it is still open. */
+  listing?: { itemStatus: string | null; openDate: string | null } | null;
+  sourceRef: { bidding: 'basta_presubscription' | 'basta_public_api' | 'none' };
 }
 
 /** The decoded flight stream of a page: the concatenation of every `self.__next_f.push([1,"<chunk>"])` string. */
@@ -172,6 +176,41 @@ export function sitemapAuctionSlugs(xml: string): string[] {
   return [...out];
 }
 
+/** Story slugs in sitemap.xml. A sale Joopiter leaves out of /auctions and the sitemap (Clutch: 2 Ferraris) still has a story page under the same slug. */
+export function sitemapStorySlugs(xml: string): string[] {
+  const out = new Set<string>();
+  for (const m of xml.matchAll(/<loc>https:\/\/www\.joopiter\.com\/stories\/([a-z0-9-]+)<\/loc>/g)) out.add(m[1]);
+  return [...out];
+}
+
+const MARQUES = /^(?:ferrari|lamborghini|porsche|mercedes(?:-benz)?|bmw|audi|acura|honda|dodge|ford|chevrolet|cadillac|nissan|toyota|lexus|mazda|mclaren|aston martin|bentley|rolls-royce|bugatti|maserati|alfa romeo|lancia|de tomaso|jaguar|lotus|volkswagen|mitsubishi|pagani|koenigsegg|tesla|jeep|land rover|pontiac|buick|plymouth|shelby|datsun|subaru|mini|ducati|harley-davidson)$/i;
+const NOT_A_CAR = /\b(helmets?|suits?|gloves?|jackets?|shirts?|t-shirts?|hats?|caps?|boots?|shoes?|sneakers?|watch(?:es)?|poster|print|painting|photos?|photograph|cards?|replica|model|1:\d+|signed|worn|used|steering wheel|nomex|tote|bag|skate|decks?|clock|keys?|trophy|bottle|ticket|experience)\b/i;
+
+/**
+ * A car lot: Contentful tags it productType Vehicle, or (when the house filed it under another type, as it did the two Clutch Ferraris)
+ * its brand is a marque and its title opens a model year without being a piece of memorabilia ("2025 ... Ferrari F1 Helmet").
+ */
+export function isCarLotRef(l: Pick<JoopiterLotRef, 'productType' | 'brand' | 'name'>): boolean {
+  if (l.productType === 'Vehicle') return true;
+  return !!l.brand && MARQUES.test(l.brand.trim()) && /^(?:[^0-9]{0,40}\s)?(?:19|20)\d{2}\s+\S/.test(l.name) && !NOT_A_CAR.test(l.name);
+}
+
+/** What Basta's public client API says about one lot (the `saleItem` query the site's own client runs; no auth). */
+export function parseBastaItem(json: unknown): { itemStatus: string | null; reserveStatus: string | null; openDate: string | null; closingEnd: string | null; totalBids: number } | null {
+  const it = (json as { data?: { saleItem?: Record<string, any> | null } } | null)?.data?.saleItem;
+  if (!it || typeof it !== 'object') return null;
+  return {
+    itemStatus: str(it.status), reserveStatus: str(it.reserveStatus), openDate: str(it.dates?.openDate), closingEnd: str(it.dates?.closingEnd),
+    totalBids: typeof it.totalBids === 'number' ? it.totalBids : 0,
+  };
+}
+
+/** Where a private-sale lot (no bidding, "Inquire") stands: listed while Basta holds the item open, else the page states nothing. */
+export function applyBastaListing(lot: JoopiterLot, item: ReturnType<typeof parseBastaItem>): JoopiterLot {
+  if (!lot.isPrivateSale || lot.house || !item) return lot;
+  return { ...lot, listing: { itemStatus: item.itemStatus, openDate: item.openDate }, openDate: item.openDate, sourceRef: { bidding: 'basta_public_api' } };
+}
+
 export interface JoopiterAuctionPage {
   slug: string;
   name: string | null;
@@ -183,7 +222,7 @@ export interface JoopiterAuctionPage {
   lots: JoopiterLotRef[];
 }
 
-/** An auction page's car lots (productType Vehicle), from the Contentful lot list or the closed single-lot Shopify product. */
+/** An auction page's car lots (see isCarLotRef), from the Contentful lot list or the closed single-lot Shopify product. */
 export function parseAuctionPage(html: string, slug: string): JoopiterAuctionPage {
   const text = flightText(html);
   const auction = { slug, name: null as string | null, startDate: null as string | null, endDate: null as string | null, bastaSaleId: null as string | null, hideFinalPrice: null as boolean | null, closed: null as boolean | null };
@@ -213,7 +252,7 @@ export function parseAuctionPage(html: string, slug: string): JoopiterAuctionPag
           name: str(l.name) ?? lotSlug, slug: lotSlug, auctionSlug: slug, url: lotUrl(slug, lotSlug),
           brand: str(l.brand), lotNumber: num(l.lotNumber), estimateLow: num(l.estimatedMinPrice), estimateHigh: num(l.estimatedMaxPrice),
           buyersPremiumPct: num(l.buyersPremium), bastaItemId: str(l.bastaItemId), productType: str(l.productType?.name),
-          isPrivateSale: l.isPrivateSale === true, lotStatus: null, pagePriceUsd: null, hideFinalPrice: null,
+          isPrivateSale: l.isPrivateSale === true, lotStatus: null, pagePriceUsd: null, hideFinalPrice: null, bastaSaleId: auction.bastaSaleId,
         });
       }
     }
@@ -234,11 +273,11 @@ export function parseAuctionPage(html: string, slug: string): JoopiterAuctionPag
         buyersPremiumPct: null, bastaItemId: str(custom.bastaItemId), productType: ptype, isPrivateSale: false,
         lotStatus: str(custom.lotStatus), pagePriceUsd: price ? Number(price) : null,
         hideFinalPrice: custom.hideFinalPrice === 'true' ? true : custom.hideFinalPrice === 'false' ? false : null,
-        featuredImage: shopifyImage(text, handle),
+        featuredImage: shopifyImage(text, handle), bastaSaleId: auction.bastaSaleId,
       });
     }
   }
-  return { ...auction, lots: lots.filter((l) => l.productType === 'Vehicle') };
+  return { ...auction, lots: lots.filter(isCarLotRef) };
 }
 
 /** The product's featured image on the Shopify CDN, bare url (the `?v=` cache key dropped). */
@@ -406,10 +445,11 @@ export function bastaLotStatus(h: { itemStatus: string | null; reserveStatus: st
   return h.reserveStatus === 'MET' ? 'CLOSED_SOLD' : h.reserveStatus === 'NOT_MET' ? 'CLOSED_UNSOLD' : null;
 }
 
-/** Where a lot is in its life, from the page's own clocks and status; null when the page does not say. */
-export function lotPhase(lot: Pick<JoopiterLot, 'lotStatus' | 'openDate' | 'closeDate'>, now: Date): 'upcoming' | 'live' | 'sold' | 'unsold' | 'ended' | null {
+/** Where a lot is in its life, from the page's own clocks and status; null when the page does not say. A private-sale lot Basta holds open is `listed` (no bidding, so no clocks). */
+export function lotPhase(lot: Pick<JoopiterLot, 'lotStatus' | 'openDate' | 'closeDate'> & Partial<Pick<JoopiterLot, 'isPrivateSale' | 'listing' | 'house'>>, now: Date): 'upcoming' | 'live' | 'sold' | 'unsold' | 'ended' | 'listed' | null {
   if (lot.lotStatus === 'CLOSED_SOLD') return 'sold';
   if (lot.lotStatus === 'CLOSED_UNSOLD' || lot.lotStatus === 'CLOSED_NOT_SOLD') return 'unsold';
+  if (lot.isPrivateSale && !lot.house) return lot.listing?.itemStatus === 'ITEM_OPEN' ? 'listed' : null;
   const open = lot.openDate ? Date.parse(lot.openDate) : NaN;
   const close = lot.closeDate ? Date.parse(lot.closeDate) : NaN;
   if (Number.isFinite(open) && now.getTime() < open) return 'upcoming';
