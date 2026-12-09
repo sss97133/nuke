@@ -1400,7 +1400,7 @@ if (import.meta.main) Deno.serve(async (req) => {
         }
       }
       // Then date: a sold Broad Arrow vehicle with no sale_date is re-read (replay) so the lot page and the sale's day write it.
-      // Its stored auction_end_date stands in when no page names the day. Same one-day wait as settling.
+      // Its stored auction_end_date stands in when no page names the day. Same one-day wait as settling; at most half the batch.
       let dating = 0;
       if (!forced.length && body.backfill_dates !== false && picked.length < batchLimit) {
         const { data: undated, error: uErr } = await supabase.from('vehicles').select('listing_url, auction_end_date')
@@ -1417,8 +1417,9 @@ if (import.meta.main) Deno.serve(async (req) => {
           if (qErr) throw new Error(`import_queue recent read: ${qErr.message}`);
           for (const r of q ?? []) recent.add((r as { listing_url: string }).listing_url);
         }
+        const dateCap = Math.ceil(batchLimit / 2);   // the other half keeps landing new targets
         for (const r of rows) {
-          if (picked.length >= batchLimit) break;
+          if (picked.length >= batchLimit || dating >= dateCap) break;
           if (recent.has(r.listing_url) || picked.some((p) => p.listing_url === r.listing_url)) continue;
           picked.push({ id: null, listing_url: r.listing_url, known_day: r.auction_end_date ? r.auction_end_date.slice(0, 10) : null });
           dating++;
