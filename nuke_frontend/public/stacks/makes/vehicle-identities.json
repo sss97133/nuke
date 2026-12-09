@@ -1143,5 +1143,308 @@
     "sourceSha256": "e6144fd8f6a6d8d609301342609c207c1216944451d773c937eb3667edf2312a",
     "notes": "Vector contours traced from owner-supplied red SD-455 lettering. Engine-designation artwork only; never establishes displacement, factory configuration or Super Duty identity. Matches a supported complete engine designation, not a decal/photo claim. Independent of host vehicle model year because engine swaps are possible. Red mask r>110,r>1.6g,r>1.6b, cropped to ink; potrace 1.16 turdsize8 alphamax1 opttolerance0.2.",
     "attribution": "SD-455 and Pontiac are General Motors marks. Owner-provided graphic reference; not a mechanical certification."
+  },
+  {
+    "make": "Jeep",
+    "models": [],
+    "years": [
+      2008,
+      2026
+    ],
+    "role": "make",
+    "file": "jeep-wordmark.svg",
+    "viewport": "1.24 1.14 411.99 164.75",
+    "width": 35,
+    "height": 14,
+    "sourceWidth": 414.472,
+    "sourceHeight": 167.066,
+    "source": "https://github.com/cardog-ai/icons/blob/05c4001e83a0/core/optimized/Jeep%20Wordmark.svg",
+    "sourceAsset": "https://raw.githubusercontent.com/cardog-ai/icons/05c4001e83a0/core/optimized/Jeep%20Wordmark.svg",
+    "license": "MIT (CARDOG-LICENSE.txt)",
+    "evidence": "https://archive.org/details/2008-Jeep-Commander-brochure",
+    "evidenceDocuments": [
+      {
+        "year": 2008,
+        "url": "https://archive.org/details/2008-Jeep-Commander-brochure",
+        "page": 2,
+        "document": "Jeep Commander brochure (2008), archive date 2007",
+        "iou": 0.938,
+        "control": "Barlow Black Italic 0.790"
+      },
+      {
+        "year": 2008,
+        "url": "https://archive.org/details/2008-Jeep-Grand-Cherokee-brochure",
+        "page": 2,
+        "document": "Jeep Grand Cherokee brochure (2008)",
+        "iou": 0.921,
+        "control": "Barlow Black Italic 0.797"
+      },
+      {
+        "year": 2008,
+        "url": "https://archive.org/details/2008-Jeep-Liberty-brochure",
+        "page": 2,
+        "document": "Jeep Liberty brochure (2008)",
+        "iou": 0.937,
+        "control": "Barlow Black Italic 0.795"
+      },
+      {
+        "year": 2010,
+        "url": "https://archive.org/details/2010-Jeep-Wrangler-brochure",
+        "page": 27,
+        "document": "Jeep Wrangler brochure (2010), back cover",
+        "iou": 0.952,
+        "control": "Tomorrow Bold Italic 0.785"
+      },
+      {
+        "year": 2012,
+        "url": "https://archive.org/details/jeep-grand-cherokee-car-brochure-2012",
+        "page": 1,
+        "document": "Jeep Grand Cherokee brochure (2012)",
+        "iou": 0.971,
+        "control": "Barlow Black Italic 0.791"
+      },
+      {
+        "year": 2012,
+        "url": "https://archive.org/details/jeep-liberty-car-brochure-2012",
+        "page": 1,
+        "document": "Jeep Liberty brochure (2012), archive date 2011",
+        "iou": 0.94,
+        "control": "Barlow Black Italic 0.793"
+      },
+      {
+        "year": "2016-2026",
+        "url": "https://web.archive.org/web/20160917154251/https://www.jeep.com/content/dam/fca-brands/na/jeep/en_us/global/header/logo-jeep.png",
+        "page": "site header logo (archived asset)",
+        "document": "www.jeep.com header logo file, 692 Internet Archive captures 2016-09-17 to 2026-06-30, 9 content digest(s)",
+        "iou": 0.952,
+        "control": "Barlow Black Italic 0.790"
+      }
+    ],
+    "notes": "Reuse the attributed local wordmark: the Jeep lettering as printed on dated Jeep brochures 2008-2012 and as served by jeep.com's own header logo file in every Internet Archive capture from 2016-09 to 2026-06 (9 content digests, all 0.952). Vector and evidence are scaled to the same ink box and scored by ink IoU; the best of ~450 bold system fonts set as 'Jeep' on the same crops scores at most 0.79-0.80 (margin >= 0.12). 2007 Compass/Liberty covers print a different (inline) treatment that scores below its font control; 2003 Grand Cherokee does not show the lettering on the pages checked. The largest gap between documents is 2012-2016.",
+    "retrievedAt": "2026-12-09",
+    "attribution": "Jeep trademarks belong to FCA US LLC (Stellantis). Reference artwork identifies the recorded vehicle; it does not establish which physical badge is installed.",
+    "sourceSha256Base64": "kDLH2ohEenYe1yDCK52OCRTS5ondUx9H4TNyBLSDXOU=",
+    "localSha256Base64": "d9U/89WXfTl1b46UsnrAulH3AVSxWpWYTSUetPlEAHM=",
+    "tone": "monochrome",
+    "textScale": {
+      "capHeight": 0.818,
+      "baseline": 0.182
+    }
+  },
+  {
+    "make": "Ram",
+    "models": [],
+    "years": [
+      2021,
+      2025
+    ],
+    "role": "make",
+    "file": "ram-wordmark-2009-commons.svg",
+    "viewport": "0.00 0.00 85.09 12.61",
+    "width": 81,
+    "height": 12,
+    "sourceWidth": 85.089996,
+    "sourceHeight": 12.620624,
+    "source": "https://commons.wikimedia.org/wiki/File:Ram_Trucks_2009_wordmark.svg",
+    "sourceAsset": "https://upload.wikimedia.org/wikipedia/commons/5/58/Ram_Trucks_2009_wordmark.svg",
+    "license": "Public domain (Wikimedia Commons; author FCA US LLC); trademark",
+    "evidence": "https://web.archive.org/web/20210826223103/https://www.ramtrucks.com/content/dam/fca-brands/na/ramtrucks/en_us/global/header/ram-logo-black.jpg",
+    "evidenceDocuments": [
+      {
+        "year": "2021-2026",
+        "url": "https://web.archive.org/web/20210826223103/https://www.ramtrucks.com/content/dam/fca-brands/na/ramtrucks/en_us/global/header/ram-logo-black.jpg",
+        "page": "site header logo (archived asset)",
+        "document": "www.ramtrucks.com header logo file, 213 Internet Archive captures 2021-08-26 to 2026-03-01, 2 content digest(s)",
+        "iou": 0.92,
+        "control": "no system font reaches the 6.7:1 extended block (no candidate within aspect)"
+      }
+    ],
+    "notes": "RAM letters right of the ram's head in ramtrucks.com's own header logo, every Internet Archive capture 2021-08 to 2026-03 (2 digests, 0.920 at the header's 152x22 px). A new header file appears from 2026-05 and scores 0.668, so the range stops at 2025. Earlier years are not evidenced here (brochure sweep pending). Commons file is a byte-identical download.",
+    "retrievedAt": "2026-12-09",
+    "attribution": "Ram trademarks belong to FCA US LLC (Stellantis). Reference artwork identifies the recorded vehicle; it does not establish which physical badge is installed.",
+    "sourceSha256Base64": "fF/rob5w12V5Nx3USHrfdmgwBTeZ2A0LOJnkGqY52xQ=",
+    "localSha256Base64": "fF/rob5w12V5Nx3USHrfdmgwBTeZ2A0LOJnkGqY52xQ=",
+    "tone": "monochrome",
+    "textScale": {
+      "capHeight": 1,
+      "baseline": 0
+    }
+  },
+  {
+    "make": "Nissan",
+    "models": [],
+    "years": [
+      2023,
+      2026
+    ],
+    "role": "make",
+    "file": "nissan-logo-2020-commons.svg",
+    "viewport": "0.00 0.00 264.58 221.32",
+    "width": 24,
+    "height": 20,
+    "sourceWidth": 264.58,
+    "sourceHeight": 221.38,
+    "source": "https://commons.wikimedia.org/wiki/File:Nissan_2020_logo.svg",
+    "sourceAsset": "https://upload.wikimedia.org/wikipedia/commons/2/23/Nissan_2020_logo.svg",
+    "license": "Public domain (Wikimedia Commons; author Nissan Motor Corporation); trademark",
+    "evidence": "https://web.archive.org/web/20230415121349/https://www.nissanusa.com/content/dam/Nissan/us/Navigation/sitesimp/nissan-logo-black.svg",
+    "evidenceDocuments": [
+      {
+        "year": "2023-2026",
+        "url": "https://web.archive.org/web/20230415121349/https://www.nissanusa.com/content/dam/Nissan/us/Navigation/sitesimp/nissan-logo-black.svg",
+        "page": "site header logo (archived asset)",
+        "document": "www.nissanusa.com header logo file, 1659 Internet Archive captures 2023-04-15 to 2026-12-07, 4 content digest(s)",
+        "iou": 0.971,
+        "control": "ring emblem; a set font is not a candidate"
+      }
+    ],
+    "notes": "Nissan's 2020 ring logo against nissanusa.com's own header logo SVG in every Internet Archive capture 2023-04 to 2026-12 (4 digests, IoU 0.971; the (R) mark is dropped from both before boxing). Commons dates the logo from 2020-07-15, but no dated Nissan document from 2020-2022 was checked and 2021-22 US cars still wore the earlier badge, so the range starts at 2023. Not the cardog nissan-wordmark: that is the earlier heavy lettering (0.956 on a 2015 Nissan accessories brochure, 0.38 against the 2023+ site logo).",
+    "retrievedAt": "2026-12-09",
+    "attribution": "Nissan trademarks belong to Nissan Motor Co., Ltd. Reference artwork identifies the recorded vehicle; it does not establish which physical badge is installed.",
+    "sourceSha256Base64": "8jSzAb08AIhh1wuAWX4IgnK+LwOUukF0wf6sdSYL3J0=",
+    "localSha256Base64": "8jSzAb08AIhh1wuAWX4IgnK+LwOUukF0wf6sdSYL3J0=",
+    "tone": "monochrome"
+  },
+  {
+    "make": "Hyundai",
+    "models": [],
+    "years": [
+      2020,
+      2026
+    ],
+    "role": "make",
+    "file": "hyundai-logo-commons.svg",
+    "viewport": "0.25 0.00 999.50 128.50",
+    "width": 93,
+    "height": 12,
+    "sourceWidth": 999.99997,
+    "sourceHeight": 128.62,
+    "source": "https://commons.wikimedia.org/wiki/File:Hyundai_Motor_Company_logo.svg",
+    "sourceAsset": "https://upload.wikimedia.org/wikipedia/commons/4/44/Hyundai_Motor_Company_logo.svg",
+    "license": "Public domain (Wikimedia Commons; author Hyundai Motor Company); trademark",
+    "evidence": "https://web.archive.org/web/20200219211933/https://www.hyundaiusa.com/content/dam/hyundai/us/com/image/general/icons/navigation/hyundai-logo-wide-blue.svg",
+    "evidenceDocuments": [
+      {
+        "year": "2020-2026",
+        "url": "https://web.archive.org/web/20200219211933/https://www.hyundaiusa.com/content/dam/hyundai/us/com/image/general/icons/navigation/hyundai-logo-wide-blue.svg",
+        "page": "site header logo (archived asset)",
+        "document": "www.hyundaiusa.com header logo file, 750 Internet Archive captures 2020-02-19 to 2026-05-24, 3 content digest(s)",
+        "iou": 0.903,
+        "control": "Sniglet ExtraBold 0.362"
+      }
+    ],
+    "notes": "Hyundai H oval and HYUNDAI lettering against hyundaiusa.com's own wide header logo SVG in every Internet Archive capture 2020-02 to 2026-05 (3 digests, IoU 0.903; best set font 0.36). 2008 Hyundai brochures print an earlier lettering that scores 0.755, so nothing before 2020 is claimed.",
+    "retrievedAt": "2026-12-09",
+    "attribution": "Hyundai trademarks belong to Hyundai Motor Company. Reference artwork identifies the recorded vehicle; it does not establish which physical badge is installed.",
+    "sourceSha256Base64": "A82mI178e9rEDIw+s0gk0Af8aRQ+CxMN1F7AfYRs36A=",
+    "localSha256Base64": "A82mI178e9rEDIw+s0gk0Af8aRQ+CxMN1F7AfYRs36A=",
+    "tone": "monochrome",
+    "textScale": {
+      "capHeight": 0.782,
+      "baseline": 0.109
+    }
+  },
+  {
+    "make": "Honda",
+    "models": [],
+    "years": [
+      2002,
+      2009
+    ],
+    "role": "make",
+    "file": "honda-wordmark.svg",
+    "viewport": "1.55 1.14 411.06 49.91",
+    "width": 99,
+    "height": 12,
+    "sourceWidth": 414.171206,
+    "sourceHeight": 52.277206,
+    "source": "https://github.com/cardog-ai/icons/blob/05c4001e83a0/core/optimized/Honda%20Wordmark.svg",
+    "sourceAsset": "https://raw.githubusercontent.com/cardog-ai/icons/05c4001e83a0/core/optimized/Honda%20Wordmark.svg",
+    "license": "MIT (CARDOG-LICENSE.txt)",
+    "evidence": "https://archive.org/details/honda-insight-car-brochure-2002",
+    "evidenceDocuments": [
+      {
+        "year": 2002,
+        "url": "https://archive.org/details/honda-insight-car-brochure-2002",
+        "page": 10,
+        "document": "Honda Insight brochure (2002), archive date 2001",
+        "iou": 0.961,
+        "control": "no bold system font within aspect beyond Tangerine Bold 0.180"
+      },
+      {
+        "year": 2002,
+        "url": "https://archive.org/details/honda-odyssey-car-brochure-2002",
+        "page": 1,
+        "document": "Honda Odyssey brochure (2002)",
+        "iou": 0.882,
+        "control": "Tangerine Bold 0.174"
+      },
+      {
+        "year": 2003,
+        "url": "https://archive.org/details/honda-pilot-car-brochure-2003",
+        "page": 23,
+        "document": "Honda Pilot brochure (2003), back page",
+        "iou": 0.95,
+        "control": "Tangerine Bold 0.180"
+      },
+      {
+        "year": 2004,
+        "url": "https://archive.org/details/2004-honda-mobilio-brochure.-japan-1-2004",
+        "page": 1,
+        "document": "Honda Mobilio brochure, Japan 1-2004, 03MO2-K-401",
+        "iou": 0.91,
+        "control": "Tangerine Bold 0.179"
+      },
+      {
+        "year": 2004,
+        "url": "https://archive.org/details/honda-s2000-car-brochure-2004",
+        "page": 16,
+        "document": "Honda S2000 brochure (2004)",
+        "iou": 0.924,
+        "control": "Tangerine Bold 0.182"
+      },
+      {
+        "year": 2005,
+        "url": "https://archive.org/details/2005-honda-element-brochure",
+        "page": 20,
+        "document": "Honda Element brochure (2005)",
+        "iou": 0.92,
+        "control": "Tangerine Bold 0.178"
+      },
+      {
+        "year": 2007,
+        "url": "https://archive.org/details/honda-civic-coupe-car-brochure-2007",
+        "page": 17,
+        "document": "Honda Civic Coupe brochure (2007)",
+        "iou": 0.921,
+        "control": "Tangerine Bold 0.180"
+      },
+      {
+        "year": 2008,
+        "url": "https://archive.org/details/2008-Honda-Civic-Coupe-brochure",
+        "page": 15,
+        "document": "Honda Civic Coupe and Coupe Si brochure (2008)",
+        "iou": 0.929,
+        "control": "Tangerine Bold 0.177"
+      },
+      {
+        "year": 2009,
+        "url": "https://archive.org/details/2009-Honda-Civic-brochure",
+        "page": 19,
+        "document": "Honda Civic Sedan, Si Sedan and Hybrid brochure (2009)",
+        "iou": 0.922,
+        "control": "Tangerine Bold 0.178"
+      }
+    ],
+    "notes": "Reuse the attributed local wordmark: the serif HONDA corporate lettering as printed in dated Honda car brochures 2002-2009 (ink IoU 0.88-0.96 on the matched page; overlays inspected). No system serif reaches its proportions, so font controls stay below 0.2. Many covers show only the H emblem; later years were still being checked when this range was cut.",
+    "retrievedAt": "2026-12-09",
+    "attribution": "Honda trademarks belong to Honda Motor Co., Ltd. Reference artwork identifies the recorded vehicle; it does not establish which physical badge is installed.",
+    "sourceSha256Base64": "SESAQF6TxCs1QwBJpe/I2z5bKbJunmbepoXflosNVto=",
+    "localSha256Base64": "4Rcobfut5+AH281VVOAQcqFt3YiFFbcpHaDIlu2YcE8=",
+    "tone": "monochrome",
+    "textScale": {
+      "capHeight": 1,
+      "baseline": 0
+    }
   }
 ]
