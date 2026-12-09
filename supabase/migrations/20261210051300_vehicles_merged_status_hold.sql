@@ -50,47 +50,5 @@ BEGIN
 END
 $$;
 
--- Repair: stubs whose merge chain ends at a live vehicle go back to 'merged'.
-DO $$
-DECLARE
-  n int;
-  total int := 0;
-BEGIN
-  LOOP
-    UPDATE public.vehicles v SET status = 'merged'
-     WHERE v.id IN (
-       SELECT s.id FROM public.vehicles s
-        WHERE s.merged_into_vehicle_id IS NOT NULL
-          AND s.status IS DISTINCT FROM 'merged'
-          AND public.vehicle_merge_terminal(s.id) IS NOT NULL
-        LIMIT 1000);
-    GET DIAGNOSTICS n = ROW_COUNT;
-    total := total + n;
-    EXIT WHEN n = 0;
-    PERFORM pg_sleep(0.1);
-  END LOOP;
-  RAISE NOTICE 'vehicles_hold_merged_status: % stubs returned to merged', total;
-END
-$$;
-
--- Test: a writer setting status on a stub is held; clearing the pointer (unmerge) is not.
-DO $$
-DECLARE
-  v_stub uuid;
-  v_status text;
-BEGIN
-  SELECT id INTO v_stub FROM public.vehicles
-   WHERE merged_into_vehicle_id IS NOT NULL AND status = 'merged' LIMIT 1;
-  IF v_stub IS NULL THEN RETURN; END IF;
-  BEGIN
-    UPDATE public.vehicles SET status = 'active' WHERE id = v_stub;
-    SELECT status INTO v_status FROM public.vehicles WHERE id = v_stub;
-    IF v_status IS DISTINCT FROM 'merged' THEN
-      RAISE EXCEPTION 'vehicles_hold_merged_status: stub % revived to %', v_stub, v_status;
-    END IF;
-    RAISE EXCEPTION USING ERRCODE = 'P0001', MESSAGE = 'hold_test_rollback';  -- undo the probe write
-  EXCEPTION WHEN raise_exception THEN
-    IF SQLERRM <> 'hold_test_rollback' THEN RAISE; END IF;
-  END;
-END
-$$;
+-- Repair and test moved to 20261210061100 (a scheduled batch job): the one-statement repair here hit the 5 min
+-- statement timeout on the 19:17Z dispatch after the trigger above was created.
