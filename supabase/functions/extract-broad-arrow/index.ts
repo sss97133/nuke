@@ -1013,6 +1013,31 @@ async function scrapeWithFirecrawl(url: string): Promise<{
 // HTTP HANDLER
 // ============================================================================
 
+/**
+ * A sale's run day(s). Upcoming sales answer at /events/event/<compact name>; past sales no longer do (an empty shell), but the
+ * site's /past-auctions page lists every past sale as "<day(s)> <name> <place>", which parseEventPage reads the same way. The
+ * past-auctions page is read at most once per run (kept 6 h in the archive) through pastCache.
+ */
+async function readSaleDays(
+  name: string,
+  opts: Parameters<typeof archiveFetch>[1],
+  pastCache: { html?: string | null },
+): Promise<ReturnType<typeof parseEventPage>> {
+  const ev = await archiveFetch(eventPageUrl(name), opts);
+  const parsed = ev.html ? parseEventPage(ev.html, name) : { starts_on: null, ends_on: null, days: [], location: null };
+  if (parsed.starts_on) return parsed;
+  if (pastCache.html === undefined) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const past = await archiveFetch('https://www.broadarrowauctions.com/past-auctions', { ...opts, platform: 'broad_arrow', skipCache: false, maxAgeSec: 6 * 3600 });
+    pastCache.html = past.html ?? null;
+  }
+  if (pastCache.html) {
+    const fromPast = parseEventPage(pastCache.html, name);
+    if (fromPast.starts_on) return { ...fromPast, location: null };
+  }
+  return parsed;
+}
+
 if (import.meta.main) Deno.serve(async (req) => {
   // Writes are never anonymous: service key, signed-in user, or nothing (P0.2, 2026-09-27).
   const denied = await requireWriteAuth(req);
@@ -1259,13 +1284,13 @@ if (import.meta.main) Deno.serve(async (req) => {
       for (const c of cards) bySale.set(c.code, [...(bySale.get(c.code) ?? []), c]);
       const salesMeta: Record<string, { name: string; starts_on: string | null; ends_on: string | null }> = {};
       const events = new Map<string, ReturnType<typeof parseEventPage>>();
+      const pastCache: { html?: string | null } = {};
       for (const [code, lots] of bySale) {
         const name = lots[0].sale_name ?? code;
         await sleep(CRAWL_DELAY_MS);
-        const ev = await archiveFetch(eventPageUrl(name), {
+        const parsed = await readSaleDays(name, {
           platform: 'broad_arrow', callerName: 'extract-broad-arrow-roster', useFirecrawl: false, skipCache: true, metadata: { source: 'broad-arrow-roster', sale: code },
-        });
-        const parsed = ev.html ? parseEventPage(ev.html, name) : { starts_on: null, ends_on: null, days: [], location: null };
+        }, pastCache);
         events.set(code, parsed);
         salesMeta[`broad-arrow-${code}`] = { name, starts_on: parsed.starts_on, ends_on: parsed.ends_on };
       }
@@ -1341,7 +1366,35 @@ if (import.meta.main) Deno.serve(async (req) => {
       // body.urls re-reads named landed lots (a stored-row replay); they are not targets, so the target cursor is untouched.
       const forced: string[] = (Array.isArray(body.urls) ? body.urls : [])
         .filter((u: unknown): u is string => typeof u === 'string' && /^https:\/\/www\.broadarrowauctions\.com\/vehicles\//.test(u)).slice(0, batchLimit);
-      const picked: { id: number | null; listing_url: string }[] = forced.map((u) => ({ id: null, listing_url: u }));
+      const picked: { id: number | null; listing_url: string; known_day?: string | null }[] = forced.map((u) => ({ id: null, listing_url: u }));
+      // Settle first: a lot the roster landed as upcoming whose sale day is more than a day past is re-read for its result (a
+      // stored-row replay, cursor untouched). Nothing re-read these before, so the Zurich (7 Nov) and Las Vegas (31 Oct) 2026
+      // lots stayed "upcoming" with no result. A lot whose queue row was processed in the last day waits, so a page that still
+      // shows no result is not re-read every run.
+      let settling = 0;
+      if (!forced.length && body.settle !== false) {
+        const { data: due, error: dueErr } = await supabase.from('vehicle_events').select('source_url, ended_at')
+          .eq('source_platform', 'broad_arrow').eq('event_status', 'upcoming')
+          .lt('ended_at', new Date(Date.now() - 86_400_000).toISOString())
+          .order('ended_at', { ascending: true }).limit(60);
+        if (dueErr) throw new Error(`vehicle_events due read: ${dueErr.message}`);
+        const dueRows = (due ?? []).filter((r: { source_url: string | null }) => typeof r.source_url === 'string'
+          && /^https:\/\/www\.broadarrowauctions\.com\/vehicles\//.test(r.source_url)) as { source_url: string; ended_at: string | null }[];
+        const recent = new Set<string>();
+        const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+        for (let i = 0; i < dueRows.length; i += 40) {
+          const { data: q, error: qErr } = await supabase.from('import_queue').select('listing_url')
+            .in('listing_url', dueRows.slice(i, i + 40).map((r) => r.source_url)).gt('processed_at', dayAgo);
+          if (qErr) throw new Error(`import_queue recent read: ${qErr.message}`);
+          for (const r of q ?? []) recent.add((r as { listing_url: string }).listing_url);
+        }
+        for (const r of dueRows) {
+          if (picked.length >= batchLimit) break;
+          if (recent.has(r.source_url) || picked.some((p) => p.listing_url === r.source_url)) continue;
+          picked.push({ id: null, listing_url: r.source_url, known_day: r.ended_at ? r.ended_at.slice(0, 10) : null });
+          settling++;
+        }
+      }
       for (let page = 0; page < 10 && !forced.length && picked.length < batchLimit; page++) {
         const { data: targets, error: tErr } = await supabase.from('source_targets').select('id, listing_url').eq('source_slug', 'broad-arrow').gt('id', cursor).order('id', { ascending: true }).limit(200);
         if (tErr) throw tErr;
@@ -1368,8 +1421,9 @@ if (import.meta.main) Deno.serve(async (req) => {
         for (const t of targets) if (picked.length < batchLimit && !doneUrls.has(t.listing_url) && !doneKeys.has(normalizeListingUrlKey(t.listing_url) ?? t.listing_url)) picked.push(t);
       }
 
-      const res = { picked: picked.length, landed: 0, created: 0, updated: 0, sold: 0, not_sold: 0, unknown_result: 0, gone: 0, failed: 0, claim_skipped: 0, stopped: null as string | null, errors: [] as string[] };
+      const res = { picked: picked.length, settling, landed: 0, created: 0, updated: 0, sold: 0, not_sold: 0, unknown_result: 0, gone: 0, failed: 0, claim_skipped: 0, stopped: null as string | null, errors: [] as string[] };
       const saleDays = new Map<string, { starts_on: string | null; ends_on: string | null }>();
+      const pastCache: { html?: string | null } = {};
       let streak = 0;
       for (const t of picked) {
         if (Date.now() - started > 110_000) { res.stopped = 'time_budget'; break; }
@@ -1394,11 +1448,12 @@ if (import.meta.main) Deno.serve(async (req) => {
           let days = lot.saleName ? saleDays.get(lot.saleName) : undefined;
           if (lot.saleName && !days) {
             await sleep(3000);
-            const ev = await archiveFetch(eventPageUrl(lot.saleName), { platform: 'broad_arrow', callerName: 'extract-broad-arrow-targets', useFirecrawl: false, directFetchOptions: { publicOnly: true, timeout: 25_000 } });
-            const parsed = ev.html ? parseEventPage(ev.html, lot.saleName) : { starts_on: null, ends_on: null };
+            const parsed = await readSaleDays(lot.saleName, { platform: 'broad_arrow', callerName: 'extract-broad-arrow-targets', useFirecrawl: false, directFetchOptions: { publicOnly: true, timeout: 25_000 } }, pastCache);
             days = { starts_on: parsed.starts_on, ends_on: parsed.ends_on };
             saleDays.set(lot.saleName, days);
           }
+          // A settled lot keeps the run day the roster read while its sale was upcoming when no page names the day now.
+          if (!days?.starts_on && t.known_day) days = { starts_on: t.known_day, ends_on: t.known_day };
           const usd = lot.currency === 'USD' || lot.currency === null;
           const estimate = parseFromMarkdown('', page.html, t.listing_url);
           const extracted: BroadArrowExtracted = {

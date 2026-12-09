@@ -72,7 +72,7 @@ export function parseEventPage(html: string, saleName: string): RosterEvent {
   const fold = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const t = text(html.replace(/<(script|style)\b[\s\S]*?<\/\1\s*[^>]*>/gi, ' '));
   const ft = fold(t);
-  const name = fold(saleName);
+  const name = fold(saleName).replace(/\s+/g, ' ').trim(); // the page text has its spaces folded (a narrow no-break space in "Zoute Online")
   let starts: string | null = null, ends: string | null = null, at = -1;
   // The page title also names the sale; the occurrence that has a date just before it is the heading.
   for (let i = ft.indexOf(name); i >= 0; i = ft.indexOf(name, i + 1)) {
