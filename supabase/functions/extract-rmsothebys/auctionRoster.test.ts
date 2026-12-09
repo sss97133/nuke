@@ -1,7 +1,7 @@
 // Run: deno test supabase/functions/extract-rmsothebys/
 // The roster and sale days, from excerpts of RM's live pages read 2026-12-09 (fixtures/roster_2026-12-09.json).
 import pages from './fixtures/roster_2026-12-09.json' with { type: 'json' };
-import { mergeRoster, pickSweep, rosterCodes, saleDaysFromAuctionPage } from './auctionRoster.ts';
+import { mergeRoster, pickSweep, rosterCodes, saleDaysFromAuctionPage, sweepSliceOffset } from './auctionRoster.ts';
 
 function equal(actual: unknown, expected: unknown, what = '') {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -46,4 +46,10 @@ Deno.test('a sweep reads every settling sale and one more in turn; a sale with n
   equal(pickSweep(roster, days, '2026-12-09', 0), { settling: ['AD26'], turn: null }, 'the turn is not read twice:');
   const seen = new Set(Array.from({ length: 6 }, (_, i) => pickSweep(roster, days, '2026-12-20', i).turn));
   equal(seen.size, 6, 'six turns read all six sales:');
+});
+
+Deno.test('a large sale is written a slice per sweep, every lot within one cycle of slices', () => {
+  equal(sweepSliceOffset(60, 80, 7), 0);
+  equal([0, 1, 2, 3].map((t) => sweepSliceOffset(168, 80, t)), [0, 80, 160, 0]);
+  equal(sweepSliceOffset(192, 80, -1), 160);
 });
