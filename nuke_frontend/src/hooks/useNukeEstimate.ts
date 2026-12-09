@@ -11,6 +11,8 @@ interface NukeEstimate {
   signal_weights: Record<string, { weight: number; multiplier: number; sourceCount: number }>;
   deal_score: number | null;
   deal_score_label: string | null;
+  deal_gate_reason?: string | null;
+  estimate_model?: string | null;
   heat_score: number | null;
   heat_score_label: string | null;
   model_version: string;
@@ -41,12 +43,30 @@ export function useNukeEstimate(vehicleId: string, vehicle: { year?: number; mak
         estimate: null, record: null, survival: null
       };
 
-      const { data: est } = await supabase
-        .from('nuke_estimates')
-        .select('*')
-        .eq('vehicle_id', vehicleId)
-        .maybeSingle();
-      if (est) result.estimate = est as NukeEstimate;
+      // Active pricing model first (same row the feed serves); legacy v1 table only when it has none.
+      const { data: current } = await supabase.rpc('nuke_estimate_current', { p_vehicle_id: vehicleId });
+      if (current && typeof current === 'object' && (current as any).estimated_value != null) {
+        const c = current as any;
+        result.estimate = {
+          ...c,
+          estimated_value: Number(c.estimated_value),
+          value_low: Number(c.value_low),
+          value_high: Number(c.value_high),
+          confidence_score: c.confidence_score != null ? Number(c.confidence_score) : 0,
+          confidence_interval_pct: c.confidence_interval_pct != null ? Number(c.confidence_interval_pct) : 0,
+          deal_score: c.deal_score != null ? Number(c.deal_score) : null,
+          heat_score: c.heat_score != null ? Number(c.heat_score) : null,
+          signal_weights: c.signal_weights ?? {},
+          input_count: c.input_count ?? 0,
+        } as NukeEstimate;
+      } else {
+        const { data: est } = await supabase
+          .from('nuke_estimates')
+          .select('*')
+          .eq('vehicle_id', vehicleId)
+          .maybeSingle();
+        if (est) result.estimate = est as NukeEstimate;
+      }
 
       if (vehicle.make && vehicle.model && vehicle.year) {
         const [{ data: rec }, { data: surv }] = await Promise.all([

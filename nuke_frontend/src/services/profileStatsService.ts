@@ -547,6 +547,15 @@ export async function getOrganizationProfileData(orgId: string, preloaded?: { id
         for (const row of estBatch || []) {
           estimateMap.set(row.vehicle_id, row);
         }
+        // Active pricing model (same estimate the feed serves) replaces the legacy v1 value where it exists
+        const { data: currentBatch } = await supabase.rpc('nuke_estimate_current_many', { p_vehicle_ids: ids });
+        for (const cur of (Array.isArray(currentBatch) ? currentBatch : []) as any[]) {
+          const c = cur?.nuke_estimate_current_many ?? cur;
+          if (c?.vehicle_id && c.estimated_value != null) {
+            estimateMap.set(c.vehicle_id, { estimated_value: Number(c.estimated_value),
+              confidence_score: Number(c.confidence_score ?? 0), comp_method: c.model_version ?? null });
+          }
+        }
       }
 
       for (const tv of trackRecordVehicles) {

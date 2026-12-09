@@ -352,7 +352,11 @@ async function main() {
       // Later PRs in this tick check stale objects against main as it now stands, this merge included.
       git('fetch', '-q', 'origin', 'main');
       // The paths that start supabase-deploy.yml; any other supabase/ file (sql tests, docs) starts no run to wait for.
-      const touchesSupabase = prFiles(n).some((f) => /^supabase\/(migrations|functions)\//.test(f));
+      // Read them from the squash commit, the diff the push filter sees: the PR's file list can still carry a file
+      // main already took from another PR (2026-12-09: #4577 listed #4582's migration, merged iOS only, and the
+      // train halted after 4 h waiting for a deploy run that never starts).
+      const touchesSupabase = !!sha && git('diff-tree', '--no-commit-id', '--name-only', '-r', sha)
+        .split('\n').some((f) => /^supabase\/(migrations|functions)\//.test(f));
       log({ pr: n, merged: sha, title: p.title, migrations: migs.map((m) => m.path), touchesSupabase });
       if (touchesSupabase && sha) {
         batch.push({ n, sha });
