@@ -59,6 +59,9 @@ Deno.test('closed single-lot sale: the Shopify product is the lot, status and pa
   const l = page.lots[0];
   assertEquals([l.lotStatus, l.estimateLow, l.estimateHigh, l.hideFinalPrice], ['CLOSED_SOLD', 700000, 1300000, false]);
   assertEquals(l.slug, '1997-ferrari-550-maranello');
+  assertEquals(l.featuredImage?.startsWith('https://cdn.shopify.com/') && !l.featuredImage.includes('?'), true);
+  const lot = parseLotPage(asHtml(fx('auction_jordan_closed.flight.txt')), l);
+  assertEquals(lot.images, [l.featuredImage]); // a closed single-lot page has no gallery: the one image it states
 });
 
 Deno.test('lot page 512 TR: identity, specs, gallery and live bidding state', () => {

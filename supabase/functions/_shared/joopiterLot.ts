@@ -31,6 +31,8 @@ export interface JoopiterLotRef {
   lotStatus: string | null;
   pagePriceUsd: number | null;
   hideFinalPrice: boolean | null;
+  /** The Shopify featured image of a closed single-lot sale (its page carries no gallery). */
+  featuredImage?: string | null;
 }
 
 export interface JoopiterBid { amountUsd: number; date: string }
@@ -232,10 +234,18 @@ export function parseAuctionPage(html: string, slug: string): JoopiterAuctionPag
         buyersPremiumPct: null, bastaItemId: str(custom.bastaItemId), productType: ptype, isPrivateSale: false,
         lotStatus: str(custom.lotStatus), pagePriceUsd: price ? Number(price) : null,
         hideFinalPrice: custom.hideFinalPrice === 'true' ? true : custom.hideFinalPrice === 'false' ? false : null,
+        featuredImage: shopifyImage(text, handle),
       });
     }
   }
   return { ...auction, lots: lots.filter((l) => l.productType === 'Vehicle') };
+}
+
+/** The product's featured image on the Shopify CDN, bare url (the `?v=` cache key dropped). */
+function shopifyImage(text: string, handle: string): string | null {
+  const i = text.indexOf(`"handle":"${handle}","featuredImage":{`);
+  const u = i >= 0 ? /"url":"(https:\/\/cdn\.shopify\.com\/[^"?]+)/.exec(text.slice(i, i + 600))?.[1] : null;
+  return u ?? null;
 }
 
 const titleCaseBrand = (b: string) => b.toLowerCase().replace(/(^|[\s-])([a-z])/g, (_, p, c) => p + c.toUpperCase());
@@ -325,6 +335,8 @@ export function parseLotPage(html: string, ref: JoopiterLotRef): JoopiterLot {
       if (u && /^https:\/\/images\.ctfassets\.net\//.test(u) && !seen.has(u)) { seen.add(u); imgs.push(u); }
     }
   }
+
+  if (!imgs.length && ref.featuredImage) imgs.push(ref.featuredImage);
 
   // Basta live bidding state (cents). Closed pages carry no bidding state.
   const pre = valueAfter(text, 'preSubscriptionData') as Record<string, any> | null;
