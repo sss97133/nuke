@@ -5,7 +5,7 @@ import type { VehicleEventRow } from '../_shared/vehicleEventWrite.ts';
 
 export const PLATFORM = 'joopiter';
 export const WRITER = 'extract-joopiter';
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 
 export type Phase = NonNullable<ReturnType<typeof lotPhase>>;
 
@@ -16,7 +16,7 @@ export function saleStatusFor(phase: Phase): string | null {
 
 /** vehicle_events.event_status: the values the Broad Arrow / Collecting Cars landers write. */
 export function eventStatusFor(phase: Phase): string {
-  return phase === 'live' ? 'active' : phase === 'unsold' ? 'unsold' : phase;
+  return phase === 'live' || phase === 'listed' ? 'active' : phase === 'unsold' ? 'unsold' : phase;
 }
 
 const eligibleBids = (lot: Pick<JoopiterLot, 'bids' | 'closeDate'>) => {
@@ -87,7 +87,7 @@ export function eventRowFor(lot: JoopiterLot, phase: Phase, listingKey: string, 
   return {
     vehicle_id: null,
     source_platform: PLATFORM,
-    event_type: 'auction',
+    event_type: phase === 'listed' ? 'listing' : 'auction',
     source_url: lot.url,
     source_listing_id: listingKey,
     event_status: eventStatusFor(phase),
@@ -115,7 +115,8 @@ export function eventRowFor(lot: JoopiterLot, phase: Phase, listingKey: string, 
       estimate_high: lot.estimateHigh,
       buyers_premium_pct: lot.buyersPremiumPct,
       house_lot_status: lot.lotStatus,
-      house_item_status: h?.itemStatus ?? null,
+      house_item_status: h?.itemStatus ?? lot.listing?.itemStatus ?? null,
+      private_sale: lot.isPrivateSale,
       house_reserve_status: h?.reserveStatus ?? null,
       house_final_price_usd: h?.finalPriceUsd ?? null,
       house_won_bid_usd: h?.wonBidUsd ?? null,
