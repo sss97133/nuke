@@ -45,6 +45,8 @@ HOSTS = {  # seeded in island.host by the migration; file stems must be one of t
     'stbarthinvest'}
 CONCIERGE_HOST = {'wimco.com': 'wimco', 'sibarth.com': 'sibarth', 'edenrockvillarental.com': 'edenrock',
                   'lebarthvillas.com': 'lebarth', 'elanvillarental.com': 'elan'}
+TAG_HOST = {'barnes-stbarth': 'barnes', 'corcoranstbarth': 'corcoran', 'icietlavillas': 'icietla', 'myvillainstbarth': 'myvilla',
+            'premierproperties': 'premier', 'remax-stbarths': 'remax', 'elanvillarental': 'elan'}  # registry tag -> host
 LOCAL_TIME_HOSTS = {'bookingfwi': '-04:00'}  # its parser wrote fetched_at in local AST; every other parser wrote UTC
 OPEN_MARKERS = {'open': 'open', '': 'open', 'open_all_15_months': 'open',
                 'calendar_empty_unmaintained': 'empty_unmaintained', 'open_stale': 'stale',
@@ -268,8 +270,8 @@ def parse(data):
                         if clean(r.get(k))), None)
             listings[(host, key)] = dict(
                 host=host, listing_key=key, url=url, name=clean(r.get('name')), area=clean(r.get('area')),
-                lat=num(r.get('lat')), lon=num(r.get('lon')), listing_type='rental', property_type='villa', specs=specs,
-                external_id=ext, island=dict(extra, file=rel, fetched_at=fetched, villa_key=clean(r.get('villa_key')),
+                lat=num(r.get('lat')), lon=num(r.get('lon')), listing_type='rental', specs=dict(specs, property_type_raw='villa'),
+                external_id=f'{host}:{ext}' if ext else None, island=dict(extra, file=rel, fetched_at=fetched, villa_key=clean(r.get('villa_key')),
                                              match=clean(r.get('match_method') or r.get('match_how'))),
                 rates=rates, document_id=doc,
                 claim_property_id=listings.get((host, key), {}).get('claim_property_id'))
@@ -315,9 +317,9 @@ def parse(data):
             listings[(host, key)] = dict(
                 host=host, listing_key=key, url=url, name=clean(r.get('name') or r.get('name_ref') or r.get('title')),
                 area=clean(r.get('area') or r.get('area_lieu_dit')), lat=num(r.get('lat')), lon=num(r.get('lon')),
-                listing_type='sale', property_type=(ptype or 'real_estate').lower()[:60], specs=specs,
+                listing_type='sale', specs=dict(specs, property_type_raw=(ptype or 'real_estate').lower()[:60]),
                 sale_price=num(r.get('price')), sale_currency=(clean(r.get('currency')) or 'EUR').upper()[:3],
-                external_id=clean(r.get('ref') or r.get('apimo_ref') or r.get('property_id')),
+                external_id=(lambda e: f'{host}:{e}' if e else None)(clean(r.get('ref') or r.get('apimo_ref') or r.get('property_id'))),
                 island=dict({k: v for k, v in r.items() if clean(v)}, file=rel, fetched_at=fetched),
                 rates=[], document_id=doc)
             vk = clean(r.get('villa_key'))
@@ -463,10 +465,15 @@ def parse(data):
                    'stbarth': 'stbarth.com'}.get(code)
         reg = [g for g in registry if dom and netloc('https://' + (g['website'] or '').strip().split('/')[0]) == dom
                and re.match(r'^\d{9}$', g['siren'] or '')]
+        if not reg:  # the registry's [stem] tag names the file stems it covers
+            reg = [g for g in registry if re.match(r'^\d{9}$', g['siren'] or '')
+                   and code in {TAG_HOST.get(t, t) for m in [re.search(r'\[([^\]]+)\]\s*$', g['name'] or '')] if m
+                                for t in m.group(1).split('+')}]
         sirens = {g['siren'] for g in reg}
         hosts.append(dict(code=code, domain=dom, siren=reg[0]['siren'] if len(sirens) == 1 else None,
                           registry_name=reg[0]['name'] if len(sirens) == 1 else None))
     out['hosts'] = hosts
+    print('hosts with a registry siren: %d of %d' % (sum(1 for h in hosts if h['siren']), len(hosts)), file=sys.stderr)
     docs.key('availability/agency_registry.csv', 'Agency registry (Sirene) with websites')
 
     # Cadastre parcels.
@@ -570,13 +577,17 @@ def parse(data):
         kept = []
         with open(f, encoding='utf-8', errors='replace') as fh:
             for line in fh:
+                if not line.endswith('\n'):  # a file still downloading: its last line may be cut, and dvf rows are insert-only
+                    problems.append(f'{rel}: last line has no newline; skipped until the file is complete')
+                    continue
                 line = line.rstrip('\n').rstrip('\r')
                 hist_lines += 1
                 p = line.split('|')
                 if len(p) < len(DG) or p[0].startswith('Code service'):
                     continue
                 commune = unicodedata.normalize('NFKD', p[17]).encode('ascii', 'ignore').decode().upper().strip()
-                if not (p[18] in ('971', '977') and commune in ('SAINT-BARTHELEMY', 'ST-BARTHELEMY', 'SAINT BARTHELEMY')):
+                if not ((p[18] in ('971', '977') and commune in ('SAINT-BARTHELEMY', 'ST-BARTHELEMY', 'SAINT BARTHELEMY'))
+                        or (p[18] == '971' and p[19].lstrip('0') == '123') or (p[18] == '977' and p[19].lstrip('0') == '701')):
                     continue
                 r = dict(zip(DG, p))
                 try:

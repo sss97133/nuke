@@ -24,7 +24,9 @@
 --   island.org_edge          organisation edges with evidence: operator -> hotel, sponsor -> club
 --   island.private_note      the owner's private business notes (existing relationships, prospects); owner RLS
 -- Judgments are views: island.v_listing, island.v_calendar_latest, island.v_listing_week, island.v_villa_week,
---   island.v_island_beds_week, island.v_agency_share, island.v_house.
+--   island.v_island_beds_week, island.v_agency_share, island.v_house, island.v_host_day_agreement.
+-- Reinforced booking loop (empty until a human sends inquiries): island.inquiry, island.inquiry_outcome,
+--   island.booking, folded by island.v_source_reliability and island.v_contact_yield.
 -- Writers (service_role only, SECURITY DEFINER, idempotent): public.island_land_* (see each COMMENT).
 -- Also: civic.v_open_notices is rebuilt to fold notices by buyer_ref (one row per consultation) with a deadline flag.
 -- Existing tables touched: public.properties gains two nullable columns, a CHECK, a partial unique index (1,278 rows)
@@ -238,7 +240,7 @@ CREATE TABLE island.listing_villa (
   asserted_by    text NOT NULL,
   document_id    uuid NOT NULL REFERENCES island.document(id),
   landed_at      timestamptz NOT NULL DEFAULT now(),
-  superseded_by  uuid REFERENCES island.listing_villa(id),
+  superseded_by  uuid REFERENCES island.listing_villa(id) DEFERRABLE INITIALLY DEFERRED,
   superseded_at  timestamptz,
   CONSTRAINT listing_villa_supersede_pair CHECK ((superseded_by IS NULL) = (superseded_at IS NULL)),
   CONSTRAINT listing_villa_tombstone CHECK ((villa_id IS NULL) = (method = 'unmatched'))
@@ -705,7 +707,6 @@ ALTER TABLE island.sale_owner_link     ENABLE ROW LEVEL SECURITY;
 ALTER TABLE island.hotel               ENABLE ROW LEVEL SECURITY;
 ALTER TABLE island.org_edge            ENABLE ROW LEVEL SECURITY;
 ALTER TABLE island.private_note        ENABLE ROW LEVEL SECURITY;
-ALTER TABLE island.private_note        FORCE ROW LEVEL SECURITY;
 CREATE POLICY private_note_owner_read ON island.private_note
   FOR SELECT TO authenticated USING (owner_user_id = (SELECT auth.uid()));
 COMMENT ON POLICY private_note_owner_read ON island.private_note IS 'A signed-in session reads only its own notes. No grant reaches authenticated today, so this is the ceiling, not an opening.';
@@ -770,8 +771,9 @@ BEGIN
       legal_entity_id = (SELECT le.id FROM civic.legal_entity le WHERE le.siren = nullif(r->>'siren', '')),
       linked_at = now()
     WHERE h.code = r->>'code'
-      AND (h.domain, h.siren, h.registry_name, h.organization_id) IS DISTINCT FROM
-          (nullif(r->>'domain', ''), nullif(r->>'siren', ''), nullif(r->>'registry_name', ''), v_org);
+      AND (h.domain, h.siren, h.registry_name, h.organization_id, h.legal_entity_id) IS DISTINCT FROM
+          (nullif(r->>'domain', ''), nullif(r->>'siren', ''), nullif(r->>'registry_name', ''), v_org,
+           (SELECT le.id FROM civic.legal_entity le WHERE le.siren = nullif(r->>'siren', '')));
     n := n + 1;
   END LOOP;
   SELECT count(organization_id), count(legal_entity_id) INTO n_org, n_le FROM island.host;
@@ -897,7 +899,7 @@ BEGIN
         INSERT INTO public.properties (name, property_type, listing_type, region, country, latitude, longitude, specs,
                                        sale_price, sale_price_currency, external_id, source_url, discovered_via, is_public,
                                        status, listing_host, listing_key, metadata)
-        VALUES (coalesce(nullif(r->>'name', ''), v_key), coalesce(nullif(r->>'property_type', ''), 'villa'),
+        VALUES (coalesce(nullif(r->>'name', ''), v_key), 'island_listing',
                 coalesce(nullif(r->>'listing_type', ''), 'rental'), nullif(r->>'area', ''), 'BL',
                 (r->>'lat')::numeric, (r->>'lon')::numeric, coalesce(r->'specs', '{}'::jsonb),
                 (r->>'sale_price')::numeric, coalesce(nullif(r->>'sale_currency', ''), 'USD'), nullif(r->>'external_id', ''),
@@ -907,17 +909,17 @@ BEGIN
         n_new := n_new + 1;
       ELSIF v_via = 'island_landing' THEN
         UPDATE public.properties pr SET
-          name = coalesce(nullif(r->>'name', ''), v_key), property_type = coalesce(nullif(r->>'property_type', ''), 'villa'),
+          name = coalesce(nullif(r->>'name', ''), v_key),
           listing_type = coalesce(nullif(r->>'listing_type', ''), 'rental'), region = nullif(r->>'area', ''),
           latitude = (r->>'lat')::numeric, longitude = (r->>'lon')::numeric, specs = coalesce(r->'specs', '{}'::jsonb),
           sale_price = (r->>'sale_price')::numeric, sale_price_currency = coalesce(nullif(r->>'sale_currency', ''), 'USD'),
           external_id = nullif(r->>'external_id', ''), source_url = nullif(r->>'url', ''),
           metadata = jsonb_build_object('island', coalesce(r->'island', '{}'::jsonb))
         WHERE pr.id = v_id
-          AND (pr.name, pr.property_type, pr.listing_type, pr.region, pr.latitude, pr.longitude, pr.specs, pr.sale_price,
+          AND (pr.name, pr.listing_type, pr.region, pr.latitude, pr.longitude, pr.specs, pr.sale_price,
                pr.sale_price_currency, pr.external_id, pr.source_url, pr.metadata)
             IS DISTINCT FROM
-              (coalesce(nullif(r->>'name', ''), v_key), coalesce(nullif(r->>'property_type', ''), 'villa'),
+              (coalesce(nullif(r->>'name', ''), v_key),
                coalesce(nullif(r->>'listing_type', ''), 'rental'), nullif(r->>'area', ''), (r->>'lat')::numeric,
                (r->>'lon')::numeric, coalesce(r->'specs', '{}'::jsonb), (r->>'sale_price')::numeric,
                coalesce(nullif(r->>'sale_currency', ''), 'USD'), nullif(r->>'external_id', ''), nullif(r->>'url', ''),
@@ -987,7 +989,7 @@ BEGIN
                             'edges_villa_unresolved', n_edge_unresolved, 'rates_written', n_rate);
 END
 $$;
-COMMENT ON FUNCTION public.island_land_listings(jsonb) IS 'Sanctioned writer for island listings (public.properties rows keyed by listing_host + listing_key), their identity edge (island.listing_villa) and their rates (island.rate_period). p = [{host, listing_key, claim_property_id?, url, name, area, lat, lon, listing_type, property_type, specs, sale_price, sale_currency, external_id, island (metadata), document_id, identity?: {villa_key, method, method_raw, asserted_by}, rates?: [{source, fetched_at, ordinal, label, start_on, end_on, amount, currency, per, bedrooms, min_nights, detail}]}]. claim_property_id keys an existing concierge row once and changes nothing else on it. New rows are is_public = false, discovered_via island_landing; reruns rewrite only changed rows. An identity change supersedes the current edge; an unknown villa_key lands as an unmatched tombstone only when an edge existed. service_role only.';
+COMMENT ON FUNCTION public.island_land_listings(jsonb) IS 'Sanctioned writer for island listings (public.properties rows keyed by listing_host + listing_key), their identity edge (island.listing_villa) and their rates (island.rate_period). p = [{host, listing_key, claim_property_id?, url, name, area, lat, lon, listing_type, specs (property_type_raw inside), sale_price, sale_currency, external_id, island (metadata), document_id, identity?: {villa_key, method, method_raw, asserted_by}, rates?: [{source, fetched_at, ordinal, label, start_on, end_on, amount, currency, per, bedrooms, min_nights, detail}]}]. claim_property_id keys an existing concierge row once and changes nothing else on it. New rows are is_public = false, discovered_via island_landing and property_type island_listing (the agency''s own type stays in specs.property_type_raw), so the concierge views over property_type = ''villa'' (v_villa_listing, v_villa, v_villa_canonical, villa_inventory) do not pick them up; reruns rewrite only changed rows. An identity change supersedes the current edge; an unknown villa_key lands as an unmatched tombstone only when an edge existed. service_role only.';
 
 CREATE FUNCTION public.island_land_calendar(p jsonb)
 RETURNS jsonb
@@ -1542,6 +1544,176 @@ LEFT JOIN hb ON hb.parcel = hs.parcel
 LEFT JOIN ho ON ho.parcel = hs.parcel;
 COMMENT ON VIEW island.v_house IS 'island.house with use_hint (judgment, first rule that fires): hotel = a hotels.csv point falls in the parcel or within 30 m of its main building, or a permit names hotel accommodation; rental_villa = an agency villa sits on the parcel; commercial = a BD TOPO Commercial et services building of 40 m2+, a permit for commerce / restaurant / offices, or an ERP permit; industrial; public_or_religious; residential = a BD TOPO Résidentiel building or a permit for habitation; unknown otherwise (most BD TOPO buildings here are Indifférencié). use_hint_basis lists every signal seen.';
 
+-- ---------------------------------------------------------------------------------------------------------
+-- Reinforced booking loop (owner, 2026-12-08): every inquiry checks a prediction. Tables are empty until a human
+-- sends inquiries; the views below fold them. Owner and service only.
+CREATE TABLE island.inquiry (
+  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  villa_id          uuid NOT NULL REFERENCES island.villa(id) ON DELETE RESTRICT,
+  listing_id        uuid REFERENCES public.properties(id) ON DELETE RESTRICT,
+  week_start        date NOT NULL CHECK (extract(isodow FROM week_start) = 6),
+  party_size        integer CHECK (party_size IS NULL OR party_size > 0),
+  asked_via_host    text REFERENCES island.host(code),
+  asked_via_org_id  uuid REFERENCES public.organizations(id) ON DELETE RESTRICT,
+  asked_at          timestamptz NOT NULL,
+  created_by        uuid NOT NULL DEFAULT public.owner_delegation_owner_id(),
+  landed_at         timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT inquiry_asked_via CHECK (asked_via_host IS NOT NULL OR asked_via_org_id IS NOT NULL)
+);
+CREATE INDEX inquiry_villa_week_idx ON island.inquiry (villa_id, week_start);
+COMMENT ON TABLE island.inquiry IS 'An availability question sent for one villa and one Saturday week through an agency host or an organisation contact. A human sends it (agents draft only). Each inquiry tests the calendar prediction in island.v_villa_week.';
+COMMENT ON COLUMN island.inquiry.id IS 'Surrogate key.';
+COMMENT ON COLUMN island.inquiry.villa_id IS 'The villa asked about.';
+COMMENT ON COLUMN island.inquiry.listing_id IS 'The listing the question was sent from, when it was sent through one.';
+COMMENT ON COLUMN island.inquiry.week_start IS 'Saturday the asked week starts.';
+COMMENT ON COLUMN island.inquiry.party_size IS 'Guests in the party.';
+COMMENT ON COLUMN island.inquiry.asked_via_host IS 'Agency host the question went to.';
+COMMENT ON COLUMN island.inquiry.asked_via_org_id IS 'Organisation (contact) the question went to.';
+COMMENT ON COLUMN island.inquiry.asked_at IS 'When the question was sent.';
+COMMENT ON COLUMN island.inquiry.created_by IS 'Account that sent it (auth user id).';
+COMMENT ON COLUMN island.inquiry.landed_at IS 'When the row was written.';
+
+CREATE TABLE island.inquiry_outcome (
+  id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  inquiry_id          uuid NOT NULL REFERENCES island.inquiry(id) ON DELETE RESTRICT,
+  answered_at         timestamptz NOT NULL,
+  answer              text NOT NULL CHECK (answer IN ('available', 'booked', 'option', 'no_reply')),
+  quoted_price        numeric(14,2) CHECK (quoted_price IS NULL OR quoted_price >= 0),
+  currency            text CHECK (currency IS NULL OR currency ~ '^[A-Z]{3}$'),
+  answered_by_org_id  uuid REFERENCES public.organizations(id) ON DELETE RESTRICT,
+  evidence_ref        text NOT NULL CHECK (evidence_ref <> ''),
+  landed_at           timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT inquiry_outcome_key UNIQUE (inquiry_id, answered_at),
+  CONSTRAINT inquiry_outcome_price CHECK ((quoted_price IS NULL) OR (currency IS NOT NULL AND answer <> 'no_reply'))
+);
+COMMENT ON TABLE island.inquiry_outcome IS 'What came back for an inquiry: available, booked, option, or no_reply (recorded when the wait ran out). The ground truth a calendar is graded against. A later answer is a new row; the latest per inquiry is current.';
+COMMENT ON COLUMN island.inquiry_outcome.id IS 'Surrogate key.';
+COMMENT ON COLUMN island.inquiry_outcome.inquiry_id IS 'The inquiry.';
+COMMENT ON COLUMN island.inquiry_outcome.answered_at IS 'When the answer came (for no_reply: when the wait was closed).';
+COMMENT ON COLUMN island.inquiry_outcome.answer IS 'available | booked | option | no_reply.';
+COMMENT ON COLUMN island.inquiry_outcome.quoted_price IS 'Price quoted for the week, when one was quoted.';
+COMMENT ON COLUMN island.inquiry_outcome.currency IS 'Currency of the quote.';
+COMMENT ON COLUMN island.inquiry_outcome.answered_by_org_id IS 'Organisation that answered (it may differ from the one asked).';
+COMMENT ON COLUMN island.inquiry_outcome.evidence_ref IS 'Where the answer is kept (message thread or mail id); the thread is the record.';
+COMMENT ON COLUMN island.inquiry_outcome.landed_at IS 'When the row was written.';
+
+CREATE TABLE island.booking (
+  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  inquiry_id    uuid NOT NULL UNIQUE REFERENCES island.inquiry(id) ON DELETE RESTRICT,
+  confirmed_at  timestamptz NOT NULL,
+  nights        integer NOT NULL CHECK (nights > 0),
+  price         numeric(14,2) CHECK (price IS NULL OR price >= 0),
+  currency      text CHECK (currency IS NULL OR currency ~ '^[A-Z]{3}$'),
+  commission    numeric(14,2) CHECK (commission IS NULL OR commission >= 0),
+  landed_at     timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT booking_price_currency CHECK ((price IS NULL AND commission IS NULL) OR currency IS NOT NULL)
+);
+COMMENT ON TABLE island.booking IS 'A confirmed stay that closed an inquiry: occupancy truth for its villa and week.';
+COMMENT ON COLUMN island.booking.id IS 'Surrogate key.';
+COMMENT ON COLUMN island.booking.inquiry_id IS 'The inquiry it closed (one booking per inquiry).';
+COMMENT ON COLUMN island.booking.confirmed_at IS 'When the booking was confirmed.';
+COMMENT ON COLUMN island.booking.nights IS 'Nights booked.';
+COMMENT ON COLUMN island.booking.price IS 'Price of the stay.';
+COMMENT ON COLUMN island.booking.currency IS 'Currency of price and commission.';
+COMMENT ON COLUMN island.booking.commission IS 'Commission earned on the stay.';
+COMMENT ON COLUMN island.booking.landed_at IS 'When the row was written.';
+
+ALTER TABLE island.inquiry         ENABLE ROW LEVEL SECURITY;
+ALTER TABLE island.inquiry_outcome ENABLE ROW LEVEL SECURITY;
+ALTER TABLE island.booking         ENABLE ROW LEVEL SECURITY;
+CREATE POLICY inquiry_owner_read ON island.inquiry FOR SELECT TO authenticated USING (created_by = (SELECT auth.uid()));
+CREATE POLICY inquiry_outcome_owner_read ON island.inquiry_outcome FOR SELECT TO authenticated
+  USING (EXISTS (SELECT 1 FROM island.inquiry i WHERE i.id = inquiry_id AND i.created_by = (SELECT auth.uid())));
+CREATE POLICY booking_owner_read ON island.booking FOR SELECT TO authenticated
+  USING (EXISTS (SELECT 1 FROM island.inquiry i WHERE i.id = inquiry_id AND i.created_by = (SELECT auth.uid())));
+COMMENT ON POLICY inquiry_owner_read ON island.inquiry IS 'A signed-in session reads only inquiries it sent. No grant reaches authenticated today.';
+COMMENT ON POLICY inquiry_outcome_owner_read ON island.inquiry_outcome IS 'Outcomes of the session''s own inquiries only. No grant reaches authenticated today.';
+COMMENT ON POLICY booking_owner_read ON island.booking IS 'Bookings of the session''s own inquiries only. No grant reaches authenticated today.';
+
+CREATE VIEW island.v_host_day_agreement WITH (security_invoker = true) AS
+WITH days AS (
+  SELECT d::date AS day FROM generate_series(date '2026-12-19', date '2027-04-23', interval '1 day') d
+), lr AS (
+  SELECT l.villa_id, l.upstream_host, l.property_id, r.fetched_at, r.status
+  FROM island.v_listing l
+  JOIN island.v_calendar_latest r ON r.property_id = l.property_id
+  WHERE l.listing_type = 'rental' AND l.villa_id IS NOT NULL AND l.identity_counts
+    AND l.upstream_calendar_quality = 'live' AND r.status IN ('spans', 'open', 'blocked_all')
+), vd AS (
+  SELECT lr.villa_id, lr.upstream_host, d.day,
+         bool_or(lr.status = 'blocked_all' OR EXISTS (
+           SELECT 1 FROM island.calendar_span s JOIN island.calendar_kind k ON k.kind = s.kind
+           WHERE s.property_id = lr.property_id AND s.fetched_at = lr.fetched_at AND k.class IN ('booked', 'held', 'closed')
+             AND s.start_on <= d.day AND s.end_exclusive > d.day)) AS booked
+  FROM lr CROSS JOIN days d
+  GROUP BY lr.villa_id, lr.upstream_host, d.day
+)
+SELECT a.upstream_host AS host_a, b.upstream_host AS host_b,
+       count(DISTINCT a.villa_id) AS villas_shared,
+       count(*) AS villa_days,
+       round(100.0 * count(*) FILTER (WHERE a.booked = b.booked) / count(*), 1) AS agree_pct,
+       count(*) FILTER (WHERE a.booked AND b.booked) AS both_booked,
+       count(*) FILTER (WHERE NOT a.booked AND NOT b.booked) AS both_open,
+       count(*) FILTER (WHERE a.booked <> b.booked) AS disagree
+FROM vd a
+JOIN vd b ON b.villa_id = a.villa_id AND b.day = a.day AND b.upstream_host > a.upstream_host
+GROUP BY a.upstream_host, b.upstream_host;
+COMMENT ON VIEW island.v_host_day_agreement IS 'Cross-agency day agreement measured from the landed calendars: for each pair of live upstream hosts, over villas both list (counted identity edges, latest reads) and the nights 2026-12-19 .. 2027-04-23, the share of villa-nights on which both say booked or both say open (booked = a booked, held or closed span, or a blocked_all read). This is the prior island.v_source_reliability starts from before inquiries exist; it measures agreement between calendars, not truth.';
+
+CREATE VIEW island.v_source_reliability WITH (security_invoker = true) AS
+WITH o AS (
+  SELECT DISTINCT ON (io.inquiry_id) io.*, i.villa_id, i.week_start, i.asked_at
+  FROM island.inquiry_outcome io
+  JOIN island.inquiry i ON i.id = io.inquiry_id
+  WHERE io.answer IN ('available', 'booked', 'option')
+  ORDER BY io.inquiry_id, io.answered_at DESC
+), said AS (
+  SELECT o.inquiry_id, o.answer, l.upstream_host,
+         bool_or(r.status = 'blocked_all' OR EXISTS (
+           SELECT 1 FROM island.calendar_span s JOIN island.calendar_kind k ON k.kind = s.kind
+           WHERE s.property_id = r.property_id AND s.fetched_at = r.fetched_at AND k.class IN ('booked', 'held', 'closed')
+             AND s.start_on < o.week_start + 7 AND s.end_exclusive > o.week_start)) AS calendar_booked
+  FROM o
+  JOIN island.v_listing l ON l.villa_id = o.villa_id AND l.identity_counts AND l.listing_type = 'rental'
+  JOIN LATERAL (
+    SELECT cr.* FROM island.calendar_read cr
+    WHERE cr.property_id = l.property_id AND cr.fetched_at <= o.asked_at AND cr.status IN ('spans', 'open', 'blocked_all')
+    ORDER BY cr.fetched_at DESC LIMIT 1
+  ) r ON true
+  GROUP BY o.inquiry_id, o.answer, l.upstream_host
+)
+SELECT h.code AS upstream_host,
+       h.calendar_quality,
+       count(s.inquiry_id) AS outcomes_graded,
+       count(s.inquiry_id) FILTER (WHERE (s.answer = 'available') = (NOT s.calendar_booked)) AS outcomes_matched,
+       round(100.0 * count(s.inquiry_id) FILTER (WHERE (s.answer = 'available') = (NOT s.calendar_booked))
+             / nullif(count(s.inquiry_id), 0), 1) AS match_pct
+FROM island.host h
+LEFT JOIN said s ON s.upstream_host = h.code
+WHERE h.mirror_of IS NULL
+GROUP BY h.code, h.calendar_quality;
+COMMENT ON VIEW island.v_source_reliability IS 'Per upstream host: of the inquiries answered available, booked or option, how many matched what that host''s calendar said for the asked villa and week in its latest read taken before the inquiry was sent (available = calendar open; booked or option = calendar booked). Empty until inquiries are answered; until then island.v_host_day_agreement is the measured prior (cross-agency agreement, not truth). Day agreement measured 2026-12-08 by the agency-calendar crawl before this landing: Corcoran/Sibarth 97%, Corcoran/Eden Rock 95%, Barnes/Sibarth 90%, Corcoran/Barnes 88%, Barnes/Eden Rock 87%.';
+
+CREATE VIEW island.v_contact_yield WITH (security_invoker = true) AS
+WITH first_answer AS (
+  SELECT DISTINCT ON (io.inquiry_id) io.inquiry_id, io.answered_at, io.answer
+  FROM island.inquiry_outcome io
+  WHERE io.answer <> 'no_reply'
+  ORDER BY io.inquiry_id, io.answered_at
+)
+SELECT coalesce('org:' || i.asked_via_org_id::text, 'host:' || i.asked_via_host) AS contact_key,
+       i.asked_via_org_id,
+       i.asked_via_host,
+       count(*) AS inquiries,
+       count(fa.inquiry_id) AS replied,
+       round(100.0 * count(fa.inquiry_id) / count(*), 1) AS reply_rate_pct,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM fa.answered_at - i.asked_at) / 3600.0)
+         FILTER (WHERE fa.inquiry_id IS NOT NULL) AS median_reply_hours
+FROM island.inquiry i
+LEFT JOIN first_answer fa ON fa.inquiry_id = i.id
+GROUP BY 1, 2, 3;
+COMMENT ON VIEW island.v_contact_yield IS 'Per contact an inquiry was sent to (organisation, else agency host): inquiries sent, inquiries that got an answer other than no_reply, the reply rate, and the median hours from asking to the first answer. Empty until inquiries exist.';
+
 -- View column comments: a column named as in its base table carries that comment; derived columns are described here.
 DO $$
 DECLARE
@@ -1603,7 +1775,24 @@ DECLARE
     'v_agency_share.villas_total', 'Distinct villas with any counted edge across agencies.',
     'v_house.hotel_key', 'Hotel whose point falls in the parcel or within 30 m of its main building.',
     'v_house.use_hint', 'hotel | rental_villa | commercial | industrial | public_or_religious | residential | unknown (rule in the view comment).',
-    'v_house.use_hint_basis', 'Every signal seen for the parcel.');
+    'v_house.use_hint_basis', 'Every signal seen for the parcel.') || jsonb_build_object(
+    'v_host_day_agreement.host_a', 'First host of the pair (alphabetical).',
+    'v_host_day_agreement.host_b', 'Second host of the pair.',
+    'v_host_day_agreement.villas_shared', 'Villas both hosts list with a usable latest read.',
+    'v_host_day_agreement.villa_days', 'Villa-nights compared.',
+    'v_host_day_agreement.agree_pct', 'Share of villa-nights on which both say booked or both say open, percent.',
+    'v_host_day_agreement.both_booked', 'Villa-nights both say booked.',
+    'v_host_day_agreement.both_open', 'Villa-nights both say open.',
+    'v_host_day_agreement.disagree', 'Villa-nights one says booked and the other open.',
+    'v_source_reliability.upstream_host', 'Agency host (mirrors excluded: they are graded as their upstream).',
+    'v_source_reliability.outcomes_graded', 'Answered inquiries for villas this host lists, with a read before the inquiry.',
+    'v_source_reliability.outcomes_matched', 'Of those, answers that matched the host''s calendar.',
+    'v_source_reliability.match_pct', 'outcomes_matched / outcomes_graded, percent; null until graded.',
+    'v_contact_yield.contact_key', 'org:<organization id> or host:<host code>.',
+    'v_contact_yield.inquiries', 'Inquiries sent to the contact.',
+    'v_contact_yield.replied', 'Inquiries with an answer other than no_reply.',
+    'v_contact_yield.reply_rate_pct', 'replied / inquiries, percent.',
+    'v_contact_yield.median_reply_hours', 'Median hours from asked_at to the first answer.');
 BEGIN
   FOR r IN
     SELECT c.relname AS view_name, a.attname AS col
@@ -1616,10 +1805,10 @@ BEGIN
       SELECT col_description(t.oid, a.attnum) INTO v_text
       FROM pg_class t JOIN pg_namespace tn ON tn.oid = t.relnamespace
       JOIN pg_attribute a ON a.attrelid = t.oid AND a.attname = r.col
-      WHERE ((tn.nspname = 'island' AND t.relname IN ('house', 'calendar_read', 'villa', 'host'))
+      WHERE ((tn.nspname = 'island' AND t.relname IN ('house', 'calendar_read', 'villa', 'host', 'inquiry'))
              OR (tn.nspname = 'public' AND t.relname = 'properties'))
         AND col_description(t.oid, a.attnum) IS NOT NULL
-      ORDER BY array_position(ARRAY['house', 'calendar_read', 'villa', 'properties', 'host'], t.relname::text)
+      ORDER BY array_position(ARRAY['house', 'calendar_read', 'villa', 'properties', 'host', 'inquiry'], t.relname::text)
       LIMIT 1;
     END IF;
     IF v_text IS NULL THEN
