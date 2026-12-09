@@ -149,7 +149,7 @@ REVOKE ALL ON FUNCTION public.rm_backfill_step() FROM PUBLIC, anon, authenticate
 
 SELECT cron.schedule('gooding-settle-enqueue', '40 7 * * *',
   $$SET statement_timeout = '90s'; SELECT public.gooding_settle_enqueue()$$);
-SELECT cron.schedule('gooding-settle-sold-lots', '6-59/10 * * * *',
+SELECT cron.schedule('gooding-settle-sold-lots', '1-59/5 * * * *',
   $$SET statement_timeout = '15s'; SELECT public.gooding_settle_batch(10)$$);
-SELECT cron.schedule('rmsothebys-backfill-2026', '13-59/20 * * * *',
+SELECT cron.schedule('rmsothebys-backfill-2026', '3-59/10 * * * *',
   $$SET statement_timeout = '15s'; SELECT public.rm_backfill_step()$$);
