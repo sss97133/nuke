@@ -9,7 +9,8 @@
  *   "business_id": "uuid",            // Single org
  *   "business_ids": ["uuid", ...],    // Batch (max 50)
  *   "all": true,                      // Oldest 50 orgs with indexed listing evidence
- *   "force": false                    // Re-compute even if recent
+ *   "force": false,                   // Re-compute even if recent
+ *   "ttl_hours": 23                   // Skip orgs computed within this many hours (default 23, max 168)
  * }
  */
 
@@ -22,6 +23,8 @@ const corsHeaders = {
   "Access-Control-Allow-Headers":
     "authorization, x-client-info, apikey, content-type",
 };
+
+const DEFAULT_TTL_HOURS = 23;
 
 async function computeStatsForOrg(supabase: SupabaseClient, orgId: string): Promise<Record<string, unknown>> {
   const { data, error } = await supabase.rpc("compute_organization_listing_activity", { p_org_id: orgId });
@@ -52,7 +55,12 @@ Deno.serve(async (req: Request) => {
       business_ids,
       all: computeAll,
       force,
+      ttl_hours,
     } = body;
+    // A listing-activity fold re-reads an org's whole retained listing history (about 0.7 s each, 220 orgs) and the cache
+    // moves slowly, so an org is recomputed at most once a day by default. The 1 h window this had refolded all 220 orgs
+    // every hour (5,280 folds a day for the 220 the day needs; 4.7k DB-seconds per 34 h, 2026-12-09 compute audit).
+    const ttlHours = Math.min(Math.max(Number(ttl_hours) || DEFAULT_TTL_HOURS, 1), 168);
 
     let orgIds: string[] = [];
 
@@ -80,13 +88,13 @@ Deno.serve(async (req: Request) => {
     let recentlySkipped = 0;
     // Skip only qualified recent caches unless force.
     if (!force) {
-      const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+      const freshSince = new Date(Date.now() - ttlHours * 60 * 60 * 1000).toISOString();
       const { data: recent } = await supabase
         .from("organization_seller_stats")
         .select("organization_id")
         .in("organization_id", orgIds)
         .eq("evidence_summary->>contract", "listing_activity_v1")
-        .gte("calculated_at", oneHourAgo);
+        .gte("calculated_at", freshSince);
 
       const recentIds = new Set(
         (recent || []).map((r: any) => r.organization_id)
@@ -97,7 +105,7 @@ Deno.serve(async (req: Request) => {
 
       if (skipped.length > 0) {
         console.log(
-          `Skipping ${skipped.length} orgs computed within last hour`
+          `Skipping ${skipped.length} orgs computed within last ${ttlHours} h`
         );
       }
     }
