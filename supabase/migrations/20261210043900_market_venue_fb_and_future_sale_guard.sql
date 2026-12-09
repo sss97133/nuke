@@ -52,7 +52,7 @@ AS $function$
 $function$;
 
 CREATE TABLE IF NOT EXISTS public.vehicle_future_sale_dates (
-  vehicle_id   uuid        NOT NULL,
+  vehicle_id   uuid        NOT NULL REFERENCES public.vehicles(id) ON DELETE CASCADE,
   sale_date    date        NOT NULL,
   sale_status  text,
   source       text,
@@ -80,12 +80,34 @@ BEGIN
 END;
 $function$;
 
-DROP TRIGGER IF EXISTS trg_vehicles_future_sale_date_guard ON public.vehicles;
-CREATE TRIGGER trg_vehicles_future_sale_date_guard
-  BEFORE INSERT OR UPDATE OF sale_date, sale_status, auction_outcome ON public.vehicles
-  FOR EACH ROW
-  WHEN (NEW.sale_date IS NOT NULL AND NEW.sale_date > current_date + 1)
-  EXECUTE FUNCTION public.vehicles_future_sale_date_guard();
+-- The table was created live before this file reached main (history row market_venue_fb_and_future_sale_guard_v1_20261209)
+-- without its foreign key, so the key is added here too. Both statements lock public.vehicles, which is written every
+-- few seconds: take the lock in short tries (one 5 s wait failed the #4683 deploy, 2026-12-09 18:14Z).
+DO $$
+BEGIN
+  FOR i IN 1..25 LOOP
+    BEGIN
+      PERFORM set_config('lock_timeout', '2s', true);
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                      WHERE conrelid = 'public.vehicle_future_sale_dates'::regclass AND contype = 'f') THEN
+        ALTER TABLE public.vehicle_future_sale_dates
+          ADD CONSTRAINT vehicle_future_sale_dates_vehicle_id_fkey
+          FOREIGN KEY (vehicle_id) REFERENCES public.vehicles(id) ON DELETE CASCADE;
+      END IF;
+      DROP TRIGGER IF EXISTS trg_vehicles_future_sale_date_guard ON public.vehicles;
+      CREATE TRIGGER trg_vehicles_future_sale_date_guard
+        BEFORE INSERT OR UPDATE OF sale_date, sale_status, auction_outcome ON public.vehicles
+        FOR EACH ROW
+        WHEN (NEW.sale_date IS NOT NULL AND NEW.sale_date > current_date + 1)
+        EXECUTE FUNCTION public.vehicles_future_sale_date_guard();
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'vehicle_future_sale_dates: no lock on vehicles after 25 tries';
+END
+$$;
 
 -- Rows already wrong, for a person to fix by hand (not rewritten here):
 --   SELECT id, auction_source, canonical_platform, sale_date, sale_status, listing_url
