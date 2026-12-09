@@ -46,6 +46,7 @@ import {
 import { rankBudgetOptions, budgetEnvelope, type SegmentStat, type MarketSignal } from "./budget.ts";
 import { cohortTrend } from "./market_position.ts";
 import { observationIsPublic } from "./public.ts";
+import { readEstimateCurrent } from "../../_shared/nukeEstimateCurrent.ts";
 
 /** Minimal PostgREST-shaped client used by advisor handlers (avoids pulling supabase-js types into Deno tests). */
 // deno-lint-ignore no-explicit-any
@@ -1978,7 +1979,8 @@ async function handleValueAsset(
     .order("calculated_at", { ascending: false })
     .limit(1);
 
-  const est = estimates?.[0] ?? null;
+  // deno-lint-ignore no-explicit-any
+  const est: any = (await readEstimateCurrent(sb, vid)) ?? estimates?.[0] ?? null;
   const price = await priceFacts(sb, vid);
   const { comps, pool: compsPool, excluded, lookup: compsLookup } = await resolveSoldComps(deps, {
     asset_id: vid,
@@ -2555,7 +2557,8 @@ async function handleGetCoverage(
   // Force not-recorded shape for empties (recordedClaim already does this)
   const recorded = claims.filter((c) => c.value !== "not recorded").length;
   const missing = claims.length - recorded;
-  const estimate = estimateRes.error ? null : estimateRes.data ?? null;
+  // deno-lint-ignore no-explicit-any
+  const estimate: any = (await readEstimateCurrent(sb, vid)) ?? (estimateRes.error ? null : estimateRes.data ?? null);
 
   return ok(
     makeEnvelope("get_coverage", "vehicle", vid, claims, {
