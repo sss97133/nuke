@@ -5,7 +5,7 @@ import { writeObservation } from '../_shared/observationWriter.ts';
 import { requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.ts';
 import { insertMissingVehicleImages } from '../_shared/vehicleImageWrite.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { parseSsrPage } from "./ssrPage.ts";
+import { parseSsrPage, plausibleAuctionInstant } from "./ssrPage.ts";
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_shared/identityMatch.ts';
 import { recordSellerTypes, sellerTypeRow } from '../_shared/sellerType.ts';
 import { parseLocation } from "../_shared/parseLocation.ts";
@@ -30,6 +30,8 @@ interface PCarMarketListing {
   saleDate?: string;
   auctionEndDate?: string;
   auctionOutcome?: 'sold' | 'reserve_not_met' | null;
+  /** The page says the lot is still open (stats band "Current bid"): never settle it, whatever its end clock reads. */
+  auctionLive?: boolean;
   description?: string;
   seller?: string;
   sellerUsername?: string;
@@ -383,6 +385,7 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
         reserveMet: ssr.reserveMet,
         photosClaimed: ssr.photosClaimed,
         buyerUsername: ssr.bids.find((b) => b.kind === 'sold')?.user,
+        auctionLive: ssr.auctionLive,
       };
     }
 
@@ -854,6 +857,15 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    // Every parser path (SSR, scraper DOM, embedded JSON) passes one clock guard: an end or sale instant PCARMARKET
+    // cannot have (before 2015, or more than 45 days ahead) is refused and kept in the event metadata, never written.
+    const refusedClocks: Record<string, string> = {};
+    for (const k of ['auctionEndDate', 'saleDate'] as const) {
+      const v = listing[k];
+      if (v && !plausibleAuctionInstant(v)) { refusedClocks[k] = String(v); listing[k] = undefined; }
+    }
+    let eventWriteError: string | null = null;
+
     // Step 2: Use canonical organization ID for PCarMarket
     // This ID matches both organizations and businesses tables
     const orgId = "2a2494ae-cc22-4300-accb-24ed9a054663";
@@ -1058,7 +1070,7 @@ Deno.serve(async (req: Request) => {
 
     // Step 5b: Create/update vehicle_events record for countdown timer support
     if (vehicleId) {
-      const endedAlready = !!listing.auctionEndDate && new Date(listing.auctionEndDate).getTime() < Date.now();
+      const endedAlready = !listing.auctionLive && !!listing.auctionEndDate && new Date(listing.auctionEndDate).getTime() < Date.now();
       const eventStatus = listing.auctionOutcome === 'sold' ? 'sold'
         : endedAlready ? (listing.auctionOutcome === 'reserve_not_met' ? 'reserve_not_met' : 'ended') : 'active';
       const vehicleEventData: Record<string, any> = {
@@ -1083,6 +1095,7 @@ Deno.serve(async (req: Request) => {
           photos_on_page: listing.images?.length ?? 0,
           photos_claimed: listing.photosClaimed ?? null,
           seller: 'not_exposed_on_page',
+          ...(Object.keys(refusedClocks).length ? { refused_clocks: { ...refusedClocks, rule: 'plausibleAuctionInstant: 2015-01-01 .. now + 45 days' } } : {}),
         },
         updated_at: new Date().toISOString(),
       };
@@ -1108,11 +1121,13 @@ Deno.serve(async (req: Request) => {
 
       let sellerEventId: string | null = existingListing?.id ?? null;
       if (existingListing) {
-        await supabase
+        const { error: eventUpdateError } = await supabase
           .from('vehicle_events')
           .update(vehicleEventData)
           .eq('id', existingListing.id);
-        console.log(`Updated vehicle_event: ${existingListing.id}`);
+        // A refused update (clock-lock guard, constraint) was silent before 2026-12-09; the settle lane reads this.
+        if (eventUpdateError) eventWriteError = `vehicle_events ${existingListing.id}: ${eventUpdateError.message}`.slice(0, 300);
+        else console.log(`Updated vehicle_event: ${existingListing.id}`);
       } else {
         vehicleEventData.created_at = new Date().toISOString();
         const { data: newListing, error: listingError } = await supabase
@@ -1298,6 +1313,8 @@ Deno.serve(async (req: Request) => {
       JSON.stringify({
         success: true,
         vehicle_id: vehicleId,
+        event_write_error: eventWriteError,
+        ...(Object.keys(refusedClocks).length ? { refused_clocks: refusedClocks } : {}),
         organization_id: orgId,
         source_id: sourceId,
         identities_saved: identitiesSaved,
