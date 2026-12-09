@@ -122,3 +122,14 @@ export function pickSweep(
   const pick = order.length > 0 ? order[((turn % order.length) + order.length) % order.length] : null;
   return { settling, turn: pick && !settling.includes(pick) ? pick : null };
 }
+
+/**
+ * Which slice of a sale's vehicle lots one sweep writes. A whole large sale in one call ran out of worker resources on
+ * 2026-12-09 (WORKER_RESOURCE_LIMIT: HF26 168 vehicle lots, MO26 192; WM26 95 and MI26 89 passed), so a sweep writes
+ * at most `limit` lots of a sale and the next turn writes the next slice. Returns the offset for this turn.
+ */
+export function sweepSliceOffset(lotCount: number, limit: number, turn: number): number {
+  if (lotCount <= limit || limit <= 0) return 0;
+  const slices = Math.ceil(lotCount / limit);
+  return (((turn % slices) + slices) % slices) * limit;
+}
