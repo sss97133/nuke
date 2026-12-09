@@ -10,7 +10,7 @@ BEGIN;
 -- bid_to / cancelled, AND NO auction_events row for it is 'sold', AND no sale evidence on the vehicle row
 -- (sale_price, sold_price, bat_sold_price, winning_bid, sale_status sold, auction_outcome sold).
 -- Never touched: any confirmed sale, any row with no linked no-sale auction outcome.
--- Down: 20261209284000_no_sale_price_clear_down.sql
+-- Down: supabase/rollbacks/20261209284000_no_sale_price_clear_down.sql
 
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '120s';
@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS public.no_sale_price_clear_runs (
 );
 CREATE TABLE IF NOT EXISTS public.no_sale_price_clear_backup (
   run_id text NOT NULL REFERENCES public.no_sale_price_clear_runs (run_id),
-  vehicle_id uuid NOT NULL,
+  vehicle_id uuid NOT NULL REFERENCES public.vehicles (id) ON DELETE CASCADE,
   old_canonical_sold_price numeric,
   old_canonical_outcome text,
   evidence jsonb,

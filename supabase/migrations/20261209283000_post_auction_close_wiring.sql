@@ -24,7 +24,7 @@
 --   4. post_auction_restate_v1 / post_auction_restate_revert_v1: versioned, revert-by-run
 --      producer that restates one owner-held vehicle after a no-sale (backup first). Created
 --      here, NOT run here.
--- Down: 20261209283000_post_auction_close_wiring_down.sql
+-- Down: supabase/rollbacks/20261209283000_post_auction_close_wiring_down.sql
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
