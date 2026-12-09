@@ -25,6 +25,7 @@ INSERT INTO public.observation_sources (slug, display_name, category, created_at
 
 \ir ../migrations/20261019050000_source_species.sql
 \ir ../migrations/20261019050000_source_species.sql
+\ir ../migrations/20261209210500_source_species_gaps_reference_kinds.sql
 
 SELECT pg_temp.ok('every source on the board has a species, a species set holding it, and evidence',
   NOT EXISTS (SELECT 1 FROM public.market_source_days d JOIN public.observation_sources o ON o.slug = d.source_slug
@@ -81,6 +82,8 @@ SELECT id, 'comment' FROM public.observation_sources WHERE slug IN ('some-forum'
 SELECT pg_temp.ok('a new source holding data and a forum with observations, both unlabelled, are the gaps; a registry and a builder shop (even one on the board) are not asked',
   (SELECT array_agg(slug || ':' || holds ORDER BY slug) FROM public.source_species_gaps())
     = ARRAY['new-venue:held lots on the Sources board', 'some-forum:observations']);
+-- the shop's board row served the gap check above; the board reader below counts any unlabelled board source, so take it off
+DELETE FROM public.market_source_days WHERE source_slug = 'some-shop';
 SET ROLE anon;
 SELECT pg_temp.fails('anon cannot run the gap check', $s$SELECT * FROM public.source_species_gaps()$s$);
 RESET ROLE;
