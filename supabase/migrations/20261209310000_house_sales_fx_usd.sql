@@ -10,7 +10,8 @@
 -- vehicle through the existing writer correct_vehicle_sale_provenance_batch: it sets sale_price_currency and derives
 -- sale_price_usd + rate + rate date + citation from fx_rates at the sale-date rate (the same path
 -- vehicle_sale_price_fx_usd uses for Collecting Cars). The native sale_price is never touched; a missing sale_date is
--- filled from the event day first (the rate needs it). Events missing fx_to_usd get it from fx_usd_rate. Only NULLs fill.
+-- filled from the event day first (the rate needs it). Events missing fx_to_usd are queued to the price-basis writer
+-- (backfill_price_basis_batch_v3, run house_fx_usd_<day>, revertible by revert_price_basis_run_v2). Only NULLs fill.
 -- Rows with no rate within 7 days, an ambiguous currency, or a vehicle price that differs from the event price are
 -- skipped, never guessed. Legacy rows with NULL currency_code (1,218 RM, 1,521 Gooding) stay unlabelled: currency unknown.
 -- Reversible: UPDATE vehicles SET sale_price_currency=NULL, sale_price_usd=NULL, sale_price_fx_rate=NULL,
@@ -73,21 +74,23 @@ BEGIN
     v_res := '{}'::jsonb;
   END IF;
 
-  -- events: fill the missing USD rate only
-  WITH t AS (
-    SELECT e.id, r.rate, r.rate_date, r.source, r.source_url
-    FROM public.vehicle_events e
-    CROSS JOIN LATERAL public.fx_usd_rate(e.currency_code, (coalesce(e.sold_at, e.ended_at) AT TIME ZONE 'UTC')::date) r
-    WHERE e.source_platform = ANY (p_platforms)
-      AND e.final_price > 0 AND e.fx_to_usd IS NULL
-      AND e.currency_code IS NOT NULL AND upper(e.currency_code) <> 'USD'
-      AND coalesce(e.sold_at, e.ended_at) IS NOT NULL
-      AND (p_since IS NULL OR e.updated_at > now() - p_since)
-    LIMIT p_limit * 3)
-  UPDATE public.vehicle_events e SET fx_to_usd = t.rate,
-         fx_to_usd_source = t.source || ' (' || t.rate_date || ')' || coalesce(' ' || t.source_url, '')
-  FROM t WHERE e.id = t.id AND e.fx_to_usd IS NULL;
-  GET DIAGNOSTICS v_events = ROW_COUNT;
+  -- events: the missing USD rate comes from the price-basis writer (derive_price_components_v3 through
+  -- backfill_price_basis_batch_v3), which keeps each row's before-image in price_basis_backup_v2 under the run, so
+  -- revert_price_basis_run_v2(run) restores it. Only events no earlier price-basis run derived are queued: a run's
+  -- page-read basis is never recomputed here.
+  INSERT INTO public.price_basis_backfill_queue_v3 (tbl, id, run_id)
+  SELECT 'vehicle_events', e.id, 'house_fx_usd_' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD')
+  FROM public.vehicle_events e
+  WHERE e.source_platform = ANY (p_platforms)
+    AND e.final_price > 0 AND e.fx_to_usd IS NULL AND e.price_basis_run_id IS NULL
+    AND e.currency_code IS NOT NULL AND upper(e.currency_code) <> 'USD'
+    AND coalesce(e.sold_at, e.ended_at) IS NOT NULL
+    AND (p_since IS NULL OR e.updated_at > now() - p_since)
+    AND EXISTS (SELECT 1 FROM public.fx_usd_rate(e.currency_code, (coalesce(e.sold_at, e.ended_at) AT TIME ZONE 'UTC')::date))
+  LIMIT p_limit * 3
+  ON CONFLICT DO NOTHING;
+  v_events := public.backfill_price_basis_batch_v3('vehicle_events',
+    'house_fx_usd_' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDD'), p_limit * 3);
 
   RETURN jsonb_build_object('vehicles', jsonb_array_length(v_rows), 'events_fx_filled', v_events, 'writer', v_res);
 END;
