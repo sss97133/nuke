@@ -25,6 +25,7 @@ INSERT INTO public.observation_sources (slug, display_name, category, created_at
 
 \ir ../migrations/20261019050000_source_species.sql
 \ir ../migrations/20261019050000_source_species.sql
+\ir ../migrations/20261209210000_source_species_gaps_reference_kinds.sql
 
 SELECT pg_temp.ok('every source on the board has a species, a species set holding it, and evidence',
   NOT EXISTS (SELECT 1 FROM public.market_source_days d JOIN public.observation_sources o ON o.slug = d.source_slug
