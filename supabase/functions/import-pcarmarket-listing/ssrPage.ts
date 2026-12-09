@@ -18,6 +18,8 @@ export interface SsrListing {
   auctionEndDate?: string;
   salePrice?: number; // sold price when outcome is sold, otherwise the final high bid
   auctionOutcome: "sold" | "reserve_not_met" | "ended_unknown";
+  /** The stats band reads "Current bid": the lot is still open, whatever its end clock says. */
+  auctionLive?: boolean;
   bidCount?: number;
   viewCount?: number;
   description?: string;
@@ -36,6 +38,18 @@ const num = (s?: string) => {
   const n = Number((s ?? "").replace(/[^0-9.]/g, ""));
   return s && Number.isFinite(n) && n > 0 ? n : undefined;
 };
+
+// PCARMARKET's first auctions closed in 2016; an end clock earlier than 2015 or more than 45 days ahead is a mis-read
+// (2026-12-09: nine episodes held ended_at 1884..2437, e.g. 2265-01-01 and 2437-07-19, from the pre-SSR parsers).
+const EARLIEST_END = Date.parse("2015-01-01T00:00:00Z");
+const MAX_AHEAD_MS = 45 * 86_400_000;
+/** The instant as ISO when it can be a PCARMARKET auction clock, else undefined (refused, never clamped). */
+export function plausibleAuctionInstant(value: string | undefined | null, now = Date.now()): string | undefined {
+  const t = Date.parse(value ?? "");
+  return Number.isFinite(t) && t >= EARLIEST_END && t <= now + MAX_AHEAD_MS ? new Date(t).toISOString() : undefined;
+}
+// "Oct 8, 2026, 6:58 PM": the page renders it in UTC (the bid history's dateTime stamps agree to the minute).
+const CLOCK = /([A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M)/;
 
 export function parseSsrPage(html: string): SsrListing | null {
   if (!html.includes("Car Details")) return null;
@@ -61,9 +75,12 @@ export function parseSsrPage(html: string): SsrListing | null {
   };
 
   const soldPrice = num(band.get("Sold"));
-  const finalBid = num(band.get("Final bid"));
+  // An ended lot that did not sell reads "Final bid" (older pages) or "Bid to" (2026-10 onward); an open lot "Current bid".
+  const finalBid = num(band.get("Final bid") ?? band.get("Bid to"));
+  const live = band.has("Current bid") && soldPrice === undefined && finalBid === undefined;
   const title = decode((html.match(/<title>([\s\S]*?)<\/title>/)?.[1] ?? "").replace(/\s*[—|-]\s*(Sold|Auction Ended)?\s*\|?\s*PCARMARKET\s*$/i, "")).trim();
-  const ended = dl.get("Ended");
+  // "Ended" on a closed lot; "Ending" on an open one, whose <dd> also holds a calendar button.
+  const ended = (dl.get("Ended") ?? dl.get("Ending"))?.match(CLOCK)?.[1];
   const endedDate = ended ? new Date(`${ended} UTC`) : null;
 
   const images: string[] = [];
@@ -101,9 +118,10 @@ export function parseSsrPage(html: string): SsrListing | null {
     location: dl.get("Location"),
     auctionType: dl.get("Auction Type"),
     sellerType: dl.get("Seller Type"),
-    auctionEndDate: endedDate && !Number.isNaN(endedDate.getTime()) ? endedDate.toISOString() : undefined,
+    auctionEndDate: endedDate && !Number.isNaN(endedDate.getTime()) ? plausibleAuctionInstant(endedDate.toISOString()) : undefined,
     salePrice: soldPrice ?? finalBid,
     auctionOutcome: soldPrice ? "sold" : finalBid ? "reserve_not_met" : "ended_unknown",
+    auctionLive: live,
     bidCount: stat("Bids"),
     viewCount: num(html.match(/([0-9,]+) views/)?.[1]),
     description: para ? text(para.replace(/<\/p>/g, "\n")).slice(0, 8000) : undefined,
