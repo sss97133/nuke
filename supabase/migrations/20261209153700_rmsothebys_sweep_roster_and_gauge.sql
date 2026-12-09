@@ -28,7 +28,7 @@ SET LOCAL lock_timeout = '5s';
 CREATE OR REPLACE FUNCTION public.rmsothebys_sweep_gauge_v1(p_reading jsonb)
 RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $f$
   INSERT INTO public.job_assay_readings (jobname, reading, assayed_at, elapsed_ms, attempted_at, attempt_error, refresh_every, fresh_for)
-  VALUES ('rmsothebys-discovery', p_reading, now(), nullif(p_reading ->> 'elapsed_ms', '')::integer, now(),
+  VALUES ('rmsothebys-discovery', p_reading, now(), coalesce(nullif(p_reading ->> 'elapsed_ms', '')::integer, 0), now(),
           CASE WHEN p_reading ->> 'status' = 'failed' THEN left(p_reading ->> 'failures', 500) END,
           interval '1 hour', interval '3 hours')
   ON CONFLICT (jobname) DO UPDATE
@@ -49,7 +49,7 @@ BEGIN
   UPDATE public.job_assay_readings
      SET reading = jsonb_build_object('status', 'failed', 'failures', jsonb_build_array('no_sweep_report_3h'),
                                       'last_report_at', assayed_at, 'last_status', reading ->> 'status'),
-         assayed_at = now(), attempted_at = now(), attempt_error = 'no_sweep_report_3h'
+         assayed_at = now(), elapsed_ms = 0, attempted_at = now(), attempt_error = 'no_sweep_report_3h'
    WHERE jobname = 'rmsothebys-discovery' AND assayed_at < now() - interval '3 hours';
 
   SELECT net.http_post(
@@ -66,8 +66,9 @@ COMMENT ON FUNCTION public.rmsothebys_discovery_tick() IS
 REVOKE ALL ON FUNCTION public.rmsothebys_discovery_tick() FROM PUBLIC, anon, authenticated;
 
 -- The gauge row exists from the start, so a sweep that never reports turns it failed after 3 hours.
-INSERT INTO public.job_assay_readings (jobname, reading, assayed_at, attempted_at, refresh_every, fresh_for)
-VALUES ('rmsothebys-discovery', jsonb_build_object('status', 'pending', 'note', 'awaiting the first sweep'), now(), now(),
+-- job_assay_readings_clock_check: assayed_at and elapsed_ms are set together (the first deploy refused a row without it).
+INSERT INTO public.job_assay_readings (jobname, reading, assayed_at, elapsed_ms, attempted_at, refresh_every, fresh_for)
+VALUES ('rmsothebys-discovery', jsonb_build_object('status', 'pending', 'note', 'awaiting the first sweep'), now(), 0, now(),
         interval '1 hour', interval '3 hours')
 ON CONFLICT (jobname) DO NOTHING;
 
