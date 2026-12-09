@@ -11,7 +11,11 @@
 -- its UNGRADED state. This migration writes no grade value and reads none (vehicle_grades is not touched).
 --
 -- Owner, 2026-12-08: "Classifieds are basically ungraded. The only graded equivalents would be auctions like BaT, C&B and
--- others that are all public scrutiny." That is in the row's rule below, and in docs/features/nuke-grade/HANDOFF.md.
+-- others that are all public scrutiny." And, refining it: "the problem to hard code grades is grades change. classifieds
+-- become museum pieces sometime over time." So eligibility is not a per-venue constant and not a fixed field on the car:
+-- the grade is the vehicle's, at a point in time, derived from the public-scrutiny evidence that has built up (auction
+-- lots now; museum, concours or registry appearances later). It is a recomputed value with its own as-of date and the
+-- evidence it rests on. No venue whitelist anywhere. That is in the row's rule below and in docs/features/nuke-grade/HANDOFF.md.
 --
 -- Additive: one CHECK is widened by one member, one doctrine row and one datum row are inserted. Nothing existing
 -- changes. The phone still needs the zone key in CardZoneKey and a frame that places it; those are not part of this.
@@ -32,7 +36,7 @@ INSERT INTO public.card_zone_doctrine
   ('grade', 'grade',
    'How well Nuke knows this car: the Nuke grade, one number with its label, the main figure of the slab label.',
    'plate', 'label', 'figure', 'cell', 1, 1, 'scale', 'print_unknown', NULL, 1, 'grade sheet',
-   'The one number a collector reads first. Prints the cited Nuke grade and nothing else; the formula is the grade handoff''s, not this row''s. A grade prints only for a lot from a public-scrutiny auction venue (owner, 2026-12-08: classifieds are basically ungraded; the graded equivalents are auctions like BaT and Cars & Bids); a classified listing always prints UNGRADED. Eligibility is read from the data, the listing source's row in auction_venues (venue_type live, online or hybrid), never from a list of names in code; a source with no row is not gradable. With no grade, or no eligibility, the zone prints UNGRADED in its own designed state (the plate stays, the figure is replaced by the word), never a zero, a dash, a placeholder or an estimate. An example grade in a mockup is marked EXAMPLE. A tap opens the grade sheet: the dimensions, the evidence behind each, and the date the grade was read.',
+   'The one number a collector reads first. Prints the vehicle''s latest Nuke grade as of its as-of date, and nothing else; the formula is the grade handoff''s, not this row''s. The grade belongs to the vehicle at a point in time: a recomputed value derived from the public-scrutiny evidence that has built up (auction lots on BaT, Cars & Bids and similar; later museum, concours or registry appearances), carrying its own as-of date and the evidence it rests on. It is never a stored constant, never a property of the listing source, and no list of venues or names decides it (owner, 2026-12-08: grades change; classifieds can become museum pieces). A car seen only on classifieds has no such evidence today and prints UNGRADED; the same car prints a grade once its evidence exists. The rule reads the grade''s latest as-of value. With no grade the zone prints UNGRADED in its own designed state (the plate stays, the figure is replaced by the word), never a zero, a dash, a placeholder or an estimate. The label line carries the as-of date; the evidence count is printed instead only where the one-line capacity cannot hold the date. An example grade in a mockup is marked EXAMPLE. A tap opens the evidence: the dimensions, each cited source row behind them, and the as-of date.',
    'card-zone-grade-20261208');
 
 INSERT INTO public.card_zone_datums (zone_key, datum_key, run_id) VALUES
