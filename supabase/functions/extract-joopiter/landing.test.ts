@@ -124,3 +124,14 @@ Deno.test('a re-run of a known live row updates it in place: outcome and prices,
   assertEquals('ended_at' in patch, false); // a stated end clock is fill-only
   assertEquals([(patch.metadata as Record<string, unknown>).other_writer, (patch.metadata as Record<string, unknown>).created_run_id], ['kept', 'run-0']);
 });
+
+Deno.test('listed private-sale lot: an active listing, no clocks, no price, no outcome; the Basta placeholder close is never an end date', () => {
+  const l = lot({ isPrivateSale: true, estimateLow: 2500000, estimateHigh: 3500000, bids: [], currentBidUsd: null, house: null, openDate: '2026-05-12T14:00:00Z', closeDate: null, lotNumber: 1,
+    listing: { itemStatus: 'ITEM_OPEN', openDate: '2026-05-12T14:00:00Z' }, sourceRef: { bidding: 'basta_public_api' } });
+  assertEquals(saleStatusFor('listed'), null);
+  const e = eventRowFor(l, 'listed', 'k', ctx);
+  assertEquals([e.event_type, e.event_status, e.started_at, e.ended_at, e.sold_at], ['listing', 'active', '2026-05-12T14:00:00.000Z', null, null]);
+  assertEquals([e.current_price, e.final_price, e.hammer_price, e.high_bid, e.sale_outcome, e.bid_count], [null, undefined, undefined, undefined, undefined, 0]);
+  const m = e.metadata as Record<string, unknown>;
+  assertEquals([m.private_sale, m.house_item_status, m.estimate_low, m.estimate_high], [true, 'ITEM_OPEN', 2500000, 3500000]);
+});
