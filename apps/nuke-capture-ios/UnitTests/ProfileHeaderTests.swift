@@ -21,6 +21,19 @@ final class ProfileHeaderTests: XCTestCase {
         XCTAssertTrue(artwork.marks.isEmpty)
     }
 
+    private func rows(_ states: [(String, String?)]) throws -> [OrgAffiliationsSection.Row] {
+        let items = states.enumerated().map { (pair: (offset: Int, element: (String, String?))) -> String in
+            let i = pair.offset, s = pair.element
+            let last = s.1.map { "\"\($0)\"" } ?? "null"
+            return """
+            {"organization_id":"00000000-0000-4000-8000-00000000000\(i)","name":"Org \(i)","type":"other","role":"technician",
+             "start_date":null,"relation":{"weight":0,"state":"\(s.0)","last_contribution_at":\(last),"contributions_24h":0}}
+            """
+        }
+        struct Payload: Decodable { let relations: [OrgAffiliationsSection.Row] }
+        return try JSONDecoder().decode(Payload.self, from: Data(#"{"relations":[\#(items.joined(separator: ","))]}"#.utf8)).relations
+    }
+
     func testOrganizationsFooterNamesWhatIsShown() throws {
         let warm = try rows([("live", "2026-11-09T20:00:00+00:00"), ("stalling", "2026-11-09T08:00:00+00:00")])
         XCTAssertTrue(OrgAffiliationsSection.footer(warm).hasPrefix("Live and stalling relations"))
