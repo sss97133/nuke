@@ -10,8 +10,8 @@ SELECT cron.alter_job(j.jobid, schedule := '17 * * * *',
   command := $c$SET client_min_messages = error; SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.mecum_corroborate_reverified(2000)$c$)
   FROM cron.job j WHERE j.jobname = 'mecum-reverify-corroborate';
 
--- 747 data-set-public-counts: smaller hourly slice (35000 ms budget, 40 rotated sets), 55 s limit, same function.
-SELECT cron.alter_job(j.jobid,
+-- 747 data-set-public-counts: moved to :27 (it collided with drain-vehicle-derived-queues at :06 and made it time out); smaller hourly slice (35000 ms budget, 40 rotated sets), 55 s limit, same function.
+SELECT cron.alter_job(j.jobid, schedule := '27 * * * *',
   command := $c$SET client_min_messages = error; SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.data_set_public_counts_refresh_v2(35000, 40) WHERE NOT public.auction_close_yield('data-set-public-counts');$c$)
   FROM cron.job j WHERE j.jobname = 'data-set-public-counts';
 
@@ -38,3 +38,11 @@ SELECT cron.alter_job(j.jobid, schedule := '*/6 * * * *') FROM cron.job j WHERE 
 
 -- 825 classified-asks-live-fold: every 10 min instead of every 5.
 SELECT cron.alter_job(j.jobid, schedule := '3-59/10 * * * *') FROM cron.job j WHERE j.jobname = 'classified-asks-live-fold';
+
+-- 769 vehicle-labor-appraisal-seed: 2 of 15 runs hit the 30 s limit; 55 s limit and every 30 min (the labor fold is incremental).
+SELECT cron.alter_job(j.jobid, schedule := '1,31 * * * *',
+  command := $c$SET client_min_messages = error; SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.vehicle_labor_appraisal_enqueue(500); SELECT public.vehicle_labor_appraisal_read_limit_assay();$c$)
+  FROM cron.job j WHERE j.jobname = 'vehicle-labor-appraisal-seed';
+
+-- 829 card-face-fold: every 10 min instead of every 5.
+SELECT cron.alter_job(j.jobid, schedule := '1-59/10 * * * *') FROM cron.job j WHERE j.jobname = 'card-face-fold';
