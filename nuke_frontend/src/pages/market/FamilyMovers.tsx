@@ -606,8 +606,12 @@ export default function FamilyMovers({
   baselineHorizon: controlledBaseline,
   onBaselineHorizonChange,
   onMoversData,
+  controls = true,
 }: {
   onPick: (m: Pick<Mover, 'brand' | 'family_key' | 'family'>) => void;
+  /** false: the page's range buttons drive the horizon (MarketLine), so the WINDOW / VS dials and the relativity strip
+   *  leave the face (owner, 2026-12-10: the 1W against 5Y read was "a cluster"). */
+  controls?: boolean;
   horizon?: MoverHorizon;
   onHorizonChange?: (h: MoverHorizon) => void;
   baselineHorizon?: BaselineHorizon;
@@ -748,7 +752,7 @@ export default function FamilyMovers({
   </div>;
 
   return <div className="map-movers2" role="group" aria-label="Model families selling more and less">
-    <div className="map-movers2__head">
+    {controls && <div className="map-movers2__head">
       <div className="map-movers2__relativity" aria-label="Relativity indicator">
         <div className="map-movers2__rel-wrap" ref={popoverRef}>
           <button
@@ -858,7 +862,7 @@ export default function FamilyMovers({
           })}
         </div>
       </div>
-    </div>
+    </div>}
     {pendingSelection && <div className="map-movers2__none" role="status">
       {loading ? 'Reading selected comparison…' : 'Selected comparison unavailable.'} Showing the last successful comparison.
     </div>}

@@ -18,6 +18,7 @@ import { Text } from '../kit';
 import { MakeIdentity } from '../components/common/MakeIdentity';
 import LoadingSkeleton from '../components/common/LoadingSkeleton';
 import FamilyMovers from './market/FamilyMovers';
+import MarketLine, { isMarketRange, isShortRange, type MarketRange } from './market/MarketLine';
 import BrandFamilyMap, { MapViewSwitch, readBrandFamilyMap } from './market/BrandFamilyMap';
 import FamilySalesChart, { FamilyViewSwitch, matchesSaleSubModel, useFamilySales, type Sale } from './market/FamilySalesChart';
 import { getDefinedFamilyEras, getFamilyEraCohorts, matchesEraRange } from '../lib/market/familyEras';
@@ -1500,12 +1501,29 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   // Data hooks
   const { data: rawBrandsData, loading: brandsLoading } = useTreemapBrands();
   const refresh = useTreemapRefresh();
-  const [requestedHorizon, setHorizon] = useState<MoverHorizon>('1y');
-  const [requestedBaseline, setBaselineHorizon] = useState<BaselineHorizon>('prior');
+  // The range buttons zoom the market line (owner, 2026-12-10: "follow the stand line graph method"); they never pick a
+  // comparison. 1Y, 5Y and ALL color the map by the like-for-like 12-month move; under a year the tiles read plain.
+  const [range, setRangeState] = useState<MarketRange>(() => {
+    const r = searchParams.get('range');
+    return isMarketRange(r) ? r : '1y';
+  });
+  const setRange = useCallback((r: MarketRange) => {
+    setRangeState(r);
+    setSearchParams((curr) => {
+      const next = new URLSearchParams(curr);
+      if (r === '1y') next.delete('range');
+      else next.set('range', r);
+      return next;
+    }, { preventScrollReset: true, replace: true });
+  }, [setSearchParams]);
+  const requestedHorizon = (isShortRange(range) ? range : '1y') as MoverHorizon;
+  const requestedBaseline = 'prior' as BaselineHorizon;
   const [moverReceipt, setMoverReceipt] = useState<{ data: ShareMovers; horizon: MoverHorizon; baseline: BaselineHorizon } | null>(null);
   const horizon = moverReceipt?.horizon ?? '1y';
   const baselineHorizon = moverReceipt?.baseline ?? 'prior';
   const moversData = moverReceipt?.data ?? null;
+  // Under a year the tiles carry the range's own figures and no prior window: no move, no ▲▼ (relativeMove reads none).
+  const plainTiles = horizon === '1w' || horizon === '1m' || horizon === '3m';
   const isCustomBase = baselineHorizon !== 'prior' && baselineHorizon !== horizon && !(horizon === 'upcoming' && baselineHorizon === '1m');
   // The map's color is each tile's BaT move against BaT overall: the whole venue as the movers read it (every family,
   // makes too small for a tile included), so the map and the movers name one baseline; the brands' own sum until it reads.
@@ -1546,10 +1564,10 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     return rawBrandsData.map((n) => {
       const ov = bm[n.name];
       return ov
-        ? { ...n, sold_12m: ov.sold_12m, sold_prior_12m: ov.sold_prior_12m, usd_12m: ov.usd_12m, usd_prior_12m: ov.usd_prior_12m }
-        : { ...n, sold_12m: 0, sold_prior_12m: 0, usd_12m: 0, usd_prior_12m: 0 };
+        ? { ...n, sold_12m: ov.sold_12m, sold_prior_12m: plainTiles ? null : ov.sold_prior_12m, usd_12m: ov.usd_12m, usd_prior_12m: plainTiles ? null : ov.usd_prior_12m }
+        : { ...n, sold_12m: 0, sold_prior_12m: plainTiles ? null : 0, usd_12m: 0, usd_prior_12m: plainTiles ? null : 0 };
     });
-  }, [rawBrandsData, horizon, isCustomBase, moversData]);
+  }, [rawBrandsData, horizon, isCustomBase, moversData, plainTiles]);
   const baseline = useMemo(() => venue ?? batBaseline(brandsData), [venue, brandsData]);
   // Where the color is measured: the refresh receipt's houses (treemap_populations().measured_houses), not a list in code.
   const houses = useMemo(() => measuredHouses(refresh.populations?.measured_houses), [refresh.populations?.measured_houses]);
@@ -1577,11 +1595,11 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           if (!n.familyKey || n.familyKey === 'other') return n;
           const ov = moversData.family_moves![`${currentLevel.make}|${n.familyKey}`];
           return ov
-            ? { ...n, sold_12m: ov.sold_12m, sold_prior_12m: ov.sold_prior_12m, usd_12m: ov.usd_12m, usd_prior_12m: ov.usd_prior_12m }
-            : { ...n, sold_12m: 0, sold_prior_12m: 0, usd_12m: 0, usd_prior_12m: 0 };
+            ? { ...n, sold_12m: ov.sold_12m, sold_prior_12m: plainTiles ? null : ov.sold_prior_12m, usd_12m: ov.usd_12m, usd_prior_12m: plainTiles ? null : ov.usd_prior_12m }
+            : { ...n, sold_12m: 0, sold_prior_12m: plainTiles ? null : 0, usd_12m: 0, usd_prior_12m: plainTiles ? null : 0 };
         });
     return consolidateBrandPickupFamilies(currentLevel.make, withMoves, groupBrandPickups);
-  }, [rawFamiliesData, horizon, isCustomBase, moversData, currentLevel.make, groupBrandPickups]);
+  }, [rawFamiliesData, horizon, isCustomBase, moversData, currentLevel.make, groupBrandPickups, plainTiles]);
   const { data: modelsData, loading: modelsLoading } = useTreemapModels(atFamilies && familiesFailed ? currentLevel.make ?? null : null);
   const { data: familyModelsData, loading: familyModelsLoading } = useTreemapFamilyModels(
     currentLevel.family ? currentLevel.make ?? null : null,
@@ -2978,8 +2996,15 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 
       </details>
 
+      {/* ─── MARKET LINE: the scope's sales pace, the range buttons zoom it (market_pace_series) ─── */}
+      {!truckMode && (
+        <MarketLine brand={currentLevel.make ?? null} familyKey={currentLevel.make && currentLevel.family ? currentLevel.family : null}
+          scopeLabel={currentLevel.make ? drillStack.filter((d) => !d.model).slice(1).map((d) => d.label).join(' ') : 'All makes'}
+          range={range} onRange={setRange} />
+      )}
+
       {/* ─── CALLOUTS: the clearest gain and loss against BaT and the largest tile, each a way into its tile ─── */}
-      {!phoneList && (canvasMakeNodes || marketLevel) && activeData && (
+      {!phoneList && !plainTiles && (canvasMakeNodes || marketLevel) && activeData && (
         <MapCallouts items={shownCallouts} windowLabel={horizonWindowLabel} clock={countsClock}
           floor={`among ${levelType === 'families' && !canvasMakeNodes ? 'families' : 'makes'} with ${calloutFloor(gateMin)}+ sales in both windows`} onPick={(name) => {
           const make = canvasMakeNodes?.find((n) => n.name === name);
@@ -3225,13 +3250,12 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       </details>}
 
       {/* ─── WHAT MOVED: the families whose BaT market moved most, a pick drills the map to the family ─── */}
-      {levelType === 'brands' && <details className="home-family-comparisons" open={!isNarrow}>
+      {levelType === 'brands' && !isShortRange(range) && <details className="home-family-comparisons" open={!isNarrow}>
         <summary><Text role="label">Compare sales activity</Text></summary>
         <FamilyMovers
         horizon={requestedHorizon}
-        onHorizonChange={setHorizon}
         baselineHorizon={requestedBaseline}
-        onBaselineHorizonChange={setBaselineHorizon}
+        controls={false}
         onPick={(m) => {
           recordInterest('make', m.brand);
           setDrillStack([{ label: 'ALL MAKES' }, { label: m.brand, make: m.brand }, { label: m.family, make: m.brand, family: m.family_key }], undefined,
@@ -3261,7 +3285,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       >
         {phoneList ? <Text role="caption">Confirmed sales · {currentLevel.make ? drillStack.slice(1).map(level => level.label).join(' / ') : 'All makes'}</Text> : truckMode ? <Text role="caption">Box size = recorded sale dollars, all years · color = average recorded sale price · unknown attributes remain in the map · configuration groups use current records, not sale-time configuration</Text> : (levelType === 'brands' || levelType === 'families')
           && !!activeData?.length && activeData.filter((node) => node.count > 0).every((node) => node.usd != null && node.usd > 0)
-          ? <MapLegend base={baseline} basis={basis} clock={countsClock} windowLabel={horizonWindowLabel} houses={houses} />
+          ? plainTiles ? <Text role="caption">box size = dollars from confirmed sales · no color under 1Y: the line above reads the range</Text> : <MapLegend base={baseline} basis={basis} clock={countsClock} windowLabel={horizonWindowLabel} houses={houses} />
           : <Text role="caption">
           {/* One area and color basis per level (#1342): market measures only when every tile on the map carries dollars. */}
           {legendFor(levelType, levelType === 'models' && !!currentLevel.family && !!currentLevel.make && familyView === 'sales',
