@@ -10,6 +10,8 @@
 --   v_unit_listing   per villa: name, area, bedrooms, sleeps, agency lead image and
 --                    its source host, and which agencies list it.
 --
+-- Villa points are rounded to 0.001 degree (about 110 m): enough to place the pin on its
+-- hillside, not a door. Dining venues are businesses (organizations' points are public).
 -- Never exposed: island.villa.owner_company / owner_siren, any Airbnb image, host or
 -- guest name, and private_booking_testimony (not read here).
 --
@@ -54,8 +56,8 @@ SELECT v.villa_key AS unit_id,
        'villa'::text AS kind,
        v.canonical_name AS name,
        initcap(replace(v.area, '-', ' ')) AS area,
-       v.lat::float8 AS lat,
-       v.lon::float8 AS lon,
+       round(v.lat, 3)::float8 AS lat,
+       round(v.lon, 3)::float8 AS lon,
        v.bedrooms::int AS bedrooms,
        CASE WHEN st.taken THEN 'taken'
             WHEN st.closed THEN 'closed'
