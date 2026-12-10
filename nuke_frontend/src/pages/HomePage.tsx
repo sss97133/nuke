@@ -1578,7 +1578,9 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   // supposed to be all the markets not just one"), or Bring a Trailer's dollars over the last 12 months, the color's
   // own population. The color stays BaT's move, the one venue held in full both years, hatched where BaT holds under
   // half a tile's sales.
-  const [basis, setBasis] = useState<MapBasis>('ledger');
+  const [basisChoice] = useState<MapBasis>('ledger');
+  // Under a year the tiles are the range's own market: area and figures from the range's measured-house dollars.
+  const basis: MapBasis = plainTiles ? 'bat12' : basisChoice;
   // A brand opens on its model families; when none can be read it opens on its model names, as before.
   const atFamilies = !!currentLevel.make && !currentLevel.family && !currentLevel.model;
   const [groupBrandPickups, setGroupBrandPickups] = useState<boolean>(true);
@@ -2564,8 +2566,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           {truckMode ? <Text role="caption">{truckRead.isError ? 'Truck membership could not be read' : truckRead.isLoading ? 'Reading Truck membership…' : `${truckMembers.length.toLocaleString()} priced sale records · all years`}</Text> : activeData && marketLevel && basis === 'bat12' ? (
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
               {/* sold_12m comes from mv_family_market.bat_*, which counts the measured houses (BaT, Mecum, Bonhams), not BaT alone */}
-              {isNarrow ? `${bat12Totals.sold.toLocaleString('en-US')} BaT, Mecum & Bonhams sold, 12 mo`
-                : `${bat12Totals.sold.toLocaleString('en-US')} Bring a Trailer, Mecum and Bonhams sales, last 12 months · ${fmtMoneyMap(bat12Totals.usd)}${ledgerViewsClock(refresh.refreshedAt)}`}
+              {isNarrow ? `${bat12Totals.sold.toLocaleString('en-US')} BaT, Mecum & Bonhams sold, ${plainTiles ? horizonMeta.shortWindowLabel.toLowerCase() : '12 mo'}`
+                : `${bat12Totals.sold.toLocaleString('en-US')} Bring a Trailer, Mecum and Bonhams sales, ${plainTiles ? horizonMeta.recentUnit : 'last 12 months'} · ${fmtMoneyMap(bat12Totals.usd)}${plainTiles ? '' : ledgerViewsClock(refresh.refreshedAt)}`}
             </Text>
           ) : activeData && (
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
