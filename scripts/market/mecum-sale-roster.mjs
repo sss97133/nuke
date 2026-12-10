@@ -67,6 +67,8 @@ async function main() {
   const readAt = arg('read-at');
   const dry = process.argv.includes('--dry-run');
   const batch = Number(arg('batch', '2000'));
+  // Sales that ended before --since are history the 24-month market windows never read (default 2024-01-01).
+  const since = Date.parse(arg('since', '2024-01-01')) / 1000;
   if (!file || !readAt || !Number.isFinite(Date.parse(readAt))) throw new Error('--file and --read-at are required');
   const events = new Map();
   const lots = [];
@@ -76,6 +78,7 @@ async function main() {
     const hit = JSON.parse(line);
     const lot = rosterLot(hit, readAt);
     if (!lot) continue;
+    if (!(Number(String(hit.taxonomies.auction_tax[0].name).split('|')[2]) >= since)) continue;
     const ev = events.get(lot.sale_event_key) ?? rosterEvent(hit.taxonomies.auction_tax[0], readAt);
     if (!ev) continue;
     ev.stated_lots += 1;

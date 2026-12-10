@@ -29,7 +29,7 @@
 --                            lot for most months, so its capture is lots held / roster vehicle lots (basis 'held').
 --                            Bonhams: not measured here yet (its roster in source_targets is undated for 109,025 of
 --                            143,162 lots and carries no lot type), so it has no row and no capture.
---                            Refreshed daily by job refresh-sale-event-coverage (09:40 UTC, before refresh-family-market).
+--                            Refreshed daily by job refresh-sale-event-coverage (09:23 UTC, after mecum-sale-roster at 08:47 and before refresh-family-market at 09:50).
 --   v_sale_series_coverage   one row per house x series over the two 12-month windows the homepage compares (an event
 --                            belongs to the window its last day falls in): events, expected, captured, events with no
 --                            known capture, capture in each window, and passes = held at >= 80% in both windows with
@@ -192,7 +192,10 @@ BEGIN
            CASE WHEN l.sale_at IS NOT NULL THEN p_source_slug || '_roster_run_date' END,
            l.sale_event_key, l.lot_kind, l.roster_result, l.read_at
     FROM _roster_lots l
-    WHERE NOT EXISTS (SELECT 1 FROM public.source_targets t
+    -- Only vehicle lots become new targets: extract-mecum's target walk (mecum-targets-landing) lands every Mecum row
+    -- it has not landed, and road art, guitars and boats are not vehicles. Other lots are measured only when held.
+    WHERE lower(l.lot_kind) IN ('auto', 'motorcycle', 'tractor')
+      AND NOT EXISTS (SELECT 1 FROM public.source_targets t
                        WHERE t.source_slug = p_source_slug AND public.source_target_key(t.listing_url) = l.k)
     ON CONFLICT (listing_url) DO NOTHING
     RETURNING 1
@@ -391,11 +394,11 @@ GRANT EXECUTE ON FUNCTION public.market_house_capture() TO anon, authenticated, 
 -- 8. Daily refresh, before the market fold (refresh-family-market 09:50 UTC).
 DO $$ BEGIN
   PERFORM cron.unschedule(jobid) FROM cron.job WHERE jobname = 'refresh-sale-event-coverage';
-  PERFORM cron.schedule('refresh-sale-event-coverage', '40 9 * * *',
+  PERFORM cron.schedule('refresh-sale-event-coverage', '23 9 * * *',
     $cmd$SET client_min_messages = error; SET statement_timeout = '10min'; SET lock_timeout = '5s'; REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_sale_event_coverage$cmd$);
   -- Mecum's live roster: sales that ended in the last 120 days or run in the next 60, read whole, before the refresh.
   PERFORM cron.unschedule(jobid) FROM cron.job WHERE jobname = 'mecum-sale-roster';
-  PERFORM cron.schedule('mecum-sale-roster', '17 9 * * *',
+  PERFORM cron.schedule('mecum-sale-roster', '47 8 * * *',
     $cmd$SET client_min_messages = error; SELECT net.http_post(
       url := get_service_url() || '/functions/v1/extract-mecum',
       headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),
