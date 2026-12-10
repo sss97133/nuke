@@ -393,7 +393,8 @@ export function combineShareMovers(
   if (batRecent <= 0 || batBase <= 0) return recent;
   // The base window is longer (or shorter) than the recent one: its counts are put on the recent window's pace before
   // any tile compares them (owner, 2026-12-10: 1W against 5Y read every make ▼100%, 23,519 -> 63). The share movers
-  // below use a ratio of ratios, which the pace cancels out of, so they keep the raw counts.
+  // below use a ratio of ratios, which the pace cancels out of, so they keep the raw counts, and so does `bat` (the
+  // relativity strip paces it itself; HomePage paces the venue baseline with paceFactor).
   const pace = paceFactor(recentKey, baseKey);
   const paced = (v: number) => Math.round(v * pace);
 
@@ -534,9 +535,9 @@ export function combineShareMovers(
     significant: candidates.length,
     bat: {
       sold_12m: batRecent,
-      sold_prior_12m: paced(batBase),
+      sold_prior_12m: batBase,
       usd_12m: recent.bat.usd_12m,
-      usd_prior_12m: paced(base.bat.usd_12m),
+      usd_prior_12m: base.bat.usd_12m,
     },
     ...(recent.sources ? { sources: recent.sources } : {}),
     ...(Object.keys(combinedBrandMoves).length > 0 ? { brand_moves: combinedBrandMoves } : {}),

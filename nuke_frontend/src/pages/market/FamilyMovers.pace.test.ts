@@ -22,6 +22,6 @@ describe('custom base is read at its pace', () => {
     const move = relativeMove(p, null, false, 2);
     expect(move.kind).toBe('move');
     if (move.kind === 'move') expect(move.raw).toBeGreaterThan(-0.5);
-    expect(combined.bat.sold_prior_12m).toBe(Math.round(235_397 * 7 / 1825));
+    expect(combined.bat.sold_prior_12m).toBe(235_397); // raw: the relativity strip paces it
   });
 });
