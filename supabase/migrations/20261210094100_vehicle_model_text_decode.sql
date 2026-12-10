@@ -13,7 +13,7 @@ SET lock_timeout = '5s';
 SET statement_timeout = '60s';
 
 CREATE TABLE IF NOT EXISTS public.vehicle_model_text_decodes (
-  vehicle_id uuid PRIMARY KEY,
+  vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id) ON DELETE CASCADE,
   brand text NOT NULL,
   family_key text NOT NULL,
   model_text text NOT NULL,

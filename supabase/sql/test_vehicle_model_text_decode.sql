@@ -3,6 +3,7 @@
 \ir test_model_text_decode.sql
 ALTER TABLE public.vehicles ADD COLUMN series text, ADD COLUMN trim text, ADD COLUMN body_style text,
   ADD COLUMN listing_title text, ADD COLUMN title text, ADD COLUMN primary_image_url text;
+-- guardrail-allow(center-key-fk): mv_family_sales.vehicle_id: contract stub of the materialized view of the same name
 CREATE TABLE public.mv_family_sales (vehicle_id uuid, brand text, family_key text, model text, sale_date date, usd bigint,
   source text, year int);
 INSERT INTO public.vehicles (id, make, model, year, listing_title) VALUES
