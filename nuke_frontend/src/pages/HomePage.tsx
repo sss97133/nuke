@@ -2538,8 +2538,9 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           ...(canvasMode && isNarrow ? { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } : {}) }}>
           {truckMode ? <Text role="caption">{truckRead.isError ? 'Truck membership could not be read' : truckRead.isLoading ? 'Reading Truck membership…' : `${truckMembers.length.toLocaleString()} priced sale records · all years`}</Text> : activeData && marketLevel && basis === 'bat12' ? (
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
-              {isNarrow ? `${bat12Totals.sold.toLocaleString('en-US')} BaT sold, 12 mo`
-                : `${bat12Totals.sold.toLocaleString('en-US')} Bring a Trailer sales, last 12 months · ${fmtMoneyMap(bat12Totals.usd)}${ledgerViewsClock(refresh.refreshedAt)}`}
+              {/* sold_12m comes from mv_family_market.bat_*, which counts the measured houses (BaT, Mecum, Bonhams), not BaT alone */}
+              {isNarrow ? `${bat12Totals.sold.toLocaleString('en-US')} BaT, Mecum & Bonhams sold, 12 mo`
+                : `${bat12Totals.sold.toLocaleString('en-US')} Bring a Trailer, Mecum and Bonhams sales, last 12 months · ${fmtMoneyMap(bat12Totals.usd)}${ledgerViewsClock(refresh.refreshedAt)}`}
             </Text>
           ) : activeData && (
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>

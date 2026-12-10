@@ -10,24 +10,6 @@
 
 import SwiftUI
 
-// ─── Photo line ──────────────────────────────────────────────────────────────
-
-enum ProfilePhotoLine {
-    /// "29,749 photos · 1,083 filed · 185 analyzed". Prefers the owner's sync ledger, falls back to the
-    /// producer signals; a missing total is said to be unknown, never zero. Nil when neither reader answered.
-    static func text(sync: SyncStatus?, producer: ProducerSignals?) -> String? {
-        if let sync {
-            return [NukeDisplay.count(sync.all_sources_total, "photo"),
-                    "\(sync.filed_total.formatted()) filed",
-                    "\(sync.analyzed_total.formatted()) analyzed"].joined(separator: " · ")
-        }
-        guard let p = producer, p.images_total != nil || p.images_analyzed != nil else { return nil }
-        let total = p.images_total.map { NukeDisplay.count($0, "photo") } ?? "photo total unknown"
-        let analyzed = p.images_analyzed.map { "\($0.formatted()) analyzed" } ?? "analyzed unknown"
-        return [total, analyzed].joined(separator: " · ")
-    }
-}
-
 /// The drill behind the header's photo line, in order: the photo record on this phone, what was
 /// uploaded, what was filed to vehicles, what was analyzed. Every row opens the rows it counts.
 struct ProfilePhotoRecordView: View {
@@ -111,20 +93,6 @@ struct ProfilePhotoRecordView: View {
                      : "Album coverage unknown")
         if e.unresolved > 0 { lines.append("\(e.unresolved.formatted()) vehicle frames awaiting identity") }
         return lines
-    }
-}
-
-// ─── Garage counts ───────────────────────────────────────────────────────────
-
-enum ProfileGarageCounts {
-    /// "141 vehicles" over "2 owned · 2 other interests · 15 previously owned · 101 contributed · 14 documenting".
-    static func headline(_ s: GarageSections) -> String {
-        "\(s.total.formatted()) vehicle\(s.total == 1 ? "" : "s")"
-    }
-
-    static func detail(_ s: GarageSections, unresolved: Int) -> String {
-        [s.parts, unresolved > 0 ? "\(unresolved.formatted()) identity pending" : nil]
-            .compactMap { $0 }.joined(separator: " · ")
     }
 }
 

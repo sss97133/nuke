@@ -25,7 +25,7 @@ import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { cleanVehicleFields, stripHtmlTags, containsHtml } from "../_shared/pollutionDetector.ts";
 import { qualityGate } from "../_shared/extractionQualityGate.ts";
 import { normalizeListingUrlKey } from "../_shared/listingUrl.ts";
-import { resolveExistingVehicleId, discoveryUrlIlikePattern } from "../_shared/resolveVehicleForListing.ts";
+import { resolveExistingVehicleId, discoveryUrlIlikePattern, followMergeTerminal } from "../_shared/resolveVehicleForListing.ts";
 import { writeObservation } from "../_shared/observationWriter.ts";
 import { writeVehicleEventByKey } from "../_shared/vehicleEventWrite.ts";
 import { chassisFromLotUrl, pickChassis } from "./lotPage.ts";
@@ -1360,6 +1360,9 @@ async function saveVehicle(
     }
   }
 
+  // A VIN hit (or a caller's vehicleId) may name a merged-away duplicate: write to the vehicle it was merged into.
+  targetId = await followMergeTerminal(supabase, targetId);
+
   let action: string;
 
   // Fast path (Typesense lander): a VIN/chassis that another vehicle already holds is resolved, not thrown.
@@ -1486,7 +1489,9 @@ async function saveVehicle(
       event_type: "auction",
       source_url: extracted.url,
       source_listing_id: extracted.event_key || listingUrlKey || extracted.lot_number || extracted.sale_id,
-      event_status: extracted.auction_status === "sold" ? "sold" : (extracted.auction_status === "upcoming" ? (opts.fast ? "upcoming" : "active") : "ended"),
+      // Bought in reads unsold (the house's stated result); withdrawn, or a lot past its sale with no stated result, reads ended.
+      event_status: extracted.auction_status === "sold" ? "sold" : extracted.auction_status === "unsold" ? "unsold"
+        : (extracted.auction_status === "upcoming" ? (opts.fast ? "upcoming" : "active") : "ended"),
       ended_at: extracted.sale_date,
       final_price: extracted.sale_price,
       starting_price: extracted.estimate_low,
