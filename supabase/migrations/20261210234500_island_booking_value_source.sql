@@ -5,8 +5,8 @@
 --    table), the period that priced it: the shortest period covering the night, bedroom variant matched to the unit
 --    (else the largest), a prior-year date when no period covers the night. The stay's value is the sum over nights
 --    of the median across keys, in USD (EUR x 1.0880, ECB 2026-12-09; week amounts / 7; 100..60000 a night).
---    This is booking_value.py's agency-table method; on 2026-12-10 it reproduces 16 of the 21 file values exactly and
---    the other 5 within 0.12% (one villa's sibarth table: the file used the 12-09 fetch, rate_period holds 12-08).
+--    This is booking_value.py's agency-table method; on 2026-12-10 it reproduces 14 of the 21 file values exactly and
+--    the other 7 within 0.12% (all one villa's sibarth table: the file used the 12-09 fetch, rate_period holds 12-08).
 --    The fold fills value_usd only where it is empty (a stated value is never rewritten). Airbnb-only stays have no
 --    rate_period rows and keep the file's quote x season value with no rate row.
 --
@@ -28,7 +28,7 @@ CREATE TABLE island.booking_event_rate (
   rate_source      text NOT NULL,
   rate_fetched_at  timestamptz NOT NULL,
   rate_ordinal     integer NOT NULL,
-  usd_per_night    numeric(12,2) NOT NULL CHECK (usd_per_night BETWEEN 100 AND 60000),
+  usd_per_night    numeric NOT NULL CHECK (usd_per_night BETWEEN 100 AND 60000),
   prior_year_date  boolean NOT NULL,
   computed_at      timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (event_id, night, listing_key),
@@ -71,6 +71,54 @@ ALTER TABLE island.booking_event_rate ENABLE ROW LEVEL SECURITY;
 ALTER TABLE island.booking_event_source ENABLE ROW LEVEL SECURITY;
 GRANT SELECT ON island.booking_event_rate, island.booking_event_source TO service_role;
 
+CREATE FUNCTION island.night_rate_picks(p_unit uuid[], p_night date[], p_bed integer[])
+RETURNS TABLE (i bigint, listing_key text, property_id uuid, rate_source text, rate_fetched_at timestamptz,
+               rate_ordinal integer, usd numeric, prior_year_date boolean)
+LANGUAGE sql
+STABLE
+SET search_path = ''
+AS $$
+  WITH n AS (
+    SELECT x.i, x.u AS unit_id, x.d AS night, coalesce(x.b, 0) AS ubed
+    FROM unnest(p_unit, p_night, p_bed) WITH ORDINALITY AS x(u, d, b, i)
+  ), k AS (
+    SELECT DISTINCT up.unit_id, up.listing_key, up.property_id
+    FROM island.unit_property up
+    WHERE up.host <> 'airbnb' AND up.unit_id IN (SELECT DISTINCT unit_id FROM n)
+  ), rp AS (
+    SELECT r.property_id, r.source, r.fetched_at, r.ordinal, r.start_on, r.end_on, x.usd,
+           coalesce(r.bedrooms::int, (substring(r.label from '(?i)(\d+)\s*(?:br|bd|ch\M|chambres?|bedrooms?)'))::int) AS bed
+    FROM island.rate_period r
+    JOIN (SELECT property_id, source, max(fetched_at) AS f FROM island.rate_period
+          WHERE property_id IN (SELECT property_id FROM k) GROUP BY 1, 2) l
+      ON l.property_id = r.property_id AND l.source = r.source AND l.f = r.fetched_at
+    CROSS JOIN LATERAL (SELECT ((CASE WHEN r.per ILIKE '%night%' OR r.label ~* 'night|nuit' THEN r.amount ELSE r.amount / 7 END)
+                          * CASE WHEN upper(coalesce(r.currency, 'USD')) = 'EUR' THEN 1.0880 ELSE 1 END) AS usd) x
+    WHERE r.amount > 0 AND r.start_on IS NOT NULL AND r.end_on > r.start_on AND x.usd BETWEEN 100 AND 60000
+  ), m0 AS (
+    SELECT n.i, n.ubed, k.listing_key, s.shifted, rp.*
+    FROM n
+    JOIN k ON k.unit_id = n.unit_id
+    CROSS JOIN (VALUES (false), (true)) s(shifted)
+    JOIN rp ON rp.property_id = k.property_id
+     AND rp.start_on <= CASE WHEN s.shifted THEN (n.night - interval '1 year')::date ELSE n.night END
+     AND rp.end_on   >  CASE WHEN s.shifted THEN (n.night - interval '1 year')::date ELSE n.night END
+  ), m1 AS (
+    SELECT m0.*, bool_or(NOT m0.shifted) OVER (PARTITION BY m0.i, m0.listing_key) AS any_now FROM m0
+  ), m2 AS (
+    SELECT m1.*, bool_or(m1.bed IS NOT NULL) OVER w AS has_bed, bool_or(m1.bed = m1.ubed) OVER w AS has_same,
+           max(m1.bed) OVER w AS max_bed
+    FROM m1 WHERE m1.shifted = NOT m1.any_now
+    WINDOW w AS (PARTITION BY m1.i, m1.listing_key)
+  )
+  SELECT DISTINCT ON (m2.i, m2.listing_key) m2.i, m2.listing_key, m2.property_id, m2.source, m2.fetched_at, m2.ordinal,
+         m2.usd, m2.shifted
+  FROM m2
+  WHERE CASE WHEN m2.has_same THEN m2.bed = m2.ubed WHEN m2.has_bed THEN m2.bed = m2.max_bed ELSE true END
+  ORDER BY m2.i, m2.listing_key, (m2.end_on - m2.start_on), m2.usd DESC, m2.property_id, m2.ordinal
+$$;
+COMMENT ON FUNCTION island.night_rate_picks(uuid[], date[], integer[]) IS 'For each (stay unit, night, unit bedrooms) i and each of the unit''s agency rate keys: the published period that prices the night (shortest covering, bedroom variant matched else largest, prior-year date when none covers it), in USD per night (week / 7; EUR x 1.0880; 100..60000). Shared by the stay value and season value folds.';
+
 CREATE FUNCTION public.island_fold_booking_values(p jsonb DEFAULT '{}'::jsonb)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -82,49 +130,20 @@ BEGIN
   PERFORM set_config('app.writer', 'island_fold_booking_values', true);
   -- live stays with a unit and no rate row yet (a stay none of whose nights could be priced is tried again)
   CREATE TEMP TABLE _n ON COMMIT DROP AS
-  SELECT e.id AS event_id, e.unit_id, coalesce(e.bedrooms, 0) AS ubed, (e.night_start + g)::date AS night
+  SELECT row_number() OVER () AS rn, e.id AS event_id, e.unit_id, coalesce(e.bedrooms, 0) AS ubed,
+         (e.night_start + g)::date AS night
   FROM island.booking_event e CROSS JOIN generate_series(0, e.nights - 1) g
   WHERE e.superseded_at IS NULL AND e.unit_id IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM island.booking_event_rate r WHERE r.event_id = e.id);
-  CREATE TEMP TABLE _k ON COMMIT DROP AS
-  SELECT DISTINCT up.unit_id, up.listing_key, up.property_id
-  FROM island.unit_property up WHERE up.host <> 'airbnb' AND up.unit_id IN (SELECT unit_id FROM _n);
-  CREATE TEMP TABLE _rp ON COMMIT DROP AS
-  SELECT r.property_id, r.source, r.fetched_at, r.ordinal, r.start_on, r.end_on,
-         ((CASE WHEN r.per ILIKE '%night%' OR r.label ~* 'night|nuit' THEN r.amount ELSE r.amount / 7 END)
-           * CASE WHEN upper(coalesce(r.currency, 'USD')) = 'EUR' THEN 1.0880 ELSE 1 END)::numeric(12,2) AS usd,
-         coalesce(r.bedrooms::int, (substring(r.label from '(?i)(\d+)\s*(?:br|bd|ch\M|chambres?|bedrooms?)'))::int) AS bed
-  FROM island.rate_period r
-  JOIN (SELECT property_id, source, max(fetched_at) AS f FROM island.rate_period
-        WHERE property_id IN (SELECT property_id FROM _k) GROUP BY 1, 2) l
-    ON l.property_id = r.property_id AND l.source = r.source AND l.f = r.fetched_at
-  WHERE r.amount > 0 AND r.start_on IS NOT NULL AND r.end_on > r.start_on;
-  DELETE FROM _rp WHERE usd NOT BETWEEN 100 AND 60000;
 
   INSERT INTO island.booking_event_rate (event_id, night, listing_key, property_id, rate_source, rate_fetched_at,
                                          rate_ordinal, usd_per_night, prior_year_date)
-  SELECT DISTINCT ON (event_id, night, listing_key) event_id, night, listing_key, property_id, source, fetched_at, ordinal,
-         usd, shifted
-  FROM (
-    SELECT m.*, bool_or(m.bed IS NOT NULL) OVER w AS has_bed, bool_or(m.bed = m.ubed) OVER w AS has_same,
-           max(m.bed) OVER w AS max_bed
-    FROM (
-      SELECT m0.*, bool_or(NOT m0.shifted) OVER (PARTITION BY m0.event_id, m0.night, m0.listing_key) AS any_now
-      FROM (
-        SELECT n.event_id, n.night, n.ubed, k.listing_key, s.shifted, rp.*
-        FROM _n n
-        JOIN _k k ON k.unit_id = n.unit_id
-        CROSS JOIN (VALUES (false), (true)) s(shifted)
-        JOIN _rp rp ON rp.property_id = k.property_id
-         AND rp.start_on <= CASE WHEN s.shifted THEN (n.night - interval '1 year')::date ELSE n.night END
-         AND rp.end_on   >  CASE WHEN s.shifted THEN (n.night - interval '1 year')::date ELSE n.night END
-      ) m0
-    ) m
-    WHERE m.shifted = NOT m.any_now
-    WINDOW w AS (PARTITION BY m.event_id, m.night, m.listing_key)
-  ) c
-  WHERE CASE WHEN has_same THEN bed = ubed WHEN has_bed THEN bed = max_bed ELSE true END
-  ORDER BY event_id, night, listing_key, (end_on - start_on), usd DESC, property_id, ordinal
+  SELECT n.event_id, n.night, pk.listing_key, pk.property_id, pk.rate_source, pk.rate_fetched_at, pk.rate_ordinal,
+         pk.usd, pk.prior_year_date
+  FROM (SELECT array_agg(unit_id ORDER BY rn) AS u, array_agg(night ORDER BY rn) AS d, array_agg(ubed::int ORDER BY rn) AS b
+        FROM _n) a
+  CROSS JOIN LATERAL island.night_rate_picks(a.u, a.d, a.b) pk
+  JOIN _n n ON n.rn = pk.i
   ON CONFLICT DO NOTHING;
   GET DIAGNOSTICS n_rates = ROW_COUNT;
 
