@@ -419,6 +419,8 @@ def main():
             for k, v in (api.call(fn, b) or {}).items():
                 tot[k] += v
         print(f'landed {name}: ' + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
+    print('folded stay values:', api.call('island_fold_booking_values', {}))
+    print('folded stay sources:', api.call('island_fold_booking_sources', {}))
     print('folded header facts:', api.call('island_fold_header_facts', {}))
 
 
