@@ -330,7 +330,14 @@ def main():
              ('booking_events', 'island_land_booking_events'), ('facts', 'island_land_facts')]
     for name, fn in order:
         tot = collections.Counter()
-        for b in batches(out[name], max_n=1000):
+        if name == 'booking_events':  # one call per snapshot day: the writer retires what a re-landed day dropped
+            by_day = collections.defaultdict(list)
+            for e in out[name]:
+                by_day[e['observed_on']].append(e)
+            chunks = [by_day[d] for d in sorted(by_day)]
+        else:
+            chunks = batches(out[name], max_n=1000)
+        for b in chunks:
             for k, v in (api.call(fn, b) or {}).items():
                 tot[k] += v
         print(f'landed {name}: ' + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
