@@ -2410,9 +2410,11 @@ struct LedgerMapView: View {
         #if DEBUG
         // Screenshot loop, DEBUG only: NUKE_DEBUG_LEDGER_MAKE=Chevrolet opens that make; add
         // NUKE_DEBUG_LEDGER_FAMILY=<family_key> (+ _FAMILY_NAME), NUKE_DEBUG_LEDGER_MODEL=<model> and
-        // NUKE_DEBUG_LEDGER_YEAR=<yyyy> to open deeper; NUKE_DEBUG_LEDGER_DETAILS=1 opens the details sheet.
+        // NUKE_DEBUG_LEDGER_YEAR=<yyyy> to open deeper; NUKE_DEBUG_LEDGER_DETAILS=1 opens the details sheet;
+        // NUKE_DEBUG_LEDGER_RANGE=1w|1m|3m|1y|5y|all sets the market line's range.
         .onAppear {
             let env = ProcessInfo.processInfo.environment
+            if let r = env["NUKE_DEBUG_LEDGER_RANGE"].flatMap(MarketRange.init(rawValue:)) { range = r }
             guard let make = env["NUKE_DEBUG_LEDGER_MAKE"], !make.isEmpty, selectedMake == nil else {
                 if env["NUKE_DEBUG_LEDGER_DETAILS"] == "1" { showDetails = true }
                 return

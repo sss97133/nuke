@@ -266,12 +266,17 @@ struct MarketLineView: View {
             HStack {
                 Text(pts.first.map { MarketLineText.day($0.day, withYear: true) } ?? "")
                 Spacer(minLength: 4)
-                Text(footText).lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 4)
                 Text(pts.last.map { MarketLineText.day($0.day, withYear: true) } ?? "")
             }
             .font(.caption2.monospacedDigit())
             .foregroundStyle(.secondary)
+            // The houses and the settling clock on their own line: beside the dates they truncated on a phone.
+            Text(footText)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, alignment: .center)
             pills(MarketRange.allCases, selection: $range, label: \.label, id: "market-line.range")
                 .frame(maxWidth: .infinity, alignment: .center)
         }
