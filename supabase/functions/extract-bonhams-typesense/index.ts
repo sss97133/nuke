@@ -781,7 +781,8 @@ Deno.serve(async (req) => {
       const dayOffset = (d: number) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10);
       const headers = { "X-TYPESENSE-API-KEY": TYPESENSE_API_KEY, "Accept": "application/json" };
       const search = async (collection: string, params: Record<string, string>) => {
-        const res = await fetch(`${TYPESENSE_HOST}/search-proxy/collections/${collection}/documents/search?${new URLSearchParams(params)}`, { headers });
+        // The house's JSON search API (structured documents, no page): archiveFetch archives pages, not index reads.
+        const res = await fetch(`${TYPESENSE_HOST}/search-proxy/collections/${collection}/documents/search?${new URLSearchParams(params)}`, { headers }); // guardrail-allow: raw-fetch
         if (res.status === 403 || res.status === 429) throw Object.assign(new Error(`backoff ${res.status}`), { backoff: res.status });
         if (!res.ok) throw new Error(`Typesense ${collection} HTTP ${res.status}`);
         return await res.json();
