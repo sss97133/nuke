@@ -89,12 +89,12 @@ def fetch_orgs(api):
     if isinstance(api, Psql):
         import subprocess
         out = subprocess.run(['psql', '-X', '-At', '-d', api.db, '-c',
-                              "select coalesce(json_agg(json_build_object('id', id, 'name', name)), '[]') from public.organizations"
+                              "select coalesce(json_agg(json_build_object('id', id, 'name', name, 'city', city)), '[]') from public.organizations"
                               " where metadata->>'project' = 'lofficiel-concierge'"], capture_output=True, text=True, check=True)
         return json.loads(out.stdout)
     got, off = [], 0
     while True:
-        q = urllib.parse.urlencode({'select': 'id,name', 'metadata->>project': 'eq.lofficiel-concierge',
+        q = urllib.parse.urlencode({'select': 'id,name,city', 'metadata->>project': 'eq.lofficiel-concierge',
                                     'order': 'id', 'limit': 1000, 'offset': off})
         req = urllib.request.Request(f'{api.origin}/rest/v1/organizations?{q}',
                                      headers={'apikey': api.key, 'Authorization': f'Bearer {api.key}'})
@@ -106,21 +106,32 @@ def fetch_orgs(api):
         off += 1000
 
 
+def same_place(a, b):
+    """Loose quartier agreement: a shared word once plural s is dropped (Grande Saline ~ Salines). Unknown agrees."""
+    ta = {w.rstrip('s') for w in fold(a).split() if w not in ('saint', 'st', 'de', 'la', 'le', 'anse')}
+    tb = {w.rstrip('s') for w in fold(b).split() if w not in ('saint', 'st', 'de', 'la', 'le', 'anse')}
+    return not ta or not tb or bool(ta & tb)
+
+
 class OrgIndex:
     def __init__(self, orgs):
         self.exact, self.core = collections.defaultdict(set), collections.defaultdict(set)
+        self.city = {o['id']: o.get('city') for o in orgs}
         for o in orgs:
             self.exact[fold(o['name'])].add(o['id'])
             self.core[core(o['name'])].add(o['id'])
 
-    def match(self, name, prefix=False):
+    def match(self, name, prefix=False, area=None):
         for idx, k, how in ((self.exact, fold(name), 'exact_name'), (self.core, core(name), 'core_name')):
             ids = idx.get(k) or set()
+            if how == 'core_name':  # a looser name must also agree on the quartier
+                ids = {i for i in ids if same_place(area, self.city.get(i))}
             if len(ids) == 1:
                 return next(iter(ids)), how
         if prefix:  # a hotel named longer than its organisation: the one org whose core (2+ words) starts the name
             c = core(name)
-            hits = {i for k, ids in self.core.items() if len(k.split()) >= 2 and (c + ' ').startswith(k + ' ') for i in ids}
+            hits = {i for k, ids in self.core.items() if len(k.split()) >= 2 and (c + ' ').startswith(k + ' ') for i in ids
+                    if same_place(area, self.city.get(i))}
             if len(hits) == 1:
                 return next(iter(hits)), 'core_prefix'
         return None, None
@@ -202,9 +213,9 @@ def parse(data, dates, orgs):
             uk = f'table_shift:{slug(plat)}:{slug(name)}'
             if uk not in units:
                 v = venues.get(name) or {}
-                org, how = idx.match(name)
+                org, how = idx.match(name, area=v.get('area'))
                 if org is None and v.get('hotel'):
-                    org, how = idx.match(v['hotel'], prefix=True)
+                    org, how = idx.match(v['hotel'], prefix=True, area=v.get('area'))
                     how = how and f'hotel_{how}'
                 if org is None:
                     units[uk] = None
@@ -323,6 +334,7 @@ def main():
             for k, v in (api.call(fn, b) or {}).items():
                 tot[k] += v
         print(f'landed {name}: ' + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
+    print('folded header facts:', api.call('island_fold_header_facts', {}))
 
 
 if __name__ == '__main__':
