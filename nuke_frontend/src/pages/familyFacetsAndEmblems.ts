@@ -1586,7 +1586,10 @@ export function buildFacetNodes(
       if (s.usd <= 0) continue;
       if (eraFilterFn && s.year != null && !eraFilterFn(s.year)) continue;
       const cls = classifyVehicleFacets(make, familyLabel, s.model, s.year);
-      const facetLabel = pickFacet(cls) ?? fallbackLabel;
+      // The trim axis takes the server's keyed badge (model_name_decodes, rule rows) when the family has a trim
+      // vocabulary: '' means decoded and unbadged. Otherwise the text classifier below still reads the name.
+      const keyedTrim = axis === 'trim' && typeof s.trim === 'string' ? (s.trim || fallbackLabel) : null;
+      const facetLabel = keyedTrim ?? pickFacet(cls) ?? fallbackLabel;
       const cleanModel = stripEnrichedSuffix(s.model ?? '') || facetLabel;
       const prev = buckets.get(facetLabel) ?? {
         name: facetLabel,
