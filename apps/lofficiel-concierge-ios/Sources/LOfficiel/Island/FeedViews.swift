@@ -150,6 +150,17 @@ struct TonightList: View {
 }
 
 struct EventRow: View {
+    /// "All day" when the source gives only the date (island midnight to midnight), else the start time.
+    private var timeWords: String {
+        guard let s = event.startsAt else { return "—" }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/St_Barthelemy") ?? .current
+        if let e = event.endsAt, e.timeIntervalSince(s) >= 23 * 3600,
+           cal.component(.hour, from: s) == 0, cal.component(.minute, from: s) == 0 {
+            return "All day"
+        }
+        return Self.t.string(from: s)
+    }
     let event: TonightEvent
     /// Venue · area: the columns when present, else the note's first two parts.
     private var place: String {
@@ -162,7 +173,7 @@ struct EventRow: View {
     }()
     var body: some View {
         HStack(spacing: 12) {
-            Text(event.startsAt.map { Self.t.string(from: $0) } ?? "—")
+            Text(timeWords)
                 .font(.system(.subheadline, design: .rounded).weight(.semibold)).monospacedDigit()
                 .frame(width: 48, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {

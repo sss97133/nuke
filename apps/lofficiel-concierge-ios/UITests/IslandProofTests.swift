@@ -108,8 +108,11 @@ final class IslandProofTests: XCTestCase {
             if c.exists && c.isHittable { c.tap(); sleep(2) } else { break }
         }
         shot("05-zoomed")
-        let pin = app.descendants(matching: .any).matching(identifier: "pin.villa").firstMatch
-        guard pin.exists else { XCTFail("no villa pin to tap"); return }
+        // A pin in the open map, between the filter row and the drawer (not one under the header).
+        let pins = app.descendants(matching: .any).matching(identifier: "pin.villa").allElementsBoundByIndex
+        guard let pin = pins.first(where: { $0.frame.minY > 360 && $0.frame.maxY < 680 && $0.frame.minX > 10 && $0.frame.maxX < 390 })
+        else { XCTFail("no villa pin in the open map"); return }
+        print("PROBE tapping pin \(pin.label) at \(pin.frame)")
         let t0 = Date()
         pin.tap()
         let dossier = app.descendants(matching: .any).matching(identifier: "dossier.state").firstMatch
