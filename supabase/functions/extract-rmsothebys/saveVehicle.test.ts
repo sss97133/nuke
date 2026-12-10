@@ -78,7 +78,7 @@ Deno.test('a new lot: vehicle, image and episode are written, the sale is dated 
   const { client, calls } = stubClient({ 'vehicles.insert': { data: { id: 'v-new' } } });
   const { d, events, observations } = deps();
   const res = await saveVehicle(client, lot(), d);
-  equal(res, { vehicleId: 'v-new', isNew: true });
+  equal(res, { vehicleId: 'v-new', isNew: true, episode: 'inserted', sale: 'written' });
   const insert = calls.find((c) => c.table === 'vehicles' && c.op === 'insert')!.row as Record<string, unknown>;
   equal([insert.year, insert.make, insert.sale_status, insert.listing_url], [1954, 'Buick', 'sold', URL_SLASH]);
   equal(calls.some((c) => c.table === 'vehicle_images' && c.op === 'insert'), true);
@@ -95,7 +95,7 @@ Deno.test('a vehicle a listing feed wrote (listing_url only, no discovery_url, n
   const { client, calls } = stubClient({ 'vehicles.select': { data: { id: 'v-feed' } } });
   const { d, events } = deps({ resolved: null, episode: 'inserted' });
   const res = await saveVehicle(client, lot(), d);
-  equal(res, { vehicleId: 'v-feed', isNew: false });
+  equal(res, { vehicleId: 'v-feed', isNew: false, episode: 'inserted', sale: 'written' });
   equal(calls.some((c) => c.table === 'vehicles' && c.op === 'insert'), false, 'no second vehicle:');
   const lookup = calls.find((c) => c.table === 'vehicles' && c.op === 'select')!;
   equal(lookup.filters[0], ['listing_url', [URL_SLASH, URL_BARE]]);
@@ -113,7 +113,7 @@ Deno.test('a vehicle the resolver finds by its episode is updated, its episode r
   const { client, calls } = stubClient();
   const { d, events } = deps({ resolved: 'v-known', episode: 'updated' });
   const res = await saveVehicle(client, lot(), d);
-  equal(res, { vehicleId: 'v-known', isNew: false });
+  equal(res, { vehicleId: 'v-known', isNew: false, episode: 'updated', sale: 'written' });
   equal(calls.some((c) => c.table === 'vehicles' && c.op === 'select' && c.filters.some(([col]) => col === 'listing_url')), false, 'the resolver answered; no second lookup by listing_url:');
   equal(events.length, 1);
   equal(calls.some((c) => c.table === 'timeline_events'), false);
@@ -145,9 +145,78 @@ Deno.test('after the sale the same lot, re-read, becomes sold: status, price, ev
   });
   await saveVehicle(client, sold, d);
   const update = calls.find((c) => c.table === 'vehicles' && c.op === 'update')!.row as Record<string, unknown>;
-  equal([update.sale_status, update.sale_price], ['sold', 130000]);
+  equal([update.sale_status, 'sale_price' in update], ['sold', false], 'the raw update carries no price:');
   equal([events[0].event_status, events[0].sold_at, events[0].final_price], ['sold', '2026-10-31T12:00:00.000Z', 130000]);
   equal(observations[0].observationKind, 'sale_result');
+  // price, currency, day and status reach the vehicle through the sanctioned sale writer, cited to the lot, after the event
+  const sale = calls.find((c) => c.table === 'rpc:correct_vehicle_sale_provenance_batch')!;
+  const row = (sale.row as any).p_rows[0];
+  equal([row.vehicle_id, row.source.type, row.source.ref], ['v-up', 'rmsothebys_lot', 'https://rmsothebys.com/auctions/lf26/lots/r0002-1899-locomobile/']);
+  equal(row.corrections, { sale_price: { value: 130000 }, sale_price_currency: { value: 'USD' }, sale_status: { value: 'sold' }, sale_date: { value: '2026-10-31' } });
+});
+
+Deno.test('a EUR sale reaches the vehicle with its currency and day; an older lot never overwrites a later sale', async () => {
+  const eur = lot({ url: 'https://rmsothebys.com/auctions/mu26/lots/r0006-2002-porsche-911-turbo-coupe/', title: '2002 Porsche 911 Turbo Coupe',
+    year: 2002, make: 'porsche', model: '911 turbo coupe', auction_code: 'MU26', auction_name: 'The Munich Auction', sold_price: 92000, currency: 'EUR' });
+  {
+    const { client, calls } = stubClient({ 'vehicles.select': { data: { year: 2002, make: 'porsche', model: '911 turbo coupe', sale_price: 92000, sale_price_currency: null, sale_date: null, sale_status: 'sold' } } });
+    const res = await saveVehicle(client, eur, deps({ resolved: 'v-mu', episode: 'updated' }).d);
+    equal((res as any).sale, 'written', 'a price stored without its currency is rewritten with it:');
+    const row = (calls.find((c) => c.table === 'rpc:correct_vehicle_sale_provenance_batch')!.row as any).p_rows[0];
+    equal([row.corrections.sale_price_currency.value, row.corrections.sale_date.value], ['EUR', '2026-11-20']);
+  }
+  {
+    const { client, calls } = stubClient({ 'vehicles.select': { data: { year: 2002, make: 'porsche', model: '911 turbo coupe', sale_price: 150000, sale_price_currency: 'USD', sale_date: '2027-03-01', sale_status: 'sold' } } });
+    const res = await saveVehicle(client, eur, deps({ resolved: 'v-mu', episode: 'updated' }).d);
+    equal((res as any).sale, 'newer_sale');
+    equal(calls.some((c) => c.table === 'rpc:correct_vehicle_sale_provenance_batch'), false);
+  }
+  {
+    const { client, calls } = stubClient({ 'vehicles.select': { data: { year: 2002, make: 'porsche', model: '911 turbo coupe', sale_price: 92000, sale_price_currency: 'EUR', sale_date: '2026-11-20', sale_status: 'sold' } } });
+    const res = await saveVehicle(client, eur, deps({ resolved: 'v-mu', episode: 'updated' }).d);
+    equal((res as any).sale, 'unchanged', 'a re-read of a settled sale writes nothing:');
+    equal(calls.some((c) => c.table === 'rpc:correct_vehicle_sale_provenance_batch'), false);
+  }
+});
+
+Deno.test('a vehicle dated on another day of the same sale is that sale, not a later one', async () => {
+  // Monterey 2026-08-13..15: vehicles hold the last session day while the lot carries the first.
+  const hf = lot({ url: 'https://rmsothebys.com/auctions/hf26/lots/r0001-1931-ford-model-a/', title: '1931 Ford Model A Roadster', year: 1931,
+    make: 'ford', model: 'model a roadster', auction_code: 'HF26', auction_name: 'The Hershey Auction 2026', sold_price: 30800,
+    sale_days: { date: '2026-10-07', lastDate: '2026-10-08', name: 'The Hershey Auction 2026', locality: 'Hershey', source: 'x' } });
+  const base = { year: 1931, make: 'ford', model: 'model a roadster', sale_status: 'sold' };
+  {
+    const { client, calls } = stubClient({ 'vehicles.select': { data: { ...base, sale_price: 30800, sale_price_currency: 'USD', sale_date: '2026-10-08' } } });
+    equal((await saveVehicle(client, hf, deps({ resolved: 'v-hf', episode: 'updated' }).d) as any).sale, 'unchanged');
+    equal(calls.some((c) => c.table === 'rpc:correct_vehicle_sale_provenance_batch'), false);
+  }
+  {
+    const { client, calls } = stubClient({ 'vehicles.select': { data: { ...base, sale_price: 30000, sale_price_currency: null, sale_date: '2026-10-08' } } });
+    equal((await saveVehicle(client, hf, deps({ resolved: 'v-hf', episode: 'updated' }).d) as any).sale, 'written');
+    const row = (calls.find((c) => c.table === 'rpc:correct_vehicle_sale_provenance_batch')!.row as any).p_rows[0];
+    equal([row.corrections.sale_price.value, row.corrections.sale_date.value], [30800, '2026-10-08'], 'the day already held is kept:');
+  }
+  {
+    const { client } = stubClient({ 'vehicles.select': { data: { ...base, sale_price: 30800, sale_price_currency: 'USD', sale_date: '2026-10-09' } } });
+    equal((await saveVehicle(client, hf, deps({ resolved: 'v-hf', episode: 'updated' }).d) as any).sale, 'newer_sale');
+  }
+});
+
+Deno.test('a sale the table does not hold takes the days its own page states, cited, and is dated by them', async () => {
+  const { client, calls } = stubClient({ 'vehicles.insert': { data: { id: 'v-hf' } } });
+  const { d, events } = deps();
+  await saveVehicle(client, lot({
+    url: 'https://rmsothebys.com/auctions/hf26/lots/r0001-1931-ford-model-a/', title: '1931 Ford Model A Roadster', year: 1931, make: 'ford',
+    model: 'model a roadster', auction_code: 'HF26', auction_name: 'The Hershey Auction 2026', sold_price: 30800,
+    sale_days: { date: '2026-10-07', lastDate: '2026-10-08', name: 'The Hershey Auction 2026', locality: 'Hershey', source: 'listing_page_snapshots/x' },
+  }), d);
+  const e = events[0];
+  equal([e.sold_at, e.ended_at], ['2026-10-07T12:00:00.000Z', '2026-10-08T12:00:00.000Z']);
+  equal([e.metadata.sale_key, e.metadata.sale_location, e.metadata.auction_session_days, e.metadata.sale_days_source],
+    ['hf26', 'Hershey', ['2026-10-07', '2026-10-08'], 'listing_page_snapshots/x']);
+  const insert = calls.find((c) => c.table === 'vehicles' && c.op === 'insert')!.row as Record<string, unknown>;
+  equal(insert.sale_price, null, 'the insert leaves the price to the sale writer:');
+  equal(calls.filter((c) => c.table === 'timeline_events').length, 1);
 });
 
 Deno.test('an auction code with no known day gets no timeline row: the day of extraction is not the sale day', async () => {

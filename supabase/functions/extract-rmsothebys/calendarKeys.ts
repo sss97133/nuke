@@ -29,18 +29,30 @@ export function saleLocation(name: string): string | null {
   return !place || /sealed|cavallino/i.test(place) ? null : place;
 }
 
-/** Null for a code the table does not hold: the keys are then left off, never made up. */
-export function saleCalendar(auctionCode: string, auctionName: string | null): SaleCalendar | null {
-  const a = getKnownAuctions().find((k) => k.code === auctionCode.toUpperCase());
+/**
+ * The table's line for the code wins; a code it does not hold takes the days RM's own auction page states (`pageDays`,
+ * see auctionRoster.ts). Null when neither has the code: the keys are then left off, never made up.
+ */
+export function saleCalendar(
+  auctionCode: string,
+  auctionName: string | null,
+  pageDays?: { date: string; lastDate?: string; name?: string | null; locality?: string | null } | null,
+): SaleCalendar | null {
+  const known = getKnownAuctions().find((k) => k.code === auctionCode.toUpperCase());
+  const a = known ?? (pageDays
+    ? { code: auctionCode.toUpperCase(), name: pageDays.name ?? auctionName ?? '', date: pageDays.date, lastDate: pageDays.lastDate }
+    : null);
   if (!a) return null;
+  // A page-stated sale is placed by the Event's own locality (an online sale states none), never by its title.
+  const location = known ? saleLocation(known.name) : (pageDays?.locality ?? null);
   const last = a.lastDate && a.lastDate >= a.date ? a.lastDate : a.date;
   return {
     sale_key: a.code.toLowerCase(),
-    auction_name: auctionName || a.name,
+    auction_name: auctionName || a.name || null,
     sale_starts_on: a.date,
     sale_ends_on: last,
     auction_session_days: sessionDays(a.date, last),
-    sale_location: saleLocation(a.name),
+    sale_location: location,
   };
 }
 

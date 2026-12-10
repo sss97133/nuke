@@ -72,7 +72,7 @@ export function parseEventPage(html: string, saleName: string): RosterEvent {
   const fold = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const t = text(html.replace(/<(script|style)\b[\s\S]*?<\/\1\s*[^>]*>/gi, ' '));
   const ft = fold(t);
-  const name = fold(saleName);
+  const name = fold(saleName).replace(/\s+/g, ' ').trim(); // the page text has its spaces folded (a narrow no-break space in "Zoute Online")
   let starts: string | null = null, ends: string | null = null, at = -1;
   // The page title also names the sale; the occurrence that has a date just before it is the heading.
   for (let i = ft.indexOf(name); i >= 0; i = ft.indexOf(name, i + 1)) {
@@ -92,6 +92,16 @@ export function parseEventPage(html: string, saleName: string): RosterEvent {
   }
   const loc = at >= 0 ? t.slice(at + name.length).match(/^\s*(.{3,90}?)\s+Back to Auctions/) : null;
   return { starts_on: starts, ends_on: ends, days, location: loc ? loc[1].trim() : null };
+}
+
+/**
+ * A sale's event page URL. The site's own links (read from /events on 2026-12-09) join the sale name with its spaces and colons
+ * removed: "Global Icons: Europe Online 2027" -> /events/event/GlobalIconsEuropeOnline2027. The spaced form
+ * (/events/event/The%20Paris%20Auction%202027) now answers 200 with an empty shell, so no run day was ever read from it.
+ */
+export function eventPageUrl(saleName: string): string {
+  const compact = saleName.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\s:]+/g, '');
+  return `https://www.broadarrowauctions.com/events/event/${encodeURIComponent(compact).replace(/%27/g, "'")}`;
 }
 
 export { money };
