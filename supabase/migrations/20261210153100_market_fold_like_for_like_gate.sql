@@ -256,8 +256,11 @@ WITH name_map AS MATERIALIZED (
    FROM (f
      LEFT JOIN named ON (((named.brand = f.brand_name) AND (named.family_key = f.family_id))));
 
--- The measurement view names treemap_brand_market's columns; it is recreated after the function.
+-- The measurement view names treemap_brand_market's columns; it is recreated after the function. So do its rollback
+-- copies (_bak from 20261026040000, _prev from 20261209235500), recreated below on their own definitions.
 DROP VIEW IF EXISTS public.v_market_measurement_coverage;
+DROP VIEW IF EXISTS public.v_market_measurement_coverage_bak;
+DROP VIEW IF EXISTS public.v_market_measurement_coverage_prev;
 
 ALTER MATERIALIZED VIEW public.mv_family_market RENAME TO mv_family_market_precov;
 ALTER INDEX public.mv_family_market_key RENAME TO mv_family_market_key_precov;
@@ -523,6 +526,270 @@ COMMENT ON VIEW public.v_market_measurement_coverage IS
   'Recursive self-improvement (RSI) coverage scoreboard for the market treemap & price-index stack across baseline, log, dimension, residual, key, fold, and prediction layers.';
 GRANT SELECT ON public.v_market_measurement_coverage TO anon, authenticated;
 GRANT ALL ON public.v_market_measurement_coverage TO service_role;
+
+DO $do$
+BEGIN
+  IF to_regclass('public.mv_family_market_bak') IS NOT NULL THEN
+    EXECUTE $v$CREATE VIEW public.v_market_measurement_coverage_bak AS
+WITH hc AS (
+         SELECT count(*) AS total_houses,
+            count(*) FILTER (WHERE v_market_house_coverage_bak.qualified_measured) AS measured_houses,
+            (sum(v_market_house_coverage_bak.confirmed_sold))::bigint AS total_sold,
+            (sum(v_market_house_coverage_bak.dated_sold))::bigint AS total_dated_sold,
+            (sum(v_market_house_coverage_bak.confirmed_sold) FILTER (WHERE v_market_house_coverage_bak.qualified_measured))::bigint AS measured_house_sold,
+            (sum(v_market_house_coverage_bak.dated_sold) FILTER (WHERE v_market_house_coverage_bak.qualified_measured))::bigint AS measured_house_dated_sold
+           FROM v_market_house_coverage_bak
+        ), outc_id AS (
+         SELECT count(*) FILTER (WHERE (mv_treemap_outcomes_bak.sold_amount > (0)::numeric)) AS sold_total,
+            count(*) FILTER (WHERE ((mv_treemap_outcomes_bak.sold_amount > (0)::numeric) AND (NULLIF(btrim(mv_treemap_outcomes_bak.model), ''::text) IS NOT NULL))) AS sold_with_model,
+            count(*) FILTER (WHERE ((mv_treemap_outcomes_bak.sold_amount > (0)::numeric) AND (NULLIF(btrim(mv_treemap_outcomes_bak.model), ''::text) IS NULL))) AS sold_null_model
+           FROM mv_treemap_outcomes_bak
+        ), fam_cov AS (
+         SELECT (sum(m.sold))::bigint AS total_sold,
+            (sum(m.sold) FILTER (WHERE (m.family_key <> 'other'::text)))::bigint AS keyed_sold,
+            (sum(m.usd))::bigint AS total_usd,
+            (sum(m.usd) FILTER (WHERE (m.family_key <> 'other'::text)))::bigint AS keyed_usd,
+            count(DISTINCT ROW(m.brand, m.family_key)) FILTER (WHERE (m.family_key <> 'other'::text)) AS total_families,
+            count(DISTINCT ROW(m.brand, m.family_key)) FILTER (WHERE ((m.family_key <> 'other'::text) AND (m.f_sold_12m >= (20)::numeric) AND (m.f_sold_prior_12m >= (20)::numeric))) AS families_passing_count,
+            count(DISTINCT ROW(m.brand, m.family_key)) FILTER (WHERE ((m.family_key <> 'other'::text) AND (m.f_sold_12m >= (20)::numeric) AND (m.f_sold_prior_12m >= (20)::numeric) AND (m.f_dated >= (0.5 * m.f_sold)))) AS families_colored
+           FROM ( SELECT mv_family_market_bak.brand,
+                    mv_family_market_bak.family_key,
+                    mv_family_market_bak.sold,
+                    mv_family_market_bak.usd,
+                    sum(mv_family_market_bak.sold) OVER (PARTITION BY mv_family_market_bak.brand, mv_family_market_bak.family_key) AS f_sold,
+                    sum(mv_family_market_bak.bat_dated) OVER (PARTITION BY mv_family_market_bak.brand, mv_family_market_bak.family_key) AS f_dated,
+                    sum(mv_family_market_bak.bat_sold_12m) OVER (PARTITION BY mv_family_market_bak.brand, mv_family_market_bak.family_key) AS f_sold_12m,
+                    sum(mv_family_market_bak.bat_sold_prior_12m) OVER (PARTITION BY mv_family_market_bak.brand, mv_family_market_bak.family_key) AS f_sold_prior_12m
+                   FROM mv_family_market_bak) m
+        ), brand_cov AS (
+         SELECT count(*) AS total_brands,
+            count(*) FILTER (WHERE ((treemap_brand_market.sold_12m >= 20) AND (treemap_brand_market.sold_prior_12m >= 20))) AS brands_passing_count,
+            count(*) FILTER (WHERE ((treemap_brand_market.sold_12m >= 20) AND (treemap_brand_market.sold_prior_12m >= 20) AND ((treemap_brand_market.dated)::numeric >= (0.5 * (treemap_brand_market.sold)::numeric)))) AS brands_colored
+           FROM treemap_brand_market() treemap_brand_market(name, sold, sold_any, offered, usd, p10, p50, p90, year_p50, dated, sold_12m, sold_prior_12m, usd_12m, usd_prior_12m, as_of, raw_sold_12m, raw_sold_prior_12m, coverage_changed)
+        ), hed_cov AS (
+         SELECT count(*) AS eligible_families,
+            ( SELECT count(*) AS count
+                   FROM family_price_change
+                  WHERE ((family_price_change.method = 'hedonic_v1'::text) AND (family_price_change.change_12m IS NOT NULL))) AS fitted_families
+           FROM ( SELECT mv_family_sales_bak.brand,
+                    mv_family_sales_bak.family_key
+                   FROM mv_family_sales_bak
+                  WHERE ((mv_family_sales_bak.family_key <> 'other'::text) AND (mv_family_sales_bak.usd >= 500) AND (mv_family_sales_bak.sale_date >= '2016-01-01'::date) AND (mv_family_sales_bak.sale_date <= CURRENT_DATE))
+                  GROUP BY mv_family_sales_bak.brand, mv_family_sales_bak.family_key
+                 HAVING ((count(*) >= 150) AND (count(*) FILTER (WHERE (mv_family_sales_bak.sale_date > (CURRENT_DATE - 365))) >= 30) AND (count(*) FILTER (WHERE ((mv_family_sales_bak.sale_date > (CURRENT_DATE - 730)) AND (mv_family_sales_bak.sale_date <= (CURRENT_DATE - 365)))) >= 30))) e
+        )
+ SELECT layer,
+    measure,
+    numerator,
+    denominator,
+    round(((100.0 * (numerator)::numeric) / (NULLIF(denominator, 0))::numeric), 1) AS pct,
+    grain
+   FROM ( SELECT 'baseline'::text AS layer,
+            'auction houses qualified as measured (>=90% census & by_year)'::text AS measure,
+            hc.measured_houses AS numerator,
+            hc.total_houses AS denominator,
+            'houses'::text AS grain
+           FROM hc
+        UNION ALL
+         SELECT 'log'::text,
+            'confirmed sales carrying a sale_date on vehicles'::text,
+            hc.total_dated_sold,
+            hc.total_sold,
+            'sales'::text
+           FROM hc
+        UNION ALL
+         SELECT 'log'::text,
+            'confirmed sales at measured houses carrying a sale_date'::text,
+            hc.measured_house_dated_sold,
+            hc.measured_house_sold,
+            'sales'::text
+           FROM hc
+        UNION ALL
+         SELECT 'dimension'::text,
+            'confirmed sales carrying a non-null model'::text,
+            outc_id.sold_with_model,
+            outc_id.sold_total,
+            'sales'::text
+           FROM outc_id
+        UNION ALL
+         SELECT 'residual'::text,
+            'confirmed sales missing model (must approach 0)'::text,
+            outc_id.sold_null_model,
+            outc_id.sold_total,
+            'sales'::text
+           FROM outc_id
+        UNION ALL
+         SELECT 'key'::text,
+            'confirmed sales keyed to a named canonical model family'::text,
+            fam_cov.keyed_sold,
+            fam_cov.total_sold,
+            'sales'::text
+           FROM fam_cov
+        UNION ALL
+         SELECT 'key'::text,
+            'confirmed sale dollars keyed to a named canonical model family'::text,
+            fam_cov.keyed_usd,
+            fam_cov.total_usd,
+            'usd'::text
+           FROM fam_cov
+        UNION ALL
+         SELECT 'fold'::text,
+            'brands with >=20 sales/yr passing the 50% measured-house share gate'::text,
+            brand_cov.brands_colored,
+            brand_cov.brands_passing_count,
+            'brands'::text
+           FROM brand_cov
+        UNION ALL
+         SELECT 'fold'::text,
+            'named families with >=20 sales/yr passing the 50% measured-house share gate'::text,
+            fam_cov.families_colored,
+            fam_cov.families_passing_count,
+            'families'::text
+           FROM fam_cov
+        UNION ALL
+         SELECT 'prediction'::text,
+            'eligible model families (30/30/150 floor) fitted with hedonic_v1 price index'::text,
+            hed_cov.fitted_families,
+            hed_cov.eligible_families,
+            'families'::text
+           FROM hed_cov) s$v$;
+    COMMENT ON VIEW public.v_market_measurement_coverage_bak IS 'Recursive self-improvement (RSI) coverage scoreboard for the market treemap & price-index stack across baseline, log, dimension, residual, key, fold, and prediction layers.';
+    GRANT SELECT ON public.v_market_measurement_coverage_bak TO anon, authenticated;
+    GRANT ALL ON public.v_market_measurement_coverage_bak TO service_role;
+  END IF;
+END $do$;
+
+DO $do$
+BEGIN
+  IF to_regclass('public.mv_family_market_prev') IS NOT NULL THEN
+    EXECUTE $v$CREATE VIEW public.v_market_measurement_coverage_prev AS
+WITH hc AS (
+         SELECT count(*) AS total_houses,
+            count(*) FILTER (WHERE v_market_house_coverage_prev.qualified_measured) AS measured_houses,
+            (sum(v_market_house_coverage_prev.confirmed_sold))::bigint AS total_sold,
+            (sum(v_market_house_coverage_prev.dated_sold))::bigint AS total_dated_sold,
+            (sum(v_market_house_coverage_prev.confirmed_sold) FILTER (WHERE v_market_house_coverage_prev.qualified_measured))::bigint AS measured_house_sold,
+            (sum(v_market_house_coverage_prev.dated_sold) FILTER (WHERE v_market_house_coverage_prev.qualified_measured))::bigint AS measured_house_dated_sold
+           FROM v_market_house_coverage_prev
+        ), outc_id AS (
+         SELECT count(*) FILTER (WHERE (mv_treemap_outcomes_prev.sold_amount > (0)::numeric)) AS sold_total,
+            count(*) FILTER (WHERE ((mv_treemap_outcomes_prev.sold_amount > (0)::numeric) AND (NULLIF(btrim(mv_treemap_outcomes_prev.model), ''::text) IS NOT NULL))) AS sold_with_model,
+            count(*) FILTER (WHERE ((mv_treemap_outcomes_prev.sold_amount > (0)::numeric) AND (NULLIF(btrim(mv_treemap_outcomes_prev.model), ''::text) IS NULL))) AS sold_null_model
+           FROM mv_treemap_outcomes_prev
+        ), fam_cov AS (
+         SELECT (sum(m.sold))::bigint AS total_sold,
+            (sum(m.sold) FILTER (WHERE (m.family_key <> 'other'::text)))::bigint AS keyed_sold,
+            (sum(m.usd))::bigint AS total_usd,
+            (sum(m.usd) FILTER (WHERE (m.family_key <> 'other'::text)))::bigint AS keyed_usd,
+            count(DISTINCT ROW(m.brand, m.family_key)) FILTER (WHERE (m.family_key <> 'other'::text)) AS total_families,
+            count(DISTINCT ROW(m.brand, m.family_key)) FILTER (WHERE ((m.family_key <> 'other'::text) AND (m.f_sold_12m >= (20)::numeric) AND (m.f_sold_prior_12m >= (20)::numeric))) AS families_passing_count,
+            count(DISTINCT ROW(m.brand, m.family_key)) FILTER (WHERE ((m.family_key <> 'other'::text) AND (m.f_sold_12m >= (20)::numeric) AND (m.f_sold_prior_12m >= (20)::numeric) AND (m.f_dated >= (0.5 * m.f_sold)))) AS families_colored
+           FROM ( SELECT mv_family_market_prev.brand,
+                    mv_family_market_prev.family_key,
+                    mv_family_market_prev.sold,
+                    mv_family_market_prev.usd,
+                    sum(mv_family_market_prev.sold) OVER (PARTITION BY mv_family_market_prev.brand, mv_family_market_prev.family_key) AS f_sold,
+                    sum(mv_family_market_prev.bat_dated) OVER (PARTITION BY mv_family_market_prev.brand, mv_family_market_prev.family_key) AS f_dated,
+                    sum(mv_family_market_prev.bat_sold_12m) OVER (PARTITION BY mv_family_market_prev.brand, mv_family_market_prev.family_key) AS f_sold_12m,
+                    sum(mv_family_market_prev.bat_sold_prior_12m) OVER (PARTITION BY mv_family_market_prev.brand, mv_family_market_prev.family_key) AS f_sold_prior_12m
+                   FROM mv_family_market_prev) m
+        ), brand_cov AS (
+         SELECT count(*) AS total_brands,
+            count(*) FILTER (WHERE ((treemap_brand_market.sold_12m >= 20) AND (treemap_brand_market.sold_prior_12m >= 20))) AS brands_passing_count,
+            count(*) FILTER (WHERE ((treemap_brand_market.sold_12m >= 20) AND (treemap_brand_market.sold_prior_12m >= 20) AND ((treemap_brand_market.dated)::numeric >= (0.5 * (treemap_brand_market.sold)::numeric)))) AS brands_colored
+           FROM treemap_brand_market() treemap_brand_market(name, sold, sold_any, offered, usd, p10, p50, p90, year_p50, dated, sold_12m, sold_prior_12m, usd_12m, usd_prior_12m, as_of, raw_sold_12m, raw_sold_prior_12m, coverage_changed)
+        ), hed_cov AS (
+         SELECT count(*) AS eligible_families,
+            ( SELECT count(*) AS count
+                   FROM family_price_change
+                  WHERE ((family_price_change.method = 'hedonic_v1'::text) AND (family_price_change.change_12m IS NOT NULL))) AS fitted_families
+           FROM ( SELECT mv_family_sales_prev.brand,
+                    mv_family_sales_prev.family_key
+                   FROM mv_family_sales_prev
+                  WHERE ((mv_family_sales_prev.family_key <> 'other'::text) AND (mv_family_sales_prev.usd >= 500) AND (mv_family_sales_prev.sale_date >= '2016-01-01'::date) AND (mv_family_sales_prev.sale_date <= CURRENT_DATE))
+                  GROUP BY mv_family_sales_prev.brand, mv_family_sales_prev.family_key
+                 HAVING ((count(*) >= 150) AND (count(*) FILTER (WHERE (mv_family_sales_prev.sale_date > (CURRENT_DATE - 365))) >= 30) AND (count(*) FILTER (WHERE ((mv_family_sales_prev.sale_date > (CURRENT_DATE - 730)) AND (mv_family_sales_prev.sale_date <= (CURRENT_DATE - 365)))) >= 30))) e
+        )
+ SELECT layer,
+    measure,
+    numerator,
+    denominator,
+    round(((100.0 * (numerator)::numeric) / (NULLIF(denominator, 0))::numeric), 1) AS pct,
+    grain
+   FROM ( SELECT 'baseline'::text AS layer,
+            'auction houses qualified as measured (>=90% census & by_year)'::text AS measure,
+            hc.measured_houses AS numerator,
+            hc.total_houses AS denominator,
+            'houses'::text AS grain
+           FROM hc
+        UNION ALL
+         SELECT 'log'::text AS text,
+            'confirmed sales carrying a sale_date on vehicles'::text AS text,
+            hc.total_dated_sold,
+            hc.total_sold,
+            'sales'::text AS text
+           FROM hc
+        UNION ALL
+         SELECT 'log'::text AS text,
+            'confirmed sales at measured houses carrying a sale_date'::text AS text,
+            hc.measured_house_dated_sold,
+            hc.measured_house_sold,
+            'sales'::text AS text
+           FROM hc
+        UNION ALL
+         SELECT 'dimension'::text AS text,
+            'confirmed sales carrying a non-null model'::text AS text,
+            outc_id.sold_with_model,
+            outc_id.sold_total,
+            'sales'::text AS text
+           FROM outc_id
+        UNION ALL
+         SELECT 'residual'::text AS text,
+            'confirmed sales missing model (must approach 0)'::text AS text,
+            outc_id.sold_null_model,
+            outc_id.sold_total,
+            'sales'::text AS text
+           FROM outc_id
+        UNION ALL
+         SELECT 'key'::text AS text,
+            'confirmed sales keyed to a named canonical model family'::text AS text,
+            fam_cov.keyed_sold,
+            fam_cov.total_sold,
+            'sales'::text AS text
+           FROM fam_cov
+        UNION ALL
+         SELECT 'key'::text AS text,
+            'confirmed sale dollars keyed to a named canonical model family'::text AS text,
+            fam_cov.keyed_usd,
+            fam_cov.total_usd,
+            'usd'::text AS text
+           FROM fam_cov
+        UNION ALL
+         SELECT 'fold'::text AS text,
+            'brands with >=20 sales/yr passing the 50% measured-house share gate'::text AS text,
+            brand_cov.brands_colored,
+            brand_cov.brands_passing_count,
+            'brands'::text AS text
+           FROM brand_cov
+        UNION ALL
+         SELECT 'fold'::text AS text,
+            'named families with >=20 sales/yr passing the 50% measured-house share gate'::text AS text,
+            fam_cov.families_colored,
+            fam_cov.families_passing_count,
+            'families'::text AS text
+           FROM fam_cov
+        UNION ALL
+         SELECT 'prediction'::text AS text,
+            'eligible model families (30/30/150 floor) fitted with hedonic_v1 price index'::text AS text,
+            hed_cov.fitted_families,
+            hed_cov.eligible_families,
+            'families'::text AS text
+           FROM hed_cov) s$v$;
+    COMMENT ON VIEW public.v_market_measurement_coverage_prev IS 'Recursive self-improvement (RSI) coverage scoreboard for the market treemap & price-index stack across baseline, log, dimension, residual, key, fold, and prediction layers.';
+    GRANT SELECT ON public.v_market_measurement_coverage_prev TO anon, authenticated;
+    GRANT ALL ON public.v_market_measurement_coverage_prev TO service_role;
+  END IF;
+END $do$;
 
 DROP FUNCTION IF EXISTS public.treemap_brand_family_map(integer, integer, numeric);
 CREATE FUNCTION public.treemap_brand_family_map(p_brands integer DEFAULT 60, p_families integer DEFAULT 12, p_min_share numeric DEFAULT NULL::numeric)
