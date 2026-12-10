@@ -827,6 +827,7 @@ def land_snapshot(data, snap, args):
             if isinstance(v, (int, float)):
                 tot[k] += v
     print(f'landed calendar {snap}: ' + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
+    print('folded header facts:', api.call('island_fold_header_facts', {}))
 
 
 def main():
