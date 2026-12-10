@@ -94,6 +94,7 @@ CREATE TABLE island.unit_property (
   unit_id      uuid NOT NULL REFERENCES island.unit(id) ON DELETE RESTRICT,
   property_id  uuid NOT NULL REFERENCES public.properties(id) ON DELETE RESTRICT,
   host         text NOT NULL REFERENCES island.host(code),
+  listing_key  text NOT NULL CHECK (listing_key <> ''),
   document_id  uuid NOT NULL REFERENCES island.document(id),
   landed_at    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (unit_id, property_id)
@@ -103,6 +104,7 @@ COMMENT ON TABLE island.unit_property IS 'Edge: a stay unit reads these listings
 COMMENT ON COLUMN island.unit_property.unit_id IS 'The stay unit.';
 COMMENT ON COLUMN island.unit_property.property_id IS 'A listing of the unit.';
 COMMENT ON COLUMN island.unit_property.host IS 'The listing''s host (island.host code).';
+COMMENT ON COLUMN island.unit_property.listing_key IS 'The rate key the listing is filed under (its listing file''s villa_key: a villa key groups every agency listing of one villa into one rate table), else the capacity key that named it.';
 COMMENT ON COLUMN island.unit_property.document_id IS 'Witness: the capacity units file.';
 COMMENT ON COLUMN island.unit_property.landed_at IS 'When the edge was written.';
 
@@ -174,8 +176,8 @@ BEGIN
   END IF;
   PERFORM set_config('app.writer', 'island_land_unit_properties', true);
   CREATE TEMP TABLE _up ON COMMIT DROP AS
-  SELECT x.unit_key, x.host, island.norm_url(x.url) AS nu, x.document_id, u.id AS unit_id
-  FROM jsonb_to_recordset(p) AS x(unit_key text, host text, url text, document_id uuid)
+  SELECT x.unit_key, x.host, island.norm_url(x.url) AS nu, x.listing_key, x.document_id, u.id AS unit_id
+  FROM jsonb_to_recordset(p) AS x(unit_key text, host text, url text, listing_key text, document_id uuid)
   LEFT JOIN island.unit u ON u.unit_key = x.unit_key AND u.kind = 'stay';
   IF EXISTS (SELECT 1 FROM _up WHERE unit_id IS NULL) THEN
     RAISE EXCEPTION 'island_land_unit_properties: unknown stay unit %', (SELECT min(unit_key) FROM _up WHERE unit_id IS NULL)
@@ -188,13 +190,14 @@ BEGIN
   CROSS JOIN LATERAL (VALUES (pr.listing_key), (pr.source_url)) k(u)
   WHERE pr.listing_host IN (SELECT DISTINCT host FROM _up) AND k.u IS NOT NULL;
   CREATE TEMP TABLE _res ON COMMIT DROP AS
-  SELECT DISTINCT b.unit_id, pr.id AS property_id, b.host, b.document_id
+  SELECT DISTINCT b.unit_id, pr.id AS property_id, b.host, b.listing_key, b.document_id
   FROM _up b JOIN _pr pr ON pr.host = b.host AND pr.nu = b.nu;
   SELECT count(*) INTO n_unres FROM _up b
   WHERE NOT EXISTS (SELECT 1 FROM _pr pr WHERE pr.host = b.host AND pr.nu = b.nu);
 
-  INSERT INTO island.unit_property (unit_id, property_id, host, document_id)
-  SELECT DISTINCT ON (unit_id, property_id) unit_id, property_id, host, document_id FROM _res
+  INSERT INTO island.unit_property (unit_id, property_id, host, listing_key, document_id)
+  SELECT DISTINCT ON (unit_id, property_id) unit_id, property_id, host, listing_key, document_id FROM _res
+  ORDER BY unit_id, property_id, listing_key
   ON CONFLICT (unit_id, property_id) DO NOTHING;
   GET DIAGNOSTICS n_edges = ROW_COUNT;
 
@@ -205,7 +208,10 @@ BEGIN
          CASE WHEN vk.id IS NOT NULL OR f.n_villas = 1 THEN 'matched' WHEN f.n_villas > 1 THEN 'ambiguous' ELSE 'unmatched' END,
          CASE WHEN vk.id IS NOT NULL THEN 'unit_key' WHEN f.n_villas = 1 THEN 'listing_villa' END,
          f.n_properties, CASE WHEN vk.id IS NOT NULL THEN 1 ELSE f.n_villas END, now()
-  FROM (SELECT DISTINCT unit_id FROM _up) d
+  FROM (SELECT DISTINCT unit_id FROM _up
+        UNION  -- a stay unit none of whose listings resolved still gets its explicit row
+        SELECT u0.id FROM island.unit u0
+        WHERE u0.kind = 'stay' AND NOT EXISTS (SELECT 1 FROM island.unit_villa x WHERE x.unit_id = u0.id)) d
   JOIN island.unit u ON u.id = d.unit_id
   LEFT JOIN island.villa vk ON vk.villa_key = u.unit_key
   CROSS JOIN LATERAL (
@@ -230,7 +236,7 @@ BEGIN
                             'unit_villa_written', n_fold, 'booking_events_linked', n_be);
 END
 $$;
-COMMENT ON FUNCTION public.island_land_unit_properties(jsonb) IS 'Sanctioned writer for island.unit_property and the island.unit_villa fold. p = [{unit_key (a stay unit), host, url, document_id}]. Resolves each URL to the host''s listing in public.properties (listing_key or source_url, island.norm_url), inserts the edges, refolds unit_villa for the units in the payload and links booking events to their unit. service_role only.';
+COMMENT ON FUNCTION public.island_land_unit_properties(jsonb) IS 'Sanctioned writer for island.unit_property and the island.unit_villa fold. p = [{unit_key (a stay unit), host, url, listing_key, document_id}]. Resolves each URL to the host''s listing in public.properties (listing_key or source_url, island.norm_url), inserts the edges, refolds unit_villa for the units in the payload and links booking events to their unit. service_role only.';
 REVOKE ALL ON FUNCTION public.island_land_unit_properties(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.island_land_unit_properties(jsonb) FROM anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.island_land_unit_properties(jsonb) TO service_role;

@@ -139,10 +139,16 @@ class OrgIndex:
 
 
 # ------------------------------------------------------------------------------------------------ parse
+def norm_url(u):
+    return re.sub(r'[?#].*$', '', re.sub(r'^https?://(www\d?\.)?', '', (u or '').strip().lower())).rstrip('/')
+
+
 def stay_key_urls(data):
     """listing key -> {(host, url)}: the read ledgers and unavailable files of every snapshot, the listing files
-    (<domain>:<slug>), and Airbnb room ids (airbnb:<id> is https://www.airbnb.fr/rooms/<id>)."""
+    (<domain>:<slug>), and Airbnb room ids (airbnb:<id> is https://www.airbnb.fr/rooms/<id>). Also URL -> rate key:
+    the villa_key a listing file (or sibarth's rate table) files the listing's rate periods under."""
     m = collections.defaultdict(set)
+    rate_key = {}
     av = os.path.join(data, 'availability')
     for f in glob.glob(os.path.join(av, 'snapshots', '*', '_calendar_reads.csv')):
         for r in rows(f):
@@ -164,8 +170,15 @@ def stay_key_urls(data):
                 m[f"{dom}:{r['slug']}"].add((host, url))
             if r.get('villa_key'):
                 m[r['villa_key']].add((host, url))
+                rate_key.setdefault(norm_url(url), r['villa_key'])
+    for f in sorted(glob.glob(os.path.join(av, 'snapshots', '*', 'sibarth_availability.csv'))):
+        for r in rows(f):
+            if r.get('kind') == 'rate' and r.get('villa_key') and r.get('url'):
+                rate_key.setdefault(norm_url(r['url']), r['villa_key'])
 
     class Keys(dict):
+        rate_keys = rate_key
+
         def get(self, k, default=None):
             if k.startswith('airbnb:') and k[7:].isdigit():
                 return {('airbnb', f'https://www.airbnb.fr/rooms/{k[7:]}')}
@@ -222,7 +235,8 @@ def parse(data, dates, orgs):
                 stats['stay_keys_without_url'] += 1
                 continue
             for host, url in sorted(hits):
-                out['unit_properties'].append(dict(unit_key=r['unit'], host=host, url=url, document_id=doc))
+                out['unit_properties'].append(dict(unit_key=r['unit'], host=host, url=url, document_id=doc,
+                                                   listing_key=key_url.rate_keys.get(norm_url(url)) or k))
 
     # Facts: value per unit and per night, people on island.
     rel = 'bookings/value_units.csv'
