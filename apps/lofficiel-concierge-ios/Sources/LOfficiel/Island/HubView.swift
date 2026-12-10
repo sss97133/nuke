@@ -270,7 +270,7 @@ enum HeaderDatums {
         if let s = f["stays_booked_since_snapshot"] {
             let v = f["stays_booked_value"]
             out.append(Datum(
-                key: "header.stays_booked", label: "stays booked since last read",
+                key: "header.stays_booked", label: "new stays booked",
                 value: Fmt.count(s.value),
                 definition: "Villa stays that turned from free to taken on the public calendars between the last two daily reads. "
                     + (v.map { "Together they are worth about \(Fmt.usd($0.value)) at the agencies' published rates. That value is an estimate: the real price is agreed privately." } ?? ""),
@@ -278,7 +278,7 @@ enum HeaderDatums {
                 asOf: s.asOf, isEstimate: false, method: s.method))
             if let v {
                 out.append(Datum(
-                    key: "header.stays_value", label: "their value (estimate)",
+                    key: "header.stays_value", label: "their value",
                     value: Fmt.usd(v.value),
                     definition: "Nights booked × the agency's published nightly rate for that season, summed over the stays booked since the last read. Published rates, not the price paid, so this is an estimate.",
                     cite: v.source ?? "booking_event × v_unit_rates", asOf: v.asOf, isEstimate: true, method: v.method))
@@ -293,7 +293,7 @@ enum HeaderDatums {
         }
         if let n = f["nye_villa_fill"] {
             out.append(Datum(
-                key: "header.nye_fill", label: "villas taken New Year's Eve",
+                key: "header.nye_fill", label: "villas taken NYE",
                 value: Fmt.pct(n.value),
                 definition: "Share of the villas whose calendars we can read that are taken on the night of 31 December.",
                 cite: n.source ?? "availability_observation", asOf: n.asOf, isEstimate: n.isEstimate, method: n.method))
@@ -309,9 +309,9 @@ enum HeaderDatums {
             let range = (p.low != nil && p.high != nil) ? " The range is \(Fmt.count(p.low))–\(Fmt.count(p.high))." : ""
             // The counter is for one named night ("night of YYYY-MM-DD" in its method).
             let night = p.method.flatMap { m in m.range(of: #"night of (\d{4}-\d{2}-\d{2})"#, options: .regularExpression).map { String(m[$0].suffix(10)) } }
-            let nightWords = night.flatMap { LooseDate.parse($0) }.map { " on \(Fmt.day($0))" } ?? ""
+            let nightWords = night.map { $0.hasSuffix("-12-31") ? " NYE" : " \(Fmt.day(LooseDate.parse($0)))" } ?? ""
             out.append(Datum(
-                key: "header.people", label: "people on the island\(nightWords) (estimate)",
+                key: "header.people", label: "people here\(nightWords)",
                 value: Fmt.count(p.value),
                 definition: "Residents, seasonal workers and visitors in villas, hotels and on boats, added up from their sources. It is an estimate, not a count." + range,
                 cite: p.source ?? "INSEE, CPS, villa and hotel calendars, harbour capacity", asOf: p.asOf, isEstimate: true, method: p.method))

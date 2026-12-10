@@ -187,9 +187,11 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
 One spine: the map is the hub; every other surface is a descent from it and returns to it.
 Data: `IslandLive` reads public views with PostgREST (publishable key; the legacy anon JWT
 was disabled 2026-10-14) and caches each answer on disk (`Caches/island/*.json`), then
-subscribes to Realtime on `booking_event`, `availability_observation`, `concierge_pulse` as
-change signals (2 s debounce, refetch the view).
-- **H1 Map** (`ClusterMap`, MKMapView) — pins from `v_island_pin`; glyph = kind
+polls `v_island_changes` (one row: newest timestamp per island ledger) every 60 s and
+refetches only the sets whose ledger moved (island tables are not in the Realtime
+publication). The header's status dot is green while that poll answers.
+- **H1 Map** (`ClusterMap`, MKMapView) — pins from `v_island_pin` (restaurant tonight state from
+  the venue's table readings; one pin per venue); glyph = kind
   (house / fork.knife / sparkles / sailboat), colour = tonight (red taken/full, green
   free/open, orange request-only, grey unknown/closed). MapKit clusters; only pins inside
   the visible rect ±50 % are attached. Cluster tap zooms to its members (same-point stack
@@ -205,11 +207,13 @@ change signals (2 s debounce, refetch the view).
   none selected = all.
 - **H4.1 Drawer** (in-hierarchy, not a sheet, so map taps keep working) — two heights;
   tabs *Latest bookings* (`v_island_booking_feed`; card tap → villa H5; value capsule →
-  definition) and *Tonight* (`concierge_pulse` events + restaurant fill vs own baseline from
-  `v_venue_night`; request-only marked).
+  definition) and *Tonight* (`concierge_pulse` events; restaurants are the rows of
+  `v_venue_night` for island today, fill vs own baseline, request-only marked; a row whose
+  venue has a pin opens it, otherwise it is read-only).
 - **H5 Unit dossier** (`UnitDossier`, sheet medium/large) — sections follow kind: villa =
   agency lead image (never Airbnb), shape, tonight line (→ definition), next-60-nights
-  squares (`v_unit_nights`, each night → definition), rates per agency per night with the
+  squares (`v_unit_nights`, each night → definition; a villa opened from a booking card
+  without a map pin takes tonight from the first square), rates per agency per night with the
   spread (`v_unit_rates`), listed by (`v_unit_listing`), booking history; restaurant =
   tonight fill + usual, link to the org record (`DossierSheet`); event = when/where;
   harbour = how berths work. All kinds: nearest dining/events (push), **Request**.

@@ -51,7 +51,7 @@ struct BookingCardView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text([card.bedrooms.map { "\($0)-bed" }, card.area].compactMap { $0 }.joined(separator: " · "))
                             .font(.subheadline.weight(.semibold))
-                        Text("\(Fmt.span(card.nightStart, card.nightEnd))\(card.nights.map { " · \($0) nights" } ?? "")")
+                        Text("\(Fmt.span(card.nightStart, card.nightEnd))\(card.nights.map { " · \($0) night\($0 == 1 ? "" : "s")" } ?? "")")
                             .font(.caption).foregroundStyle(.secondary)
                         Text("\(card.change == "released" ? "Freed" : "Booked") · seen \(AsOf.relative(card.observedAt))")
                             .font(.caption2).foregroundStyle(.tertiary)

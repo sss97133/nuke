@@ -114,7 +114,6 @@ final class IslandProofTests: XCTestCase {
         pin.tap()
         let dossier = app.descendants(matching: .any).matching(identifier: "dossier.state").firstMatch
         XCTAssertTrue(dossier.waitForExistence(timeout: 10))
-        _ = app.descendants(matching: .any).matching(identifier: "dossier.nights").firstMatch.waitForExistence(timeout: 10)
         record("dossier_open_cold", Date().timeIntervalSince(t0))
         sleep(2)
         shot("06-dossier-medium")
@@ -128,8 +127,23 @@ final class IslandProofTests: XCTestCase {
         // Warm dossier: same pin again.
         let t1 = Date()
         pin.tap()
-        _ = app.descendants(matching: .any).matching(identifier: "dossier.nights").firstMatch.waitForExistence(timeout: 10)
+        _ = app.descendants(matching: .any).matching(identifier: "dossier.state").firstMatch.waitForExistence(timeout: 10)
         record("dossier_open_warm", Date().timeIntervalSince(t1))
+    }
+
+    /// A villa page opened directly (debug hook), timed to its night strip and rates.
+    func test03b_VillaDossier() {
+        app.launchEnvironment["LOFFICIEL_DEBUG_UNIT"] = "first"
+        let t0 = Date(); app.launch()
+        let nights = app.descendants(matching: .any).matching(identifier: "dossier.nights").firstMatch
+        XCTAssertTrue(nights.waitForExistence(timeout: 30), "villa night strip never appeared")
+        record("villa_dossier_nights_from_launch", Date().timeIntervalSince(t0))
+        sleep(2); shot("09a-villa-dossier")
+        app.swipeUp(); sleep(1); shot("09b-villa-dossier-large")
+        let rates = app.descendants(matching: .any).matching(identifier: "dossier.rates").firstMatch
+        if rates.exists { rates.swipeUp(); sleep(1) }
+        shot("09c-villa-rates")
+        app.swipeUp(); sleep(1); shot("09d-villa-bottom")
     }
 
     func test04_DrawerFeedAndTonight() {
@@ -147,7 +161,12 @@ final class IslandProofTests: XCTestCase {
     func test05_TrayNewsLibrary() {
         app.launch(); _ = waitForMap()
         app.buttons["hub.requests"].tap(); sleep(2); shot("14-requests-tray"); close()
-        app.buttons["hub.whatsnew"].tap(); sleep(1); shot("15-whats-new"); close()
+        let news = app.buttons["hub.whatsnew"]
+        _ = news.waitForExistence(timeout: 5)
+        for _ in 0..<3 where !app.otherElements["whatsnew"].exists && !app.navigationBars["What's new"].exists {
+            news.tap(); sleep(1)
+        }
+        shot("15-whats-new"); close()
         app.buttons["hub.library"].tap(); sleep(3); shot("16-reading-room")
         // The exit path: the shelf's close returns to the island.
         let x = app.buttons["Close"].firstMatch

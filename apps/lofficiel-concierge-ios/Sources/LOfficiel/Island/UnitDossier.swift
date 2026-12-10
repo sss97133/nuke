@@ -105,16 +105,26 @@ struct UnitDossier: View {
         }
     }
 
+    /// The pin as opened; a villa opened from a booking card has no map state, so tonight
+    /// comes from the first square of its night strip (same reader, v_unit_nights).
+    private var shown: IslandPin {
+        guard pin.kind == .villa, pin.state == .unknown, let n = nights.first,
+              n.night == LooseDate.dayString(Date().addingTimeInterval(-4 * 3600)) else { return pin }
+        return IslandPin(id: pin.id, kind: pin.kind, name: pin.name, area: pin.area, lat: pin.lat, lon: pin.lon,
+                         bedrooms: pin.bedrooms, state: PinState(loose: n.state), metric: pin.metric,
+                         asOf: LooseDate.parse(n.as_of), orgId: pin.orgId)
+    }
+
     private var stateLine: some View {
         Button {
-            openDatum = Datum(key: "unit.tonight", label: "tonight", value: pin.stateWords,
-                              definition: stateDefinition, cite: stateCite, asOf: pin.asOf, isEstimate: false)
+            openDatum = Datum(key: "unit.tonight", label: "tonight", value: shown.stateWords,
+                              definition: stateDefinition, cite: stateCite, asOf: shown.asOf, isEstimate: false)
         } label: {
             HStack(spacing: 8) {
-                Circle().fill(pin.stateColor).frame(width: 10, height: 10)
-                Text(pin.stateWords.capitalizedFirst).font(.subheadline.weight(.semibold))
+                Circle().fill(shown.stateColor).frame(width: 10, height: 10)
+                Text(shown.stateWords.capitalizedFirst).font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(AsOf.relative(pin.asOf)).font(.caption).foregroundStyle(.secondary)
+                Text(AsOf.relative(shown.asOf)).font(.caption).foregroundStyle(.secondary)
                 Image(systemName: "info.circle").font(.caption).foregroundStyle(.tertiary)
             }
             .padding(12)
@@ -135,7 +145,7 @@ struct UnitDossier: View {
     }
     private var stateCite: String {
         switch pin.kind {
-        case .villa: return "availability_observation (public calendars, read daily 05:15)"
+        case .villa: return "island.calendar_span: newest read of each listing's public calendar"
         case .restaurant: return "restaurant covers snapshot (SevenRooms, Zenchef, read daily 16:00)"
         case .event: return "concierge_pulse (party schedule)"
         case .harbour: return "harbour capacity (Port de Gustavia)"
@@ -378,7 +388,7 @@ struct RateSpread: View {
             .sorted { ($0.1.rate_per_night?.value ?? 0) < ($1.1.rate_per_night?.value ?? 0) }
         let usd = rows.filter { $0.1.currency == "USD" }.compactMap { $0.1.rate_per_night?.value }
         let vals = usd.count > 1 ? usd : rows.compactMap { $0.1.rate_per_night?.value }
-        SectionCard(title: current.first?.season_label.map { "Rates · \($0)" } ?? "Rates") {
+        SectionCard(title: current.first?.season_label.map { "Rates · \($0.components(separatedBy: " / ").first ?? $0)" } ?? "Rates") {
             VStack(spacing: 8) {
                 ForEach(rows, id: \.0) { agency, r in
                     Button {
