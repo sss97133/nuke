@@ -284,3 +284,23 @@ it("prints each make's own move and its colour in the header, as the flat Makes 
   // A make without a move prints no chip.
   expect(container.querySelector('.brand-family-map__brand[aria-label^="Ferrari:"] .brand-family-map__move')).toBeNull();
 });
+
+it('hatches a family the gate leaves out, and says "not settled" when a sale is still landing its lots', async () => {
+  fixture.rpc.mockResolvedValue({ data: [
+    row('Porsche', 1, 3000, 'f911', '911', 2000, { raw_sold_12m: 90, raw_sold_prior_12m: 45, coverage_changed: true, not_settled: true }),
+    row('Porsche', 1, 3000, 'fbox', 'Boxster', 600, { raw_sold_12m: 90, raw_sold_prior_12m: 45, coverage_changed: true, not_settled: false }),
+    row('Ferrari', 2, 2000, 'f360', '360', 1500),
+  ], error: null });
+  vi.resetModules();
+  const { default: GateMap } = await import('./BrandFamilyMap');
+  await act(async () => root.render(<GateMap width={1000} height={600} onPickBrand={vi.fn()} onPickFamily={vi.fn()} />));
+  const settling = container.querySelector<HTMLButtonElement>('[title^="Porsche 911"]')!;
+  expect(settling.className).toContain('market-tile--few');
+  await act(async () => settling.focus());
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('not settled');
+  await act(async () => settling.blur());
+  const changed = container.querySelector<HTMLButtonElement>('[title^="Porsche Boxster"]')!;
+  expect(changed.className).toContain('market-tile--few');
+  await act(async () => changed.focus());
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('coverage changed');
+});

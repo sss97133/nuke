@@ -10,7 +10,8 @@
  * keeps the end color and its label prints the real value.
  * Gate: at least 20 measured sales in each year, measured sales at least half of the tile's sales, and the house
  * coverage unchanged (coverage_changed false: the sale series behind the counts were held at 80%+ in both windows);
- * else hatched.
+ * else hatched, and labelled "not settled" when the only shortfall is a sale closed within 30 days whose lots are
+ * still landing (not_settled).
  */
 export interface MarketCounts {
   count: number;
@@ -23,13 +24,16 @@ export interface MarketCounts {
   raw_sold_12m?: number | null;
   raw_sold_prior_12m?: number | null;
   coverage_changed?: boolean | null;
+  /** The reason the move is left out is sales still landing (market_not_settled, 20261210203300): a sale closed within
+   *  30 days whose lots and results are not all in. Stated as "not settled", and gone once they land. */
+  not_settled?: boolean | null;
 }
 
 /** `houses`: the auction houses the move was measured at (treemap_populations().measured_houses, the houses held in
  *  full in both windows); the card and legend name them instead of a hard-coded list. */
 export type Move =
   | { kind: 'move'; rel: number; raw: number; sold: number; prior: number; houses?: readonly string[] }
-  | { kind: 'few'; sold: number; prior: number; why: 'count' | 'share' | 'coverage'; houses?: readonly string[]; rawSold?: number; rawPrior?: number }
+  | { kind: 'few'; sold: number; prior: number; why: 'count' | 'share' | 'coverage' | 'settling'; houses?: readonly string[]; rawSold?: number; rawPrior?: number }
   | { kind: 'none' };
 
 /** The measured houses when the refresh receipt has not been read yet: the three that cleared the 90%-held test on
@@ -88,7 +92,7 @@ export function relativeMove(n: MarketCounts, base: Baseline | null, allVenues =
   const at = houses?.length ? { houses } : {};
   // Hatched, not blank, when the counts left after the gate are none: the raw sales exist, their coverage moved.
   if (n.coverage_changed && (n.raw_sold_12m ?? 0) + (n.raw_sold_prior_12m ?? 0) > 0) {
-    return { kind: 'few', sold: n.sold_12m ?? 0, prior: n.sold_prior_12m ?? 0, why: 'coverage',
+    return { kind: 'few', sold: n.sold_12m ?? 0, prior: n.sold_prior_12m ?? 0, why: n.not_settled ? 'settling' : 'coverage',
       rawSold: n.raw_sold_12m ?? 0, rawPrior: n.raw_sold_prior_12m ?? 0, ...at };
   }
   if (n.sold_12m == null || n.sold_prior_12m == null || n.sold_12m + n.sold_prior_12m === 0) return { kind: 'none' };
@@ -117,17 +121,20 @@ export function moveFill(rel: number): string {
 
 export const pct = (v: number) => (Math.round(v * 100) === 0 ? '0%' : `${v > 0 ? '▲' : '▼'}${Math.abs(Math.round(v * 100))}%`);
 
+const FEW_TEXT = { count: 'too few sales', share: 'mostly unmeasured houses', coverage: 'coverage changed', settling: 'not settled' } as const;
+const FEW_SHORT = { count: 'few sales', share: 'unmeasured', coverage: 'coverage', settling: 'settling' } as const;
+
 /** What a tile says about its move: the plain change of its own counts, why it is too few to say (in words), or nothing. */
 export function moveText(m: Move): string {
   if (m.kind === 'move') return pct(m.raw);
-  if (m.kind === 'few') return m.why === 'share' ? 'mostly unmeasured houses' : m.why === 'coverage' ? 'coverage changed' : 'too few sales';
+  if (m.kind === 'few') return FEW_TEXT[m.why];
   return '';
 }
 
 /** The same words for a tile too narrow for them: the percentage, or the reason in two words. */
 export function moveTextShort(m: Move): string {
   if (m.kind === 'move') return pct(m.raw);
-  if (m.kind === 'few') return m.why === 'share' ? 'unmeasured' : m.why === 'coverage' ? 'coverage' : 'few sales';
+  if (m.kind === 'few') return FEW_SHORT[m.why];
   return '';
 }
 
