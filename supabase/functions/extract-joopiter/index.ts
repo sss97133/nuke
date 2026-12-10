@@ -5,7 +5,7 @@
  * ownership line names it, which lands as vehicle_events.seller_identifier plus metadata.consignor_business_id.
  *
  *   POST {}                                   -> discover: /auctions (current + upcoming sales), read each sale page, land its car lots
- *   POST { "backfill": true }                 -> also every sale slug in sitemap.xml (closed sales, one car each so far)
+ *   POST { "backfill": true }                 -> also every sale slug in sitemap.xml, and every /stories/<slug> in it that is also a sale page (a sale the house leaves out of /auctions and the sitemap, like Clutch: 2 Ferraris, keeps its story)
  *   POST { "backfill": true, "slugs": [..] }  -> the same, restricted to those sale slugs (a batch); the response lists every slug in `sale_slugs`
  *   POST { "url": "<lot url>" }               -> one lot
  *   POST { "action": "version" }               -> the code revision that signs runs (see codeRev)
@@ -37,7 +37,7 @@ import { normalizeMake } from '../_shared/normalizeVehicle.ts';
 import { writeObservation } from '../_shared/observationWriter.ts';
 import { mustWrite } from '../_shared/writeResult.ts';
 import {
-  canonicalJoopiterUrl, JOOPITER_ORIGIN, lotPhase, parseAuctionIndex, parseAuctionPage, parseLotPage, sitemapAuctionSlugs, type JoopiterLot, type JoopiterLotRef,
+  applyBastaListing, canonicalJoopiterUrl, JOOPITER_ORIGIN, lotPhase, parseAuctionIndex, parseAuctionPage, parseBastaItem, parseLotPage, sitemapAuctionSlugs, sitemapStorySlugs, type JoopiterLot, type JoopiterLotRef,
 } from '../_shared/joopiterLot.ts';
 import { eventRowFor, fillOnly, FILLABLE_COLUMNS, OUTCOME_COLUMNS, PLATFORM, VERSION, vehicleColumnsFor, WRITER, type Phase } from './landing.ts';
 
@@ -82,6 +82,15 @@ async function read(url: string): Promise<{ html: string; snapshotId: string | n
   if (r.statusCode === 403 || r.statusCode === 429) throw new Blocked(`HTTP ${r.statusCode} from ${url}`);
   if (!r.html) throw new Error(`no html for ${url}: ${r.error ?? r.statusCode}`);
   return { html: r.html, snapshotId: r.snapshotId };
+}
+
+/** One lot in Basta's public client API (the endpoint joopiter.com's own browser client calls; no key). Null when it cannot be read: the lot then lands only if its page states a status. */
+async function fetchBastaItem(saleId: string, itemId: string) {
+  const query = 'query($s:String!,$i:String!){ saleItem(saleId:$s,itemId:$i){ status reserveStatus totalBids dates{ openDate closingEnd } } }';
+  try {
+    const r = await fetch('https://client.api.basta.app/graphql', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, variables: { s: saleId, i: itemId } }), signal: AbortSignal.timeout(20_000) }); // guardrail-allow: raw-fetch (Basta JSON GraphQL POST API; archiveFetch reads pages)
+    return r.ok ? parseBastaItem(await r.json()) : null;
+  } catch { return null; }
 }
 
 export interface LandResult { url: string; lot: string; phase: Phase | null; action: string; vehicle_id?: string | null; vehicle_is_new?: boolean; images_added?: number; filled?: string[]; note?: string }
@@ -231,6 +240,7 @@ async function discover(sb: Sb, opts: { backfill: boolean; dryRun: boolean; url?
   const polite = async () => { if (!first) await sleep(READ_GAP_MS); first = false; };
   try {
     const targets: { auctionSlug: string; ref?: JoopiterLotRef }[] = [];
+    const storyOnly = new Set<string>();
     if (opts.url) {
       const canon = canonicalJoopiterUrl(opts.url);
       const m = canon ? /\/auctions\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/.exec(canon) : null;
@@ -241,13 +251,25 @@ async function discover(sb: Sb, opts: { backfill: boolean; dryRun: boolean; url?
       await polite();
       const idx = parseAuctionIndex((await read(`${JOOPITER_ORIGIN}/auctions`)).html);
       const slugs = new Set(idx.map((a) => a.slug));
-      if (opts.backfill) { await polite(); for (const s of sitemapAuctionSlugs((await read(`${JOOPITER_ORIGIN}/sitemap.xml`)).html)) slugs.add(s); }
+      if (opts.backfill) {
+        await polite();
+        const xml = (await read(`${JOOPITER_ORIGIN}/sitemap.xml`)).html;
+        for (const s of sitemapAuctionSlugs(xml)) slugs.add(s);
+        // A story slug that is no sale just 404s into "sales_without_cars"; it costs one read.
+        for (const s of sitemapStorySlugs(xml)) if (!s.startsWith('mkt-') && !slugs.has(s)) { slugs.add(s); storyOnly.add(s); }
+      }
       out.sale_slugs = [...slugs];
       for (const s of slugs) if (!opts.slugs || opts.slugs.includes(s)) targets.push({ auctionSlug: s });
     }
     for (const t of targets) {
       await polite();
-      const { html } = await read(`${JOOPITER_ORIGIN}/auctions/${t.auctionSlug}`);
+      let html: string;
+      try { html = (await read(`${JOOPITER_ORIGIN}/auctions/${t.auctionSlug}`)).html; } catch (e) {
+        if (e instanceof Blocked) throw e;
+        // One unreadable sale page does not end the run; a story slug that is no sale is expected to be unreadable.
+        if (storyOnly.has(t.auctionSlug)) out.sales_without_cars.push(t.auctionSlug); else out.errors.push(`${t.auctionSlug}: ${e instanceof Error ? e.message : String(e)}`);
+        continue;
+      }
       const page = parseAuctionPage(html, t.auctionSlug);
       out.sales_read++;
       const lots = t.ref ? page.lots.filter((l) => l.slug === t.ref!.slug) : page.lots;
@@ -256,7 +278,9 @@ async function discover(sb: Sb, opts: { backfill: boolean; dryRun: boolean; url?
         try {
           await polite();
           const { html: lotHtml, snapshotId } = await read(ref.url);
-          const lot = parseLotPage(lotHtml, ref);
+          let lot = parseLotPage(lotHtml, ref);
+          // A private-sale lot has no bidding state on its page; Basta's public record says whether it is still open.
+          if (lot.isPrivateSale && !lot.house && lot.bastaItemId && ref.bastaSaleId) lot = applyBastaListing(lot, await fetchBastaItem(ref.bastaSaleId, lot.bastaItemId));
           out.lots.push(await landLot(sb, lot, { runId: opts.runId, auctionName: page.name, dryRun: opts.dryRun, now, snapshotId, consignorId, obsRegistered }));
         } catch (e) {
           if (e instanceof Blocked) throw e;
