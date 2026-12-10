@@ -6,6 +6,8 @@
 -- below in filename order (the check fails the contract when one is missing, absent or out of order).
 -- Out of scope (other lanes in the same range; their own contracts cover them):
 --   migrations/20261205040437_dealer_listing_quoted_ask.sql (public classified dealer quotation; test_dealer_listing_quoted_ask.sql)
+--   migrations/20261211002000_concierge_request_quote_booking_edges.sql (concierge lane: island request, quote and
+--   booking foreign keys and the request subject resolver, no job-loop function)
 --   migrations/20261019031934_work_order_image_objects.sql (image lane; needs the canonical image-object fixture)
 --   migrations/20261020185000_invoice_party_reads_and_description_redaction.sql (security lane: generated_invoices read
 --   policy and the vehicle row readers, no job-loop function; test_invoice_party_reads_and_description_redaction.sql)
