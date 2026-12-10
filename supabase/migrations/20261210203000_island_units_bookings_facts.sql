@@ -369,9 +369,10 @@ GRANT SELECT ON island.witness_rank, island.unit, island.unit_observation, islan
 
 -- ---------------------------------------------------------------------------------------------------------
 -- Public read views for the concierge app (anon SELECT). Derived figures only: no source text, no host or owner
--- names, no Airbnb titles. They run as their owner (the island schema is not granted to anon); each is SELECT-only.
+-- names, no Airbnb titles. Created WITH (security_invoker = true), writes revoked, then RESET so they run as their
+-- owner (the island schema is not granted to anon); each is SELECT-only.
 
-CREATE VIEW public.v_island_booking_feed AS
+CREATE VIEW public.v_island_booking_feed WITH (security_invoker = true) AS
 SELECT e.id AS event_id, e.unit_key AS unit_id, e.villa_id, e.unit_kind, e.area, e.bedrooms,
        e.night_start, e.night_end, e.nights, e.change,
        e.value_usd, e.value_is_estimate, e.value_rate_source AS rate_source, e.value_method,
@@ -380,7 +381,7 @@ SELECT e.id AS event_id, e.unit_key AS unit_id, e.villa_id, e.unit_kind, e.area,
 FROM island.booking_event e;
 COMMENT ON VIEW public.v_island_booking_feed IS 'Stays that turned booked or released between two daily calendar snapshots, newest first by observed_on, with their value estimate. first_seen_by = the agency calendars that showed the flip. No names.';
 
-CREATE VIEW public.v_venue_night AS
+CREATE VIEW public.v_venue_night WITH (security_invoker = true) AS
 WITH cur AS (
   SELECT c.*, lower(c.span) AS night FROM (SELECT DISTINCT ON (o.unit_id, o.span) o.*
         FROM island.unit_observation o JOIN island.witness_rank w USING (witness_class)
@@ -399,7 +400,7 @@ LEFT JOIN base b ON b.unit_id = u.id
 WHERE u.kind = 'table_shift';
 COMMENT ON VIEW public.v_venue_night IS 'Restaurant primary service per night: current state and share of published slots taken (covers_fill), with the venue''s baseline fill (a quiet March 2027 window read the same day). Current = newest reading of the highest witness rank.';
 
-CREATE VIEW public.v_car_week AS
+CREATE VIEW public.v_car_week WITH (security_invoker = true) AS
 SELECT u.id AS unit_id, u.org_id, u.attrs->>'renter' AS renter, u.attrs->>'group_code' AS group_code,
        u.attrs->>'category' AS category, u.name, lower(c.span) AS pickup, upper(c.span) AS dropoff,
        c.state, c.price, c.currency,
@@ -431,7 +432,7 @@ COMMENT ON FUNCTION public.island_nye_villa_bedrooms() IS 'Public reader: villa 
 REVOKE ALL ON FUNCTION public.island_nye_villa_bedrooms() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.island_nye_villa_bedrooms() TO anon, authenticated, service_role;
 
-CREATE VIEW public.v_island_header AS
+CREATE VIEW public.v_island_header WITH (security_invoker = true) AS
 WITH latest_booking_day AS (SELECT max(observed_on) AS d FROM island.booking_event),
 stays AS (
   SELECT count(*) FILTER (WHERE change = 'booked') AS booked, count(*) FILTER (WHERE change = 'released') AS released,
@@ -497,7 +498,7 @@ SELECT 'rental_car_groups_offered_this_week', c.offered, NULL, NULL, 'car groups
 FROM cars c WHERE c.groups > 0;
 COMMENT ON VIEW public.v_island_header IS 'Island header facts, one row per key, each with as_of, method and source: stays booked on the newest snapshot day and their estimated value, people on island (night of 2026-12-31), NYE villa fill, tonight''s restaurant fill, rental car groups still offered this week.';
 
-CREATE VIEW public.v_island_changes AS
+CREATE VIEW public.v_island_changes WITH (security_invoker = true) AS
 SELECT (SELECT max(landed_at) FROM island.booking_event) AS booking_event_landed_at,
        (SELECT max(fetched_at) FROM island.calendar_read) AS calendar_read_fetched_at,
        (SELECT max(observed_at) FROM island.unit_observation) AS unit_observation_observed_at,
@@ -512,6 +513,9 @@ BEGIN
   LOOP
     EXECUTE format('REVOKE ALL ON public.%I FROM PUBLIC, anon, authenticated', v);
     EXECUTE format('GRANT SELECT ON public.%I TO anon, authenticated, service_role', v);
+    -- created invoker so view_write_guard never sees an owner-run writable view; with writes revoked it now runs as
+    -- its owner to read island.* (20261014214500 pattern)
+    EXECUTE format('ALTER VIEW public.%I RESET (security_invoker)', v);
   END LOOP;
 END
 $$;
