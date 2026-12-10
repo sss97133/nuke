@@ -17,7 +17,8 @@ it('keeps the measurement key visible and discloses the scale and coverage on de
   expect(container.querySelector('.map-legend__key')?.textContent).toBe('Color: change in measured sales, last 12 months against the 12 before · Area: recorded sale dollars, all years · updated 1 h ago');
   const method = container.querySelector<HTMLDetailsElement>('.map-legend__method')!;
   expect(method.open).toBe(false);
-  expect(method.querySelectorAll('.map-legend__swatch')).toHaveLength(9);
+  expect(method.querySelectorAll('.map-legend__swatch')).toHaveLength(10);
+  expect(method.textContent).toContain('coverage changed');
   expect(method.textContent).toContain('dollars of confirmed sales');
   expect(method.textContent).not.toContain('the strongest colors mean');
   await act(async () => method.querySelector('summary')!.click());
