@@ -3092,6 +3092,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
               makeMoves={canvasMoves}
               onFocusChange={onCanvasFocus}
               familyMoves={horizon === '1y' && !isCustomBase ? undefined : moversData?.family_moves}
+              plain={plainTiles}
               gateMin={gateMin}
               houses={houses}
               windowLabel={horizonWindowLabel}
