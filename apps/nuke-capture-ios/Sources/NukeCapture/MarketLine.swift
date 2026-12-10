@@ -343,6 +343,9 @@ struct MarketLineView: View {
     private func plot(_ pts: [PaceSeries.Point]) -> some View {
         if let g = geometry(pts) {
             let last = Double(pts.count - 1)
+            // A gutter on the right for the tick labels, so the line's latest days never run under them.
+            let gutter = Double(pts.count) * 0.08
+            let domain = -0.5...(last + 0.5 + gutter)
             VStack(spacing: 6) {
                 Chart {
                     if let si = g.settleIdx {
@@ -372,7 +375,7 @@ struct MarketLineView: View {
                         }
                     }
                 }
-                .chartXScale(domain: -0.5...(last + 0.5))
+                .chartXScale(domain: domain)
                 .chartYScale(domain: g.lo...g.hi)
                 .chartXAxis(.hidden)
                 .chartYAxis(.hidden)
@@ -392,7 +395,7 @@ struct MarketLineView: View {
                         }
                     }
                 }
-                .chartXScale(domain: -0.5...(last + 0.5))
+                .chartXScale(domain: domain)
                 .chartYScale(domain: 0...g.vmax)
                 .chartXAxis(.hidden)
                 .chartYAxis(.hidden)
@@ -404,8 +407,9 @@ struct MarketLineView: View {
                     Color.clear.contentShape(Rectangle())
                         .gesture(DragGesture(minimumDistance: 0)
                             .onChanged { v in
-                                let step = geo.size.width / CGFloat(pts.count)
-                                pin = max(0, min(pts.count - 1, Int(v.location.x / step)))
+                                let span = domain.upperBound - domain.lowerBound
+                                let x = Double(v.location.x / max(1, geo.size.width)) * span + domain.lowerBound
+                                pin = max(0, min(pts.count - 1, Int(x.rounded())))
                             }
                             .onEnded { _ in pin = nil })
                 }

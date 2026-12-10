@@ -717,6 +717,8 @@ struct ShareMoversRead: Equatable {
     var families: Int = 0
     var significant: Int = 0
     var sources: UpcomingSources? = nil
+    /// The per-window sales floor the reader tested (its min_sales), for the empty side's sentence.
+    var minSales: Int? = nil
     var brandMoves: [String: MoveTuple] = [:]
     var familyMoves: [String: MoveTuple] = [:]
     let gaining: [ShareMover]
@@ -832,6 +834,7 @@ struct ShareMoversRead: Equatable {
             families: families,
             significant: significant,
             sources: sources,
+            minSales: num(obj["min_sales"]).map { Int($0.rounded()) },
             brandMoves: parseMoves(obj["brand_moves"], isFamily: false),
             familyMoves: parseMoves(obj["family_moves"], isFamily: true),
             gaining: g,
@@ -2170,6 +2173,15 @@ enum LedgerMap {
         await VehicleIdentityMark.resolve(brand: brand, family: family, year: year, eraId: eraId)
     }
 
+    private struct WebMoverParams: Encodable { let p_limit = 5 }
+    /// The 12-month movers exactly as the web's list reads them (FamilyMovers.tsx readShareMovers('1y'): p_limit 5, the
+    /// reader's own floor and horizon).
+    static func shareMovers12m() async -> ShareMoversRead? {
+        guard let res = try? await SupabaseService.client.rpc("treemap_family_share_movers", params: WebMoverParams()).execute()
+        else { return nil }
+        return ShareMoversRead.parse(res.data)
+    }
+
     static func shareMovers(horizon: MoverHorizon) async throws -> ShareMoversRead? {
         let res = try await SupabaseService.client
             .rpc("treemap_family_share_movers", params: ShareMoverParams(p_limit: 5, p_min_sales: horizon.gateMinSales, p_horizon: horizon.rawValue))
@@ -2272,6 +2284,12 @@ struct LedgerMapView: View {
     /// The market line's range (MarketLine.swift). It zooms the line; under 1Y the tiles read plain counts, from 1Y the
     /// tile color is the like-for-like 12-month move (the web's map, #4727/#4737). Nothing compares two chosen windows.
     @State private var range: MarketRange = .y1
+    /// The 12-month lists of families outpacing and trailing the market (the web's "Compare sales activity" at 1Y+).
+    @State private var movers: ShareMoversRead?
+    @State private var moversFailed = false
+    @State private var moverRetry = 0
+    /// Where the market line ends: a drag that starts on the line reads a day, it never swipes back.
+    @State private var lineBottom: CGFloat = 0
 
     @State private var nodes: [LedgerNode] = []
     @State private var brandNodesCache: [LedgerNode] = []
@@ -2340,6 +2358,7 @@ struct LedgerMapView: View {
             if showsMarketLine {
                 MarketLineView(brand: selectedMake, familyKey: selectedMake != nil ? selectedFamilyKey : nil,
                                scopeLabel: marketLineScopeLabel, range: $range)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("ledger.screen")).maxY } action: { lineBottom = $0 }
             }
             mainContent
         }
@@ -2352,15 +2371,18 @@ struct LedgerMapView: View {
         .animation(.easeOut(duration: 0.15), value: backSwipeTranslation == 0)
         // Back by a swipe from the leading edge. A drag, not an overlay strip: a strip took the taps meant for the
         // leftmost cells (356 and 550 in Porsche did nothing), so only a drag that starts in the first 24 pt counts.
-        .simultaneousGesture(DragGesture(minimumDistance: 14)
-            .updating($backSwipeTranslation) { value, state, _ in
-                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24 else { return }
+        .coordinateSpace(.named("ledger.screen"))
+        .simultaneousGesture(DragGesture(minimumDistance: 14, coordinateSpace: .named("ledger.screen"))
+            .updating($backSwipeTranslation) { [lineBottom, showsMarketLine] value, state, _ in
+                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24,
+                      !(showsMarketLine && value.startLocation.y < lineBottom) else { return }
                 if value.translation.width > 0 && abs(value.translation.height) < value.translation.width * 0.6 {
                     state = value.translation.width
                 }
             }
             .onEnded { value in
-                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24 else { return }
+                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24,
+                      !(showsMarketLine && value.startLocation.y < lineBottom) else { return }
                 let width = value.translation.width
                 guard width > 24, abs(value.translation.height) < width * 0.6,
                       width > 72 || value.predictedEndTranslation.width > 150 else { return }
@@ -2397,6 +2419,13 @@ struct LedgerMapView: View {
             if receipt == nil {
                 receipt = await LedgerMap.refreshReceipt()
             }
+        }
+        .task(id: "\(showDetails && level == .brands && mapComparisonEnabled)|\(moverRetry)") {
+            guard showDetails, level == .brands, mapComparisonEnabled, movers == nil else { return }
+            moversFailed = false
+            let read = await LedgerMap.shareMovers12m()
+            guard !Task.isCancelled else { return }
+            if let read { movers = read } else { moversFailed = true }
         }
         .sheet(item: $inspectedNode) { node in
             nodeSheet(node)
@@ -2606,7 +2635,7 @@ struct LedgerMapView: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                             Text(comparisonScopeText).font(.caption).foregroundStyle(.secondary)
                             segmentedPill(options: LedgerMapScale.MapBasis.allCases, selection: $basis, label: \.label)
-                            if level == .brands { mapCalloutsBar }
+                            if level == .brands { mapCalloutsBar; marketMoversLists }
                         }
                     }
                     if level == .brands, let houses = receipt?.populations?.by_house, !houses.isEmpty {
@@ -3662,6 +3691,129 @@ struct LedgerMapView: View {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // MARK: - Market Movers (FamilyMovers.tsx with controls off)
+
+    /// Families whose 12-month sales ran ahead of or fell behind the market past the reader's noise test, each a way into
+    /// its family. Shown from 1Y, as on the web; no window dial, no baseline picker, no par strip.
+    @ViewBuilder private var marketMoversLists: some View {
+        if let m = movers {
+            VStack(alignment: .leading, spacing: 10) {
+                moverSide(title: "OUTPACING THE MARKET", rows: m.gaining, up: true, read: m)
+                moverSide(title: "TRAILING THE MARKET", rows: m.losing, up: false, read: m)
+            }
+        } else if moversFailed {
+            NukeLoadFailed { moverRetry += 1 }.frame(maxWidth: .infinity, minHeight: 120)
+        } else {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+        }
+    }
+
+    @ViewBuilder private func moverSide(title: String, rows: [ShareMover], up: Bool, read: ShareMoversRead) -> some View {
+        if rows.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(.caption2, design: .monospaced, weight: .semibold)).foregroundStyle(.secondary)
+                // The web's empty side: what was tested, from the reader's own counts.
+                Text("none of the \(read.candidates.formatted()) families with \(read.minSales.map { "\($0)+" } ?? "enough") sales each year \(up ? "ran ahead of" : "fell behind") the market past the reader's noise test")
+                    .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
+            }
+        } else {
+            moverColumn(title: title, rows: rows, up: up)
+        }
+    }
+
+    private func moverColumn(title: String, rows: [ShareMover], up: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(.caption2, design: .monospaced, weight: .semibold))
+                .foregroundStyle(.secondary)
+            ForEach(rows) { r in
+                Button {
+                    selectedMake = r.brand
+                    selectedFamilyKey = r.familyKey
+                    selectedFamilyName = r.family
+                    selectedModel = nil
+                    selectedYear = nil
+                } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(r.brand) \(r.family)")
+                                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                .lineLimit(1)
+                            HStack(spacing: 6) {
+                                Text("\(r.prior.formatted()) → \(r.sold.formatted()) sold")
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                if let pm = r.avgPriceMove, abs(pm) >= 0.01 {
+                                    Text("avg sale \(LedgerMapScale.pct(pm))")
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        if let bins = r.bins, !bins.isEmpty {
+                            moverMiniSparkline(bins: bins, up: up)
+                                .frame(width: 40, height: 14)
+                        }
+                        relativityDotGauge(r: r, up: up)
+                            .frame(width: 72, height: 14)
+                        Text(LedgerMapScale.pct(r.move))
+                            .font(.system(.caption, design: .monospaced).weight(.bold))
+                            .foregroundStyle(up ? .green : .red)
+                            .frame(width: 48, alignment: .trailing)
+                    }
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func moverMiniSparkline(bins: [Double], up: Bool) -> some View {
+        let maxV = max(bins.max() ?? 1.0, 1.0)
+        let half = bins.count / 2
+        return HStack(alignment: .bottom, spacing: 1) {
+            ForEach(Array(bins.enumerated()), id: \.offset) { idx, v in
+                let h = max(1, CGFloat(v / maxV) * 14)
+                Rectangle()
+                    .fill(idx >= half ? (up ? Color.green.opacity(0.75) : Color.red.opacity(0.75)) : Color.secondary.opacity(0.35))
+                    .frame(width: 1, height: h)
+            }
+        }
+    }
+
+    private func relativityDotGauge(r: ShareMover, up: Bool) -> some View {
+        GeometryReader { geo in
+            let maxLog = log(2.2)
+            let xOf: (Double) -> CGFloat = { ratio in
+                let clamped = max(-maxLog, min(maxLog, log(max(ratio, 0.05))))
+                return CGFloat((clamped + maxLog) / (2.0 * maxLog)) * geo.size.width
+            }
+            let xLo = xOf(r.lo)
+            let xHi = xOf(r.hi)
+            let xPt = xOf(r.ratio)
+            let mid = geo.size.width * 0.5
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.12))
+                    .frame(height: 1)
+                Rectangle()
+                    .fill(Color.primary.opacity(0.35))
+                    .frame(width: 1, height: 10)
+                    .offset(x: mid)
+                Rectangle()
+                    .fill((up ? Color.green : Color.red).opacity(0.45))
+                    .frame(width: max(2, xHi - xLo), height: 3)
+                    .offset(x: xLo)
+                Circle()
+                    .fill(up ? Color.green : Color.red)
+                    .frame(width: 6, height: 6)
+                    .offset(x: xPt - 3)
             }
         }
     }
