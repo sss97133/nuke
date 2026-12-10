@@ -20,6 +20,7 @@
 --
 -- USAGE (after review):  SELECT public.mecum_index_price_promote(2000);   -- repeat until it returns 0
 
+-- guardrail-allow(center-key-fk): mecum_index_price_promote_log.vehicle_id: reversal record of what the backfill wrote; it must outlive a merged or deleted vehicle so the rollback in the header can still run
 CREATE TABLE IF NOT EXISTS public.mecum_index_price_promote_log (
   vehicle_id  uuid        NOT NULL PRIMARY KEY,
   event_id    uuid        NOT NULL,

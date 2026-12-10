@@ -2,6 +2,7 @@
 -- ~1.5M vehicle pages to find ~65K candidates; the Oct-24 price backfill backup already
 -- lists exactly the vehicles whose events got a price, so drive from that instead.
 -- Reversal is the same as the parent migration (log table has every promoted row).
+-- guardrail-allow(center-key-fk): mecum_index_price_promote_queue.vehicle_id: one-off work list seeded from backup_mecum_px_v1_20261024, drained 2026-12-09 (0 open of 89,593)
 CREATE TABLE IF NOT EXISTS public.mecum_index_price_promote_queue (
   vehicle_id uuid PRIMARY KEY,
   done_at timestamptz
