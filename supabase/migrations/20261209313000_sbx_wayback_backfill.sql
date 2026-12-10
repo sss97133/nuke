@@ -5,18 +5,30 @@
 -- Revert: select cron.unschedule('sbx-wayback-batch'); drop table public.sbx_wayback_targets;
 --         (vehicles/episodes written stay: additive ingestion, fill-only on existing vehicles)
 
+-- The vehicle FK takes a short lock on public.vehicles; wait at most 5 s for it.
+set lock_timeout = '5s';
+set statement_timeout = '60s';
+
 create table if not exists public.sbx_wayback_targets (
   listing_id      integer primary key,
   listing_url     text not null,
   captures        text[] not null,          -- "<timestamp> <original url>", newest first
   status          text not null default 'pending' check (status in ('pending', 'done', 'no_listing', 'failed')),
   attempts        integer not null default 0,
-  vehicle_id      uuid,
+  vehicle_id      uuid references public.vehicles (id) on delete set null,
   result          jsonb,
   discovered_from text,
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now()
 );
+-- The table was created on prod before the FK was written here; add it where it is missing (331 rows, 0 orphans on 2026-12-10).
+do $fk$
+begin
+  if not exists (select 1 from pg_constraint where conrelid = 'public.sbx_wayback_targets'::regclass and contype = 'f') then
+    alter table public.sbx_wayback_targets
+      add constraint sbx_wayback_targets_vehicle_id_fkey foreign key (vehicle_id) references public.vehicles (id) on delete set null;
+  end if;
+end $fk$;
 comment on table public.sbx_wayback_targets is 'SBX listing pages to read from the Wayback Machine (extract-sbx-wayback).';
 alter table public.sbx_wayback_targets enable row level security;
 
