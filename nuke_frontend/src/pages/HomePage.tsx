@@ -1524,7 +1524,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     return () => { live = false; };
   }, [requestedHorizon, requestedBaseline]);
   // A custom base arrives raw (the relativity strip paces it); the venue baseline is put on the recent window's pace.
-  const venuePace = isCustomBase && baselineHorizon !== 'prior' ? paceFactor(horizon, baselineHorizon) : 1;
+  const venuePace = isCustomBase ? paceFactor(horizon, baselineHorizon as Exclude<MoverHorizon, 'upcoming'>) : 1;
   const venue = moversData && moversData.bat.sold_prior_12m > 0
     ? { sold: moversData.bat.sold_12m, prior: moversData.bat.sold_prior_12m * venuePace,
         move: moversData.bat.sold_12m / (moversData.bat.sold_prior_12m * venuePace) - 1 }

@@ -19,7 +19,7 @@ describe('custom base is read at its pace', () => {
     const combined = combineShareMovers(movers(840, 63), movers(235_397, 23_519), '1w', '5y');
     const p = combined.brand_moves!.Porsche;
     expect(p.sold_prior_12m).toBe(Math.round(23_519 * 7 / 1825)); // 90 a week at the 5-year pace
-    const move = relativeMove(p, null, false, 2);
+    const move = relativeMove({ count: p.sold_12m + p.sold_prior_12m, sold_12m: p.sold_12m, sold_prior_12m: p.sold_prior_12m }, null, false, 2);
     expect(move.kind).toBe('move');
     if (move.kind === 'move') expect(move.raw).toBeGreaterThan(-0.5);
     expect(combined.bat.sold_prior_12m).toBe(235_397); // raw: the relativity strip paces it
