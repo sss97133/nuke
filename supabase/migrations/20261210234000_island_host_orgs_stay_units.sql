@@ -12,8 +12,8 @@
 --      its listings).
 --    - island.unit_property(unit_id, property_id): the listings a stay unit reads, resolved from (host, URL) by the
 --      writer, never built from strings at read time.
---    - island.unit_villa(unit_id): the villa fold, one row per stay unit, stored by the writer: matched (by villa key
---      or by the one villa its listings' current listing_villa edges name), ambiguous (several) or unmatched.
+--    - island.unit_villa(unit_id): the villa fold, one row per stay unit, stored by the writer: matched (by villa key, through the
+--      villa supersede chain, or by the one villa its listings' current listing_villa edges name), ambiguous (several) or unmatched.
 --    - island.booking_event.unit_id -> island.unit, set from unit_key by a BEFORE INSERT trigger and backfilled by
 --      the edge writer.
 --    The feed's villa_id falls back to the stored fold, with the match status appended as villa_match.
@@ -204,7 +204,7 @@ BEGIN
   -- villa fold for the units in the payload
   INSERT INTO island.unit_villa AS t (unit_id, villa_id, status, method, n_properties, n_villas, computed_at)
   SELECT u.id,
-         CASE WHEN vk.id IS NOT NULL THEN vk.id WHEN f.n_villas = 1 THEN f.one_villa END,
+         CASE WHEN vk.id IS NOT NULL THEN island.villa_current(vk.id) WHEN f.n_villas = 1 THEN f.one_villa END,
          CASE WHEN vk.id IS NOT NULL OR f.n_villas = 1 THEN 'matched' WHEN f.n_villas > 1 THEN 'ambiguous' ELSE 'unmatched' END,
          CASE WHEN vk.id IS NOT NULL THEN 'unit_key' WHEN f.n_villas = 1 THEN 'listing_villa' END,
          f.n_properties, CASE WHEN vk.id IS NOT NULL THEN 1 ELSE f.n_villas END, now()
