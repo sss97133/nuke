@@ -110,9 +110,9 @@ const dayLabel = (d: string, withYear = false) => {
   return t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
 };
 
-const H_LINE = 150;
-const H_VOL = 36;
 const GAP = 6;
+/** Plot heights: a phone keeps the map in reach under the line. */
+const heights = (width: number) => (width < 520 ? { H_LINE: 96, H_VOL: 24 } : { H_LINE: 150, H_VOL: 36 });
 
 export default function MarketLine({ brand, familyKey, scopeLabel, range, onRange }: {
   brand: string | null; familyKey: string | null; scopeLabel: string; range: MarketRange; onRange: (r: MarketRange) => void;
@@ -132,6 +132,7 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
   useEffect(() => setPin(null), [range, brand, familyKey, measure]);
 
   const pts = useMemo(() => (data ? visiblePoints(data, range) : []), [data, range]);
+  const { H_LINE, H_VOL } = heights(width);
   const val = useCallback((p: PacePoint) => (measure === 'usd' ? p.paceUsd : p.paceN), [measure]);
   const vol = useCallback((p: PacePoint) => (measure === 'usd' ? p.usd : p.n), [measure]);
   const geo = useMemo(() => {
@@ -154,7 +155,7 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
     });
     const settleIdx = data?.settlingFrom ? pts.findIndex((p) => p.day >= data.settlingFrom!) : -1;
     return { lo, hi, vmax, step, x, y, path, settleIdx };
-  }, [pts, val, vol, width, data?.settlingFrom]);
+  }, [pts, val, vol, width, data?.settlingFrom, H_LINE]);
 
   const indexAt = useCallback((clientX: number) => {
     const el = boxRef.current;
