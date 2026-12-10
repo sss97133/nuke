@@ -39,6 +39,7 @@ import { postFromFlight } from "./rscPost.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import { extractStructuredLotFacets, indexLot, parseSaleFacet, priorSaleFacet, saleDay, summarizePriorSale, termName, type IndexLot } from "./indexLot.ts";
 import { fillOnlyIdentity, landedStatus, vinConflictHolder } from "./identityFill.ts";
+import { readSale, salesInWindow } from "./saleRoster.ts";
 import { patchForLiveRow, vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("extract-mecum");
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
@@ -1776,6 +1777,35 @@ Deno.serve(async (req) => {
     // Re-reads are scheduled here: weekly inside 30 days of the run day, daily inside 7, and once the day after.
     // A lot that leaves the roster before its run day gets metadata.withdrawn_at on its event. One source_census row per
     // run records the stated size of every sale, keyed by the same sale_key the events carry.
+    // ── Sale roster: every lot of each recent and coming sale, its lot type and Mecum's stated result ─────────────
+    // For the coverage fold (mv_sale_event_coverage, 20261210071100): sales whose last day is within since_days before
+    // and until_days after now, read whole (readSale refuses a sale it cannot read in full), written through
+    // record_sale_event_roster. Daily, job mecum-sale-roster.
+    if (action === "sale_roster") {
+      const readAt = new Date().toISOString();
+      const now = Math.floor(Date.now() / 1000);
+      const since = Math.min(Math.max(Number(body.since_days ?? 120), 0), 800);
+      const until = Math.min(Math.max(Number(body.until_days ?? 60), 0), 400);
+      const facetRes = await algolia("hitsPerPage=0&facets=" + encodeURIComponent('["taxonomies.auction_tax.name"]') + "&maxValuesPerFacet=1000");
+      const facet: Record<string, number> = facetRes.facets?.["taxonomies.auction_tax.name"] ?? {};
+      const sales = salesInWindow(facet, now - since * 86400, now + until * 86400);
+      const report: Record<string, unknown>[] = [];
+      for (const sale of sales) {
+        const r = await readSale(algolia, sale.value, sale.count, readAt);
+        if (r.refused || !r.event) { report.push({ sale: sale.value.split("|")[0], stated: sale.count, read: r.read, refused: r.refused }); continue; }
+        let updated = 0, inserted = 0;
+        for (let i = 0; i < r.lots.length; i += 2000) {
+          const { data, error } = await supabase.rpc("record_sale_event_roster", {
+            p_source_slug: "mecum", p_method: "mecum_algolia_live", p_events: [r.event], p_lots: r.lots.slice(i, i + 2000),
+          });
+          if (error) throw new Error(`record_sale_event_roster ${r.event.sale_event_key}: ${error.message}`);
+          updated += Number(data?.lots_updated ?? 0); inserted += Number(data?.lots_inserted ?? 0);
+        }
+        report.push({ sale: r.event.sale_event_key, stated: sale.count, read: r.read, sold: r.lots.filter((l) => l.roster_result === "sold").length, updated, inserted });
+      }
+      return okJson({ success: true, read_at: readAt, sales: report });
+    }
+
     if (action === "enumerate_upcoming") {
       const startedAt = new Date();
       const nowEpoch = Math.floor(startedAt.getTime() / 1000);
