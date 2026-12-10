@@ -7,7 +7,7 @@
 --   views                 = price facts every reader uses: sale price only from non-voided sale events,
 --                           the high bid as its own figure, availability from the log
 -- Schema only plus seed rule rows. NO backfill of existing vehicles or events here: a versioned producer with
--- a backup and revert follows, and needs the owner's go-ahead. Down: 20261209286000_auction_platform_state_model_down.sql
+-- a backup and revert follows, and needs the owner's go-ahead. Down: supabase/rollbacks/20261209286000_auction_platform_state_model_down.sql
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -243,6 +243,8 @@ ALTER TABLE public.auction_recheck_requests ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.auction_recheck_requests FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.auction_recheck_requests TO service_role;
 
+-- guardrail-allow(center-key-fk): vehicle_sale_events.vehicle_id: FK vehicle_sale_events_vehicle_fk is added below, NOT VALID with lock retries
+-- guardrail-allow(center-key-fk): vehicle_market_state_log.vehicle_id: FK vehicle_market_state_log_vehicle_fk is added below, NOT VALID with lock retries
 -- 7. Foreign keys to the two hot tables, added NOT VALID with short lock waits and retries (the new tables are empty,
 -- so validating is instant; vehicles and auction_events take writes all day and a blocking DDL lock is not acceptable).
 DO $fk$
