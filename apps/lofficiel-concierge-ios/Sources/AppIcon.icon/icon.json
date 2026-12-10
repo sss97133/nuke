@@ -1,0 +1,34 @@
+{
+  "fill": {
+    "linear-gradient": [
+      "extended-srgb:0.10196,0.55294,0.64706,1.00000",
+      "extended-srgb:0.01176,0.07059,0.15686,1.00000"
+    ]
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "ball.svg",
+          "name": "ball"
+        }
+      ],
+      "lighting": "individual",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.35
+      },
+      "specular": true,
+      "translucency": {
+        "enabled": true,
+        "value": 0.9
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "iOS"
+    ]
+  }
+}

@@ -8,28 +8,36 @@ enum WhatsNew {
     static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev"
 
     static let changes: [(glyph: String, title: String, detail: String)] = [
-        ("map", "The island is the front page",
-         "Every villa, restaurant and tonight's events are pins on one map. Pins group when zoomed out; tap a group to open it up, tap a pin for its page."),
-        ("circle.lefthalf.filled", "Pins show tonight",
-         "Red: taken or full tonight. Green: free or open. Orange: the restaurant takes requests only. Grey: no calendar we read covers tonight."),
+        ("circle", "St Barth",
+         "The app is now St Barth. The glass ball top left is its mark: tap it for this page."),
+        ("checkmark.circle.fill", "Bookings: booked first",
+         "The drawer opens on stays newly booked, newest first. Stays that came free again are under Freed."),
+        ("moon.stars", "Tonight, with times",
+         "Tonight's parties and events with their start time (All day when the source gives only the date), then each restaurant's tables against its usual night, then island notices (water, power)."),
+        ("map", "The island, framed",
+         "The map opens on St Barth itself, in the plain map. The globe mark switches to satellite."),
+        ("hand.tap", "Every mark answers",
+         "Each button at the top and each filter now opens on the first tap."),
         ("rectangle.3.group", "The island's numbers, live",
-         "The glass bar at the top: stays booked since the last calendar read and their value, New Year's Eve villa fill, tables taken tonight, people on the island New Year's Eve. The app checks for new readings every minute. Tap any number for what it means, where it comes from and when it was read. Estimates are marked ≈."),
-        ("list.bullet.rectangle", "Latest bookings",
-         "Pull up the drawer: each new stay with area, bedrooms, dates and its estimated value. Tap one to open the villa."),
+         "Stays booked since the last calendar read and their value, villas taken on New Year's Eve, tables taken tonight, people on the island on New Year's Eve. Checked every minute; tap any number for what it means, its source and when it was read. Estimates are marked ≈."),
         ("house", "Villa pages",
-         "Next nights as squares, every agency's rate side by side with the spread, who lists it, its booking history, and the nearest dining and events."),
-        ("moon.stars", "Tonight",
-         "Parties and events, and each restaurant's tables tonight against its own usual night. Request-only restaurants are marked."),
-        ("hand.tap", "Request in one tap",
-         "Every page has Request. It goes to the house straight away and shows its status here, in the tray at the top. Nothing is booked or paid until you confirm with the house."),
-        ("books.vertical", "The reading room",
-         "Still one tap away (the books mark) and always comes back to the map."),
+         "Next nights as squares, each agency's rate side by side with the spread, who lists it, its booking history, nearby dining and events, and Request."),
+        ("hand.raised", "Request in one tap",
+         "Request goes to the house at once and shows its status in the tray. Nothing is booked or paid until you confirm with the house."),
     ]
 
-    /// Items waiting on the owner. Plain words; nothing here is a question we could answer ourselves.
-    /// Empty: the only open item (the Distribution certificate) is settled by this build reaching the phone.
-    static let waiting: [(glyph: String, title: String, detail: String)] = [
-]
+    /// What is still landing, in plain words, so an empty corner reads as "not yet", not "broken".
+    static let landing: [(glyph: String, title: String, detail: String)] = [
+        ("dollarsign.circle", "Booking values",
+         "Only stays seen on the newest calendar read carry a value so far; older ones show a dash."),
+        ("fork.knife", "Restaurant tables",
+         "17 restaurants publish their tables online and are read daily at 16:00; the rest show grey until they do."),
+        ("car", "Rental cars", "Read daily; not on the map yet."),
+        ("sailboat", "Yachts and the harbour", "Not read yet."),
+    ]
+
+    /// Items waiting on the owner. Empty: nothing here needs him.
+    static let waiting: [(glyph: String, title: String, detail: String)] = []
 }
 
 struct WhatsNewSheet: View {
@@ -48,6 +56,17 @@ struct WhatsNewSheet: View {
                         .padding(.vertical, 4)
                     }
                 } header: { Text("In this build") }
+                Section {
+                    ForEach(WhatsNew.landing, id: \.title) { w in
+                        Label {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(w.title).font(.headline)
+                                Text(w.detail).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: w.glyph).foregroundStyle(.secondary) }
+                        .padding(.vertical, 4)
+                    }
+                } header: { Text("Still landing") }
                 if !WhatsNew.waiting.isEmpty {
                     Section {
                         ForEach(WhatsNew.waiting, id: \.title) { w in

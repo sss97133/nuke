@@ -17,6 +17,7 @@ final class IslandProofTests: XCTestCase {
         continueAfterFailure = true
         app = XCUIApplication()
         app.launchEnvironment["LOFFICIEL_UITEST"] = "1"
+        app.launchArguments += ["-mapImagery", "NO"]   // the default map, not a toggle left on by an earlier run
     }
 
     func shot(_ name: String) {
@@ -170,15 +171,9 @@ final class IslandProofTests: XCTestCase {
             news.tap(); sleep(1)
         }
         shot("15-whats-new"); close()
-        app.buttons["hub.library"].tap(); sleep(3); shot("16-reading-room")
-        // The exit path: the shelf's close returns to the island.
-        let x = app.buttons["Close"].firstMatch
-        if x.waitForExistence(timeout: 5) { x.tap() } else {
-            let xm = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'close' OR identifier == 'xmark'")).firstMatch
-            if xm.exists { xm.tap() }
-        }
-        sleep(2)
-        XCTAssertTrue(app.buttons["hub.library"].waitForExistence(timeout: 5), "reading room did not return to the island")
+        // Brand-neutral build: the reading room is gated off, so its mark must be absent.
+        XCTAssertFalse(app.buttons["hub.library"].exists, "reading room mark shows in a brand-neutral build")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Freed'")).firstMatch.tap(); sleep(1); shot("16-feed-freed")
         shot("17-back-on-island")
     }
 

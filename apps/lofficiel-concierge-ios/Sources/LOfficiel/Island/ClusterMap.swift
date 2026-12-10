@@ -19,6 +19,29 @@ final class PinAnnotation: NSObject, MKAnnotation {
     }
 }
 
+/// Frames the island once, the first time the map has a size: the land fills the band between
+/// the glass header (top) and the drawer (bottom), not the whole screen with its outer islets.
+final class IslandFramedMap: MKMapView {
+    private var framed = false
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard !framed, bounds.width > 0, bounds.height > 0 else { return }
+        framed = true
+        // Fit the land's width to the screen (10% air), then move the camera so the land sits
+        // in the band between the glass header and the drawer rather than at screen centre.
+        let land = ClusterMap.landRegion
+        let lonSpan = land.span.longitudeDelta * 1.10
+        let degPerPt = lonSpan / Double(bounds.width)
+        let top = min(320, bounds.height * 0.36), bottom = min(270, bounds.height * 0.3)
+        let bandMid = (Double(top) + Double(bounds.height - bottom)) / 2
+        let shiftPt = bandMid - Double(bounds.height) / 2          // + = land sits below screen centre
+        let center = CLLocationCoordinate2D(latitude: land.center.latitude + shiftPt * degPerPt,
+                                            longitude: land.center.longitude)
+        setRegion(MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: 0.001, longitudeDelta: lonSpan)),
+                  animated: false)
+    }
+}
+
 struct ClusterMap: UIViewRepresentable {
     let pins: [IslandPin]
     var imagery: Bool = false
@@ -31,14 +54,22 @@ struct ClusterMap: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(onSelect: onSelect) }
 
+    /// St Barth's land, coast to coast (Colombier to Toiny, Flamands to Grand Cul-de-Sac).
+    static let landRegion = MKCoordinateRegion(
+        center: CLLocationCoordinate2D(latitude: 17.9015, longitude: -62.834),
+        span: MKCoordinateSpan(latitudeDelta: 0.067, longitudeDelta: 0.088))
+
     func makeUIView(context: Context) -> MKMapView {
-        let map = MKMapView(frame: .zero)
+        let map = IslandFramedMap(frame: .zero)
         map.delegate = context.coordinator
         map.pointOfInterestFilter = .excludingAll
         map.showsCompass = false
         map.showsScale = false
         map.isRotateEnabled = false
         map.setRegion(Self.island, animated: false)
+        map.setCameraBoundary(MKMapView.CameraBoundary(coordinateRegion: MKCoordinateRegion(
+            center: Self.island.center, span: MKCoordinateSpan(latitudeDelta: 0.6, longitudeDelta: 0.6))), animated: false)
+        map.setCameraZoomRange(MKMapView.CameraZoomRange(maxCenterCoordinateDistance: 150_000), animated: false)
         map.register(PinMarkerView.self, forAnnotationViewWithReuseIdentifier: MKMapViewDefaultAnnotationViewReuseIdentifier)
         map.register(ClusterMarkerView.self, forAnnotationViewWithReuseIdentifier: MKMapViewDefaultClusterAnnotationViewReuseIdentifier)
         map.accessibilityIdentifier = "island.map"

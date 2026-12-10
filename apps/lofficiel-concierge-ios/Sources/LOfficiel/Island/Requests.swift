@@ -63,8 +63,8 @@ final class RequestStore {
     private(set) var refreshError: String?
     private let key = "island.requests.v1"
 
-    /// The device identity the house already keys requests on (MagazineService.clientId).
-    var clientId: UUID { UUID(uuidString: MagazineService.clientId) ?? UUID() }
+    /// The device identity the house already keys requests on.
+    var clientId: UUID { UUID(uuidString: DeviceID.value) ?? UUID() }
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: key),

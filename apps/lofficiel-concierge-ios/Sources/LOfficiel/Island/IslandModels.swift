@@ -129,6 +129,9 @@ struct TonightEvent: Identifiable, Hashable, Codable {
     let lat: Double?
     let lon: Double?
     let orgId: String?
+    /// Source tags, e.g. utility_outage for island-wide water/power notices.
+    var fits: [String]? = nil
+    var isNotice: Bool { fits?.contains("utility_outage") ?? false }
 }
 
 struct VenueNight: Identifiable, Hashable, Codable {

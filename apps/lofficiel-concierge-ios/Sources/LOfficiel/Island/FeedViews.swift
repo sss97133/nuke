@@ -7,6 +7,13 @@ struct BookingFeed: View {
     let pins: [IslandPin]
     let failure: String?
     let onOpen: (BookingCard) -> Void
+    @State private var freed = false
+
+    /// Booked stays by default, newest sighting first; freed stays on their own filter.
+    private var shown: [BookingCard] {
+        cards.filter { ($0.change == "released") == freed }
+             .sorted { ($0.observedAt ?? .distantPast) > ($1.observedAt ?? .distantPast) }
+    }
 
     var body: some View {
         if cards.isEmpty {
@@ -18,7 +25,14 @@ struct BookingFeed: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    ForEach(cards) { c in BookingCardView(card: c, onOpen: { onOpen(c) }) }
+                    let booked = cards.filter { $0.change != "released" }.count
+                    Picker("", selection: $freed) {
+                        Text("Booked \(booked)").tag(false)
+                        Text("Freed \(cards.count - booked)").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("feed.change")
+                    ForEach(shown) { c in BookingCardView(card: c, onOpen: { onOpen(c) }) }
                 }
                 .padding(.horizontal, 12).padding(.bottom, 24)
             }
@@ -44,7 +58,7 @@ struct BookingCardView: View {
         HStack(alignment: .center, spacing: 12) {
             Button(action: { Haptics.touch(); onOpen() }) {
                 HStack(spacing: 12) {
-                    Image(systemName: card.change == "released" ? "calendar.badge.minus" : "calendar.badge.checkmark")
+                    Image(systemName: card.change == "released" ? "circle.dashed" : "checkmark.circle.fill")
                         .font(.title3)
                         .foregroundStyle(card.change == "released" ? Color.secondary : Color.lofficielRed)
                         .frame(width: 28)
@@ -106,12 +120,13 @@ struct TonightList: View {
                                    description: Text("Restaurant tables are read at 16:00; parties as they are announced."))
         } else {
             List {
-                if !live.tonight.isEmpty || !events.isEmpty {
+                let parties = live.tonight.filter { !$0.isNotice }
+                if !parties.isEmpty || !events.isEmpty {
                     Section("Parties and events") {
-                        ForEach(live.tonight) { e in
+                        ForEach(parties) { e in
                             Button { open(event: e) } label: { EventRow(event: e) }.buttonStyle(.plain)
                         }
-                        ForEach(events.filter { p in !live.tonight.contains { $0.id == p.id } }) { p in
+                        ForEach(events.filter { p in !live.tonight.contains { "pulse:\($0.id)" == p.id } }) { p in
                             Button { onOpen(p) } label: {
                                 Label(p.name, systemImage: "sparkles")
                             }.buttonStyle(.plain)
@@ -132,6 +147,18 @@ struct TonightList: View {
                         Text("Tables tonight")
                     } footer: {
                         Text("Share of each restaurant's published tables taken tonight, against its own usual night. Read at 16:00 from the booking pages; request-only venues publish no free tables.")
+                    }
+                }
+                let notices = live.tonight.filter(\.isNotice)
+                if !notices.isEmpty {
+                    Section {
+                        ForEach(notices) { e in
+                            Button { open(event: e) } label: { EventRow(event: e) }.buttonStyle(.plain)
+                        }
+                    } header: {
+                        Text("Island notices")
+                    } footer: {
+                        Text("Water and power notices as the utilities publish them.")
                     }
                 }
             }

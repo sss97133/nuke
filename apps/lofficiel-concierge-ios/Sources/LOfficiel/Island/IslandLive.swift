@@ -160,11 +160,12 @@ struct PulseRow: Codable {
     let area: String?
     let lat: Double?
     let lon: Double?
+    let fits: [String]?
 
     var event: TonightEvent {
         TonightEvent(id: id, headline: headline, note: note, startsAt: LooseDate.parse(starts_at),
                      endsAt: LooseDate.parse(ends_at), source: source, venue: venue, area: area,
-                     lat: lat, lon: lon, orgId: org_id)
+                     lat: lat, lon: lon, orgId: org_id, fits: fits)
     }
 }
 
@@ -329,7 +330,7 @@ final class IslandLive {
     func refreshTonight() async {
         // The view holds tonight's window (running now, starting before 06:00 tomorrow island time).
         if let rows = await fetch("pulse", IslandEndpoint.pulse, [
-            .init(name: "select", value: "id,org_id,headline,note,venue,area,starts_at,ends_at,source"),
+            .init(name: "select", value: "id,org_id,headline,note,venue,area,starts_at,ends_at,source,fits"),
             .init(name: "order", value: "starts_at.asc"),
             .init(name: "limit", value: "200")], as: PulseRow.self) {
             tonight = rows.map(\.event)

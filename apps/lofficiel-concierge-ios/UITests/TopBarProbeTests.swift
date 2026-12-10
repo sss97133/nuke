@@ -5,6 +5,7 @@ final class TopBarProbeTests: XCTestCase {
     func testTopBarAndFilters() {
         let app = XCUIApplication()
         app.launchEnvironment["LOFFICIEL_UITEST"] = "1"
+        app.launchArguments += ["-mapImagery", "NO"]
         app.launch(); sleep(8)
         let dir = ProcessInfo.processInfo.environment["PROOF_DIR"].map { URL(fileURLWithPath: $0) }
         func shot(_ n: String) { if let d = dir { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); try? XCUIScreen.main.screenshot().pngRepresentation.write(to: d.appendingPathComponent("\(n).png")) } }
@@ -18,7 +19,6 @@ final class TopBarProbeTests: XCTestCase {
         app.buttons["filter.restaurant"].tap(); sleep(2); shot("p3-filter-restaurants")
         print("PROBE filter villa pins after restaurant filter=\(app.descendants(matching: .any).matching(identifier: "pin.villa").count)")
         app.buttons["filter.restaurant"].tap(); sleep(1)
-        app.buttons["hub.library"].tap(); sleep(3)
-        print("PROBE library opened=\(!app.buttons["hub.library"].isHittable)"); shot("p4-library")
+        app.buttons["hub.imagery"].tap(); sleep(3); shot("p4-satellite"); app.buttons["hub.imagery"].tap()
     }
 }

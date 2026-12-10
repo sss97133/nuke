@@ -44,26 +44,11 @@ struct HubView: View {
                 topBar
                 IslandHeader(live: live)
                 kindFilter
+                if live.pins.isEmpty { pinsChip }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
 
-            if live.pins.isEmpty {
-                VStack(spacing: 10) {
-                    if let reason = live.failures["pins"] {
-                        Image(systemName: "wifi.exclamationmark").font(.title2)
-                        Text("The island didn't answer.").font(.headline)
-                        Text(reason).font(.caption).foregroundStyle(.secondary)
-                        Button("Try again") { Task { await live.refreshAll() } }.buttonStyle(.glass)
-                    } else {
-                        ProgressView()
-                        Text("Loading the island…").font(.subheadline)
-                    }
-                }
-                .padding(20)
-                .glassEffect(.regular, in: .rect(cornerRadius: 20))
-                .frame(maxHeight: .infinity)
-            }
         }
         .overlay(alignment: .bottom) { drawerView }
         .sheet(item: $opened) { pin in
@@ -104,20 +89,53 @@ struct HubView: View {
     private var topBar: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
-                Text("St Barth")
-                    .font(.didot(22, relativeTo: .title2))
-                    .padding(.horizontal, 14).frame(height: 40)
-                    .glassEffect(.regular, in: .capsule)
+                logoBall
                 Spacer()
-                iconButton("books.vertical", id: "hub.library", label: "Reading room") { showLibrary = true }
+                if Brand.magazineEnabled {
+                    iconButton("books.vertical", id: "hub.library", label: "Reading room") { showLibrary = true }
+                }
                 iconButton(imagery ? "map" : "globe.americas.fill", id: "hub.imagery",
                            label: imagery ? "Plain map" : "Satellite") { imagery.toggle() }
                 iconButton("tray", id: "hub.requests", label: "Requests",
                            badge: requests.requests.filter { !RequestLadder.isClosed($0.status) }.count) { showTray = true }
-                iconButton("sparkle", id: "hub.whatsnew", label: "What's new",
-                           badge: whatsNewSeen == WhatsNew.build ? 0 : 1) { showNews = true }
             }
         }
+    }
+
+    /// Pins not here yet: a small chip, never a card over the sources that did load.
+    private var pinsChip: some View {
+        Button { Task { await live.refreshAll() } } label: {
+            HStack(spacing: 6) {
+                if live.failures["pins"] != nil {
+                    Image(systemName: "arrow.clockwise")
+                    Text("Map pins didn't load · tap to retry")
+                } else {
+                    ProgressView().controlSize(.mini)
+                    Text("Loading map pins…")
+                }
+            }
+            .font(.caption.weight(.medium))
+        }
+        .buttonStyle(.glass)
+        .tint(.primary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("hub.pins.status")
+    }
+
+    /// The mark: a clear system-glass ball, nothing drawn on it. Opens What's new.
+    private var logoBall: some View {
+        Button { Haptics.touch(); showNews = true } label: {
+            Color.clear.frame(width: 26, height: 26)
+                .overlay(alignment: .topTrailing) {
+                    if whatsNewSeen != WhatsNew.build {
+                        Circle().fill(Color.lofficielRed).frame(width: 9, height: 9).offset(x: 9, y: -9)
+                    }
+                }
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .accessibilityLabel("St Barth · What's new")
+        .accessibilityIdentifier("hub.whatsnew")
     }
 
     private func iconButton(_ glyph: String, id: String, label: String, badge: Int = 0,
@@ -276,7 +294,7 @@ enum HeaderDatums {
         if let s = f["stays_booked_since_snapshot"] {
             let v = f["stays_booked_value"]
             out.append(Datum(
-                key: "header.stays_booked", label: "new stays booked",
+                key: "header.stays_booked", label: s.value == 1 ? "new stay booked" : "new stays booked",
                 value: Fmt.count(s.value),
                 definition: "Villa stays that turned from free to taken on the public calendars between the last two daily reads. "
                     + (v.map { "Together they are worth about \(Fmt.usd($0.value)) at the agencies' published rates. That value is an estimate: the real price is agreed privately." } ?? ""),
