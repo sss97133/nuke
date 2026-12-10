@@ -187,22 +187,26 @@ struct UnitDossier: View {
     // ─── Restaurant ─────────────────────────────────────────────────────────
 
     @ViewBuilder private var restaurantSections: some View {
-        let night = live.venues.first { $0.unitId == pin.id }
+        let night = live.venues.first { ($0.orgId != nil && $0.orgId == pin.orgId) || $0.unitId == pin.id }
         SectionCard(title: "Tonight") {
             VStack(spacing: 10) {
-                if pin.state == .requestOnly {
+                if night?.requestOnly == true || pin.state == .requestOnly {
                     Text("This restaurant takes requests only. The Request below goes to the house, who asks the restaurant.")
                         .font(.callout)
                 }
-                if let m = pin.metric {
-                    DatumRow(datum: Datum(key: "venue.fill", label: "covers taken tonight", value: Fmt.pct(m),
-                                          definition: "Share of tonight's online-bookable covers already taken at \(displayName).",
+                if night == nil {
+                    Text("No booking page read for tonight. The house can still ask.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if let m = night?.coversFill ?? pin.metric {
+                    DatumRow(datum: Datum(key: "venue.fill", label: "tables taken tonight", value: Fmt.pct(m),
+                                          definition: "Share of the tables \(displayName) publishes online for tonight that are already taken.",
                                           cite: "restaurant covers snapshot (\(night?.platform ?? "booking page"))",
                                           asOf: night?.observedAt ?? pin.asOf, isEstimate: false))
                 }
                 if let b = night?.baselineFill {
                     DatumRow(datum: Datum(key: "venue.baseline", label: "usual for this restaurant", value: Fmt.pct(b),
-                                          definition: "Average share of covers taken on nights well ahead of the booking horizon, for this restaurant. Tonight is compared with it, not with other restaurants.",
+                                          definition: "Average share of tables taken on quiet nights well ahead (a March window read the same day), for this restaurant. Tonight is compared with it, not with other restaurants.",
                                           cite: "restaurant covers baseline (same booking page)", asOf: night?.observedAt, isEstimate: false))
                 }
             }

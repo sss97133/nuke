@@ -135,6 +135,7 @@ struct VenueNight: Identifiable, Hashable, Codable {
     var id: String { venue + (date ?? "") + (shift ?? "") }
     let venue: String
     let unitId: String?
+    let orgId: String?
     let date: String?
     let shift: String?
     let status: String?

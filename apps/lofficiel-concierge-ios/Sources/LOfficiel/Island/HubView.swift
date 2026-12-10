@@ -307,8 +307,11 @@ enum HeaderDatums {
         }
         if let p = f["people_on_island"] {
             let range = (p.low != nil && p.high != nil) ? " The range is \(Fmt.count(p.low))–\(Fmt.count(p.high))." : ""
+            // The counter is for one named night ("night of YYYY-MM-DD" in its method).
+            let night = p.method.flatMap { m in m.range(of: #"night of (\d{4}-\d{2}-\d{2})"#, options: .regularExpression).map { String(m[$0].suffix(10)) } }
+            let nightWords = night.flatMap { LooseDate.parse($0) }.map { " on \(Fmt.day($0))" } ?? ""
             out.append(Datum(
-                key: "header.people", label: "people on the island (estimate)",
+                key: "header.people", label: "people on the island\(nightWords) (estimate)",
                 value: Fmt.count(p.value),
                 definition: "Residents, seasonal workers and visitors in villas, hotels and on boats, added up from their sources. It is an estimate, not a count." + range,
                 cite: p.source ?? "INSEE, CPS, villa and hotel calendars, harbour capacity", asOf: p.asOf, isEstimate: true, method: p.method))

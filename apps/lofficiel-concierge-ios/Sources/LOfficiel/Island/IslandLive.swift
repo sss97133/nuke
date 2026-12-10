@@ -1,8 +1,9 @@
 // IslandLive.swift — one store for the island's live state.
 //
 // Reads the public island views with PostgREST, keeps the last good answer on
-// disk so the hub opens instantly with no signal, and subscribes to Realtime on
-// the base tables as change signals (refetching the view on a change). The
+// disk so the hub opens instantly with no signal, and polls v_island_changes
+// (one row: the newest timestamp of each island ledger) every minute while the
+// app is open, refetching only the sets whose ledger moved. The
 // daily jobs write villa calendars and booking values at 05:15 island time and
 // restaurant covers at 16:00, so "live" here means: show every number with its
 // as-of, swap it the moment a new row lands, and never animate an old number as
@@ -22,8 +23,9 @@ enum IslandEndpoint {
     static let venueNight = "v_venue_night"
     static let pulse = "concierge_pulse"
     static let bookingHistory = "v_island_booking_feed"
-    /// Base tables used only as change signals.
-    static let realtimeTables = ["booking_event", "availability_observation", "concierge_pulse"]
+    /// One row: newest timestamp per island ledger. Polled as the change signal
+    /// (the island tables are not in the Realtime publication).
+    static let changes = "v_island_changes"
 }
 
 enum LooseDate {
@@ -54,6 +56,18 @@ enum LooseDate {
         return pg.date(from: fixed) ?? pgShort.date(from: fixed) ?? isoFrac.date(from: fixed.replacingOccurrences(of: " ", with: "T"))
     }
     static func dayString(_ d: Date) -> String { day.string(from: d) }
+}
+
+/// An id PostgREST may send as a number (bigint) or a string (uuid, text).
+struct LooseID: Codable, Hashable {
+    let value: String
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) { value = s }
+        else if let i = try? c.decode(Int64.self) { value = String(i) }
+        else { value = String(try c.decode(Double.self)) }
+    }
+    func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(value) }
 }
 
 /// Decodes a number whether PostgREST sends it as a JSON number or a string (numeric).
@@ -94,7 +108,7 @@ struct PinRow: Codable {
 }
 
 struct FeedRow: Codable {
-    let event_id: String
+    let event_id: LooseID
     let unit_id: String
     let area: String?
     let bedrooms: Int?
@@ -108,7 +122,7 @@ struct FeedRow: Codable {
     let observed_at: String?
 
     var card: BookingCard {
-        BookingCard(id: event_id, unitId: unit_id, area: area, bedrooms: bedrooms,
+        BookingCard(id: event_id.value, unitId: unit_id, area: area, bedrooms: bedrooms,
                     nightStart: LooseDate.parse(night_start), nightEnd: LooseDate.parse(night_end),
                     nights: nights, valueUSD: value_usd, isEstimate: value_is_estimate ?? true,
                     observedAt: LooseDate.parse(observed_at), change: change, rateSource: rate_source)
@@ -154,7 +168,8 @@ struct PulseRow: Codable {
 }
 
 struct VenueNightRow: Codable {
-    let unit_id: String?
+    let unit_id: LooseID?
+    let org_id: String?
     let venue: String
     let date: String?
     let shift: String?
@@ -166,7 +181,7 @@ struct VenueNightRow: Codable {
     let observed_at: String?
 
     var night: VenueNight {
-        VenueNight(venue: venue, unitId: unit_id, date: date, shift: shift, status: status,
+        VenueNight(venue: venue, unitId: unit_id?.value, orgId: org_id, date: date, shift: shift, status: status,
                    coversFill: covers_fill, baselineFill: baseline_fill, requestOnly: request_only ?? false,
                    platform: platform, observedAt: LooseDate.parse(observed_at))
     }
@@ -227,14 +242,13 @@ final class IslandLive {
     private(set) var fetchedAt: [String: Date] = [:]
     /// Which sets failed on the last attempt, with a plain reason.
     private(set) var failures: [String: String] = [:]
-    /// Realtime: connected, and when the last change signal arrived.
+    /// Change poll answering, and when a ledger last moved.
     private(set) var realtimeOn = false
     private(set) var lastSignal: Date?
     /// Measured timings (ms) for the proof report.
     private(set) var timings: [String: Int] = [:]
 
     private var realtimeTask: Task<Void, Never>?
-    private var channel: RealtimeChannelV2?
 
     private init() {}
 
@@ -341,51 +355,41 @@ final class IslandLive {
 
     // ─── Realtime ───────────────────────────────────────────────────────────
 
+    /// Poll the change row every 60 s while the hub is on screen; refetch what moved.
     func startRealtime() {
         guard realtimeTask == nil else { return }
         realtimeTask = Task { [weak self] in
-            guard let self else { return }
-            let ch = ConciergeService.client.realtimeV2.channel("island-live")
-            self.channel = ch
-            var streams: [AsyncStream<AnyAction>] = []
-            for t in IslandEndpoint.realtimeTables {
-                streams.append(ch.postgresChange(AnyAction.self, schema: "public", table: t))
-            }
-            do {
-                try await ch.subscribeWithError()
-                self.realtimeOn = true
-            } catch {
-                self.realtimeOn = false
-                self.realtimeTask = nil
-                return
-            }
-            await withTaskGroup(of: Void.self) { group in
-                for (i, s) in streams.enumerated() {
-                    let table = IslandEndpoint.realtimeTables[i]
-                    group.addTask { [weak self] in
-                        for await _ in s { await self?.signal(table) }
-                    }
-                }
+            while !Task.isCancelled {
+                await self?.pollChanges()
+                try? await Task.sleep(for: .seconds(60))
             }
         }
     }
 
-    private var pending: Set<String> = []
-    private var debounce: Task<Void, Never>?
+    func stopRealtime() { realtimeTask?.cancel(); realtimeTask = nil }
 
-    /// A burst of row changes (a daily job lands thousands) coalesces into one refetch.
-    private func signal(_ table: String) {
-        lastSignal = .now
-        pending.insert(table)
-        debounce?.cancel()
-        debounce = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard let self, !Task.isCancelled else { return }
-            let tables = self.pending; self.pending = []
-            if tables.contains("booking_event") { await self.refreshFeed(); await self.refreshHeader() }
-            if tables.contains("availability_observation") { await self.refreshPins(); await self.refreshHeader() }
-            if tables.contains("concierge_pulse") { await self.refreshTonight() }
+    private var lastChanges: [String: String] = [:]
+
+    private func pollChanges() async {
+        guard let data = try? await IslandREST.get(IslandEndpoint.changes, query: [.init(name: "select", value: "*")]),
+              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], let row = rows.first else {
+            realtimeOn = false
+            return
         }
+        realtimeOn = true
+        var now: [String: String] = [:]
+        for (k, v) in row { now[k] = (v as? String) ?? "" }
+        defer { lastChanges = now }
+        guard !lastChanges.isEmpty else { return }
+        let moved = Set(now.keys.filter { now[$0] != lastChanges[$0] })
+        guard !moved.isEmpty else { return }
+        lastSignal = .now
+        if moved.contains("booking_event_landed_at") || moved.contains("fact_computed_at") {
+            await refreshFeed(); await refreshHeader()
+        }
+        if moved.contains("calendar_read_fetched_at") { await refreshPins(); await refreshHeader() }
+        if moved.contains("unit_observation_observed_at") { await refreshVenues(); await refreshHeader() }
+        if moved.contains("pulse_created_at") { await refreshTonight(); await refreshPins() }
     }
 
     /// Is a set fresh within its cadence? Villas and bookings: daily at 05:15; restaurants: 16:00.

@@ -87,9 +87,16 @@ struct TonightList: View {
     let live: IslandLive
     let onOpen: (IslandPin) -> Void
 
-    private var restaurants: [IslandPin] {
-        live.pins.filter { $0.kind == .restaurant && $0.state != .unknown }
-            .sorted { ($0.metric ?? -1) > ($1.metric ?? -1) }
+    /// Tonight's restaurant reads (v_venue_night), fullest first; request-only last.
+    private var restaurants: [VenueNight] {
+        live.venues.sorted {
+            if $0.requestOnly != $1.requestOnly { return !$0.requestOnly }
+            return ($0.coversFill ?? -1) > ($1.coversFill ?? -1)
+        }
+    }
+    private func pin(for n: VenueNight) -> IslandPin? {
+        guard let org = n.orgId else { return nil }
+        return live.pins.first { $0.orgId == org }
     }
     private var events: [IslandPin] { live.pins.filter { $0.kind == .event } }
 
@@ -113,14 +120,18 @@ struct TonightList: View {
                 }
                 if !restaurants.isEmpty {
                     Section {
-                        ForEach(restaurants) { p in
-                            Button { Haptics.touch(); onOpen(p) } label: { VenueRow(pin: p, night: live.venues.first { $0.unitId == p.id }) }
-                                .buttonStyle(.plain)
+                        ForEach(restaurants) { n in
+                            if let p = pin(for: n) {
+                                Button { Haptics.touch(); onOpen(p) } label: { VenueRow(name: n.venue, area: p.area, night: n) }
+                                    .buttonStyle(.plain)
+                            } else {
+                                VenueRow(name: n.venue, area: nil, night: n)
+                            }
                         }
                     } header: {
                         Text("Tables tonight")
                     } footer: {
-                        Text("Covers booked against each restaurant's own usual night. Read at 16:00 from the booking pages.")
+                        Text("Share of each restaurant's published tables taken tonight, against its own usual night. Read at 16:00 from the booking pages; request-only venues publish no free tables.")
                     }
                 }
             }
@@ -165,30 +176,41 @@ struct EventRow: View {
 }
 
 struct VenueRow: View {
-    let pin: IslandPin
-    let night: VenueNight?
+    let name: String
+    let area: String?
+    let night: VenueNight
+    private var tint: Color {
+        if night.requestOnly { return Color(red: 0.86, green: 0.55, blue: 0.12) }
+        switch (night.status ?? "").lowercased() {
+        case "taken": return Color.lofficielRed
+        case "free": return Color(red: 0.16, green: 0.62, blue: 0.42)
+        default: return Color(white: 0.55)
+        }
+    }
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "fork.knife").foregroundStyle(pin.stateColor).frame(width: 24)
+            Image(systemName: "fork.knife").foregroundStyle(tint).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
-                Text(pin.name).font(.subheadline.weight(.semibold))
-                Text(pin.state == .requestOnly ? "Request only" : (pin.area ?? ""))
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(name).font(.subheadline.weight(.semibold))
+                Text([area, night.shift?.capitalized, night.platform].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
-            if pin.state == .requestOnly {
+            if night.requestOnly {
                 Text("request only").font(.caption.weight(.semibold))
                     .padding(.horizontal, 8).padding(.vertical, 3).glassEffect(.regular, in: .capsule)
-            } else if let m = pin.metric {
+            } else if let m = night.coversFill {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(Fmt.pct(m)).font(.system(.subheadline, design: .rounded).weight(.semibold)).monospacedDigit()
-                    if let b = night?.baselineFill {
+                    if let b = night.baselineFill {
                         let d = m - b
-                        Text("\(d >= 0 ? "+" : "−")\(Int(abs(d) * 100)) vs usual")
+                        Text("\(d >= 0 ? "+" : "−")\(Int((abs(d) * 100).rounded())) pts vs usual")
                             .font(.caption2).foregroundStyle(d >= 0 ? Color.lofficielRed : Color.secondary)
                     }
                 }
-                FillBar(value: m, baseline: night?.baselineFill).frame(width: 54, height: 6)
+                FillBar(value: m, baseline: night.baselineFill).frame(width: 54, height: 6)
+            } else {
+                Text(night.status ?? "unknown").font(.caption).foregroundStyle(.secondary)
             }
         }
         .contentShape(Rectangle())
