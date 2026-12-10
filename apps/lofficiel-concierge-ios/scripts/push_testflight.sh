@@ -52,8 +52,8 @@ cd "$HERE"
 TEAM_ID="JZ28MFU3VB"
 SCHEME="LOfficiel-iOS"
 PROJECT="LOfficiel-iOS.xcodeproj"
-ARCHIVE="/tmp/LOfficiel.xcarchive"
-EXPORT_DIR="/tmp/LOfficiel-export"
+ARCHIVE="${ARCHIVE:-/tmp/LOfficiel.xcarchive}"   # override per run so parallel pushes never share files
+EXPORT_DIR="${EXPORT_DIR:-/tmp/LOfficiel-export}"
 EXPORT_OPTS="scripts/ExportOptions.plist"
 
 # Durable creds — survive a crash/new session (the issuer was lost once). Sourced
