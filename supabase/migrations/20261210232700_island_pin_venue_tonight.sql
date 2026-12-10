@@ -2,6 +2,10 @@
 -- (island.unit kind table_shift, island.unit_observation, highest witness rank, then newest), the
 -- same current reading v_venue_night shows. taken -> full, free -> open, request_only, blocked ->
 -- closed; no reading for tonight stays unknown. Columns unchanged; villa and event rows unchanged.
+--
+-- v_island_pin and v_unit_nights read each listing's newest calendar read inline from
+-- island.calendar_read instead of through island.v_calendar_latest: that view is security_invoker,
+-- so through it these owner-run views asked anon for island.calendar_read and answered 42501.
 
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
@@ -13,7 +17,8 @@ WITH t AS (
 rd AS (
   SELECT lv.villa_id, c.property_id, c.fetched_at
     FROM island.listing_villa lv
-    JOIN island.v_calendar_latest c ON c.property_id = lv.property_id
+    JOIN (SELECT DISTINCT ON (cr.property_id) cr.property_id, cr.fetched_at, cr.status, cr.horizon_start, cr.horizon_end
+            FROM island.calendar_read cr ORDER BY cr.property_id, cr.fetched_at DESC) c ON c.property_id = lv.property_id
    CROSS JOIN t
    WHERE lv.superseded_by IS NULL
      AND c.status IN ('spans', 'open')
@@ -102,3 +107,39 @@ COMMENT ON VIEW public.v_island_pin IS
   'Island map pins for the concierge app: villas (island.villa, tonight state from newest spans/open calendar reads), '
   'dining venues (concierge_supply_stbarth, address-grade points; tonight from island.unit_observation table readings) '
   'and tonight''s events (concierge_pulse at their organization''s point). No owner fields.';
+
+CREATE OR REPLACE VIEW public.v_unit_nights AS
+WITH t AS (
+  SELECT (now() AT TIME ZONE 'America/St_Barthelemy')::date AS d
+),
+n AS (
+  SELECT v.id AS villa_id, v.villa_key, (t.d + g)::date AS night
+    FROM island.villa v CROSS JOIN t CROSS JOIN generate_series(0, 59) g
+),
+rd AS (
+  SELECT lv.villa_id, c.property_id, c.fetched_at, c.horizon_start, c.horizon_end
+    FROM island.listing_villa lv
+    JOIN (SELECT DISTINCT ON (cr.property_id) cr.property_id, cr.fetched_at, cr.status, cr.horizon_start, cr.horizon_end
+            FROM island.calendar_read cr ORDER BY cr.property_id, cr.fetched_at DESC) c ON c.property_id = lv.property_id
+   WHERE lv.superseded_by IS NULL AND c.status IN ('spans', 'open')
+)
+SELECT n.villa_key AS unit_id,
+       n.night,
+       CASE WHEN bool_or(s.kind IN ('booked','unavailable','blackout','contract','locked','reserved','busy','option')) THEN 'taken'
+            WHEN bool_or(s.kind IN ('seasonal_closure','blocked','closed_not_on_sale')) THEN 'closed'
+            WHEN count(rd.property_id) > 0 THEN 'free'
+            ELSE 'unknown' END AS state,
+       count(DISTINCT rd.property_id)::int AS calendars,
+       max(rd.fetched_at) AS as_of
+  FROM n
+  LEFT JOIN rd ON rd.villa_id = n.villa_id
+   AND (rd.horizon_start IS NULL OR rd.horizon_start <= n.night)
+   AND (rd.horizon_end IS NULL OR rd.horizon_end > n.night)
+  LEFT JOIN island.calendar_span s
+    ON s.property_id = rd.property_id AND s.fetched_at = rd.fetched_at
+   AND s.start_on <= n.night AND coalesce(s.end_exclusive, s.start_on + 1) > n.night
+ GROUP BY n.villa_key, n.night;
+
+COMMENT ON VIEW public.v_unit_nights IS
+  'Per villa (unit_id = island.villa.villa_key), the next 60 island nights: taken | closed | free | unknown, '
+  'from the newest spans/open calendar read of each current listing.';
