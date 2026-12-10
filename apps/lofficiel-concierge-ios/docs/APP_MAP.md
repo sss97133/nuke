@@ -207,7 +207,8 @@ publication). The header's status dot is green while that poll answers.
   none selected = all.
 - **H4.1 Drawer** (in-hierarchy, not a sheet, so map taps keep working) — two heights;
   tabs *Latest bookings* (`v_island_booking_feed`; card tap → villa H5; value capsule →
-  definition) and *Tonight* (`concierge_pulse` events; restaurants are the rows of
+  definition) and *Tonight* (`v_island_tonight` events, the public face of the private
+  `concierge_pulse`; restaurants are the rows of
   `v_venue_night` for island today, fill vs own baseline, request-only marked; a row whose
   venue has a pin opens it, otherwise it is read-only).
 - **H5 Unit dossier** (`UnitDossier`, sheet medium/large) — sections follow kind: villa =

@@ -21,7 +21,8 @@ enum IslandEndpoint {
     static let rates = "v_unit_rates"
     static let listing = "v_unit_listing"
     static let venueNight = "v_venue_night"
-    static let pulse = "concierge_pulse"
+    /// Tonight's events (concierge_pulse is private; this view exposes the event fields only).
+    static let pulse = "v_island_tonight"
     static let bookingHistory = "v_island_booking_feed"
     /// One row: newest timestamp per island ledger. Polled as the change signal
     /// (the island tables are not in the Realtime publication).
@@ -326,17 +327,9 @@ final class IslandLive {
     }
 
     func refreshTonight() async {
-        // Tonight = still running, starting before 06:00 tomorrow island time (UTC−4).
-        let now = Date()
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "America/St_Barthelemy")!
-        let tomorrow6 = cal.date(byAdding: .hour, value: 30, to: cal.startOfDay(for: now)) ?? now.addingTimeInterval(86400)
-        let from = ISO8601DateFormatter().string(from: now)
-        let to = ISO8601DateFormatter().string(from: tomorrow6)
+        // The view holds tonight's window (running now, starting before 06:00 tomorrow island time).
         if let rows = await fetch("pulse", IslandEndpoint.pulse, [
-            .init(name: "select", value: "*"),
-            .init(name: "ends_at", value: "gte.\(from)"),
-            .init(name: "starts_at", value: "lte.\(to)"),
+            .init(name: "select", value: "id,org_id,headline,note,venue,area,starts_at,ends_at,source"),
             .init(name: "order", value: "starts_at.asc"),
             .init(name: "limit", value: "200")], as: PulseRow.self) {
             tonight = rows.map(\.event)
