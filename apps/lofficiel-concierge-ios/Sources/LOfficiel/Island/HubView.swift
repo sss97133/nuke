@@ -125,18 +125,19 @@ struct HubView: View {
         Button { Haptics.touch(); action() } label: {
             Image(systemName: glyph)
                 .font(.system(size: 16, weight: .semibold))
-                .frame(width: 40, height: 40)
+                .frame(width: 24, height: 24)
                 .overlay(alignment: .topTrailing) {
                     if badge > 0 {
                         Text("\(badge)").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
                             .padding(.horizontal, 5).padding(.vertical, 1)
                             .background(Capsule().fill(Color.lofficielRed))
-                            .offset(x: 2, y: -2)
+                            .offset(x: 10, y: -10)
                     }
                 }
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .tint(.primary)
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }
@@ -148,21 +149,7 @@ struct HubView: View {
             GlassEffectContainer(spacing: 6) {
                 HStack(spacing: 6) {
                     ForEach(kindCounts, id: \.0) { kind, n in
-                        let on = kinds.contains(kind)
-                        Button {
-                            Haptics.select()
-                            if on { kinds.remove(kind) } else { kinds.insert(kind) }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: kind.glyph)
-                                Text("\(n)").monospacedDigit()
-                            }
-                            .font(.system(size: 13, weight: .semibold))
-                            .padding(.horizontal, 12).frame(height: 32)
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(on ? .regular.tint(Color.lofficielRed.opacity(0.55)).interactive() : .regular.interactive(),
-                                     in: .capsule)
+                        filterChip(kind, n)
                         .accessibilityLabel("\(kind.plural), \(n)")
                         .accessibilityIdentifier("filter.\(kind.rawValue)")
                     }
@@ -170,6 +157,25 @@ struct HubView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// A kind chip: plain glass when off, the house red when it's the shown kind.
+    @ViewBuilder private func filterChip(_ kind: PinKind, _ n: Int) -> some View {
+        let on = kinds.contains(kind)
+        let chip = Button {
+            Haptics.select()
+            if on { kinds.remove(kind) } else { kinds.insert(kind) }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: kind.glyph)
+                Text("\(n)").monospacedDigit()
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 2).frame(height: 18)
+        }
+        .buttonBorderShape(.capsule)
+        if on { chip.buttonStyle(.glassProminent).tint(Color.lofficielRed) }
+        else { chip.buttonStyle(.glass).tint(.primary) }
     }
 
     // ─── Drawer ─────────────────────────────────────────────────────────────

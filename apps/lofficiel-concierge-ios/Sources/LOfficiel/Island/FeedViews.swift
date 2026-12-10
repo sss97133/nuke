@@ -69,10 +69,10 @@ struct BookingCardView: View {
                         .font(.system(.subheadline, design: .rounded).weight(.semibold)).monospacedDigit()
                     Text("estimate").font(.system(size: 9)).foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 6)
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .tint(.primary)
             .accessibilityIdentifier("feed.value")
         }
         .padding(12)
