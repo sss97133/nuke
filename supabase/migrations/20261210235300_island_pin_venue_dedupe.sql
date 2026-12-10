@@ -5,6 +5,10 @@
 --  * a sole trader registered as "BRAND - SURNAME Firstname" shows the brand only: the pin never
 --    carries a person's name.
 -- Columns, grants, villa and event rows unchanged.
+--
+-- v_unit_rates.agency: the listing's host (properties.listing_host -> island.host.name). It was
+-- joined on rate_period.source, which holds the parser (sibarth_rate_row, listing_rate_json), so the
+-- villa page showed parser names where the agency belongs.
 
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
@@ -118,3 +122,29 @@ COMMENT ON VIEW public.v_island_pin IS
   'dining venues (concierge_supply_stbarth, address-grade points; tonight from island.unit_observation table readings) '
   'and tonight''s events (concierge_pulse at their organization''s point). No owner fields.';
 
+CREATE OR REPLACE VIEW public.v_unit_rates AS
+SELECT v.villa_key AS unit_id,
+       coalesce(h.name, p.listing_host, rp.source) AS agency,
+       rp.amount AS rate,
+       rp.currency,
+       coalesce(rp.per, 'week') AS rate_unit,
+       round(CASE WHEN coalesce(rp.per, 'week') = 'week' THEN rp.amount / 7 ELSE rp.amount END, 0) AS rate_per_night,
+       rp.label AS season_label,
+       rp.start_on AS season_start,
+       rp.end_on AS season_end,
+       rp.bedrooms::int AS bedrooms,
+       rp.min_nights::int AS min_nights,
+       p.source_url,
+       rp.fetched_at AS observed_at
+  FROM island.villa v
+  JOIN island.listing_villa lv ON lv.villa_id = v.id AND lv.superseded_by IS NULL
+  JOIN island.rate_period rp ON rp.property_id = lv.property_id
+  LEFT JOIN properties p ON p.id = lv.property_id
+  LEFT JOIN island.host h ON h.code = p.listing_host
+ WHERE rp.amount IS NOT NULL AND rp.amount > 0
+   AND (rp.end_on IS NULL OR rp.end_on >= (now() AT TIME ZONE 'America/St_Barthelemy')::date)
+   AND rp.fetched_at = (SELECT max(r2.fetched_at) FROM island.rate_period r2
+                         WHERE r2.property_id = rp.property_id AND r2.source = rp.source);
+
+COMMENT ON VIEW public.v_unit_rates IS
+  'Per villa, the published rate periods still running from the newest read of each listing and source; agency = the listing''s host (island.host name).';
