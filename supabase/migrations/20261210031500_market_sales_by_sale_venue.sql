@@ -13,8 +13,12 @@
 -- Reversal: re-run the previous record_market_source_day (saved in rollback notes / PR description); the table and
 -- views are additive.
 
+-- The vehicle FK takes a short lock on public.vehicles; wait at most 5 s for it.
+SET lock_timeout = '5s';
+SET statement_timeout = '120s';
+
 CREATE TABLE IF NOT EXISTS public.vehicle_sale_venue (
-  vehicle_id    uuid PRIMARY KEY,
+  vehicle_id    uuid PRIMARY KEY REFERENCES public.vehicles (id) ON DELETE CASCADE,
   venue         text,          -- venue of the vehicle's latest sold event; NULL = agrees with the vehicle label (no override)
   vehicle_venue text,          -- the first-seen label it replaces
   event_id      uuid,
@@ -23,6 +27,14 @@ CREATE TABLE IF NOT EXISTS public.vehicle_sale_venue (
   set_at        timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.vehicle_sale_venue ENABLE ROW LEVEL SECURITY;
+-- Prod got this table on 2026-12-09 before the FK was written here (8,191 rows, 0 orphans on 2026-12-10); add it where missing.
+DO $fk$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.vehicle_sale_venue'::regclass AND contype = 'f') THEN
+    ALTER TABLE public.vehicle_sale_venue
+      ADD CONSTRAINT vehicle_sale_venue_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.vehicles (id) ON DELETE CASCADE;
+  END IF;
+END $fk$;
 
 -- Recompute the override for every vehicle with a sold event in [p_lo, p_hi). Walks idx_vehicle_events_vehicle.
 CREATE OR REPLACE FUNCTION public.refresh_vehicle_sale_venue(p_lo uuid, p_hi uuid)
@@ -653,3 +665,6 @@ BEGIN
 END;
 $function$
 ;
+
+-- The one-off backfill ran from cron job tmp-sale-venue-backfill; every slice is done (each run is a no-op), so retire it.
+SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'tmp-sale-venue-backfill';
