@@ -312,9 +312,13 @@ final class IslandLive {
     }
 
     func refreshTonight() async {
+        // Tonight = still running, starting before 06:00 tomorrow island time (UTC−4).
         let now = Date()
-        let from = ISO8601DateFormatter().string(from: now.addingTimeInterval(-6 * 3600))
-        let to = ISO8601DateFormatter().string(from: now.addingTimeInterval(36 * 3600))
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "America/St_Barthelemy")!
+        let tomorrow6 = cal.date(byAdding: .hour, value: 30, to: cal.startOfDay(for: now)) ?? now.addingTimeInterval(86400)
+        let from = ISO8601DateFormatter().string(from: now)
+        let to = ISO8601DateFormatter().string(from: tomorrow6)
         if let rows = await fetch("pulse", IslandEndpoint.pulse, [
             .init(name: "select", value: "*"),
             .init(name: "ends_at", value: "gte.\(from)"),

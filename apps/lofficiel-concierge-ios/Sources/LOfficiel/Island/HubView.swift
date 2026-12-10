@@ -284,6 +284,13 @@ enum HeaderDatums {
                     cite: v.source ?? "booking_event × v_unit_rates", asOf: v.asOf, isEstimate: true, method: v.method))
             }
         }
+        if let t = f["tonight_villa_fill"] {
+            out.append(Datum(
+                key: "header.tonight_villas", label: "villas taken tonight",
+                value: Fmt.pct(t.value),
+                definition: "Share of the villas whose calendars we can read that are taken tonight. A villa counts as taken when any calendar we read for it (agency or booking site) blocks tonight; villas no calendar covers are left out.",
+                cite: t.source ?? "island.calendar_span (newest read per listing)", asOf: t.asOf, isEstimate: t.isEstimate, method: t.method))
+        }
         if let n = f["nye_villa_fill"] {
             out.append(Datum(
                 key: "header.nye_fill", label: "villas taken New Year's Eve",

@@ -132,7 +132,7 @@ struct TonightList: View {
 
     private func open(event e: TonightEvent) {
         if let org = e.orgId, let p = live.pins.first(where: { $0.orgId == org }) { onOpen(p); return }
-        onOpen(IslandPin(id: "event:\(e.id)", kind: .event, name: e.headline, area: e.area,
+        onOpen(IslandPin(id: "pulse:\(e.id)", kind: .event, name: e.headline, area: e.area,
                          lat: e.lat ?? 0, lon: e.lon ?? 0, bedrooms: nil, state: .live, metric: nil,
                          asOf: e.startsAt, orgId: e.orgId))
     }
@@ -140,6 +140,12 @@ struct TonightList: View {
 
 struct EventRow: View {
     let event: TonightEvent
+    /// Venue · area: the columns when present, else the note's first two parts.
+    private var place: String {
+        let cols = [event.venue, event.area].compactMap { $0 }
+        if !cols.isEmpty { return cols.joined(separator: " · ") }
+        return (event.note ?? "").components(separatedBy: " · ").prefix(2).joined(separator: " · ")
+    }
     private static let t: DateFormatter = {
         let f = DateFormatter(); f.dateFormat = "HH:mm"; f.timeZone = TimeZone(identifier: "America/St_Barthelemy"); return f
     }()
@@ -150,8 +156,7 @@ struct EventRow: View {
                 .frame(width: 48, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 Text(event.headline).font(.subheadline.weight(.semibold)).lineLimit(2)
-                Text([event.venue, event.area].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(place).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
         }

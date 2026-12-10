@@ -219,7 +219,7 @@ struct UnitDossier: View {
     // ─── Event ──────────────────────────────────────────────────────────────
 
     @ViewBuilder private var eventSections: some View {
-        if let e = live.tonight.first(where: { "event:\($0.id)" == pin.id || ($0.orgId != nil && $0.orgId == pin.orgId) }) {
+        if let e = live.tonight.first(where: { "pulse:\($0.id)" == pin.id || ($0.orgId != nil && $0.orgId == pin.orgId) }) {
             SectionCard(title: "When and where") {
                 VStack(alignment: .leading, spacing: 8) {
                     EventRow(event: e)
