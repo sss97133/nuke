@@ -1531,7 +1531,11 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     () => (isCustomBase ? Math.min(gateMinForHorizon(horizon), gateMinForHorizon(baselineHorizon as MoverHorizon)) : gateMinForHorizon(horizon)),
     [horizon, baselineHorizon, isCustomBase],
   );
-  const horizonWindowLabel = horizon === '1y' && !isCustomBase ? undefined : horizonMeta.windowLabel.toLowerCase();
+  const baseMeta = useMemo(() => MOVER_HORIZONS.find((h) => h.key === baselineHorizon), [baselineHorizon]);
+  // A custom base is read at its pace (combineShareMovers), so the label says so instead of "the 7 days before".
+  const horizonWindowLabel = horizon === '1y' && !isCustomBase ? undefined
+    : isCustomBase && baseMeta ? `sales ${horizonMeta.recentUnit} against the pace of ${baseMeta.recentUnit}`
+    : horizonMeta.windowLabel.toLowerCase();
   const brandsData = useMemo(() => {
     if (!rawBrandsData) return null;
     if ((horizon === '1y' && !isCustomBase) || !moversData?.brand_moves) return rawBrandsData;
