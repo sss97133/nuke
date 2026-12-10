@@ -1,4 +1,4 @@
--- mecum_index_price_guard_v1_20261210  (guard; NOT applied to prod by the author)
+-- mecum_index_price_guard_v1_20261210  (guard)
 --
 -- Why the gap exists: extract-mecum land_index_lots lands a sold lot from Mecum's lot index. When the index has no price yet
 -- (highest_bid_or_price / hammer_price_meta empty) the vehicle and its event land sold with NULL price. The price arrives
@@ -9,6 +9,9 @@
 -- the vehicle is sold, still has no price, has no bid_to/no_sale/withdrawn event and no live untrusted mark - the same
 -- conditions as mecum_index_price_promote. Every copy is logged in mecum_index_price_promote_log (reversal: see
 -- 20261210010000_mecum_index_price_promote.sql). Per-row primary-key lookups only.
+SET lock_timeout = '5s';
+SET statement_timeout = '5min';
+
 CREATE OR REPLACE FUNCTION public.mecum_index_price_guard()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $f$
 BEGIN
@@ -34,13 +37,24 @@ BEGIN
   RETURN NULL;
 END $f$;
 
-DROP TRIGGER IF EXISTS trg_mecum_index_price_guard ON public.vehicle_events;
-CREATE TRIGGER trg_mecum_index_price_guard
-  AFTER INSERT OR UPDATE OF final_price, event_status ON public.vehicle_events
-  FOR EACH ROW
-  WHEN (NEW.source_platform = 'mecum' AND NEW.extraction_method = 'mecum-index-v1' AND NEW.event_status = 'sold' AND NEW.final_price > 0)
-  EXECUTE FUNCTION public.mecum_index_price_guard();
-
--- NOTE for whoever applies this: CREATE TRIGGER takes a SHARE ROW EXCLUSIVE lock on vehicle_events, which waits behind the
--- scrapers' constant writes. Run it with `SET lock_timeout = '3s'` and retry until it lands (a dry run on 2026-12-09 timed
--- out waiting for the lock while the Mecum landers were running).
+-- vehicle_events is written every few seconds by the landers: CREATE TRIGGER needs SHARE ROW EXCLUSIVE, so take it in
+-- short tries (a 2026-12-09 dry run timed out on one lock wait; same pattern as 20261210051300).
+DO $$
+BEGIN
+  FOR i IN 1..25 LOOP
+    BEGIN
+      PERFORM set_config('lock_timeout', '2s', true);
+      DROP TRIGGER IF EXISTS trg_mecum_index_price_guard ON public.vehicle_events;
+      CREATE TRIGGER trg_mecum_index_price_guard
+        AFTER INSERT OR UPDATE OF final_price, event_status ON public.vehicle_events
+        FOR EACH ROW
+        WHEN (NEW.source_platform = 'mecum' AND NEW.extraction_method = 'mecum-index-v1' AND NEW.event_status = 'sold' AND NEW.final_price > 0)
+        EXECUTE FUNCTION public.mecum_index_price_guard();
+      RETURN;
+    EXCEPTION WHEN lock_not_available THEN
+      PERFORM pg_sleep(1);
+    END;
+  END LOOP;
+  RAISE EXCEPTION 'trg_mecum_index_price_guard: no lock on vehicle_events after 25 tries';
+END
+$$;

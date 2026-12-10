@@ -1,4 +1,4 @@
--- mecum_index_price_promote_v1_20261210  (NOT applied to prod by the author: review, then run in batches)
+-- mecum_index_price_promote_v1_20261210  (applied in batches 2026-12-09: 89,265 rows in mecum_index_price_promote_log; re-run is idempotent)
 --
 -- WHAT THIS ADDRESSES. About 91K Mecum lots (sampled 2026-12-09, 1/64 uuid slice of mv_treemap_outcomes) are marked sold
 -- (vehicles.sale_status = 'sold', auction_outcome = 'sold') with vehicles.sale_price NULL, while their vehicle_events row
