@@ -784,3 +784,27 @@ Rules (each is enforced by a reader or a rule row, never by page code alone):
 - **Build order:** data gates (coverage, model-name decode, dedup), then instrument rule rows, then the SwiftUI Market screen
   (TestFlight), then the web copy. Removed from the face: the VS selector, explanatory header sentences, monospace
   pipeline terms.
+
+### How a stock market is read, mapped to ours — owner, 2026-12-10
+
+The owner, the same day: a stock market is read at many levels. All the world's markets, a country, its exchanges
+(NASDAQ, NYSE), indices (S&P 500), the businesses carrying an index, bad businesses hidden among good ones, share classes,
+dividend and non-dividend stocks, shorts, margin calls and puts. The charts are lines, candles and forecast cones. "In
+our case we have our measured data which is only an estimated percentage of the total market but its the important segment
+cuz its publicly auditable".
+
+| Stock market | Ours | Reader or gap |
+|---|---|---|
+| All world markets | Every venue and country we land | Coverage strip; share of the total market is an estimate, labelled as such, never a count |
+| Exchange (NYSE, NASDAQ) | House or venue, with its species (timed soft close, block house, classifieds) | `observation_sources.species`; per-venue scope on the map |
+| Index (S&P 500) | A defined basket with stated rules: top families by dollars, or a segment (air-cooled 911, square-body trucks) | Basket rule rows: membership, weights, rebalance date |
+| Constituents carrying the index | Contribution: which families moved the basket, in dollars and in pace | Attribution reader over the family fold |
+| Bad businesses hidden among good | Breadth and dispersion: families or generations advancing against declining inside a move | Breadth reader; generation chips with their own change (like-for-like rule) |
+| Share classes | Configurations of one model: gearbox, body, original against restomod, tribute or replica | Decoded keys (model-name decode); a class is never averaged into another silently |
+| Dividends, cost of holding | Out of scope until holding costs are evidenced | Gap |
+| Shorts, margin calls, puts | Stress: no-sale and bid-to rates, relists, price cuts on asks, days to sale, supply against absorption | `auction_events` outcomes, `classified_ask_board`, buy-flow (C27 §11) |
+| Bid and ask | Auction hammer against classified asks for the same class | Spread reader over both |
+| Line, candle, cone | Like-for-like index line; a candle per period (low, quartiles, high of like-for-like prices, sale count as volume); forecast cone from graded estimates with their measured hit rate | Hedonic index; `live_finish_estimates` ranges |
+
+The measured market is the listed market. Every number states that it is the publicly auditable segment. Where a
+total-market share is shown, it is an estimate with its source, or "unknown".
