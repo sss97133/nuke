@@ -4,7 +4,9 @@
 --
 --   v_island_pin     one row per bookable thing with a point: villas (island.villa)
 --                    with tonight's state from each listing's newest calendar read,
---                    and dining venues (concierge_supply_stbarth, address-grade points).
+--                    dining venues (concierge_supply_stbarth, address-grade points), and
+--                    tonight's events (concierge_pulse rows still running that start before island midnight,
+--                    placed at their organization's point).
 --   v_unit_nights    per villa, the next 60 nights: taken | closed | free | unknown.
 --   v_unit_rates     per villa, every agency's published rate periods still running.
 --   v_unit_listing   per villa: name, area, bedrooms, sleeps, agency lead image and
@@ -85,7 +87,24 @@ SELECT 'org:' || s.org_id::text,
   JOIN organizations o ON o.id = s.org_id
  WHERE s.concierge_category = 'dining_nightlife'
    AND o.latitude IS NOT NULL AND o.longitude IS NOT NULL
-   AND coalesce(o.metadata->'geocode'->>'precision', 'address') NOT IN ('locality', 'city_fallback');
+   AND coalesce(o.metadata->'geocode'->>'precision', 'address') NOT IN ('locality', 'city_fallback')
+UNION ALL
+SELECT 'pulse:' || p.id::text,
+       'event',
+       p.headline,
+       o.city,
+       o.latitude::float8,
+       o.longitude::float8,
+       NULL::int,
+       'live',
+       NULL::numeric,
+       p.created_at,
+       p.org_id
+  FROM concierge_pulse p
+  JOIN organizations o ON o.id = p.org_id
+ WHERE p.ends_at > now()
+   AND p.starts_at < ((now() AT TIME ZONE 'America/St_Barthelemy')::date + 1)::timestamp AT TIME ZONE 'America/St_Barthelemy'
+   AND o.latitude IS NOT NULL AND o.longitude IS NOT NULL;
 
 COMMENT ON VIEW public.v_island_pin IS
   'Island map pins for the concierge app: villas (island.villa, tonight state from newest spans/open calendar reads) '
