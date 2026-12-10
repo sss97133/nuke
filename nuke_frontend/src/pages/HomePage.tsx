@@ -10,7 +10,7 @@ import { optimizeImageUrl } from '../lib/imageOptimizer';
 import { squarify } from '../lib/squarify';
 import { MapCallouts, MapLegend, MarketCard, MarketSheet, MarketTile, money as fmtMoneyMap, type MapBasis } from './market/MarketTile';
 import { batBaseline, calloutFloor, callouts, gateMinForHorizon, measuredHouses, relativeMove } from './market/mapScale';
-import { combineShareMovers, MOVER_HORIZONS, readShareMovers, type BaselineHorizon, type MoverHorizon, type ShareMovers } from './market/FamilyMovers';
+import { combineShareMovers, MOVER_HORIZONS, paceFactor, readShareMovers, type BaselineHorizon, type MoverHorizon, type ShareMovers } from './market/FamilyMovers';
 import IntakePage from './intake/IntakePage';
 import TruckFacetToolbar from './market/TruckFacetToolbar';
 import { filterTruckMembers, parseTruckMembers, partitionTruckMembers, readTruckNavigation, TRUCK_AXES, TRUCK_AXIS_LABELS, type TruckAxis, type TruckRead } from './market/truckFacets';
@@ -1523,15 +1523,22 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     });
     return () => { live = false; };
   }, [requestedHorizon, requestedBaseline]);
+  // A custom base arrives raw (the relativity strip paces it); the venue baseline is put on the recent window's pace.
+  const venuePace = isCustomBase ? paceFactor(horizon, baselineHorizon as Exclude<MoverHorizon, 'upcoming'>) : 1;
   const venue = moversData && moversData.bat.sold_prior_12m > 0
-    ? { sold: moversData.bat.sold_12m, prior: moversData.bat.sold_prior_12m, move: moversData.bat.sold_12m / moversData.bat.sold_prior_12m - 1 }
+    ? { sold: moversData.bat.sold_12m, prior: moversData.bat.sold_prior_12m * venuePace,
+        move: moversData.bat.sold_12m / (moversData.bat.sold_prior_12m * venuePace) - 1 }
     : null;
   const horizonMeta = useMemo(() => MOVER_HORIZONS.find((h) => h.key === horizon) ?? MOVER_HORIZONS[6], [horizon]);
   const gateMin = useMemo(
     () => (isCustomBase ? Math.min(gateMinForHorizon(horizon), gateMinForHorizon(baselineHorizon as MoverHorizon)) : gateMinForHorizon(horizon)),
     [horizon, baselineHorizon, isCustomBase],
   );
-  const horizonWindowLabel = horizon === '1y' && !isCustomBase ? undefined : horizonMeta.windowLabel.toLowerCase();
+  const baseMeta = useMemo(() => MOVER_HORIZONS.find((h) => h.key === baselineHorizon), [baselineHorizon]);
+  // A custom base is read at its pace (combineShareMovers), so the label says so instead of "the 7 days before".
+  const horizonWindowLabel = horizon === '1y' && !isCustomBase ? undefined
+    : isCustomBase && baseMeta ? `sales ${horizonMeta.recentUnit} against the pace of ${baseMeta.recentUnit}`
+    : horizonMeta.windowLabel.toLowerCase();
   const brandsData = useMemo(() => {
     if (!rawBrandsData) return null;
     if ((horizon === '1y' && !isCustomBase) || !moversData?.brand_moves) return rawBrandsData;
