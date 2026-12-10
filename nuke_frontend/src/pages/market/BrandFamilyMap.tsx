@@ -138,7 +138,7 @@ export function headerParts(brand: string, dollars: string, move: string, width:
   return { name: fits(brand), move: false, dollars: false };
 }
 
-export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamily, focusMake = null, onFocusChange, makeMoves, baseline = null, basis = 'ledger', familyMoves, gateMin = GATE_MIN, horizonShortLabel = '12 mo', windowLabel, houses }: {
+export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamily, focusMake = null, onFocusChange, makeMoves, baseline = null, basis = 'ledger', familyMoves, gateMin = GATE_MIN, horizonShortLabel = '12 mo', windowLabel, houses, plain = false }: {
   width: number; height: number;
   /** Opens a make whole (its full family list), from its header once you are in it or from its "more families". */
   onPickBrand: (brand: string, focusAfterPick?: boolean) => void;
@@ -149,6 +149,8 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
   onFocusChange?: (brand: string | null, how: 'click' | 'gesture') => void;
   /** Each make's own move, the one the flat Makes map colours its tile by and the callouts name (keyed by make). */
   makeMoves?: Record<string, Move>;
+  /** A range under a year: plain figures, no move and no color (owner, 2026-12-10). */
+  plain?: boolean;
   baseline?: Baseline | null; basis?: MapBasis; familyMoves?: Record<string, HorizonMoveCounts>; gateMin?: number; horizonShortLabel?: string; windowLabel?: string;
   /** The measured houses from the refresh receipt; each tile's card names them. */
   houses?: readonly string[];
@@ -161,8 +163,8 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
   const tooltipId = useId();
   const pick = (r: MapRow, focus: boolean) => r.family_key === 'more' || r.family_key === 'other'
     ? onPickBrand(r.brand, focus) : onPickFamily(r.brand, r.family_key, r.family ?? '', focus);
-  const moveFor = useCallback((r: MapRow): Move => r.family_key === 'more' || r.family_key === 'other'
-    ? { kind: 'none' } : relativeMove(toNode(r), baseline, basis === 'ledger', gateMin, houses), [baseline, basis, gateMin, houses]);
+  const moveFor = useCallback((r: MapRow): Move => plain || r.family_key === 'more' || r.family_key === 'other'
+    ? { kind: 'none' } : relativeMove(toNode(r), baseline, basis === 'ledger', gateMin, houses), [baseline, basis, gateMin, houses, plain]);
   const inspected = (r: MapRow) => ({ ...toNode(r), name: `${r.brand} ${label(r)}` });
   useEffect(() => { setTooltip(null); setSheet(null); }, [basis, familyMoves, gateMin, windowLabel, horizonShortLabel]);
   useEffect(() => { let live = true; readBrandFamilyMap().then((r) => { if (live) setRows(r); }); return () => { live = false; }; }, []);

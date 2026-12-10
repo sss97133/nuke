@@ -14,6 +14,7 @@
  * GET /api-v1-signal?vin=<vin>
  */
 
+import { readEstimateCurrent } from "../_shared/nukeEstimateCurrent.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest } from "../_shared/apiKeyAuth.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
@@ -128,6 +129,8 @@ async function triggerOnDemandValuation(
 
     // Now fetch the freshly written estimate from nuke_estimates
     const supabase = createClient(supabaseUrl, serviceRoleKey);
+    const current = await readEstimateCurrent(supabase, vehicleId);
+    if (current) return current;
     const { data: estimate } = await supabase
       .from("nuke_estimates")
       .select("*")
@@ -199,15 +202,19 @@ Deno.serve(async (req) => {
     // Effective listing price: prefer asking_price, fall back to sale_price
     const vehiclePrice = vehicle.asking_price ?? vehicle.sale_price ?? null;
 
-    // Fetch nuke_estimates
-    let { data: estimate, error: estError } = await supabase
-      .from("nuke_estimates")
-      .select("*")
-      .eq("vehicle_id", resolvedVehicleId!)
-      .maybeSingle();
-
-    if (estError && !estError.message?.includes("does not exist")) {
-      throw estError;
+    // Active pricing model first (same row as the feed); legacy nuke_estimates (v1) only when it has none
+    // deno-lint-ignore no-explicit-any
+    let estimate: any = await readEstimateCurrent(supabase, resolvedVehicleId!);
+    if (!estimate) {
+      const { data: legacy, error: estError } = await supabase
+        .from("nuke_estimates")
+        .select("*")
+        .eq("vehicle_id", resolvedVehicleId!)
+        .maybeSingle();
+      if (estError && !estError.message?.includes("does not exist")) {
+        throw estError;
+      }
+      estimate = legacy;
     }
 
     // On-demand valuation: if no estimate exists, compute it now

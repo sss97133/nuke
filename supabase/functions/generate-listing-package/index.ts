@@ -5,6 +5,7 @@ import { authenticateWriter, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { readVehicleAssessment } from "../_shared/vehicleAssessment.ts";
 import { readListingEvidence } from "./listingEvidence.ts";
+import { readEstimateCurrent } from "../_shared/nukeEstimateCurrent.ts";
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
@@ -88,7 +89,7 @@ Deno.serve(async (req: Request) => {
       retained_readiness: readiness.error ? { status: "unavailable" }
         : { status: "unqualified_stored_heuristic", record: readiness.data },
       retained_valuation: estimate.error ? { status: "unavailable" }
-        : { status: "unqualified_stored_estimate", record: estimate.data },
+        : { status: "unqualified_stored_estimate", record: (await readEstimateCurrent(db, vehicleId)) ?? estimate.data },
       valuation: null, market_context: assessment.market,
       photos: { count: photos.length, has_more: availablePhotos.length > 600, platform_limit: 600,
         hero_image: photos.find(p => p.image_url === v.primary_image_url)?.image_url ?? photos[0]?.image_url ?? null,

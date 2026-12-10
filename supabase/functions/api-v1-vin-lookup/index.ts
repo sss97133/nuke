@@ -12,6 +12,7 @@ import { decodeVin as decodeVinLocally } from "../_shared/vin-decoder.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { maskOwnerMoney } from "../_shared/ownerMoney.ts";
 import { requestedVin } from "./vinRequest.ts";
+import { readEstimateCurrent } from "../_shared/nukeEstimateCurrent.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -195,7 +196,7 @@ Deno.serve(async (req) => {
     const response = {
       data: {
         ...maskOwnerMoney(vehicle, userId, isServiceRole),
-        valuation: valuationResult.data || null,
+        valuation: (await readEstimateCurrent(supabase, vehicle.id)) ?? valuationResult.data ?? null,
         counts: {
           listings: listingCountResult.count || 0,
           observations: (observationsResult.data || []).length,

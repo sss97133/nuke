@@ -1,4 +1,5 @@
-import { parseSsrPage } from "./ssrPage.ts";
+import { parseSsrPage, plausibleAuctionInstant } from "./ssrPage.ts";
+import { settleSlice } from "./targets.ts";
 
 const page = (band: string, extra = "") =>
   `<title>1996 Porsche 993 Turbo — Sold | PCARMARKET</title><img src="https://assets.basta.app/a/images/1?width=1000&amp;quality=75"/><meta property="og:url" content="https://www.pcarmarket.com/results/x"/>` +
@@ -34,4 +35,35 @@ Deno.test("entities decode in one pass", () => {
 Deno.test("bid history rows carry user, time, kind and amount", () => {
   const l = parseSsrPage(page("Sold"))!;
   if (JSON.stringify(l.bids) !== JSON.stringify([{ user: "amy", at: "2019-03-15T20:29:00Z", amount: 127000, kind: "sold" }])) throw new Error(JSON.stringify(l.bids));
+});
+
+Deno.test("Bid to label (2026-10 onward) is a high bid on an ended lot, never a sale", () => {
+  const l = parseSsrPage(page("Bid to"))!;
+  if (l.auctionOutcome !== "reserve_not_met" || l.salePrice !== 127000 || l.auctionLive) throw new Error(JSON.stringify(l));
+});
+
+Deno.test("Current bid is an open lot: its Ending clock is read past the calendar button", () => {
+  const html = page("Current bid").replace("<dt>Ended</dt><dd><span>Mar 15, 2019, 8:30 PM</span></dd>",
+    `<dt class="py-1 font-bold">Ending</dt><dd class="m-0"><span class="flex"><span><span>Mar 15, 2019, 8:02 PM</span></span><button type="button">Add to calendar</button></span></dd>`);
+  const l = parseSsrPage(html)!;
+  if (!l.auctionLive || l.auctionOutcome !== "ended_unknown" || l.salePrice !== undefined) throw new Error(JSON.stringify(l));
+  if (l.auctionEndDate !== "2019-03-15T20:02:00.000Z") throw new Error(String(l.auctionEndDate));
+});
+
+Deno.test("an end clock PCARMARKET cannot have is refused, not clamped", () => {
+  const now = Date.parse("2026-12-09T00:00:00Z");
+  for (const bad of ["2437-07-19T00:00:00Z", "2265-01-01T00:00:00Z", "2036-10-27T00:00:00Z", "1884-04-23T00:00:00Z", "1987-10-02T00:00:00Z", "nope"]) {
+    if (plausibleAuctionInstant(bad, now) !== undefined) throw new Error(bad);
+  }
+  if (plausibleAuctionInstant("2026-10-08T18:58:00Z", now) !== "2026-10-08T18:58:00.000Z") throw new Error("ok clock refused");
+  const l = parseSsrPage(page("Sold").replace("Mar 15, 2019", "Jul 19, 2437"))!;
+  if (l.auctionEndDate !== undefined) throw new Error(String(l.auctionEndDate));
+});
+
+Deno.test("settle slice rotates through every candidate across 10-minute slots", () => {
+  const rows = Array.from({ length: 10 }, (_, i) => i);
+  const seen = new Set<number>();
+  for (let slot = 0; slot < 4; slot++) for (const r of settleSlice(rows, 3, slot * 600_000)) seen.add(r);
+  if (seen.size !== 10) throw new Error(String([...seen]));
+  if (settleSlice([], 3).length !== 0 || settleSlice(rows, 0).length !== 0 || settleSlice([1], 6).length !== 1) throw new Error("bounds");
 });

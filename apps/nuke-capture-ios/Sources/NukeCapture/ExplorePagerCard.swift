@@ -195,6 +195,8 @@ struct ExplorePagerCard: View {
     @State private var selected: PageID = .photo(0)
     @State private var lastBeforeListing: PageID = .photo(0)
     @State private var reel: [GarageReelPhoto]?
+    /// The graded card's art: the photo CardArtGate chose from the stored frame geometry, and how it is drawn.
+    @State private var artChoice: (url: String, treatment: CardArtGate.Treatment, crop: CGRect)?
     @State private var reelAsked = false
     @State private var reelFailed = false
     @State private var reelEpoch = 0
@@ -214,7 +216,7 @@ struct ExplorePagerCard: View {
     /// The printed face (vehicle_card_face: the frame the rule picked, the headline number, the stats).
     @State private var face: CardFace?
     /// "rule" (the frame card_frames picks), a frame's key pinned for every car, or "classic" (the 4:3 card).
-    @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.rule
+    @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.standard
     @State private var showFrames = false
     @Environment(\.openURL) private var openURL
     @AppStorage(ExploreSignalLog.uploadFlagKey) private var signalUpload = true
@@ -318,6 +320,15 @@ struct ExplorePagerCard: View {
             guard !Task.isCancelled else { return }
             if foil != recipe { foil = recipe }
             if face != printed { face = printed }
+        }
+        // The graded card's art gate: one small read of the measured candidates (CardArtReads), only for that frame.
+        .task(id: item.vehicleId) {
+            guard TradingCardChoice.frame(pinned: pinnedFrame, face: face) == .graded,
+                  let vid = item.vehicleId?.uuidString.lowercased(), let frames = await CardArtReads.frames(vid),
+                  !Task.isCancelled else { return }
+            if let pick = CardArtGate.choose(frames), let url = frames[pick.index].image_url {
+                artChoice = (url, pick.treatment, pick.crop)
+            }
         }
         .sheet(isPresented: $showFrames) {
             NavigationStack {
@@ -637,7 +648,20 @@ struct ExplorePagerCard: View {
     private func photoPage(_ i: Int) -> some View {
         let urls = photoURLs
         let url = i < urls.count ? urls[i] : item.image
-        return NukePhoto(url: NukeImage.thumb(url, width: 1080), maxPixel: 1280)
+        return Group {
+            if TradingCardChoice.frame(pinned: pinnedFrame, face: face) == .graded {
+                // The graded card's square window never cuts a car: the first page is the gate's photo cropped from its
+                // vehicle box; every other photo (and the first, until the gate answers or when nothing passes) is the
+                // defined fallback, the whole photo fitted over its own blur.
+                if i == 0, let art = artChoice {
+                    CardArtPhoto(url: NukeImage.thumb(art.url, width: 1080), treatment: art.treatment, crop: art.crop)
+                } else {
+                    CardArtPhoto(url: NukeImage.thumb(url, width: 1080), treatment: .fit, crop: CGRect(x: 0, y: 0, width: 1, height: 1))
+                }
+            } else {
+                NukePhoto(url: NukeImage.thumb(url, width: 1080), maxPixel: 1280)
+            }
+        }
             .cardFoil(foil, live: item.kind == .live ? CardFoilLive.strength(endsAt: item.endsAt) : nil, sheet: i)
             .contentShape(Rectangle())
             .onTapGesture { openProfile() }
