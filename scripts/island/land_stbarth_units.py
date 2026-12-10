@@ -20,6 +20,7 @@ key, so a rerun lands only what is new.
 """
 import collections
 import csv
+import glob
 import json
 import os
 import re
@@ -138,9 +139,56 @@ class OrgIndex:
 
 
 # ------------------------------------------------------------------------------------------------ parse
+def norm_url(u):
+    return re.sub(r'[?#].*$', '', re.sub(r'^https?://(www\d?\.)?', '', (u or '').strip().lower())).rstrip('/')
+
+
+def stay_key_urls(data):
+    """listing key -> {(host, url)}: the read ledgers and unavailable files of every snapshot, the listing files
+    (<domain>:<slug>), and Airbnb room ids (airbnb:<id> is https://www.airbnb.fr/rooms/<id>). Also URL -> rate key:
+    the villa_key a listing file (or sibarth's rate table) files the listing's rate periods under."""
+    m = collections.defaultdict(set)
+    rate_key = {}
+    av = os.path.join(data, 'availability')
+    for f in glob.glob(os.path.join(av, 'snapshots', '*', '_calendar_reads.csv')):
+        for r in rows(f):
+            if r.get('villa_key') and r.get('url'):
+                m[r['villa_key']].add((r['source'], r['url'].strip()))
+    for f in glob.glob(os.path.join(av, '*_unavailable.csv')) + glob.glob(os.path.join(av, 'snapshots', '*', '*_unavailable.csv')):
+        host = os.path.basename(f)[:-len('_unavailable.csv')]
+        for r in rows(f):
+            if r.get('villa_key') and r.get('url'):
+                m[r['villa_key']].add((host, r['url'].strip()))
+    for f in glob.glob(os.path.join(av, '*_listings.csv')):
+        host = os.path.basename(f)[:-len('_listings.csv')]
+        for r in rows(f):
+            url = (r.get('url') or '').strip()
+            if not url:
+                continue
+            if r.get('slug'):
+                dom = re.sub(r'^https?://(www\d?\.)?', '', url).split('/')[0]
+                m[f"{dom}:{r['slug']}"].add((host, url))
+            if r.get('villa_key'):
+                m[r['villa_key']].add((host, url))
+                rate_key.setdefault(norm_url(url), r['villa_key'])
+    for f in sorted(glob.glob(os.path.join(av, 'snapshots', '*', 'sibarth_availability.csv'))):
+        for r in rows(f):
+            if r.get('kind') == 'rate' and r.get('villa_key') and r.get('url'):
+                rate_key.setdefault(norm_url(r['url']), r['villa_key'])
+
+    class Keys(dict):
+        rate_keys = rate_key
+
+        def get(self, k, default=None):
+            if k.startswith('airbnb:') and k[7:].isdigit():
+                return {('airbnb', f'https://www.airbnb.fr/rooms/{k[7:]}')}
+            return m.get(k, default)
+    return Keys()
+
+
 def parse(data, dates, orgs):
     docs = Docs(data)
-    out = collections.OrderedDict((k, []) for k in ('units', 'observations', 'booking_events', 'facts'))
+    out = collections.OrderedDict((k, []) for k in ('units', 'unit_properties', 'observations', 'booking_events', 'facts'))
     notes, stats = [], collections.Counter()
 
     # Stays that flipped, with value where booking_value.py priced them.
@@ -160,6 +208,35 @@ def parse(data, dates, orgs):
             document_id=doc_be, value_document_id=doc_ve if v else None))
     for k in values:
         notes.append(f'{rel_ve}: value row with no booking event {k}')
+
+    # Stay units (capacity/units.csv): a villa key, an Airbnb-only group (abg:) or an agency listing with no villa
+    # (agency:). Hotels are rooms, not stays, and are not landed here. Names are never listing titles: a villa key
+    # carries the villa's name, anything else a plain description.
+    rel = 'capacity/units.csv'
+    doc = docs.key(rel, 'Stay capacity units: villas, Airbnb-only groups and agency listings, with their listing keys')
+    key_url = stay_key_urls(data)
+    for r in rows(os.path.join(data, rel)):
+        if r['kind'] == 'hotel' or not r['unit']:
+            continue
+        beds = intval(r['bedrooms'])
+        is_villa = r['kind'] == 'agency villa'
+        desc = f"{beds}-bedroom stay" if beds else 'stay'
+        out['units'].append(dict(
+            unit_key=r['unit'], kind='stay', org_id=None, person_id=None,
+            name=(r['name'].strip() if is_villa and r['name'].strip() else f"{desc}, {r['area'] or 'St Barth'}"),
+            area=r['area'] or None, lat=num(r['lat']), lon=num(r['lon']), parcel=r['plot'] or None,
+            capacity=beds if beds else None, capacity_unit='bedrooms' if beds else None,
+            attrs=dict(capacity_kind=r['kind'], guests=intval(r['guests']), sources=[x for x in r['sources'].split('|') if x]),
+            document_id=doc))
+        stats['stay_units'] += 1
+        for k in sorted({x for x in r['keys'].split('|') if x}):
+            hits = key_url.get(k)
+            if not hits:
+                stats['stay_keys_without_url'] += 1
+                continue
+            for host, url in sorted(hits):
+                out['unit_properties'].append(dict(unit_key=r['unit'], host=host, url=url, document_id=doc,
+                                                   listing_key=key_url.rate_keys.get(norm_url(url)) or k))
 
     # Facts: value per unit and per night, people on island.
     rel = 'bookings/value_units.csv'
@@ -326,7 +403,8 @@ def main():
             for f in ('document_id', 'value_document_id'):
                 if o.get(f) in ids:
                     o[f] = ids[o[f]]
-    order = [('units', 'island_land_units'), ('observations', 'island_land_unit_observations'),
+    order = [('units', 'island_land_units'), ('unit_properties', 'island_land_unit_properties'),
+             ('observations', 'island_land_unit_observations'),
              ('booking_events', 'island_land_booking_events'), ('facts', 'island_land_facts')]
     for name, fn in order:
         tot = collections.Counter()

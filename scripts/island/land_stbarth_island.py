@@ -36,6 +36,7 @@ import sys
 import tempfile
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 
@@ -757,7 +758,10 @@ class Rest:
             raise SystemExit('run under dotenvx: VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required')
 
     def call(self, fn, payload):
-        req = urllib.request.Request(f'{self.origin}/rest/v1/rpc/{fn}', data=json.dumps({'p': payload}).encode(), method='POST',
+        return self.call_raw(fn, {'p': payload})
+
+    def call_raw(self, fn, body):
+        req = urllib.request.Request(f'{self.origin}/rest/v1/rpc/{fn}', data=json.dumps(body).encode(), method='POST',
                                      headers={'apikey': self.key, 'Authorization': f'Bearer {self.key}',
                                               'Content-Type': 'application/json', 'x-nuke-writer': 'island_land_stbarth'})
         try:
@@ -830,11 +834,88 @@ def land_snapshot(data, snap, args):
     print('folded header facts:', api.call('island_fold_header_facts', {}))
 
 
+HOST_COUNTRY = {'airbnb': 'US', 'lecollectionist': 'FR'}  # hosts with no SIREN whose seat is known; others are not created
+
+
+def compact(name):
+    f = unicodedata.normalize('NFKD', name or '').encode('ascii', 'ignore').decode().lower()
+    return re.sub(r'[^a-z0-9]', '', f)
+
+
+def org_rows(api, **filters):
+    q = urllib.parse.urlencode(dict({'select': 'id,business_name,website', 'limit': 500}, **filters))
+    req = urllib.request.Request(f'{api.origin}/rest/v1/organizations?{q}',
+                                 headers={'apikey': api.key, 'Authorization': f'Bearer {api.key}'})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read())
+
+
+def resolve_host_orgs(api, hosts, write=True):
+    """Pick each host's organisation: the one whose website is the domain root (a tie broken by the name matching the
+    domain label), else the one whose name matches the domain label, else create it through
+    create_organization_batch (registry name, or a host whose seat is known). Returns (hosts, report)."""
+    report, taken = {}, {}
+    for h in hosts:
+        dom = h.get('domain')
+        if not dom:
+            report[h['code']] = 'no domain'
+            continue
+        root = re.sub(r'^(www2?|fr|booking)\.', '', dom)
+        label = compact(root.split('.')[0])
+        near = lambda o: len(label) >= 5 and (compact(o['business_name']).startswith(label) or
+                                              (len(compact(o['business_name'])) >= 5 and label.startswith(compact(o['business_name']))))
+        cands = [o for o in org_rows(api, website=f'ilike.*{root}*')
+                 if re.sub(r'^https?://(www\.)?', '', (o['website'] or '').lower()).rstrip('/') == root]
+        how = 'website_root'
+        if len(cands) > 1:
+            cands, how = [o for o in cands if near(o)], 'website_root+name'
+        if not cands:
+            cands = [o for o in org_rows(api, business_name=f'ilike.*{label[:5]}*') if near(o)]
+            how = 'name_label'
+            if len(cands) > 1 and h.get('siren'):
+                cands = []  # a generic label (stbarth): the registry entity is its own organisation
+        if not cands:
+            name = re.sub(r'\s*\[[^\]]*\]\s*$', '', h.get('registry_name') or '').strip()
+            country = 'BL' if h.get('siren') else HOST_COUNTRY.get(h['code'])
+            if not country:
+                report[h['code']] = 'unlinked: no organisation and no known seat'
+                continue
+            name = name or {'airbnb': 'Airbnb', 'lecollectionist': 'Le Collectionist'}.get(h['code'], h['code'])
+            if not write:
+                report[h['code']] = f'would create {name} https://{root} {country}'
+                continue
+            res = api.call_raw('create_organization_batch', {'p_orgs': [{'business_name': name, 'website': f'https://{root}',
+                                                                          'country': country}],
+                                                             'p_source_slug': 'island-hosts'})
+            cands = [o for o in org_rows(api, website=f'eq.https://{root}')]
+            how = f'created {res}'
+        if len(cands) != 1:
+            report[h['code']] = f'unlinked: {len(cands)} candidates ({how})'
+            continue
+        oid = cands[0]['id']
+        if oid in taken:
+            report[h['code']] = f'unlinked: {cands[0]["business_name"]} already linked to {taken[oid]}'
+            continue
+        taken[oid] = h['code']
+        h['organization_id'] = oid
+        report[h['code']] = f'{how}: {cands[0]["business_name"]}'
+    return hosts, report
+
+
 def main():
     args = sys.argv[1:]
     if not args:
         raise SystemExit(__doc__)
     data = os.path.abspath(args[0])
+    if '--hosts' in args:  # host -> organisation links only
+        docs, out, problems, stats = parse(data)
+        api = Rest()
+        hosts, report = resolve_host_orgs(api, out['hosts'], write='--dry-run' not in args)
+        for code in sorted(report):
+            print(f'  {code:22} {report[code]}')
+        if '--dry-run' not in args:
+            print('landed hosts:', api.call('island_link_hosts', hosts))
+        return
     snapshots = [args[i + 1] for i, a in enumerate(args) if a == '--snapshot' and i + 1 < len(args)]
     if snapshots:
         for snap in snapshots:
