@@ -12,10 +12,11 @@
 -- Pace:  trailing 30-day sales per day and dollars per day, ending on the day.
 -- Settling: the newest days whose lots ended and have not landed. settling_from = the earliest of
 --        (a) the day the fold was last built (treemap_refreshes; sales on and after it are not folded yet) and
---        (b) within the 7 days before it, the first day on which more than 10% of the measured houses' public auction
---            episodes (vehicle_events) that ended that day still read open (listed, upcoming, active, pending, live),
---            folded hourly into mv_market_settling_days (job refresh-market-settling-days).
---        Bounded to 7 days so lots that never get a result (Mecum lots stuck "listed" since October) do not shade forever.
+--        (b) within the 7 days before it, the first day on which a measured house's public auction episodes that ended
+--            that day read open (ended, not landed) more than 10 points over the house's own 15-45-day baseline
+--            (mv_market_settling_days, hourly job refresh-market-settling-days).
+--        Bounded to 7 days, and against each house's baseline, so lots that never get a result (Mecum lots stuck
+--        "listed" since October) do not shade forever.
 --        Settling days carry their counts but no pace: the line ends at the last settled day, never shows a drop.
 -- Change: per range (1w 1m 3m 1y 5y; all starts on the first day with 10+ sales in its window) from the pace at the range's start to the pace on the last settled day.
 --        enough = at least 10 sales in each trailing 30-day window; under it the face says "too few to tell".
@@ -28,36 +29,70 @@
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
 
--- Per end day, the measured houses' public auction episodes that ended that day and how many still read open (ended but
--- not landed). Folded hourly: the scan of vehicle_events by ended_at reads ~9K rows of a wide table (1.2 s warm, 17 s
--- cold, measured 2026-12-10), too slow for every page read.
+-- Per measured house and UTC end day of the last 14, its public auction episodes that ended that day and how many still
+-- read open (listed, upcoming, active, pending, live: ended but not landed), against the house's own open share on the
+-- days 15 to 45 back (lots that never get a result: Mecum 17.2%, Bring a Trailer 0.2%, Bonhams 0%, measured 2026-12-10).
+-- A day is settling when its open share runs more than 10 points over that baseline, with 10+ episodes.
+-- Folded hourly: the 45-day scan of vehicle_events by ended_at took 47 s cold and 7 s warm (2026-12-10), too slow for a
+-- page read. Built empty here; the job's first run fills it (the migration does not wait on a cold scan).
 CREATE MATERIALIZED VIEW public.mv_market_settling_days AS
-SELECT (e.ended_at AT TIME ZONE 'UTC')::date AS d,
-       count(*)::int AS ended,
-       count(*) FILTER (WHERE e.event_status IN ('listed', 'upcoming', 'active', 'pending', 'live'))::int AS open,
-       round(count(*) FILTER (WHERE e.event_status IN ('listed', 'upcoming', 'active', 'pending', 'live'))::numeric
-             / count(*), 4) AS open_share,
+WITH e AS (
+  SELECT public.market_venue_label(e.source_platform) AS house,
+         (e.ended_at AT TIME ZONE 'UTC')::date AS d,
+         count(*)::int AS ended,
+         count(*) FILTER (WHERE e.event_status IN ('listed', 'upcoming', 'active', 'pending', 'live'))::int AS open
+  FROM public.vehicle_events e
+  JOIN public.vehicles v ON v.id = e.vehicle_id AND v.is_public = true AND v.deleted_at IS NULL
+  WHERE e.ended_at >= now() - interval '45 days'
+    AND e.ended_at < now()
+    AND public.market_venue_label(e.source_platform) = ANY ((SELECT public.market_measured_houses())::text[])
+  GROUP BY 1, 2
+), base AS (
+  SELECT house, sum(open)::numeric / nullif(sum(ended), 0) AS share
+  FROM e
+  WHERE d < (now() AT TIME ZONE 'UTC')::date - 14
+  GROUP BY house
+)
+SELECT e.house, e.d, e.ended, e.open,
+       round(e.open::numeric / e.ended, 4) AS open_share,
+       round(coalesce(b.share, 0), 4) AS baseline_share,
+       (e.ended >= 10 AND e.open::numeric / e.ended > coalesce(b.share, 0) + 0.10) AS settling,
        now() AS as_of
-FROM public.vehicle_events e
-JOIN public.vehicles v ON v.id = e.vehicle_id AND v.is_public = true AND v.deleted_at IS NULL
-WHERE e.ended_at >= now() - interval '14 days'
-  AND e.ended_at < now()
-  AND public.market_venue_label(e.source_platform) = ANY (public.market_measured_houses())
-GROUP BY 1;
+FROM e
+LEFT JOIN base b ON b.house = e.house
+WHERE e.d >= (now() AT TIME ZONE 'UTC')::date - 14
+WITH NO DATA;
 
-CREATE UNIQUE INDEX mv_market_settling_days_d ON public.mv_market_settling_days (d);
+CREATE UNIQUE INDEX mv_market_settling_days_house_d ON public.mv_market_settling_days (house, d);
 COMMENT ON MATERIALIZED VIEW public.mv_market_settling_days IS
-  'Settling clock for market_pace_series (20261210113300): per UTC end day of the last 14, the measured houses'' public '
-  'auction episodes (vehicle_events) that ended that day (ended) and those still open (listed, upcoming, active, pending, '
-  'live: ended but not landed). Hourly: job refresh-market-settling-days.';
+  'Settling clock for market_pace_series (20261210113300): per measured house and UTC end day of the last 14, public '
+  'auction episodes (vehicle_events) that ended (ended) and still read open (open: listed, upcoming, active, pending, live), '
+  'the house''s own open share 15-45 days back (baseline_share), and settling = 10+ ended and open_share > baseline + 0.10. '
+  'Hourly: job refresh-market-settling-days (refresh_market_settling_days()).';
 REVOKE ALL ON public.mv_market_settling_days FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.mv_market_settling_days TO service_role;
+
+CREATE OR REPLACE FUNCTION public.refresh_market_settling_days()
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO 'public'
+AS $function$
+BEGIN
+  IF (SELECT c.relispopulated FROM pg_class c WHERE c.oid = 'public.mv_market_settling_days'::regclass) THEN
+    REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_market_settling_days;
+  ELSE
+    REFRESH MATERIALIZED VIEW public.mv_market_settling_days;
+  END IF;
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.refresh_market_settling_days() FROM PUBLIC, anon, authenticated;
 
 DO $cron$
 BEGIN
   PERFORM cron.unschedule(jobid) FROM cron.job WHERE jobname = 'refresh-market-settling-days';
   PERFORM cron.schedule('refresh-market-settling-days', '17 * * * *',
-    $cmd$SET client_min_messages = error; SET statement_timeout = '120s'; SET lock_timeout = '5s'; REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_market_settling_days$cmd$);
+    $cmd$SET client_min_messages = error; SET statement_timeout = '120s'; SET lock_timeout = '5s'; SELECT public.refresh_market_settling_days()$cmd$);
 END
 $cron$;
 
@@ -95,9 +130,11 @@ BEGIN
   END IF;
   v_fold_day := coalesce((v_as_of AT TIME ZONE 'UTC')::date, current_date);
 
-  SELECT min(m.d) INTO v_open_from
-  FROM public.mv_market_settling_days m
-  WHERE m.d >= v_fold_day - 7 AND m.d < v_fold_day AND m.open_share > 0.10;
+  IF (SELECT c.relispopulated FROM pg_class c WHERE c.oid = 'public.mv_market_settling_days'::regclass) THEN
+    SELECT min(m.d) INTO v_open_from
+    FROM public.mv_market_settling_days m
+    WHERE m.settling AND m.d >= v_fold_day - 7 AND m.d < v_fold_day;
+  END IF;
 
   v_settling_from := least(coalesce(v_open_from, v_fold_day), v_fold_day);
   v_last := v_settling_from - 1;
