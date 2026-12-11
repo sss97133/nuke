@@ -737,7 +737,7 @@ jobs:
       - name: Verify maximum stock image within a bounded heap
         run: deno test --node-modules-dir=none --allow-env --v8-flags=--max-old-space-size=128 --filter 'maximum allowed remote image' supabase/functions/index-reference-document/catalogStockImage.test.ts
       - name: Verify the live board readers for PCarMarket and Bonhams
-        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
+        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/sync-live-auctions/ccResultState.test.ts supabase/functions/import-pcarmarket-listing/ssrPage.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
 
   discovery-contract:
     runs-on: ubuntu-latest
@@ -824,6 +824,8 @@ jobs:
         run: deno test --no-check --allow-read supabase/functions/extract-bonhams/
       - name: Verify the Bonhams land walk reads and moves its cursor row forward only, and only after a page landed
         run: deno test --node-modules-dir=none supabase/functions/extract-bonhams-typesense/landCursor.test.ts
+      - name: Verify the Bonhams sale roster keys lots to their lot pages and refuses a short read
+        run: deno test --node-modules-dir=none supabase/functions/extract-bonhams-typesense/saleRoster.test.ts supabase/functions/extract-bonhams-typesense/lotOutcome.test.ts
       - name: Verify Broad Arrow roster cards and lot pages keep every digit of comma and Swiss apostrophe amounts
         run: |
           deno check --node-modules-dir=none supabase/functions/extract-broad-arrow/roster.ts supabase/functions/extract-broad-arrow/lotPage.ts

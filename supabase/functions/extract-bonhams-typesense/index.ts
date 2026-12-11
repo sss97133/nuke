@@ -38,6 +38,10 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
  *       Writes one source_census row (census_method search_index), the population the Sources board divides by.
  *       Run once a day by pg_cron job bonhams-car-census. The whole-house facet (art_census) is not a car count.
  *
+ *   POST { "mode": "sale_roster", "since_days": 60, "until_days": 120 }
+ *     → The house's roster per car sale (every car lot and its stated result) through record_sale_event_roster, for the
+ *       market coverage gate. Run once a day by pg_cron job bonhams-sale-roster (saleRoster.ts).
+ *
  * Deploy: supabase functions deploy extract-bonhams-typesense --no-verify-jwt
  */
 
@@ -50,6 +54,8 @@ import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.t
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { ART_DEPARTMENTS, ART_LOT_METHOD, artDepartmentFilter, artLotFromDoc, assetTypeForDepartment } from "./artLot.ts";
 import { advance, landedAnything, startFrom, type WalkCursor } from "./landCursor.ts";
+import { bonhamsLotOutcome } from "./lotOutcome.ts";
+import { readSale, salesInWindow } from "./saleRoster.ts";
 
 // ─── Typesense API config ─────────────────────────────────────────────────────
 
@@ -297,7 +303,8 @@ function lotToExtraction(doc: BonhamsDoc, ctx: LandContext): Record<string, unkn
   const m = mapDocument(doc);
   const raw = m.raw_data as Record<string, unknown>;
   const hammer = doc.price?.hammerPrice > 0 ? Math.round(doc.price.hammerPrice) : null;
-  const ended = !!doc.flags?.isAuctionEnded;
+  // The lot's own status decides the outcome (SOLD, BI bought in, WD withdrawn, NEW); see lotOutcome.ts.
+  const outcome = bonhamsLotOutcome(doc);
   const runDay = String(doc.hammerTime?.datetime || doc.auctionEndDate?.datetime || "").slice(0, 10);
   // Lot-level evidence decides whether a lot is a vehicle (department is the sale's, so MOT-CAR also holds mascots, handbooks and helmets).
   // 2026-10-16: 1,249 of the 2,422 Bonhams episodes with no year had no identity line, and every one sampled was memorabilia.
@@ -316,9 +323,9 @@ function lotToExtraction(doc: BonhamsDoc, ctx: LandContext): Record<string, unkn
     chassis_number: (raw.chassis as string | null) ?? null,
     mileage: null, engine: null, transmission: null, exterior_color: null, interior_color: null, body_style: null,
     description: (raw.description as string | null) ?? null,
-    sale_price: hammer,
+    sale_price: outcome.sale_price,
     price_currency: doc.currency?.iso_code ?? null,
-    auction_status: hammer ? "sold" : (ended ? "unsold" : "upcoming"),
+    auction_status: outcome.auction_status,
     lot_number: doc.lotNo?.full || doc.lotId || null,
     sale_id: doc.auctionId || null,
     sale_name: sale?.title ?? null,
@@ -758,6 +765,60 @@ Deno.serve(async (req) => {
       return okJson({ success: landRes.ok, mode: "reland", asked: ids.length, found: found.length, lander: await landRes.json().catch(() => ({ error: `HTTP ${landRes.status}` })) });
     }
 
+    // ─── MODE: sale_roster ──────────────────────────────────────────────
+    // The house's own roster per car sale, for the coverage gate (mv_sale_event_coverage): the car sales (auctions collection,
+    // departments.code MOT-CAR) whose last day falls in [today - since_days, today + until_days], each with every car lot the
+    // index holds and its stated result, written by record_sale_event_roster (one sale_events row per sale, the lots on
+    // source_targets by sale_event_key bonhams-<auctionId>). One request for the sales, then one per page of 250 lots, 2 s
+    // apart. A sale read short of the index's own count writes nothing. Daily: job bonhams-sale-roster.
+    //   POST { "mode": "sale_roster", "since_days": 60, "until_days": 120 }
+    if (mode === "sale_roster") {
+      const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", projectSecretKey() ?? "");
+      const readAt = new Date().toISOString();
+      const since = Math.min(Math.max(Number(body.since_days ?? 60), 0), 800);
+      const until = Math.min(Math.max(Number(body.until_days ?? 120), 0), 400);
+      const maxSales = Math.min(Math.max(Number(body.max_sales ?? 12), 1), 40);
+      const dayOffset = (d: number) => new Date(Date.now() + d * 86400000).toISOString().slice(0, 10);
+      const headers = { "X-TYPESENSE-API-KEY": TYPESENSE_API_KEY, "Accept": "application/json" };
+      const search = async (collection: string, params: Record<string, string>) => {
+        // The house's JSON search API (structured documents, no page): archiveFetch archives pages, not index reads.
+        const res = await fetch(`${TYPESENSE_HOST}/search-proxy/collections/${collection}/documents/search?${new URLSearchParams(params)}`, { headers }); // guardrail-allow: raw-fetch
+        if (res.status === 403 || res.status === 429) throw Object.assign(new Error(`backoff ${res.status}`), { backoff: res.status });
+        if (!res.ok) throw new Error(`Typesense ${collection} HTTP ${res.status}`);
+        return await res.json();
+      };
+      const pause = () => new Promise<void>((r) => setTimeout(r, 2000));
+      const report: Record<string, unknown>[] = [];
+      try {
+        const all: any[] = [];
+        for (let pg = 1; pg <= 3; pg++) {
+          const a = await search("auctions", { q: "*", query_by: "brand", per_page: "250", page: String(pg), filter_by: "departments.code:=MOT-CAR", sort_by: "dates.end.timestamp:desc" });
+          const hits = (a.hits ?? []).map((h: any) => h.document);
+          all.push(...hits);
+          const oldest = String(hits.at(-1)?.dates?.end?.datetime ?? "").slice(0, 10);
+          if (hits.length < 250 || (oldest && oldest < dayOffset(-since))) break;
+        }
+        const sales = salesInWindow(all, dayOffset(-since), dayOffset(until)).slice(0, maxSales);
+        for (const sale of sales) {
+          await pause();
+          const r = await readSale(search, sale, readAt, pause);
+          if (r.refused || !r.event) { report.push({ sale: sale.id, stated: r.stated, read: r.read, refused: r.refused }); continue; }
+          // A sale of the motor department with no car lot (automobilia, motorcycles) is not a car sale: no event is written.
+          if (r.stated === 0) { report.push({ sale: sale.id, stated: 0, skipped: "no car lots" }); continue; }
+          const { data, error } = await supabase.rpc("record_sale_event_roster", {
+            p_source_slug: "bonhams", p_method: "bonhams_typesense_live", p_events: [r.event], p_lots: r.lots,
+          });
+          if (error) throw new Error(`record_sale_event_roster ${r.event.sale_event_key}: ${error.message}`);
+          report.push({ sale: r.event.sale_event_key, ends_on: r.event.ends_on, stated: r.stated, read: r.read,
+            sold: r.lots.filter((l) => l.roster_result === "sold").length, updated: data?.lots_updated ?? 0, inserted: data?.lots_inserted ?? 0 });
+        }
+      } catch (e: any) {
+        if (e.backoff) return okJson({ success: false, backoff: true, upstream_status: e.backoff, read_at: readAt, sales: report });
+        throw e;
+      }
+      return okJson({ success: true, read_at: readAt, window: [dayOffset(-since), dayOffset(until)], sales: report });
+    }
+
     // ─── MODE: upcoming ─────────────────────────────────────────────────
     // The calendar grain: the lots of Bonhams' car sales that have not ended, read from the search index (0 credits, no lot page).
     // One request to the auctions collection, then one request per page of 250 lots per sale, 2 s apart. New or not-yet-upcoming
@@ -849,6 +910,79 @@ Deno.serve(async (req) => {
         }
       }
       return okJson({ success: true, mode: "upcoming", sales: Object.keys(rosterBySale).length, roster: rosterBySale, read: docs.length, already_upcoming: landed.size, landing: lots.length, lander: reports, census_written: censusWritten });
+    }
+
+    // ─── MODE: settle ───────────────────────────────────────────────────
+    // Settle lots still read `upcoming` 36 h after their sale: bonhams_settle_due_sales() names the next sales after the
+    // cursor (source_walk_cursors walk settle_ended, last_page = the last sale id read) with their lot ids; each sale's lots
+    // are read by id from the search index (one request per 100 ids, 2 s apart) and landed through land_lots like the walk.
+    // The cursor moves past every sale read, also when the index no longer holds its lots (sale 33078's lots left the index
+    // after the sale), so an absent lot never blocks the ones behind it; past the last sale it wraps to 0.
+    //   POST { "mode": "settle", "sales": 4 }
+    if (mode === "settle") {
+      const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", projectSecretKey() ?? "");
+      const SETTLE_WALK = "settle_ended";
+      const nSales = Math.min(Math.max(Math.floor(Number(body.sales)) || 4, 1), 10);
+      const { data: cur, error: curErr } = await supabase.from("source_walk_cursors").select("pass, last_page")
+        .eq("source_slug", "bonhams").eq("walk", SETTLE_WALK).maybeSingle();
+      if (curErr) return okJson({ success: false, error: `cursor read failed: ${curErr.message}` }, 503);
+      let after = Number(cur?.last_page) || 0;
+      let pass = Number(cur?.pass) || 0;
+      let { data: due, error: dueErr } = await supabase.rpc("bonhams_settle_due_sales", { p_after: after, p_limit: nSales });
+      if (dueErr) return okJson({ success: false, error: `due read failed: ${dueErr.message}` }, 503);
+      if (!due?.length && after > 1) {
+        after = 0; pass += 1;
+        ({ data: due, error: dueErr } = await supabase.rpc("bonhams_settle_due_sales", { p_after: 0, p_limit: nSales }));
+        if (dueErr) return okJson({ success: false, error: `due read failed: ${dueErr.message}` }, 503);
+      }
+      const sales = (due ?? []) as Array<{ sale_id: number; lot_ids: string[] }>;
+      const observedAt = new Date().toISOString();
+      const out = { sales: sales.length, asked: 0, found: 0, absent: 0, outcomes: {} as Record<string, number>, absent_sample: [] as string[] };
+      const lots: Record<string, unknown>[] = [];
+      let lastSale = after;
+      let requests = 0;
+      for (const sale of sales) {
+        const ids = (sale.lot_ids ?? []).map(String).filter((x) => /^[0-9]+-[0-9A-Za-z]+$/.test(x));
+        out.asked += ids.length;
+        const seen = new Set<string>();
+        for (let i = 0; i < ids.length; i += 100) {
+          if (requests++ > 0) await new Promise((r) => setTimeout(r, 2000));
+          const res = await typesenseSearch({ q: "*", query_by: "title", per_page: "250", filter_by: `id:=[${ids.slice(i, i + 100).join(",")}]` });
+          if (res.status === 403 || res.status === 429) {
+            return okJson({ success: false, backoff: true, upstream_status: res.status, cursor_unchanged: lastSale === after, ...out });
+          }
+          if (!res.ok) return okJson({ success: false, error: `Typesense HTTP ${res.status}`, sale: sale.sale_id, ...out }, 502);
+          for (const h of ((await res.json()) as TypesenseResponse).hits ?? []) {
+            if (!h.document?.id || !h.document.title || h.document.title.length < 3) continue;
+            seen.add(String(h.document.id));
+            const lot = lotToExtraction(h.document, { observedAt });
+            const k = String(lot.auction_status ?? "ended_no_result");
+            out.outcomes[k] = (out.outcomes[k] ?? 0) + 1;
+            lots.push(lot);
+          }
+        }
+        out.found += seen.size;
+        for (const id of ids) if (!seen.has(id)) { out.absent++; if (out.absent_sample.length < 10) out.absent_sample.push(id); }
+        lastSale = Number(sale.sale_id);
+      }
+      const lander: Record<string, unknown>[] = [];
+      for (let i = 0; i < lots.length; i += 50) {
+        const landRes = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/extract-bonhams`, { // guardrail-allow: raw-fetch (own lander, not a page)
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: req.headers.get("authorization") ?? "" },
+          body: JSON.stringify({ action: "land_lots", lots: lots.slice(i, i + 50), observed_at: observedAt }),
+        });
+        lander.push(await landRes.json().catch(() => ({ error: `HTTP ${landRes.status}` })));
+      }
+      let cursorWrite = "unchanged";
+      if (sales.length || (cur && after !== Number(cur.last_page))) {
+        const { error: wErr } = await supabase.from("source_walk_cursors").upsert({
+          // last_page >= 1 by the table's check: 1 stands for the start (sale ids are 5-digit).
+          source_slug: "bonhams", walk: SETTLE_WALK, pass, last_page: Math.max(lastSale, 1), total_pages: null, updated_at: new Date().toISOString(),
+        }, { onConflict: "source_slug,walk" });
+        cursorWrite = wErr ? `failed: ${wErr.message}` : "moved";
+      }
+      return okJson({ success: true, mode: "settle", after, cursor: lastSale, pass, cursor_write: cursorWrite, ...out, lander });
     }
 
     // ─── MODE: search ───────────────────────────────────────────────────

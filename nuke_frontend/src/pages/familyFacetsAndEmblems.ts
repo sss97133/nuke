@@ -1586,7 +1586,10 @@ export function buildFacetNodes(
       if (s.usd <= 0) continue;
       if (eraFilterFn && s.year != null && !eraFilterFn(s.year)) continue;
       const cls = classifyVehicleFacets(make, familyLabel, s.model, s.year);
-      const facetLabel = pickFacet(cls) ?? fallbackLabel;
+      // The trim axis takes the server's keyed badge (model_name_decodes, rule rows) when the family has a trim
+      // vocabulary: '' means decoded and unbadged. Otherwise the text classifier below still reads the name.
+      const keyedTrim = axis === 'trim' && typeof s.trim === 'string' ? (s.trim || fallbackLabel) : null;
+      const facetLabel = keyedTrim ?? pickFacet(cls) ?? fallbackLabel;
       const cleanModel = stripEnrichedSuffix(s.model ?? '') || facetLabel;
       const prev = buckets.get(facetLabel) ?? {
         name: facetLabel,
@@ -1634,8 +1637,12 @@ export function buildFacetNodes(
     }
   }
 
+  // When the server keyed the trim (model_name_decodes), the sales are the whole trim axis: the text classifier's labels
+  // for the all-time names ("SS (Super Sport)") would sit beside the keyed badge ("SS") as a second tile.
+  const keyedTrimAxis = axis === 'trim' && !!salesData && salesData.length >= 10 && salesData.some((s) => typeof s.trim === 'string');
+
   // Merge or fall back to baseModels (all-time ledger) when salesData is absent or when baseModels has specific buckets
-  for (const node of baseModels) {
+  for (const node of keyedTrimAxis ? [] : baseModels) {
     const cls = classifyVehicleFacets(make, familyLabel, node.name);
     const picked = pickFacet(cls);
     // If salesData already populated specific buckets, skip dumping generic unbadged baseModels into fallbackLabel

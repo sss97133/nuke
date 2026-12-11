@@ -9,8 +9,9 @@ import { useInterests } from '../hooks/useInterests';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
 import { squarify } from '../lib/squarify';
 import { MapCallouts, MapLegend, MarketCard, MarketSheet, MarketTile, money as fmtMoneyMap, type MapBasis } from './market/MarketTile';
+import { HouseCaptureStrip } from './market/HouseCaptureStrip';
 import { batBaseline, calloutFloor, callouts, gateMinForHorizon, measuredHouses, relativeMove } from './market/mapScale';
-import { combineShareMovers, MOVER_HORIZONS, readShareMovers, type BaselineHorizon, type MoverHorizon, type ShareMovers } from './market/FamilyMovers';
+import { combineShareMovers, MOVER_HORIZONS, paceFactor, readShareMovers, type BaselineHorizon, type MoverHorizon, type ShareMovers } from './market/FamilyMovers';
 import IntakePage from './intake/IntakePage';
 import TruckFacetToolbar from './market/TruckFacetToolbar';
 import { filterTruckMembers, parseTruckMembers, partitionTruckMembers, readTruckNavigation, TRUCK_AXES, TRUCK_AXIS_LABELS, type TruckAxis, type TruckRead } from './market/truckFacets';
@@ -18,6 +19,7 @@ import { Text } from '../kit';
 import { MakeIdentity } from '../components/common/MakeIdentity';
 import LoadingSkeleton from '../components/common/LoadingSkeleton';
 import FamilyMovers from './market/FamilyMovers';
+import MarketLine, { isMarketRange, isShortRange, type MarketRange } from './market/MarketLine';
 import BrandFamilyMap, { MapViewSwitch, readBrandFamilyMap } from './market/BrandFamilyMap';
 import FamilySalesChart, { FamilyViewSwitch, matchesSaleSubModel, useFamilySales, type Sale } from './market/FamilySalesChart';
 import { getDefinedFamilyEras, getFamilyEraCohorts, matchesEraRange } from '../lib/market/familyEras';
@@ -61,6 +63,10 @@ export interface TreemapNode {
   sold_prior_12m?: number | null;
   usd_12m?: number | null;
   usd_prior_12m?: number | null;
+  /** The ungated 12-month counts and the like-for-like verdict (market_coverage_changed, 20261210153100). */
+  raw_sold_12m?: number | null;
+  raw_sold_prior_12m?: number | null;
+  coverage_changed?: boolean | null;
   /** When the reader that supplied these counts computed them (treemap_brand_market, treemap_brand_families `as_of`). */
   as_of?: string | null;
   // A brand's factory model family (treemap_brand_families, 20261015131500): its key ('other' for the names not yet
@@ -281,7 +287,8 @@ export function readTreemapBrands(): Promise<TreemapNode[] | null> {
         const m = byName.get(n.name);
         return m ? { ...n, usd: m.usd, sold_any: m.sold_any, offered: m.offered, p10: m.p10, p90: m.p90,
           year_p50: m.year_p50, dated: m.dated, sold_12m: m.sold_12m, sold_prior_12m: m.sold_prior_12m,
-          usd_12m: m.usd_12m, usd_prior_12m: m.usd_prior_12m, as_of: m.as_of ?? null } : n;
+          usd_12m: m.usd_12m, usd_prior_12m: m.usd_prior_12m, raw_sold_12m: m.raw_sold_12m ?? null,
+          raw_sold_prior_12m: m.raw_sold_prior_12m ?? null, coverage_changed: m.coverage_changed ?? null, as_of: m.as_of ?? null } : n;
       });
     }, () => { brandsRead = null; return null; });
   }
@@ -436,12 +443,18 @@ function useTreemapModels(make: string | null) {
   return { data, loading };
 }
 
+// The like-for-like gate covers the 12-month windows only (mv_family_market); a tile recolored by another horizon's
+// counts (family_share_movers_build overlays) carries no verdict of its own.
+const UNGATED = { raw_sold_12m: null, raw_sold_prior_12m: null, coverage_changed: null } as const;
+
 // One row of the family readers as a tile: the brand map's measures (dollars, sold, sell-through, 12 months against the
 // 12 before), so a family and a model name read like a brand.
 function marketNode(name: string, r: any): TreemapNode {
   return { name, count: Number(r.sold) || 0, value: Number(r.usd) || 0, usd: r.usd ?? null, sold_any: r.sold_any ?? null,
     offered: r.offered ?? null, dated: r.dated ?? null, sold_12m: r.sold_12m ?? null, sold_prior_12m: r.sold_prior_12m ?? null,
-    usd_12m: r.usd_12m ?? null, usd_prior_12m: r.usd_prior_12m ?? null, as_of: typeof r.as_of === 'string' ? r.as_of : null };
+    usd_12m: r.usd_12m ?? null, usd_prior_12m: r.usd_prior_12m ?? null, raw_sold_12m: r.raw_sold_12m ?? null,
+    raw_sold_prior_12m: r.raw_sold_prior_12m ?? null, coverage_changed: r.coverage_changed ?? null,
+    as_of: typeof r.as_of === 'string' ? r.as_of : null };
 }
 
 // A brand's factory model families (treemap_brand_families over mv_family_market, 2026-10-15): the owner asked for the
@@ -1500,12 +1513,29 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   // Data hooks
   const { data: rawBrandsData, loading: brandsLoading } = useTreemapBrands();
   const refresh = useTreemapRefresh();
-  const [requestedHorizon, setHorizon] = useState<MoverHorizon>('1y');
-  const [requestedBaseline, setBaselineHorizon] = useState<BaselineHorizon>('prior');
+  // The range buttons zoom the market line (owner, 2026-12-10: "follow the stand line graph method"); they never pick a
+  // comparison. 1Y, 5Y and ALL color the map by the like-for-like 12-month move; under a year the tiles read plain.
+  const [range, setRangeState] = useState<MarketRange>(() => {
+    const r = searchParams.get('range');
+    return isMarketRange(r) ? r : '1y';
+  });
+  const setRange = useCallback((r: MarketRange) => {
+    setRangeState(r);
+    setSearchParams((curr) => {
+      const next = new URLSearchParams(curr);
+      if (r === '1y') next.delete('range');
+      else next.set('range', r);
+      return next;
+    }, { preventScrollReset: true, replace: true });
+  }, [setSearchParams]);
+  const requestedHorizon = (isShortRange(range) ? range : '1y') as MoverHorizon;
+  const requestedBaseline = 'prior' as BaselineHorizon;
   const [moverReceipt, setMoverReceipt] = useState<{ data: ShareMovers; horizon: MoverHorizon; baseline: BaselineHorizon } | null>(null);
   const horizon = moverReceipt?.horizon ?? '1y';
   const baselineHorizon = moverReceipt?.baseline ?? 'prior';
   const moversData = moverReceipt?.data ?? null;
+  // Under a year the tiles carry the range's own figures and no prior window: no move, no ▲▼ (relativeMove reads none).
+  const plainTiles = horizon === '1w' || horizon === '1m' || horizon === '3m';
   const isCustomBase = baselineHorizon !== 'prior' && baselineHorizon !== horizon && !(horizon === 'upcoming' && baselineHorizon === '1m');
   // The map's color is each tile's BaT move against BaT overall: the whole venue as the movers read it (every family,
   // makes too small for a tile included), so the map and the movers name one baseline; the brands' own sum until it reads.
@@ -1523,15 +1553,22 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     });
     return () => { live = false; };
   }, [requestedHorizon, requestedBaseline]);
+  // A custom base arrives raw (the relativity strip paces it); the venue baseline is put on the recent window's pace.
+  const venuePace = isCustomBase ? paceFactor(horizon, baselineHorizon as Exclude<MoverHorizon, 'upcoming'>) : 1;
   const venue = moversData && moversData.bat.sold_prior_12m > 0
-    ? { sold: moversData.bat.sold_12m, prior: moversData.bat.sold_prior_12m, move: moversData.bat.sold_12m / moversData.bat.sold_prior_12m - 1 }
+    ? { sold: moversData.bat.sold_12m, prior: moversData.bat.sold_prior_12m * venuePace,
+        move: moversData.bat.sold_12m / (moversData.bat.sold_prior_12m * venuePace) - 1 }
     : null;
   const horizonMeta = useMemo(() => MOVER_HORIZONS.find((h) => h.key === horizon) ?? MOVER_HORIZONS[6], [horizon]);
   const gateMin = useMemo(
     () => (isCustomBase ? Math.min(gateMinForHorizon(horizon), gateMinForHorizon(baselineHorizon as MoverHorizon)) : gateMinForHorizon(horizon)),
     [horizon, baselineHorizon, isCustomBase],
   );
-  const horizonWindowLabel = horizon === '1y' && !isCustomBase ? undefined : horizonMeta.windowLabel.toLowerCase();
+  const baseMeta = useMemo(() => MOVER_HORIZONS.find((h) => h.key === baselineHorizon), [baselineHorizon]);
+  // A custom base is read at its pace (combineShareMovers), so the label says so instead of "the 7 days before".
+  const horizonWindowLabel = horizon === '1y' && !isCustomBase ? undefined
+    : isCustomBase && baseMeta ? `sales ${horizonMeta.recentUnit} against the pace of ${baseMeta.recentUnit}`
+    : horizonMeta.windowLabel.toLowerCase();
   const brandsData = useMemo(() => {
     if (!rawBrandsData) return null;
     if ((horizon === '1y' && !isCustomBase) || !moversData?.brand_moves) return rawBrandsData;
@@ -1539,10 +1576,10 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     return rawBrandsData.map((n) => {
       const ov = bm[n.name];
       return ov
-        ? { ...n, sold_12m: ov.sold_12m, sold_prior_12m: ov.sold_prior_12m, usd_12m: ov.usd_12m, usd_prior_12m: ov.usd_prior_12m }
-        : { ...n, sold_12m: 0, sold_prior_12m: 0, usd_12m: 0, usd_prior_12m: 0 };
+        ? { ...n, sold_12m: ov.sold_12m, sold_prior_12m: plainTiles ? null : ov.sold_prior_12m, usd_12m: ov.usd_12m, usd_prior_12m: plainTiles ? null : ov.usd_prior_12m, ...UNGATED }
+        : { ...n, sold_12m: 0, sold_prior_12m: plainTiles ? null : 0, usd_12m: 0, usd_prior_12m: plainTiles ? null : 0, ...UNGATED };
     });
-  }, [rawBrandsData, horizon, isCustomBase, moversData]);
+  }, [rawBrandsData, horizon, isCustomBase, moversData, plainTiles]);
   const baseline = useMemo(() => venue ?? batBaseline(brandsData), [venue, brandsData]);
   // Where the color is measured: the refresh receipt's houses (treemap_populations().measured_houses), not a list in code.
   const houses = useMemo(() => measuredHouses(refresh.populations?.measured_houses), [refresh.populations?.measured_houses]);
@@ -1553,7 +1590,9 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   // supposed to be all the markets not just one"), or Bring a Trailer's dollars over the last 12 months, the color's
   // own population. The color stays BaT's move, the one venue held in full both years, hatched where BaT holds under
   // half a tile's sales.
-  const [basis, setBasis] = useState<MapBasis>('ledger');
+  // Tiles keep their ledger area under a year too: the movers reader has range figures for named families only, so
+  // range-sized tiles would set a family's week beside its brand's "more families" twelve months.
+  const [basis] = useState<MapBasis>('ledger');
   // A brand opens on its model families; when none can be read it opens on its model names, as before.
   const atFamilies = !!currentLevel.make && !currentLevel.family && !currentLevel.model;
   const [groupBrandPickups, setGroupBrandPickups] = useState<boolean>(true);
@@ -1570,11 +1609,11 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           if (!n.familyKey || n.familyKey === 'other') return n;
           const ov = moversData.family_moves![`${currentLevel.make}|${n.familyKey}`];
           return ov
-            ? { ...n, sold_12m: ov.sold_12m, sold_prior_12m: ov.sold_prior_12m, usd_12m: ov.usd_12m, usd_prior_12m: ov.usd_prior_12m }
-            : { ...n, sold_12m: 0, sold_prior_12m: 0, usd_12m: 0, usd_prior_12m: 0 };
+            ? { ...n, sold_12m: ov.sold_12m, sold_prior_12m: plainTiles ? null : ov.sold_prior_12m, usd_12m: ov.usd_12m, usd_prior_12m: plainTiles ? null : ov.usd_prior_12m, ...UNGATED }
+            : { ...n, sold_12m: 0, sold_prior_12m: plainTiles ? null : 0, usd_12m: 0, usd_prior_12m: plainTiles ? null : 0, ...UNGATED };
         });
     return consolidateBrandPickupFamilies(currentLevel.make, withMoves, groupBrandPickups);
-  }, [rawFamiliesData, horizon, isCustomBase, moversData, currentLevel.make, groupBrandPickups]);
+  }, [rawFamiliesData, horizon, isCustomBase, moversData, currentLevel.make, groupBrandPickups, plainTiles]);
   const { data: modelsData, loading: modelsLoading } = useTreemapModels(atFamilies && familiesFailed ? currentLevel.make ?? null : null);
   const { data: familyModelsData, loading: familyModelsLoading } = useTreemapFamilyModels(
     currentLevel.family ? currentLevel.make ?? null : null,
@@ -2538,12 +2577,15 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           ...(canvasMode && isNarrow ? { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } : {}) }}>
           {truckMode ? <Text role="caption">{truckRead.isError ? 'Truck membership could not be read' : truckRead.isLoading ? 'Reading Truck membership…' : `${truckMembers.length.toLocaleString()} priced sale records · all years`}</Text> : activeData && marketLevel && basis === 'bat12' ? (
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
-              {isNarrow ? `${bat12Totals.sold.toLocaleString('en-US')} BaT sold, 12 mo`
-                : `${bat12Totals.sold.toLocaleString('en-US')} Bring a Trailer sales, last 12 months · ${fmtMoneyMap(bat12Totals.usd)}${ledgerViewsClock(refresh.refreshedAt)}`}
+              {/* sold_12m comes from mv_family_market.bat_*, which counts the measured houses (BaT, Mecum, Bonhams), not BaT alone */}
+              {isNarrow ? `${bat12Totals.sold.toLocaleString('en-US')} BaT, Mecum & Bonhams sold, 12 mo`
+                : `${bat12Totals.sold.toLocaleString('en-US')} Bring a Trailer, Mecum and Bonhams sales, last 12 months · ${fmtMoneyMap(bat12Totals.usd)}${ledgerViewsClock(refresh.refreshedAt)}`}
             </Text>
           ) : activeData && (
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
-              {isNarrow ? (isLoading ? 'Reading sales…' : mapCaptionShort(levelType, totalCount, refresh))
+              {levelType === 'brands' && horizon === '1y' && !isCustomBase
+                ? <HouseCaptureStrip compact={isNarrow} fallback={isNarrow ? mapCaptionShort(levelType, totalCount, refresh) : mapCaption(levelType, totalCount, refresh)} />
+                : isNarrow ? (isLoading ? 'Reading sales…' : mapCaptionShort(levelType, totalCount, refresh))
                 : mapCaption(levelType, totalCount, refresh, Date.now(), levelType === 'families' ? captionBridge + familyCoverage(activeData)
                   : levelType === 'models' ? captionBridge + familyNamesShown(
                     facetAxis === 'series' && isGmTruckBrand(currentLevel.make) && activeFamilyLabel === 'Truck'
@@ -2970,8 +3012,15 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 
       </details>
 
+      {/* ─── MARKET LINE: the scope's sales pace, the range buttons zoom it (market_pace_series) ─── */}
+      {!truckMode && (
+        <MarketLine brand={currentLevel.make ?? null} familyKey={currentLevel.make && currentLevel.family ? currentLevel.family : null}
+          scopeLabel={currentLevel.make ? drillStack.filter((d) => !d.model).slice(1).map((d) => d.label).join(' ') : 'All makes'}
+          range={range} onRange={setRange} />
+      )}
+
       {/* ─── CALLOUTS: the clearest gain and loss against BaT and the largest tile, each a way into its tile ─── */}
-      {!phoneList && (canvasMakeNodes || marketLevel) && activeData && (
+      {!phoneList && !plainTiles && (canvasMakeNodes || marketLevel) && activeData && (
         <MapCallouts items={shownCallouts} windowLabel={horizonWindowLabel} clock={countsClock}
           floor={`among ${levelType === 'families' && !canvasMakeNodes ? 'families' : 'makes'} with ${calloutFloor(gateMin)}+ sales in both windows`} onPick={(name) => {
           const make = canvasMakeNodes?.find((n) => n.name === name);
@@ -3057,6 +3106,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
               makeMoves={canvasMoves}
               onFocusChange={onCanvasFocus}
               familyMoves={horizon === '1y' && !isCustomBase ? undefined : moversData?.family_moves}
+              plain={plainTiles}
               gateMin={gateMin}
               houses={houses}
               windowLabel={horizonWindowLabel}
@@ -3104,7 +3154,9 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
                   <MarketTile node={node} move={tileMove(node)} basis={basis} x={rect.x} y={rect.y} w={rect.w} h={rect.h}
                     describedBy={tooltip?.node === node ? tooltipId : undefined}
                     onClick={(ev) => {
-                      if (coarse) { setTooltip(null); setSheet(node); return; }
+                      // The printed % (or its hatched reason) opens the rows behind it; the rest of the tile drills.
+                      const onMove = ev.target instanceof Element && !!ev.target.closest('.market-tile__move, .market-tile__stat');
+                      if (coarse || onMove) { setTooltip(null); setSheet(node); return; }
                       focusAfterDrill.current = ev.detail === 0 && (!node.noModel || !!node.familyKey);
                       drillInto(node, 'clientX' in ev && ev.detail > 0 ? ev : undefined);
                     }} />
@@ -3166,6 +3218,9 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         ? <MarketCard id={tooltipId} node={tooltip.node} move={tileMove(tooltip.node)} base={baseline} x={tooltip.x} y={tooltip.y} windowLabel={horizonWindowLabel} gateMin={gateMin} />
         : tooltip && <TreemapTooltip {...tooltip} />}
       {sheet && <MarketSheet node={sheet} move={tileMove(sheet)} base={baseline} windowLabel={horizonWindowLabel} gateMin={gateMin}
+        capture={horizon === '1y' && !isCustomBase && (levelType === 'brands' || levelType === 'families')
+          ? { brand: levelType === 'brands' ? sheet.name : currentLevel.make ?? sheet.name, familyKey: levelType === 'brands' ? null : sheet.familyKey ?? null }
+          : undefined}
         onOpen={() => { const n = sheet; focusAfterDrill.current = !n.noModel || !!n.familyKey; setSheet(null); drillInto(n); }} onClose={() => setSheet(null)} />}
 
       {embedded && (!truckMode || truckRead.data) && (levelType === 'models' || levelType === 'years' || levelType === 'vehicles') && currentLevel.family && currentLevel.make && !(levelType === 'models' && familyView === 'sales') && dims.w > 0 && <details className="home-family-history" open={!isNarrow}>
@@ -3217,13 +3272,12 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       </details>}
 
       {/* ─── WHAT MOVED: the families whose BaT market moved most, a pick drills the map to the family ─── */}
-      {levelType === 'brands' && <details className="home-family-comparisons" open={!isNarrow}>
+      {levelType === 'brands' && !isShortRange(range) && <details className="home-family-comparisons" open={!isNarrow}>
         <summary><Text role="label">Compare sales activity</Text></summary>
         <FamilyMovers
         horizon={requestedHorizon}
-        onHorizonChange={setHorizon}
         baselineHorizon={requestedBaseline}
-        onBaselineHorizonChange={setBaselineHorizon}
+        controls={false}
         onPick={(m) => {
           recordInterest('make', m.brand);
           setDrillStack([{ label: 'ALL MAKES' }, { label: m.brand, make: m.brand }, { label: m.family, make: m.brand, family: m.family_key }], undefined,
@@ -3253,7 +3307,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       >
         {phoneList ? <Text role="caption">Confirmed sales · {currentLevel.make ? drillStack.slice(1).map(level => level.label).join(' / ') : 'All makes'}</Text> : truckMode ? <Text role="caption">Box size = recorded sale dollars, all years · color = average recorded sale price · unknown attributes remain in the map · configuration groups use current records, not sale-time configuration</Text> : (levelType === 'brands' || levelType === 'families')
           && !!activeData?.length && activeData.filter((node) => node.count > 0).every((node) => node.usd != null && node.usd > 0)
-          ? <MapLegend base={baseline} basis={basis} clock={countsClock} windowLabel={horizonWindowLabel} houses={houses} />
+          ? plainTiles ? <Text role="caption">box size = dollars from confirmed sales, all venues and years · no color under 1Y: the line above reads the range</Text> : <MapLegend base={baseline} basis={basis} clock={countsClock} windowLabel={horizonWindowLabel} houses={houses} />
           : <Text role="caption">
           {/* One area and color basis per level (#1342): market measures only when every tile on the map carries dollars. */}
           {legendFor(levelType, levelType === 'models' && !!currentLevel.family && !!currentLevel.make && familyView === 'sales',
