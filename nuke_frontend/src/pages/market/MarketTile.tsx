@@ -1,4 +1,5 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { supabase } from '../../lib/supabase';
 import { housesPhrase, measuredHouses, moveFill, moveText, moveTextShort, pct, textWidth, tileClass, tileName, GATE_MIN, type Baseline, type Callout, type Move } from './mapScale';
 import { venueOf } from './FamilySalesChart';
 import './MarketMap.css';
@@ -19,6 +20,9 @@ export interface MarketNode {
   sold_prior_12m?: number | null;
   usd_12m?: number | null;
   usd_prior_12m?: number | null;
+  raw_sold_12m?: number | null;
+  raw_sold_prior_12m?: number | null;
+  coverage_changed?: boolean | null;
   familyKey?: string;
   models?: number | null;
 }
@@ -111,8 +115,10 @@ function CardBody({ node, move, base, windowLabel, gateMin = GATE_MIN }: { node:
       )}
       {move.kind === 'few' && (
         <div className="market-card__move">
-          <span className="market-card__big">too few to say</span>
-          <span>{move.why === 'count'
+          <span className="market-card__big">{move.why === 'coverage' ? 'coverage changed' : 'too few to say'}</span>
+          <span>{move.why === 'coverage'
+            ? `${num(move.rawPrior ?? move.prior)} → ${num(move.rawSold ?? move.sold)} sales, but over a quarter of a window sits in sales we held under 80% of in one year: ${num(move.prior)} → ${num(move.sold)} in the sales held in both`
+            : move.why === 'count'
             ? `${num(move.prior)} → ${num(move.sold)} measured sales; the color needs ${gateMin} in each window`
             : `mostly sold at houses we cannot yet measure a year apart: ${node.dated != null ? `${num(node.dated)} of its ${num(node.count)}` : `under half of its ${num(node.count)}`} confirmed sales are at ${housesPhrase(measuredHouses(houses))}`}</span>
         </div>
@@ -154,8 +160,64 @@ export function MarketCard({ node, move, base, x, y, windowLabel, gateMin, id }:
   );
 }
 
+/** One row of family_sale_capture(): a tile's sales at one house's sale event (a Mecum auction; a Bring a Trailer month)
+ *  in each window, with what share of that event's sales the ledger holds and whether the event counts in the color. */
+export interface SaleCaptureRow {
+  house: string; sale_event_key: string | null; sale_event: string; ends_on: string | null;
+  sold_12m: number; sold_prior_12m: number; expected: number | null; captured: number | null; capture: number | null;
+  coverage_status: string | null; like_for_like: boolean | null;
+}
+const STATUS_WORDS: Record<string, string> = {
+  held: 'counted', under_floor: 'not counted: held under 80% in a window', unpaired: 'not counted: no edition in the other window',
+  capture_unknown: 'not counted: results not read', unplaced: 'not counted: not on the house roster', unmeasured: 'not counted: house not measured',
+};
+const capturePct = (c: number | null) => (c == null ? 'unknown' : `${Math.round(c * 100)}% held`);
+
+/** The rows behind a tile's move: its sales by house x sale event, each with that event's capture. */
+export function SaleCaptureSplit({ brand, familyKey }: { brand: string; familyKey: string | null }) {
+  const [rows, setRows] = useState<SaleCaptureRow[] | null | 'failed'>(null);
+  useEffect(() => {
+    let live = true;
+    setRows(null);
+    Promise.resolve(supabase.rpc('family_sale_capture', { p_brand: brand, p_family_key: familyKey }))
+      .then(({ data, error }) => { if (live) setRows(error || !Array.isArray(data) ? 'failed' : (data as SaleCaptureRow[])); },
+        () => { if (live) setRows('failed'); });
+    return () => { live = false; };
+  }, [brand, familyKey]);
+  if (rows === null) return <div className="market-card__note">Reading the sales behind this tile…</div>;
+  if (rows === 'failed') return <div className="market-card__note">The sales behind this tile could not be read.</div>;
+  if (!rows.length) return null;
+  // Bring a Trailer runs every day: its months fold into one row per window status; Mecum and Bonhams list each sale.
+  const shown: SaleCaptureRow[] = [];
+  const bat = rows.filter((r) => r.house === 'Bring a Trailer');
+  if (bat.length) {
+    const expected = bat.reduce((a, r) => a + Number(r.expected ?? 0), 0);
+    const captured = bat.reduce((a, r) => a + Number(r.captured ?? 0), 0);
+    shown.push({ house: 'Bring a Trailer', sale_event_key: null, sale_event: `Bring a Trailer, ${bat.length} months`, ends_on: null,
+      sold_12m: bat.reduce((a, r) => a + Number(r.sold_12m), 0), sold_prior_12m: bat.reduce((a, r) => a + Number(r.sold_prior_12m), 0),
+      expected, captured, capture: expected > 0 ? captured / expected : null, coverage_status: bat.every((r) => r.like_for_like) ? 'held' : bat[0].coverage_status, like_for_like: bat.every((r) => r.like_for_like) });
+  }
+  shown.push(...rows.filter((r) => r.house !== 'Bring a Trailer'));
+  return (
+    <table className="sale-capture" aria-label="Sales by house and auction">
+      <thead><tr><th>House · sale</th><th>12 mo before</th><th>last 12 mo</th><th>held</th><th>in the color</th></tr></thead>
+      <tbody>
+        {shown.map((r) => (
+          <tr key={`${r.house}|${r.sale_event_key ?? r.sale_event}`} className={r.like_for_like ? undefined : 'sale-capture__out'}>
+            <td>{r.sale_event}</td>
+            <td>{num(Number(r.sold_prior_12m))}</td>
+            <td>{num(Number(r.sold_12m))}</td>
+            <td>{capturePct(r.capture)}</td>
+            <td>{STATUS_WORDS[r.coverage_status ?? ''] ?? (r.like_for_like ? 'counted' : 'not counted')}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /** On a phone a tap opens the card; Open drills, the close button or a tap outside dismisses it. */
-export function MarketSheet({ node, move, base, onOpen, onClose, windowLabel, gateMin }: { node: MarketNode; move: Move; base: Baseline | null; onOpen: () => void; onClose: () => void; windowLabel?: string; gateMin?: number }) {
+export function MarketSheet({ node, move, base, onOpen, onClose, windowLabel, gateMin, capture }: { node: MarketNode; move: Move; base: Baseline | null; onOpen: () => void; onClose: () => void; windowLabel?: string; gateMin?: number; capture?: { brand: string; familyKey: string | null } }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -171,6 +233,7 @@ export function MarketSheet({ node, move, base, onOpen, onClose, windowLabel, ga
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="market-sheet">
         <CardBody node={node} move={move} base={base} windowLabel={windowLabel} gateMin={gateMin} />
+        {capture && <SaleCaptureSplit brand={capture.brand} familyKey={capture.familyKey} />}
         <div className="market-sheet__actions">
           <button type="button" className="market-sheet__open" onClick={onOpen}>Open {node.name} →</button>
           <button ref={closeButton} type="button" className="market-sheet__close" onClick={onClose}>Close</button>
@@ -199,6 +262,7 @@ export function MapLegend({ base, clock, basis, windowLabel, houses }: { base: B
           </span>
         ))}
         <span className="map-legend__stop"><span className="map-legend__swatch map-legend__swatch--few" /><span className="map-legend__value">{basis === 'ledger' ? 'too few measured sales, or mostly sold at houses not yet measured' : 'too few measured sales'}</span></span>
+        <span className="map-legend__stop"><span className="map-legend__swatch map-legend__swatch--few" /><span className="map-legend__value">coverage changed: over a quarter of a window's sales are in auctions we held under 80% of</span></span>
         <span className="map-legend__stop"><span className="map-legend__swatch map-legend__swatch--none" /><span className="map-legend__value">no measured sales</span></span>
       </div>
       <div className="map-legend__receipt">
