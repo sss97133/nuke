@@ -25,7 +25,7 @@ import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { cleanVehicleFields, stripHtmlTags, containsHtml } from "../_shared/pollutionDetector.ts";
 import { qualityGate } from "../_shared/extractionQualityGate.ts";
 import { normalizeListingUrlKey } from "../_shared/listingUrl.ts";
-import { resolveExistingVehicleId, discoveryUrlIlikePattern } from "../_shared/resolveVehicleForListing.ts";
+import { resolveExistingVehicleId, discoveryUrlIlikePattern, followMergeTerminal } from "../_shared/resolveVehicleForListing.ts";
 import { writeObservation } from "../_shared/observationWriter.ts";
 import { writeVehicleEventByKey } from "../_shared/vehicleEventWrite.ts";
 import { chassisFromLotUrl, pickChassis } from "./lotPage.ts";
@@ -1359,6 +1359,9 @@ async function saveVehicle(
       console.warn(`[Bonhams] VIN lookup failed (non-fatal): ${e.message}`);
     }
   }
+
+  // A VIN hit (or a caller's vehicleId) may name a merged-away duplicate: write to the vehicle it was merged into.
+  targetId = await followMergeTerminal(supabase, targetId);
 
   let action: string;
 

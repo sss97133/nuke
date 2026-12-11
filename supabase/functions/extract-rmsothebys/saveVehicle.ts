@@ -106,6 +106,10 @@ export async function saveVehicle(
   if (!verdict.write) return { skipped: verdict.reason };
 
   const status = lotStatus({ sold: vehicle.sold, auctioned: vehicle.auctioned, is_still_for_sale: vehicle.is_still_for_sale });
+  // The sale day of a sold lot: the auction table (knownAuctions.ts), else the days its own page states (sale_days), the same day sold_at carries below.
+  const saleDay = vehicle.sold
+    ? (getKnownAuctions().find((a) => a.code === vehicle.auction_code)?.date ?? vehicle.sale_days?.date ?? null)
+    : null;
   const listingUrlKey = normalizeListingUrlKey(vehicle.url);
 
   // Extract deterministic collector facets (series, trim, body_style) from title, model, and URL slug
@@ -190,6 +194,9 @@ export async function saveVehicle(
     if (resolvedTrim && !idRow?.trim) updatePayload.trim = resolvedTrim;
     if (resolvedBodyStyle && !idRow?.body_style) updatePayload.body_style = resolvedBodyStyle;
     if (vehicle.image_url && !idRow?.primary_image_url) updatePayload.primary_image_url = vehicle.image_url;
+    // vehicles.sale_date is fill-only: the market board's dated sales (mv_family_sales) read it, and without it a sold
+    // lot counts in no month (Munich 2026: 54 of 55 sold lots had a price and no sale_date on 2026-12-09).
+    if (saleDay && !idRow?.sale_date) updatePayload.sale_date = saleDay;
 
     mustWrite('vehicles update', await supabase
       .from('vehicles')
@@ -234,6 +241,7 @@ export async function saveVehicle(
         // a sold lot's price is written below by the sale writer, with its currency and day
         sale_price: vehicle.sold ? null : vehicle.sold_price,
         sale_status: status.sale_status,
+        ...(saleDay ? { sale_date: saleDay } : {}),
         listing_url: vehicle.url,
         discovery_url: vehicle.url,
         discovery_source: 'rmsothebys',
@@ -377,7 +385,7 @@ export async function saveVehicle(
   }
 
   const sale = await writeSaleFields(supabase, vehicleId, vehicle, knownAuctionDate, priorSale,
-    episode.id ?? null);
+    episode.id ?? null, calendar?.sale_ends_on ?? null);
   return { vehicleId, isNew, episode: episode.action, sale: sale.outcome, ...(sale.error ? { saleError: sale.error } : {}) };
 }
 
@@ -394,11 +402,17 @@ async function writeSaleFields(
   saleDay: string | null,
   prior: { sale_price?: number | null; sale_price_currency?: string | null; sale_date?: string | null; sale_status?: string | null } | null,
   eventId: string | null,
+  saleLastDay: string | null = null,
 ): Promise<{ outcome: SaleFieldsOutcome; error?: string }> {
   if (!vehicle.sold || !vehicle.sold_price || vehicle.sold_price <= 0) return { outcome: 'not_sold' };
   const currency = (vehicle.currency ?? 'USD').toUpperCase();
   if (!saleDay && currency !== 'USD') return { outcome: 'undated' };
-  if (saleDay && prior?.sale_date && String(prior.sale_date).slice(0, 10) > saleDay) return { outcome: 'newer_sale' };
+  // A day inside this sale's own window is this sale (MO26 vehicles hold 2026-08-15, its last session, while the lots
+  // carry the first day 2026-08-13): keep that day. Only a day after the window is a later sale.
+  const priorDay = prior?.sale_date ? String(prior.sale_date).slice(0, 10) : null;
+  const lastDay = saleLastDay && saleDay && saleLastDay > saleDay ? saleLastDay : saleDay;
+  if (saleDay && priorDay && lastDay && priorDay > lastDay) return { outcome: 'newer_sale' };
+  if (saleDay && priorDay && lastDay && priorDay >= saleDay && priorDay <= lastDay) saleDay = priorDay;
   if (Number(prior?.sale_price) === vehicle.sold_price
     && String(prior?.sale_price_currency ?? 'USD').toUpperCase() === currency
     && (saleDay === null || String(prior?.sale_date ?? '').slice(0, 10) === saleDay)

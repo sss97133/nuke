@@ -22,10 +22,25 @@ Deno.test('the 2004–2019 placeholder (one 09:00 session, no viewings) dates no
   }
 });
 
-Deno.test('Pebble Beach 2026 (two sessions, four viewings) names no lot day: both dates NULL, days kept', () => {
+Deno.test('Pebble Beach 2026 (two sessions, four viewings) names no lot day: the last session day, days kept', () => {
   const pebble2026 = [VIEWING, VIEWING, VIEWING, VIEWING, auction('2026-08-14T16:00-08:00'), auction('2026-08-15T11:00-08:00')];
   equal(goodingEventDates(pebble2026, true), {
-    ended_at: null, sold_at: null, basis: 'multiple_auction_sessions_no_lot_day', session_days: ['2026-08-14', '2026-08-15'],
+    ended_at: '2026-08-15T00:00:00.000Z', sold_at: '2026-08-15T00:00:00.000Z', basis: 'multiple_auction_sessions_last_day',
+    session_days: ['2026-08-14', '2026-08-15'],
+  });
+  equal(goodingEventDates(pebble2026, false).sold_at, null);
+  equal(goodingEventDates(pebble2026, false).ended_at, '2026-08-15T00:00:00.000Z');
+});
+
+Deno.test('Retromobile New York 2026 (20 and 21 November) closes on the 21st', () => {
+  const ny = [VIEWING, auction('2026-11-20T11:00-08:00'), auction('2026-11-21T11:00-08:00')];
+  equal(goodingEventDates(ny, true).sold_at, '2026-11-21T00:00:00.000Z');
+});
+
+Deno.test('sessions spread over more than a week name no sale close: both dates NULL', () => {
+  const spread = [VIEWING, auction('2026-03-01T11:00-05:00'), auction('2026-03-20T11:00-05:00')];
+  equal(goodingEventDates(spread, true), {
+    ended_at: null, sold_at: null, basis: 'multiple_auction_sessions_no_lot_day', session_days: ['2026-03-01', '2026-03-20'],
   });
 });
 
