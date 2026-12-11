@@ -1,6 +1,7 @@
 {
   "about": "Personal-looking columns that anon or authenticated may read through an open path, each with the reason it is public. Read by scripts/guardrails/no-pii-exposure.mjs. Reviewed 2026-10-19 (SEC3) against live; populations are dated counts. audience omitted = both anon and authenticated.",
   "entries": [
+    { "table": "v_island_zone", "columns": ["lat", "lon"], "why": "St Barth zone centroids (20261211005000): the mean point of a cadastral section or the whole island, or a quartier point from the utilities quartier list or the median of public villa pins of that name, rounded to 0.001 degree (about 110 m) like v_island_pin. Places, not people; no owner or person fields." },
     { "table": "v_island_pin", "columns": ["lat", "latitude", "lon", "longitude"], "why": "Concierge map pins (20261210214300): rental villas advertised on public agency pages, rounded to 0.001 degree (about 110 m), and dining venues (organizations, businesses, already public). No owner or person fields." },
     { "table": "us_zip3_points", "columns": ["latitude", "longitude"], "why": "Reference geography, not a person: the mean of Census 2020 Gazetteer ZCTA internal points per three-digit ZIP prefix (20261203020500)." },
     { "table": "us_zctas", "columns": ["latitude", "longitude"], "why": "Reference geography, not a person: the Census 2020 Gazetteer internal point of each ZCTA (20261203020500)." },
