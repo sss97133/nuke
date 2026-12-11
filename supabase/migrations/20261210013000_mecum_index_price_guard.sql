@@ -39,13 +39,15 @@ END $f$;
 
 -- vehicle_events is written every few seconds by the landers: CREATE TRIGGER needs SHARE ROW EXCLUSIVE, so take it in
 -- short tries (a 2026-12-09 dry run timed out on one lock wait; same pattern as 20261210051300).
+-- No DROP TRIGGER first: DROP TRIGGER takes ACCESS EXCLUSIVE even when the trigger is absent, and PostgREST reads hold
+-- ACCESS SHARE on vehicle_events almost continuously (5-18 s calls), so deploy runs 48479260268 and 48889214008 got no
+-- lock in 25 tries. CREATE OR REPLACE TRIGGER (PG 14+) takes only SHARE ROW EXCLUSIVE, which readers do not block.
 DO $$
 BEGIN
   FOR i IN 1..25 LOOP
     BEGIN
       PERFORM set_config('lock_timeout', '2s', true);
-      DROP TRIGGER IF EXISTS trg_mecum_index_price_guard ON public.vehicle_events;
-      CREATE TRIGGER trg_mecum_index_price_guard
+      CREATE OR REPLACE TRIGGER trg_mecum_index_price_guard
         AFTER INSERT OR UPDATE OF final_price, event_status ON public.vehicle_events
         FOR EACH ROW
         WHEN (NEW.source_platform = 'mecum' AND NEW.extraction_method = 'mecum-index-v1' AND NEW.event_status = 'sold' AND NEW.final_price > 0)
