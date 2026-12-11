@@ -1,0 +1,2186 @@
+[
+ {
+  "jobid": 22,
+  "jobname": "daily-production-run",
+  "schedule": "0 2 * * *",
+  "active": false,
+  "command": "SELECT trigger_agent_execution('daily-production-run');"
+ },
+ {
+  "jobid": 43,
+  "jobname": "auto-duplicate-cleanup",
+  "schedule": "*/30 * * * *",
+  "active": false,
+  "command": "SELECT process_duplicate_detection_batch();"
+ },
+ {
+  "jobid": 56,
+  "jobname": "cars-and-bids-15m",
+  "schedule": "0 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/extract-premium-auction',\n    headers := jsonb_build_object(\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      ),\n      'Content-Type', 'application/json'\n    ),\n    body := jsonb_build_object(\n      'url', 'https://carsandbids.com/auctions',\n      'site_type', 'carsandbids',\n      'max_vehicles', 20\n    )\n  );\n  "
+ },
+ {
+  "jobid": 57,
+  "jobname": "mecum-15m",
+  "schedule": "0 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/extract-premium-auction',\n    headers := jsonb_build_object(\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      ),\n      'Content-Type', 'application/json'\n    ),\n    body := jsonb_build_object(\n      'url', 'https://www.mecum.com/lots/',\n      'site_type', 'mecum',\n      'max_vehicles', 20\n    )\n  );\n  "
+ },
+ {
+  "jobid": 72,
+  "jobname": "mecum-http-extraction",
+  "schedule": "30 */2 * * *",
+  "active": false,
+  "command": "SELECT call_mecum_extraction_edge_function()"
+ },
+ {
+  "jobid": 81,
+  "jobname": "observation-backfill",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/backfill-comments',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true)\n      )\n    ),\n    body := jsonb_build_object(\n      'batch_size', 20,\n      'max_batches', 5\n    ),\n    timeout_milliseconds := 300000\n  ) AS request_id;\n  "
+ },
+ {
+  "jobid": 83,
+  "jobname": "observation-discovery",
+  "schedule": "6 * * * *",
+  "active": false,
+  "command": "\n  -- Find vehicles with unprocessed observations and run discovery\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/discover-from-observations',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true)\n      )\n    ),\n    body := jsonb_build_object(\n      'vehicle_id', vehicle_id,\n      'discovery_types', ARRAY['sentiment', 'market_signals']\n    ),\n    timeout_milliseconds := 60000\n  ) AS request_id\n  FROM (\n    SELECT DISTINCT vo.vehicle_id\n    FROM vehicle_observations vo\n    LEFT JOIN observation_discoveries od ON od.vehicle_id = vo.vehicle_id\n    WHERE vo.is_processed = false\n      AND vo.vehicle_id IS NOT NULL\n      AND od.id IS NULL\n    ORDER BY vo.vehicle_id\n    LIMIT 5\n  ) vehicles_needing_discovery;\n  "
+ },
+ {
+  "jobid": 107,
+  "jobname": "refresh_stats_every_5min",
+  "schedule": "15 * * * *",
+  "active": false,
+  "command": "SELECT refresh_portfolio_stats_cache()"
+ },
+ {
+  "jobid": 117,
+  "jobname": "extraction-watchdog",
+  "schedule": "*/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/extraction-watchdog',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(get_service_role_key_for_cron(), '')\n    ),\n    body := '{}'::jsonb,\n    timeout_milliseconds := 30000\n  );\n  "
+ },
+ {
+  "jobid": 135,
+  "jobname": "analytics-quality-scores",
+  "schedule": "0 3 * * 6",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/backfill-quality-scores',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || current_setting('app.settings.service_role_key', true)\n    ),\n    body := '{\"batch_size\": 1000}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 140,
+  "jobname": "weekly-analyze-vehicles",
+  "schedule": "0 4 * * 0",
+  "active": false,
+  "command": "ANALYZE public.vehicles"
+ },
+ {
+  "jobid": 141,
+  "jobname": "weekly-analyze-vehicle-images",
+  "schedule": "5 4 * * 0",
+  "active": false,
+  "command": "ANALYZE public.vehicle_images"
+ },
+ {
+  "jobid": 142,
+  "jobname": "weekly-analyze-auction-comments",
+  "schedule": "10 4 * * 0",
+  "active": false,
+  "command": "ANALYZE public.auction_comments"
+ },
+ {
+  "jobid": 143,
+  "jobname": "weekly-analyze-vehicle-observations",
+  "schedule": "15 4 * * 0",
+  "active": false,
+  "command": "ANALYZE public.vehicle_observations"
+ },
+ {
+  "jobid": 144,
+  "jobname": "weekly-analyze-bat-listings",
+  "schedule": "20 4 * * 0",
+  "active": false,
+  "command": "ANALYZE public.bat_listings"
+ },
+ {
+  "jobid": 145,
+  "jobname": "weekly-analyze-import-queue",
+  "schedule": "25 4 * * 0",
+  "active": false,
+  "command": "ANALYZE public.import_queue"
+ },
+ {
+  "jobid": 146,
+  "jobname": "daily-import-queue-cleanup",
+  "schedule": "0 3 * * *",
+  "active": false,
+  "command": "SELECT cleanup_import_queue(5000);"
+ },
+ {
+  "jobid": 147,
+  "jobname": "refresh-clean-vehicle-prices",
+  "schedule": "13 1-23/6 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '300s'; REFRESH MATERIALIZED VIEW CONCURRENTLY public.clean_vehicle_prices;"
+ },
+ {
+  "jobid": 171,
+  "jobname": "deal-jacket-pipeline-scan",
+  "schedule": "15 */4 * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/deal-jacket-pipeline',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"mode\":\"scan\",\"limit\":25}'::jsonb,\n    timeout_milliseconds := 180000\n  ) AS request_id;\n  "
+ },
+ {
+  "jobid": 172,
+  "jobname": "daily-nuke-report",
+  "schedule": "0 5 * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/daily-report',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"hours\":24,\"send_telegram\":true,\"telegram_chat_id\":\"7587296683\"}'::jsonb,\n    timeout_milliseconds := 60000\n  ) AS request_id;\n  "
+ },
+ {
+  "jobid": 175,
+  "jobname": "treemap-refresh",
+  "schedule": "10 7 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '20min'; SELECT public.treemap_refresh_all();"
+ },
+ {
+  "jobid": 182,
+  "jobname": "hammer-score-predictions",
+  "schedule": "15,45 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/score-live-auctions',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := jsonb_build_object('mode', 'score'),\n    timeout_milliseconds := 30000\n  ) AS request_id;\n  "
+ },
+ {
+  "jobid": 184,
+  "jobname": "reconcile-listing-status",
+  "schedule": "45 * * * *",
+  "active": false,
+  "command": "SELECT reconcile_listing_status()"
+ },
+ {
+  "jobid": 188,
+  "jobname": "release-stale-locks",
+  "schedule": "1-59/5 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '10s'; SET lock_timeout = '3s'; SELECT release_stale_locks_fast(stale_threshold_minutes := 5)"
+ },
+ {
+  "jobid": 189,
+  "jobname": "transfer-staleness-sweep",
+  "schedule": "0 */4 * * *",
+  "active": false,
+  "command": "SELECT public.transfer_staleness_sweep(14)"
+ },
+ {
+  "jobid": 190,
+  "jobname": "daily-source-quality-snapshot",
+  "schedule": "0 2 * * *",
+  "active": false,
+  "command": "SELECT snapshot_source_quality()"
+ },
+ {
+  "jobid": 212,
+  "jobname": "exchange-segment-stats-refresh",
+  "schedule": "0 */4 * * *",
+  "active": false,
+  "command": "SELECT refresh_segment_stats_cache();"
+ },
+ {
+  "jobid": 214,
+  "jobname": "seller-intel-rollup",
+  "schedule": "0 */4 * * *",
+  "active": false,
+  "command": "\n  SELECT seller_intel_rollup();\n  "
+ },
+ {
+  "jobid": 250,
+  "jobname": "document-ocr-worker-batch",
+  "schedule": "3-59/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/document-ocr-worker',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"action\": \"batch\", \"batch_size\": 3}'::jsonb,\n    timeout_milliseconds := 145000\n  ) AS request_id;\n  "
+ },
+ {
+  "jobid": 257,
+  "jobname": "check-vendor-balances",
+  "schedule": "0 */6 * * *",
+  "active": false,
+  "command": "SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/check-vendor-balances',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{}'::jsonb\n  );"
+ },
+ {
+  "jobid": 258,
+  "jobname": "dedup-vehicles-batch",
+  "schedule": "35 */3 * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '5min'; SET lock_timeout = '5s'; SELECT public.run_vehicle_dedup_batch(300)"
+ },
+ {
+  "jobid": 263,
+  "jobname": "compute-org-seller-stats-daily",
+  "schedule": "4-59/10 * * * *",
+  "active": true,
+  "command": "SELECT net.http_post(\n        url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/compute-org-seller-stats',\n        headers := jsonb_build_object(\n          'Content-Type', 'application/json',\n          'Authorization', 'Bearer ' || COALESCE(get_service_role_key_for_cron(), '')\n        ),\n        body := '{\"all\":true,\"force\":false}'::jsonb,\n        timeout_milliseconds := 120000\n      ) AS request_id;"
+ },
+ {
+  "jobid": 264,
+  "jobname": "classic-seller-queue-worker",
+  "schedule": "4-59/5 * * * *",
+  "active": false,
+  "command": "SELECT net.http_post(\n           url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/process-classic-seller-queue',\n           headers := jsonb_build_object(\n             'Content-Type', 'application/json',\n             'Authorization', 'Bearer ' || COALESCE(get_service_role_key_for_cron(), '')\n           ),\n           body := '{\"batch_size\":10,\"max_attempts\":10,\"reprocess_failed\":true}'::jsonb,\n           timeout_milliseconds := 60000\n         ) AS request_id;"
+ },
+ {
+  "jobid": 265,
+  "jobname": "gmail-alert-poller",
+  "schedule": "1-59/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url     := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/gmail-alert-poller',\n    headers := jsonb_build_object(\n      'Content-Type',   'application/json',\n      'Authorization',  'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body    := jsonb_build_object()\n  ) AS request_id\n  "
+ },
+ {
+  "jobid": 303,
+  "jobname": "compute-data-quality-snapshot",
+  "schedule": "6-59/10 * * * *",
+  "active": false,
+  "command": "SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/compute-data-quality-snapshot',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{}'::jsonb\n  );"
+ },
+ {
+  "jobid": 315,
+  "jobname": "batch-vin-decode-backfill",
+  "schedule": "10-59/15 * * * *",
+  "active": true,
+  "command": "\n    SELECT net.http_post(\n      url := 'https://qkgaybvrernstplzjaam.supabase.co' || '/functions/v1/batch-vin-decode',\n      headers := jsonb_build_object(\n        'Content-Type', 'application/json',\n        'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n      ),\n      body := '{\"batch_size\": 100}'::jsonb\n    , timeout_milliseconds := 60000);\n  "
+ },
+ {
+  "jobid": 316,
+  "jobname": "batch-ymm-propagate-hourly",
+  "schedule": "0 */4 * * *",
+  "active": false,
+  "command": "\n    SELECT net.http_post(\n      url := 'https://qkgaybvrernstplzjaam.supabase.co' || '/functions/v1/batch-ymm-propagate',\n      headers := jsonb_build_object(\n        'Content-Type', 'application/json',\n        'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n      ),\n      body := '{\"batch_size\": 500}'::jsonb\n    );\n  "
+ },
+ {
+  "jobid": 326,
+  "jobname": "cleanup-cron-log",
+  "schedule": "17 */6 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '10s'; SET lock_timeout = '3s'; DELETE FROM cron.job_run_details WHERE start_time < now() - interval '7 days'"
+ },
+ {
+  "jobid": 343,
+  "jobname": "quality-score-maintenance",
+  "schedule": "*/5 * * * *",
+  "active": false,
+  "command": "SELECT quick_quality_backfill_fast(1000)"
+ },
+ {
+  "jobid": 357,
+  "jobname": "classify-auction-source",
+  "schedule": "0 * * * *",
+  "active": false,
+  "command": "SELECT classify_auction_source_batch(500)"
+ },
+ {
+  "jobid": 361,
+  "jobname": "fb-marketplace-monitor",
+  "schedule": "0 */6 * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/monitor-fb-marketplace',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 362,
+  "jobname": "geocode-from-cache",
+  "schedule": "15 * * * *",
+  "active": false,
+  "command": "SELECT geocode_from_cache_batch(500)"
+ },
+ {
+  "jobid": 363,
+  "jobname": "fb-marketplace-import",
+  "schedule": "*/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/import-fb-marketplace',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"batch_size\": 100}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 364,
+  "jobname": "geocode-org-locations",
+  "schedule": "*/5 * * * *",
+  "active": false,
+  "command": "\n    SELECT net.http_post(\n      url := get_service_url() || '/functions/v1/geocode-organization-locations',\n      headers := jsonb_build_object(\n        'Content-Type', 'application/json',\n        'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n      ),\n      body := '{ \"batch_size\": 100 }'::jsonb\n    );\n  "
+ },
+ {
+  "jobid": 365,
+  "jobname": "geocode-mecum-snapshots",
+  "schedule": "0 * * * *",
+  "active": false,
+  "command": "SELECT geocode_mecum_from_snapshots(1000)"
+ },
+ {
+  "jobid": 367,
+  "jobname": "apply-description-discoveries",
+  "schedule": "2-59/10 * * * *",
+  "active": false,
+  "command": "\n  SELECT out_vehicle_id, out_fields_applied \n  FROM apply_description_discoveries(200);\n  "
+ },
+ {
+  "jobid": 368,
+  "jobname": "analysis-engine-sweep",
+  "schedule": "*/15 * * * *",
+  "active": false,
+  "command": "\n    SELECT net.http_post(\n      url := get_service_url() || '/functions/v1/analysis-engine-coordinator',\n      headers := jsonb_build_object(\n        'Content-Type', 'application/json',\n        'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n      ),\n      body := '{\"action\": \"sweep\", \"batch_size\": 20}'::jsonb\n    );\n  "
+ },
+ {
+  "jobid": 371,
+  "jobname": "enrich-gooding-sitemap",
+  "schedule": "0 */4 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-gooding',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"action\": \"discover_and_enqueue\"}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 372,
+  "jobname": "enrich-rmsothebys-lots",
+  "schedule": "10,40 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/extract-rmsothebys',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := jsonb_build_object(\n      'action', 'process',\n      'auction', (ARRAY['PA26','AZ26','CC26','MI26','S0226','PA25','AZ25','MO25','MI25','MT25','PA24','AZ24','MO24','MT24'])[1 + (EXTRACT(HOUR FROM now())::int % 14)],\n      'save_to_db', true,\n      'limit', 50,\n      'offset', 0\n    )\n  );\n  "
+ },
+ {
+  "jobid": 375,
+  "jobname": "mecum-snapshot-parser",
+  "schedule": "*/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/batch-extract-snapshots',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"platform\": \"mecum\", \"batch_size\": 100, \"mode\": \"sparse\", \"use_queue\": true}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 376,
+  "jobname": "bonhams-snapshot-parser",
+  "schedule": "4-59/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/batch-extract-snapshots',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"platform\": \"bonhams\", \"batch_size\": 50, \"mode\": \"sparse\", \"use_queue\": true, \"no_ai\": true}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 377,
+  "jobname": "cab-snapshot-parser",
+  "schedule": "1-59/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/batch-extract-snapshots',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"platform\": \"carsandbids\", \"batch_size\": 50, \"mode\": \"sparse\", \"use_queue\": true}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 378,
+  "jobname": "jamesedition-discover",
+  "schedule": "0 */2 * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/extract-jamesedition',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"action\": \"discover\", \"makes\": [\"porsche\", \"ferrari\", \"lamborghini\", \"mercedes\", \"bmw\", \"aston-martin\", \"bentley\", \"rolls-royce\", \"ford\", \"chevrolet\", \"dodge\", \"toyota\", \"land-rover\", \"jaguar\", \"maserati\", \"bugatti\", \"mclaren\", \"pagani\", \"koenigsegg\", \"shelby\"], \"limit\": 20}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 379,
+  "jobname": "jamesedition-process-queue",
+  "schedule": "*/15 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/extract-jamesedition',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"action\": \"process_queue\", \"limit\": 5}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 380,
+  "jobname": "source-monitor-poll",
+  "schedule": "30 */2 * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/onboard-source',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"action\": \"poll_monitored_sources\"}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 381,
+  "jobname": "repopulate-snapshot-queues",
+  "schedule": "15,45 * * * *",
+  "active": false,
+  "command": "SELECT cron_repopulate_snapshot_queues();"
+ },
+ {
+  "jobid": 384,
+  "jobname": "run_valuation_batch_consolidated",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "SELECT run_valuation_batch_by_quality(0, 5, 50)"
+ },
+ {
+  "jobid": 397,
+  "jobname": "enrich-bonhams-10min",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/enrich-vehicles-cron',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || COALESCE(get_service_role_key_for_cron(), current_setting('app.settings.service_role_key', true))),\n    body := '{\"source\": \"bonhams\", \"limit\": 25}'::jsonb\n  )\n"
+ },
+ {
+  "jobid": 398,
+  "jobname": "enrich-mecum-10min",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/enrich-vehicles-cron',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || COALESCE(get_service_role_key_for_cron(), current_setting('app.settings.service_role_key', true))),\n    body := '{\"source\": \"mecum\", \"limit\": 25}'::jsonb\n  )\n"
+ },
+ {
+  "jobid": 399,
+  "jobname": "enrich-bulk-mine-bat-10min",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/enrich-bulk',\n    headers := jsonb_build_object('Authorization', 'Bearer ' || get_service_role_key_for_cron(), 'Content-Type', 'application/json'),\n    body := '{\"strategy\": \"mine_descriptions\", \"limit\": 200, \"source\": \"bat\"}'::jsonb\n  )\n"
+ },
+ {
+  "jobid": 400,
+  "jobname": "enrich-bulk-mine-mecum-10min",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/enrich-bulk',\n    headers := jsonb_build_object('Authorization', 'Bearer ' || get_service_role_key_for_cron(), 'Content-Type', 'application/json'),\n    body := '{\"strategy\": \"mine_descriptions\", \"limit\": 200, \"source\": \"mecum\"}'::jsonb\n  )\n"
+ },
+ {
+  "jobid": 401,
+  "jobname": "enrich-bulk-vin-bat-15min",
+  "schedule": "*/15 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/enrich-bulk',\n    headers := jsonb_build_object('Authorization', 'Bearer ' || get_service_role_key_for_cron(), 'Content-Type', 'application/json'),\n    body := '{\"strategy\": \"vin_decode\", \"limit\": 100, \"concurrency\": 30, \"source\": \"bat\"}'::jsonb\n  )\n"
+ },
+ {
+  "jobid": 402,
+  "jobname": "enrich-bulk-vin-mecum-15min",
+  "schedule": "*/15 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/enrich-bulk',\n    headers := jsonb_build_object('Authorization', 'Bearer ' || get_service_role_key_for_cron(), 'Content-Type', 'application/json'),\n    body := '{\"strategy\": \"vin_decode\", \"limit\": 100, \"concurrency\": 30, \"source\": \"mecum\"}'::jsonb\n  )\n"
+ },
+ {
+  "jobid": 405,
+  "jobname": "document_ocr_queue_lock_release",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "\n    UPDATE document_ocr_queue\n    SET status = 'pending', locked_at = NULL, locked_by = NULL, next_attempt_at = NOW()\n    WHERE locked_at < NOW() - INTERVAL '5 minutes'\n      AND status IN ('classifying', 'extracting', 'linking', 'pending')\n  "
+ },
+ {
+  "jobid": 413,
+  "jobname": "refresh-vehicle-census",
+  "schedule": "0 */6 * * *",
+  "active": false,
+  "command": "REFRESH MATERIALIZED VIEW CONCURRENTLY mv_vehicle_census;"
+ },
+ {
+  "jobid": 414,
+  "jobname": "review-agent-submissions",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/review-agent-submissions',\n    headers := jsonb_build_object(\n      'Authorization', 'Bearer ' || (SELECT value FROM _app_secrets WHERE key = 'service_role_key'),\n      'Content-Type', 'application/json'\n    ),\n    body := '{}'::jsonb\n  ) AS request_id;\n"
+ },
+ {
+  "jobid": 415,
+  "jobname": "retention-system-logs",
+  "schedule": "0 3 * * *",
+  "active": false,
+  "command": "DELETE FROM system_logs WHERE id IN (SELECT id FROM system_logs WHERE created_at < now() - interval '30 days' LIMIT 1000);"
+ },
+ {
+  "jobid": 416,
+  "jobname": "retention-scraping-health",
+  "schedule": "15 3 * * *",
+  "active": false,
+  "command": "DELETE FROM scraping_health WHERE id IN (SELECT id FROM scraping_health WHERE created_at < now() - interval '30 days' LIMIT 1000);"
+ },
+ {
+  "jobid": 417,
+  "jobname": "retention-field-extraction-log",
+  "schedule": "25 3 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '10s'; SET lock_timeout = '3s'; DELETE FROM field_extraction_log WHERE id IN (SELECT id FROM field_extraction_log WHERE created_at < now() - interval '90 days' LIMIT 1000);"
+ },
+ {
+  "jobid": 418,
+  "jobname": "batch-extract-barrett-jackson",
+  "schedule": "2-59/10 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/batch-extract-snapshots',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"platform\": \"barrett-jackson\", \"batch_size\": 25, \"mode\": \"sparse\", \"use_queue\": true, \"no_ai\": true}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 419,
+  "jobname": "poll-listing-feeds",
+  "schedule": "13-59/15 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/poll-listing-feeds',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"batch_size\": 40, \"exclude_source\": \"craigslist\"}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 420,
+  "jobname": "process-import-queue-batch",
+  "schedule": "*/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/process-import-queue',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"batch_size\": 25}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 428,
+  "jobname": "enrich-fb-marketplace-derive",
+  "schedule": "3-59/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/enrich-bulk',\n    headers := jsonb_build_object(\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron(),\n      'Content-Type', 'application/json'\n    ),\n    body := '{\"strategy\": \"derive_fields\", \"limit\": 500, \"source\": \"facebook_marketplace\"}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 429,
+  "jobname": "enrich-fb-marketplace-mine-desc",
+  "schedule": "4-59/10 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/enrich-bulk',\n    headers := jsonb_build_object(\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron(),\n      'Content-Type', 'application/json'\n    ),\n    body := '{\"strategy\": \"mine_descriptions\", \"limit\": 500, \"source\": \"facebook_marketplace\"}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 430,
+  "jobname": "analysis-widget-backfill",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/analysis-engine-coordinator',\n    headers := jsonb_build_object(\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron(),\n      'Content-Type', 'application/json'\n    ),\n    body := '{\"action\": \"backfill_auctions\", \"batch_size\": 50}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 431,
+  "jobname": "refresh_mv_source_quality",
+  "schedule": "0 * * * *",
+  "active": false,
+  "command": "REFRESH MATERIALIZED VIEW CONCURRENTLY mv_source_quality"
+ },
+ {
+  "jobid": 432,
+  "jobname": "refresh-mv-vehicles-by-source",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "REFRESH MATERIALIZED VIEW CONCURRENTLY mv_vehicles_by_source"
+ },
+ {
+  "jobid": 433,
+  "jobname": "refresh-mv-snapshots-by-platform",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "REFRESH MATERIALIZED VIEW CONCURRENTLY mv_snapshots_by_platform"
+ },
+ {
+  "jobid": 434,
+  "jobname": "refresh-mv-events-by-platform",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "REFRESH MATERIALIZED VIEW CONCURRENTLY mv_events_by_platform"
+ },
+ {
+  "jobid": 437,
+  "jobname": "discover-description-data",
+  "schedule": "*/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/discover-description-data',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"batch_size\": 40, \"continue\": true}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n"
+ },
+ {
+  "jobid": 438,
+  "jobname": "run_valuation_shard_1",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "SELECT run_valuation_batch_by_quality(1, 5, 50)"
+ },
+ {
+  "jobid": 439,
+  "jobname": "run_valuation_shard_2",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "SELECT run_valuation_batch_by_quality(2, 5, 50)"
+ },
+ {
+  "jobid": 440,
+  "jobname": "run_valuation_shard_3",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "SELECT run_valuation_batch_by_quality(3, 5, 50)"
+ },
+ {
+  "jobid": 441,
+  "jobname": "run_valuation_shard_4",
+  "schedule": "*/10 * * * *",
+  "active": false,
+  "command": "SELECT run_valuation_batch_by_quality(4, 5, 50)"
+ },
+ {
+  "jobid": 443,
+  "jobname": "enrich-bj-snapshots",
+  "schedule": "5,15,25,35,45,55 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/batch-extract-snapshots',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"platform\": \"barrett-jackson\", \"batch_size\": 100, \"mode\": \"sparse\"}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n"
+ },
+ {
+  "jobid": 444,
+  "jobname": "enrich-bonhams-snapshots",
+  "schedule": "3,13,23,33,43,53 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/batch-extract-snapshots',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"platform\": \"bonhams\", \"batch_size\": 50, \"mode\": \"sparse\"}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n"
+ },
+ {
+  "jobid": 445,
+  "jobname": "fb-marketplace-refine",
+  "schedule": "2-59/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/refine-fb-listing',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"batch_size\": 50}'::jsonb\n  );\n  "
+ },
+ {
+  "jobid": 447,
+  "jobname": "refresh-feed-mv",
+  "schedule": "35 */2 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '600s'; SET work_mem = '256MB'; SET max_parallel_workers_per_gather = 0; SET enable_indexscan = off; SET enable_bitmapscan = off; SET enable_nestloop = off; REFRESH MATERIALIZED VIEW CONCURRENTLY public.vehicle_valuation_feed;"
+ },
+ {
+  "jobid": 448,
+  "jobname": "collecting-cars-discovery",
+  "schedule": "0 */4 * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/collecting-cars-discovery',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"action\": \"discover\"}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 449,
+  "jobname": "bonhams-typesense-ingest",
+  "schedule": "30 */6 * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-bonhams-typesense',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{ \"mode\": \"ingest\", \"query\": \"*\", \"batch_size\": 250, \"max_pages\": 4 }'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 450,
+  "jobname": "rmsothebys-discovery",
+  "schedule": "45 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-rmsothebys',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := (\n      SELECT jsonb_build_object('action', 'process', 'auction', x ->> 'c', 'save_to_db', true, 'limit', 150, 'offset', (x ->> 'o')::int)\n      FROM (SELECT (ARRAY[\n        '{\"c\":\"LF26\",\"o\":0}','{\"c\":\"P226\",\"o\":0}','{\"c\":\"ME26\",\"o\":0}','{\"c\":\"MU26\",\"o\":0}','{\"c\":\"P226\",\"o\":150}',\n        '{\"c\":\"S1026\",\"o\":0}','{\"c\":\"AD26\",\"o\":0}','{\"c\":\"P226\",\"o\":300}','{\"c\":\"PA27\",\"o\":0}','{\"c\":\"S1226\",\"o\":0}'\n      ]::jsonb[])[1 + (EXTRACT(HOUR FROM now())::int % 10)] AS x) s\n    ),\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 451,
+  "jobname": "gooding-batch-from-queue",
+  "schedule": "30 */2 * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-gooding',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"action\": \"batch_from_queue\", \"limit\": 30}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 452,
+  "jobname": "broad-arrow-batch-queue",
+  "schedule": "0 */4 * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-broad-arrow',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"action\": \"batch_from_queue\", \"limit\": 20}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 454,
+  "jobname": "refresh_mv_finds",
+  "schedule": "*/30 * * * *",
+  "active": false,
+  "command": "SET statement_timeout = '600s'; REFRESH MATERIALIZED VIEW CONCURRENTLY mv_finds;"
+ },
+ {
+  "jobid": 455,
+  "jobname": "mecum-batch-from-queue",
+  "schedule": "*/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-mecum',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"action\": \"batch_from_queue\", \"limit\": 20}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 456,
+  "jobname": "bj-batch-from-queue",
+  "schedule": "1-59/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-barrett-jackson',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"action\": \"batch_from_queue\", \"limit\": 20}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 457,
+  "jobname": "process-import-queue-batch-2",
+  "schedule": "9-59/10 * * * *",
+  "active": true,
+  "command": "SELECT net.http_post(\n  url := get_service_url() || '/functions/v1/process-import-queue',\n  headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n  body := '{\"batch_size\": 10, \"source_id\": \"ce74e304-d190-4041-9cce-cb950652b9c4\"}'::jsonb,\n  timeout_milliseconds := 120000);"
+ },
+ {
+  "jobid": 459,
+  "jobname": "batch-extract-gooding-snapshots",
+  "schedule": "3-59/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/batch-extract-snapshots',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"platform\": \"gooding\", \"batch_size\": 100, \"mode\": \"sparse\", \"use_queue\": true}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 460,
+  "jobname": "batch-extract-craigslist-snapshots",
+  "schedule": "4-59/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/batch-extract-snapshots',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"platform\": \"craigslist\", \"batch_size\": 50, \"mode\": \"sparse\", \"use_queue\": true}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 462,
+  "jobname": "refresh-geo-analysis",
+  "schedule": "30 */6 * * *",
+  "active": false,
+  "command": "REFRESH MATERIALIZED VIEW vehicle_map_county_data; \n   REFRESH MATERIALIZED VIEW vehicle_map_state_data;\n   REFRESH MATERIALIZED VIEW mv_county_market_analysis;\n   REFRESH MATERIALIZED VIEW mv_make_geographic_density;\n   REFRESH MATERIALIZED VIEW mv_platform_geographic_coverage;\n   REFRESH MATERIALIZED VIEW mv_state_market_summary;"
+ },
+ {
+  "jobid": 467,
+  "jobname": "question-intelligence-refresh",
+  "schedule": "*/30 * * * *",
+  "active": false,
+  "command": "SELECT refresh_question_intelligence()"
+ },
+ {
+  "jobid": 473,
+  "jobname": "drain-ars-recompute-queue",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "SELECT public.drain_ars_recompute_queue(100);"
+ },
+ {
+  "jobid": 476,
+  "jobname": "drain-vehicle-value-queue",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "SELECT public.drain_vehicle_value_queue(100);"
+ },
+ {
+  "jobid": 486,
+  "jobname": "pipeline-heartbeat",
+  "schedule": "2 */6 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '55s'; SELECT public.pipeline_heartbeat();"
+ },
+ {
+  "jobid": 487,
+  "jobname": "derivation-queue-drain",
+  "schedule": "1-59/10 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/derive-dispatch',\n    headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"batch_size\": 5}'::jsonb);\n  "
+ },
+ {
+  "jobid": 488,
+  "jobname": "sync-live-auctions",
+  "schedule": "1-59/15 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/sync-live-auctions',\n    headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"action\":\"sync\",\"platform\":\"bat\"}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 491,
+  "jobname": "refresh-market-views",
+  "schedule": "*/20 * * * *",
+  "active": false,
+  "command": "REFRESH MATERIALIZED VIEW CONCURRENTLY public.marketplace_metro_pulse; REFRESH MATERIALIZED VIEW CONCURRENTLY public.marketplace_velocity;"
+ },
+ {
+  "jobid": 492,
+  "jobname": "refresh-market-pulse",
+  "schedule": "*/30 * * * *",
+  "active": false,
+  "command": "REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_market_pulse; REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_market_position"
+ },
+ {
+  "jobid": 494,
+  "jobname": "instagram-feed-sync",
+  "schedule": "3-59/30 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/instagram-connect/sync',\n    headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || get_service_role_key_for_cron()),\n    body := '{}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 496,
+  "jobname": "concierge-partner-sync",
+  "schedule": "23 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/concierge-partner',\n    headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || get_service_role_key_for_cron()),\n    body := jsonb_build_object('action','sync','connection_id', c.id),\n    timeout_milliseconds := 150000\n  )\n  FROM concierge_partner_connections c\n  WHERE c.channel = 'shopify'\n    AND c.status IN ('connected','error')\n    AND coalesce(c.endpoint,'') <> ''\n    AND (c.next_sync_at IS NULL OR c.next_sync_at <= now());\n  "
+ },
+ {
+  "jobid": 497,
+  "jobname": "concierge-notify",
+  "schedule": "3-59/5 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/concierge-notify',\n    headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || get_service_role_key_for_cron()),\n    body := '{}'::jsonb,\n    timeout_milliseconds := 60000\n  );\n"
+ },
+ {
+  "jobid": 498,
+  "jobname": "mag-brand-facts-refresh",
+  "schedule": "15 4 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '20s'; SET lock_timeout = '3s'; select public.mag_refresh_brand_facts()"
+ },
+ {
+  "jobid": 499,
+  "jobname": "derive-vehicle-image-attribution",
+  "schedule": "2-59/5 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SELECT public.derive_vehicle_image_attribution_batch(100);"
+ },
+ {
+  "jobid": 500,
+  "jobname": "drain-vehicle-derived-queues",
+  "schedule": "*/6 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SELECT public.drain_vehicle_derived_queues(p_include_value := false, p_budget_seconds := 30);"
+ },
+ {
+  "jobid": 501,
+  "jobname": "derive-vehicle-image-attribution-sweep",
+  "schedule": "20 3 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '120s'; SELECT public.derive_vehicle_image_attribution_sweep(2000);"
+ },
+ {
+  "jobid": 502,
+  "jobname": "refresh-market-views-nightly",
+  "schedule": "13 3 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '120s';\nREFRESH MATERIALIZED VIEW CONCURRENTLY public.marketplace_metro_pulse;\nREFRESH MATERIALIZED VIEW CONCURRENTLY public.marketplace_velocity;\nREFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_market_pulse;\nREFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_market_position;"
+ },
+ {
+  "jobid": 503,
+  "jobname": "bat-closed-lots-sync-daily",
+  "schedule": "50 6 * * *",
+  "active": true,
+  "command": "SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/bat-closed-lots-sync',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"max_pages\": 8, \"caught_up_pages\": 2}'::jsonb,\n    timeout_milliseconds := 150000\n  );"
+ },
+ {
+  "jobid": 504,
+  "jobname": "bat-settlement-drain",
+  "schedule": "1-59/5 * * * *",
+  "active": true,
+  "command": "SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/process-import-queue',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"batch_size\": 10, \"source_id\": \"4d3f0c9e-7a6b-5b21-9c0d-2f5e8a1b6c37\"}'::jsonb,\n    timeout_milliseconds := 150000\n  );"
+ },
+ {
+  "jobid": 505,
+  "jobname": "bat-live-bids-snapshot",
+  "schedule": "7 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '60s'; SELECT public.record_bat_live_bids_snapshot();"
+ },
+ {
+  "jobid": 510,
+  "jobname": "bat-live-pull",
+  "schedule": "* * * * *",
+  "active": true,
+  "command": "SELECT set_config('app.writer', 'bat-live-pull', true); SET statement_timeout = '50s'; SELECT public.bat_live_pull_run();"
+ },
+ {
+  "jobid": 511,
+  "jobname": "bat-live-pull-check",
+  "schedule": "*/15 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '50s'; SELECT public.bat_live_pull_check();"
+ },
+ {
+  "jobid": 512,
+  "jobname": "vehicles-platform-source-backfill",
+  "schedule": "*/2 * * * *",
+  "active": false,
+  "command": "SELECT set_config('app.writer', 'vehicles-platform-source-backfill', true); SET statement_timeout = '50s'; SELECT public.backfill_vehicle_platform_source(1000);"
+ },
+ {
+  "jobid": 513,
+  "jobname": "drain-sale-residual-fold",
+  "schedule": "4-59/5 * * * *",
+  "active": true,
+  "command": "\n    SET statement_timeout='35s';\n    SELECT set_config('app.writer','drain_sale_residual_fold',false);\n    SELECT public.drain_sale_residual_fold();\n  "
+ },
+ {
+  "jobid": 514,
+  "jobname": "drain-vehicle-taxonomy",
+  "schedule": "1-59/2 * * * *",
+  "active": true,
+  "command": "SET statement_timeout='40s'; SET lock_timeout='500ms'; SELECT public.drain_vehicle_taxonomy_queue();"
+ },
+ {
+  "jobid": 515,
+  "jobname": "qualify-bat-archived-sales",
+  "schedule": "*/3 * * * *",
+  "active": true,
+  "command": "\n SELECT net.http_post(url:='https://qkgaybvrernstplzjaam.supabase.co/functions/v1/ingest-observation',\n  headers:=jsonb_build_object('Content-Type','application/json','Authorization','Bearer '||public.get_service_role_key_for_cron()),\n  body:='{\"mode\":\"source_sale_qualification\",\"use_source_queue\":true,\"qualification_version\":\"v1\",\"dry_run\":false,\"batch_size\":120}'::jsonb,\n  timeout_milliseconds:=60000);\n "
+ },
+ {
+  "jobid": 516,
+  "jobname": "qualify-retained-vin-references",
+  "schedule": "4-59/5 * * * *",
+  "active": true,
+  "command": "\n SELECT net.http_post(url:='https://qkgaybvrernstplzjaam.supabase.co/functions/v1/batch-vin-decode',\n  headers:=jsonb_build_object('Content-Type','application/json','Authorization','Bearer '||public.get_service_role_key_for_cron()),\n  body:='{\"use_retained_reference_queue\":true,\"dry_run\":false,\"batch_size\":120}'::jsonb,timeout_milliseconds:=60000);\n "
+ },
+ {
+  "jobid": 517,
+  "jobname": "project-retained-listing-properties",
+  "schedule": "1-59/5 * * * *",
+  "active": true,
+  "command": "\n SELECT net.http_post(url:='https://qkgaybvrernstplzjaam.supabase.co/functions/v1/ingest-observation',\n  headers:=jsonb_build_object('Content-Type','application/json','Authorization','Bearer '||public.get_service_role_key_for_cron()),\n  body:='{\"mode\":\"retained_listing_property_drain_v1\",\"batch_size\":120}'::jsonb,timeout_milliseconds:=60000);\n "
+ },
+ {
+  "jobid": 520,
+  "jobname": "refresh-job-health",
+  "schedule": "28-59/30 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '120s'; SELECT public.refresh_job_health();"
+ },
+ {
+  "jobid": 521,
+  "jobname": "map-public-cells-refresh",
+  "schedule": "25 5-23/6 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '10min'; SELECT public.refresh_map_public_cells();"
+ },
+ {
+  "jobid": 523,
+  "jobname": "refresh-vehicle-name-dictionary",
+  "schedule": "50 3 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '300s'; REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_vehicle_name_dictionary"
+ },
+ {
+  "jobid": 524,
+  "jobname": "refresh-source-target-landed",
+  "schedule": "27 10 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '300s'; REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_source_target_landed;"
+ },
+ {
+  "jobid": 526,
+  "jobname": "snapshot-stack-dominoes",
+  "schedule": "25 4 * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '120s'; SELECT public.snapshot_stack_coverage('cron:snapshot-stack-dominoes'); SELECT public.snapshot_stack_dominoes_begin('cron:snapshot-stack-dominoes'); SELECT public.snapshot_stack_dominoes_read('bat', NULL, '-infinity'); SELECT public.snapshot_stack_dominoes_read('bat', '-infinity', '2021-01-01'); SELECT public.snapshot_stack_dominoes_read('bat', '2021-01-01', '2023-01-01'); SELECT public.snapshot_stack_dominoes_read('bat', '2023-01-01', '2025-01-01'); SELECT public.snapshot_stack_dominoes_read('bat', '2025-01-01', NULL); SELECT public.snapshot_stack_dominoes_read('mecum'); SELECT public.snapshot_stack_dominoes_read('barrettjackson'); SELECT public.snapshot_stack_dominoes_read('cars_and_bids'); SELECT public.snapshot_stack_dominoes_read('gooding'); SELECT public.snapshot_stack_dominoes_read('bonhams'); SELECT public.snapshot_stack_dominoes_read('rm-sothebys'); SELECT public.snapshot_stack_dominoes_read('pcarmarket'); SELECT public.snapshot_stack_dominoes_read('conceptcarz'); SELECT public.snapshot_stack_dominoes_finish();"
+ },
+ {
+  "jobid": 527,
+  "jobname": "bonhams-typesense-land",
+  "schedule": "4-59/15 * * * *",
+  "active": true,
+  "command": "\n      SELECT net.http_post(\n        url := get_service_url() || '/functions/v1/extract-bonhams-typesense',\n        headers := jsonb_build_object(\n          'Content-Type', 'application/json',\n          'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n        ),\n        body := '{\"mode\": \"land\", \"batch_size\": 100}'::jsonb,\n        timeout_milliseconds := 120000\n      );\n    "
+ },
+ {
+  "jobid": 531,
+  "jobname": "barnfinds-intake-batch",
+  "schedule": "5-59/10 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/extract-barn-finds-listing',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"action\": \"batch\", \"limit\": 50}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 532,
+  "jobname": "landing-depth-bat",
+  "schedule": "10 8 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/measure-landing-depth',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"source\": \"bat\", \"sample\": 30}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 533,
+  "jobname": "landing-depth-craigslist",
+  "schedule": "14 8 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/measure-landing-depth',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"source\": \"craigslist\", \"sample\": 30}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 534,
+  "jobname": "landing-depth-carsandbids",
+  "schedule": "18 8 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/measure-landing-depth',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"source\": \"carsandbids\", \"sample\": 30}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 535,
+  "jobname": "landing-depth-mecum",
+  "schedule": "22 8 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/measure-landing-depth',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"source\": \"mecum\", \"sample\": 30}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 536,
+  "jobname": "landing-depth-gooding",
+  "schedule": "26 8 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/measure-landing-depth',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"source\": \"gooding\", \"sample\": 30}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 537,
+  "jobname": "landing-depth-barnfinds",
+  "schedule": "30 8 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/measure-landing-depth',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"source\": \"barnfinds\", \"sample\": 30}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 538,
+  "jobname": "landing-depth-classiccars",
+  "schedule": "34 8 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/measure-landing-depth',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"source\": \"classiccars\", \"sample\": 30}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 539,
+  "jobname": "landing-depth-hagerty",
+  "schedule": "38 8 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/measure-landing-depth',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"source\": \"hagerty\", \"sample\": 30}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 540,
+  "jobname": "landing-depth-bonhams",
+  "schedule": "42 8 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/measure-landing-depth',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"source\": \"bonhams\", \"sample\": 30}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n  "
+ },
+ {
+  "jobid": 544,
+  "jobname": "mecum-upcoming-roster",
+  "schedule": "7 */6 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/extract-mecum',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"action\": \"enumerate_upcoming\"}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 548,
+  "jobname": "mecum-targets-landing",
+  "schedule": "3-59/5 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/extract-mecum',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"action\": \"batch_from_targets\", \"limit\": 25, \"delay_ms\": 2000}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 549,
+  "jobname": "refresh-model-family-names",
+  "schedule": "5 4 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '300s'; REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_model_family_names"
+ },
+ {
+  "jobid": 551,
+  "jobname": "bonhams-lot-pages",
+  "schedule": "1-59/10 * * * *",
+  "active": true,
+  "command": "\n      SELECT net.http_post(\n        url := get_service_url() || '/functions/v1/extract-bonhams',\n        headers := jsonb_build_object(\n          'Content-Type', 'application/json',\n          'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n        ),\n        body := '{\"action\": \"deep_lots\", \"limit\": 20, \"spacing_ms\": 2000}'::jsonb,\n        timeout_milliseconds := 120000\n      );\n    "
+ },
+ {
+  "jobid": 552,
+  "jobname": "refresh-family-year-prices",
+  "schedule": "40 18 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '1200s'; SELECT public.refresh_family_year_prices()"
+ },
+ {
+  "jobid": 553,
+  "jobname": "drain-completion-a",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "CALL public.drain_vehicle_completion_queue_chunked(6, 10);"
+ },
+ {
+  "jobid": 554,
+  "jobname": "drain-completion-b",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "CALL public.drain_vehicle_completion_queue_chunked(6, 10);"
+ },
+ {
+  "jobid": 555,
+  "jobname": "drain-completion-c",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "CALL public.drain_vehicle_completion_queue_chunked(6, 10);"
+ },
+ {
+  "jobid": 556,
+  "jobname": "photo-pipeline-drain",
+  "schedule": "* * * * *",
+  "active": true,
+  "command": "\n    SELECT net.http_post(\n      url := get_service_url() || '/functions/v1/photo-pipeline-orchestrator',\n      headers := jsonb_build_object(\n        'Content-Type', 'application/json',\n        'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n      ),\n      body := '{\"action\": \"process_pending\", \"limit\": 12, \"concurrency\": 4}'::jsonb,\n      timeout_milliseconds := 120000\n    );\n  "
+ },
+ {
+  "jobid": 557,
+  "jobname": "photo-pipeline-reset-stuck",
+  "schedule": "55 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '55s'; SELECT reset_stuck_photo_pipeline_images();"
+ },
+ {
+  "jobid": 558,
+  "jobname": "app-events-retention",
+  "schedule": "40 8 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '10s'; SET lock_timeout = '3s';  DELETE FROM app_events WHERE created_at < now() - interval '90 days'; "
+ },
+ {
+  "jobid": 559,
+  "jobname": "bat-import-queue-worker",
+  "schedule": "*/5 * * * *",
+  "active": false,
+  "command": "\n    SELECT net.http_post(\n      url := get_service_url() || '/functions/v1/bat-queue-worker',\n      headers := jsonb_build_object(\n        'Content-Type', 'application/json',\n        'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n      ),\n      body := '{\"batch_size\": 10}'::jsonb\n    );\n  "
+ },
+ {
+  "jobid": 560,
+  "jobname": "account-deletion-worker",
+  "schedule": "5-59/15 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/process-account-deletions',\n    headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || get_service_role_key_for_cron()),\n    body := '{}'::jsonb);\n"
+ },
+ {
+  "jobid": 561,
+  "jobname": "ebay-motors-sweep",
+  "schedule": "*/15 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-ebay-motors',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"action\": \"sweep\", \"max_items\": 40, \"max_search_pages\": 1, \"from_held\": 200}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n"
+ },
+ {
+  "jobid": 562,
+  "jobname": "ebay-motors-revisit",
+  "schedule": "20 11 * * *",
+  "active": true,
+  "command": "\n      SELECT net.http_post(\n        url := get_service_url() || '/functions/v1/extract-ebay-motors',\n        headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n        body := '{\"action\": \"revisit\", \"max\": 150}'::jsonb,\n        timeout_milliseconds := 150000\n      );\n    "
+ },
+ {
+  "jobid": 565,
+  "jobname": "drain-metric-a",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "CALL public.drain_vehicle_metric_queue_chunked(8, 5);"
+ },
+ {
+  "jobid": 566,
+  "jobname": "drain-metric-b",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "CALL public.drain_vehicle_metric_queue_chunked(8, 5);"
+ },
+ {
+  "jobid": 567,
+  "jobname": "drain-metric-c",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "CALL public.drain_vehicle_metric_queue_chunked(8, 5);"
+ },
+ {
+  "jobid": 568,
+  "jobname": "poll-craigslist",
+  "schedule": "*/5 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/poll-listing-feeds',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := '{\"source\": \"craigslist\", \"batch_size\": 100}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 569,
+  "jobname": "pcarmarket-targets-landing",
+  "schedule": "3-59/10 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/import-pcarmarket-listing',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"action\": \"batch_from_targets\", \"limit\": 25, \"delay_ms\": 2000}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 570,
+  "jobname": "pcarmarket-targets-discover",
+  "schedule": "17 9 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/import-pcarmarket-listing',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"action\": \"discover_targets\"}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 571,
+  "jobname": "cars-and-bids-targets-landing",
+  "schedule": "*/5 * * * *",
+  "active": false,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/extract-cars-and-bids-core',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"action\": \"batch_from_targets\", \"limit\": 7, \"delay_ms\": 2000, \"max_total\": 1500, \"min_balance\": 3000, \"year_min\": 1964, \"year_max\": 1991}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 572,
+  "jobname": "refresh-family-market",
+  "schedule": "50 9 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '20min'; REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_family_market"
+ },
+ {
+  "jobid": 573,
+  "jobname": "refresh-family-sales",
+  "schedule": "10 10 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '20min'; REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_family_sales"
+ },
+ {
+  "jobid": 574,
+  "jobname": "drain-metric-slow",
+  "schedule": "3-59/5 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '30s'; SET lock_timeout = '2s'; SELECT set_config('app.skip_completion_enqueue', '1', false), set_config('nuke.slow_id', coalesce((public.claim_metric_queue_ids(2, 1000000, 1))[1]::text, ''), false); COMMIT; SELECT * FROM public.drain_vehicle_metric_queue_ids(CASE WHEN current_setting('nuke.slow_id') = '' THEN '{}'::uuid[] ELSE ARRAY[current_setting('nuke.slow_id')::uuid] END);"
+ },
+ {
+  "jobid": 576,
+  "jobname": "refresh-feed-rollups",
+  "schedule": "17-59/30 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '30s'; SET lock_timeout = '3s'; SELECT public.refresh_feed_rollups();"
+ },
+ {
+  "jobid": 577,
+  "jobname": "refresh-market-pulse-live",
+  "schedule": "*/5 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '90s'; SELECT public.refresh_market_pulse_live_snapshot()"
+ },
+ {
+  "jobid": 578,
+  "jobname": "refresh-auction-calendar",
+  "schedule": "7,37 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '5min'; REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_auction_calendar_lots"
+ },
+ {
+  "jobid": 581,
+  "jobname": "compact-user-image-counts",
+  "schedule": "14-59/15 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '10s'; SET lock_timeout = '3s'; SELECT public.compact_user_image_counts()"
+ },
+ {
+  "jobid": 582,
+  "jobname": "firecrawl-target-allocation-weekly",
+  "schedule": "2-59/5 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '60s'; SELECT public.firecrawl_pipeline_step();"
+ },
+ {
+  "jobid": 584,
+  "jobname": "bonhams-upcoming-roster",
+  "schedule": "20 * * * *",
+  "active": true,
+  "command": "\n      SELECT net.http_post(\n        url := get_service_url() || '/functions/v1/extract-bonhams-typesense',\n        headers := jsonb_build_object(\n          'Content-Type', 'application/json',\n          'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n        ),\n        body := '{\"mode\": \"upcoming\"}'::jsonb,\n        timeout_milliseconds := 120000\n      );\n    "
+ },
+ {
+  "jobid": 586,
+  "jobname": "broad-arrow-roster",
+  "schedule": "22 * * * *",
+  "active": true,
+  "command": "\n      SELECT net.http_post(\n        url := get_service_url() || '/functions/v1/extract-broad-arrow',\n        headers := jsonb_build_object(\n          'Content-Type', 'application/json',\n          'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n        ),\n        body := '{\"action\": \"roster\"}'::jsonb,\n        timeout_milliseconds := 120000\n      );\n    "
+ },
+ {
+  "jobid": 597,
+  "jobname": "market-source-days",
+  "schedule": "47 10 * * *",
+  "active": true,
+  "command": "SELECT set_config('app.writer', 'market-source-days', false); SET statement_timeout = '120s'; SELECT public.record_market_source_day()"
+ },
+ {
+  "jobid": 598,
+  "jobname": "market-source-hours",
+  "schedule": "50 * * * *",
+  "active": true,
+  "command": "SELECT set_config('app.writer', 'market-source-hours', false); SET statement_timeout = '60s'; SELECT public.record_market_source_hours(3)"
+ },
+ {
+  "jobid": 599,
+  "jobname": "broad-arrow-targets-landing",
+  "schedule": "7-59/10 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-broad-arrow',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"action\": \"batch_from_targets\", \"limit\": 12, \"delay_ms\": 1500}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 600,
+  "jobname": "firecrawl-balance-log",
+  "schedule": "7 * * * *",
+  "active": true,
+  "command": "SELECT net.http_post(\n      url := get_service_url() || '/functions/v1/firecrawl-balance-log',\n      headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n      body := '{}'::jsonb, timeout_milliseconds := 30000);"
+ },
+ {
+  "jobid": 627,
+  "jobname": "refresh-family-share-movers",
+  "schedule": "10 */6 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '5min'; REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_family_share_movers"
+ },
+ {
+  "jobid": 628,
+  "jobname": "sync-live-auctions-houses",
+  "schedule": "*/5 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/sync-live-auctions',\n    headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"action\": \"sync\", \"platform\": \"collecting-cars\", \"platforms\": [\"collecting-cars\", \"pcarmarket\", \"bonhams\", \"broad-arrow\", \"gooding\"]}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n"
+ },
+ {
+  "jobid": 635,
+  "jobname": "job-market-health-snapshot",
+  "schedule": "23 7 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '60s'; SELECT public.record_job_market_health_snapshot()"
+ },
+ {
+  "jobid": 644,
+  "jobname": "plan-b-listing-cache-refresh",
+  "schedule": "4,19,34,49 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '60s'; SELECT public.refresh_plan_b_listing_cache()"
+ },
+ {
+  "jobid": 645,
+  "jobname": "map-facts-recent",
+  "schedule": "29 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '5min'; SELECT public.refresh_map_facts(3);"
+ },
+ {
+  "jobid": 646,
+  "jobname": "map-facts-nightly",
+  "schedule": "20 3 * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '25min'; SELECT public.rebuild_map_facts();"
+ },
+ {
+  "jobid": 647,
+  "jobname": "ebay-motors-census",
+  "schedule": "0 12 * * *",
+  "active": true,
+  "command": "\n      SELECT net.http_post(\n        url := get_service_url() || '/functions/v1/extract-ebay-motors',\n        headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n        body := '{\"action\": \"census\"}'::jsonb,\n        timeout_milliseconds := 150000\n      );\n    "
+ },
+ {
+  "jobid": 649,
+  "jobname": "source-holdings-refresh",
+  "schedule": "20 5 * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '20min'; SELECT public.source_holdings_refresh();"
+ },
+ {
+  "jobid": 651,
+  "jobname": "ebay-deletion-honour",
+  "schedule": "40 */6 * * *",
+  "active": true,
+  "command": "\n      SELECT net.http_post(\n        url := get_service_url() || '/functions/v1/extract-ebay-motors',\n        headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n        body := '{\"action\": \"honour_deletions\"}'::jsonb,\n        timeout_milliseconds := 150000\n      );\n    "
+ },
+ {
+  "jobid": 652,
+  "jobname": "ebay-motors-auctions",
+  "schedule": "8-59/15 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-ebay-motors',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"action\": \"auctions\", \"max_pages\": 1, \"max_items\": 2}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n"
+ },
+ {
+  "jobid": 653,
+  "jobname": "ebay-motors-auctions-pass",
+  "schedule": "3 */6 * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-ebay-motors',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"action\": \"auctions\", \"max_pages\": 20, \"max_items\": 2}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n"
+ },
+ {
+  "jobid": 654,
+  "jobname": "record-live-board-snapshot",
+  "schedule": "*/15 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '60s'; SELECT public.record_live_board_snapshot()"
+ },
+ {
+  "jobid": 655,
+  "jobname": "ebay-motors-bulk",
+  "schedule": "4-59/10 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-ebay-motors',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"action\": \"bulk\", \"max_calls\": 8, \"daily_cap\": 1200, \"floor\": 450, \"max_land\": 60, \"budget_ms\": 100000}'::jsonb,\n    timeout_milliseconds := 150000\n  );\n"
+ },
+ {
+  "jobid": 656,
+  "jobname": "cleanup-stale-listings",
+  "schedule": "17 * * * *",
+  "active": false,
+  "command": "SELECT public.cleanup_stale_listings()"
+ },
+ {
+  "jobid": 657,
+  "jobname": "bat-seller-location",
+  "schedule": "*/3 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/extract-bat-seller-location',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n    ),\n    body := jsonb_build_object('mode', 'auto', 'limit', 500, 'run_id', 'bat-loc-cron'),\n    timeout_milliseconds := 140000\n  );\n  "
+ },
+ {
+  "jobid": 664,
+  "jobname": "cited-evidence-accept",
+  "schedule": "59 * * * *",
+  "active": true,
+  "command": " set statement_timeout = '55s'; select public.accept_cited_field_evidence(\n    ('00000000-0000-4000-8000-' || to_char(now() at time zone 'UTC', 'YYYYMMDDHH24MI'))::uuid, 200) "
+ },
+ {
+  "jobid": 665,
+  "jobname": "evidence-backfill-bf001",
+  "schedule": "20 seconds",
+  "active": false,
+  "command": "select public.evidence_backfill_next('7e1d0c24-2026-4a10-9e00-0000000bf001', 500)"
+ },
+ {
+  "jobid": 666,
+  "jobname": "evidence-features-fe001",
+  "schedule": "30 seconds",
+  "active": false,
+  "command": "select public.evidence_features_next('7e1d0c24-2026-4a10-9e00-0000000fe001', 500)"
+ },
+ {
+  "jobid": 675,
+  "jobname": "drain-listing-photo-summary-queue",
+  "schedule": "*/5 * * * *",
+  "active": true,
+  "command": "set statement_timeout = '55s'; select public.drain_listing_photo_summary_queue(20, 40)"
+ },
+ {
+  "jobid": 677,
+  "jobname": "link-books-to-vehicles",
+  "schedule": "25 * * * *",
+  "active": true,
+  "command": "set statement_timeout = '55s'; select public.link_books_to_vehicles(null, true, 1500)"
+ },
+ {
+  "jobid": 678,
+  "jobname": "watch-vehicle-evidence",
+  "schedule": "13 * * * *",
+  "active": true,
+  "command": "set statement_timeout = '10s'; select public.check_vehicle_evidence_job()"
+ },
+ {
+  "jobid": 679,
+  "jobname": "refresh-template-descriptions",
+  "schedule": "5,35 * * * *",
+  "active": true,
+  "command": "set statement_timeout = '55s'; select public.refresh_template_descriptions(null, true, 300)"
+ },
+ {
+  "jobid": 680,
+  "jobname": "analysis-retained-drain",
+  "schedule": "* * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n   url := get_service_url() || '/functions/v1/analysis-engine-coordinator',\n   headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || get_service_role_key_for_cron()),\n   body := '{\"action\":\"compute_retained\",\"batch_size\":20,\"time_budget_ms\":45000}'::jsonb,\n   timeout_milliseconds := 55000);\n "
+ },
+ {
+  "jobid": 681,
+  "jobname": "field-consensus-sweep",
+  "schedule": "2-59/3 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '10s'; SET lock_timeout = '3s'; select public.run_field_consensus_sweep()"
+ },
+ {
+  "jobid": 682,
+  "jobname": "sale-evidence-relationships",
+  "schedule": "10-59/15 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '10s'; SET lock_timeout = '3s'; select public.apply_sale_evidence_relationships(null, false, 50)"
+ },
+ {
+  "jobid": 683,
+  "jobname": "vin-ymm-evidence",
+  "schedule": "8-59/10 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '10s'; SET lock_timeout = '3s'; select public.apply_vin_ymm_evidence(null, false, interval '1 day', 100)"
+ },
+ {
+  "jobid": 684,
+  "jobname": "photo-pipeline-drain-b",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": " SELECT net.http_post(url := get_service_url() || '/functions/v1/photo-pipeline-orchestrator', headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || get_service_role_key_for_cron()), body := '{\"action\": \"process_pending\", \"limit\": 12, \"concurrency\": 4}'::jsonb, timeout_milliseconds := 120000); "
+ },
+ {
+  "jobid": 694,
+  "jobname": "profile-quality-scorecard-hourly",
+  "schedule": "13 */6 * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; set statement_timeout='600s'; select public.profile_quality_snapshot_v1('0b9f107a-d124-49de-9ded-94698f63c1c4'::uuid, null, 'hourly', 'hourly', false);"
+ },
+ {
+  "jobid": 695,
+  "jobname": "profile-fix-vpic-decode",
+  "schedule": "37 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '30s'; SET lock_timeout = '3s'; select public.vin_vpic_collect_v1(); select public.vin_vpic_enqueue_v1(20);"
+ },
+ {
+  "jobid": 710,
+  "jobname": "auto_filing_audit_daily",
+  "schedule": "15 13 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '10s'; SET lock_timeout = '3s'; select public.sample_auto_filings_for_audit()"
+ },
+ {
+  "jobid": 716,
+  "jobname": "resolve-work-sessions-from-evidence",
+  "schedule": "9 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '10s'; SET lock_timeout = '3s'; select public.resolve_work_sessions_from_evidence(null, 1000)"
+ },
+ {
+  "jobid": 717,
+  "jobname": "capture-sets-landing-tick",
+  "schedule": "*/10 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '120s'; SELECT public.capture_landing_tick()"
+ },
+ {
+  "jobid": 718,
+  "jobname": "capture-sets-drain",
+  "schedule": "1-59/5 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '290s'; SELECT public.capture_sets_drain(1);"
+ },
+ {
+  "jobid": 719,
+  "jobname": "clip-carrier-backfill",
+  "schedule": "9-59/10 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '110s'; SELECT public.clip_carrier_backfill(300);"
+ },
+ {
+  "jobid": 720,
+  "jobname": "capture-review-sweep",
+  "schedule": "52 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SELECT public.capture_set_review_sweep(NULL, 200);"
+ },
+ {
+  "jobid": 721,
+  "jobname": "fx_ecb_refresh_request",
+  "schedule": "30 16 * * 1-5",
+  "active": true,
+  "command": "SET statement_timeout = '10s'; SET lock_timeout = '3s'; select public.fx_ecb_refresh_request()"
+ },
+ {
+  "jobid": 722,
+  "jobname": "fx_ecb_refresh_ingest",
+  "schedule": "45 16 * * 1-5",
+  "active": true,
+  "command": "SET statement_timeout = '10s'; SET lock_timeout = '3s'; select public.fx_ecb_refresh_ingest()"
+ },
+ {
+  "jobid": 723,
+  "jobname": "fx_fill_vehicle_events",
+  "schedule": "0 17 * * 1-5",
+  "active": true,
+  "command": "SET statement_timeout = '120s'; select public.fx_fill_vehicle_events()"
+ },
+ {
+  "jobid": 724,
+  "jobname": "fx_label_vehicle_sales",
+  "schedule": "10 17 * * 1-5",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '120s'; select public.fx_label_vehicle_sales(2000)"
+ },
+ {
+  "jobid": 725,
+  "jobname": "asset-lots-bonhams-walk",
+  "schedule": "7-59/10 * * * *",
+  "active": true,
+  "command": "\n      SELECT net.http_post(\n        url := get_service_url() || '/functions/v1/extract-bonhams-typesense',\n        headers := jsonb_build_object(\n          'Content-Type', 'application/json',\n          'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n        ),\n        body := '{\"mode\": \"art_land\", \"pages\": 2}'::jsonb,\n        timeout_milliseconds := 120000\n      );\n    "
+ },
+ {
+  "jobid": 727,
+  "jobname": "grade-closed-hammer-predictions",
+  "schedule": "5 */6 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '55s'; SELECT public.grade_closed_hammer_predictions(20000);"
+ },
+ {
+  "jobid": 728,
+  "jobname": "subscription-reader-watch",
+  "schedule": "16 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '20s'; SELECT public.assay_subscription_readers();"
+ },
+ {
+  "jobid": 729,
+  "jobname": "capture-documents-land-by-vin",
+  "schedule": "2-59/10 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '120s'; SELECT public.capture_documents_land_by_vin_tick(50);"
+ },
+ {
+  "jobid": 730,
+  "jobname": "photo-reading-flow-watch",
+  "schedule": "55 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '20s'; SELECT public.assay_photo_reading_flow();"
+ },
+ {
+  "jobid": 731,
+  "jobname": "photo-analysis-yield-hourly",
+  "schedule": "43 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SELECT public.photo_analysis_yield_daily_refresh(2);"
+ },
+ {
+  "jobid": 732,
+  "jobname": "image-stage-reconciler",
+  "schedule": "9-59/10 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; set statement_timeout = '30s'; select public.release_expired_image_stage_work(); select public.reconcile_image_stages(100)"
+ },
+ {
+  "jobid": 733,
+  "jobname": "library-intake-watch",
+  "schedule": "30 9 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '20s'; SELECT public.assay_library_intake();"
+ },
+ {
+  "jobid": 734,
+  "jobname": "fold-lot-order-books",
+  "schedule": "2-57/5 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '20s'; SELECT public.fold_lot_order_books(6000, 3, 400);"
+ },
+ {
+  "jobid": 735,
+  "jobname": "recycle-api-backends",
+  "schedule": "4-59/5 * * * *",
+  "active": true,
+  "command": "SELECT public.recycle_api_backends()"
+ },
+ {
+  "jobid": 736,
+  "jobname": "photo-gps-location",
+  "schedule": "17 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '60s'; SELECT public.admit_photo_gps_locations(NULL);"
+ },
+ {
+  "jobid": 738,
+  "jobname": "visual-work-build-log-refresh",
+  "schedule": "11-59/15 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '90s'; SET lock_timeout = '3s'; SELECT public.visual_work_build_log_refresh();"
+ },
+ {
+  "jobid": 739,
+  "jobname": "comment-summary-recent-closes",
+  "schedule": "4-59/10 * * * *",
+  "active": true,
+  "command": "\n      SELECT net.http_post(\n        url := get_service_url() || '/functions/v1/batch-comment-discovery',\n        headers := jsonb_build_object(\n          'Content-Type', 'application/json',\n          'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n        ),\n        body := '{\"batch_size\": 8, \"since_hours\": 48}'::jsonb,\n        timeout_milliseconds := 120000\n      );\n    "
+ },
+ {
+  "jobid": 740,
+  "jobname": "photo-embedding-watch",
+  "schedule": "25 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '20s'; SELECT public.assay_photo_embedding_flow();"
+ },
+ {
+  "jobid": 741,
+  "jobname": "drain-class-price-queue",
+  "schedule": "1-59/2 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SELECT set_config('app.writer', 'drain-class-price-queue', false); SET statement_timeout = '15s'; SET lock_timeout = '2s'; SELECT set_config('nuke.class_price_claim', coalesce(public.claim_vehicle_class_price_queue_id()::text, ''), false); COMMIT; SET statement_timeout = '55s'; SELECT public.refresh_claimed_vehicle_class_price(nullif(current_setting('nuke.class_price_claim'), '')::uuid, 20000);"
+ },
+ {
+  "jobid": 742,
+  "jobname": "coverage-miss-drain",
+  "schedule": "3-59/5 * * * *",
+  "active": false,
+  "command": "SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/process-import-queue',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"batch_size\": 5, \"queued_reason\": \"coverage_miss\"}'::jsonb,\n    timeout_milliseconds := 150000);"
+ },
+ {
+  "jobid": 743,
+  "jobname": "bat-live-bid-catchup",
+  "schedule": "4-59/10 * * * *",
+  "active": false,
+  "command": "SET statement_timeout = '50s'; SELECT public.bat_live_bid_catchup(20);"
+ },
+ {
+  "jobid": 744,
+  "jobname": "spec-landing-drain-1",
+  "schedule": "* * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '170s'; SET lock_timeout = '5s'; SELECT public.spec_landing_drain_v1(40000);"
+ },
+ {
+  "jobid": 745,
+  "jobname": "spec-landing-drain-2",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "SET client_min_messages = error; SET statement_timeout = '170s'; SET lock_timeout = '5s'; SELECT public.spec_landing_drain_v1(40000);"
+ },
+ {
+  "jobid": 746,
+  "jobname": "spec-landing-drain-3",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "SET client_min_messages = error; SET statement_timeout = '170s'; SET lock_timeout = '5s'; SELECT public.spec_landing_drain_v1(40000);"
+ },
+ {
+  "jobid": 747,
+  "jobname": "data-set-public-counts",
+  "schedule": "27 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '120s'; SET lock_timeout = '5s'; SELECT public.data_set_public_counts_refresh_v2(70000, 40) WHERE NOT public.auction_close_yield('data-set-public-counts');"
+ },
+ {
+  "jobid": 748,
+  "jobname": "model-fold-tick",
+  "schedule": "*/2 * * * *",
+  "active": true,
+  "command": "CALL public.model_fold_tick()"
+ },
+ {
+  "jobid": 749,
+  "jobname": "model-fold-watch",
+  "schedule": "17 * * * *",
+  "active": true,
+  "command": "SELECT public.assay_model_fold()"
+ },
+ {
+  "jobid": 750,
+  "jobname": "spec-landing-autoqueue",
+  "schedule": "*/5 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '30s'; SET lock_timeout = '5s'; SELECT public.spec_landing_autoqueue_v1();"
+ },
+ {
+  "jobid": 751,
+  "jobname": "receipt-itemise-retained",
+  "schedule": "17 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.receipt_itemise_retained(50, NULL)"
+ },
+ {
+  "jobid": 754,
+  "jobname": "vehicle-spend-fold",
+  "schedule": "4-59/10 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.vehicle_spend_fold(NULL)"
+ },
+ {
+  "jobid": 756,
+  "jobname": "field-evidence-settle-due",
+  "schedule": "6-59/10 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.field_evidence_rank_settle_due_v1(40);"
+ },
+ {
+  "jobid": 758,
+  "jobname": "receipt-line-edges-verify",
+  "schedule": "41 * * * *",
+  "active": true,
+  "command": "SELECT public.receipt_line_edges_refresh(NULL, 'cron')"
+ },
+ {
+  "jobid": 761,
+  "jobname": "receipt-relations-fold",
+  "schedule": "27 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.receipt_relations_fold(NULL)"
+ },
+ {
+  "jobid": 763,
+  "jobname": "vendor-organization-proposals",
+  "schedule": "53 4 * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '110s'; SET lock_timeout = '5s'; SELECT public.vendor_organization_proposals_fold(NULL)"
+ },
+ {
+  "jobid": 764,
+  "jobname": "private-row-exposure-watch",
+  "schedule": "41 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '30s'; SELECT public.private_row_exposure_watch()"
+ },
+ {
+  "jobid": 767,
+  "jobname": "auction-comment-day-counts-reconcile",
+  "schedule": "20 4 * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '10s'; SET lock_timeout = '5s'; SELECT * FROM public.auction_comment_day_counts_reconcile(1);"
+ },
+ {
+  "jobid": 768,
+  "jobname": "auction-comment-day-counts-check",
+  "schedule": "25 4 * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '10s'; SET lock_timeout = '5s'; SELECT public.auction_comment_day_counts_check(20);"
+ },
+ {
+  "jobid": 769,
+  "jobname": "vehicle-labor-appraisal-seed",
+  "schedule": "1,31 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.vehicle_labor_appraisal_enqueue(500); SELECT public.vehicle_labor_appraisal_read_limit_assay();"
+ },
+ {
+  "jobid": 770,
+  "jobname": "bat-settlement-rearm",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "SET statement_timeout = '30s'; SELECT public.bat_settlement_rearm();"
+ },
+ {
+  "jobid": 772,
+  "jobname": "bat-live-stream-check",
+  "schedule": "*/5 * * * *",
+  "active": true,
+  "command": "SELECT public.bat_live_stream_check()"
+ },
+ {
+  "jobid": 773,
+  "jobname": "retained-projection-grade",
+  "schedule": "*/6 * * * *",
+  "active": true,
+  "command": "CALL public.retained_projection_grade_tick()"
+ },
+ {
+  "jobid": 776,
+  "jobname": "asset-lot-coverage-cache-refresh",
+  "schedule": "57 */2 * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.asset_lot_coverage_cache_refresh('bonhams'); COMMIT; SELECT public.asset_lot_coverage_cache_refresh('mecum');"
+ },
+ {
+  "jobid": 778,
+  "jobname": "resolve-marketplace-listing-vehicle",
+  "schedule": "*/5 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '30s'; SET lock_timeout = '5s'; SELECT public.resolve_marketplace_listing_vehicles_queue(NULL, 80);"
+ },
+ {
+  "jobid": 779,
+  "jobname": "price-basis-stamp",
+  "schedule": "35 11 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '50s'; SET lock_timeout = '5s'; SELECT public.price_basis_stamp_v1(false, 200, 'price_basis_stamp_v1');"
+ },
+ {
+  "jobid": 783,
+  "jobname": "spec-project-drain",
+  "schedule": "2-59/10 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '90s'; SET lock_timeout = '5s'; SELECT public.spec_project_drain_v1() WHERE NOT public.auction_close_yield('spec-project-drain');"
+ },
+ {
+  "jobid": 785,
+  "jobname": "pricing-v2-score",
+  "schedule": "11,41 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.pricing_v2_score_next(700) WHERE NOT public.auction_close_yield('pricing-v2-score');"
+ },
+ {
+  "jobid": 788,
+  "jobname": "feedfix-idx-ae-srcurl",
+  "schedule": "* * * * *",
+  "active": false,
+  "command": "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_auction_events_source_url ON public.auction_events (source_url) WHERE source_url IS NOT NULL"
+ },
+ {
+  "jobid": 789,
+  "jobname": "job-health-flow-fold",
+  "schedule": "*/10 * * * *",
+  "active": true,
+  "command": "SELECT public.job_health_flow_fold()"
+ },
+ {
+  "jobid": 790,
+  "jobname": "job-health-runs-fold",
+  "schedule": "*/5 * * * *",
+  "active": true,
+  "command": "SELECT public.job_health_runs_fold()"
+ },
+ {
+  "jobid": 791,
+  "jobname": "hero-make-heat-refresh",
+  "schedule": "9-59/15 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '30s'; SET lock_timeout = '5s'; SELECT public.hero_make_heat_refresh();"
+ },
+ {
+  "jobid": 792,
+  "jobname": "hero-make-heat-check",
+  "schedule": "7,22,37,52 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '10s'; SET lock_timeout = '5s'; SELECT public.hero_make_heat_check();"
+ },
+ {
+  "jobid": 794,
+  "jobname": "capture-set-members-agreement",
+  "schedule": "17 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SELECT public.capture_set_members_check(); COMMIT; SELECT public.capture_set_members_check_raise();"
+ },
+ {
+  "jobid": 796,
+  "jobname": "vic-sweep",
+  "schedule": "*/10 * * * *",
+  "active": true,
+  "command": "SELECT public.vic_sweep_v1(1000)"
+ },
+ {
+  "jobid": 797,
+  "jobname": "bat-rep-lot-watch",
+  "schedule": "2-59/5 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '30s'; SELECT public.bat_rep_lot_watch_run();"
+ },
+ {
+  "jobid": 798,
+  "jobname": "bat-rep-lot-watch-check",
+  "schedule": "9-59/15 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '20s'; SELECT public.bat_rep_lot_watch_check();"
+ },
+ {
+  "jobid": 799,
+  "jobname": "refresh-for-sale-count",
+  "schedule": "31 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '90s'; SET lock_timeout = '3s'; SELECT public.refresh_for_sale_count();"
+ },
+ {
+  "jobid": 802,
+  "jobname": "owned-lot-comment-capture",
+  "schedule": "*/5 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '30s'; SELECT public.owned_lot_comment_capture_tick_v1(10, false);"
+ },
+ {
+  "jobid": 807,
+  "jobname": "code-reading-retire-drain",
+  "schedule": "7-59/15 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '30s'; SET lock_timeout = '5s'; SELECT public.code_reading_retire_drain_v2(8000) WHERE NOT public.auction_close_yield('code-reading-retire-drain');"
+ },
+ {
+  "jobid": 809,
+  "jobname": "popup-make-stats-refresh",
+  "schedule": "47 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '290s'; SET lock_timeout = '5s'; SELECT public.popup_make_stats_refresh(10) WHERE NOT public.auction_close_yield('popup-make-stats-refresh');"
+ },
+ {
+  "jobid": 810,
+  "jobname": "lot-inbox-sync",
+  "schedule": "4-59/5 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '30s'; SELECT public.lot_inbox_sync_v1();"
+ },
+ {
+  "jobid": 811,
+  "jobname": "lot-inbox-alert",
+  "schedule": "6-59/10 * * * *",
+  "active": true,
+  "command": "SELECT net.http_post(\n        url := public.get_service_url() || '/functions/v1/lot-inbox-alert',\n        headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || public.get_service_role_key_for_cron()),\n        body := '{}'::jsonb, timeout_milliseconds := 60000);"
+ },
+ {
+  "jobid": 812,
+  "jobname": "market-stats-cache-refresh",
+  "schedule": "23 4 * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '290s'; SET lock_timeout = '5s'; SELECT public.market_stats_cache_refresh(100) WHERE NOT public.auction_close_yield('market-stats-cache-refresh');"
+ },
+ {
+  "jobid": 814,
+  "jobname": "bat-catalog-read-sweep",
+  "schedule": "3-59/10 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '30s'; SELECT public.bat_catalog_read_sweep();"
+ },
+ {
+  "jobid": 815,
+  "jobname": "image-near-duplicate-link",
+  "schedule": "17,47 * * * *",
+  "active": true,
+  "command": "SELECT public.link_near_duplicates_due(1, 10);"
+ },
+ {
+  "jobid": 816,
+  "jobname": "listing-place-facebook",
+  "schedule": "3-59/10 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SELECT public.land_marketplace_listing_places(2000);"
+ },
+ {
+  "jobid": 817,
+  "jobname": "listing-place-classiccars",
+  "schedule": "7-59/10 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SELECT public.land_classiccars_url_places(100);"
+ },
+ {
+  "jobid": 818,
+  "jobname": "listing-place-dealers",
+  "schedule": "11-59/15 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SELECT public.land_dealer_page_places(150);"
+ },
+ {
+  "jobid": 819,
+  "jobname": "vehicle-place-search-walk",
+  "schedule": "4-59/15 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SELECT public.walk_vehicle_place_search(4000);"
+ },
+ {
+  "jobid": 820,
+  "jobname": "card-numbers",
+  "schedule": "*/5 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '45s'; SET lock_timeout = '5s'; SELECT public.card_numbers_run(500)"
+ },
+ {
+  "jobid": 825,
+  "jobname": "classified-asks-live-fold",
+  "schedule": "3-59/10 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '50s'; SET lock_timeout = '5s'; SELECT public.classified_asks_live_refold()"
+ },
+ {
+  "jobid": 826,
+  "jobname": "card-claims",
+  "schedule": "*/4 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '45s'; SELECT public.card_claims_run(5000)"
+ },
+ {
+  "jobid": 828,
+  "jobname": "vehicle-sitemap-slices",
+  "schedule": "2-59/10 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.vehicle_sitemap_slices_run(6);"
+ },
+ {
+  "jobid": 829,
+  "jobname": "card-face-fold",
+  "schedule": "5,15,21,33,45,55 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '50s'; SELECT public.card_face_fold_run(1000, 300, 3000)"
+ },
+ {
+  "jobid": 830,
+  "jobname": "craigslist-search-cards",
+  "schedule": "1-59/5 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/poll-listing-feeds',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"action\": \"cards\"}'::jsonb,\n    timeout_milliseconds := 120000\n  );"
+ },
+ {
+  "jobid": 831,
+  "jobname": "instagram-connection-health",
+  "schedule": "17 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '20s'; SELECT public.instagram_connection_health()"
+ },
+ {
+  "jobid": 832,
+  "jobname": "bonhams-car-census",
+  "schedule": "30 10 * * *",
+  "active": true,
+  "command": "\n      SELECT net.http_post(\n        url := get_service_url() || '/functions/v1/extract-bonhams-typesense',\n        headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n        body := '{\"mode\": \"car_census\"}'::jsonb,\n        timeout_milliseconds := 60000\n      );\n    "
+ },
+ {
+  "jobid": 834,
+  "jobname": "make-resolve-sweep",
+  "schedule": "*/15 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '10s'; SET lock_timeout = '5s'; SELECT public.resync_vehicle_canonical_make_tick(300);"
+ },
+ {
+  "jobid": 835,
+  "jobname": "card-cohort-fold",
+  "schedule": "7,37 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '50s'; SELECT public.card_cohort_fold_run(3000)"
+ },
+ {
+  "jobid": 836,
+  "jobname": "cron-notice-risk-watch",
+  "schedule": "23 * * * *",
+  "active": true,
+  "command": "SELECT public.assay_cron_notice_risk(); SELECT public.assay_card_face_live_folds(); SELECT public.assay_source_species_unlabelled()"
+ },
+ {
+  "jobid": 837,
+  "jobname": "map-listing-catalog",
+  "schedule": "10 seconds",
+  "active": true,
+  "command": "SELECT public.walk_map_listing_catalog(1000, CASE WHEN EXISTS(SELECT FROM public.map_listing_walk WHERE ready_at IS NULL) THEN 500 ELSE 120 END) WHERE EXISTS (SELECT 1 FROM public.map_listing_dirty) OR EXISTS (SELECT 1 FROM public.map_listing_walk w WHERE w.ready_at IS NULL OR w.next_block > 0 OR w.last_sweep_at < now() - interval '7 days' OR w.heap_filenode IS DISTINCT FROM pg_relation_filenode('public.vehicles'));"
+ },
+ {
+  "jobid": 838,
+  "jobname": "derive-work-sessions-due",
+  "schedule": "11,41 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '110s'; SET lock_timeout = '5s'; SELECT public.derive_work_sessions_due(40);"
+ },
+ {
+  "jobid": 839,
+  "jobname": "card-county-fold",
+  "schedule": "9,23,39,53 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SELECT public.card_county_fold_run(30000)"
+ },
+ {
+  "jobid": 840,
+  "jobname": "vic-backfill",
+  "schedule": "*/6 * * * *",
+  "active": true,
+  "command": "CALL public.vic_backfill_drive('vic_20261208T131743_d3990954', 7, 50)"
+ },
+ {
+  "jobid": 841,
+  "jobname": "extract-joopiter-poll",
+  "schedule": "7,37 * * * *",
+  "active": true,
+  "command": "\n      SELECT net.http_post(\n        url := get_service_url() || '/functions/v1/extract-joopiter',\n        headers := jsonb_build_object(\n          'Content-Type', 'application/json',\n          'Authorization', 'Bearer ' || get_service_role_key_for_cron()\n        ),\n        body := '{}'::jsonb,\n        timeout_milliseconds := 150000\n      );\n    "
+ },
+ {
+  "jobid": 846,
+  "jobname": "model-fold-slow",
+  "schedule": "* * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '40s'; SET lock_timeout = '5s'; SELECT public.model_fold_slow_begin(); COMMIT; SELECT public.model_fold_slow_run();"
+ },
+ {
+  "jobid": 849,
+  "jobname": "mecum-reverify-corroborate",
+  "schedule": "17 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '55s'; SET lock_timeout = '5s'; SELECT public.mecum_corroborate_reverified(2000)"
+ },
+ {
+  "jobid": 850,
+  "jobname": "mecum-settle-requeue",
+  "schedule": "41 * * * *",
+  "active": true,
+  "command": "SELECT public.mecum_requeue_ended_pending(300)"
+ },
+ {
+  "jobid": 851,
+  "jobname": "mecum-reverify-enqueue",
+  "schedule": "23 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := 'https://qkgaybvrernstplzjaam.supabase.co/functions/v1/extract-mecum',\n    headers := jsonb_build_object(\n      'Content-Type', 'application/json',\n      'Authorization', 'Bearer ' || COALESCE(\n        get_service_role_key_for_cron(),\n        current_setting('app.settings.service_role_key', true),\n        current_setting('app.service_role_key', true)\n      )\n    ),\n    body := '{\"action\": \"enqueue_reverify\", \"limit\": 300}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n"
+ },
+ {
+  "jobid": 870,
+  "jobname": "field-evidence-source-type-assay",
+  "schedule": "41 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '20s'; SELECT public.assay_field_evidence_source_types();"
+ },
+ {
+  "jobid": 871,
+  "jobname": "record-market-day-snapshot",
+  "schedule": "30 10 * * *",
+  "active": true,
+  "command": "SELECT set_config('app.writer', 'record-market-day-snapshot', false); SET statement_timeout = '120s'; SELECT public.record_market_day_snapshot()"
+ },
+ {
+  "jobid": 877,
+  "jobname": "pricing-v3-backtest",
+  "schedule": "9,19,29,39,49,59 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '180s'; SET lock_timeout = '5s'; SELECT public.pricing_v3_backtest_next('v3-exp-20261209', 400) WHERE NOT public.auction_close_yield('pricing-v3-backtest');"
+ },
+ {
+  "jobid": 880,
+  "jobname": "pricing-v3-score",
+  "schedule": "24,54 * * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '180s'; SET lock_timeout = '5s'; SELECT public.pricing_v3_score_next(600) WHERE NOT public.auction_close_yield('pricing-v3-score');"
+ },
+ {
+  "jobid": 883,
+  "jobname": "mecum-settle-requeue-stuck",
+  "schedule": "17 6 * * *",
+  "active": true,
+  "command": "SET client_min_messages = error; SET statement_timeout = '10min'; SET lock_timeout = '5s'; SELECT public.mecum_requeue_stuck_lots(1500)"
+ },
+ {
+  "jobid": 884,
+  "jobname": "gooding-settle-enqueue",
+  "schedule": "40 7 * * *",
+  "active": true,
+  "command": "SET statement_timeout = '90s'; SELECT public.gooding_settle_enqueue()"
+ },
+ {
+  "jobid": 885,
+  "jobname": "gooding-settle-sold-lots",
+  "schedule": "1-59/5 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '15s'; SELECT public.gooding_settle_batch(10)"
+ },
+ {
+  "jobid": 886,
+  "jobname": "rmsothebys-backfill-2026",
+  "schedule": "3-59/10 * * * *",
+  "active": true,
+  "command": "SET statement_timeout = '15s'; SELECT public.rm_backfill_step()"
+ },
+ {
+  "jobid": 887,
+  "jobname": "collecting-cars-results-recent",
+  "schedule": "7,37 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/collecting-cars-results',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"mode\": \"recent\", \"days\": 3, \"limit\": 60}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ },
+ {
+  "jobid": 888,
+  "jobname": "collecting-cars-results-backfill",
+  "schedule": "3-59/10 * * * *",
+  "active": true,
+  "command": "\n  SELECT net.http_post(\n    url := get_service_url() || '/functions/v1/collecting-cars-results',\n    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || get_service_role_key_for_cron()),\n    body := '{\"mode\": \"backfill\", \"since\": 1769904000, \"limit\": 30}'::jsonb,\n    timeout_milliseconds := 120000\n  );\n  "
+ }
+]
