@@ -10,6 +10,7 @@
 --     for a not_settled series;
 --   * family_sale_capture(): a tile's sales by house x sale event with the event's capture, a Bring a Trailer month as
 --     one event, a Mecum sale with no roster lot named as such, the 'other' tile; anon may run the readers.
+-- guardrail-allow(center-key-fk): mv_family_outcomes.vehicle_id: disposable stub of the live materialized view, which cannot carry a foreign key
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%'
