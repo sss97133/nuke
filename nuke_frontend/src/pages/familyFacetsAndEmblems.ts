@@ -1637,8 +1637,12 @@ export function buildFacetNodes(
     }
   }
 
+  // When the server keyed the trim (model_name_decodes), the sales are the whole trim axis: the text classifier's labels
+  // for the all-time names ("SS (Super Sport)") would sit beside the keyed badge ("SS") as a second tile.
+  const keyedTrimAxis = axis === 'trim' && !!salesData && salesData.length >= 10 && salesData.some((s) => typeof s.trim === 'string');
+
   // Merge or fall back to baseModels (all-time ledger) when salesData is absent or when baseModels has specific buckets
-  for (const node of baseModels) {
+  for (const node of keyedTrimAxis ? [] : baseModels) {
     const cls = classifyVehicleFacets(make, familyLabel, node.name);
     const picked = pickFacet(cls);
     // If salesData already populated specific buckets, skip dumping generic unbadged baseModels into fallbackLabel

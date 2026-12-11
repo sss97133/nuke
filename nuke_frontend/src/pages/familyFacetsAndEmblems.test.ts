@@ -331,6 +331,10 @@ describe('familyFacetsAndEmblems', () => {
     expect(trimNodes!.find((n) => n.name === 'Shelby GT500')?.count).toBe(5);
     // '' = decoded and unbadged; a row the server did not decode falls back to the text classifier
     expect(trimNodes!.find((n) => n.name === 'Base / Unbadged Trim')?.count).toBe(7);
+    // keyed sales are the whole axis: no classifier tile from the all-time names beside the keyed badges
+    const camaro = buildFacetNodes('trim', 'Chevrolet', 'Camaro', [{ name: 'Camaro SS', count: 536, value: 1, usd: 1 }],
+      Array.from({ length: 10 }, (_, i) => sale(40 + i, 'Camaro SS Coupe', 'SS')));
+    expect(camaro!.map((n) => n.name)).toEqual(['SS']);
     // the sub-model filter takes the server's fold: "Shelby GT500" does not start with "Mustang Shelby GT500"
     expect(filterSalesBySubModel(sales, 'Mustang Shelby GT500', { brand: 'Ford', family: 'Mustang' })).toHaveLength(5);
   });
