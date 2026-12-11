@@ -799,6 +799,10 @@
     "yono-analyze": {
       "class": "service",
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
+    },
+    "extract-sbx-wayback": {
+      "class": "service",
+      "reason": "no end-user caller; called only by the sbx-wayback-batch cron with the service key, and it calls requireAdminOrService (2026-12-10)"
     }
   }
 }
