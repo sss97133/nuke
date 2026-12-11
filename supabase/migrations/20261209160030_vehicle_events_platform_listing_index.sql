@@ -12,7 +12,7 @@
 -- disables itself once the index is valid.
 -- Revert: DROP INDEX IF EXISTS public.idx_vehicle_events_platform_listing; SELECT cron.unschedule('ops-build-vehicle-events-platform-listing-idx');
 SELECT cron.schedule('ops-build-vehicle-events-platform-listing-idx', '38 6 * * *', $cmd$
-SET statement_timeout = '240s'; SET lock_timeout = '3s';
+SET client_min_messages = error; SET statement_timeout = '240s'; SET lock_timeout = '3s';
 DO $b$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
