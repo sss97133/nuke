@@ -358,7 +358,7 @@ struct MarketLineView: View {
                             .foregroundStyle(Color.primary.opacity(0.08))
                             .lineStyle(StrokeStyle(lineWidth: 0.5))
                             .annotation(position: .top, alignment: .trailing, spacing: 0) {
-                                Text(MarketLineText.tick(v, measure)).font(.system(size: 9).monospacedDigit()).foregroundStyle(.tertiary)
+                                Text(MarketLineText.tick(v, measure)).font(.caption2.monospacedDigit()).foregroundStyle(.tertiary)
                             }
                     }
                     ForEach(Array(pts.enumerated()), id: \.offset) { i, p in
