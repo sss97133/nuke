@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { captureRule, captureText, sinceText, type HouseCaptureRow } from './HouseCaptureStrip';
+import { captureRule, captureText, nextSaleText, sinceText, type HouseCaptureRow } from './HouseCaptureStrip';
 
 const row = (over: Partial<HouseCaptureRow>): HouseCaptureRow => ({
   house: 'Mecum', capture_basis: 'sold', series: 20, series_passing: 17, expected_12m: 9000, captured_12m: 8500, capture_12m: 0.944,
@@ -22,5 +22,13 @@ describe('the house capture strip', () => {
     expect(sinceText('2026-12-10T10:00:00Z', now)).toBe('2 h ago');
     expect(sinceText('2026-12-05T20:00:00Z', now)).toBe('4 d ago');
     expect(sinceText(null, now)).toBe('none in 45 d');
+  });
+  it('names the next sale on the house roster, so a quiet house reads as its calendar (Bonhams 2026-12-10: none since 10-30, next 2027-02-05)', () => {
+    expect(nextSaleText({ next_sale_on: '2027-02-05' })).toBe('next Feb 5');
+    expect(nextSaleText({ next_sale_on: null })).toBeNull();
+    expect(captureRule(row({ house: 'Bonhams', next_sale_on: '2027-02-05', next_sale: 'La Vente de Paris' }))).toMatch(/Next sale on its roster: La Vente de Paris, 2027-02-05\.$/);
+  });
+  it('says how many series are not settled yet', () => {
+    expect(captureRule(row({ series_settling: 2 }))).toMatch(/2 sale series not settled yet \(closed in the last 30 days, lots still landing\)\./);
   });
 });

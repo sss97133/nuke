@@ -23,6 +23,7 @@ export interface MarketNode {
   raw_sold_12m?: number | null;
   raw_sold_prior_12m?: number | null;
   coverage_changed?: boolean | null;
+  not_settled?: boolean | null;
   familyKey?: string;
   models?: number | null;
 }
@@ -115,8 +116,10 @@ function CardBody({ node, move, base, windowLabel, gateMin = GATE_MIN }: { node:
       )}
       {move.kind === 'few' && (
         <div className="market-card__move">
-          <span className="market-card__big">{move.why === 'coverage' ? 'coverage changed' : 'too few to say'}</span>
-          <span>{move.why === 'coverage'
+          <span className="market-card__big">{move.why === 'coverage' ? 'coverage changed' : move.why === 'settling' ? 'not settled' : 'too few to say'}</span>
+          <span>{move.why === 'settling'
+            ? `${num(move.rawPrior ?? move.prior)} → ${num(move.rawSold ?? move.sold)} sales, but a sale that closed in the last 30 days is still landing its lots and results: ${num(move.prior)} → ${num(move.sold)} in the sales held in both years`
+            : move.why === 'coverage'
             ? `${num(move.rawPrior ?? move.prior)} → ${num(move.rawSold ?? move.sold)} sales, but over a quarter of a window sits in sales we held under 80% of in one year: ${num(move.prior)} → ${num(move.sold)} in the sales held in both`
             : move.why === 'count'
             ? `${num(move.prior)} → ${num(move.sold)} measured sales; the color needs ${gateMin} in each window`
@@ -169,7 +172,7 @@ export interface SaleCaptureRow {
 }
 const STATUS_WORDS: Record<string, string> = {
   held: 'counted', under_floor: 'not counted: held under 80% in a window', unpaired: 'not counted: no edition in the other window',
-  capture_unknown: 'not counted: results not read', unplaced: 'not counted: not on the house roster', unmeasured: 'not counted: house not measured',
+  capture_unknown: 'not counted: results not read', not_settled: 'not counted yet: closed in the last 30 days, lots still landing', unplaced: 'not counted: not on the house roster', unmeasured: 'not counted: house not measured',
 };
 const capturePct = (c: number | null) => (c == null ? 'unknown' : `${Math.round(c * 100)}% held`);
 
@@ -263,6 +266,7 @@ export function MapLegend({ base, clock, basis, windowLabel, houses }: { base: B
         ))}
         <span className="map-legend__stop"><span className="map-legend__swatch map-legend__swatch--few" /><span className="map-legend__value">{basis === 'ledger' ? 'too few measured sales, or mostly sold at houses not yet measured' : 'too few measured sales'}</span></span>
         <span className="map-legend__stop"><span className="map-legend__swatch map-legend__swatch--few" /><span className="map-legend__value">coverage changed: over a quarter of a window's sales are in auctions we held under 80% of</span></span>
+        <span className="map-legend__stop"><span className="map-legend__swatch map-legend__swatch--few" /><span className="map-legend__value">not settled: a sale closed in the last 30 days is still landing its lots</span></span>
         <span className="map-legend__stop"><span className="map-legend__swatch map-legend__swatch--none" /><span className="map-legend__value">no measured sales</span></span>
       </div>
       <div className="map-legend__receipt">

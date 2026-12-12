@@ -67,6 +67,8 @@ export interface TreemapNode {
   raw_sold_12m?: number | null;
   raw_sold_prior_12m?: number | null;
   coverage_changed?: boolean | null;
+  /** Left out only because a sale is still landing (market_not_settled, 20261210203300). */
+  not_settled?: boolean | null;
   /** When the reader that supplied these counts computed them (treemap_brand_market, treemap_brand_families `as_of`). */
   as_of?: string | null;
   // A brand's factory model family (treemap_brand_families, 20261015131500): its key ('other' for the names not yet
@@ -288,7 +290,7 @@ export function readTreemapBrands(): Promise<TreemapNode[] | null> {
         return m ? { ...n, usd: m.usd, sold_any: m.sold_any, offered: m.offered, p10: m.p10, p90: m.p90,
           year_p50: m.year_p50, dated: m.dated, sold_12m: m.sold_12m, sold_prior_12m: m.sold_prior_12m,
           usd_12m: m.usd_12m, usd_prior_12m: m.usd_prior_12m, raw_sold_12m: m.raw_sold_12m ?? null,
-          raw_sold_prior_12m: m.raw_sold_prior_12m ?? null, coverage_changed: m.coverage_changed ?? null, as_of: m.as_of ?? null } : n;
+          raw_sold_prior_12m: m.raw_sold_prior_12m ?? null, coverage_changed: m.coverage_changed ?? null, not_settled: m.not_settled ?? null, as_of: m.as_of ?? null } : n;
       });
     }, () => { brandsRead = null; return null; });
   }
@@ -445,7 +447,7 @@ function useTreemapModels(make: string | null) {
 
 // The like-for-like gate covers the 12-month windows only (mv_family_market); a tile recolored by another horizon's
 // counts (family_share_movers_build overlays) carries no verdict of its own.
-const UNGATED = { raw_sold_12m: null, raw_sold_prior_12m: null, coverage_changed: null } as const;
+const UNGATED = { raw_sold_12m: null, raw_sold_prior_12m: null, coverage_changed: null, not_settled: null } as const;
 
 // One row of the family readers as a tile: the brand map's measures (dollars, sold, sell-through, 12 months against the
 // 12 before), so a family and a model name read like a brand.
@@ -453,7 +455,7 @@ function marketNode(name: string, r: any): TreemapNode {
   return { name, count: Number(r.sold) || 0, value: Number(r.usd) || 0, usd: r.usd ?? null, sold_any: r.sold_any ?? null,
     offered: r.offered ?? null, dated: r.dated ?? null, sold_12m: r.sold_12m ?? null, sold_prior_12m: r.sold_prior_12m ?? null,
     usd_12m: r.usd_12m ?? null, usd_prior_12m: r.usd_prior_12m ?? null, raw_sold_12m: r.raw_sold_12m ?? null,
-    raw_sold_prior_12m: r.raw_sold_prior_12m ?? null, coverage_changed: r.coverage_changed ?? null,
+    raw_sold_prior_12m: r.raw_sold_prior_12m ?? null, coverage_changed: r.coverage_changed ?? null, not_settled: r.not_settled ?? null,
     as_of: typeof r.as_of === 'string' ? r.as_of : null };
 }
 
