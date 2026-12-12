@@ -1,0 +1,407 @@
+{
+ "foot": "measured at Bring a Trailer, Mecum, Bonhams · settling from Dec 10",
+ "ranges": {
+  "1w": {
+   "visible": 9,
+   "first": "Dec 2, 2026",
+   "last": "Dec 10, 2026",
+   "sales": {
+    "value": "4.2 sales/day",
+    "sub": "▲8.5% 1W · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "3.9 sales/day",
+      "sub": "Dec 2, 2026 · 3 sales that day"
+     },
+     {
+      "index": 3,
+      "value": "4.5 sales/day",
+      "sub": "Dec 5, 2026 · 6 sales that day"
+     },
+     {
+      "index": 4,
+      "value": "4.3 sales/day",
+      "sub": "Dec 6, 2026 · 1 sales that day"
+     },
+     {
+      "index": 7,
+      "value": "4.2 sales/day",
+      "sub": "Dec 9, 2026 · 4 sales that day"
+     },
+     {
+      "index": 8,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   },
+   "usd": {
+    "value": "$190K/day",
+    "sub": "▲0.9% 1W · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "$188K/day",
+      "sub": "Dec 2, 2026 · $162K sold that day"
+     },
+     {
+      "index": 3,
+      "value": "$198K/day",
+      "sub": "Dec 5, 2026 · $299K sold that day"
+     },
+     {
+      "index": 4,
+      "value": "$189K/day",
+      "sub": "Dec 6, 2026 · $40K sold that day"
+     },
+     {
+      "index": 7,
+      "value": "$190K/day",
+      "sub": "Dec 9, 2026 · $190K sold that day"
+     },
+     {
+      "index": 8,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   }
+  },
+  "1m": {
+   "visible": 32,
+   "first": "Nov 9, 2026",
+   "last": "Dec 10, 2026",
+   "sales": {
+    "value": "4.2 sales/day",
+    "sub": "▼4.5% 1M · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "4.4 sales/day",
+      "sub": "Nov 9, 2026 · 4 sales that day"
+     },
+     {
+      "index": 10,
+      "value": "5.1 sales/day",
+      "sub": "Nov 19, 2026 · 3 sales that day"
+     },
+     {
+      "index": 16,
+      "value": "4.2 sales/day",
+      "sub": "Nov 25, 2026 · 3 sales that day"
+     },
+     {
+      "index": 30,
+      "value": "4.2 sales/day",
+      "sub": "Dec 9, 2026 · 4 sales that day"
+     },
+     {
+      "index": 31,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   },
+   "usd": {
+    "value": "$190K/day",
+    "sub": "▼15% 1M · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "$224K/day",
+      "sub": "Nov 9, 2026 · $210K sold that day"
+     },
+     {
+      "index": 10,
+      "value": "$251K/day",
+      "sub": "Nov 19, 2026 · $72K sold that day"
+     },
+     {
+      "index": 16,
+      "value": "$203K/day",
+      "sub": "Nov 25, 2026 · $152K sold that day"
+     },
+     {
+      "index": 30,
+      "value": "$190K/day",
+      "sub": "Dec 9, 2026 · $190K sold that day"
+     },
+     {
+      "index": 31,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   }
+  },
+  "3m": {
+   "visible": 93,
+   "first": "Sep 9, 2026",
+   "last": "Dec 10, 2026",
+   "sales": {
+    "value": "4.2 sales/day",
+    "sub": "▼3.0% 3M · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "4.3 sales/day",
+      "sub": "Sep 9, 2026 · 4 sales that day"
+     },
+     {
+      "index": 31,
+      "value": "6.7 sales/day",
+      "sub": "Oct 10, 2026 · 2 sales that day"
+     },
+     {
+      "index": 46,
+      "value": "5.2 sales/day",
+      "sub": "Oct 25, 2026 · 2 sales that day"
+     },
+     {
+      "index": 91,
+      "value": "4.2 sales/day",
+      "sub": "Dec 9, 2026 · 4 sales that day"
+     },
+     {
+      "index": 92,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   },
+   "usd": {
+    "value": "$190K/day",
+    "sub": "▼21% 3M · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "$239K/day",
+      "sub": "Sep 9, 2026 · $82K sold that day"
+     },
+     {
+      "index": 31,
+      "value": "$439K/day",
+      "sub": "Oct 10, 2026 · $47K sold that day"
+     },
+     {
+      "index": 46,
+      "value": "$376K/day",
+      "sub": "Oct 25, 2026 · $104K sold that day"
+     },
+     {
+      "index": 91,
+      "value": "$190K/day",
+      "sub": "Dec 9, 2026 · $190K sold that day"
+     },
+     {
+      "index": 92,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   }
+  },
+  "1y": {
+   "visible": 367,
+   "first": "Dec 9, 2025",
+   "last": "Dec 10, 2026",
+   "sales": {
+    "value": "4.2 sales/day",
+    "sub": "▼14% 1Y · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "4.9 sales/day",
+      "sub": "Dec 9, 2025 · 2 sales that day"
+     },
+     {
+      "index": 122,
+      "value": "5.8 sales/day",
+      "sub": "Apr 10, 2026 · 14 sales that day"
+     },
+     {
+      "index": 183,
+      "value": "6.3 sales/day",
+      "sub": "Jun 10, 2026 · 6 sales that day"
+     },
+     {
+      "index": 365,
+      "value": "4.2 sales/day",
+      "sub": "Dec 9, 2026 · 4 sales that day"
+     },
+     {
+      "index": 366,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   },
+   "usd": {
+    "value": "$190K/day",
+    "sub": "▼6.6% 1Y · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "$204K/day",
+      "sub": "Dec 9, 2025 · $82K sold that day"
+     },
+     {
+      "index": 122,
+      "value": "$293K/day",
+      "sub": "Apr 10, 2026 · $502K sold that day"
+     },
+     {
+      "index": 183,
+      "value": "$459K/day",
+      "sub": "Jun 10, 2026 · $233K sold that day"
+     },
+     {
+      "index": 365,
+      "value": "$190K/day",
+      "sub": "Dec 9, 2026 · $190K sold that day"
+     },
+     {
+      "index": 366,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   }
+  },
+  "5y": {
+   "visible": 262,
+   "first": "Dec 15, 2021",
+   "last": "Dec 10, 2026",
+   "sales": {
+    "value": "4.2 sales/day",
+    "sub": "▲121% 5Y · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "2.0 sales/day",
+      "sub": "Dec 15, 2021 · 13 sales that week"
+     },
+     {
+      "index": 87,
+      "value": "2.5 sales/day",
+      "sub": "Aug 16, 2023 · 14 sales that week"
+     },
+     {
+      "index": 131,
+      "value": "2.1 sales/day",
+      "sub": "Jun 19, 2024 · 12 sales that week"
+     },
+     {
+      "index": 260,
+      "value": "4.2 sales/day",
+      "sub": "Dec 9, 2026 · 36 sales that week"
+     },
+     {
+      "index": 261,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   },
+   "usd": {
+    "value": "$190K/day",
+    "sub": "▲111% 5Y · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "$93K/day",
+      "sub": "Dec 15, 2021 · $556K sold that week"
+     },
+     {
+      "index": 87,
+      "value": "$114K/day",
+      "sub": "Aug 16, 2023 · $635K sold that week"
+     },
+     {
+      "index": 131,
+      "value": "$90K/day",
+      "sub": "Jun 19, 2024 · $671K sold that week"
+     },
+     {
+      "index": 260,
+      "value": "$190K/day",
+      "sub": "Dec 9, 2026 · $1.3M sold that week"
+     },
+     {
+      "index": 261,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   }
+  },
+  "all": {
+   "visible": 777,
+   "first": "Feb 1, 2012",
+   "last": "Dec 10, 2026",
+   "sales": {
+    "value": "4.2 sales/day",
+    "sub": "ALL · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "1.0 sales/day",
+      "sub": "Feb 1, 2012 · 20 sales that week"
+     },
+     {
+      "index": 259,
+      "value": "0.3 sales/day",
+      "sub": "Jan 18, 2017 · 4 sales that week"
+     },
+     {
+      "index": 388,
+      "value": "0.5 sales/day",
+      "sub": "Jul 10, 2019 · 3 sales that week"
+     },
+     {
+      "index": 775,
+      "value": "4.2 sales/day",
+      "sub": "Dec 9, 2026 · 36 sales that week"
+     },
+     {
+      "index": 776,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   },
+   "usd": {
+    "value": "$190K/day",
+    "sub": "ALL · 30-day average to Dec 9",
+    "pins": [
+     {
+      "index": 0,
+      "value": "$43K/day",
+      "sub": "Feb 1, 2012 · $1.0M sold that week"
+     },
+     {
+      "index": 259,
+      "value": "$22K/day",
+      "sub": "Jan 18, 2017 · $409K sold that week"
+     },
+     {
+      "index": 388,
+      "value": "$17K/day",
+      "sub": "Jul 10, 2019 · $98K sold that week"
+     },
+     {
+      "index": 775,
+      "value": "$190K/day",
+      "sub": "Dec 9, 2026 · $1.3M sold that week"
+     },
+     {
+      "index": 776,
+      "value": "0 sold",
+      "sub": "Dec 10, 2026 · settling: lots ended and not all landed"
+     }
+    ]
+   }
+  }
+ }
+}

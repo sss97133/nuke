@@ -159,13 +159,20 @@ struct LiveListingSources: Equatable {
 enum LiveListingResolve {
     static let liveOutcomes: Set<String> = ["live", "active"]
     static let liveVehicleStatus: Set<String> = ["active", "auction_live"]
+    /// auction_events outcomes that close a lot. Once the lot carries one, no other source
+    /// (a stale pulse, an un-updated vehicles row) may show it live.
+    static let terminalOutcomes: Set<String> = ["sold", "reserve_not_met", "no_sale", "bid_to", "cancelled", "relisted"]
+    /// A lot this long past its stored end is closed even if a derived row still says live.
+    /// BaT soft close extends in 2-minute steps and auction_events.auction_end_date follows it.
+    static let closeGraceSeconds: TimeInterval = 15 * 60
 
     /// One live listing per export that actually has a live auction for its URL or external id.
-    static func listings(from sources: LiveListingSources) -> [LiveListing] {
-        sources.exports.compactMap { listing(for: $0, in: sources) }
+    static func listings(from sources: LiveListingSources, now: Date = Date()) -> [LiveListing] {
+        sources.exports.compactMap { listing(for: $0, in: sources, now: now) }
     }
 
-    static func listing(for export: LiveListingSources.Export, in sources: LiveListingSources) -> LiveListing? {
+    static func listing(for export: LiveListingSources.Export, in sources: LiveListingSources,
+                        now: Date = Date()) -> LiveListing? {
         let urls = Set(LiveListingURL.variants(export.url))
         let external = export.externalId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let events = sources.events.filter { event in
@@ -190,16 +197,19 @@ enum LiveListingResolve {
         let vehicle = preferredVehicle(liveVehicles, event: event)
         let vehicleEvent = preferredVehicleEvent(vehicleEvents)
 
-        let isLive = (pulse?.isLive == true)
+        // auction_events.auction_end_date first — pulse.endsAt has been truncated to a date.
+        let endsAt = date(event?.endsAt) ?? date(vehicle?.endsAt) ?? date(vehicleEvent?.endsAt) ?? date(pulse?.endsAt)
+        // The lot's own outcome row closes it; derived rows (pulse, vehicles) can lag the close.
+        let closed = events.contains { terminalOutcomes.contains(normalize($0.outcome)) }
+            || endsAt.map { $0 < now.addingTimeInterval(-closeGraceSeconds) } == true
+        let isLive = !closed && ((pulse?.isLive == true)
             || event.map { liveOutcomes.contains(normalize($0.outcome)) } == true
             || vehicle.map { liveOutcomes.contains(normalize($0.auctionStatus))
                 || liveVehicleStatus.contains(normalize($0.saleStatus)) } == true
-            || (vehicleEvent.map { $0.eventType == "auction" && liveOutcomes.contains(normalize($0.eventStatus)) } == true)
+            || (vehicleEvent.map { $0.eventType == "auction" && liveOutcomes.contains(normalize($0.eventStatus)) } == true))
         guard isLive else { return nil }
 
         let bidPick = bid(pulse: pulse, vehicle: vehicle, vehicleEvent: vehicleEvent, event: event)
-        // auction_events.auction_end_date first — pulse.endsAt has been truncated to a date.
-        let endsAt = date(event?.endsAt) ?? date(vehicle?.endsAt) ?? date(vehicleEvent?.endsAt) ?? date(pulse?.endsAt)
 
         var evidence: [LiveEvidence] = [LiveEvidence(table: "listing_exports", id: export.id)]
         if let event { evidence.append(LiveEvidence(table: "auction_events", id: event.id)) }
