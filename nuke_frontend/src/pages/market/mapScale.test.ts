@@ -190,6 +190,17 @@ describe('the map\'s callouts', () => {
     // Unchanged coverage reads the like-for-like counts as before.
     expect(relativeMove({ ...harley, coverage_changed: false }, base, true, 20)).toMatchObject({ kind: 'move', sold: 340, prior: 320 });
   });
+
+  it('says "not settled" when the only shortfall is a sale still landing its lots (Mecum Kansas City 2026, closed 2026-12-05: 350 of 504 held)', () => {
+    const base = { sold: 1000, prior: 1000, move: 0 };
+    const chevy = { count: 900, dated: 800, sold_12m: 300, sold_prior_12m: 310, raw_sold_12m: 420, raw_sold_prior_12m: 430, coverage_changed: true, not_settled: true };
+    const m = relativeMove(chevy, base, true, 20);
+    expect(m).toMatchObject({ kind: 'few', why: 'settling', rawSold: 420, rawPrior: 430 });
+    expect(moveText(m)).toBe('not settled');
+    expect(moveTextShort(m)).toBe('settling');
+    // Once it lands the reader stops leaving it out, and the move is colored again.
+    expect(relativeMove({ ...chevy, coverage_changed: false, not_settled: false }, base, true, 20)).toMatchObject({ kind: 'move' });
+  });
   it('skips a tile the map hatches, since it prints no %', () => {
     const unmeasured = { name: 'Tesla', count: 916, dated: 163, sold_12m: 330, sold_prior_12m: 130, usd_12m: 50e6 };
     expect(callouts([unmeasured, node('Porsche', 4000, 4000, 510e6)], (n) => relativeMove(n, base, true, 20)).map((x) => x.name)).toEqual(['Porsche']);

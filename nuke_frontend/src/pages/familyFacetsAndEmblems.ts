@@ -1164,6 +1164,12 @@ export function consolidateBrandPickupFamilies(
     usd_12m: pickupNodes.reduce((s, n) => s + (n.usd_12m ?? 0), 0),
     usd_prior_12m: pickupNodes.reduce((s, n) => s + (n.usd_prior_12m ?? 0), 0),
     models: pickupNodes.reduce((s, n) => s + (n.models ?? 1), 0),
+    // The gate's verdict for the merged tile: its ungated counts summed; left out when any merged family is, and "not
+    // settled" only when every one left out is.
+    raw_sold_12m: pickupNodes.reduce((s, n) => s + (n.raw_sold_12m ?? 0), 0),
+    raw_sold_prior_12m: pickupNodes.reduce((s, n) => s + (n.raw_sold_prior_12m ?? 0), 0),
+    coverage_changed: pickupNodes.some((n) => n.coverage_changed),
+    not_settled: pickupNodes.some((n) => n.coverage_changed) && pickupNodes.filter((n) => n.coverage_changed).every((n) => n.not_settled),
   };
 
   return [...otherNodes, merged].sort((a, b) => {
