@@ -7,7 +7,7 @@ import { ZipOutlineContent } from '../../components/map/ZipOutlineContent';
 import { zipAreaRequest } from '../../components/map/zipAreaGeometry';
 import { HeaderPopover } from '../../components/vehicle/HeaderPopover';
 import { useIsMobile } from '../../hooks/useIsMobile';
-import { getVehicleTitle } from '../../hooks/usePageTitle';
+import { getVehicleTitle } from '../../hooks/vehicleTitle';
 import { Masthead, Facet, ClaimView, Text, Rows, Row, formatMeasure, day } from '../../kit';
 import { resolveSourceLogo } from '../../kit/Claim';
 import type { Claim, ListingState } from '../../kit';
