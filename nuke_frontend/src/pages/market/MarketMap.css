@@ -100,3 +100,16 @@
 .venue-mix__n { flex-basis: 100%; color: var(--text-secondary); font-size: 11px; font-family: 'Courier New', monospace; }
 @media (max-width: 640px) { .venue-mix__summary { min-height: 44px; } }
 @media (max-width: 760px) { .map-legend__method > summary { min-height: 44px; display: flex; align-items: center; } }
+
+/* family_sale_capture(): the rows behind a tile's move, house x sale event, with each event's capture. */
+.sale-capture { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 11px; }
+.sale-capture th { text-align: left; font-weight: normal; color: var(--text-secondary); border-bottom: 1px solid var(--border, #ccc); padding: 2px 4px; }
+.sale-capture td { padding: 2px 4px; font-family: 'Courier New', monospace; font-variant-numeric: tabular-nums; }
+.sale-capture td:first-child { font-family: Arial, sans-serif; }
+.sale-capture__out td { color: var(--text-secondary); }
+
+/* market_house_capture(): one row per measured house above the map. */
+.house-capture { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; }
+.house-capture__row { display: inline-flex; gap: 6px; white-space: nowrap; }
+.house-capture__house { font-weight: 600; }
+.house-capture__n { font-variant-numeric: tabular-nums; }

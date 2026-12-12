@@ -1164,6 +1164,12 @@ export function consolidateBrandPickupFamilies(
     usd_12m: pickupNodes.reduce((s, n) => s + (n.usd_12m ?? 0), 0),
     usd_prior_12m: pickupNodes.reduce((s, n) => s + (n.usd_prior_12m ?? 0), 0),
     models: pickupNodes.reduce((s, n) => s + (n.models ?? 1), 0),
+    // The gate's verdict for the merged tile: its ungated counts summed; left out when any merged family is, and "not
+    // settled" only when every one left out is.
+    raw_sold_12m: pickupNodes.reduce((s, n) => s + (n.raw_sold_12m ?? 0), 0),
+    raw_sold_prior_12m: pickupNodes.reduce((s, n) => s + (n.raw_sold_prior_12m ?? 0), 0),
+    coverage_changed: pickupNodes.some((n) => n.coverage_changed),
+    not_settled: pickupNodes.some((n) => n.coverage_changed) && pickupNodes.filter((n) => n.coverage_changed).every((n) => n.not_settled),
   };
 
   return [...otherNodes, merged].sort((a, b) => {
@@ -1637,8 +1643,12 @@ export function buildFacetNodes(
     }
   }
 
+  // When the server keyed the trim (model_name_decodes), the sales are the whole trim axis: the text classifier's labels
+  // for the all-time names ("SS (Super Sport)") would sit beside the keyed badge ("SS") as a second tile.
+  const keyedTrimAxis = axis === 'trim' && !!salesData && salesData.length >= 10 && salesData.some((s) => typeof s.trim === 'string');
+
   // Merge or fall back to baseModels (all-time ledger) when salesData is absent or when baseModels has specific buckets
-  for (const node of baseModels) {
+  for (const node of keyedTrimAxis ? [] : baseModels) {
     const cls = classifyVehicleFacets(make, familyLabel, node.name);
     const picked = pickFacet(cls);
     // If salesData already populated specific buckets, skip dumping generic unbadged baseModels into fallbackLabel
