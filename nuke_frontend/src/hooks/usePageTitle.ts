@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
-import { canonicalVehicleTitle } from '../pages/vehicle-profile/canonicalDisplayName';
 
 /** Canonical app origin for QR codes and share links — vehicle profile URLs should point here. */
 export const CANONICAL_APP_ORIGIN = 'https://nuke.ag';
@@ -39,73 +38,6 @@ export function usePageTitle(title: string | (() => string)) {
     const isVehicleProfile = /^\/vehicle\/[0-9a-f-]{36}$/i.test(pathname);
     link.href = isVehicleProfile ? `${CANONICAL_APP_ORIGIN}${pathname}` : window.location.origin + pathname;
   }, [title, location.pathname]);
-}
-
-/**
- * Utility to generate vehicle page title from vehicle data
- */
-export function getVehicleTitle(vehicle: {
-  year?: number | null;
-  make?: string | null;
-  model?: string | null;
-  normalized_model?: string | null;
-  trim?: string | null;
-  series?: string | null;
-  transmission?: string | null;
-  transmission_model?: string | null;
-  listing_title?: string | null;
-  bat_listing_title?: string | null;
-  description?: string | null;
-  body_style?: string | null;
-  listing_kind?: string | null;
-} | null): string {
-  if (!vehicle) {
-    return 'Vehicle Profile';
-  }
-
-  const listingKind = String(vehicle.listing_kind ?? '').trim().toLowerCase();
-  const listingTitle = String(vehicle.listing_title ?? '').trim();
-  const make = String(vehicle.make ?? '').trim();
-  const model = String(vehicle.model ?? '').trim();
-  const isPlaceholderIdentity = (() => {
-    const m = make.toLowerCase();
-    const mo = model.toLowerCase();
-    return (
-      !make ||
-      !model ||
-      m === 'n/a' ||
-      m === 'na' ||
-      m === 'unknown' ||
-      mo === 'n/a' ||
-      mo === 'na' ||
-      mo === 'unknown'
-    );
-  })();
-
-  // For non-vehicle lots (parts/tools/memorabilia), prefer the source listing title.
-  if (listingKind === 'non_vehicle_item' && listingTitle) {
-    return listingTitle;
-  }
-  // If our year/make/model identity is obviously placeholder/polluted, prefer listing_title.
-  if (isPlaceholderIdentity && listingTitle) {
-    return listingTitle;
-  }
-
-  const title = canonicalVehicleTitle(vehicle, {
-    listingTitle: listingTitle || null,
-    batListingTitle: String(vehicle.bat_listing_title ?? '').trim() || null,
-    description: String(vehicle.description ?? '').trim() || null,
-    bodyStyle: vehicle.body_style ?? null,
-  });
-  if (!title) return 'Vehicle Profile';
-
-  // Browser tabs typically show ~60 chars before truncating; with " | Nuke" suffix that's ~52.
-  const MAX_TAB_LENGTH = 55;
-  if (title.length <= MAX_TAB_LENGTH) return title;
-  // If the canonical name is long, drop trailing words rather than the listing trim.
-  const words = title.split(/\s+/);
-  while (words.length > 3 && words.join(' ').length > MAX_TAB_LENGTH) words.pop();
-  return words.join(' ') || title;
 }
 
 /**
