@@ -34,6 +34,7 @@ import { mileageFromCabTitle } from "./titleMileage.ts";
 import { recordSellerTypes, sellerTypeRow } from "../_shared/sellerType.ts";
 import { saveCabGallery } from "./cabGallery.ts";
 import { replayCabGallery } from "./cabArchiveGallery.ts";
+import { cabThreadReceipt } from "./cabThread.ts";
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from "../_shared/identityMatch.ts";
 import { buildCabAuctionCommentRows, legacyCabCommentId, linkAuctionCommentIdentities } from "../_shared/batAuctionRecord.ts";
 
@@ -692,7 +693,9 @@ Deno.serve(async (req) => {
       });
     }
     extracted.auctionStatus = depth.outcome;
-    if (depth.amount) extracted.currentBid = depth.amount;
+    if (depth.postAuctionSale) extracted.currentBid = null;
+    else if (depth.amount) extracted.currentBid = depth.amount;
+    const laterSale = depth.postAuctionSale ? { post_auction_sale: depth.postAuctionSale } : {};
     if (depth.bidCount != null) extracted.bidCount = depth.bidCount;
     if (depth.commentCount != null) extracted.commentCount = depth.commentCount;
     if (depth.viewCount != null) extracted.viewCount = depth.viewCount;
@@ -776,7 +779,7 @@ Deno.serve(async (req) => {
 
     const parsedLoc = parseLocation(extracted.location);
     const isSold = extracted.auctionStatus === 'sold';
-    const isEndedUnsold = extracted.auctionStatus === 'reserve_not_met' || extracted.auctionStatus === 'ended';
+    const isEndedUnsold = extracted.auctionStatus === 'reserve_not_met';
     const saleDateIso = isSold && extracted.endDate ? extracted.endDate.slice(0, 10) : null;
 
     // Prepare vehicle data (use actual column names from vehicles table)
@@ -826,7 +829,7 @@ Deno.serve(async (req) => {
       // Sale rule (lock 1, 2026-09-27): the status travels with the price (nulls are stripped below).
       sale_status: isSold ? 'sold' : (isEndedUnsold ? 'not_sold' : (extracted.auctionStatus === 'active' ? 'auction_live' : null)),
       auction_outcome: isSold ? 'sold' : (isEndedUnsold ? 'reserve_not_met' : null),
-      auction_status: isSold ? 'sold' : (isEndedUnsold ? 'ended' : (extracted.auctionStatus === 'active' ? 'active' : null)),
+      auction_status: isSold ? 'sold' : (isEndedUnsold || depth.outcome === 'ended' ? 'ended' : (extracted.auctionStatus === 'active' ? 'active' : null)),
       reserve_status: extracted.noReserve ? 'no_reserve' : (isSold ? 'reserve_met' : (isEndedUnsold ? 'reserve_not_met' : null)),
       bid_count: extracted.bidCount,
       listing_url: listingUrlCanonical,
@@ -843,6 +846,7 @@ Deno.serve(async (req) => {
       import_metadata: {
         platform: "carsandbids",
         auction_status: extracted.auctionStatus,
+        ...laterSale,
         no_reserve: extracted.noReserve,
         lot_number: extracted.lotNumber,
         // Content sections
@@ -1116,10 +1120,11 @@ Deno.serve(async (req) => {
       extraction_source: "carsandbids_snapshot",
       extractor_version: "extract-cars-and-bids-core:3",
       extracted_at: new Date().toISOString(),
-      // sold_at = the auction end moment when the auction actually sold (C&B "Ended" = sold unless reserve not met)
+      // Only a sale at auction can inherit the auction clock.
       sold_at: extracted.auctionStatus === 'sold' ? extracted.endDate : null,
       metadata: {
         title: extracted.title,
+        ...laterSale,
         seller_id: extracted.sellerId,
         seller_name: extracted.sellerName,
         location: extracted.location,
@@ -1189,6 +1194,7 @@ Deno.serve(async (req) => {
     // Upsert auction_event (columns as in the live table) and land the comment/bid stream under it
     let commentsWritten = 0;
     let commentsWriteError: string | null = null;
+    let thread = { comments_landed: 0, bids_landed: 0 };
     if (vehicleId) {
       const auctionEventData: Record<string, any> = {
         vehicle_id: vehicleId,
@@ -1212,7 +1218,7 @@ Deno.serve(async (req) => {
         watchers: extracted.watchingCount,
         comments_count: extracted.commentCount,
         scraped_at: new Date().toISOString(),
-        raw_data: { comments_claimed: depth.commentCount, bids_claimed: depth.bidCount, photos_claimed: depth.photoCountClaimed, photos_on_page: depth.photos.length, reserve_status: reserveStatus, snapshot_fetched_at: cachedSnapshot?.fetched_at ?? null, comments_on_page: depth.comments.length },
+        raw_data: { ...laterSale, comments_claimed: depth.commentCount, bids_claimed: depth.bidCount, photos_claimed: depth.photoCountClaimed, photos_on_page: depth.photos.length, reserve_status: reserveStatus, snapshot_fetched_at: cachedSnapshot?.fetched_at ?? null, comments_on_page: depth.comments.length },
       };
       Object.keys(auctionEventData).forEach((key) => {
         if (auctionEventData[key] === null || auctionEventData[key] === undefined) delete auctionEventData[key];
@@ -1227,7 +1233,7 @@ Deno.serve(async (req) => {
       // The BaT recipe (_shared/batAuctionRecord.ts): one builder, dedupe on the platform's own comment id, exact
       // (cars_and_bids, handle) identity link, and a failed write stops the stream and is reported, never skipped.
       // Bids reach external_auction_bids through trg_external_auction_bids_from_comments, as BaT's do.
-      if (auctionError) commentsWriteError = `auction event not written: ${auctionError.message}`;
+      if (auctionError || !auctionRow?.id) commentsWriteError = `auction event not written: ${auctionError?.message ?? "missing receipt"}`;
       else if (auctionRow?.id && depth.comments.length) {
         try {
           const endAt = extracted.endDate ? new Date(extracted.endDate) : null;
@@ -1259,6 +1265,7 @@ Deno.serve(async (req) => {
             if (cErr) throw new Error(`auction_comments upsert failed: ${cErr.message}`);
             commentsWritten += inserted?.length ?? 0;
           }
+          thread = await cabThreadReceipt(supabase, auctionRow.id, vehicleId, depth.comments);
         } catch (e) {
           commentsWriteError = e instanceof Error ? e.message : String(e);
           console.error(`C&B: comments/bids write failed: ${commentsWriteError}`);
@@ -1311,13 +1318,13 @@ Deno.serve(async (req) => {
       images_inserted: imagesInserted,
       image_insert_error: imageInsertError,
       snapshot_id: newSnapshotId,
-      result: { outcome: depth.outcome, amount: depth.amount, ended_at: depth.endedAt, buyer: depth.buyer?.name ?? null },
+      result: { outcome: depth.outcome, amount: depth.amount, ...laterSale, ended_at: depth.endedAt, buyer: depth.buyer?.name ?? null },
       comments_written: commentsWritten,
       comments_write_error: commentsWriteError,
       listing_write_error: listingError?.message ?? null,
       completeness: {
-        comments_landed: depth.comments.filter((c) => !c.bidAmount).length, comments_claimed: depth.commentCount,
-        bids_landed: depth.comments.filter((c) => c.bidAmount).length, bids_claimed: depth.bidCount,
+        ...thread, comments_claimed: depth.commentCount, bids_claimed: depth.bidCount,
+        comments_parsed: depth.comments.filter((c) => !c.bidAmount).length, bids_parsed: depth.comments.filter((c) => c.bidAmount).length,
         photos_landed: photosLanded, photos_claimed: depth.photoCountClaimed,
       },
       timestamp: new Date().toISOString(),

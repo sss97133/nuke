@@ -118,3 +118,16 @@ Deno.test("gallery reader drops cards even when the bid bar comes after the rail
     eq(d.photos.every((u) => u.includes("/cdn-cgi/image/width=2080,quality=70/")), true);
   }
 });
+
+Deno.test("Sold After is a separate agreement with no known sale date, not the auction high bid", () => {
+  const d = parseCabDepth(page('<li class="ended">Sold After for <span class="bid-value">$16,000</span></li>')
+    .replace("February 11th at 2:14 PM EST", "December 8th at 7:38 PM UTC"), new Date("2026-12-13T00:00:00Z"));
+  eq([d.outcome, d.amount, d.endedAt, d.postAuctionSale],
+    ["ended", null, "2026-12-08T19:38:00.000Z", { kind: "post_auction_sale", price: 16000, occurred_at: null }]);
+});
+
+Deno.test("older native comment markup and a bid without an explicit sale", () => {
+  const d = parseCabDepth(page('<li class="ended">Bid to <span class="bid-value">$5,100</span></li>')
+    .replace(' id="comment-c1"', ''), new Date("2026-12-13T00:00:00Z"));
+  eq([d.comments[0].id, d.outcome, d.amount, d.postAuctionSale], ["c1", "ended", 5100, null]);
+});

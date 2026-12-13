@@ -241,7 +241,7 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
         softWrite("import_queue completeness", await supabase.from("import_queue").update({ raw_data: { target_id: t.id, ...out.completeness } }).eq("id", row.id), results.errors);
         const c = out.completeness;
         const gaps = [
-          ...(c.comments_claimed != null && c.comments_landed < c.comments_claimed - 2 ? ["comments"] : []),
+          ...(c.comments_claimed != null && c.comments_landed < c.comments_claimed ? ["comments"] : []),
           ...(c.bids_claimed != null && c.bids_landed < c.bids_claimed ? ["bids"] : []),
           ...(c.photos_claimed != null && c.photos_landed < c.photos_claimed ? ["photos"] : []),
         ];
@@ -276,7 +276,7 @@ export async function reviseCab(supabase: any, supabaseUrl: string, key: string,
       if (res.status === 409 && out.error === "no_retained_capture") return { ok: false, noCapture: true };
       if (!res.ok || out.success === false) return { ok: false, detail: { status: res.status, error: String(out.error ?? "").slice(0, 200) } };
       const c = out.completeness ?? {};
-      const whole = (c.comments_claimed == null || c.comments_landed >= c.comments_claimed - 2) && (c.photos_claimed == null || c.photos_landed >= c.photos_claimed);
+      const whole = (c.comments_claimed == null || c.comments_landed >= c.comments_claimed) && (c.bids_claimed == null || c.bids_landed >= c.bids_claimed) && (c.photos_claimed == null || c.photos_landed >= c.photos_claimed);
       return { ok: true, whole, detail: c };
     },
   });
