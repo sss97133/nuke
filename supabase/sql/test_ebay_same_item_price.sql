@@ -7,7 +7,7 @@ CREATE VIEW public.vehicle_events AS
 SELECT * FROM jsonb_to_recordset(current_setting('test.episodes',true)::jsonb)
 AS r(id uuid, vehicle_id uuid, source_platform text, source_listing_id text, event_type text, event_status text,
      source_url text, metadata jsonb, current_price numeric, bid_count int, ended_at timestamptz, sold_at timestamptz,
-     final_price numeric, currency_code text, duplicate_of_event_id uuid, price_kind text);
+     final_price numeric, currency_code text, duplicate_of_event_id uuid, price_kind text, identity_check text, source_suspect text[]);
 CREATE VIEW public.classified_asks_live AS
 SELECT * FROM jsonb_to_recordset(current_setting('test.offers',true)::jsonb)
 AS r(vehicle_id uuid, event_id uuid, observation_id uuid, source_platform text, current_price numeric, card jsonb,
@@ -68,6 +68,17 @@ BEGIN
   ASSERT headline->>'value'='17000' AND (headline->>'observed_at')::timestamptz=t::timestamptz
      AND headline#>>'{source,url}'=url, 'price, clock and source reach the profile together';
 
+  PERFORM set_config('test.episodes',jsonb_build_array(e||jsonb_build_object('metadata',m||
+    '{"last_checked_via":"ebay_browse_getItem","source_observed_at":"2026-01-05T00:00:00.000Z",
+     "last_checked_at":"2026-01-05T00:00:00.000Z"}'))::text,false);
+  PERFORM set_config('test.offers',jsonb_build_array(a||'{"witnessed_at":"2026-01-05T00:00:00.000Z"}')::text,false);
+  ASSERT (SELECT price_amount=17000 AND price_as_of=t::timestamptz FROM vehicle_price_facts(array[car])),
+         'unchanged revisit preserves dated change';
+  PERFORM set_config('test.offers',jsonb_build_array(a)::text,false);
+  FOR patch IN SELECT value FROM jsonb_array_elements('[{"identity_check":"mismatch"},{"source_suspect":["conflict"]}]') LOOP
+    PERFORM set_config('test.episodes',jsonb_build_array(e||patch)::text,false);
+    ASSERT (SELECT ask_amount=20000 FROM vehicle_price_facts(array[car])), 'identity conflict';
+  END LOOP;
   FOR patch IN SELECT value FROM jsonb_array_elements('[{"buying_options":["FIXED_PRICE","AUCTION"]},
     {"price_kind":"current_bid"},{"price_original":{"amount":17000,"currency":"CAD","converted":true}},
     {"observation_id":"oops"},{"item_id":"v1|123456789012|2"},{"price_snapshot_id":null},

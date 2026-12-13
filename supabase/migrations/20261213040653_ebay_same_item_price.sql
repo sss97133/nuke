@@ -10,7 +10,7 @@ DO $guard$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM pg_proc WHERE oid='public.vehicle_price_facts(uuid[])'::regprocedure
-    AND NOT prosecdef AND md5(prosrc) IN ('1b6bc7fc7a6c0f0faa37745f9287d88e','97c10dcf1257287fce51f6d86625b0a0')
+    AND NOT prosecdef AND md5(prosrc) IN ('1b6bc7fc7a6c0f0faa37745f9287d88e','878f4386bcdadd69fc24560b5a66e18f')
   ) THEN RAISE EXCEPTION 'vehicle_price_facts changed, recheck the sale, bid and asking price rules'; END IF;
 END $guard$;
 CREATE OR REPLACE FUNCTION public.vehicle_price_facts(p_vehicle_ids uuid[])
@@ -130,6 +130,7 @@ AS $function$
           WHERE other.source_url IN (e.source_url, 'https://ebay.com/itm/' || e.source_listing_id)
             AND other.source_platform = 'ebay_motors'
             AND other.vehicle_id IS DISTINCT FROM v.id AND other.duplicate_of_event_id IS NULL)
+        AND e.identity_check IS DISTINCT FROM 'mismatch' AND coalesce(cardinality(e.source_suspect),0)=0
         AND e.duplicate_of_event_id IS NULL AND e.sold_at IS NULL AND e.final_price IS NULL
         AND e.currency_code = 'USD' AND e.current_price > 0 AND e.current_price < 'Infinity'::numeric
         AND e.metadata->>'currency' = 'USD'
@@ -140,7 +141,12 @@ AS $function$
         AND e.metadata->>'price_snapshot_id' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
         AND h.notes = 'ebay item ' || e.source_listing_id || ' search page ' || (e.metadata->>'price_snapshot_id')
         AND e.metadata->>'price_changed_at' = to_char(h.as_of AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-        AND e.metadata->>'source_observed_at' = e.metadata->>'price_changed_at'
+        -- An unchanged getItem revisit may advance the read clock while retaining
+        -- the exact earlier change receipt. It cannot reset the quote date.
+        AND (e.metadata->>'source_observed_at' = e.metadata->>'price_changed_at' OR
+          (e.metadata->>'last_checked_via' = 'ebay_browse_getItem'
+           AND e.metadata->>'source_observed_at' = e.metadata->>'last_checked_at'
+           AND e.metadata->>'source_observed_at' > e.metadata->>'price_changed_at'))
         AND EXISTS (
           SELECT FROM public.vehicle_price_history orig
           WHERE orig.vehicle_id = v.id AND orig.proof_url = e.source_url AND orig.source = e.source_platform
