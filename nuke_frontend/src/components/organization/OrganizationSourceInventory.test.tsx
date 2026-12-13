@@ -4,10 +4,20 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import OrganizationSourceInventory, { currentSourceRows, type SourceInventory } from './OrganizationSourceInventory';
-const mock = vi.hoisted(() => ({ query: {} as any }));
-vi.mock('@tanstack/react-query', () => ({ useQuery: () => mock.query }));
-vi.mock('../../lib/supabase', () => ({ supabase: {} }));
-vi.mock('../PrefetchLink', () => ({ PrefetchLink: ({ to, children }: any) => <a href={to}>{children}</a> }));
+type Options = {
+  queryFn: () => Promise<unknown>;
+  refetchInterval: (query: { state: { data: unknown } }) => number | false;
+};
+const mock = vi.hoisted(() => ({
+  query: {} as { data?: unknown; isError?: boolean }, rpc: vi.fn(), options: {} as Options,
+}));
+vi.mock('@tanstack/react-query', () => ({ useQuery: (options: Options) => {
+  mock.options = options;
+  return mock.query;
+} }));
+vi.mock('../../lib/supabase', () => ({ supabase: { rpc: mock.rpc } }));
+vi.mock('../PrefetchLink', () => ({ PrefetchLink: ({ to, children }: { to: string; children: React.ReactNode }) =>
+  <a href={to}>{children}</a> }));
 const data: SourceInventory = { source: 'mccormicks', checked_at: new Date().toISOString(), refresh_failed: false, stale: false,
   sales: [{ sale_key: 'mccormicks-91', name: 'Synthetic auction', starts_on: '2099-11-20', ends_on: '2099-11-22', location: 'Synthetic venue', source_url: 'https://www.classic-carauction.com/Auction-91', lots_listed: 1 },
     { sale_key: 'mccormicks-92', name: 'Later auction', starts_on: '2100-02-19', ends_on: '2100-02-21', location: 'Synthetic venue', source_url: 'https://www.classic-carauction.com/news_stories.cfm?newsid=1', lots_listed: null }],
@@ -64,5 +74,102 @@ describe('publisher schedule and inventory', () => {
     renderPage();
     expect(container.querySelector('[role=status]')?.textContent).toContain('last complete source reading');
     expect(container.textContent).toContain('Available showroom stock');
+  });
+});
+
+describe('direct dealer publishing history', () => {
+  const listing = {
+    stock: 'aa:123', vehicle_id: '10000000-0000-4000-8000-000000000001',
+    source_url: 'https://www.gatewayclassiccars.com/vehicles/aa/123/1966-ford',
+    year: 1966, make: 'Ford', model: 'Mustang',
+    readings: [
+      { observed_at: '2025-01-03T12:00:00Z', ask_usd: 16500.50 },
+      { observed_at: '2025-01-02T12:00:00Z', ask_usd: 18000 },
+    ],
+  };
+  const history = {
+    contract: 'direct_dealer_history_v1' as const, source: 'gateway-classic-cars' as const,
+    organization_id: 'test', listings: [listing],
+  };
+
+  const read = (response: unknown) => {
+    mock.rpc.mockResolvedValueOnce({ data: response, error: null });
+    return mock.options.queryFn();
+  };
+
+  it('uses the existing RPC once, keeping the auction refresh separate', async () => {
+    mock.query = { data: history };
+    renderPage();
+    await expect(read(history)).resolves.toEqual(history);
+    expect(mock.rpc).toHaveBeenLastCalledWith('organization_source_inventory_read', { p_organization_id: 'test' });
+    expect(mock.options.refetchInterval({ state: { data: history } })).toBe(false);
+    expect(mock.options.refetchInterval({ state: { data } })).toBe(60_000);
+  });
+
+  it('links the exact source and public vehicle and keeps each quote on its own date', () => {
+    mock.query = { data: history };
+    const view = renderPage();
+    expect(view.querySelector('summary')?.textContent).toContain('Ask $16,500.50');
+    expect(view.querySelector('summary')?.textContent).toContain('Jan 3, 2025');
+    expect(view.querySelector(`a[href="/vehicle/${listing.vehicle_id}"]`)).toBeTruthy();
+    expect(view.querySelector(`a[href="${listing.source_url}"]`)?.textContent).toContain('123-AA');
+    expect(view.querySelectorAll('time')).toHaveLength(2);
+    expect(view.querySelector('ol li:last-child')?.textContent).toContain('$18,000');
+    expect(view.textContent).not.toMatch(/sold|for sale|owner|seller|days on lot/i);
+  });
+
+  it('keeps a missing latest ask unknown even if there is an older amount', () => {
+    mock.query = { data: { ...history, listings: [{ ...listing, readings: [
+      { ...listing.readings[0], ask_usd: null }, listing.readings[1],
+    ] }] } };
+    const view = renderPage();
+    expect(view.querySelector('summary')?.textContent).toContain('Ask not recorded');
+    expect(view.querySelector('summary')?.textContent).not.toContain('$');
+    expect(view.querySelector('ol')?.textContent).toContain('$18,000');
+  });
+
+  it('shows unpriced publishing evidence without borrowing the vehicle price', async () => {
+    const streetside = { ...history, source: 'streetside-classics' as const, listings: [{
+      ...listing, stock: '123-aa', source_url: 'https://www.streetsideclassics.com/vehicles/123-aa/1966-ford',
+      readings: [{ ...listing.readings[0], ask_usd: null }],
+    }] };
+    mock.query = { data: streetside };
+    const view = renderPage();
+    await expect(read(streetside)).resolves.toEqual(streetside);
+    expect(view.textContent).toContain('No asking prices recorded');
+    expect(view.textContent).toContain('1 observation');
+    expect(view.textContent).not.toContain('$');
+  });
+
+  it('rejects a wrong profile, wrong host, mismatched stock, malformed date, duplicate or unbounded readings', async () => {
+    mock.query = {};
+    renderPage();
+    await expect(read({ ...history, organization_id: 'other' })).rejects.toThrow('Invalid source reading');
+    await expect(read({ ...history, listings: [listing, listing] })).rejects.toThrow('Invalid source reading');
+    for (const patch of [
+      { source_url: listing.source_url.replace('.com/', '.com.invalid/') }, { source_url: 'javascript:alert(1)' },
+      { source_url: listing.source_url + '?next=elsewhere' }, { stock: 'aa:456' }, { vehicle_id: '../other' },
+      { readings: [] }, { readings: [...listing.readings].reverse() }, { readings: Array(7).fill(listing.readings[0]) },
+      { readings: [{ observed_at: 'bad', ask_usd: null }] }, { readings: [{ ...listing.readings[0], ask_usd: -10 }] },
+    ]) await expect(read({ ...history, listings: [{ ...listing, ...patch }] })).rejects.toThrow('Invalid source reading');
+  });
+
+  it('preserves the separate inventory tools', () => {
+    mock.query = { data: history };
+    expect(renderPage(<p>Existing inventory</p>).textContent).toBe('Existing inventory');
+  });
+
+  it('does not show dealer history under auctions', () => {
+    mock.query = { data: history };
+    expect(renderPage(<p>Existing auctions</p>, 'auction').textContent).toBe('Existing auctions');
+  });
+
+  it('withholds cached dealer data on a failed refresh or changed profile', () => {
+    mock.query = { data: history, isError: true };
+    const view = renderPage();
+    expect(view.textContent).toBe('');
+    mock.query = { data: { ...history, organization_id: 'another' } };
+    act(() => root!.render(<MemoryRouter><OrganizationSourceInventory organizationId="test" /></MemoryRouter>));
+    expect(view.textContent).toBe('');
   });
 });

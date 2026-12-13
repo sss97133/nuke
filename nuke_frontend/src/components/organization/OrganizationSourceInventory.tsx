@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { PrefetchLink } from '../PrefetchLink';
 import { VehicleIdentity } from '../common/MakeIdentity';
-import { Text } from '../../kit';
+import { day, Text } from '../../kit';
 import { houseLink, updatedAgo } from '../../pages/market/useAuctionCalendar';
 import './OrganizationSourceInventory.css';
 
@@ -12,6 +12,100 @@ type Row = { native_id: string; source_url: string; inventory_kind: 'auction' | 
   lot_number: string; year: number | null; make: string; model: string; source_status: string; run_on: string | null;
   asking_amount: number | null; currency: null; vehicle_id: string | null };
 export type SourceInventory = { source: 'mccormicks'; checked_at: string | null; refresh_failed: boolean; stale: boolean; sales: Sale[]; inventory: Row[] };
+type Reading = { observed_at: string; ask_usd: number | null };
+type PublishedListing = {
+  vehicle_id: string; year: number; make: string; model: string;
+  source_url: string; stock: string; readings: Reading[];
+};
+type DealerHistory = {
+  contract: 'direct_dealer_history_v1'; organization_id: string;
+  source: 'gateway-classic-cars' | 'streetside-classics'; listings: PublishedListing[];
+};
+
+function isDealerHistory(data: DealerHistory, organizationId: string): boolean {
+  if (data?.contract !== 'direct_dealer_history_v1' || data.organization_id !== organizationId.toLowerCase()
+    || !Array.isArray(data.listings) || !data.listings.length || data.listings.length > 24) return false;
+  const gateway = data.source === 'gateway-classic-cars';
+  if (!gateway && data.source !== 'streetside-classics') return false;
+  const path = gateway
+    ? /^https:\/\/www\.gatewayclassiccars\.com\/vehicles\/([a-z]{2,4})\/(\d+)\/[a-z0-9-]+$/
+    : /^https:\/\/www\.streetsideclassics\.com\/vehicles\/(\d+-[a-z]{2,4})\/[a-z0-9-]+$/;
+  if (new Set(data.listings.map(row => row?.stock)).size !== data.listings.length) return false;
+  return data.listings.every(row => {
+    const match = row && typeof row.source_url === 'string' && path.exec(row.source_url);
+    return !!match && row.stock === (gateway ? `${match[1]}:${match[2]}` : match[1])
+      && typeof row.vehicle_id === 'string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(row.vehicle_id)
+      && Number.isInteger(row.year) && typeof row.make === 'string' && typeof row.model === 'string'
+      && Array.isArray(row.readings) && row.readings.length > 0 && row.readings.length <= 6
+      && row.readings.every((r, i) => r && typeof r.observed_at === 'string' && Number.isFinite(Date.parse(r.observed_at))
+        && (!i || Date.parse(r.observed_at) < Date.parse(row.readings[i - 1].observed_at))
+        && (r.ask_usd === null || (Number.isFinite(r.ask_usd) && r.ask_usd > 0)));
+  });
+}
+
+// The Gateway adapter verifies the published SKU against the two URL segments.
+const stockLabel = (stock: string) => stock.split(':').reverse().join('-').toUpperCase();
+const ask = (price: number | null) => price === null ? 'Ask not recorded'
+  : price.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: Number.isInteger(price) ? 0 : 2 });
+
+function PublishingHistory({ data }: { data: DealerHistory }) {
+  const [search, setSearch] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const domain = new URL(data.listings[0].source_url).hostname.replace(/^www\./, '');
+  const hasPrice = data.listings.some(row => row.readings.some(r => r.ask_usd !== null));
+  const rows = data.listings.filter(row =>
+    `${row.year} ${row.make} ${row.model} ${row.stock} ${stockLabel(row.stock)}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const limit = 5;
+  return <section id="source-inventory" className="organization-source-inventory dealer-history" aria-label="Published listings">
+    <div className="dealer-history__heading">
+      <div>
+        <Text as="h2" role="entity">Published listings</Text>
+        <Text as="p" role="caption">
+          Sample of {data.listings.length} {data.listings.length === 1 ? 'listing' : 'listings'} from {domain}.{' '}
+          {hasPrice ? 'Asking prices in USD.' : 'No asking prices recorded.'} Availability unconfirmed.
+        </Text>
+      </div>
+      <input type="search" className="k-body" aria-label="Search published listings" placeholder="Year, make, model or stock"
+        value={search} onChange={event => { setSearch(event.target.value); setExpanded(false); }} />
+    </div>
+    <ul className="dealer-history__rows">
+      {(expanded ? rows : rows.slice(0, limit)).map(row => {
+        const name = `${row.year} ${row.make} ${row.model}`;
+        const latest = row.readings[0];
+        const count = row.readings.length;
+        const summary = !hasPrice ? `${count} ${count === 1 ? 'observation' : 'observations'}`
+          : latest.ask_usd === null ? ask(null) : `Ask ${ask(latest.ask_usd)}`;
+        return <li key={row.stock}>
+          <div className="dealer-history__identity">
+            <PrefetchLink className="k-body" to={`/vehicle/${row.vehicle_id}`} aria-label={name}>
+              <VehicleIdentity year={row.year} make={row.make} model={row.model} compact scale="text" />
+            </PrefetchLink>
+            <a className="k-label" href={row.source_url} target="_blank" rel="noopener noreferrer"
+              aria-label={`Original listing for ${name}, stock ${stockLabel(row.stock)}`}>Stock {stockLabel(row.stock)} <span aria-hidden="true">↗</span></a>
+          </div>
+          <details>
+            <summary aria-label={`${name}, ${summary}, seen ${day(latest.observed_at)}. Dated observations`}>
+              <Text role="measure">{summary}</Text>
+              <Text role="caption">Seen {day(latest.observed_at)}</Text>
+            </summary>
+            <ol className="k-caption" aria-label="Recent observations">
+              {row.readings.map(r => <li key={r.observed_at}>
+                <time dateTime={r.observed_at}>{day(r.observed_at)} · {new Date(r.observed_at).toLocaleTimeString(undefined,
+                  { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}</time>
+                <span>{ask(r.ask_usd)}</span>
+              </li>)}
+            </ol>
+          </details>
+        </li>;
+      })}
+    </ul>
+    {!rows.length && <Text as="p" role="body">No matching listings in this sample.</Text>}
+    {rows.length > limit && <button className="k-body" type="button" onClick={() => setExpanded(!expanded)}>
+      {expanded ? 'Show fewer' : `Show all ${rows.length} listings`}
+    </button>}
+  </section>;
+}
+
 const date = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 export function currentSourceRows(data: SourceInventory, filter: string, search: string) {
   const query = search.trim().toLowerCase();
@@ -22,13 +116,14 @@ export function currentSourceRows(data: SourceInventory, filter: string, search:
 }
 export default function OrganizationSourceInventory({ organizationId, fallback = null, initialFilter = 'all', children }: { organizationId: string; fallback?: ReactNode; initialFilter?: 'all' | 'auction'; children?: ReactNode }) {
   const [filter, setFilter] = useState<string>(initialFilter), [search, setSearch] = useState(''), [limit, setLimit] = useState(50);
-  const query = useQuery({ queryKey: ['organization-source-inventory', organizationId], queryFn: async () => {
+  const query = useQuery<SourceInventory | DealerHistory | null>({ queryKey: ['organization-source-inventory', organizationId], queryFn: async () => {
     const { data, error } = await supabase.rpc('organization_source_inventory_read', { p_organization_id: organizationId });
     if (error) throw error;
     if (data === null) return null;
+    if (isDealerHistory(data, organizationId)) return data as DealerHistory;
     if (data?.source !== 'mccormicks' || !Array.isArray(data.sales) || !Array.isArray(data.inventory)) throw Error('Invalid source reading');
     return data as SourceInventory;
-  }, staleTime: 30_000, refetchInterval: 60_000 });
+  }, staleTime: 30_000, refetchInterval: q => q.state.data?.source === 'mccormicks' ? 60_000 : false });
   const data = query.data;
   const scrolledTo = useRef<string | null>(null);
   useEffect(() => {
@@ -38,6 +133,13 @@ export default function OrganizationSourceInventory({ organizationId, fallback =
     }
   }, [data, organizationId]);
   if (!data) return <>{query.isError && <p role="status">Schedule and inventory unavailable.</p>}{fallback}</>;
+  if (data.source !== 'mccormicks') {
+    // Publishing history is separate from the existing auction and inventory tools.
+    if (initialFilter === 'auction' || fallback || query.isError || data.organization_id !== organizationId.toLowerCase()) {
+      return <>{fallback}</>;
+    }
+    return <PublishingHistory key={organizationId} data={data} />;
+  }
   if (!data.checked_at) return <><section id="source-inventory" className="organization-source-inventory" aria-label="Upcoming sales and current inventory">
     <Text as="h2" role="entity">Upcoming sales and current inventory</Text>
     <p role="status">The first complete source reading is pending.</p>

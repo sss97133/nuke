@@ -12,3 +12,61 @@
 .organization-source-inventory table { width: 100%; border-collapse: collapse; }
 .organization-source-inventory th, .organization-source-inventory td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--border); }
 .organization-source-inventory th { font-size: 12px; color: var(--text-secondary); }
+
+.dealer-history__heading, .dealer-history__rows > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.dealer-history__heading { flex-wrap: wrap; margin-bottom: 12px; }
+.dealer-history__heading h2, .dealer-history__heading p { margin: 0; }
+.dealer-history__heading p { margin-top: 4px; }
+.dealer-history input {
+  min-height: 44px;
+  width: min(100%, 260px);
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.dealer-history__rows, .dealer-history ol { list-style: none; padding: 0; margin: 0; }
+.dealer-history__rows > li { align-items: flex-start; border-top: 1px solid var(--border); }
+.dealer-history__identity { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; padding: 6px 0; min-width: 0; }
+.dealer-history__identity a { display: inline-flex; gap: 4px; align-items: center; min-height: 44px; }
+.dealer-history__identity a:first-child { color: var(--text); overflow-wrap: anywhere; }
+.dealer-history__identity a:hover, .dealer-history summary:hover { text-decoration: underline; }
+.dealer-history details { flex-shrink: 0; }
+.dealer-history summary {
+  display: grid;
+  align-content: center;
+  grid-template-columns: auto 16px;
+  text-align: right;
+  min-height: 56px;
+  cursor: pointer;
+}
+.dealer-history summary::-webkit-details-marker { display: none; }
+.dealer-history summary::after {
+  content: '';
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  width: 7px;
+  height: 7px;
+  border: solid var(--accent);
+  border-width: 0 2px 2px 0;
+  place-self: center end;
+  transform: rotate(45deg);
+}
+.dealer-history details[open] summary::after { transform: rotate(225deg); }
+.dealer-history ol { padding-bottom: 10px; font-variant-numeric: tabular-nums; }
+.dealer-history ol li { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; }
+.dealer-history button { width: 100%; min-height: 44px; margin-top: 8px; color: var(--accent); }
+@media (max-width: 640px) {
+  .dealer-history__rows > li { display: block; padding: 4px 0; }
+  .dealer-history__identity { justify-content: space-between; padding: 0; }
+  .dealer-history input { width: 100%; }
+  .dealer-history summary { grid-template-columns: 1fr auto 16px; align-items: center; min-height: 44px; }
+  .dealer-history summary > :first-child { text-align: left; }
+  .dealer-history summary::after { grid-column: 3; grid-row: 1; }
+  .dealer-history ol li { flex-wrap: wrap; gap: 4px 10px; }
+}
