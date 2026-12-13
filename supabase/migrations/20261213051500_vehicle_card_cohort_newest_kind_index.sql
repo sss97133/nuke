@@ -12,8 +12,8 @@
 -- vehicle_card_cohort is 157,590 rows, 155 MB. CONCURRENTLY, no BEGIN (psql -f autocommit); bounded timeouts.
 -- A failed build leaves an invalid index; a re-run drops it and starts over.
 -- Revert: DROP INDEX CONCURRENTLY IF EXISTS public.vehicle_card_cohort_newest_kind;
-SET statement_timeout = '10min';
-SET lock_timeout = '60s';
+SET statement_timeout = '30min';
+SET lock_timeout = '10min';  -- a CONCURRENTLY build waits out older transactions under lock_timeout; jobs here hold 2-20 min ones (20261209220500)
 
 SELECT format('DROP INDEX CONCURRENTLY %s', i.indexrelid::regclass)
   FROM pg_index i
@@ -34,4 +34,4 @@ $done$;
 
 COMMENT ON INDEX public.vehicle_card_cohort_newest_kind IS
   'Each board car''s newest cohort row with its listing kind, index-only: card_county_fold_run''s first read '
-  '(DISTINCT ON (vehicle_id) ... ORDER BY vehicle_id, as_of DESC). 20261213051100.';
+  '(DISTINCT ON (vehicle_id) ... ORDER BY vehicle_id, as_of DESC). 20261213051500.';
