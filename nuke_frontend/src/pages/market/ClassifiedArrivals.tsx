@@ -3,12 +3,13 @@ import { useSearchParams } from 'react-router-dom';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { Masthead, Text } from '../../kit';
 import { sourceLink, sourceName } from './useCapturedListings';
+import { ListingSummary, listingTerms } from './ListingSummary';
 import './ClassifiedArrivals.css';
 import { ASK_SORTS, ASK_TIERS, ASK_WINDOWS, type AskRow, type AskSort, type AskTier, TIER_NAMES, readAskBoard, useAskBoard } from './useAskBoard';
 import { photoList, useListingPhotos } from './useListingPhotos';
 import { type PositionRead, headline, milesLine, spreadLine, venuesLine, years } from './askPosition';
 import { type ListingRead, readLines, requestListingRead } from './analyzeListing';
-import { arrivalsAfter, captureFreshness, freshness, listingAgeLabel, listingFacts, newestOf, tidyName } from './listingLabels';
+import { arrivalsAfter, captureFreshness, freshness, listingAgeLabel, newestOf, tidyName } from './listingLabels';
 export { ageOf, arrivalsAfter, captureFreshness, freshness, listedAt, listingAgeLabel, listingFacts, newestOf, tidyName } from './listingLabels';
 import { subject } from './finds';
 import { useFindsHistory, useNoteLook } from './useFinds';
@@ -132,12 +133,13 @@ function AskPlacement({ ask, position }: { ask: number | null; position?: Positi
     milesLine(position?.sold, 'sales') ?? milesLine(position?.asked, 'asks')];
   if (!head && !lines.some(Boolean)) return null;
   const basis = head ? (head.basis === 'sales' ? position?.sold : position?.asked) : null;
-  return <div className="market-ask__position">
+  return <details className="market-ask__position">
+    <summary><Text role="label">Compare prices</Text></summary>
     {head && <Text role="label" as="div">{head.word}{head.span ? ` · ${head.span}` : ''}</Text>}
     {ask != null && basis?.p25 != null && basis.p75 != null && <PriceStrip ask={ask} p25={basis.p25} p50={basis.p50} p75={basis.p75} />}
     {lines.filter(Boolean).map((line, i) => <Text key={i} role="caption" as="div">{line}</Text>)}
     {position && <SaleSample position={position} />}
-  </div>;
+  </details>;
 }
 
 export default function ClassifiedArrivals({ collection, sourcePicker }: { collection?: ReactNode; sourcePicker?: ReactNode }) {
@@ -283,6 +285,11 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
         </div>
       )}
     </div>
+    {(scope || privateEbay) && first && <Text role="caption" as="p" className="k-section" aria-live="polite">
+      {count(first.matching)} matching · {count(first.population.asks)} total arrivals in the {WINDOW_NAMES[hours]} by first sighting. Asking prices only. Availability unverified.
+    </Text>}
+    <details className="k-section market-filters">
+      <summary><Text role="label">Filters · {WINDOW_NAMES[hours]}{privateEbay ? ' · eBay private sellers' : ''}{tier ? ' · ' + TIER_NAMES[tier] : ''}{near ? ' · Near me' : ''}{band ? ' · My band' : ''}</Text></summary>
     <div className="k-section k-strip market-scope" role="group" aria-label="Listing seller">
       <button type="button" className="market-control" aria-pressed={privateEbay}
         onClick={() => {
@@ -293,11 +300,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
       </button>
       {privateEbay && <Text role="caption">Declared on this eBay ad. Dealer and unknown sellers excluded.</Text>}
     </div>
-    {(scope || privateEbay) && first && <Text role="caption" as="p" className="k-section" aria-live="polite">
-      {count(first.matching)} matching · {count(first.population.asks)} total arrivals in the {WINDOW_NAMES[hours]} by first sighting. Asking prices only. Availability unverified.
-    </Text>}
-    <details className="k-section market-filters">
-      <summary><Text role="label">Filters</Text></summary>
+
     <div className="k-section k-strip market-scope" role="group" aria-label="Arrivals scope">
       {sourcePicker}
       <label className="market-scope__cohort"><Text role="label">First captured</Text><select className="market-control k-body" value={hours}
@@ -331,9 +334,9 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
           onClick={() => set('tier', tier === t ? null : t)}>
           <Text role="label">{TIER_NAMES[t]} · {count(population.by_tier[t])}</Text></button>)}
       </div>
-      <Text role="caption" className="market-scope__note">
+      <details><summary>Source coverage</summary><Text role="caption" className="market-scope__note">
         {count(population.priced)} of {count(population.asks)} priced ({count(population.by_tier.unpriced)} without a price) · {count(population.with_point)} with a recorded place · {count(population.in_band)} in the band (taste {first?.band_min_taste ?? 60}+) · {Object.entries(population.by_source).map(([s, n]) => `${sourceName(s)} ${count(n)}`).join(', ') || 'no source'}
-      </Text>
+      </Text></details>
     </div>}
     </details>
     {query.isPending && <p role="status" className="k-body">Reading arrivals…</p>}
@@ -344,9 +347,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
       const href = sourceLink(row.source, row.url);
       const identity = [row.year, tidyName(row.make), tidyName(row.model)].filter(Boolean).join(' ');
       const urls = photoList(row.image, photos.get(row.vehicle_id));
-      // The photo says the body and drive; the card says what it cannot: what the listing states about its miles and
-      // title, where it is, what it asks, and how long it has been up.
-      const said = listingFacts(row);
+      const terms = listingTerms(row);
       const seen = listingAgeLabel(row, now);
       const mark = SOURCE_MARKS[row.source];
       const place = [row.city, row.region].filter(Boolean).join(', ');
@@ -359,21 +360,18 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
         }}>
         <ListingPhotos urls={urls} to={`/vehicle/${row.vehicle_id}`} label={identity || 'Vehicle identity unrecorded'} />
         <div className="market-ask__identity">
-          <PrefetchLink to={`/vehicle/${row.vehicle_id}`}><Text role="entity">{identity || 'Vehicle identity unrecorded'}</Text></PrefetchLink>
-          {row.source === 'ebay_motors' && row.seller_type === 'private seller' && <Text role="caption" as="div">Private seller · eBay declaration</Text>}
-          {(said.miles || said.title) && <Text role="body" as="div">{said.miles}{said.miles && said.title ? ' · ' : ''}{said.title && <strong>{said.title}</strong>}</Text>}
-          <Text role="caption" as="div" className="market-ask__seen">
-            {mark ? <img className="market-ask__mark" src={mark} width={14} height={14} alt={sourceName(row.source)} title={sourceName(row.source)} />
-              : <span>{sourceName(row.source)} · </span>}
-            {href ? <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`${sourceName(row.source)} listing, ${seen}`}>{seen}</a> : seen}
+          <PrefetchLink className="market-ask__summary" to={`/vehicle/${row.vehicle_id}`}>
+            <ListingSummary row={row} now={now} />
+          </PrefetchLink>
+          {terms && <Text role="body" as="div">{terms}</Text>}
+          <Text role="body" as="div">{place}{row.distance_mi != null ? `${place ? ' · ' : ''}${row.distance_mi.toLocaleString('en-US')} mi away` : ''}</Text>
+          <Text role="body" as="div" className="market-ask__seen">
+            {mark && <img className="market-ask__mark" src={mark} width={22} height={22} alt="" />}
+            {href ? <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`${sourceName(row.source)} listing, ${seen}`}>{sourceName(row.source)} · {seen}</a> : `${sourceName(row.source)} · ${seen}`}
+            {(row.seller_type === 'private seller' || row.seller_type === 'dealer') && <span> · {row.seller_type === 'private seller' ? 'Private seller' : 'Dealer'}</span>}
           </Text>
-        </div>
-        <div className="market-ask__deal">
-          {row.asking_price == null ? <Text role="caption">Unpriced</Text>
-            : <Text role="measure">${Number(row.asking_price).toLocaleString('en-US')}</Text>}
-          <Text role="body" as="div">{place || 'Place unrecorded'}{row.distance_mi != null ? ` · ${row.distance_mi.toLocaleString('en-US')} mi away` : ''}</Text>
           <AskPlacement ask={row.asking_price == null ? null : Number(row.asking_price)} position={(row as PlacedRow).position} />
-          {isAdmin && <AnalyzeControl vehicleId={row.vehicle_id} />}
+          {isAdmin && <details><summary>Photo tools</summary><AnalyzeControl vehicleId={row.vehicle_id} /></details>}
         </div>
       </article>;
     })}</div>}
