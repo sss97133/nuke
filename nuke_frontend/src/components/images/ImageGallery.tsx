@@ -441,8 +441,6 @@ const ImageGallery = ({
   const citedImageIds = useMemo(() => new Set(citedImageKey ? citedImageKey.split('|') : []), [citedImageKey]);
   const [imageRows, setAllImages] = useState<any[]>([]);
   const gallery = useMemo(() => carsBidsGallery(imageRows), [imageRows]);
-  // An exact selection can still open a cited thumbnail by its original ID.
-  const allImages = galleryFilter?.imageIds || galleryFilter?.field ? imageRows : gallery.photos;
   const carsBidsMedia = !!(onReadCount && galleryView && !galleryFilter && gallery.media);
   // How much of what the database admits actually loaded (fetchVehicleImages reports it). The count
   // label says "n of N" only when a cap or the deadline left rows behind; what loaded is never the whole.
@@ -463,6 +461,9 @@ const ImageGallery = ({
   const [viewModeInternal, setViewModeInternal] = useState<'zones' | 'grid' | 'masonry' | 'list' | 'bundles'>('zones');
   // When parent passes galleryView, derive viewMode; otherwise use internal state
   const viewMode = galleryView != null ? galleryViewToViewMode(galleryView) : viewModeInternal;
+  // Sessions name exact IDs. A date, zone, or field can also belong to a
+  // particular render. Only group sizes while browsing the unfiltered photos.
+  const allImages = galleryFilter || viewMode === 'bundles' ? imageRows : gallery.photos;
   const setViewMode = useCallback((mode: 'zones' | 'grid' | 'masonry' | 'list' | 'bundles') => {
     setViewModeInternal(mode);
   }, []);

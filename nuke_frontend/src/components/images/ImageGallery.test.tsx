@@ -145,6 +145,24 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
     expect(container.querySelector('[data-testid="lightbox"]')?.textContent).toBe(fixture.rows[0].id);
   });
 
+  it('finds the thumbnail on its own date even when a wider copy arrived later', async () => {
+    fixture.rows = auctionPhotos().slice(0, 2);
+    fixture.rows[0].created_at = '2025-11-15T12:00:00Z';
+    await mount({ galleryFilter: { dateRange: ['2025-11-15', '2025-11-15'] } });
+    expect(renders()).toHaveLength(1);
+    await act(async () => renders()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(container.querySelector('[data-testid="lightbox"]')?.textContent).toBe(fixture.rows[0].id);
+  });
+
+  it('opens the exact thumbnail named in a session rather than losing it to another size', async () => {
+    fixture.rows = auctionPhotos().slice(0, 2);
+    fixture.sessions = [{ session_id: 'session', session_start: '2026-09-30T12:00:00Z', image_ids: [fixture.rows[0].id], image_count: 1 }];
+    await mount({ galleryView: 'SESSIONS' });
+    expect(renders()).toHaveLength(1);
+    await act(async () => renders()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(container.querySelector('[data-testid="lightbox"]')?.textContent).toBe(fixture.rows[0].id);
+  });
+
   it('recognizes signed-out media without EXIF and keeps a classification on the render that was read', async () => {
     fixture.rows = auctionPhotos().slice(0, 2).map(row => ({ ...row, exif_source_url: undefined }));
     fixture.rows[0].ai_classification = { image_type: 'exterior' };
