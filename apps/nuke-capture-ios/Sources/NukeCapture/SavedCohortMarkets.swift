@@ -211,12 +211,15 @@ private struct SavedMarketRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Show the recorded sales sample and daily pace")
+            .accessibilityHint("Show family prices, sale records and daily pace")
             .accessibilityIdentifier("saved.market.\(group.id.brand).\(group.id.token)")
             .sheet(isPresented: $showPace) {
                 NavigationStack {
                     ScrollView {
                         VStack(alignment: .leading, spacing: NukeSpace.md) {
+                            SavedFamilyPrices(key: group.id, name: quote.family)
+                                .id(group.id)
+                            Divider()
                             Text("Comparable sales").font(.headline)
                             samples(quote)
                             if let caution = quote.caution { Text(caution) }
@@ -262,5 +265,100 @@ private struct SavedMarketRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A saved page can contain dozens of cars. Only the family sheet requests a fit,
+/// and the history is a separate, bounded read when the user asks for evidence.
+private struct SavedFamilyPrices: View {
+    let key: SavedMarket.Key
+    let name: String
+    @State private var index: FamilyIndex?
+    @State private var loading = true
+    @State private var attempt = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NukeSpace.xs) {
+            if loading {
+                ProgressView("Checking family prices…")
+            } else if let index {
+                FamilyPriceReadout(index: index, family: name)
+            } else {
+                Text("No price estimate available").font(.subheadline)
+                Button("Retry price estimate") { attempt += 1 }
+                    .frame(minHeight: NukeSize.minTap)
+            }
+            NavigationLink {
+                SavedSaleHistory(key: key, name: name)
+            } label: {
+                Label("Inspect recorded sales", systemImage: "chart.dots.scatter")
+                    .frame(minHeight: NukeSize.minTap)
+            }
+            .accessibilityIdentifier("saved.market.history")
+        }
+        .task(id: attempt) {
+            loading = true
+            let result = await LedgerMap.familyPriceIndex(brand: key.brand, familyKey: key.token)
+            guard !Task.isCancelled else { return }
+            index = result
+            loading = false
+        }
+    }
+}
+
+extension SavedMarket {
+    struct History {
+        static let limit = 600
+        let plotted: [FamilySalesData.Sale]
+        let summary: String
+
+        init(_ data: FamilySalesData) {
+            let recent = data.sales.prefix(Self.limit)
+            plotted = recent.filter { $0.usd >= FamilySalesData.priceFloor }
+            let scope = recent.count < data.n || data.truncated
+                ? "Latest \(recent.count.formatted()) of \(data.n.formatted())"
+                : "\(data.n.formatted())"
+            summary = "\(scope) recorded sales over five years. Showing \(plotted.count.formatted()) at $500 or more."
+        }
+    }
+}
+
+private struct SavedSaleHistory: View {
+    let key: SavedMarket.Key
+    let name: String
+    @State private var history: SavedMarket.History?
+    @State private var loading = true
+    @State private var attempt = 0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: NukeSpace.md) {
+                if loading {
+                    ProgressView("Loading recorded sales…")
+                } else if let history {
+                    Text(history.summary).font(.subheadline.monospacedDigit())
+                    if !history.plotted.isEmpty {
+                        FamilySaleDots(sales: history.plotted, color: { _ in .primary }, onSelectVehicle: nil)
+                        Text("Tap a point or open the list for dates, sources and vehicle records. The price estimate uses a different time window and adjusts for the mix of vehicles sold.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("Sales could not be loaded.")
+                    Button("Try again") { attempt += 1 }.frame(minHeight: NukeSize.minTap)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(NukeSpace.lg)
+        }
+        .navigationTitle("\(key.brand) \(name) sales")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: attempt) {
+            loading = true
+            let data = try? await LedgerMap.familySales(brand: key.brand, familyKey: key.token,
+                                                        limit: SavedMarket.History.limit)
+            guard !Task.isCancelled else { return }
+            history = data.map(SavedMarket.History.init)
+            loading = false
+        }
     }
 }

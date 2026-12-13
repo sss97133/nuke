@@ -59,4 +59,20 @@ final class SavedCohortMarketsTests: XCTestCase {
         XCTAssertEqual(try quote(changes: ["not_settled": true]).caution, "Results still arriving")
         XCTAssertEqual(try quote(changes: ["sold_prior_12m": 0]).caution, "Too few to tell")
     }
+
+    func testHistoryKeepsEveryDenominatorSeparateAndDoesNotPadTheChart() throws {
+        let captured = #"{"n":2050,"truncated":true,"rows":[["21622ea8-a847-4d70-9e31-a0eee8634b93","2026-12-11",32500,"Bring a Trailer",1977,"K10 Silverado",null,"K10 Silverado"],["459c4fd1-e74d-4761-888e-44824bf19f7c","2026-12-10",499,"Example",1980,"K10"]]}"#
+        let data = try XCTUnwrap(FamilySalesData.parse(Data(captured.utf8)))
+        let evidence = SavedMarket.History(data)
+        XCTAssertEqual(evidence.plotted.map(\.usd), [32500])
+        XCTAssertTrue(evidence.summary.contains("Latest 2 of \(2050.formatted())"))
+        XCTAssertTrue(evidence.summary.contains("Showing 1 at $500"))
+        let empty = SavedMarket.History(.init(sales: [], n: 0, truncated: false))
+        XCTAssertTrue(empty.plotted.isEmpty)
+        XCTAssertFalse(empty.summary.contains("Latest"))
+        let oversized = SavedMarket.History(.init(sales: Array(repeating: data.sales[0], count: 601),
+                                                   n: 601, truncated: false))
+        XCTAssertEqual(oversized.plotted.count, 600)
+        XCTAssertTrue(oversized.summary.hasPrefix("Latest 600 of 601"))
+    }
 }

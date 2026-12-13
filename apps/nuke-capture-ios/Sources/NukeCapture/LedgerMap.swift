@@ -1958,7 +1958,11 @@ enum VehicleFacetClassifier {
 enum LedgerMap {
     private struct MakeParams: Encodable { let p_make: String }
     private struct BrandParams: Encodable { let p_brand: String }
-    private struct FamilyParams: Encodable { let p_brand: String; let p_family_key: String }
+    private struct FamilyParams: Encodable {
+        let p_brand: String
+        let p_family_key: String
+        var p_limit: Int? = nil
+    }
     struct YearParams: Encodable {
         let p_source: String?
         let p_make: String
@@ -2117,9 +2121,9 @@ enum LedgerMap {
 
     /// Throws on a failed read so the years and vehicles levels can show "We couldn't load this"
     /// with Try again; nil still means the server answered with nothing usable.
-    static func familySales(brand: String, familyKey: String) async throws -> FamilySalesData? {
+    static func familySales(brand: String, familyKey: String, limit: Int? = nil) async throws -> FamilySalesData? {
         let res = try await SupabaseService.client
-            .rpc("treemap_family_sales", params: FamilyParams(p_brand: brand, p_family_key: familyKey))
+            .rpc("treemap_family_sales", params: FamilyParams(p_brand: brand, p_family_key: familyKey, p_limit: limit))
             .execute()
         return FamilySalesData.parse(res.data)
     }
