@@ -3,9 +3,9 @@
 --
 -- WHY. The column had no key. Listings naming a vehicle row that is gone (22 of the first 800 by id, 2026-12-13)
 -- broke every table downstream that does have the key: listing-obs-backfill failed 968 runs in a row on
--- listing_snapshots_vehicle_id_fkey (fixed in 20261213043300, which also queues those listings for resolve).
--- WHAT. NOT VALID: new and changed rows are checked, the existing dangling rows are left for
--- resolve_marketplace_listing_vehicle to clear as listing_obs_backfill_fb queues them; validate once
+-- listing_snapshots_vehicle_id_fkey (#4762, 20261213030445, keeps that evidence with no vehicle).
+-- WHAT. NOT VALID: new and changed rows are checked; the existing dangling rows stay until
+-- resolve_marketplace_listing_vehicle clears them (it logs cleared_missing_vehicle). Validate once
 --   SELECT count(*) FROM marketplace_listings m WHERE vehicle_id IS NOT NULL
 --     AND NOT EXISTS (SELECT 1 FROM vehicles v WHERE v.id = m.vehicle_id)
 -- is 0. ON DELETE SET NULL, as on listing_snapshots, listing_outcomes and listing_observations: a deleted vehicle

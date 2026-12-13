@@ -1,17 +1,5 @@
--- listing-obs-backfill and resolve-marketplace-listing-vehicle: both jobs fail every run; each gets its cause fixed.
---
--- listing-obs-backfill (288 of 288 runs failed in 24 h to 2026-12-13 03:00Z, 968 in a row):
---   listing_snapshots_vehicle_id_fkey, vehicle 0c6e55f6-... not in vehicles. marketplace_listings.vehicle_id has no
---   key, so a listing can name a vehicle row that is gone (22 of the fb cursor's first 800), and
---   listing_snapshot_capture_row copied that id into listing_snapshots, which does have the key. The same copy fails
---   inside trg_listing_snapshot_capture on live writes, where it is swallowed as a WARNING and the snapshot is lost.
---   The fb cursor never moved, and listing_obs_backfill_next ran 'fb' before 'sales', so 'sales' never started.
---   FIX. A missing parent is unresolved: listing_snapshot_capture_row and listing_outcome_from_ml write vehicle_id
---   only when the vehicle row exists; listing_obs_backfill_fb nulls it in its batch and puts those listings on
---   marketplace_listing_vehicle_queue, where resolve_marketplace_listing_vehicle (which already clears a dangling
---   id before resolving) logs cleared_missing_vehicle, or follows vehicle_merge_terminal and logs followed_merge.
---   The dispatcher takes the source that ran longest ago, so 'sales' starts on the next run.
---   20261213043500 adds the key marketplace_listings.vehicle_id -> vehicles (NOT VALID, ON DELETE SET NULL).
+-- resolve-marketplace-listing-vehicle: every run since 2026-12-12 18:50Z was cancelled; each cause gets its fix.
+-- (listing-obs-backfill's missing-parent failure is #4762, 20261213030445; this file does not touch its functions.)
 --
 -- resolve-marketplace-listing-vehicle (182 of 288 failed on its 30 s statement_timeout; last listing resolved
 -- 2026-12-12 18:50Z; queue 81):
@@ -32,136 +20,18 @@
 --   5. One cancel rolled back the whole batch of 80. The queue call stops taking listings after 15 s, and the cron
 --      command runs four calls of 20 with COMMIT between them (statement_timeout applies per statement), so each
 --      call is its own unit of progress.
--- Touches: six functions (grants unchanged), cron job resolve-marketplace-listing-vehicle's command. Row writes
--- are the jobs' own: marketplace_listing_vehicle_queue, marketplace_listing_vehicle_log, listing_* tables.
--- Reversal: restore the six bodies from 20261209280000 and 20261201161210 and the previous cron command
+--   6. A listing naming a vehicle row that is gone was cleared silently before resolving; it is now counted in
+--      marketplace_listing_vehicle_log as cleared_missing_vehicle, and a listing naming a merged vehicle follows
+--      vehicle_merge_terminal (followed_merge). 20261213043500 adds the key on marketplace_listings.vehicle_id.
+-- Touches: two functions (grants unchanged), cron job resolve-marketplace-listing-vehicle's command. Row writes are
+-- the job's own: marketplace_listings.vehicle_id, marketplace_listing_vehicle_queue, marketplace_listing_vehicle_log,
+-- vehicles, vehicle_images, businesses.total_vehicles.
+-- Reversal: restore the two bodies from 20261201161210 and the previous cron command
 -- (SELECT public.resolve_marketplace_listing_vehicles_queue(NULL, 80)).
 
 BEGIN;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '5s';
-
-CREATE OR REPLACE FUNCTION public.listing_snapshot_capture_row(m marketplace_listings, p_writer text)
- RETURNS bigint
- LANGUAGE plpgsql
- SET search_path TO 'public'
-AS $function$
-DECLARE v_id bigint; v_hash text;
-BEGIN
-  IF m.url IS NULL THEN RETURN NULL; END IF;
-  v_hash := md5(concat_ws('|', m.title, m.description, coalesce(m.current_price, m.price)::text,
-                          array_to_string(coalesce(m.all_images, ARRAY[m.image_url]), ','), lower(m.status), m.mileage::text, m.removed_at::text));
-  INSERT INTO public.listing_snapshots (platform, source_url, marketplace_listing_id, vehicle_id, title, description, ask, mileage,
-         location, seller_name, seller_profile_url, photo_urls, status, first_seen_at, last_seen_at, removed_at, attrs, content_hash, writer)
-  VALUES (coalesce(m.platform, 'facebook_marketplace'), m.url, m.id,
-          -- a listing whose vehicle row is gone is unresolved here; resolve_marketplace_listing_vehicle relinks it
-          (SELECT v.id FROM public.vehicles v WHERE v.id = m.vehicle_id), m.title, m.description,
-          coalesce(m.current_price, m.price), m.mileage, m.location, m.seller_name, m.seller_profile_url,
-          coalesce(m.all_images, CASE WHEN m.image_url IS NULL THEN '{}'::text[] ELSE ARRAY[m.image_url] END),
-          m.status, coalesce(m.first_seen_at, m.created_at), m.last_seen_at, m.removed_at,
-          jsonb_strip_nulls(jsonb_build_object('year', coalesce(m.parsed_year, m.extracted_year), 'make', m.parsed_make, 'model', m.parsed_model,
-            'transmission', m.transmission, 'exterior_color', m.exterior_color, 'listed_days_ago', m.listed_days_ago,
-            'facebook_id', m.facebook_id, 'removal_reason', m.removal_reason)),
-          v_hash, p_writer)
-  ON CONFLICT (platform, source_url, content_hash) DO NOTHING
-  RETURNING id INTO v_id;
-  RETURN v_id;
-END $function$;
-
-CREATE OR REPLACE FUNCTION public.listing_outcome_from_ml(o marketplace_listings, n marketplace_listings)
- RETURNS integer
- LANGUAGE plpgsql
- SET search_path TO 'public'
-AS $function$
-DECLARE v_new numeric := coalesce(n.current_price, n.price); v_old numeric := coalesce(o.current_price, o.price);
-        v_first timestamptz := coalesce(n.first_seen_at, n.created_at); v_c int := 0;
-BEGIN
-  INSERT INTO public.listing_outcomes (marketplace_listing_id, vehicle_id, outcome_kind, outcome_at, price, prev_price, days_from_first_seen, origin_table, origin_id)
-  SELECT n.id, (SELECT v.id FROM public.vehicles v WHERE v.id = n.vehicle_id), k.kind, k.at, v_new, v_old, extract(epoch FROM (k.at - v_first)) / 86400.0, 'marketplace_listings', n.id::text
-  FROM (VALUES
-    ('delisted', n.removed_at, n.removed_at IS NOT NULL AND (o.id IS NULL OR o.removed_at IS NULL)),
-    ('relisted', now(), o.id IS NOT NULL AND o.removed_at IS NOT NULL AND n.removed_at IS NULL),
-    ('sold', coalesce(n.removed_at, n.last_seen_at, now()), lower(coalesce(n.status, '')) = 'sold' AND lower(coalesce(o.status, '')) <> 'sold'),
-    ('price_cut', now(), o.id IS NOT NULL AND v_new < v_old),
-    ('price_raise', now(), o.id IS NOT NULL AND v_new > v_old)
-  ) k(kind, at, fire)
-  WHERE k.fire AND k.at IS NOT NULL
-  ON CONFLICT (origin_table, origin_id, outcome_kind, outcome_at) DO NOTHING;
-  GET DIAGNOSTICS v_c = ROW_COUNT;
-  RETURN v_c;
-END $function$;
-
-CREATE OR REPLACE FUNCTION public.listing_obs_backfill_fb(p_limit integer DEFAULT 1000)
- RETURNS integer
- LANGUAGE plpgsql
- SET search_path TO 'public'
- SET statement_timeout TO '170s'
-AS $function$
-DECLARE v_cur uuid; v_max uuid; v_cnt int;
-BEGIN
-  SELECT coalesce(nullif(last_key, ''), '00000000-0000-0000-0000-000000000000')::uuid INTO v_cur
-  FROM public.listing_obs_cursors WHERE source = 'fb' FOR UPDATE;
-  CREATE TEMP TABLE _lfb ON COMMIT DROP AS SELECT * FROM public.marketplace_listings WHERE id > v_cur ORDER BY id LIMIT p_limit;
-  SELECT (SELECT id FROM _lfb ORDER BY id DESC LIMIT 1), count(*) INTO v_max, v_cnt FROM _lfb;
-  IF v_max IS NULL THEN
-    UPDATE public.listing_obs_cursors SET done = true, updated_at = now() WHERE source = 'fb';
-    RETURN 0;
-  END IF;
-
-  -- A listing whose vehicle row is gone (marketplace_listings.vehicle_id had no key): unresolved in this batch, and
-  -- queued for resolve_marketplace_listing_vehicle, which logs cleared_missing_vehicle and resolves it again.
-  CREATE TEMP TABLE _lfb_gone ON COMMIT DROP AS
-    SELECT l.id FROM _lfb l
-    WHERE l.vehicle_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = l.vehicle_id);
-  INSERT INTO public.marketplace_listing_vehicle_queue (listing_id)
-    SELECT g.id FROM _lfb_gone g ON CONFLICT (listing_id) DO NOTHING;
-  UPDATE _lfb l SET vehicle_id = NULL WHERE l.id IN (SELECT g.id FROM _lfb_gone g);
-
-  PERFORM public.listing_snapshot_capture_row(m, 'listing_obs_backfill_fb') FROM public.marketplace_listings m WHERE m.id IN (SELECT id FROM _lfb);
-  PERFORM public.listing_outcome_from_ml(NULL::public.marketplace_listings, m) FROM public.marketplace_listings m WHERE m.id IN (SELECT id FROM _lfb);
-
-  INSERT INTO public.listing_observations (marketplace_listing_id, vehicle_id, type_key, value_text, evidence_kind, source_field,
-         span_start, excerpt, confidence, extractor, rule_id)
-  SELECT m.id, m.vehicle_id, t.type_key, t.value_text, 'text_span', t.source_field, t.span_start, t.excerpt, t.confidence, 'txt-v1', t.rule_id
-  FROM _lfb m CROSS JOIN LATERAL public.listing_text_observe(m.title, left(coalesce(m.description, ''), 6000)) t
-  ON CONFLICT (marketplace_listing_id, type_key, value_text, extractor)
-    WHERE marketplace_listing_id IS NOT NULL AND auction_event_id IS NULL AND read_id IS NULL DO NOTHING;
-
-  INSERT INTO public.listing_observations (marketplace_listing_id, vehicle_id, type_key, value_text, value_num, evidence_kind, source_field, confidence, extractor)
-  SELECT m.id, m.vehicle_id, d.type_key, d.value_text, d.value_num, 'field', d.source_field, 1.0, 'derived-v1'
-  FROM _lfb m CROSS JOIN LATERAL (VALUES
-      ('listing.desc_len', public.listing_bucket('listing.desc_len', length(coalesce(m.description, ''))), length(coalesce(m.description, ''))::numeric, 'marketplace_listings.description'),
-      ('photo.count', public.listing_bucket('photo.count', cardinality(m.all_images)), cardinality(m.all_images)::numeric, 'marketplace_listings.all_images'),
-      ('data.mileage', CASE WHEN m.mileage IS NULL OR m.mileage IN (0, 999999, 123456) THEN 'unknown' ELSE 'known' END, m.mileage::numeric, 'marketplace_listings.mileage'),
-      ('market.days_on_market', public.listing_bucket('market.days_on_market',
-           extract(epoch FROM (coalesce(m.removed_at, m.last_seen_at) - coalesce(m.first_seen_at, m.created_at))) / 86400.0),
-         round((extract(epoch FROM (coalesce(m.removed_at, m.last_seen_at) - coalesce(m.first_seen_at, m.created_at))) / 86400.0)::numeric, 1), 'marketplace_listings.first_seen_at/removed_at'),
-      ('market.channel', 'private', NULL::numeric, 'marketplace_listings.platform')
-  ) d(type_key, value_text, value_num, source_field)
-  WHERE d.value_text IS NOT NULL
-  ON CONFLICT (marketplace_listing_id, type_key, value_text, extractor)
-    WHERE marketplace_listing_id IS NOT NULL AND auction_event_id IS NULL AND read_id IS NULL DO NOTHING;
-
-  UPDATE public.listing_obs_cursors SET last_key = v_max::text, updated_at = now() WHERE source = 'fb';
-  RETURN v_cnt;
-END $function$;
-
-CREATE OR REPLACE FUNCTION public.listing_obs_backfill_next(p_limit integer DEFAULT 800)
- RETURNS text
- LANGUAGE plpgsql
- SET search_path TO 'public'
- SET statement_timeout TO '170s'
-AS $function$
-DECLARE v_src text; v_n int;
-BEGIN
-  SELECT source INTO v_src FROM public.listing_obs_cursors WHERE NOT done
-  -- the source that ran longest ago goes next (each run stamps its cursor), ties in the old fixed order
-  ORDER BY updated_at, CASE source WHEN 'v3bt' THEN 1 WHEN 'fb' THEN 2 ELSE 3 END LIMIT 1;
-  IF v_src IS NULL THEN RETURN 'all done'; END IF;
-  IF v_src = 'fb' THEN v_n := public.listing_obs_backfill_fb(p_limit);
-  ELSE v_n := public.listing_obs_backfill_lots(v_src, p_limit); END IF;
-  RETURN v_src || ':' || v_n;
-END $function$;
 
 CREATE OR REPLACE FUNCTION public.resolve_marketplace_listing_vehicle(p_listing_id uuid, p_run_id text DEFAULT NULL::text, p_raise boolean DEFAULT true)
  RETURNS text
