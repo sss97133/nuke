@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { ChartNoAxesCombined, ChevronRight } from 'lucide-react';
+import { ChartNoAxesCombined, ChevronDown, ChevronRight } from 'lucide-react';
 import { MakeIdentity } from '../common/MakeIdentity';
-import { comparisonFor, groupFamilies, readComparisons, readMembers, type Family } from './favoriteMarketData';
+import { comparisonFor, groupFamilies, readComparisons, readFavoritePrice, readMembers, type Family } from './favoriteMarketData';
 import './favorite-markets.css';
 
 type Props = {
@@ -23,7 +23,37 @@ const onDemand = {
 } as const;
 const day = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'medium' });
 
-function MakeSales({ userId, families }: { userId: string; families: Family[] }) {
+function FavoritePrice({ family, userId }: { family: Family; userId: string }) {
+  const { brand, id } = family;
+  const { data, isPending, refetch } = useQuery({
+    ...onDemand,
+    queryKey: ['favorite-price', userId, brand, id],
+    queryFn: ({ signal }) => readFavoritePrice(family, signal),
+  });
+  return (
+    <div className="fm-price" role="status">
+      {isPending ? 'Checking adjusted prices…' : !data ? (
+        <p>Price estimate unavailable. <button onClick={() => refetch()}>Retry estimate</button></p>
+      ) : (
+        <>
+          <div><strong>{data.answer}</strong> {data.range && <span>{data.range}</span>}</div>
+          <div>
+            {data.fitted ? 'Model sample' : 'Recorded prices ($500+)'} · {data.prior.toLocaleString()} sales in the prior 365 days
+            {' → '}{data.latest.toLocaleString()} in the latest 365
+          </div>
+          <p>All model years and tracked venues
+            {data.date && <> · <span>{data.fitted ? 'Fitted' : 'Checked'} {data.date} UTC</span></>}
+          </p>
+          <p>The model adjusts for vehicle mix, mileage and venue. Coverage can change. Individual cars can move differently.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function MakeSales({ userId, families, selected, select }: {
+  userId: string; families: Family[]; selected: string | null; select: (key: string | null) => void;
+}) {
   const { brand } = families[0];
   const keys = families.map(f => f.id);
   const sales = useQuery({
@@ -39,8 +69,10 @@ function MakeSales({ userId, families }: { userId: string; families: Family[] })
         const quote = comparisonFor(sales.data ?? [], f.id);
         const name = quote?.family ?? f.name;
         const params = new URLSearchParams({ tab: 'market', make: brand, family: f.id, family_name: name, family_view: 'sales' });
+        const key = brand + ':' + f.id;
+        const open = selected === key;
         return (
-          <Link className="fm-row" key={f.id} prefetch="intent" to={'/?' + params}>
+          <div className="fm-row" key={f.id}>
             <span className="fm-name">
               <MakeIdentity make={brand} compact />
               <strong>{name}</strong>
@@ -59,8 +91,17 @@ function MakeSales({ userId, families }: { userId: string; families: Family[] })
                 </span>
               </>
             ) : <span className="fm-missing">{sales.isPending ? 'Reading sales…' : 'Comparison unavailable'}</span>}
-            <span className="fm-drill">Prices &amp; sales <ChevronRight size={16} aria-hidden /></span>
-          </Link>
+            <div className="fm-drill">
+              <button type="button" aria-expanded={open} aria-label={`Adjusted price for ${brand} ${name}`}
+                onClick={() => select(open ? null : key)}>
+                Adjusted price <ChevronDown size={16} aria-hidden />
+              </button>
+              <Link prefetch="intent" to={'/?' + params} aria-label={`Sales and pace for ${brand} ${name}`}>
+                Sales &amp; pace <ChevronRight size={16} aria-hidden />
+              </Link>
+            </div>
+            {open && <FavoritePrice family={f} userId={userId} />}
+          </div>
         );
       })}
     </>
@@ -68,6 +109,7 @@ function MakeSales({ userId, families }: { userId: string; families: Family[] })
 }
 
 function Comparison({ userId, count, pages, hasMore, fetching, loadMore }: Props) {
+  const [selected, select] = useState<string | null>(null);
   const [pageLimit, setPageLimit] = useState(1);
   const [makeLimit, setMakeLimit] = useState(3);
   const seen = new Set<string>();
@@ -108,7 +150,8 @@ function Comparison({ userId, count, pages, hasMore, fetching, loadMore }: Props
           The change tracks the number of comparable sales.</p>}
       </div>
       {makes.slice(0, makeLimit).map(families =>
-        <MakeSales key={families[0].brand + families[0].id} userId={userId} families={families} />)}
+        <MakeSales key={families[0].brand + families[0].id} userId={userId} families={families}
+          selected={selected} select={select} />)}
       {makes.length > makeLimit && <button onClick={() => setMakeLimit(n => n + 3)}>Show more markets</button>}
       {more && <button disabled={fetching || pending} onClick={async () => {
         if (pages.length > pageLimit || await loadMore()) setPageLimit(n => n + 1);

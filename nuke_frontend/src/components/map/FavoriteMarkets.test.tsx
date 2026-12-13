@@ -7,10 +7,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AuthContext } from '../../contexts/AuthContext';
 import { ProtectedRoute } from '../auth/ProtectedRoute';
 import { readSavedPage } from '../../services/vehicleFavorites';
-import { comparisonFor, groupFamilies, readComparisons, readMembers } from './favoriteMarketData';
+import { comparisonFor, groupFamilies, priceEvidence, readComparisons, readMembers } from './favoriteMarketData';
 import MapFavorites from './MapFavorites';
 
-vi.mock('../../lib/supabase', () => ({ supabase: {} }));
+const rpc = vi.hoisted(() => vi.fn());
+vi.mock('../../lib/supabase', () => ({ supabase: { rpc } }));
 vi.mock('../../services/vehicleFavorites', async importOriginal => ({
   ...await importOriginal<typeof import('../../services/vehicleFavorites')>(), readSavedPage: vi.fn(), readFavoriteIds: vi.fn(async () => []),
 }));
@@ -177,4 +178,82 @@ it('aborts in-flight results on account change and requires a new tap for the ne
   expect(panel()).toBeNull();
   expect(readMembers).toHaveBeenCalledTimes(1);
   expect(document.body.textContent).not.toContain('Series 1');
+});
+
+const family = { brand: 'Ford', id: id(1) };
+const fit = {
+  brand: family.brand, family_key: family.id, fitted_at: '2026-12-11T00:01:00Z', stale: false,
+  as_of: '2026-12-12T00:00:00Z', counts: { n_prior12: 56, n_last12: 78, n_total: 230 },
+  floor: { sales_each_year: 30, sales_total: 150, flat_within: 0.05 },
+  change: { n_prior12: 55, n_last12: 75, change_12m: 0.23, lo: 0.08, hi: 0.41, verdict: 'up' },
+};
+
+it('uses the exact fit sample and UTC fit date, withholding unsupported or stale directions', () => {
+  const change = (delta: Partial<typeof fit.change>) =>
+    priceEvidence({ ...fit, change: { ...fit.change, ...delta } }, family);
+  expect(change({})).toMatchObject({ answer: '+23.0%', range: '95% interval +8.0% to +41.0%',
+    date: 'Dec 11, 2026', prior: 55, latest: 75 });
+  expect(change({ verdict: 'too few to tell', lo: -0.02 })).toMatchObject({
+    answer: 'Direction unclear', range: '95% interval -2.0% to +41.0%',
+  });
+  expect(change({ verdict: 'flat', lo: -0.03, change_12m: 0, hi: 0.02 })?.answer).toBe('Roughly flat');
+  expect(change({ verdict: 'down', lo: -0.4, change_12m: -0.2, hi: -0.02 })?.answer).toBe('-20.0%');
+  expect(change({ n_prior12: 29 })?.answer).toContain('Too few sales');
+  expect(change({ n_last12: undefined })).toBeNull();
+  expect(change({ lo: -0.02 })).toBeNull();
+  expect(change({ hi: 0.1 })?.range).toBeNull();
+  expect(priceEvidence({ ...fit, stale: true }, family)).toMatchObject({ answer: expect.stringMatching(/overdue/), range: null });
+  for (const delta of [{ fitted_at: 'bad' }, { stale: undefined }]) {
+    expect(priceEvidence({ ...fit, ...delta }, family)?.answer).toContain('freshness unknown');
+  }
+  expect(priceEvidence(fit, { ...family, brand: 'Other' })).toBeNull();
+  expect(priceEvidence(fit, { ...family, id: id(2) })).toBeNull();
+});
+
+it('distinguishes an unfitted family above the floor from too few recorded sales', () => {
+  const raw = { ...fit, change: null, fitted_at: null };
+  expect(priceEvidence(raw, family)).toMatchObject({
+    fitted: false, date: 'Dec 12, 2026', answer: 'No fitted estimate yet', prior: 56, latest: 78,
+  });
+  expect(priceEvidence({ ...raw, counts: { ...fit.counts, n_total: 149 } }, family)?.answer).toContain('150 since 2016');
+});
+
+it('reads one selected fit only, preserves the sales link on failure and retries explicitly', async () => {
+  rpc.mockReturnValueOnce({ abortSignal: async () => ({ error: {} }) })
+    .mockReturnValueOnce({ abortSignal: async () => ({ data: fit }) });
+  await render();
+  await click();
+  await until(() => !!button('Adjusted price'));
+  expect(rpc).not.toHaveBeenCalled();
+  await click('Adjusted price');
+  await until(() => !!button('Retry estimate'));
+  expect(rpc).toHaveBeenCalledExactlyOnceWith('family_price_index_read', { p_brand: 'Ford', p_family_key: id(1) });
+  expect(panel()!.querySelector('a')!.href).toContain('family=' + id(1));
+  await click('Retry estimate');
+  await until(() => !!panel()?.textContent?.includes('+23.0%'));
+  expect(panel()?.textContent).toContain('55 sales in the prior 365 days');
+  expect(panel()?.textContent).toContain('32 of 35');
+  await click('Adjusted price');
+  expect(panel()?.querySelector('.fm-price')).toBeNull();
+  expect(rpc).toHaveBeenCalledTimes(2);
+});
+
+it('cancels the previous family and discards late prices across accounts', async () => {
+  const signals: AbortSignal[] = [];
+  let finish!: (value: unknown) => void;
+  const late = new Promise(resolve => { finish = resolve; });
+  rpc.mockReturnValue({ abortSignal: (signal: AbortSignal) => { signals.push(signal); return late; } });
+  vi.mocked(readMembers).mockResolvedValue([member(1), member(2)]);
+  await render();
+  await click();
+  await until(() => panel()?.querySelectorAll('.fm-drill button').length === 2);
+  await click('Adjusted price');
+  await act(async () => panel()!.querySelectorAll<HTMLButtonElement>('.fm-drill button')[1].click());
+  expect(signals[0].aborted).toBe(true);
+  expect(panel()?.querySelectorAll('.fm-price')).toHaveLength(1);
+  await render('B');
+  expect(signals[1].aborted).toBe(true);
+  await act(async () => finish({ data: fit }));
+  expect(panel()).toBeNull();
+  expect(rpc).toHaveBeenCalledTimes(2);
 });
