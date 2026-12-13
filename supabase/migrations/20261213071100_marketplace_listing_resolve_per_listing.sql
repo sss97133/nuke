@@ -82,6 +82,9 @@ BEGIN
   UPDATE public.marketplace_listing_vehicle_queue q
      SET attempts = q.attempts + 1, last_attempt_at = now()
    WHERE q.listing_id = (SELECT x.listing_id FROM public.marketplace_listing_vehicle_queue x
+                          -- five cancelled or failed tries and the listing stays in the queue untried: the residue
+                          -- is the rows with attempts >= 5, and it cannot fail every run from then on
+                          WHERE x.attempts < 5
                           ORDER BY x.attempts, x.enqueued_at LIMIT 1 FOR UPDATE SKIP LOCKED)
   RETURNING q.listing_id INTO v_listing;
   PERFORM set_config('app.mlv_claim', coalesce(v_listing::text, ''), false);
