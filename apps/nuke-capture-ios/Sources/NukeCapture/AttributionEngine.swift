@@ -586,15 +586,19 @@ final class AttributionEngine: ObservableObject {
         })
         // Candidate-set routing for close-ups with no identifier of their own: only the few vehicles
         // plausible that day survive the hard constraints, and only a clear margin is a strong lead.
-        let filedThisRun = fileItems.filter { completedIDs.contains($0.image_id) }
-            .map { FiledPhoto(id: $0.image_id, vehicle_id: $0.vehicle_id, taken_at: nil, latitude: nil, longitude: nil) }
-        let filedHistory = (try? await fetchFiledContext(userId: userId,
-            around: signals.compactMap { LocalDay.parse($0.row.taken_at) })) ?? []
-        let rowsByID = Dictionary(signals.map { ($0.row.id, $0.row) }, uniquingKeysWith: { a, _ in a })
-        let filedAnchors = filedHistory + filedThisRun.map { f in
-            let r = rowsByID[f.id]
-            return FiledPhoto(id: f.id, vehicle_id: f.vehicle_id, taken_at: r?.taken_at, latitude: r?.latitude, longitude: r?.longitude)
+        let pending = signals.filter { !completedIDs.contains($0.row.id) }
+        let contextDates = Dictionary(uniqueKeysWithValues: pending.compactMap { signal -> (String, Date)? in
+            guard !signal.isDocument, signal.vinVehicleId == nil,
+                  let date = LocalDay.parse(signal.row.taken_at) else { return nil }
+            return (signal.row.id, date)
+        })
+        // This read follows filing, so it includes current rows filed this run. Replaying the
+        // original requests here could restore a now-superseded or differently filed anchor.
+        let history = await Self.fetchFiledContext(userId: userId, around: Array(contextDates.values)) {
+            guard SupabaseService.currentUserId == userId else { throw CancellationError() }
+            return SupabaseService.client.from("vehicle_images")
         }
+        guard !Task.isCancelled, SupabaseService.currentUserId == userId else { return false }
         var albumVehicleByImage: [String: String] = [:]
         for row in orphans {
             guard let uuid = row.exif_data?.uuid, let albums = albumsByAsset[uuid] else { continue }
@@ -605,15 +609,15 @@ final class AttributionEngine: ObservableObject {
             ($0.id, BodyClass.ofVehicle(bodyStyle: $0.canonical_body_style ?? $0.body_style, model: $0.model))
         }, uniquingKeysWith: { a, _ in a })
         let routed = Self.routeCloseUps(
-            inputs: signals.filter { !completedIDs.contains($0.row.id) }.map {
+            inputs: pending.map {
                 RouteInput(id: $0.row.id, takenAt: $0.row.taken_at, latitude: $0.row.latitude, longitude: $0.row.longitude,
                            labels: $0.labels, isDocument: $0.isDocument,
                            identifierVehicleID: $0.vinDist == 0 ? $0.vinVehicleId : nil)
             },
-            filed: filedAnchors, bodyByVehicle: bodyByVehicle, albumVehicleByImage: albumVehicleByImage)
+            filed: history.photos, bodyByVehicle: bodyByVehicle, albumVehicleByImage: albumVehicleByImage)
 
         var suggested = 0, unresolved = 0
-        for s in signals where !completedIDs.contains(s.row.id) {
+        for s in pending {
             if s.isDocument { unresolved += 1; continue }
             if let vid = s.vinVehicleId {
                 let qualified = Set(s.vinCandidates).count == 1 && Self.qualifiedIdentityRead(s.vinRead, observations: s.onDevice, allowKnownClassicSerial: true)
@@ -622,6 +626,9 @@ final class AttributionEngine: ObservableObject {
                               reasons: [qualified ? "vin_ocr_match" : "identifier_read_unqualified", "edit_distance=\(s.vinDist ?? 0)"])
                 suggestionByImage[s.row.id] = vid
                 suggested += 1
+            } else if let date = contextDates[s.row.id], !history.covers(date) {
+                // Missing competitors could turn a tie into a lead or allow session inheritance.
+                unresolved += 1
             } else if let r = routed[s.row.id], let lead = r.decision.lead {
                 // A clear margin keeps its score; a contested lead stays below every bulk-filing bar.
                 await suggest(imageId: s.row.id, vehicleId: lead.0,
@@ -964,21 +971,88 @@ final class AttributionEngine: ObservableObject {
         let candidateCount: Int
     }
 
-    /// The owner's filed photos within 14 days of the orphans' days: positional anchors and the
-    /// "worked on recently at this place" prior. Read-only; a failure only weakens routing.
-    private func fetchFiledContext(userId: String, around dates: [Date]) async throws -> [FiledPhoto] {
-        guard let lo = dates.min(), let hi = dates.max() else { return [] }
-        let f = ISO8601DateFormatter()
-        return try await SupabaseService.client.from("vehicle_images")
-            .select("id, vehicle_id, taken_at, latitude, longitude")
-            .eq("user_id", value: userId)
-            .not("vehicle_id", operator: .is, value: "null")
-            .not("is_duplicate", operator: .is, value: true)
-            .gte("taken_at", value: f.string(from: lo.addingTimeInterval(-14 * 86_400)))
-            .lte("taken_at", value: f.string(from: hi.addingTimeInterval(86_400)))
-            .order("taken_at", ascending: false)
-            .limit(1000)
-            .execute().value
+    struct FiledContext {
+        var photos: [FiledPhoto] = []
+        var complete: [ClosedRange<Date>] = []
+
+        static func window(_ date: Date) -> ClosedRange<Date> {
+            date.addingTimeInterval(-14 * 86_400)...date.addingTimeInterval(86_400)
+        }
+
+        func covers(_ date: Date) -> Bool {
+            let needed = Self.window(date)
+            return complete.contains { $0.lowerBound <= needed.lowerBound && $0.upperBound >= needed.upperBound }
+        }
+
+        // Upload order can mix years. Never fetch the gap between disjoint capture windows.
+        static func windows(_ dates: [Date]) -> [ClosedRange<Date>] {
+            var ranges: [ClosedRange<Date>] = []
+            for date in dates.sorted() {
+                let next = window(date)
+                if let last = ranges.last, last.overlaps(next) {
+                    ranges[ranges.count - 1] = last.lowerBound...next.upperBound
+                } else {
+                    ranges.append(next)
+                }
+            }
+            return ranges
+        }
+    }
+
+    /// Share a fixed request budget across the pass. A full page is not evidence that
+    /// all competing vehicles have been seen. Only publish a window after its final page.
+    static func fetchFiledContext(userId: String, around dates: [Date],
+                                  images: () throws -> PostgrestQueryBuilder) async -> FiledContext {
+        struct Scan {
+            let window: ClosedRange<Date>
+            var photos: [FiledPhoto] = []
+        }
+        let pageSize = 500, maxRequests = 8
+        let windows = FiledContext.windows(dates)
+        // Give both ends of a sparse backlog a turn even when it exceeds the budget.
+        let count = min(windows.count, maxRequests)
+        var scans = (0..<count).map { Scan(window: windows[$0 * (windows.count - 1) / max(1, count - 1)]) }
+        var result = FiledContext()
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        for _ in 0..<maxRequests {
+            guard !scans.isEmpty, !Task.isCancelled else { break }
+            var scan = scans.removeFirst()
+            // Repeat one row to detect a shifted boundary, including ties on taken_at.
+            let start = max(0, scan.photos.count - 1)
+            do {
+                let page: [FiledPhoto] = try await images()
+                    .select("id, vehicle_id, taken_at, latitude, longitude")
+                    .eq("user_id", value: userId)
+                    .not("vehicle_id", operator: .is, value: "null")
+                    .not("is_duplicate", operator: .is, value: true)
+                    .not("is_superseded", operator: .is, value: true)
+                    .is("superseded_by", value: nil)
+                    .not("is_sensitive", operator: .is, value: true)
+                    .or("vision_gate_status.is.null,vision_gate_status.not.in.(rejected_personal,rejected_misattributed)")
+                    .gte("taken_at", value: iso.string(from: scan.window.lowerBound))
+                    .lte("taken_at", value: iso.string(from: scan.window.upperBound))
+                    .order("taken_at", ascending: false)
+                    .order("id", ascending: false)
+                    .range(from: start, to: start + pageSize - 1)
+                    .retry(enabled: false) // The pass owns the budget, including failed reads.
+                    .execute().value
+                if let boundary = scan.photos.last, page.first != boundary { continue }
+                scan.photos.append(contentsOf: page.dropFirst(scan.photos.isEmpty ? 0 : 1))
+                if page.count == pageSize {
+                    scans.append(scan)
+                } else {
+                    result.complete.append(scan.window)
+                    result.photos += scan.photos
+                }
+            } catch is CancellationError {
+                break
+            } catch {
+                // Other windows can still complete. Do not route from the failed prefix.
+                continue
+            }
+        }
+        return result
     }
 
     /// Pure: route each orphan without its own identifier among only the vehicles plausible for its
@@ -1011,8 +1085,9 @@ final class AttributionEngine: ObservableObject {
             guard let t = p.takenAt, let shoot = shootOf[p.id] else { continue }
             let day = LocalDay.key(t, timeZone: timeZone)
             let active = activeByDay[day] ?? []
+            let window = FiledContext.window(t)
             let recent = Set(filedPhotos.filter { f in
-                guard let ft = f.takenAt, ft <= t.addingTimeInterval(86_400), t.timeIntervalSince(ft) <= 14 * 86_400 else { return false }
+                guard let ft = f.takenAt, window.contains(ft) else { return false }
                 return (ShootSegmenter.meters(f, p) ?? .infinity) <= ShootSegmenter.maxMoveMeters
             }.compactMap(\.filedVehicleID))
             let album = albumVehicleByImage[p.id]

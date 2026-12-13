@@ -1,0 +1,140 @@
+-- A rolling count needs one day of parent checks. For a quiet house,
+-- only the newest visible close in the preceding 44 days is needed.
+-- Keep raw source names so future venue mappings need no index rebuild.
+-- Concurrent build on the sold subset. Defer while a monitored lot is closing.
+-- Retry an interrupted build only when no other build is active on this table.
+-- Reverse by restoring the reader from 20261210203300 and then running
+-- DROP INDEX CONCURRENTLY IF EXISTS public.idx_vehicle_events_platform_sold_close;
+DO $guard$
+BEGIN
+  IF md5((SELECT prosrc FROM pg_proc WHERE oid='public.market_house_capture()'::regprocedure))
+    NOT IN ('8437f73f8cf8e8fe53877b957f1c6424','f48393c601d8b4525cff00d6e525040c') THEN
+    RAISE EXCEPTION 'market_house_capture changed. Review the current house calculation.';
+  END IF;
+END
+$guard$;
+
+SET statement_timeout = '30min';
+SET lock_timeout = '10min';  -- a CONCURRENTLY build waits out older transactions under lock_timeout (20261209220500)
+
+DO $closing$
+BEGIN
+  IF EXISTS (SELECT FROM pg_index WHERE indrelid='public.vehicle_events'::regclass AND indexrelid = to_regclass('public.idx_vehicle_events_platform_sold_close') AND indisvalid) THEN
+    RETURN;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.monitored_auctions m WHERE m.is_live
+      AND ((m.auction_end_time > now() - interval '15 minutes' AND m.auction_end_time <= now() + interval '30 minutes')
+        OR (m.is_in_soft_close AND m.auction_end_time > now() - interval '60 minutes'))) THEN
+    RAISE EXCEPTION 'a monitored lot is closing: build idx_vehicle_events_platform_sold_close after it ends';
+  END IF;
+END
+$closing$;
+
+SELECT format('DROP INDEX CONCURRENTLY %s', i.indexrelid::regclass)
+  FROM pg_index i
+ WHERE i.indrelid='public.vehicle_events'::regclass AND i.indexrelid = to_regclass('public.idx_vehicle_events_platform_sold_close') AND NOT i.indisvalid
+   AND NOT EXISTS (SELECT FROM pg_stat_progress_create_index WHERE relid = 'public.vehicle_events'::regclass)
+\gexec
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_vehicle_events_platform_sold_close
+  ON public.vehicle_events (source_platform, ended_at DESC NULLS LAST)
+  INCLUDE (vehicle_id) WHERE event_status='sold' AND ended_at IS NOT NULL;
+
+DO $done$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_index WHERE indrelid='public.vehicle_events'::regclass AND indexrelid = to_regclass('public.idx_vehicle_events_platform_sold_close') AND indisvalid) THEN
+    RAISE EXCEPTION 'idx_vehicle_events_platform_sold_close is not valid after the build';
+  END IF;
+END
+$done$;
+
+BEGIN;
+SET LOCAL lock_timeout = '2s';
+SET LOCAL statement_timeout = '10s';
+DO $guard$
+BEGIN
+  IF md5((SELECT prosrc FROM pg_proc WHERE oid='public.market_house_capture()'::regprocedure))
+    NOT IN ('8437f73f8cf8e8fe53877b957f1c6424','f48393c601d8b4525cff00d6e525040c') THEN
+    RAISE EXCEPTION 'market_house_capture changed. Review the current house calculation.';
+  END IF;
+END
+$guard$;
+
+CREATE OR REPLACE FUNCTION public.market_house_capture()
+ RETURNS TABLE(house text, capture_basis text, series integer, series_passing integer, expected_12m bigint, captured_12m bigint, capture_12m numeric, expected_prior_12m bigint, captured_prior_12m bigint, capture_prior_12m numeric, sold_24h bigint, newest_sale_at timestamp with time zone, as_of timestamp with time zone, series_settling integer, next_sale_on date, next_sale text)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+  WITH RECURSIVE houses(house, slug, ord) AS (VALUES ('Bring a Trailer', 'bat', 1), ('Mecum', 'mecum', 2), ('Bonhams', 'bonhams', 3)),
+  sc AS (
+    SELECT house, min(capture_basis) AS capture_basis, count(*)::int AS series, count(*) FILTER (WHERE passes)::int AS passing,
+           count(*) FILTER (WHERE status = 'not_settled')::int AS settling,
+           sum(expected_12m)::bigint AS e12, sum(captured_12m)::bigint AS c12,
+           sum(expected_prior_12m)::bigint AS ep, sum(captured_prior_12m)::bigint AS cp, max(as_of) AS as_of
+    FROM public.v_sale_series_coverage
+    GROUP BY house
+  ), platforms(slug) AS (
+    -- Enumerate actual spellings, including new aliases, with one ordered
+    -- seek per platform. Never cache or index a mutable venue mapping.
+    (SELECT e.source_platform FROM public.vehicle_events e
+      WHERE e.event_status='sold' AND e.ended_at IS NOT NULL AND e.source_platform IS NOT NULL
+      ORDER BY e.source_platform LIMIT 1)
+    UNION ALL
+    SELECT following.slug FROM platforms p CROSS JOIN LATERAL (
+      SELECT e.source_platform FROM public.vehicle_events e
+      WHERE e.event_status='sold' AND e.ended_at IS NOT NULL AND e.source_platform > p.slug
+      ORDER BY e.source_platform LIMIT 1
+    ) following(slug)
+  ), names AS MATERIALIZED (
+    SELECT p.slug, public.market_venue_label(p.slug) AS house FROM platforms p
+  ), fresh AS (
+    -- Preserve the event grain (not distinct vehicles). Only the rolling
+    -- 24 hours need a count. With no visible sale, walk backwards in time
+    -- until the first eligible parent or the old 45-day boundary.
+    SELECT h.house, sum(a.n)::bigint AS sold_24h, max(coalesce(a.latest,b.latest)) AS newest
+    FROM houses h JOIN names n ON n.house=h.house
+    CROSS JOIN LATERAL (
+      SELECT count(*) AS n, max(e.ended_at) AS latest
+      FROM public.vehicle_events e JOIN public.vehicles v ON v.id=e.vehicle_id
+      WHERE e.source_platform=n.slug AND e.event_status='sold' AND e.ended_at IS NOT NULL
+        AND e.ended_at > now() - interval '24 hours' AND e.ended_at <= now()
+        AND v.is_public IS TRUE AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
+    ) a
+    LEFT JOIN LATERAL (
+      SELECT e.ended_at AS latest
+      FROM public.vehicle_events e
+      CROSS JOIN LATERAL (
+        SELECT 1 FROM public.vehicles v WHERE v.id=e.vehicle_id
+          AND v.is_public IS TRUE AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL OFFSET 0
+      ) ok
+      WHERE a.latest IS NULL AND e.source_platform=n.slug AND e.event_status='sold' AND e.ended_at IS NOT NULL
+        AND e.ended_at > now() - interval '45 days' AND e.ended_at <= now() - interval '24 hours'
+      ORDER BY e.ended_at DESC NULLS LAST LIMIT 1
+    ) b ON true
+    GROUP BY h.house
+  ), nxt AS (
+    -- The next sale on the house's own roster that holds a vehicle lot (sale_events with a roster lot of kind auto,
+    -- motorcycle or tractor; a sale of models or memorabilia is not a sale of vehicles).
+    SELECT DISTINCT ON (s.source_slug) s.source_slug, s.ends_on, s.name
+    FROM public.sale_events s
+    WHERE s.ends_on >= current_date
+      AND EXISTS (SELECT 1 FROM public.source_targets t
+                  WHERE t.source_slug = s.source_slug AND t.sale_event_key = s.sale_event_key
+                    AND t.lot_kind = ANY (ARRAY['auto', 'motorcycle', 'tractor']))
+    ORDER BY s.source_slug, s.ends_on, s.name
+  )
+  SELECT h.house, sc.capture_basis, coalesce(sc.series, 0), coalesce(sc.passing, 0),
+         sc.e12, sc.c12, round(sc.c12::numeric / nullif(sc.e12, 0), 4),
+         sc.ep, sc.cp, round(sc.cp::numeric / nullif(sc.ep, 0), 4),
+         coalesce(f.sold_24h, 0), f.newest, sc.as_of,
+         coalesce(sc.settling, 0), n.ends_on, n.name
+  FROM houses h
+  LEFT JOIN sc ON sc.house = h.house
+  LEFT JOIN fresh f ON f.house = h.house
+  LEFT JOIN nxt n ON n.source_slug = h.slug
+  ORDER BY h.ord
+$function$;
+COMMIT;
+RESET statement_timeout;
+RESET lock_timeout;
