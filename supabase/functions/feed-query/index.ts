@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { admitCards } from "./admission.ts";
 import { fetchActivitySegment, parseActivityRequest } from "./activity.ts";
 
 /**
@@ -14,7 +15,7 @@ import { fetchActivitySegment, parseActivityRequest } from "./activity.ts";
  * - primary_image_url + thumbnail variants denormalized into MV (was 3 enrichment passes)
  * - description_snippet denormalized into MV (was separate vehicles query)
  * - portfolio_stats cached module-level with 5-min TTL
- * - Only remaining enrichment: auction state (live data from vehicle_events)
+ * - Public vehicle and cover admission runs in batches before pagination
  */
 
 // ---------------------------------------------------------------------------
@@ -33,9 +34,10 @@ async function getDealerOrgIds(supabaseClient: any): Promise<string[]> {
     .from("organizations")
     .select("id")
     .eq("business_type", "dealer");
-  cachedDealerIds = (data ?? []).map((o: any) => o.id);
+  const ids: string[] = (data ?? []).map((o: { id: string }) => o.id);
+  cachedDealerIds = ids;
   cachedDealerIdsAt = Date.now();
-  return cachedDealerIds;
+  return ids;
 }
 
 let cachedPortfolioStats: any = null;
@@ -463,7 +465,18 @@ Deno.serve(async (req) => {
         if (res.error) return { data: null, error: res.error };
         // deno-lint-ignore no-explicit-any
         const got: any[] = res.data ?? [];
-        for (const row of got) if (!dealerSet.has(row.origin_organization_id)) kept.push(row);
+        const candidates = got.filter((row) => !dealerSet.has(row.origin_organization_id));
+        if (candidates.length) {
+          const ids = candidates.map((row) => row.vehicle_id);
+          const [current, covers] = await Promise.all([
+            supabase.from("vehicles")
+              .select("id,is_public,deleted_at,listing_kind,image_count,primary_image_url,listing_url,sale_status")
+              .in("id", ids).eq("is_public", true).is("deleted_at", null).eq("listing_kind", "vehicle"),
+            supabase.rpc("vehicle_card_images", { p_vehicle_ids: ids }),
+          ]);
+          if (current.error || covers.error) return { data: null, error: current.error ?? covers.error };
+          kept.push(...admitCards(candidates, current.data ?? [], covers.data ?? [], body.has_images !== false));
+        }
         const last = got[got.length - 1];
         if (got.length < want || kept.length > limit || last?.[column] == null) break;
         after = [String(last[column]), String(last.vehicle_id)];
@@ -568,7 +581,7 @@ Deno.serve(async (req) => {
       const auction = auctionMap.get(row.vehicle_id);
       const live = liveMap.get(row.vehicle_id);
 
-      // Thumbnail from MV (already resolved: thumbnail > medium > full > legacy primary_image_url)
+      // Only the cover selected during public admission can reach a card.
       const thumbnail_url = row.primary_image_url ?? null;
 
       // Build location string
