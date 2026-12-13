@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useRef } from 'react';
+import PrefetchLink from '../../components/PrefetchLink';
 import { CollapsibleWidget } from '../../components/ui/CollapsibleWidget';
 import { useVehicleProfile } from './VehicleProfileContext';
 import type { GalleryReadCount } from '../../components/images/ImageGallery';
@@ -520,6 +521,9 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
               <span className="widget__count">{galleryCountText}</span>
               {galleryFilter && <button type="button" className="gallery-filter-clear" onClick={() => setGalleryFilter(null)}>Clear filter</button>}
             </div>
+            <PrefetchLink className="gallery-evidence-link" to={`/vehicle/${vehicle.id}?view=evidence`}>
+              Inspect evidence <span aria-hidden="true">↗</span>
+            </PrefetchLink>
             <div className="widget__controls">
               <div className="gallery-toolbar" role="group" aria-label="Image view">
                 {(['ZONES', 'GRID', 'FULL', 'INFO', 'SESSIONS', 'CATEGORY', 'CHRONO', 'SOURCE'] as const).map((view) => (
