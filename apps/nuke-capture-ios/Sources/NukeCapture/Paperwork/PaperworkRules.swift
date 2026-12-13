@@ -105,6 +105,10 @@ struct PaperworkBatch: Codable, Equatable {
 struct BatchTracker: Codable, Equatable {
     private(set) var current: PaperworkBatch?
     private(set) var documentsInBatch = 0
+    // Committed atomically with the batch. OCR in a newer sidecar can be reused,
+    // but that document still needs to advance the tracker before delivery.
+    var classifiedThrough: Int?
+    var setAsideDocumentIDs: Set<String>?
 
     enum Outcome: Equatable {
         case openedBatch(PaperworkBatch)

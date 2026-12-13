@@ -50,8 +50,17 @@ struct PaperworkScanView: View {
                     }
                     Toggle("This is a label card", isOn: $nextIsLabel)
                 }
-                if queue.lastError != nil {
+                if let id = queue.incompleteScanID {
+                    Section {
+                        Button("Set aside incomplete scan and end batch") { queue.setAsideIncompleteScan(id) }
+                    } footer: {
+                        Text("Saved pages stay on this phone without uploading. Scan the entire document again.")
+                    }
+                } else if queue.lastError != nil {
                     Button("Retry saved pages") { queue.retryFailed() }
+                }
+                if queue.setAsidePageCount > 0 {
+                    Text("Queued pages set aside on this phone · \(queue.setAsidePageCount)").font(.footnote)
                 }
             }
             .safeAreaInset(edge: .bottom) {

@@ -66,6 +66,7 @@ final class PaperworkQueue: ObservableObject {
     @Published private(set) var lastError: String?
     private var worker: Task<Void, Never>?
     private var sequence = 0
+    @Published private var stagingCount = 0
     @Published private var needsReload = false
     private let directory: URL
     private let currentAccount: () -> UUID?
@@ -86,7 +87,34 @@ final class PaperworkQueue: ObservableObject {
 
     var pendingCount: Int { pages.count }
     var capturedCount: Int { uploadedCount + pages.count }
-    var canScan: Bool { !needsReload && accountID != nil && accountID == currentAccount() }
+    var canScan: Bool {
+        stagingCount == 0 && !needsReload && accountID != nil && accountID == currentAccount() && incompleteScanID == nil
+    }
+
+    private func isSetAside(_ page: PaperworkPage) -> Bool {
+        tracker.setAsideDocumentIDs?.contains(page.documentId) == true
+    }
+
+    var setAsidePageCount: Int { pages.filter(isSetAside).count }
+
+    private var nextDocument: [PaperworkPage] {
+        let through = tracker.classifiedThrough ?? 0
+        guard let first = pages.first(where: { $0.sequence > through && !isSetAside($0) }) else { return [] }
+        return pages.filter { $0.documentId == first.documentId }.sorted { $0.pageIndex < $1.pageIndex }
+    }
+
+    private static func isComplete(_ doc: [PaperworkPage]) -> Bool {
+        guard let first = doc.first else { return false }
+        return doc.enumerated().allSatisfy { index, page in
+            page.pageCount == doc.count && page.pageIndex == index && page.sequence == first.sequence + index
+        }
+    }
+
+    var incompleteScanID: String? {
+        guard !needsReload, stagingCount == 0 else { return nil }
+        let doc = nextDocument
+        return Self.isComplete(doc) ? nil : doc.first?.documentId
+    }
 
     // The old flat queue and global batch defaults have no reliable account. Never load,
     // migrate, display or submit them on the strength of the current sign-in.
@@ -126,6 +154,7 @@ final class PaperworkQueue: ObservableObject {
             lastError = pages.compactMap(\.lastError).first
             let batch = dir.appendingPathComponent("tracker")
             if files.contains(batch) { tracker = try decoder.decode(BatchTracker.self, from: Data(contentsOf: batch)) }
+            sequence = max(sequence, tracker.classifiedThrough ?? 0)
         } catch {
             needsReload = true
             lastError = "Saved scans could not be opened. Unlock the phone and retry."
@@ -141,6 +170,13 @@ final class PaperworkQueue: ObservableObject {
     /// The account comes from opening the scanner, before VisionKit or JPEG encoding can suspend.
     func enqueue(document images: [UIImage], explicitLabel: Bool, account owner: UUID, scannedAt: Date = Date()) async {
         guard !images.isEmpty, accountID == owner, !needsReload else { return }
+        // A later scan can finish writing first. Retain both and wait for every
+        // in-flight write before advancing the batch through their sequence numbers.
+        stagingCount += 1
+        defer {
+            stagingCount -= 1
+            if stagingCount == 0 { kick() }
+        }
         let documentId = UUID().uuidString.lowercased()
         let dir = folder(owner)
         let first = sequence + 1
@@ -165,10 +201,10 @@ final class PaperworkQueue: ObservableObject {
             if let saved { newPages.append(saved) }
         }
         guard accountID == owner, currentAccount() == owner else { return }
-        if newPages.count != images.count { lastError = "Some pages could not be saved. Check storage before scanning again." }
+        sequence = max(sequence, first + images.count - 1)
+        if newPages.count != images.count { lastError = "Scan incomplete. Check storage and rescan the entire document." }
         pages.append(contentsOf: newPages.filter { staged in !pages.contains { $0.id == staged.id } })
         pages.sort { $0.sequence < $1.sequence }
-        kick()
     }
 
     func closeBatch() {
@@ -178,13 +214,25 @@ final class PaperworkQueue: ObservableObject {
         saveTracker(closed, owner: owner)
     }
 
+    /// A page that never reached disk can't be retried. Only an explicit decision can
+    /// pass the gap. Keep every fragment and avoid carrying an uncertain label forward.
+    func setAsideIncompleteScan(_ documentID: String) {
+        guard let owner = accountID, active(owner), incompleteScanID == documentID else { return }
+        var next = tracker
+        next.close()
+        next.setAsideDocumentIDs = (next.setAsideDocumentIDs ?? []).union([documentID])
+        guard saveTracker(next, owner: owner) else { return }
+        lastError = pages.compactMap(\.lastError).first
+        kick()
+    }
+
     // MARK: pipeline
 
     @discardableResult
     func kick() -> Task<Void, Never>? {
         refreshAccount()
         held = shouldHold()
-        guard let owner = accountID, !needsReload, !held, worker == nil, !pages.isEmpty else { return worker }
+        guard let owner = accountID, stagingCount == 0, !needsReload, !held, worker == nil, !pages.isEmpty else { return worker }
         worker = Task {
             await run(owner)
             if !Task.isCancelled { worker = nil }
@@ -193,14 +241,19 @@ final class PaperworkQueue: ObservableObject {
     }
 
     private func run(_ owner: UUID) async {
-        while active(owner), !shouldHold() {
-            // A label governs later documents. Never guess its classification on a failed read.
-            if let first = pages.first(where: { !$0.ocrDone }),
-               !pages.contains(where: { $0.documentId == first.documentId && $0.attempts >= 8 }) {
-                guard await ocrAndClassify(first.documentId, owner: owner) else { break }
+        while active(owner), stagingCount == 0, !shouldHold() {
+            // A crash after any sidecar write but before the atomic tracker write
+            // replays the same document against the last committed batch.
+            let through = tracker.classifiedThrough ?? 0
+            let doc = nextDocument
+            if !doc.isEmpty && !Self.isComplete(doc) {
+                lastError = "Scan incomplete. Saved pages are on hold. Rescan the full document."
+            } else if !doc.isEmpty && !doc.contains(where: { $0.attempts >= 8 }) {
+                guard await ocrAndClassify(doc, owner: owner) else { break }
                 continue
             }
-            guard let next = pages.first(where: { $0.ocrDone && $0.attempts < 8 }),
+            // A gap blocks classification beyond it, not delivery of earlier committed pages.
+            guard let next = pages.first(where: { $0.sequence <= through && $0.ocrDone && $0.attempts < 8 && !isSetAside($0) }),
                   await upload(next, owner: owner) else { break }
         }
         if active(owner) { held = shouldHold() }
@@ -217,8 +270,8 @@ final class PaperworkQueue: ObservableObject {
         return data
     }
 
-    private func ocrAndClassify(_ documentId: String, owner: UUID) async -> Bool {
-        var doc = pages.filter { $0.documentId == documentId }.sorted { $0.pageIndex < $1.pageIndex }
+    private func ocrAndClassify(_ document: [PaperworkPage], owner: UUID) async -> Bool {
+        var doc = document
         for i in doc.indices where !doc[i].ocrDone {
             guard let data = await jpeg(doc[i], owner: owner), let text = await recognize(data) else {
                 return fail(doc[i], owner: owner, read: true)
@@ -232,6 +285,7 @@ final class PaperworkQueue: ObservableObject {
         var next = tracker
         doc = PaperworkRules.classify(document: doc, tracker: &next)
         for p in doc where !save(p, owner: owner) { return false }
+        next.classifiedThrough = doc.last?.sequence
         return saveTracker(next, owner: owner)
     }
 

@@ -131,6 +131,169 @@ final class PaperworkQueueTests: XCTestCase {
         XCTAssertEqual(reopened.uploadedCount, 2)
     }
 
+    func testFailedBatchSaveAfterSidecarsReplaysLabelBeforeFollowingDocumentOnRelaunch() async throws {
+        let q = queue()
+        let label = try await stage(q, label: true)
+        await q.enqueue(document: [image(), image()], explicitLabel: false, account: a)
+        let ids = q.pages.map(\.id)
+        let sidecar = file(label, "json")
+        let tracker = sidecar.deletingLastPathComponent().appendingPathComponent("tracker")
+        // Only the tracker write fails. The real page sidecar can still be replaced atomically.
+        try FileManager.default.createDirectory(at: tracker, withIntermediateDirectories: false)
+        paused = false
+        await q.kick()?.value
+        let saved = try JSONDecoder().decode(PaperworkPage.self, from: Data(contentsOf: sidecar))
+        XCTAssertTrue(saved.ocrDone)
+        XCTAssertTrue(saved.isLabelCard)
+        XCTAssertNil(q.tracker.current)
+        XCTAssertNotNil(q.lastError)
+        XCTAssertTrue(sent.isEmpty)
+        try FileManager.default.removeItem(at: tracker)
+
+        let reopened = queue()
+        await reopened.kick()?.value
+        XCTAssertEqual(sent.map(\.id), ids)
+        XCTAssertEqual(reads, 3)
+        XCTAssertEqual(reopened.tracker.current?.labelPageId, label.id)
+        XCTAssertEqual(reopened.tracker.documentsInBatch, 1)
+        XCTAssertEqual(sent.dropFirst().compactMap { $0.batch?.labelPageId }, [label.id, label.id])
+        XCTAssertEqual(queue().tracker, reopened.tracker)
+    }
+
+    func testInterruptedSidecarsKeepPreviousBatchUntilReplacementLabelCommits() async throws {
+        let q = queue()
+        let previous = try await stage(q, label: true)
+        paused = false
+        await q.kick()?.value
+        paused = true
+        await q.enqueue(document: [image(), image()], explicitLabel: true, account: a)
+        let replacement = try XCTUnwrap(q.pages.first)
+        let second = file(try XCTUnwrap(q.pages.last), "json")
+        let original = try Data(contentsOf: second)
+        await q.enqueue(document: [image(), image()], explicitLabel: false, account: a)
+        try FileManager.default.removeItem(at: second)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: false)
+        paused = false
+        await q.kick()?.value
+        XCTAssertNotNil(q.lastError)
+        XCTAssertEqual(q.pages.map(\.ocrDone), [true, false, false, false])
+        XCTAssertEqual(q.tracker.current?.labelPageId, previous.id)
+        XCTAssertEqual(sent.map(\.id), [previous.id])
+
+        // Restore the old contents that an interrupted atomic write leaves behind.
+        try FileManager.default.removeItem(at: second)
+        try original.write(to: second)
+        let reopened = queue()
+        await reopened.kick()?.value
+        XCTAssertEqual(reopened.tracker.current?.labelPageId, replacement.id)
+        XCTAssertEqual(reopened.tracker.documentsInBatch, 1)
+        XCTAssertEqual(sent.suffix(2).compactMap { $0.batch?.labelPageId }, [replacement.id, replacement.id])
+        XCTAssertEqual(reopened.uploadedCount, 5)
+        XCTAssertEqual(reads, 6)
+    }
+
+    func testInitialJPEGFailureCannotClassifyOrDeliverAPartialScanAfterRelaunch() async throws {
+        let q = queue()
+        let unencodable = UIImage()
+        XCTAssertNil(unencodable.jpegData(compressionQuality: 0.8))
+        await q.enqueue(document: [image(), unencodable, image()], explicitLabel: true, account: a)
+        XCTAssertEqual(q.pages.map(\.pageIndex), [0, 2])
+        XCTAssertNotNil(q.lastError)
+        let ids = q.pages.map(\.id)
+        paused = false
+        await q.kick()?.value
+        let reopened = queue()
+        reopened.retryFailed()
+        await reopened.kick()?.value
+        XCTAssertEqual(reopened.pages.map(\.id), ids)
+        XCTAssertTrue(reopened.pages.allSatisfy { !$0.ocrDone && $0.pageCount == 3 })
+        XCTAssertNotNil(reopened.lastError)
+        XCTAssertNil(reopened.tracker.current)
+        XCTAssertEqual(reads, 0)
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertEqual(reopened.uploadedCount, 0)
+        XCTAssertFalse(reopened.canScan)
+        let incomplete = try XCTUnwrap(reopened.incompleteScanID)
+        reopened.setAsideIncompleteScan(incomplete)
+        await reopened.kick()?.value
+        let rescan = queue()
+        XCTAssertTrue(rescan.canScan)
+        XCTAssertEqual(rescan.setAsidePageCount, 2)
+        await rescan.enqueue(document: [image(), image(), image()], explicitLabel: true, account: a)
+        await rescan.kick()?.value
+        XCTAssertEqual(sent.map(\.pageIndex), [0, 1, 2])
+        XCTAssertFalse(sent.contains { $0.documentId == incomplete })
+        let restored = queue()
+        await restored.kick()?.value
+        XCTAssertEqual(restored.pages.map(\.id), ids)
+        XCTAssertEqual(restored.uploadedCount, 3)
+        XCTAssertEqual(restored.setAsidePageCount, 2)
+        XCTAssertEqual(sent.count, 3)
+    }
+
+    func testMissingFirstSidecarHoldsLaterScanAndCannotPassOnFailedSetAside() async throws {
+        let q = queue()
+        await q.enqueue(document: [image(), image()], explicitLabel: true, account: a)
+        let first = try XCTUnwrap(q.pages.first)
+        await q.enqueue(document: [image(), image()], explicitLabel: false, account: a)
+        // Recreate the disk state after the first page's JPEG write succeeds but its JSON write fails.
+        try FileManager.default.removeItem(at: file(first, "json"))
+        let restored = queue()
+        paused = false
+        await restored.kick()?.value
+        XCTAssertEqual(restored.incompleteScanID, first.documentId)
+        XCTAssertEqual(restored.pendingCount, 3)
+        XCTAssertEqual(reads, 0)
+        XCTAssertTrue(sent.isEmpty)
+
+        let tracker = file(first, "json").deletingLastPathComponent().appendingPathComponent("tracker")
+        try FileManager.default.createDirectory(at: tracker, withIntermediateDirectories: false)
+        restored.setAsideIncompleteScan(first.documentId)
+        XCTAssertEqual(restored.setAsidePageCount, 0)
+        XCTAssertFalse(restored.canScan)
+        try FileManager.default.removeItem(at: tracker)
+        let retry = queue()
+        retry.setAsideIncompleteScan(first.documentId)
+        await retry.kick()?.value
+        XCTAssertEqual(sent.map(\.pageIndex), [0, 1])
+        XCTAssertTrue(sent.allSatisfy { $0.documentId != first.documentId && $0.batch == nil })
+        XCTAssertEqual(retry.setAsidePageCount, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file(first, "jpg").path))
+    }
+
+    func testFailedDocumentCommitRetriesOnceWithPreviousBatchAndPartlyDeliveredPages() async throws {
+        let q = queue { page, _ in
+            if page.pageIndex == 1 { throw URLError(.notConnectedToInternet) }
+            return self.receipt(page)
+        }
+        let label = try await stage(q, label: true)
+        paused = false
+        await q.kick()?.value
+        let tracker = file(label, "json").deletingLastPathComponent().appendingPathComponent("tracker")
+        let previous = try Data(contentsOf: tracker)
+        try FileManager.default.removeItem(at: tracker)
+        try FileManager.default.createDirectory(at: tracker, withIntermediateDirectories: false)
+        await q.enqueue(document: [image(), image()], explicitLabel: false, account: a)
+        await q.kick()?.value
+        XCTAssertEqual(q.tracker.documentsInBatch, 0)
+        XCTAssertTrue(q.pages.allSatisfy(\.ocrDone))
+        XCTAssertEqual(sent.map(\.id), [label.id])
+        try FileManager.default.removeItem(at: tracker)
+        try previous.write(to: tracker)
+        await q.kick()?.value
+        XCTAssertEqual(q.tracker.documentsInBatch, 1)
+        XCTAssertEqual(q.pendingCount, 1)
+
+        let reopened = queue()
+        await reopened.kick()?.value
+        XCTAssertEqual(sent.map(\.pageIndex), [0, 0, 1, 1])
+        XCTAssertEqual(sent.dropFirst().compactMap { $0.batch?.labelPageId }, Array(repeating: label.id, count: 3))
+        XCTAssertEqual(reads, 3)
+        XCTAssertEqual(reopened.uploadedCount, 3)
+        XCTAssertEqual(reopened.tracker.documentsInBatch, 1)
+        XCTAssertNil(reopened.incompleteScanID)
+    }
+
     func testReceiptCheckpointFailureRecoversWithOneReadAfterUnlock() async throws {
         let q = queue { page, _ in
             let folder = self.file(page, "json").deletingLastPathComponent()
