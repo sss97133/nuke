@@ -109,7 +109,24 @@
 .sale-capture__out td { color: var(--text-secondary); }
 
 /* market_house_capture(): one row per measured house above the map. */
-.house-capture { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; }
-.house-capture__row { display: inline-flex; gap: 6px; white-space: nowrap; }
-.house-capture__house { font-weight: 600; }
-.house-capture__n { font-variant-numeric: tabular-nums; }
+.house-capture.k-caption { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 14px; padding: 0;
+  min-height: 44px; background: transparent; border: 0; cursor: pointer; text-align: left; font-variant-numeric: tabular-nums; }
+.house-capture__action { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.house-capture__row { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; }
+.house-capture__house { font-weight: 600; color: var(--text); }
+.house-proof { box-sizing: border-box; width: min(520px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 32px);
+  margin: auto; padding: 0 16px 14px; overflow-y: auto; overscroll-behavior: contain; background: var(--surface);
+  color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.house-proof::backdrop { background: var(--overlay-bg, rgba(0,0,0,0.45)); }
+.house-proof header { display: flex; justify-content: space-between; align-items: center; gap: 8px; position: sticky;
+  top: 0; background: var(--surface); border-bottom: 1px solid var(--border); }
+.house-proof header button { min-height: 44px; min-width: 44px; border: 0; background: transparent; color: var(--accent); cursor: pointer; }
+.house-proof h2, .house-proof h3, .house-proof p, .house-proof dd { margin: 0; }
+.house-proof__row { display: grid; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.house-proof__row dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 4px 0; font-variant-numeric: tabular-nums; }
+.house-proof__row dd { text-align: right; }
+.house-proof > p { padding-top: 12px; }
+@media (max-width: 375px) {
+  .house-proof__row dl { grid-template-columns: 1fr; }
+  .house-proof__row dd { text-align: left; }
+}

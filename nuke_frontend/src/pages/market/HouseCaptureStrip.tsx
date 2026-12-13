@@ -1,12 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { supabase } from '../../lib/supabase';
 
-/**
- * One row per measured auction house above the market map (market_house_capture(), 20261210071100): the share of the
- * house's sales the ledger holds in each 12-month window, how many sales landed in the last 24 hours and when the newest
- * one closed. It replaces the all-time "priced sales mapped of confirmed sales" sentence: the map's color reads the two
- * windows, so the header says how much of each house those windows hold.
- */
 export interface HouseCaptureRow {
   house: string;
   capture_basis: string | null;
@@ -47,31 +42,67 @@ export function nextSaleText(r: Pick<HouseCaptureRow, 'next_sale_on'>): string |
   return `next ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}`;
 }
 
-/** The capture words for one house: both windows when measured, or why not. */
+/** The SQL reader supplies both shares. Never calculate a market share from the house rows. */
+const unit = (r: HouseCaptureRow) =>
+  r.capture_basis === 'sold' ? 'reported sales' : r.capture_basis === 'held' ? 'listed lots' : null;
+
 export function captureText(r: HouseCaptureRow): string {
-  const now = pctHeld(r.capture_12m);
+  const current = pctHeld(r.capture_12m);
   const before = pctHeld(r.capture_prior_12m);
-  if (!r.capture_basis || (now == null && before == null)) return 'capture not measured';
-  return `${before ?? '?'} → ${now ?? '?'} held`;
+  if (!unit(r) || (current == null && before == null)) return 'coverage unknown';
+  return `${before ?? '—'} → ${current ?? '—'} of ${unit(r)}`;
 }
 
-/** What the capture figure counts, for its title: the rule and the rows behind it. */
+export function windowText(n: number | null, total: number | null, ratio: number | null) {
+  if (total == null || total <= 0 || n == null) return 'Unavailable';
+  return `${fmt(n)} of ${fmt(total)}${ratio == null ? '' : ' · ' + pctHeld(ratio)}`;
+}
+
+function rosterDate(iso: string | null) {
+  if (!iso || !Number.isFinite(Date.parse(iso))) return null;
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+
+function activity(r: HouseCaptureRow, now: number) {
+  return [
+    r.sold_24h == null ? '24 h sales unknown' : `${fmt(r.sold_24h)} sold in 24 h`,
+    r.newest_sale_at ? 'newest ' + sinceText(r.newest_sale_at, now) : 'no sale seen in 45 d',
+  ].join(' · ');
+}
+
 export function captureRule(r: HouseCaptureRow): string {
-  if (!r.capture_basis) return `${r.house}: no dated roster to measure against, so its sales are left out of the color.${r.next_sale_on ? ` Next sale on its roster: ${r.next_sale ?? 'unnamed'}, ${r.next_sale_on}.` : ''}`;
+  if (!unit(r)) return 'No comparable roster available. Excluded from the map color.';
   const basis = r.capture_basis === 'sold'
-    ? 'sold lots we hold as sales / sold lots the house states, per auction'
-    : 'lots we hold / lots on the house roster, per calendar month';
-  const counts = [
-    r.expected_prior_12m != null ? `12 months before: ${fmt(r.captured_prior_12m ?? 0)} of ${fmt(r.expected_prior_12m)}` : null,
-    r.expected_12m != null ? `last 12 months: ${fmt(r.captured_12m ?? 0)} of ${fmt(r.expected_12m)}` : null,
-  ].filter(Boolean).join('; ');
-  const series = r.series != null ? ` ${fmt(r.series_passing ?? 0)} of ${fmt(r.series)} sale series held at 80%+ in both windows count in the color.` : '';
-  const settling = r.series_settling ? ` ${fmt(r.series_settling)} sale series not settled yet (closed in the last 30 days, lots still landing).` : '';
-  const next = r.next_sale_on ? ` Next sale on its roster: ${r.next_sale ?? 'unnamed'}, ${r.next_sale_on}.` : '';
-  return `${r.house}: ${basis}. ${counts}.${series}${settling}${next}`;
+    ? 'Sales recorded by Nuke out of sales reported by the house.'
+    : 'Lots with a Nuke vehicle record out of lots on the monthly roster.';
+  const series = r.series && r.series_passing != null
+    ? ` ${fmt(r.series_passing)} of ${fmt(r.series)} series ${r.series_passing === 1 ? 'qualifies' : 'qualify'} for the map color.` : '';
+  const settling = r.series_settling ? ` ${fmt(r.series_settling)} still settling.` : '';
+  return basis + series + settling;
+}
+
+function HouseDetail({ row: r, now }: { row: HouseCaptureRow; now: number }) {
+  const asOf = rosterDate(r.as_of);
+  return (
+    <section className="house-proof__row">
+      <h3 className="k-measure">{r.house}</h3>
+      <p className="k-caption">{captureRule(r)}</p>
+      {unit(r) && (
+        <dl className="k-body">
+          <dt>Last 365 days</dt>
+          <dd>{windowText(r.captured_12m, r.expected_12m, r.capture_12m)}</dd>
+          <dt>Prior 365 days</dt>
+          <dd>{windowText(r.captured_prior_12m, r.expected_prior_12m, r.capture_prior_12m)}</dd>
+        </dl>
+      )}
+      <p className="k-caption">{activity(r, now)}{asOf && ` · Roster updated ${asOf} UTC`}</p>
+      {nextSaleText(r) && <p className="k-caption">Next on roster · {r.next_sale && r.next_sale + ' · '}{r.next_sale_on}</p>}
+    </section>
+  );
 }
 
 export function HouseCaptureStrip({ compact = false, now = Date.now(), fallback = null }: { compact?: boolean; now?: number; fallback?: React.ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
   const [rows, setRows] = useState<HouseCaptureRow[] | null>(null);
   useEffect(() => {
     let live = true;
@@ -82,16 +113,30 @@ export function HouseCaptureStrip({ compact = false, now = Date.now(), fallback 
   // Until the reader answers (or where it cannot), the caption it replaces stands.
   if (!rows?.length) return <>{fallback}</>;
   return (
-    <span className="house-capture" aria-label="Capture by auction house">
-      {rows.map((r) => (
-        <span key={r.house} className="house-capture__row" title={captureRule(r)}>
-          <span className="house-capture__house">{r.house}</span>
-          <span className="house-capture__n">{captureText(r)}</span>
-          {!compact && <span className="house-capture__n">{fmt(Number(r.sold_24h ?? 0))} sold 24 h</span>}
-          {!compact && <span className="house-capture__n">newest {sinceText(r.newest_sale_at, now)}</span>}
-          {!compact && nextSaleText(r) && <span className="house-capture__n">{nextSaleText(r)}</span>}
-        </span>
-      ))}
-    </span>
+    <>
+      <button type="button" className="house-capture k-caption" aria-haspopup="dialog"
+        title="Compare auction house coverage" onClick={() => dialog.current?.showModal()}>
+        <span className="house-capture__action">Coverage{compact && ` · ${fmt(rows.length)} ${rows.length === 1 ? 'house' : 'houses'}`} ›</span>
+        {!compact && rows.map(r => (
+          <span key={r.house} className="house-capture__row">
+            <span className="house-capture__house">{r.house}</span>
+            <span>{captureText(r)}</span>
+            <span>{activity(r, now)}</span>
+            {nextSaleText(r) && <span>{nextSaleText(r)}</span>}
+          </span>
+        ))}
+      </button>
+      {createPortal(
+        <dialog ref={dialog} className="house-proof" aria-label="Auction house coverage">
+          <header>
+            <h2 className="k-measure">Auction house coverage</h2>
+            <button type="button" className="k-body" onClick={() => dialog.current?.close()}>Done</button>
+          </header>
+          {rows.map(r => <HouseDetail key={r.house} row={r} now={now} />)}
+          <p className="k-caption">Map color requires measured results and at least 80% coverage in both periods for each series.
+            The 24-hour count uses public sales recorded here. Total market size is unknown.</p>
+        </dialog>, document.body,
+      )}
+    </>
   );
 }
