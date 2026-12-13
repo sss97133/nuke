@@ -127,24 +127,4 @@ CREATE OR REPLACE TRIGGER capture_upload_appearance
   FOR EACH ROW EXECUTE FUNCTION public.capture_upload_appearance();
 COMMIT;
 
--- Qualify one bounded recent page of the operational status projection through
--- the same trigger. No change to a source image, its analysis, progress or clocks.
--- A second deploy of this migration must not turn into a moving backfill.
-BEGIN;
-SET LOCAL statement_timeout = '9s';
-SET LOCAL lock_timeout = '1s';
-DO $page$
-DECLARE r record;
-BEGIN
-  FOR r IN
-    SELECT image_id FROM (
-      SELECT image_id, created_at FROM public.capture_upload_status
-       WHERE created_at >= timestamptz '2026-12-08 15:03:51+00' AND created_at < timestamptz '2026-12-13 03:20:00+00'
-       ORDER BY created_at DESC, image_id LIMIT 400
-    ) page ORDER BY created_at, image_id
-  LOOP
-    UPDATE public.capture_upload_status s SET appearance_basis = 'assess'
-      WHERE s.image_id = r.image_id AND s.appearance_id IS NULL AND s.appearance_basis IS NULL;
-  END LOOP;
-END $page$;
-COMMIT;
+-- The separately committed bounded assessment now runs in 20261213043410_capture_appearance_pages.sql.
