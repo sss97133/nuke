@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The reader's gate is tested against a recording supabase double; everything else is pure shaping over synthetic rows.
-const fixture = vi.hoisted(() => ({ reads: [] as Array<{ table: string; calls: Array<[string, unknown[]]> }>, parent: null as unknown, lots: [] as unknown[], bidPages: [] as unknown[][], bidError: false }));
+const fixture = vi.hoisted(() => ({ reads: [] as Array<{ table: string; calls: Array<[string, unknown[]]> }>, parent: null as unknown, lots: [] as unknown[], bidPages: [] as unknown[][], bidError: false, episodes: [] as unknown[], catalog: [] as unknown[], failed: '' }));
 vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({}) }));
 vi.mock('../../lib/supabase', () => ({
   supabase: {
@@ -11,6 +11,8 @@ vi.mock('../../lib/supabase', () => ({
       const q: Record<string, (...args: unknown[]) => unknown> = {
         then: (fn: unknown) => Promise.resolve(table === 'vehicles' ? { data: fixture.parent, error: null }
           : table === 'auction_events_canonical' ? { data: fixture.lots, error: null }
+          : table === 'vehicle_events' || table === 'bat_listings'
+            ? { data: table === 'vehicle_events' ? fixture.episodes : fixture.catalog, error: fixture.failed === table ? new Error('unavailable') : null }
           : table === 'auction_comments' ? { data: fixture.bidPages.shift() ?? [], error: fixture.bidError ? new Error('read failed') : null, count: 0 }
           : { data: [], error: null, count: 0 })
           .then(fn as (v: unknown) => unknown),
@@ -264,4 +266,97 @@ it('refuses duplicate episode ownership and failures instead of returning partia
   expect(fixture.reads.map(r => r.table)).toEqual(['vehicles', 'auction_events_canonical']);
   fixture.lots = [lot()]; fixture.bidError = true;
   await expect(readBidBook(VEHICLE, URL)).rejects.toThrow('could not be read completely');
+});
+
+describe('same-lot listing evidence', () => {
+  const close = '2025-12-10T20:12:10Z';
+  const base = lot({ outcome: 'bid_to', auction_end_date: close, canonical_listing_url: URL,
+    currency_code: 'USD', hammer_price: null, high_bid: 19500 });
+  const ended = { source_url: URL + '/', ended_at: close, event_type: 'auction', event_status: 'ended' };
+  const page = { ...ended, currency_code: 'USD', sale_outcome: 'sold', final_price: 22000,
+    sale_outcome_evidence: 'Listing page fetched: Sold for USD $22,000 (snapshot 2026-11-03)' };
+  const catalog = { bat_listing_url: URL + '/', raw_url: URL + '/', closed: String(Date.parse(close) / 1000),
+    listing_status: 'sold', active: 'false', ccy: 'USD', bid: '19500', sync: 'bat-closed-lots-sync:1.3.0',
+    report: 'Sold for USD $22,000 <span> on 12/10/2025 </span>', scraped_at: '2025-12-12T10:00:00Z' };
+  const read = () => readOrderBook(VEHICLE, LOT);
+  beforeEach(() => {
+    fixture.parent = { id: VEHICLE, listing_url: URL + '-relisted' };
+    fixture.lots = [base];
+    fixture.episodes = [page];
+    fixture.catalog = [{ listing_status: 'ended', scraped_at: '2026-01-30T00:00:00Z' }];
+    fixture.failed = '';
+  });
+
+  it('keeps the bid and cites the matching snapshot without a win, even on a relisted car', async () => {
+    const result = await read();
+    expect(result?.listingSale).toEqual({ amount: 22000, source: 'listing snapshot', observedDay: '2026-11-03' });
+    expect(result?.lot).toEqual(base);
+    expect(fixture.reads.find(r => r.table === 'vehicle_events')?.calls).toEqual(expect.arrayContaining([
+      ['eq', ['vehicle_id', VEHICLE]], ['eq', ['source_platform', 'bat']], ['in', ['source_url', [URL, URL + '/']]], ['limit', [2]],
+    ]));
+    expect(fixture.reads.find(r => r.table === 'bat_listings')?.calls).toContainEqual(['in', ['bat_listing_url', [URL, URL + '/']]]);
+  });
+
+  it('needs a sale witness even at the exact same amount', async () => {
+    fixture.lots = [{ ...base, high_bid: 22000 }];
+    expect((await read())?.listingSale?.amount).toBe(22000);
+    fixture.episodes = [{ ...page, sale_outcome_evidence: null }];
+    expect((await read())?.listingSale).toBeNull();
+  });
+
+  it('shows the closed catalog report beside a reserve miss, independently of the polluted scalar', async () => {
+    fixture.episodes = [ended];
+    fixture.lots = [{ ...base, outcome: 'reserve_not_met', currency_code: null }];
+    fixture.catalog = [{ ...catalog, sale_price: 19500 }];
+    const result = await read();
+    expect(result?.listingSale).toEqual({ amount: 22000, source: 'catalog', observedDay: '2025-12-12' });
+    expect(result?.lot).toMatchObject({ outcome: 'reserve_not_met', high_bid: 19500, winning_bid: null });
+    expect(fixture.reads.find(r => r.table === 'bat_listings')?.calls[0][1][0]).not.toContain('sale_price');
+  });
+
+  it.each([{ outcome: 'cancelled' }, { outcome: 'live' }, { outcome: 'sold' }, { outcome: 'no_sale' },
+    { source: 'mecum' }, { currency_code: 'CAD' }, { winning_bid: 22000 }, { hammer_price: 19500 },
+    { canonical_listing_url: URL + '-2' }, { price_basis_conflict: true }])('skips unsupported lot %j', async patch => {
+    fixture.lots = [{ ...base, ...patch }];
+    expect((await read())?.listingSale).toBeNull();
+    expect(fixture.reads.some(r => r.table === 'bat_listings')).toBe(false);
+  });
+
+  it.each([{ source_url: URL + '-2' }, { event_status: 'withdrawn' }, { ended_at: '2025-12-10T20:12:11Z' },
+    { identity_check: 'mismatch' }, { sale_truth_role: 'duplicate' }, { source_suspect: ['vehicle_id'] },
+    { currency_code: 'EUR' }, { final_price: 19500 }, { sale_outcome: 'no_sale' },
+    { sale_outcome_evidence: 'Listing page fetched: Sold for USD $22,000 (snapshot 2025-12-09)' },
+    { sale_outcome_evidence: 'Seller: Sold for USD $22,000 (snapshot 2026-11-03)' }])('withholds on episode %j', async patch => {
+    fixture.episodes = [{ ...page, ...patch }];
+    expect((await read())?.listingSale).toBeNull();
+  });
+
+  it.each([{ raw_url: URL + '-2' }, { closed: '1' }, { ccy: 'EUR' }, { bid: '19501' }, { active: 'true' },
+    { report: 'Bid to USD $19,500 <span> on 12/10/2025 </span>' }, { report: null },
+    { report: 'Sold for USD $2,2000 <span> on 12/10/2025 </span>' },
+    { scraped_at: '2025-12-09T10:00:00Z' }])('rejects unqualified catalog %j', async patch => {
+    fixture.catalog = [{ ...catalog, ...patch }];
+    fixture.episodes = [ended];
+    expect((await read())?.listingSale).toBeNull();
+  });
+
+  it('refuses rival prices and duplicate evidence, even where one row looks decisive', async () => {
+    fixture.catalog = [{ ...catalog, report: catalog.report.replace('22,000', '23,000') }];
+    expect((await read())?.listingSale).toBeNull();
+    fixture.catalog = [catalog, catalog];
+    expect((await read())?.listingSale).toBeNull();
+    fixture.catalog = [catalog];
+    fixture.episodes = [page, ended];
+    expect((await read())?.listingSale).toBeNull();
+    fixture.episodes = [page];
+    fixture.lots = [base, { ...base, id: ID_B, source_url: URL + '?ref=replay' }];
+    expect((await read())?.listingSale).toBeNull();
+    fixture.lots = [base, { ...base, id: ID_B, source_url: URL + '/' }];
+    expect((await read())?.listingSale).toBeNull();
+  });
+
+  it.each(['bat_listings', 'vehicle_events'])('retains the auction alone if %s fails', async table => {
+    fixture.failed = table;
+    expect(await read()).toMatchObject({ listingSale: null, lot: { outcome: 'bid_to', high_bid: 19500 } });
+  });
 });

@@ -6,6 +6,7 @@ import { supabase } from '../../lib/supabase';
 //   vehicles            public parent gate (is_public, not deleted, not a non-vehicle item); nothing else is read
 //                       without it, because auction_comments keeps a legacy broad public policy.
 //   auction_events      the vehicle's BaT lots (grain: one lot); counts and outcome as of the lot's last source read.
+//   vehicle_events and bat_listings   optional matching publisher result, separate from auction bidding.
 //   auction_comments    the rows keyed to the chosen lot (auction_event_id), posted_at = event clock,
 //                       created_at = ingest clock; plus a count of rows on the lot URL that carry no lot key.
 //   external_identities the identities the bids are keyed to (handle only: BaT handles are public).
@@ -47,6 +48,10 @@ export interface LotRow {
   auction_end_date: string | null;
   high_bid: number | null;
   winning_bid: number | null;
+  canonical_listing_url?: string | null;
+  currency_code?: string | null;
+  hammer_price?: number | null;
+  price_basis_conflict?: unknown;
   total_bids: number | null;
   seller_name: string | null;
   seller_external_identity_id: string | null;
@@ -90,6 +95,7 @@ export interface OrderBookRead {
   lots: LotRow[];
   /** The lot this read is about; null when the vehicle has no BaT lot. */
   lot: LotRow | null;
+  listingSale?: ListingSale | null;
   /** Every row keyed to the lot, in or out of its window. */
   comments: CommentRow[];
   /** Rows on this vehicle with the lot's URL that carry no lot key. */
@@ -143,6 +149,72 @@ export function chooseLot(lots: LotRow[], listingUrl: string | null, lotId: stri
   return current ?? lots[0] ?? null;
 }
 
+// A listing can report a sale even when the auction closed below reserve.
+// Keep this out of winning_bid, the bid path and completed-auction admission.
+type ListingSale = { amount: number; source: 'listing snapshot' | 'catalog'; observedDay: string };
+
+async function readListingSale(vehicleId: string, lot: LotRow, lots: LotRow[], signal: AbortSignal): Promise<ListingSale | null> {
+  const close = Date.parse(lot.auction_end_date ?? '');
+  const url = trimUrl(lot.source_url);
+  if (lot.source !== 'bat' || !['bid_to', 'reserve_not_met'].includes(lot.outcome ?? '')
+    || !/^https:\/\/bringatrailer\.com\/listing\/[a-z0-9-]+\/?$/.test(lot.source_url)
+    || lot.canonical_listing_url !== url || lots.length >= 50
+    || lots.filter(l => l.canonical_listing_url === url || trimUrl(l.source_url ?? '') === url).length !== 1
+    || !(close > 0 && close < Date.now()) || !(Number(lot.high_bid) > 0)
+    || lot.winning_bid !== null || lot.hammer_price !== null || lot.price_basis_conflict != null
+    || (lot.currency_code != null && lot.currency_code !== 'USD')) return null;
+
+  const urls = [url, url + '/'];
+  const [episodes, catalog] = await Promise.all([
+    supabase.from('vehicle_events')
+      .select('source_url,ended_at,event_type,event_status,currency_code,final_price,sale_outcome,sale_outcome_evidence,sale_truth_role,identity_check,source_suspect')
+      .eq('vehicle_id', vehicleId).eq('source_platform', 'bat').in('source_url', urls).limit(2).abortSignal(signal),
+    // Project only the public catalog fields. The legacy sale_price copied current_bid.
+    supabase.from('bat_listings')
+      .select('bat_listing_url,listing_status,scraped_at,report:raw_data->>sold_text,ccy:raw_data->>currency,raw_url:raw_data->>url,closed:raw_data->>timestamp_end,bid:raw_data->>current_bid,active:raw_data->>active,sync:raw_data->>sync')
+      .in('bat_listing_url', urls).limit(2).abortSignal(signal),
+  ]);
+  if (episodes.error || catalog.error || episodes.data?.length !== 1 || !catalog.data || catalog.data.length > 1) return null;
+  const e = episodes.data[0], row = catalog.data[0];
+  if (!urls.includes(e.source_url) || Date.parse(e.ended_at) !== close || e.event_type !== 'auction'
+    || !['ended', 'sold'].includes(e.event_status) || e.sale_truth_role === 'duplicate'
+    || e.identity_check === 'mismatch' || e.source_suspect?.length
+    || (e.currency_code != null && e.currency_code !== 'USD')) return null;
+
+  const quote = /^Listing page fetched: Sold for USD \$([\d,]+) \(snapshot (\d{4}-\d\d-\d\d)\)$/.exec(e.sale_outcome_evidence ?? '');
+  const notice = /^Sold for USD \$([\d,]+) <span> on \d{1,2}\/\d{1,2}\/\d{4} <\/span>$/.exec(row?.report ?? '');
+  const digits = quote?.[1] ?? notice?.[1];
+  const amount = Number(digits?.replaceAll(',', ''));
+  if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 999_999_999 || amount.toLocaleString('en-US') !== digits) return null;
+
+  // Require the typed sale and the entire publisher quote to agree. A dated
+  // snapshot is a knowledge clock only, never the day of a transaction.
+  const snapshot = quote?.[2];
+  if (snapshot) {
+    const day = Date.parse(snapshot);
+    if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== snapshot
+      || day <= close || day > Date.now() || e.sale_outcome !== 'sold'
+      || e.currency_code !== 'USD' || e.final_price !== amount) return null;
+  } else if (e.sale_outcome != null || e.sale_outcome_evidence != null || e.final_price != null || e.event_status !== 'ended') {
+    return null;
+  }
+
+  if (notice) {
+    const captured = Date.parse(row.scraped_at);
+    if (notice[1] !== digits || row.listing_status !== 'sold' || row.ccy !== 'USD'
+      || row.active !== 'false' || !/^bat-closed-lots-sync:\d+\.\d+\.\d+$/.test(row.sync ?? '')
+      || !urls.includes(row.bat_listing_url) || row.raw_url !== row.bat_listing_url
+      || row.closed !== String(close / 1000) || row.bid !== String(lot.high_bid)
+      || !(captured > close && captured <= Date.now())) return null;
+    return { amount, source: 'catalog', observedDay: new Date(captured).toISOString().slice(0, 10) };
+  }
+  // An older, unqualified "ended" record adds no result. Never look past
+  // conflicting, newer or unrecognized catalog evidence.
+  if (!snapshot || (row && (row.report != null || row.listing_status !== 'ended'
+    || !(Date.parse(row.scraped_at) < Date.parse(snapshot))))) return null;
+  return { amount, source: 'listing snapshot', observedDay: snapshot };
+}
+
 async function readBook(vehicleId: string, lotId: string | null, signal?: AbortSignal,
   bidProjection?: { sourceUrl: string }): Promise<OrderBookRead | null> {
   if (!UUID_RE.test(vehicleId)) return null;
@@ -158,11 +230,13 @@ async function readBook(vehicleId: string, lotId: string | null, signal?: AbortS
   if (bidProjection && (!BAT_LOT_URL.test(bidProjection.sourceUrl)
     || trimUrl(vehicle.listing_url ?? '') !== trimUrl(bidProjection.sourceUrl))) return null;
 
-  const lotsRes = await supabase.from('auction_events_canonical').select(LOT_SELECT)
+  const lotsRes = await supabase.from('auction_events_canonical').select(bidProjection ? LOT_SELECT
+    : LOT_SELECT + ',canonical_listing_url,currency_code,hammer_price,price_basis_conflict')
     .eq('vehicle_id', vehicleId).in('source', ['bat', 'bringatrailer'])
     .order('auction_end_date', { ascending: false, nullsFirst: false }).limit(50).abortSignal(abort);
   if (lotsRes.error || !Array.isArray(lotsRes.data)) throw unreadable();
-  const lots = (lotsRes.data as unknown as LotRow[]).filter((l) => BAT_LOT_URL.test(l.source_url ?? ''));
+  const candidates = lotsRes.data as unknown as LotRow[];
+  const lots = candidates.filter((l) => BAT_LOT_URL.test(l.source_url ?? ''));
   const matches = bidProjection ? lots.filter(l => trimUrl(l.source_url) === trimUrl(bidProjection.sourceUrl)) : [];
   // A board reading is about the selected listing, never a fallback to another episode.
   if (bidProjection && matches.length !== 1) return null;
@@ -171,7 +245,7 @@ async function readBook(vehicleId: string, lotId: string | null, signal?: AbortS
   if (!lot) return { vehicle, lots, lot: null, comments: [], unkeyedOnUrl: 0, frames: [], identities: {}, readAt: readAt() };
 
   const url = trimUrl(lot.source_url);
-  const [comments, unkeyed, frames] = await Promise.all([
+  const [comments, unkeyed, frames, listingSale] = await Promise.all([
     readAll<CommentRow>((after) => {
       let q = supabase.from('auction_comments').select(`${bidProjection ? COMMENT_SELECT.replace(',comment_text', '') : COMMENT_SELECT},canonical:auction_events_canonical(id)`).or('auction_event_id.is.null,canonical.not.is.null')
         .eq('auction_event_id', lot.id).eq('vehicle_id', vehicleId)
@@ -191,6 +265,7 @@ async function readBook(vehicleId: string, lotId: string | null, signal?: AbortS
       if (after) q = q.gt('id', after);
       return q;
     }),
+    bidProjection ? null : readListingSale(vehicleId, lot, candidates, abort).catch(() => null),
   ]);
   if (unkeyed.error || typeof unkeyed.count !== 'number') throw unreadable();
 
@@ -210,6 +285,7 @@ async function readBook(vehicleId: string, lotId: string | null, signal?: AbortS
     vehicle,
     lots,
     lot,
+    listingSale,
     comments: comments.map((row) => {
       const copy: CommentRow & { vehicles?: unknown } = { ...row };
       delete copy.vehicles; // the public-parent join, not part of the row

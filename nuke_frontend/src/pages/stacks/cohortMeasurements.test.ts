@@ -80,3 +80,13 @@ it('the profile default compares within the advisor model-year band (vehicle yea
   expect(all.result.eligibleLots).toBe(5);expect(band.result.eligibleLots).toBe(4);
   expect(band.result.groups.flatMap(g => g.lotIds)).not.toContain('lot-6');
 });
+
+it('explains a separate listing sale without ranking it as a winning bid', () => {
+  const { dataset, read } = fixture();
+  Object.assign(read.lot!, { outcome: 'bid_to', winning_bid: null });
+  read.listingSale = { amount: 22000, source: 'listing snapshot', observedDay: '2026-11-03' };
+  const result = cohortReadings(dataset, read, 'model', 'typical');
+  expect(result.reading).toBeNull();
+  expect(result.admissionFailure).toContain('no recorded winning bid');
+  expect(result.result.rankValues).toHaveLength(5);
+});
