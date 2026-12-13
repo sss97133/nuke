@@ -84,3 +84,20 @@ it('binds an ended bid to its price owner, lot and calendar day and shares the r
     vi.unstubAllGlobals();
   }
 });
+
+it('dates the specific Cars & Bids sale without claiming it is the latest transaction', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const sale = readPrice('Last recorded sale', 'sold');
+  const claim = { ...sale, source: { ...sale.source, url: 'https://carsandbids.com/auctions/3abcdefg/truck' } };
+  const props = { vehicleId: fact.vehicle_id, label: 'Last recorded sale', format: String, extra: null };
+  try {
+    await act(async () => root.render(<HeaderPriceClaim {...props} claim={claim} />));
+    expect(host.textContent).toContain('Sold Dec 7, 2026');
+    expect(host.textContent).not.toContain('Last recorded sale');
+    await act(async () => root.render(<HeaderPriceClaim {...props} claim={{ ...claim, priceEvent: undefined }} />));
+    expect(host.textContent).toContain('Recorded sale');
+    expect(host.textContent).not.toContain('Dec 7');
+  } finally { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});

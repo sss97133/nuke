@@ -1,5 +1,6 @@
 import React from 'react';
 import { ClaimView, Text } from '../../kit';
+import { day } from '../../kit/format';
 import type { Claim } from '../../kit';
 import { currentBidEvidenceAmount, endedCurrency, isEndedBatBid } from './auctionEvidenceDisplay';
 import { useVehiclePriceFacts } from './hooks/useVehiclePriceFacts';
@@ -18,6 +19,14 @@ export function HeaderPriceClaim({ vehicleId, ...props }: Props) {
   if (claim.priceEvent?.kind === 'bid' && claim.source.kind === 'listing'
       && /^https:\/\/bringatrailer\.com\/listing\/[a-z0-9-]+\/?$/.test(claim.source.url ?? '')) {
     return <EndedPrice vehicleId={vehicleId} {...props} />;
+  }
+  // The vehicle projection can still describe a previous C&B lot. Its
+  // dated source is real, but it does not establish order across sales.
+  if (props.label === 'Last recorded sale' && claim.source.kind === 'listing' &&
+      /^https:\/\/carsandbids\.com\/auctions\/[a-zA-Z0-9]+\/[a-zA-Z0-9-]+\/?$/.test(claim.source.url ?? '')) {
+    const on = claim.priceEvent?.kind === 'sold' ? claim.priceEvent.on : null;
+    const label = on && day(on) !== 'unknown date' ? 'Sold ' + day(on) : 'Recorded sale';
+    return <ClaimView {...props} label={label} role="measure" />;
   }
   return <ClaimView {...props} role="measure" />;
 }

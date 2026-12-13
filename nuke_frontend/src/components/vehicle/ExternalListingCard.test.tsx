@@ -209,3 +209,24 @@ it('prefers the canonical price currency and preserves the explicit legacy curre
   expect(container.textContent).toContain('€75,000');
   expect(container.textContent).not.toContain('currency unrecorded');
 });
+
+it('shows a Cars & Bids close once per lot even when two sales have the same amount', async () => {
+  const close = { source_platform: 'cars_and_bids', source_url: 'https://carsandbids.com/auctions/3abcdefg/truck',
+    event_status: 'sold', current_price: '7350.00', final_price: 7350, metadata: {} };
+  fixture.rows = [listing(close), listing({ ...close, id: 'old', currency_code: 'USD',
+    source_url: 'https://carsandbids.com/auctions/3mnopqrs/truck' })];
+  await render();
+  expect(container.textContent?.match(/7,350/g)).toHaveLength(2);
+  expect(container.textContent).toContain('7,350 (currency unrecorded)');
+  expect(container.textContent).toContain('$7,350');
+  expect(container.textContent).not.toContain('Current Bid');
+  expect(container.querySelectorAll('a')).toHaveLength(2);
+});
+
+it('preserves different amounts on a Cars & Bids result', async () => {
+  fixture.rows = [listing({ source_platform: 'cars_and_bids', currency_code: 'USD', event_status: 'sold',
+    current_price: 6800, final_price: 7350 })];
+  await render();
+  expect(container.textContent).toContain('$6,800');
+  expect(container.textContent).toContain('$7,350');
+});
