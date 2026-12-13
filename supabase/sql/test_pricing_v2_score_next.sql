@@ -19,10 +19,10 @@ CREATE TABLE public.vehicles (
   deleted_at timestamptz, is_for_sale boolean DEFAULT true, sale_status text
 );
 CREATE TABLE public.nuke_estimates_v2 (
-  vehicle_id uuid, run_id text, computed_at timestamptz, PRIMARY KEY (vehicle_id, run_id)
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE CASCADE, run_id text, computed_at timestamptz, PRIMARY KEY (vehicle_id, run_id)
 );
 CREATE TABLE public.pricing_v2_skips (
-  vehicle_id uuid, run_id text, skipped_at timestamptz DEFAULT now(), PRIMARY KEY (vehicle_id, run_id)
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE CASCADE, run_id text, skipped_at timestamptz DEFAULT now(), PRIMARY KEY (vehicle_id, run_id)
 );
 CREATE TEMP TABLE calls (ids uuid[]);
 CREATE FUNCTION pg_temp.uid(i int) RETURNS uuid IMMUTABLE LANGUAGE sql
