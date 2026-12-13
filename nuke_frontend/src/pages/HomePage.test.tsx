@@ -157,6 +157,7 @@ describe('composable Truck map', () => {
         n: args.p_partition === 0 ? 2 : 0, truncated: false, has_more: false, next_cursor: 'b', snapshot: 'fold', as_of: '2026-10-18',
         rows: args.p_partition === 0 ? [ ['a','C10 Custom Pickup',1972,20000,'Mecum','2026-01-01','C10','4WD',null,null,null,null,null,null],
           ['b','K10 Short Bed',1972,30000,'Mecum','2026-01-02','K10','2WD',null,null,null,null,null,null] ] : [],
+        decoded: args.p_partition === 0 ? { a: { series: 'C10', weight_class: '1500', body: 'pickup' }, b: { series: 'K10', weight_class: '1500', bed_length: 'short', body: 'pickup' } } : {},
       } }) : previous(name,args));
   }
   it('preserves a selected drivetrain when changing grouping, with an exact count and removable chip', async () => {
@@ -210,7 +211,7 @@ describe('composable Truck map', () => {
     await act(async () => { picker.value = '4WD'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(new URLSearchParams(window.location.search).get('truck_drive')).toBe('4WD');
     expect(new URLSearchParams(window.location.search).has('model')).toBe(false);
-    expect(container.querySelector('[aria-label="Browse wheelbase choices"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Browse bed length choices"]')).not.toBeNull();
     const map = [...container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Map')!;
     await act(async () => map.click());
     expect(container.querySelector('.home-phone-browse-list')).toBeNull();
