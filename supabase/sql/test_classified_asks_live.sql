@@ -336,6 +336,9 @@ SELECT pg_temp.ok('before: the unpriced dealer ask is not in the fold',
   NOT EXISTS (SELECT 1 FROM public.classified_asks_live WHERE vehicle_id = pg_temp.v(13)));
 \ir ../migrations/20261203123700_classified_asks_live_more_sources_places.sql
 \ir ../migrations/20261203123700_classified_asks_live_more_sources_places.sql
+-- Exercise the replacement through the existing refold, board, stale fallback and grant tests.
+\ir ../migrations/20261213043800_classified_ask_population_one_pass.sql
+\ir ../migrations/20261213043800_classified_ask_population_one_pass.sql
 SELECT pg_temp.ok('rules: dealer rows take the photo rule and a 6 h sweep and are due; change-stream sources are swept',
   (SELECT bool_and(admit_unpriced_with_photo AND sweep_every_hours = 6 AND swept_at IS NULL)
    FROM public.classified_ask_sources WHERE source_platform IN ('GR Auto Gallery', 'Streetside Classics', 'classiccars'))
@@ -456,6 +459,49 @@ SET ROLE anon;
 SELECT pg_temp.ok('board: a stale stored window falls back to the live aggregate',
   (SELECT (b->>'population_as_of')::timestamptz = now() FROM (SELECT public.classified_ask_board(p_hours => 72) b) x));
 RESET ROLE;
+
+-- Compare all keys and clocks to the independent live fallback in one transaction.
+BEGIN;
+SET LOCAL TimeZone = 'America/New_York';
+CREATE TEMP TABLE saved_asks ON COMMIT DROP AS TABLE public.classified_asks_live;
+SELECT public.classified_ask_board_population_refresh();
+SELECT pg_temp.ok('refresh keeps every fold row, card and witness intact',
+  NOT EXISTS (TABLE saved_asks EXCEPT TABLE public.classified_asks_live)
+  AND NOT EXISTS (TABLE public.classified_asks_live EXCEPT TABLE saved_asks));
+UPDATE public.platform_config SET config_value = config_value ||
+  '{"population_windows":[0,1,"3",3,"bad",25,9999]}'::jsonb WHERE config_key = 'classified_asks_live_fold';
+
+-- Two source spellings, exact left edge, just outside, exact expiry and an empty narrow window.
+WITH numbered AS (
+  SELECT vehicle_id, row_number() OVER (ORDER BY vehicle_id) AS n FROM public.classified_asks_live
+)
+UPDATE public.classified_asks_live f SET
+  seen_at = now() - CASE n WHEN 1 THEN interval '3 hours' WHEN 2 THEN interval '2 hours'
+                       WHEN 3 THEN interval '3 hours 1 microsecond' ELSE interval '25 hours' END,
+  live_until = CASE WHEN n > 3 THEN now() ELSE now() + interval '1 minute' END,
+  source_platform = CASE WHEN n = 1 THEN 'gatewayclassiccars' ELSE 'www.gatewayclassiccars.com' END,
+  region_code = CASE WHEN n = 1 THEN NULL ELSE 'nv' END,
+  tier = CASE WHEN n = 1 THEN NULL ELSE 'A' END,
+  taste = CASE WHEN n = 1 THEN 59 ELSE 60 END
+FROM numbered WHERE numbered.vehicle_id = f.vehicle_id;
+SELECT pg_temp.ok('clamp, deduplicate and remove obsolete windows', public.classified_ask_board_population_refresh() = 4);
+SELECT pg_temp.ok('one pass matches live fallback for every configured window, including null clocks',
+  (SELECT array_agg(window_hours ORDER BY window_hours) = ARRAY[1,3,25,2160]
+    AND bool_and(as_of = now() AND since = now() - make_interval(hours => window_hours)
+      AND jsonb_build_object('population', population, 'newest_at', newest_at, 'newest_seen_at', newest_seen_at)
+          = public.classified_ask_board_population_of(window_hours))
+   FROM public.classified_ask_board_population));
+SET LOCAL ROLE anon;
+SELECT pg_temp.ok('anon sees the inclusive edge, exact expiry and canonical source totals',
+  (SELECT (b->>'matching')::int = 2 AND jsonb_array_length(b->'rows') = 2
+     AND b->'population' @> '{"asks":2,"in_band":1,"by_source":{"gateway-classic-cars":2},
+                             "by_region":{"unplaced":1,"NV":1},"by_tier":{"unpriced":1,"A":1}}'::jsonb
+   FROM (SELECT public.classified_ask_board(p_hours => 3) b) x));
+RESET ROLE;
+UPDATE public.platform_config SET config_value = config_value - 'population_windows'
+ WHERE config_key = 'classified_asks_live_fold';
+SELECT pg_temp.ok('missing config falls back to six windows', public.classified_ask_board_population_refresh() = 6);
+ROLLBACK;
 
 -- 20261203194100: Craigslist search cards. A sighting clock caps a card episode; rows without it are unchanged.
 \ir ../migrations/20261203194100_craigslist_search_card_asks.sql
