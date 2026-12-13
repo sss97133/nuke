@@ -29,7 +29,7 @@
 .ev-coverage-dots span { height: 12px; padding: 0; border: 2px solid var(--border); background: transparent; }
 .ev-coverage-dots span.cited { border-color: var(--text); background: var(--text); }
 .ev-coverage-dots span:hover { border-color: var(--text); }
-.ev-coverage-stats { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 2px solid var(--border); border-bottom: 2px solid var(--border); }
+.ev-coverage-stats { margin-top: 16px; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 2px solid var(--border); border-bottom: 2px solid var(--border); }
 .ev-coverage-stats > * { background: transparent; border: 0; border-right: 2px solid var(--border); padding: 16px 8px 16px 0; text-align: left; }
 .ev-coverage-stats > * + * { padding-left: 16px; }
 .ev-coverage-stats button:disabled { cursor: default; }

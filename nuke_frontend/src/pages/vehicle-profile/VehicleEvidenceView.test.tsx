@@ -54,6 +54,7 @@ it('counts visible field citations, keeps import dates out of captures and opens
   expect(host.querySelector('.ev-image-meta')?.textContent).toContain('Capture date unknown');
   expect(host.querySelector('.ev-coverage-stats > :last-child')?.textContent).toContain('1 / 2');
   expect(stat().textContent).toContain('1 / 2');
+  expect(host.querySelectorAll('.ev-coverage-dots .cited')).toHaveLength(1);
   await act(async () => stat().click());
   const matches = host.querySelectorAll<HTMLButtonElement>('[data-image-id]');
   expect([...matches].map(m => m.dataset.imageId)).toEqual(['camera']);
@@ -70,6 +71,7 @@ it('distinguishes a readable field with zero citations from missing and processi
   await mount();
   expect(stat().disabled).toBe(false);
   expect(stat().textContent).toContain('0 / 2');
+  expect(host.querySelector('.ev-coverage-dots')).toBeNull();
   await act(async () => stat().click());
   expect(host.textContent).toContain('No validated image citation returned for interior color.');
 });

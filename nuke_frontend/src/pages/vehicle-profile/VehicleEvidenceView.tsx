@@ -85,10 +85,10 @@ const VehicleEvidenceView: React.FC = () => {
             {images.slice(0, 7).map((image, i) => <button key={image.id} type="button" aria-label={`Inspect image ${i + 1}`} aria-pressed={lead?.id === image.id} onClick={() => setSelectedId(image.id)}><img src={image.thumbnail_url || optimizeImageUrl(image.image_url, 'thumbnail') || image.image_url} width={150} height={100} alt={`Vehicle image ${i + 1}`} loading="lazy" /></button>)}
           </div>
           {inventory.data && <section className="ev-coverage" aria-label="Image evidence coverage">
-            <div className="ev-section-heading"><h2>What the images can tell us</h2><span className="ev-label">{images.length} RECORDS READ</span></div>
+            <div className="ev-section-heading"><h2>What the images can tell us</h2></div>
             {provenance.isLoading ? <p role="status">Reading image citations…</p>
               : citationsUnavailable ? <p role="status">Image citations unavailable for {label.toLowerCase()}.</p>
-              : <div className="ev-coverage-dots" role="img" aria-label={`${citations.length} of ${images.length} visible images cited for ${label.toLowerCase()}`}>
+              : citations.length > 0 && <div className="ev-coverage-dots" role="img" aria-label={`${citations.length} of ${images.length} visible images cited for ${label.toLowerCase()}`}>
                 {images.map(image => <span key={image.id} className={citedIds.has(image.id) ? 'cited' : ''}
                   title={`${image.id.slice(0, 8)} · ${citedIds.has(image.id) ? 'Cited' : 'No citation returned'} for ${label.toLowerCase()}`} />)}
               </div>}
