@@ -17,6 +17,8 @@ INSERT INTO public.v_family_sales_by_venue VALUES
 \ir ../migrations/20261213025935_market_pace_sample.sql
 \ir ../migrations/20261213050022_market_pace_unrounded.sql
 \ir ../migrations/20261213050022_market_pace_unrounded.sql
+\ir ../migrations/20261213072532_market_pace_house_change.sql
+\ir ../migrations/20261213072532_market_pace_house_change.sql
 DO $test$
 DECLARE
   s jsonb := public.market_pace_series('X','f');
@@ -53,4 +55,29 @@ BEGIN
   ASSERT s#>>'{ranges,1m,change_n}' IS NULL AND s#>>'{ranges,1m,change_usd}' IS NULL;
 END;
 $test$;
+-- Count gains against the selected baseline. Ties and a flat net have no leader.
+INSERT INTO public.v_family_sales_by_venue
+ SELECT 'Sales','f',house,current_date - age,500
+ FROM (VALUES ('A',367,20),('B',367,30),('A',2,45),('B',2,20)) v(house,age,n)
+ CROSS JOIN LATERAL generate_series(1,n);
+DO $$ BEGIN
+ ASSERT public.market_pace_series('Sales','f')#>'{ranges,1y,sample,movement}' =
+   '{"house":"A","change":25,"others":-10}'::jsonb;
+ ASSERT public.market_pace_series('Trucks','t')#>'{ranges,1y,sample,movement}' =
+   '{"house":"A","change":-2,"others":0}'::jsonb;
+ ASSERT public.market_pace_series('X','f')#>>'{ranges,1y,sample,movement}' IS NULL;
+ ASSERT public.market_pace_series('Sales','f')#>>'{ranges,all,sample,movement}' IS NULL;
+END $$;
+INSERT INTO public.v_family_sales_by_venue
+ SELECT 'Tie','f',h,current_date - age,500
+ FROM (VALUES ('A'),('B')) houses(h) CROSS JOIN (VALUES (367,12),(2,20)) v(age,n)
+ CROSS JOIN LATERAL generate_series(1,n);
+DO $$ BEGIN
+ ASSERT public.market_pace_series('Tie','f')#>>'{ranges,1y,sample,movement}' IS NULL;
+END $$;
+INSERT INTO public.v_family_sales_by_venue
+ SELECT 'Tie','f','A',current_date-367,500 FROM generate_series(1,16);
+DO $$ BEGIN
+ ASSERT public.market_pace_series('Tie','f')#>>'{ranges,1y,sample,movement}' IS NULL;
+END $$;
 ROLLBACK;

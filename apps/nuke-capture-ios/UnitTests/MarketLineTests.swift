@@ -42,28 +42,24 @@ final class MarketLineTests: XCTestCase {
         XCTAssertTrue(s.isSettling(today))
     }
 
-    func testHouseMovementCountsWithholdUnreconciledOrUnsupportedComparisons() throws {
-        let houses = [["Bring a Trailer", 2693, 3302], ["Mecum", 938, 818],
-                      ["Bonhams", 58, 0], ["Broad Arrow", 0, 0]] as [[Any]]
-        func range(_ rows: [[Any]], earlier: Int = 3689, latest: Int = 4120, enough: Bool = true) throws -> PaceSeries.Range {
-            let counts = rows.map { ["house": $0[0], "base": $0[1], "recent": $0[2]] }
+    func testMovementRequiresTheReadersExplicitAttribution() throws {
+        func range(_ movement: Any, enough: Bool = true) throws -> PaceSeries.Range {
             let sample: [String: Any] = ["through": "2026-12-11", "from": "2026-11-12", "base_from": "2025-11-12",
-                                         "all_sources": 4652, "by_house": counts]
+                "all_sources": 4652, "by_house": [["house":"Bring a Trailer", "base":2693, "recent":3302],
+                                               ["house":"Mecum", "base":938, "recent":818],
+                                               ["house":"Bonhams", "base":58, "recent":0]],
+                "movement": movement]
             let data: [String: Any] = ["start": "2025-12-11", "end": "2026-12-11", "sample": sample,
-                                       "n30_start": earlier, "n30_end": latest, "enough": enough]
+                                       "n30_start": 3689, "n30_end": 4120, "enough": enough]
             return try XCTUnwrap(PaceSeries.parse(["ranges": ["1y": data]])?.ranges[.y1])
         }
-        let r = try range(houses)
+        let mix: [String: Any] = ["house":"Bring a Trailer", "change":609, "others":-178]
+        let r = try range(mix)
         XCTAssertEqual(MarketLineText.houseMovement(r, .y1, .sales), "Bring a Trailer +609 · Other houses −178")
-        let inverted = try range(houses.map { [$0[0], $0[2], $0[1]] }, earlier: 4120, latest: 3689)
-        XCTAssertEqual(MarketLineText.houseMovement(inverted, .y1, .sales), "Bring a Trailer −609 · Other houses +178")
         XCTAssertNil(MarketLineText.houseMovement(r, .y1, .usd))
         XCTAssertNil(MarketLineText.houseMovement(r, .all, .sales))
-        XCTAssertNil(MarketLineText.houseMovement(try range(houses, latest: 4119), .y1, .sales))
-        XCTAssertNil(MarketLineText.houseMovement(try range(houses, enough: false), .y1, .sales))
-        XCTAssertNil(MarketLineText.houseMovement(try range(houses + [houses[3]]), .y1, .sales))
-        XCTAssertNil(MarketLineText.houseMovement(try range([["A", 30, 50], ["B", 30, 50]],
-                                                           earlier: 60, latest: 100), .y1, .sales))
+        XCTAssertNil(MarketLineText.houseMovement(try range(mix, enough: false), .y1, .sales))
+        XCTAssertNil(MarketLineText.houseMovement(try range(NSNull()), .y1, .sales))
     }
 
     func testSampleNeedsTheSameCutoffAndFallsBackOnOlderPayloads() throws {

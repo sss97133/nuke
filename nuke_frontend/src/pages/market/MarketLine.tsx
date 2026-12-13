@@ -20,7 +20,7 @@ export const isShortRange = (r: MarketRange) => r === '1w' || r === '1m' || r ==
 /** [day, sales, dollars, pace sales/day, pace $/day]; a settling day carries counts and no pace. */
 export type PacePoint = { day: string; n: number; usd: number; paceN: number | null; paceUsd: number | null };
 type HouseCount = { house: string; recent: number; base: number };
-type PaceSample = { allSources: number; byHouse: HouseCount[] };
+type PaceSample = { allSources: number; byHouse: HouseCount[]; movement: { house: string; change: number; others: number } | null };
 export type PaceRange = {
   n30Start: number | null; n30End: number | null; sample: PaceSample | null;
   start: string; end: string; paceNStart: number | null; paceNEnd: number | null;
@@ -44,7 +44,10 @@ function sampleOf(raw: unknown, end: unknown): PaceSample | null {
     if (!str(row?.house) || !Number.isSafeInteger(row.recent) || !Number.isSafeInteger(row.base)) return null;
     byHouse.push(row);
   }
-  return { allSources: s.all_sources as number, byHouse };
+  const m = s.movement as Record<string, unknown> | null;
+  const movement = m && typeof m.house === 'string' && m.house.trim() && Number.isSafeInteger(m.change) && Number.isSafeInteger(m.others)
+    ? { house: m.house, change: m.change as number, others: m.others as number } : null;
+  return { allSources: s.all_sources as number, byHouse, movement };
 }
 
 function points(raw: unknown): PacePoint[] {
@@ -125,28 +128,12 @@ const dayLabel = (d: string, withYear = false) => {
   return t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
 };
 
-// Net counts in the two measured windows. Never explain dollars with sale counts.
+// The SQL reader supplies both deltas and chooses the house. Never explain dollars with counts.
 export function houseMovement(r: PaceRange, range: MarketRange, measure: PaceMeasure): string | null {
-  const { sample, n30Start: base, n30End: recent } = r;
-  if (range === 'all' || measure !== 'sales' || !r.enough || !sample || base == null || recent == null ||
-      !Number.isSafeInteger(base) || !Number.isSafeInteger(recent) || base <= 0 || recent <= 0 ||
-      base === recent || sample.allSources < recent || sample.byHouse.length < 2) return null;
-  let before = 0, after = 0;
-  const houses = new Set<string>();
-  for (const h of sample.byHouse) {
-    if (!h.house.trim() || houses.has(h.house) || h.base < 0 || h.recent < 0) return null;
-    houses.add(h.house);
-    before += h.base;
-    after += h.recent;
-  }
-  if (before !== base || after !== recent) return null;
-  const net = recent - base;
-  const rows = sample.byHouse.map(h => ({ house: h.house, delta: h.recent - h.base }))
-    .sort((a, b) => Math.sign(net) * (b.delta - a.delta));
-  const top = rows[0];
-  if (top.delta === rows[1].delta) return null;
+  const item = r.sample?.movement;
+  if (!item || range === 'all' || measure !== 'sales' || !r.enough) return null;
   const signed = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US');
-  return `${top.house} ${signed(top.delta)} · Other houses ${signed(net - top.delta)}`;
+  return `${item.house} ${signed(item.change)} · Other houses ${signed(item.others)}`;
 }
 
 function PaceContext({ r, range, days, measure }: { r: PaceRange; range: MarketRange; days: number; measure: PaceMeasure }) {

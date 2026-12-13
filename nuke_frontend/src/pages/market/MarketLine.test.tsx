@@ -98,12 +98,13 @@ describe('MarketLine', () => {
     expect(container.textContent).toContain('settling: lots ended and not all landed');
   });
 
-  it('explains the net recorded change only when both windows reconcile', async () => {
+  it('shows the net recorded change only when the reader supplies it', async () => {
     const by_house = [
       { house: 'Bring a Trailer', base: 2693, recent: 3302 }, { house: 'Mecum', base: 938, recent: 818 },
       { house: 'Bonhams', base: 58, recent: 0 }, { house: 'Broad Arrow', base: 0, recent: 0 },
     ];
-    const sample = { through: '2026-12-11', all_sources: 4652, by_house };
+    const sample = { through: '2026-12-11', all_sources: 4652, by_house,
+      movement: { house: 'Bring a Trailer', change: 609, others: -178 } };
     const ranges = { '1y': { ...raw.ranges['1y'], start: '2025-12-11', end: sample.through, sample, n30_start: 3689, n30_end: 4120 } };
     const r = parsePaceSeries({ ranges })!.ranges['1y']!;
     const answer = 'Bring a Trailer +609 · Other houses −178';
@@ -111,11 +112,7 @@ describe('MarketLine', () => {
     expect(houseMovement(r, '1y', 'usd')).toBeNull();
     expect(houseMovement(r, 'all', 'sales')).toBeNull();
     expect(houseMovement({ ...r, enough: false }, '1y', 'sales')).toBeNull();
-    expect(houseMovement({ ...r, n30End: 4119 }, '1y', 'sales')).toBeNull();
-    const inverse = by_house.map(h => ({ house: h.house, recent: h.base, base: h.recent }));
-    expect(houseMovement({ ...r, n30Start: 4120, n30End: 3689,
-      sample: { ...r.sample!, byHouse: inverse } }, '1y', 'sales')).toBe('Bring a Trailer −609 · Other houses +178');
-    expect(houseMovement({ ...r, sample: { ...r.sample!, byHouse: [...by_house, by_house[3]] } }, '1y', 'sales')).toBeNull();
+    expect(houseMovement({ ...r, sample: { ...r.sample!, movement: null } }, '1y', 'sales')).toBeNull();
     rpc.mockResolvedValue({ data: { ...raw, ranges } });
     await show(<MarketLine brand="House test" familyKey={null} scopeLabel="Test" range="1y" onRange={() => {}} />);
     expect(container.querySelector('summary')?.textContent).toContain(answer);

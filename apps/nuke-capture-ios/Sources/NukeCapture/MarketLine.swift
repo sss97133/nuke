@@ -41,6 +41,11 @@ struct PaceSeries: Equatable {
         let from, through, baseFrom: String
         let allSources: Int
         let byHouse: [House]
+        struct Movement: Decodable, Equatable {
+            let house: String
+            let change, others: Int
+        }
+        let movement: Movement?
     }
 
     struct Range: Equatable {
@@ -206,27 +211,12 @@ enum MarketLineText {
         let sub = r.map { "\(range.label) · \(s.windowDays)-day average to \(day($0.end))" } ?? ""
         return Face(value: pace(latest, measure), lead: lead, sub: sub)
     }
-    /// Decompose measured sales, never dollar volume. Count both windows before naming a house.
+    /// Display only the sales attribution supplied by the pace reader.
     static func houseMovement(_ r: PaceSeries.Range, _ range: MarketRange, _ measure: PaceMeasure) -> String? {
-        guard range != .all, measure == .sales, r.enough, let sample = r.sample,
-              let base = r.n30Start, let recent = r.n30End, base > 0, recent > 0,
-              base != recent, Double(sample.allSources) >= recent, sample.byHouse.count >= 2 else { return nil }
-        var houses = Set<String>()
-        var before = 0.0, after = 0.0
-        for row in sample.byHouse {
-            guard !row.house.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  houses.insert(row.house).inserted, row.base >= 0, row.recent >= 0 else { return nil }
-            before += Double(row.base)
-            after += Double(row.recent)
-        }
-        guard before == base, after == recent, max(base, recent) <= 9_007_199_254_740_991 else { return nil }
-        let net = recent - base
-        let rows = sample.byHouse.map { (name: $0.house, delta: Double($0.recent - $0.base)) }
-            .sorted { net > 0 ? $0.delta > $1.delta : $0.delta < $1.delta }
-        let top = rows[0]
-        guard top.delta != rows[1].delta else { return nil }
-        func signed(_ n: Double) -> String { (n > 0 ? "+" : n < 0 ? "−" : "") + grouped(abs(n)) }
-        return "\(top.name) \(signed(top.delta)) · Other houses \(signed(net - top.delta))"
+        guard range != .all, measure == .sales, r.enough, let item = r.sample?.movement,
+              !item.house.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        func signed(_ n: Int) -> String { (n > 0 ? "+" : n < 0 ? "−" : "") + grouped(abs(Double(n))) }
+        return "\(item.house) \(signed(item.change)) · Other houses \(signed(item.others))"
     }
 
     static func sampleLabel(_ r: PaceSeries.Range, days: Int) -> String? {
