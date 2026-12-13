@@ -25,7 +25,7 @@ CREATE TABLE public.vehicles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), yea
   is_public boolean DEFAULT true, is_for_sale boolean DEFAULT false, sale_date timestamptz, sale_price numeric, sale_price_usd numeric,
   asking_price numeric, current_value numeric, primary_image_url text, created_at timestamptz DEFAULT now());
 GRANT SELECT ON public.vehicles TO anon;
-CREATE TABLE public.vehicle_events (vehicle_id uuid, price_verification text);
+CREATE TABLE public.vehicle_events (vehicle_id uuid REFERENCES public.vehicles (id) ON DELETE CASCADE, price_verification text);
 GRANT SELECT ON public.vehicle_events TO anon;
 -- fixture rule: a price of 666 is untrusted when the car has a verification event
 CREATE FUNCTION public.vehicle_sale_price_untrusted(p_vehicle_id uuid, p_sale_price numeric) RETURNS boolean LANGUAGE sql STABLE AS $$
