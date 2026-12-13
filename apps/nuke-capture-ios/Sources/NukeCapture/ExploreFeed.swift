@@ -348,7 +348,7 @@ private struct BrowseFeed: View {
     /// original cabinet's plate on the very next ordinary card.
     @ViewBuilder private func plate(at index: Int) -> some View {
         if finds.inserted.contains(feed[index].id) {
-            ExploreFindPlate()
+            ExploreFindPlate(make: feed[index].make)
         } else if let c = CardCabinets.opens(index, feed: feed, cabinetOf: cabinetOf),
                   let opened = cabinets.first(where: { $0.cabinet == c }) {
             CardCabinetPlate(cabinet: opened)
@@ -891,7 +891,7 @@ private struct BrowseFeed: View {
         let askTarget = bypassCache ? ExploreFeedPaging.refreshAskPage : ExploreFeedPaging.askPage
         let askFillPages = bypassCache ? ExploreFeedFreshness.refreshAskFillPages : 1
         async let l = Self.readLive(bypassCache: bypassCache, enabled: !tune.ebayPrivate)
-        // The cabinets first (about 0.5 s, beside the live read): the ask read takes the walk's cabinet.
+        // Read cabinets beside live auctions. Private seller results have their own cursor.
         let cabs = tune.ebayPrivate ? [] : (try? await CardCabinets.read(hours: ExploreFeedPaging.askHours)) ?? []
         guard !Task.isCancelled, gen == generation, sameViewer else { return }
         let start = CardCabinets.start(picked: cabinetPick, in: cabs)

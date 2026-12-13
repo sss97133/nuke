@@ -107,6 +107,7 @@ final class ExploreFindsUITests: XCTestCase {
         let low = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Low ask'")).firstMatch
         XCTAssertTrue(low.waitForExistence(timeout: 6), app.debugDescription)
         XCTAssertTrue(suggestion.exists)
+        XCTAssertTrue(suggestion.label.contains("More Chevrolet"))
         for _ in 0..<4 where !low.isHittable { app.swipeUp() }
         XCTAssertTrue(low.isHittable)
         if suggestion.frame.minY < 70 {

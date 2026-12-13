@@ -139,11 +139,13 @@ struct ExploreFinds {
 
 /// A cross-cabinet card has no borrowed cabinet, grade or inventory count.
 struct ExploreFindPlate: View {
+    let make: String?
+
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Across cabinets").font(.subheadline.weight(.semibold))
-                Text("A low price can reflect damage.").font(.caption).foregroundStyle(.secondary)
+                Text(make.map { "More " + $0 } ?? "Low ask").font(.subheadline.weight(.semibold))
+                Text("Low ask · Check title and condition.").font(.caption).foregroundStyle(.secondary)
             }
         } icon: {
             Image(systemName: "rectangle.stack")
