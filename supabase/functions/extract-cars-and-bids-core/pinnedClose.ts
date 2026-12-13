@@ -19,11 +19,17 @@ export async function pinnedCabClose(db: any, input: {
     return data[0];
   };
   const v = await one(db.from("vehicles")
-    .select("id,vin,listing_url,discovery_url,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id,sale_price,sale_date,auction_status,high_bid")
+    .select("id,vin,listing_url,discovery_url,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id,sale_price,sold_price,winning_bid,sale_date,sale_status,auction_outcome,auction_status,auction_end_date,high_bid")
     .eq("vin", vin).is("deleted_at", null), "vehicle");
+  // A timer can end the listing while both exact auction ledgers still
+  // show it open. Require its own URL and clock, with no settled outcome.
+  const elapsed = v.auction_status === "ended" && v.listing_url === url &&
+    Math.abs(Date.parse(v.auction_end_date) - time) <= 3 * 3600000 &&
+    (v.sale_status === "ended" || (v.sale_status === "not_sold" && outcome === "reserve_not_met"));
   if (v.id !== vehicleId || v.vin !== vin || v.status !== "active" || !v.is_public || v.listing_kind !== "vehicle" ||
       v.deleted_at || v.merged_into_vehicle_id || v.sale_price != null || v.sale_date ||
-      (v.auction_status && !["active", "live"].includes(v.auction_status)) || Number(v.high_bid) > amount ||
+      v.sold_price != null || v.winning_bid != null || v.auction_outcome != null || v.sale_status === "sold" ||
+      (!elapsed && v.auction_status && !["active", "live"].includes(v.auction_status)) || Number(v.high_bid) > amount ||
       (v.listing_url && v.listing_url !== url) || v.discovery_url?.replace(/\/$/, "").toLowerCase() !== url.toLowerCase()) {
     throw Error("Retained close conflicts with vehicle");
   }

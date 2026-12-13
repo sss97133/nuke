@@ -41,3 +41,18 @@ Deno.test("only one exact open event on the VIN parent can receive an archived c
     if (!refused) throw Error("expected refusal: "+JSON.stringify(changed));
   }
 });
+
+Deno.test("an elapsed listing needs the exact lot and clock, with both events still open", async () => {
+  const data = fixture();
+  const expired = { ...data.vehicles[0], listing_url: url, auction_status: "ended", sale_status: "ended", auction_end_date: close.closedAt };
+  const check = (v: typeof expired, outcome = "sold") =>
+    pinnedCabClose(reader({ ...data, vehicles: [v] }), { ...close, outcome });
+  await check(expired);
+  await check({ ...expired, sale_status: "not_sold" }, "reserve_not_met");
+  for (const change of [
+    { sale_status: "not_sold" }, { sale_status: "sold" }, { winning_bid: 12500 }, { sold_price: 12500 },
+    { auction_outcome: "sold" }, { listing_url: url.toLowerCase() }, { auction_end_date: observedAt },
+  ]) {
+    if (await check({ ...expired, ...change }).then(() => true, () => false)) throw Error("unsafe elapsed close");
+  }
+});

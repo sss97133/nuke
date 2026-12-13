@@ -685,6 +685,9 @@ Deno.serve(async (req) => {
       });
     }
     extracted.auctionStatus = depth.outcome;
+    // The full page also advertises other no-reserve cars. The result on
+    // this lot overrides any incidental no-reserve text elsewhere.
+    if (depth.outcome === "reserve_not_met") extracted.noReserve = false;
     if (depth.postAuctionSale) extracted.currentBid = depth.amount;
     else if (depth.amount) extracted.currentBid = depth.amount;
     const laterSale = depth.postAuctionSale ? { post_auction_sale: depth.postAuctionSale } : {};
@@ -970,12 +973,12 @@ Deno.serve(async (req) => {
       });
       if ("listing_location_observed_at" in vehicleData) vehicleData.listing_location_observed_at = clocks.locationClock;
       vehicleData.import_metadata.extracted_at = clocks.extractedClock;
-      if (clocks.existingReceipt) {
-        observationReceipt = await loadCabObservation(supabase, {
-          vehicleId: providedVehicleId!, listingUrl: listingUrlCanonical, listingId: extracted.lotNumber,
-          capturedAt: cachedSnapshot.fetched_at, vehicleData, keepVehicleUrls: true, existingReceipt: clocks.existingReceipt,
-        });
-      }
+      // Verify testimony before any guarded close changes the vehicle. If the
+      // writer or its readback fails, the same saved page is still eligible.
+      observationReceipt = await loadCabObservation(supabase, {
+        vehicleId: providedVehicleId!, listingUrl: listingUrlCanonical, listingId: extracted.lotNumber,
+        capturedAt: cachedSnapshot.fetched_at, vehicleData, keepVehicleUrls: true, existingReceipt: clocks.existingReceipt,
+      });
     }
 
     // Upsert vehicle
@@ -989,6 +992,7 @@ Deno.serve(async (req) => {
       const update = supabase.from("vehicles").update(patch).eq("id", vehicleId);
       const { error: updateError } = pinClose
         ? await update.eq("vin", extracted.vin).is("sale_price", null).is("sale_date", null)
+          .is("sold_price", null).is("winning_bid", null).is("auction_outcome", null)
           .is("deleted_at", null).is("merged_into_vehicle_id", null).eq("is_public", true).select("id").single()
         : await update;
       if (updateError && pinClose) throw new Error("Pinned vehicle update failed: " + updateError.message);

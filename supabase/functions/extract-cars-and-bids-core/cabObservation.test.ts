@@ -158,10 +158,15 @@ Deno.test("keep pinned listing URLs as testimony and recheck a prior receipt wit
   c.keepVehicleUrls = true;
   c.vehicleData.listing_url = c.listingUrl;
   c.vehicleData.discovery_url = c.listingUrl;
+  c.vehicleData.sale_price = 12500;
   let input: ObservationInput;
   const db = reader(() => persisted(input));
   await loadCabObservation(db, c, async (_, body) => { input = body; return success(); });
-  eq(input!.testimonyOnly, ["listing_url","discovery_url"]);
+  for (const key of ["listing_url", "discovery_url", "sale_price", "sold_price", "sale_date", "high_bid",
+    "auction_outcome", "auction_status", "winning_bid", "sale_status", "auction_end_date", "reserve_status", "bid_count"]) {
+    ok(input!.testimonyOnly?.includes(key));
+  }
+  eq(input!.fields.sale_price, 12500);
   eq(input!.fields.listing_url, c.listingUrl);
   const never = async () => { throw Error("wrote twice"); };
   c.existingReceipt = "receipt-1";

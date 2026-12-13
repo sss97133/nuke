@@ -32,7 +32,12 @@ export async function loadCabObservation(supabase: any, capture: CabObservation,
       source_captured_at: observedAt,
       import_metadata: capture.vehicleData.import_metadata ?? null,
     },
-    ...(capture.keepVehicleUrls ? { testimonyOnly: ["listing_url", "discovery_url"] } : {}),
+    // The shared writer can fill empty columns in parallel with the receipt
+    // insert. Only the guarded vehicle update may project a pinned result.
+    ...(capture.keepVehicleUrls ? { testimonyOnly: [
+      "listing_url", "discovery_url", "sale_price", "sold_price", "winning_bid", "high_bid",
+      "sale_date", "auction_end_date", "sale_status", "auction_outcome", "auction_status", "reserve_status", "bid_count",
+    ] } : {}),
     hashRawData: true,
     observedAt,
     observationKind: "listing",
