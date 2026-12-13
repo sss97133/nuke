@@ -55,6 +55,9 @@ function match(row: AskRow, looks: Look[]) {
     const close = row.year && look.year && Math.abs(look.year - row.year) <= 5;
     if (close) era += weight;
     if (make !== look.make) continue;
+    // A shared badge across distant years is weak evidence. Leave these
+    // offers available for discovery without boosting them for this open.
+    if (row.year && look.year && Math.abs(row.year - look.year) > 15) continue;
     if ((family && family === look.family) || (model && model === look.model)) {
       same += weight;
       // Use the nearest years only within a model the visitor actually opened.
@@ -82,10 +85,10 @@ export function rankFinds(pool: AskRow[], history: Look[], now: number, take = 6
     const caution = !!(title && !['clean','clean title','clear'].includes(title)) || !!row.odometer;
     const floor = row.position!.asked!.at_or_below === 0;
     const interest = 8 * Math.min(1, same) + 5 * Math.min(1, modelEra)
-      + 3 * Math.min(1, related) + (same ? 0 : Math.min(1, era));
+      + 3 * Math.min(1, related) + (same ? 0 : 3 * Math.min(1, era));
     // Favour a clear comparison over generic dealer stock on a cold start.
     const basis = (floor ? 2 : 0) + (row.seller_type === 'private seller' ? 1 : 0)
-      - (row.seller_type === 'dealer' ? 1 : 0) - (caution ? 2 : 0);
+      - (row.seller_type === 'dealer' ? 1 : 0) - (caution ? 2 : 0) - (row.source === 'craigslist' && !row.observation_id ? 1 : 0);
     const reason = same ? 'More ' + row.position!.family : related ? 'More ' + row.make : era ? 'Within five model years' : null;
     return [{ row, interest, basis, reason, family: row.position!.family_id }];
   });
