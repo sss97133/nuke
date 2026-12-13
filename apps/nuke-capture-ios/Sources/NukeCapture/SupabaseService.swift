@@ -306,62 +306,81 @@ enum SupabaseService {
         }
     }
 
-    // ─── Reconcile (repair taken_at + GPS from the asset's true EXIF) ─────────
-    //
-    // Rows synced by older builds stored PHAsset.creationDate — the date the
-    // photo was re-ADDED to the library (iCloud restore / device migration),
-    // not the shutter date — as taken_at, and dropped GPS entirely. The asset's
-    // embedded EXIF DateTimeOriginal + PHAsset.location are the source of truth.
-    // SyncEngine re-reads them on-device and calls these to PATCH the
-    // destination row, joined on the localIdentifier we stored at upload time
-    // (exif_data.uuid). Idempotent — safe to re-run.
-
+    // Repair photo dates only. A metadata receipt has no original to compare.
+    // Keep its deliberately reduced precision and any withheld location intact.
     struct ReconcileTarget: Decodable, Sendable {
-        let id: String
-        let exif_data: ExifUUID?
-        struct ExifUUID: Decodable, Sendable { let uuid: String? }
-    }
+        let id: UUID
+        let user_id, file_hash, image_url, storage_path, file_name: String
+        let file_size: Int
+        let asset: String
+        let taken_at: String?
 
-    /// Capture-relay rows for the signed-in user, oldest first. The caller
-    /// re-reads each asset's true EXIF by `exif_data.uuid` and patches it.
-    static func fetchReconcileTargets(limit: Int = 5000) async -> [ReconcileTarget] {
-        guard let userId = currentUserId else { return [] }
-        do {
-            return try await client
-                .from("vehicle_images")
-                .select("id, exif_data")
-                .eq("user_id", value: userId)
-                .eq("exif_data->>synced_by", value: Config.syncedByTag)
-                .order("created_at", ascending: true)
-                .limit(limit)
-                .execute()
-                .value
-        } catch {
-            NSLog("NukeCapture: fetchReconcileTargets failed: %@", String(describing: error))
-            return []
+        func matches(user: String, data: Data) -> Bool {
+            !user.isEmpty && user_id == user && !asset.isEmpty && file_size > 0 && data.count == file_size
+                && !file_name.isEmpty && !image_url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && storage_path == Config.storagePath(userId: user, sha256: file_hash, filename: file_name)
+                && file_hash == SupabaseService.sha256Hex(data)
         }
     }
 
-    /// Overwrite the authoritative scalar columns (taken_at + lat/lon) for one
-    /// row from the asset's true EXIF. Nil fields are OMITTED (synthesized
-    /// Encodable uses encodeIfPresent), never sent as null — so a missing
-    /// EXIF date leaves the existing value untouched rather than wiping it.
-    static func reconcilePhoto(id: String, takenAt: Date?, latitude: Double?, longitude: Double?) async throws {
-        struct Patch: Encodable {
-            let taken_at: String?
-            let latitude: Double?
-            let longitude: Double?
-        }
-        let patch = Patch(
-            taken_at: takenAt.map { isoFormatter.string(from: $0) },
-            latitude: latitude,
-            longitude: longitude
-        )
-        try await client
-            .from("vehicle_images")
-            .update(patch)
-            .eq("id", value: id)
-            .execute()
+    private static func currentOriginal(_ query: PostgrestFilterBuilder, user: String) -> PostgrestFilterBuilder {
+        query.eq("user_id", value: user)
+            .eq("source", value: Config.sourceTag)
+            .eq("exif_data->>synced_by", value: Config.syncedByTag)
+            .eq("is_sensitive", value: false)
+            .eq("is_external", value: false)
+            .eq("is_superseded", value: false)
+            .is("superseded_by", value: nil)
+            .is("superseded_at", value: nil)
+            .neq("image_url", value: "")
+            .not("file_hash", operator: .is, value: "null")
+            .not("storage_path", operator: .is, value: "null")
+            .not("file_name", operator: .is, value: "null")
+            .not("exif_data->>uuid", operator: .is, value: "null")
+            .gt("file_size", value: 0)
+    }
+
+    static func fetchReconcileTargets(user: String, limit: Int = 5000,
+                                      using client: SupabaseClient = client,
+                                      currentUser: () -> String? = { currentUserId }) async throws -> [ReconcileTarget] {
+        guard currentUser() == user else { throw ImageLandingError.accountChanged }
+        let query = client.from("vehicle_images")
+            .select("id,user_id,file_hash,image_url,storage_path,file_name,file_size,asset:exif_data->>uuid,taken_at")
+        let rows: [ReconcileTarget] = try await currentOriginal(query, user: user)
+            .order("created_at", ascending: true).limit(limit).execute().value
+        guard currentUser() == user else { throw ImageLandingError.accountChanged }
+        return rows.filter { $0.user_id == user && !$0.asset.isEmpty && !$0.image_url.isEmpty }
+    }
+
+    /// Check the exact file and guard against a change between lookup and repair.
+    /// No returned row means the correction was never confirmed.
+    static func reconcilePhoto(_ target: ReconcileTarget, original: Data, takenAt: Date,
+                               using client: SupabaseClient = client,
+                               currentUser: () -> String? = { currentUserId }) async throws -> Bool {
+        guard currentUser() == target.user_id else { throw ImageLandingError.accountChanged }
+        guard target.matches(user: target.user_id, data: original) else { throw ImageLandingError.invalidSource }
+        if let prior = target.taken_at,
+           (isoFormatter.date(from: prior) ?? ISO8601DateFormatter().date(from: prior)) == takenAt { return false }
+        let stamp = isoFormatter.string(from: takenAt)
+        let query = try client.from("vehicle_images").update(["taken_at": stamp])
+        let repair = currentOriginal(query, user: target.user_id)
+            .eq("id", value: target.id.uuidString)
+            .eq("exif_data->>uuid", value: target.asset)
+            .eq("file_hash", value: target.file_hash)
+            .eq("storage_path", value: target.storage_path)
+            .eq("image_url", value: target.image_url)
+            .eq("file_size", value: target.file_size)
+        if let prior = target.taken_at { _ = repair.eq("taken_at", value: prior) }
+        else { _ = repair.is("taken_at", value: nil) }
+        struct Result: Decodable { let id: UUID; let taken_at: String }
+        try Task.checkCancellation()
+        guard currentUser() == target.user_id else { throw ImageLandingError.accountChanged }
+        let result: [Result] = try await repair.select("id,taken_at").execute().value
+        guard currentUser() == target.user_id else { throw ImageLandingError.accountChanged }
+        guard result.count == 1, result[0].id == target.id,
+              let verified = isoFormatter.date(from: result[0].taken_at) ?? ISO8601DateFormatter().date(from: result[0].taken_at),
+              verified == isoFormatter.date(from: stamp) else { throw ImageLandingError.unconfirmed }
+        return true
     }
 
     // ─── Cloud BYOK verdict → escalated DOWN to the local store ──────────────

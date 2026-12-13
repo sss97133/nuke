@@ -358,3 +358,51 @@ extension UploadFailureTests {
         XCTAssertTrue(restarted.items.isEmpty)
     }
 }
+
+extension UploadFailureTests {
+    func testDateRepairGuardsTheOriginalAndSendsNoLocation() async throws {
+        let client = captureClient
+        let bytes = Data("ABC".utf8)
+        let hash = SupabaseService.sha256Hex(bytes)
+        let photo = try capture(client, hash: hash, size: bytes.count)
+        var row = try receipt(photo)
+        row["asset"] = .string(photo.exif_data.uuid)
+        let json = try JSONEncoder().encode([row])
+        CaptureHTTP.stub([(200, json)])
+        let targets = try await SupabaseService.fetchReconcileTargets(user: account, using: client, currentUser: { self.account })
+        let t = try XCTUnwrap(targets.first)
+        let date = Date(timeIntervalSince1970: 123)
+        let answer = Data("[{\"id\":\"\(t.id)\",\"taken_at\":\"1970-01-01T00:02:03+00:00\"}]".utf8)
+        CaptureHTTP.stub([(200, answer)])
+        let ok = try await SupabaseService.reconcilePhoto(t, original: bytes, takenAt: date, using: client,
+                                                           currentUser: { self.account })
+        XCTAssertTrue(ok)
+        let pair = try XCTUnwrap(CaptureHTTP.requests.first)
+        XCTAssertEqual(pair.0.httpMethod, "PATCH")
+        let patch = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(pair.1))
+        XCTAssertEqual(Array(patch.keys), ["taken_at"])
+        let url = try XCTUnwrap(pair.0.url)
+        let fields = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        for (key, value) in ["user_id": "eq.\(account)", "source": "eq.\(Config.sourceTag)", "is_sensitive": "eq.false",
+                             "is_superseded": "eq.false", "superseded_by": "is.NULL",
+                             "exif_data->>uuid": "eq.\(t.asset)", "file_hash": "eq.\(hash)",
+                             "taken_at": "eq.1970-01-01T00:01:40+00:00", "storage_path": "eq.\(t.storage_path)"] {
+            XCTAssertTrue(fields.contains { $0.name == key && $0.value == value }, key)
+        }
+        CaptureHTTP.stub([])
+        for (data, who) in [(bytes, FixtureBackend.providerId), (Data("XYZ".utf8), account)] {
+            do {
+                _ = try await SupabaseService.reconcilePhoto(t, original: data, takenAt: date, using: client,
+                                                             currentUser: { who })
+                XCTFail("Forbidden repair")
+            } catch { }
+        }
+        XCTAssertTrue(CaptureHTTP.requests.isEmpty)
+        CaptureHTTP.stub([(200, Data("[]".utf8))])
+        do {
+            _ = try await SupabaseService.reconcilePhoto(t, original: bytes, takenAt: date, using: client,
+                                                         currentUser: { self.account })
+            XCTFail("No changed row was returned")
+        } catch ImageLandingError.unconfirmed { }
+    }
+}
