@@ -3624,7 +3624,7 @@ export default function HomePage() {
       </nav>
 
       <Suspense fallback={<TabSkeleton />}>
-        {activeTab === 'market' && (searchParams.get('view')==='sales'
+        {activeTab === 'market' && (searchParams.get('view')==='sales' || searchParams.get('collection')==='listings'
           ? [marketPanels[2],marketPanels[0],marketPanels[1]] : marketPanels)}
         {activeTab === 'garage' && <GarageTab dashboard={garage} />}
         {activeTab === 'feed' && <FeedPage />}

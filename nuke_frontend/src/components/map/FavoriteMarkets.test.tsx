@@ -99,7 +99,7 @@ async function click(label = 'Compare family markets') {
   await act(async () => button(label)!.click());
 }
 
-it('waits for a tap, groups two saves once, discloses missing matches and links only the public sales scope', async () => {
+it('waits for a tap, groups two saves once, discloses missing matches and links only the public sales and listings scopes', async () => {
   await render();
   expect(readSavedPage).toHaveBeenCalledWith('A', 'favorites', null, expect.any(AbortSignal));
   expect(readMembers).not.toHaveBeenCalled();
@@ -109,6 +109,8 @@ it('waits for a tap, groups two saves once, discloses missing matches and links 
   expect(readComparisons).toHaveBeenCalledExactlyOnceWith('Ford', [id(1)], expect.any(AbortSignal));
   const row = panel()!.querySelector('a')!;
   expect(row.getAttribute('href')).toBe('/?tab=market&make=Ford&family=' + id(1) + '&family_name=Series+1&family_view=sales');
+  const arrivals = panel()!.querySelector('a[aria-label="Classifieds for Ford Series 1"]')!;
+  expect(arrivals.getAttribute('href')).toBe('/?tab=market&collection=listings&make=Ford&family=' + id(1) + '&family_name=Series+1&window=72');
   for (const label of ['2 saved', '32 of 35', '40 of 45', 'Dec 11, 2026', '1 without a confirmed family match']) {
     expect(panel()?.textContent).toContain(label);
   }

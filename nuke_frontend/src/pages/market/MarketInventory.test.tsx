@@ -421,3 +421,28 @@ describe('where an ask lands', () => {
     expect(headline(null)).toBeNull();
   });
 });
+
+it('keeps keyed classifieds and year constraints on the board when the result is empty', async () => {
+  const page = fixture.boardQuery.data.pages[0];
+  page.rows = []; page.matching = 0; fixture.boardQuery.hasNextPage = false;
+  await render('tab=market&collection=listings&make=Ford&family=8a8271f8-d299-4b55-837a-35ca919f8937&family_name=Mustang&window=72&era=1964-1973&year=1967');
+  expect(lastQuery()).toMatchObject({ hours: 72, scope: {
+    p_make: 'Ford', p_family_id: '8a8271f8-d299-4b55-837a-35ca919f8937', p_family_name: null,
+    p_model: null, p_year_min: 1967, p_year_max: 1967,
+  } });
+  expect(container.textContent).toContain('0 matching · 374 total arrivals in the last 3 days');
+  expect(container.querySelector('.market-asks')).toBeNull();
+  const clear = container.querySelector<HTMLButtonElement>('[aria-label="Active vehicle scope"] button')!;
+  await act(async () => clear.click());
+  expect(lastQuery()).not.toHaveProperty('scope');
+  expect(lastQuery().hours).toBe(72);
+});
+it('shows all matching arrivals against the full window, separately from the page length', async () => {
+  const page = fixture.boardQuery.data.pages[0]; page.rows.pop(); page.matching = 81;
+  await render('tab=market&collection=listings&make=Chevrolet&family_name=Blazer&model=Blazer&era=1973-1991');
+  expect(lastQuery().scope).toEqual({ p_make: 'Chevrolet', p_family_id: null, p_family_name: 'Blazer',
+    p_model: 'Blazer', p_year_min: 1973, p_year_max: 1991 });
+  expect(container.textContent).toContain('81 matching · 374 total arrivals');
+  expect(container.textContent).toContain('Load more (1 of 81)');
+  expect(container.textContent).toContain('Across all arrivals');
+});

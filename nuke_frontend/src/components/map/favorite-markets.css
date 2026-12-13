@@ -37,10 +37,14 @@
   .fm-drill { gap: 2px; grid-column: 1 / -1; justify-self: stretch; justify-content: space-between; }
 }
 /* Preserve the entire sales row as a link outside the disclosure controls. */
-.fm-drill a::after { content: ''; position: absolute; inset: 0; }
-.fm-drill button, .fm-price { position: relative; z-index: 1; }
+.fm-drill a:not(.fm-asks)::after { content: ''; position: absolute; inset: 0; }
+.fm-drill button, .fm-drill .fm-asks, .fm-price { position: relative; z-index: 1; }
 .fm-drill a { display: inline-flex; gap: 2px; min-height: 44px; align-items: center; }
 .lm .fm-drill button { gap: 2px; padding: 6px; border: 0; font-size: inherit; }
+@container (max-width: 395px) {
+  .fm-drill .fm-pace, .fm-drill a svg { display: none; }
+  .lm .fm-drill button { padding-inline: 0; }
+}
 .fm-drill [aria-expanded=true] svg { transform: rotate(180deg); }
 .fm-price {
   grid-column: 1 / -1; display: grid; gap: 4px; padding: 10px 12px;
