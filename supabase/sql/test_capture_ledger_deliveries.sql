@@ -40,7 +40,7 @@ CREATE TABLE public.capture_upload_status AS
    now() - CASE WHEN i=13 THEN interval '8 days' ELSE interval '1 day' END created_at
  FROM generate_series(1,17) i;
 ALTER TABLE public.capture_upload_status ADD PRIMARY KEY(image_id);
-CREATE TABLE public.capture_non_vehicle_log(image_id uuid,user_id uuid,reason text,verdict text,applied_at timestamptz,reverted_at timestamptz);
+CREATE TABLE public.capture_non_vehicle_log(image_id uuid REFERENCES public.vehicle_images(id),user_id uuid,reason text,verdict text,applied_at timestamptz,reverted_at timestamptz);
 CREATE TABLE public.capture_junk_placeholder_log(user_id uuid,image_ids uuid[],reverted_at timestamptz);
 CREATE FUNCTION public.vehicle_image_holds_wrong_bytes(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT $1=fixture_key(14) $$;
 INSERT INTO capture_set_review(id,user_id,set_key,image_ids,reason,created_at)
