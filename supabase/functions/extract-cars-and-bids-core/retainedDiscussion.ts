@@ -47,8 +47,25 @@ export function readClosedDiscussion(s: Capture, a: Binding, vin: string) {
     /^[a-zA-Z0-9]+$/.test(c.id)) && new Set(parsed.comments.map(c => c.id)).size === parsed.comments.length, "entries");
   const messages = parsed.comments.length - bids.length;
   const flagged = (html.match(/<li\b[^>]*class="flagged-comment"/g) ?? []).length;
-  requireProof(bidOnly ? messages === 0 : messages + flagged === parsed.commentCount, "incomplete discussion");
-  return { comments: parsed.comments, endAt: new Date(close), url, bidOnly, messages, bids: bids.length };
+  // A removed account is rendered as an unlinked placeholder. Acknowledge
+  // only its own native comment row, never a quote, bid, or missing author.
+  const removed = new Set<string>();
+  const visible = new Set(parsed.comments.map(c => c.id));
+  const stream = html.slice(Math.max(0, html.indexOf("cnb-details-comments")));
+  for (const match of stream.matchAll(/<li data-id="([a-zA-Z0-9]+)"(?: id="comment-\1")? class="comment\s*">/g)) {
+    const end = stream.indexOf("</li>", match.index);
+    if (end < 0) continue;
+    const row = stream.slice(match.index + match[0].length, end);
+    const head = row.split('<div class="content">', 1)[0];
+    if (head.includes('<span class="user">[removed]</span>') && !head.includes('<a class="user"') &&
+        !row.includes("<li") && !row.includes('class="placed-bid') && row.includes('<div class="message">')) {
+      requireProof(!removed.has(match[1]) && !visible.has(match[1]), "removed entry");
+      removed.add(match[1]);
+    }
+  }
+  requireProof(bidOnly ? messages === 0 : messages + flagged + removed.size === parsed.commentCount, "incomplete discussion");
+  return { comments: parsed.comments, endAt: new Date(close), url, bidOnly, messages, bids: bids.length,
+    flagged, removed: removed.size };
 }
 
 export async function inspectRetainedThread(db: Client, body: Request) {
@@ -108,9 +125,9 @@ export type ThreadWriter = (vehicleId: string, eventId: string, url: string, end
   Promise<{ commentsWritten: number; thread: { comments_landed: number; bids_landed: number } }>;
 
 export async function recoverThread(db: Client, body: Request & { apply?: boolean }, write: ThreadWriter) {
-  const { before, seen, missing, comments, endAt, url, messages, bids, bidOnly } = await inspectRetainedThread(db, body);
+  const { before, seen, missing, comments, endAt, url, messages, bids, bidOnly, flagged, removed } = await inspectRetainedThread(db, body);
   const result = body.apply === true && missing > 0
     ? await write(body.vehicle_id, body.auction_id, url, endAt, comments, seen) : { thread: before, commentsWritten: 0 };
   const complete = result.thread.bids_landed === bids && result.thread.comments_landed === messages;
-  return { success: body.apply !== true || complete, complete, before, missing, messages, bids, bidOnly, ...result };
+  return { success: body.apply !== true || complete, complete, before, missing, messages, bids, bidOnly, flagged, removed, ...result };
 }

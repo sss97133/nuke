@@ -84,3 +84,16 @@ Deno.test("readback precedes append and only both linked ledgers complete the re
   const settled = await recoverThread(db, { ...body, apply: true }, never);
   assertEquals([settled.success, settled.complete, settled.missing], [true, true, 0]);
 });
+
+Deno.test("removed author accounts for one native comment, never a new identity or a missing bid", () => {
+  const marker = '<li data-id="gone" id="comment-gone" class="comment "><div class="username">' +
+    '<span class="user">[removed]</span></div><div class="content"><div class="message"><p>text</p></div></div></li>';
+  const page = { ...s, metadata: {}, html: s.html.replace("1300", "1") + marker };
+  const read = readClosedDiscussion(page, a, vin);
+  assertEquals([read.bids, read.messages, read.removed, read.comments.length], [2, 0, 1, 2]);
+  for (const html of [page.html.replace('[removed]', 'anonymous'), page.html.replace('class="comment "', 'class="bid "'),
+    page.html.replace('id="comment-gone"', 'id="comment-other"'), page.html + marker,
+    page.html.replace('class="username"', 'class="content"'), page.html.replace('>2</span>', '>3</span>')]) {
+    assertThrows(() => readClosedDiscussion({ ...page, html }, a, vin));
+  }
+});
