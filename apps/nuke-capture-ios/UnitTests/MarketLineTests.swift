@@ -42,6 +42,25 @@ final class MarketLineTests: XCTestCase {
         XCTAssertTrue(s.isSettling(today))
     }
 
+    func testSampleNeedsTheSameCutoffAndFallsBackOnOlderPayloads() throws {
+        let captured = try series()
+        let year = try XCTUnwrap(captured.ranges[.y1])
+        XCTAssertNil(year.sample)
+        XCTAssertEqual(MarketLineText.sampleLabel(year, days: captured.windowDays), "126 measured sales · 30 days")
+        var data = try XCTUnwrap(JSONSerialization.jsonObject(with: fixture("market-pace-series-ford-mustang-20261210")) as? [String: Any])
+        var ranges = try XCTUnwrap(data["ranges"] as? [String: [String: Any]])
+        // Structural fixture only. No venue breakdown is inferred from the old payload.
+        let sample: [String: Any] = ["through": year.end, "from": "2026-11-10", "base_from": "2025-11-10",
+                                     "all_sources": 126, "by_house": [[String: Any]]()]
+        ranges["1y"]?["sample"] = sample
+        data["ranges"] = ranges
+        let enriched = try XCTUnwrap(PaceSeries.parse(data)?.ranges[.y1])
+        XCTAssertEqual(MarketLineText.sampleLabel(enriched, days: 30), "126 of 126 priced sales · 30 days")
+        ranges["1y"]?["end"] = year.start
+        data["ranges"] = ranges
+        XCTAssertNil(PaceSeries.parse(data)?.ranges[.y1]?.sample)
+    }
+
     func testRejectsAnythingButTheReadersObject() {
         XCTAssertNil(PaceSeries.parse(nil))
         XCTAssertNil(PaceSeries.parse([1, 2, 3]))
