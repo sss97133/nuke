@@ -1222,14 +1222,11 @@ Deno.serve(async (req) => {
     // Keep every displayed primary candidate already consumed by next_offset.
     const dedupedResults = preservePrimaryPage(results, primaryVehicleIds, sanitizedLimit);
 
-    // AI fallback if results are sparse
-    let aiSuggestion: string | undefined;
-    if (firstPage && includeAI && dedupedResults.length < 3 && trimmedQuery.length > 2) {
-      aiSuggestion = `No exact matches for "${trimmedQuery}". Try searching for a specific year, make, or model.`;
-
-      // Could enhance with actual AI call here
-      // const aiResponse = await callOpenAI(`Suggest search terms for: ${trimmedQuery}`);
-    }
+    // A single match is normal for a vintage VIN. Local suggestions can
+    // also accompany an empty server page, so offer help without denying a match.
+    const aiSuggestion = firstPage && includeAI && dedupedResults.length === 0 && trimmedQuery.length > 2
+      ? 'Try searching for a specific year, make, or model.'
+      : undefined;
 
     // Clean year-make-model query → auto-register cohort subject + attach card.
     // Only runs when parseCohort succeeds (never for VINs, URLs, bare years, or
