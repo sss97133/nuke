@@ -21,6 +21,7 @@ vi.mock('../lib/supabase', () => {
 
 import { organizationFromSource } from './organizationFromSource';
 import { ImageDuplicateLinker } from './imageDuplicateLinker';
+import type { supabase } from '../lib/supabase';
 
 beforeEach(() => {
   insertError = null;
@@ -41,11 +42,34 @@ describe('organization_vehicles link writers on a link the caller cannot read', 
     await expect(organizationFromSource.linkVehicleToSourceOrganization('veh-1', 'bat')).resolves.toBeNull();
   });
 
-  it('imageDuplicateLinker reports the relationship as present on 23505, and failed otherwise', async () => {
-    const create = (ImageDuplicateLinker as any).createServiceRelationship.bind(ImageDuplicateLinker);
-    insertError = { code: '23505', message: 'duplicate key value violates unique constraint' };
-    await expect(create('veh-1', 'org-1', 'user-1', 'test')).resolves.toBe(true);
-    insertError = { code: '42501', message: 'permission denied' };
-    await expect(create('veh-1', 'org-1', 'user-1', 'test')).resolves.toBe(false);
+  it.each([
+    { code: '23505', message: 'duplicate key value violates unique constraint', present: true },
+    { code: '42501', message: 'permission denied', present: false },
+  ])('imageDuplicateLinker uses the scoped client and reports link present=$present on $code', async ({ code, message, present }) => {
+    // Reach the relationship writer through the public, hash-based path. The
+    // shared client above must never pick up the scoped client's insert.
+    const insert = vi.fn(async () => ({ error: { code, message } }));
+    const links = {
+      select: () => links, eq: () => links, maybeSingle: async () => ({ data: null, error: null }), insert,
+    };
+    const filter = vi.fn();
+    const images = {
+      select: () => images, eq: () => images, neq: () => images, not: () => images, update: () => images,
+      maybeSingle: async () => ({ data: { id: 'new', file_hash: 'same-bytes' }, error: null }),
+      or: (query: string) => { filter(query); return images; },
+      limit: async () => ({ data: [{ id: 'prior', vehicle_id: 'veh-1' }], error: null }),
+    };
+    const client = { from: (table: string) => {
+      if (table === 'vehicle_images') return images;
+      if (table === 'organization_vehicles') return links;
+      throw new Error('Unexpected table');
+    } } as unknown as typeof supabase;
+    const result = await ImageDuplicateLinker.checkAndLinkDuplicate('new', 'test.jpg', {}, 'user-1', 'org-1', client);
+    expect(filter).toHaveBeenCalledWith('file_hash.eq.same-bytes');
+    expect(insert).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      vehicle_id: 'veh-1', organization_id: 'org-1', linked_by_user_id: 'user-1', relationship_type: 'service_provider',
+    }));
+    expect(inserted).toHaveLength(0);
+    expect(result).toMatchObject({ isDuplicate: true, serviceRelationshipCreated: present });
   });
 });
