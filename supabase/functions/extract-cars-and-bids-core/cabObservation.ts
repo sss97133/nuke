@@ -14,6 +14,8 @@ export interface CabObservation {
   listingId: string | null;
   capturedAt: string;
   vehicleData: Record<string, unknown>;
+  keepVehicleUrls?: boolean;
+  existingReceipt?: string;
 }
 
 /** Use the existing writer, then verify its persisted receipt before reporting a load. */
@@ -30,12 +32,20 @@ export async function loadCabObservation(supabase: any, capture: CabObservation,
       source_captured_at: observedAt,
       import_metadata: capture.vehicleData.import_metadata ?? null,
     },
+    // The shared writer can fill empty columns in parallel with the receipt
+    // insert. Only the guarded vehicle update may project a pinned result.
+    ...(capture.keepVehicleUrls ? { testimonyOnly: [
+      "listing_url", "discovery_url", "sale_price", "sold_price", "winning_bid", "high_bid",
+      "sale_date", "auction_end_date", "sale_status", "auction_outcome", "auction_status", "reserve_status", "bid_count",
+    ] } : {}),
     hashRawData: true,
     observedAt,
     observationKind: "listing",
     extractionMethod: "dom_parse",
   };
-  const result = await writer(supabase, input);
+  const result = capture.keepVehicleUrls && capture.existingReceipt
+    ? { observationId: capture.existingReceipt, duplicate: true, errors: [] }
+    : await writer(supabase, input);
   if (!result.observationId || result.errors.length) {
     throw new Error(`C&B observation load failed: ${result.errors.join("; ") || "no persisted receipt"}`);
   }

@@ -152,3 +152,24 @@ Deno.test("opt-in raw evidence hashing distinguishes captures and keeps their ra
   eq(rows[0].extraction_metadata.raw, { note: "first" });
   eq(rows[1].extraction_metadata.raw, { note: "second" });
 });
+
+Deno.test("keep pinned listing URLs as testimony and recheck a prior receipt without writing twice", async () => {
+  const c = capture();
+  c.keepVehicleUrls = true;
+  c.vehicleData.listing_url = c.listingUrl;
+  c.vehicleData.discovery_url = c.listingUrl;
+  c.vehicleData.sale_price = 12500;
+  let input: ObservationInput;
+  const db = reader(() => persisted(input));
+  await loadCabObservation(db, c, async (_, body) => { input = body; return success(); });
+  for (const key of ["listing_url", "discovery_url", "sale_price", "sold_price", "sale_date", "high_bid",
+    "auction_outcome", "auction_status", "winning_bid", "sale_status", "auction_end_date", "reserve_status", "bid_count"]) {
+    ok(input!.testimonyOnly?.includes(key));
+  }
+  eq(input!.fields.sale_price, 12500);
+  eq(input!.fields.listing_url, c.listingUrl);
+  const never = async () => { throw Error("wrote twice"); };
+  c.existingReceipt = "receipt-1";
+  eq(await loadCabObservation(db, c, never), { observationId: "receipt-1", duplicate: true });
+  await refused(() => loadCabObservation(reader(() => ({...persisted(input), vehicle_id:"another"})), c, never), "does not match");
+});

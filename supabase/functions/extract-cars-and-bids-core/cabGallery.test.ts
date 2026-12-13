@@ -197,3 +197,21 @@ Deno.test("refuse damaged, mismatched, misattributed and restricted archive repl
   }
 });
 type Case = Awaited<ReturnType<typeof archived>>;
+
+Deno.test("verified gallery accepts the two native edit suffixes and preserves the exact path", async () => {
+  const s = await archived();
+  const links = s.detail.listing.photos.mechanical;
+  for (const [i, suffix] of ["-(edit)", "-(edit)-uSfyeEQV5J"].entries()) {
+    links[i].link = links[i].link.replace(".jpg", suffix + ".jpg");
+  }
+  await s.sign();
+  const receipt = await replayCabGallery(s.db, snapshotId, obsId, true);
+  equal(receipt.inserted, 3);
+  equal(s.rows[300].image_url.endsWith("-(edit).jpg"), true);
+  equal(s.rows[301].image_url.endsWith("-(edit)-uSfyeEQV5J.jpg"), true);
+  const bad = await archived();
+  bad.detail.listing.photos.mechanical[0].link = "a".repeat(40) + "/photos/abc-(edit)/../photo.jpg";
+  await bad.sign();
+  const refused = await replayCabGallery(bad.db, snapshotId, obsId, true).then(() => false, () => true);
+  equal([refused,bad.batches.length], [true,0]);
+});

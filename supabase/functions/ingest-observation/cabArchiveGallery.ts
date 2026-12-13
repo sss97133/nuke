@@ -48,7 +48,8 @@ export async function replayCabGallery(db: Client, snapshotId: string, observati
       categories[cat]++;
       // Keep documents and uncategorized material in the original capture.
       if (cat === "docs" || cat === "other") continue;
-      if (!/^[a-f0-9]{40}\/photos\/[a-zA-Z0-9_.\/-]+\.(?:jpg|jpeg|png|webp)$/i.test(file) ||
+      const checkedPath = file.replace(/-\(edit\)(?:-[A-Za-z0-9]+)?(?=\.(?:jpg|jpeg|png|webp)$)/i, "-edit");
+      if (!/^[a-f0-9]{40}\/photos\/[a-zA-Z0-9_.\/-]+\.(?:jpg|jpeg|png|webp)$/i.test(checkedPath) ||
         file.includes("..") || file.includes("//") || file.includes("/./")) throw new Error("Unrecognized photo path");
       const photo_id = typeof p.id === "string" || Number.isSafeInteger(p.id) ? p.id : null;
       byUrl.set("https://media.carsandbids.com/cdn-cgi/image/width=2080,quality=80/" + file, { category: cat, photo_id });

@@ -2,8 +2,8 @@
 //   discover_targets    reads C&B's auctions sitemap (1 credit), adds auction ids not held as vehicle_events or targets,
 //                       newest sitemap entries first so they get the lowest target ids
 //   batch_all_ended    takes the next eligible unqueued lots from Postgres, across years
-//   batch_from_targets  retains explicit caller filters; one Firecrawl scrape per lot (html+markdown, no actions,
-//                       1 credit measured 2026-10-15), then the single-lot path in index.ts archives and parses it
+//   batch_from_targets  retains explicit caller filters; one Firecrawl scrape per lot (HTML + Markdown + gallery and discussion actions,
+//                       1 credit measured 2026-12-13), then the single-lot path in index.ts archives and parses it
 // Each target tried gets an import_queue row (extractor_version TARGETS_TAG, raw_data.target_id): that row is the cursor.
 // Hard cap: max_total lots landed by this tag (default 5000) so the monthly credit pool is never drained.
 
@@ -14,9 +14,33 @@ import { classifyFailure, recordRevision, reviseRetained } from "../_shared/revi
 export const TARGETS_TAG = "carsandbids-targets:1";
 const CAB_SOURCE_ID = "960d1c7f-f711-4f95-9eb5-8e57833f7e0a"; // scrape_sources "Cars and Bids"; claim_revision_items matches on its name
 const SITEMAP = "https://carsandbids.com/cab-sitemap/auctions.xml";
+// Newest reveals the first ~80 thread entries. Bids and messages share that page.
+// Run in the source browser before opening the gallery. If the control is absent
+// or stalls, keep what loaded. The parser still checks each count for revision.
+export const LOAD_MORE_COMMENTS = `(async () => {
+    const thread = document.querySelector(".cnb-details-comments");
+    if (!thread) return 0;
+    let pages = 0;
+    const until = Date.now() + 8500;
+    const count = () => thread.querySelectorAll("li[data-id]").length;
+    while (pages < 12 && Date.now() < until) {
+      const button = thread.querySelector("li.load-more > button");
+      if (!button || button.disabled || !button.getClientRects().length ||
+          button.textContent.trim().toLowerCase() !== "load more comments") break;
+      const before = count();
+      button.click();
+      pages++;
+      const deadline = Math.min(until, Date.now() + 2400);
+      do { await new Promise(done => setTimeout(done, 180)); }
+      while (count() <= before && Date.now() < deadline);
+      if (count() <= before) break;
+    }
+    return pages;
+  })()`;
 const DEEP_ACTIONS = [
   { type: "click", selector: ".cnb-details-comments .dropdown-toggle" }, { type: "wait", milliseconds: 500 },
   { type: "click", selector: "button[data-ga=newest]" }, { type: "wait", milliseconds: 2500 },
+  { type: "executeJavascript", script: LOAD_MORE_COMMENTS },
   { type: "click", selector: ".gallery-preview .all" }, { type: "wait", milliseconds: 2500 },
 ];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

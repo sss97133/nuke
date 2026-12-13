@@ -24,11 +24,12 @@ import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { normalizeVehicleFields } from "../_shared/normalizeVehicle.ts";
 import { qualityGate } from "../_shared/extractionQualityGate.ts";
 import { parseLocation } from "../_shared/parseLocation.ts";
+import { pinnedCabClose } from "./pinnedClose.ts";
 import { loadCabObservation } from "./cabObservation.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { batchFromTargets, discoverTargets, reviseCab, recaptureCab, sameLotEvent, auctionId } from "./targets.ts";
-import { cabCapturePredatesResult, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
+import { cabCapturePredatesResult, cabNoReserveBadge, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
 import { cleanCabText, extractCabFacets } from "./cabFacets.ts";
 import { mileageFromCabTitle } from "./titleMileage.ts";
 import { recordSellerTypes, sellerTypeRow } from "../_shared/sellerType.ts";
@@ -203,7 +204,7 @@ function parseCabHtml(html: string, sourceUrl?: string): CabExtractedData {
     }
 
     // 2. No Reserve flag
-    result.noReserve = /cnb-nr-tag/i.test(html) || /no\s+reserve/i.test(html);
+    result.noReserve = cabNoReserveBadge(html);
 
     // 3. dt/dd pairs — ALL vehicle facts
     // C&B has 2 <dl> blocks: quick-facts (Make/Model/Mileage/VIN/Title Status/Location/Seller)
@@ -557,7 +558,7 @@ Deno.serve(async (req) => {
     // Historical auction pages are immutable once ended — no TTL needed.
     // Use any existing snapshot (no age filter) to avoid re-fetching stripped ended-auction pages.
     let cacheRead = supabase.from("listing_page_snapshots")
-      .select("id, html, markdown, fetched_at").eq("success", true);
+      .select("id, html, markdown, fetched_at, html_sha256").eq("success", true);
     cacheRead = body?.retained_snapshot_id
       ? cacheRead.eq("id", body.retained_snapshot_id).in("listing_url", [listingUrlCanonical, listingUrlNorm])
       : cacheRead.eq("listing_url", listingUrlNorm);
@@ -684,6 +685,9 @@ Deno.serve(async (req) => {
       });
     }
     extracted.auctionStatus = depth.outcome;
+    // The full page also advertises other no-reserve cars. The result on
+    // this lot overrides any incidental no-reserve text elsewhere.
+    if (depth.outcome === "reserve_not_met") extracted.noReserve = false;
     if (depth.postAuctionSale) extracted.currentBid = depth.amount;
     else if (depth.amount) extracted.currentBid = depth.amount;
     const laterSale = depth.postAuctionSale ? { post_auction_sale: depth.postAuctionSale } : {};
@@ -954,17 +958,44 @@ Deno.serve(async (req) => {
     }
     const fillOnly = <T extends Record<string, unknown>>(row: T, id: string | null, known: ExistingIdentity | null) => (id && known ? fillOnlyIdentity(row, known) : row);
 
+    let observationReceipt: Awaited<ReturnType<typeof loadCabObservation>> | null = null;
+    const pinClose = !!(providedVehicleId && body.retained_only === true && body.retained_snapshot_id && body.require_ended === true);
+    if (pinClose) {
+      if (!fromCache || !cachedSnapshot || cachedSnapshot.id !== body.retained_snapshot_id ||
+          cachedSnapshot.html_sha256 !== await sha256Hex(html) || providedVehicleId !== vehicleId ||
+          !extracted.vin || !html.includes(extracted.vin) || !html.includes(listingUrlCanonical)) {
+        throw Error("Unverified retained Cars & Bids close");
+      }
+      const clocks = await pinnedCabClose(supabase, {
+        vehicleId: providedVehicleId!, url: listingUrlCanonical, lot: extracted.lotNumber ?? "", vin: extracted.vin,
+        observedAt: cachedSnapshot.fetched_at, closedAt: depth.endedAt ?? "", outcome: depth.outcome,
+        amount: depth.amount ?? 0, bids: depth.bidCount ?? 0,
+      });
+      if ("listing_location_observed_at" in vehicleData) vehicleData.listing_location_observed_at = clocks.locationClock;
+      vehicleData.import_metadata.extracted_at = clocks.extractedClock;
+      // Verify testimony before any guarded close changes the vehicle. If the
+      // writer or its readback fails, the same saved page is still eligible.
+      observationReceipt = await loadCabObservation(supabase, {
+        vehicleId: providedVehicleId!, listingUrl: listingUrlCanonical, listingId: extracted.lotNumber,
+        capturedAt: cachedSnapshot.fetched_at, vehicleData, keepVehicleUrls: true, existingReceipt: clocks.existingReceipt,
+      });
+    }
+
     // Upsert vehicle
     let created = false;
     if (vehicleId) {
-      // Update existing
-      const { error: updateError } = await supabase
-        .from("vehicles")
-        .update(fillOnly({
-          ...vehicleData,
-          updated_at: new Date().toISOString(),
-        }, vehicleId, existingIdentity))
-        .eq("id", vehicleId);
+      const patch: Record<string, unknown> = fillOnly({ ...vehicleData, updated_at: new Date().toISOString() }, vehicleId, existingIdentity);
+      if (pinClose) {
+        delete patch.listing_url;
+        delete patch.discovery_url;
+      }
+      const update = supabase.from("vehicles").update(patch).eq("id", vehicleId);
+      const { error: updateError } = pinClose
+        ? await update.eq("vin", extracted.vin).is("sale_price", null).is("sale_date", null)
+          .is("sold_price", null).is("winning_bid", null).is("auction_outcome", null)
+          .is("deleted_at", null).is("merged_into_vehicle_id", null).eq("is_public", true).select("id").single()
+        : await update;
+      if (updateError && pinClose) throw new Error("Pinned vehicle update failed: " + updateError.message);
 
       if (updateError) {
         console.error(`⚠️ C&B: Vehicle update failed: ${updateError.message}`);
@@ -1014,12 +1045,12 @@ Deno.serve(async (req) => {
     }
 
     // A load succeeds only after the existing writer and its persisted receipt succeed.
-    let observationReceipt: Awaited<ReturnType<typeof loadCabObservation>> | null = null;
-    if (vehicleId) {
+    if (vehicleId && !observationReceipt) {
       observationReceipt = await loadCabObservation(supabase, {
         vehicleId,
         listingUrl: listingUrlCanonical,
         listingId: extracted.lotNumber,
+        keepVehicleUrls: pinClose,
         capturedAt: fromCache ? (cachedSnapshot?.fetched_at ?? "") : new Date().toISOString(),
         vehicleData,
       });
