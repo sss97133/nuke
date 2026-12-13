@@ -151,6 +151,7 @@ for (const flags of [[], ['--sync']]) {
     for (const [id, bytes, lat] of [[a, red, 0], [b, blue, 12]]) {
       const p = f.calls.find(x => x.source_identifier === id);
       assert.equal(p.content_sha256, sha(bytes));
+      assert.equal(p.library_object_md5, createHash('md5').update(bytes).digest('hex'));
       assert.deepEqual(f.objects.get(p.storage_path), bytes);
       assert.equal(p.gps_latitude, lat);
       assert.equal(p.original_filename, 'same.png');
@@ -186,6 +187,9 @@ test('HEIC conversion cannot overwrite a JPEG or confuse the original with an ed
   assert.equal(f.objects.size, 2);
   assert.equal(f.calls.length, 3);
   assert.deepEqual(f.calls.filter(p => p.source_identifier === a).map(p => p.content_sha256).sort(), [sha(red), sha(blue)].sort());
+  for (const p of f.calls) {
+    assert.equal(p.library_object_md5, createHash('md5').update(f.objects.get(p.storage_path)).digest('hex'));
+  }
   assert.equal(f.calls.find(p => p.source_identifier === b).gps_latitude, 2);
   assert.equal(f.calls.find(p => p.content_sha256 === sha(red)).original_filename, 'same.HEIC');
 });
