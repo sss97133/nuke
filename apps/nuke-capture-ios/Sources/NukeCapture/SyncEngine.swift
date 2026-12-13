@@ -14,11 +14,9 @@
 //        and fires an expiration handler; the loop must stop cleanly so the
 //        unfinished assets are retried next pass (watermark won't advance).
 //
-// Privacy gate parity: the first gate is GPS-at-shop only — a photo shot at
-// a registered work location is work evidence by definition; photos with no
-// GPS or off-shop are SKIPPED on-device (counted on the Today screen, never
-// uploaded). The SERVER pipeline (photo-pipeline-orchestrator vision gate)
-// remains the second gate for everything that does upload.
+// Library and camera eligibility precede the transfer decision below. Away
+// from a site, pixels also require a vehicle detection. Delivery and the
+// server's later vehicle association are separate decisions.
 
 import Foundation
 import ImageIO
@@ -1106,8 +1104,19 @@ final class SyncEngine: ObservableObject {
 
     nonisolated static func landing(placement: Placement, contributorHold: Bool,
                                     pixelsEligible: Bool, isVehicle: Bool) -> Landing {
-        let pixels = pixelsEligible && !contributorHold && (placement == .atSite || isVehicle)
-        return Landing(pixels: pixels, coarsePlace: !pixels && placement == .offSite)
+        let plan = transferPlan(placement: placement, contributorHold: contributorHold,
+                                pixelsEligible: pixelsEligible, isVehicle: isVehicle)
+        return Landing(pixels: plan == .photo, coarsePlace: plan != .photo && placement == .offSite)
+    }
+
+    /// The one rule used by both the transfer and the on-device explanation.
+    /// Record just the first blocking condition, with no labels or coordinates.
+    nonisolated static func transferPlan(placement: Placement, contributorHold: Bool,
+                                        pixelsEligible: Bool, isVehicle: Bool) -> CaptureTransferPlan {
+        if contributorHold { return .contributor }
+        if !pixelsEligible { return .filter }
+        if placement == .atSite || isVehicle { return .photo }
+        return placement == .offSite ? .away : .noLocation
     }
 
     /// About 1.1 km: enough to say where the owner was, not which house.
@@ -1169,9 +1178,12 @@ final class SyncEngine: ObservableObject {
         let prep: PreparedOriginal
         do { prep = try await Self.prepare(data, userId: userId) }
         catch { return noteFailure(id, message: "\(filename): \(error.localizedDescription)") }
-        if let decision = prep.decision {
+        if let decision = prep.decision, SupabaseService.currentUserId == userId {
+            let plan = Self.transferPlan(placement: placement, contributorHold: contributorHold,
+                                         pixelsEligible: prep.pixelsEligible, isVehicle: prep.isVehicle)
             VisionDecisionLog.shared.record(.init(assetId: id, source: "sync", decision: decision,
-                                                  labels: prep.scoredLabels, hasFace: prep.hasFace))
+                                                  labels: prep.scoredLabels, hasFace: prep.hasFace),
+                                            plan: plan, account: userId)
         }
         // Keep the existing camera eligibility gate. EXIF make cannot establish authorship.
         guard SupabaseService.currentUserId == userId else { return .authFailed }
