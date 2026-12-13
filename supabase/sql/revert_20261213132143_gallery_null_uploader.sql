@@ -1,4 +1,4 @@
--- Roll back 20261213125100_gallery_null_uploader. Restores the prior anonymous NULL/NULL exemption.
+-- Roll back 20261213132143_gallery_null_uploader. Restores the prior anonymous NULL/NULL exemption.
 -- Use only after reviewing the custody impact. No permissions or images are changed.
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;

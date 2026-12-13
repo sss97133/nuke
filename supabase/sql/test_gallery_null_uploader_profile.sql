@@ -20,7 +20,7 @@ CREATE TEMP VIEW profile_check AS
  SELECT phase,label,profile->'images' @> jsonb_build_array(jsonb_build_object('id',pg_temp.key(116))) AS shown
  FROM results WHERE car=1;
 SELECT pg_temp.measure('before_fix');
-\ir ../migrations/20261213125100_gallery_null_uploader.sql
+\ir ../migrations/20261213132143_gallery_null_uploader.sql
 SELECT pg_temp.measure('fixed');
 DO $$ BEGIN
  ASSERT (SELECT shown FROM profile_check WHERE phase='before_fix' AND label='anon'),
@@ -42,7 +42,7 @@ DO $$ BEGIN
    WHERE a.phase='before_fix' AND b.phase='fixed'),
    'unexpected profile, row policy, card or work change';
 END $$;
-\ir revert_20261213125100_gallery_null_uploader.sql
+\ir revert_20261213132143_gallery_null_uploader.sql
 SELECT pg_temp.measure('restored');
 DO $$ BEGIN
  ASSERT NOT EXISTS (SELECT FROM results a JOIN results b USING(label,car)

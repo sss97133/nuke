@@ -1,7 +1,7 @@
 -- An uploader exemption requires a positive match. Two missing identities cannot establish it.
 -- Both gallery overloads call this helper. Leave service, jobs, vehicle ties and external custody intact.
 -- Changing this body also changes vehicle_labor_appraisal_logic_key() for the existing fold.
--- Rollback: supabase/sql/revert_20261213125100_gallery_null_uploader.sql
+-- Rollback: supabase/sql/revert_20261213132143_gallery_null_uploader.sql
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
 SELECT set_config(name, least(nullif(setting::int, 0),

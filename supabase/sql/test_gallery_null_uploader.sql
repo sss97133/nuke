@@ -28,8 +28,8 @@ CREATE TEMP TABLE original AS TABLE helper_state;
 SELECT t_claims('');
 SELECT t_assert(t_tbl()=:BEFORE AND t_pub()=:BEFORE, 'before: NULL viewer matches NULL uploader in both overloads');
 
-\ir ../migrations/20261213125100_gallery_null_uploader.sql
-\ir ../migrations/20261213125100_gallery_null_uploader.sql
+\ir ../migrations/20261213132143_gallery_null_uploader.sql
+\ir ../migrations/20261213132143_gallery_null_uploader.sql
 SELECT t_assert((SELECT md5(prosrc)='8a9c933910c631c366904e9259149500' FROM pg_proc
  WHERE oid='public.vehicle_image_privacy_withheld(uuid)'::regprocedure)
  AND NOT EXISTS ((TABLE helper_state EXCEPT TABLE original) UNION ALL (TABLE original EXCEPT TABLE helper_state)),
@@ -71,8 +71,8 @@ SELECT t_claims('');
 SELECT t_assert(t_tbl()=:EIGHT AND t_pub()=:EIGHT, 'disabled custody rule does not withhold the local copy');
 ROLLBACK;
 
-\ir revert_20261213125100_gallery_null_uploader.sql
-\ir revert_20261213125100_gallery_null_uploader.sql
+\ir revert_20261213132143_gallery_null_uploader.sql
+\ir revert_20261213132143_gallery_null_uploader.sql
 SELECT t_claims('');
 SELECT t_assert(t_tbl()=:BEFORE AND t_pub()=:BEFORE AND
  (SELECT md5(prosrc)='48c17b8f6d46b16a138fa6bec73bf074' FROM pg_proc
@@ -81,8 +81,8 @@ SELECT t_assert(t_tbl()=:BEFORE AND t_pub()=:BEFORE AND
  'revert restores the prior behavior, body, ACL and identity exactly');
 
 -- Neither direction may overwrite an independently edited function.
-\set forward `sed -n '/^DO [$]repair[$]/,/^[$]repair[$];/p' supabase/migrations/20261213125100_gallery_null_uploader.sql`
-\set backward `sed -n '/^DO [$]repair[$]/,/^[$]repair[$];/p' supabase/sql/revert_20261213125100_gallery_null_uploader.sql`
+\set forward `sed -n '/^DO [$]repair[$]/,/^[$]repair[$];/p' supabase/migrations/20261213132143_gallery_null_uploader.sql`
+\set backward `sed -n '/^DO [$]repair[$]/,/^[$]repair[$];/p' supabase/sql/revert_20261213132143_gallery_null_uploader.sql`
 BEGIN;
 ALTER FUNCTION public.vehicle_image_privacy_withheld(uuid) COST 51;
 CREATE FUNCTION pg_temp.reject_drift(ddl text) RETURNS void LANGUAGE plpgsql AS $$
