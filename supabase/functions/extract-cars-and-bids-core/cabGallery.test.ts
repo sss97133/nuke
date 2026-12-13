@@ -72,6 +72,9 @@ Deno.test("preserve earlier, unlinked, withdrawn and mixed-source photos without
     source_url: listing, discovery_url: listing, imported_from: "cars_and_bids", photos_on_page: 6, photos_claimed: 6,
   });
   equal(rows.at(-1).is_primary, false);
+  equal(rows.at(-1).ai_processing_status, "skipped");
+  equal(rows.at(-1).ai_scan_metadata.image_intake.mode, "source_link_only");
+  equal(rows.at(-1).ai_scan_metadata.image_intake.analysis_requested, false);
 });
 
 Deno.test("page past 1,000 held photos and insert all 351 new keys exactly once in order", async () => {

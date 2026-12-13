@@ -69,6 +69,18 @@ export async function saveCabGallery(
         image_url: url,
         source: "external_import",
         source_url: url,
+        // Match BaT source-link intake. The DB default 'pending' would
+        // dispatch a paid photo-pipeline request per external image.
+        ai_processing_status: "skipped",
+        ai_scan_metadata: {
+          image_intake: {
+            version: 1,
+            producer: "extract-cars-and-bids-core",
+            mode: "source_link_only",
+            analysis_requested: false,
+            reason: "external_link_analysis_requires_explicit_request",
+          },
+        },
         is_external: true,
         approval_status: "auto_approved",
         is_approved: true,
