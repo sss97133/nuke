@@ -15,8 +15,8 @@
 -- under an hour ago (the auction_close_yield rule's windows); dispatch it again after.
 -- A failed build leaves an invalid index; a re-run drops it and starts over. A valid index makes the file a no-op.
 -- Revert: DROP INDEX CONCURRENTLY IF EXISTS public.idx_vehicle_events_platform_listing;
-SET statement_timeout = '20min';
-SET lock_timeout = '60s';
+SET statement_timeout = '30min';
+SET lock_timeout = '10min';  -- a CONCURRENTLY build waits out older transactions under lock_timeout; jobs here hold 2-20 min ones (20261209220500)
 
 DO $closing$
 BEGIN
@@ -53,4 +53,4 @@ $done$;
 
 COMMENT ON INDEX public.idx_vehicle_events_platform_listing IS
   'A house lot key to its events: vehicle_events WHERE source_platform = $1 AND source_listing_id = $2 '
-  '(_shared/resolveVehicleForListing.ts, resolve_marketplace_listing_vehicle). Built CONCURRENTLY by 20261213043100.';
+  '(_shared/resolveVehicleForListing.ts, resolve_marketplace_listing_vehicle). Built CONCURRENTLY by 20261213043700.';

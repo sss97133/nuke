@@ -5,7 +5,7 @@
 -- 2026-12-12 18:50Z; queue 81):
 --   1. "SELECT ve.vehicle_id FROM vehicle_events ..." (71 cancels): idx_vehicle_events_platform_listing is INVALID
 --      (its one-shot build job has failed on lock timeout daily since 12-10), so the planner walks all of
---      idx_vehicle_events_dedup (cost 24,243). 20261213043100 builds the index; here the lookup reads the events by
+--      idx_vehicle_events_dedup (cost 24,243). 20261213043700 builds the index; here the lookup reads the events by
 --      (source_platform, source_listing_id) first and joins the vehicle after.
 --   2. "SELECT o.vehicle_id FROM marketplace_listings o ... OR marketplace_listing_canonical_url(...) = v_url"
 --      (54 cancels): the third arm cannot use an index, so every listing resolved scans all 144,313. Measured
