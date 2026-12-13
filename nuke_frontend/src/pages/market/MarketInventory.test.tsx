@@ -421,3 +421,62 @@ describe('where an ask lands', () => {
     expect(headline(null)).toBeNull();
   });
 });
+
+it('keeps keyed classifieds and year constraints on the board when the result is empty', async () => {
+  const page = fixture.boardQuery.data.pages[0];
+  page.rows = []; page.matching = 0; fixture.boardQuery.hasNextPage = false;
+  await render('tab=market&collection=listings&make=Ford&family=8a8271f8-d299-4b55-837a-35ca919f8937&family_name=Mustang&window=72&era=1964-1973&year=1967');
+  expect(lastQuery()).toMatchObject({ hours: 72, scope: {
+    p_make: 'Ford', p_family_id: '8a8271f8-d299-4b55-837a-35ca919f8937', p_family_name: null,
+    p_model: null, p_year_min: 1967, p_year_max: 1967,
+  } });
+  expect(container.textContent).toContain('0 matching · 374 total arrivals in the last 3 days');
+  expect(container.querySelector('.market-asks')).toBeNull();
+  const clear = container.querySelector<HTMLButtonElement>('[aria-label="Active vehicle scope"] button')!;
+  await act(async () => clear.click());
+  expect(lastQuery()).not.toHaveProperty('scope');
+  expect(lastQuery().hours).toBe(72);
+});
+it('shows all matching arrivals against the full window, separately from the page length', async () => {
+  const page = fixture.boardQuery.data.pages[0]; page.rows.pop(); page.matching = 81;
+  await render('tab=market&collection=listings&make=Chevrolet&family_name=Blazer&model=Blazer&era=1973-1991');
+  expect(lastQuery().scope).toEqual({ p_make: 'Chevrolet', p_family_id: null, p_family_name: 'Blazer',
+    p_model: 'Blazer', p_year_min: 1973, p_year_max: 1991 });
+  expect(container.textContent).toContain('81 matching · 374 total arrivals');
+  expect(container.textContent).toContain('Load more (1 of 81)');
+  expect(container.textContent).toContain('Across all arrivals');
+});
+
+it('separates priced sales, other outcomes and conflicts, using the sale years even when asks lead', async () => {
+  fixture.boardQuery.data.pages[0].rows[0].position = {
+    family: 'K10', share: 0.2, basis: 'asked',
+    asked: { n: 15, year_from: 1975, year_to: 1977, thin: false, p50: 5500, at_or_below: 3 },
+    sold: { n: 17, offered: 28, conflicts: 2, year_from: 1976, year_to: 1976, thin: false, p50: 33000,
+      at_or_below: 0, as_of: '2026-12-13T08:00:01Z', recency: { dated: 16, days_730: 7 },
+      first_on: '2023-01-12', last_on: '2026-10-21' },
+  };
+  await render('collection=listings');
+  const box = container.querySelector<HTMLDetailsElement>('.market-ask__sample')!;
+  expect(box.open).toBe(false);
+  expect(box.querySelector('summary')?.textContent).toBe('17 of 28 outcomes priced');
+  await act(async () => box.querySelector('summary')!.click());
+  expect(box.open).toBe(true);
+  expect(box.textContent).toContain('1976 K10');
+  expect(box.textContent).toContain('2023-01-12 – 2026-10-21');
+  expect(box.textContent).toContain('7 of 17 priced in the 730 days through 2026-12-13. 1 undated.');
+  expect(box.textContent).toContain('11 without a usable sale price');
+  expect(box.textContent).toContain('2 more excluded');
+  expect(box.textContent).toContain('Condition, trim and mileage can differ');
+});
+
+it('keeps thin undated sales visible without inventing a range or a missing denominator', async () => {
+  const sold = { n: 1, offered: 1, conflicts: 0, year_from: 1976, year_to: 1976, thin: true, first_on: null, last_on: null };
+  const rows = fixture.boardQuery.data.pages[0].rows;
+  rows[0].position = { family: 'K10', sold };
+  rows[1].position = { family: 'C10', sold: { ...sold, offered: null } };
+  await render('collection=listings');
+  const boxes = container.querySelectorAll('.market-ask__sample');
+  expect(boxes).toHaveLength(1);
+  expect(boxes[0].textContent).toContain('1 of 1 outcome priced');
+  expect(boxes[0].textContent).not.toMatch(/Known sale dates|excluded|other|730 days/);
+});

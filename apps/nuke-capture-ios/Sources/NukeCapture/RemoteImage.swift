@@ -55,7 +55,7 @@ enum NukeImage {
     }
 }
 
-/// Decoded-bitmap + HTTP cache shared by every CachedAsyncImage. Plain SwiftUI
+/// Default decoded-bitmap + HTTP cache for CachedAsyncImage. Plain SwiftUI
 /// AsyncImage keeps no persistent cache and re-decodes on every re-appear; in a
 /// scrolling grid that means re-download + re-decode per cell on every pass.
 /// Two layers fix it: a generously sized URLCache (the HTTP bytes survive) and
@@ -75,7 +75,8 @@ final class RemoteImageCache {
         cfg.urlCache = cache
         cfg.requestCachePolicy = .returnCacheDataElseLoad
         #if DEBUG
-        if FixtureBackend.isActive && FixtureBackend.scenario == "research-photo" && !ResearchPhotoFixtures.usesPublicImage {
+        if FixtureBackend.isActive && (FixtureBackend.scenario == "source-inspection" ||
+            (FixtureBackend.scenario == "research-photo" && !ResearchPhotoFixtures.usesPublicImage)) {
             cfg.protocolClasses = [FixtureURLProtocol.self]
         }
         #endif
@@ -83,6 +84,26 @@ final class RemoteImageCache {
         decoded.countLimit = 400
         decoded.totalCostLimit = 160 * 1024 * 1024   // decoded bytes, not a count of images
     }
+
+    /// One decoded cache per review. These previews never seed or consult
+    /// the app-wide image cache, including in-flight requests and HTTP bytes.
+    static func privatePreviews() -> RemoteImageCache {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        #if DEBUG
+        if FixtureBackend.isActive { config.protocolClasses = [FixtureURLProtocol.self] }
+        #endif
+        return RemoteImageCache(previews: config)
+    }
+
+    private init(previews: URLSessionConfiguration) {
+        session = URLSession(configuration: previews)
+        decoded.totalCostLimit = 16 * 1024 * 1024
+    }
+
+    deinit { session.invalidateAndCancel() }
 
     /// The longest side a decoded bitmap may have. Sources that cannot resize on request
     /// (most dealer and classified CDNs) send originals; decoding a 4032-pixel original for a
@@ -143,20 +164,22 @@ final class RemoteImageCache {
 struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     let url: URL?
     let maxPixel: CGFloat
+    private let cache: RemoteImageCache
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
 
     @State private var image: UIImage?
 
-    init(url: URL?, maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel,
+    init(url: URL?, maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel, cache: RemoteImageCache = .shared,
          @ViewBuilder content: @escaping (Image) -> Content,
          @ViewBuilder placeholder: @escaping () -> Placeholder) {
         self.url = url
         self.maxPixel = maxPixel
+        self.cache = cache
         self.content = content
         self.placeholder = placeholder
         // Seed from the decoded cache so a re-appearing cell paints with no flash.
-        if let url, let hit = RemoteImageCache.shared.cached(url, maxPixel: maxPixel) {
+        if let url, let hit = cache.cached(url, maxPixel: maxPixel) {
             _image = State(initialValue: hit)
         }
     }
@@ -171,8 +194,8 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
         }
         .task(id: url) {
             guard let url else { image = nil; return }
-            if let hit = RemoteImageCache.shared.cached(url, maxPixel: maxPixel) { image = hit; return }
-            image = await RemoteImageCache.shared.image(url, maxPixel: maxPixel)
+            if let hit = cache.cached(url, maxPixel: maxPixel) { image = hit; return }
+            image = await cache.image(url, maxPixel: maxPixel)
         }
     }
 }

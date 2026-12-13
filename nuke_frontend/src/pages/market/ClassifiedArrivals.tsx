@@ -6,10 +6,10 @@ import { sourceLink, sourceName } from './useCapturedListings';
 import './ClassifiedArrivals.css';
 import { ASK_SORTS, ASK_TIERS, ASK_WINDOWS, type AskRow, type AskSort, type AskTier, TIER_NAMES, readAskBoard, useAskBoard } from './useAskBoard';
 import { photoList, useListingPhotos } from './useListingPhotos';
-import { type PositionRead, headline, milesLine, spreadLine, venuesLine } from './askPosition';
+import { type PositionRead, headline, milesLine, spreadLine, venuesLine, years } from './askPosition';
 import { type ListingRead, readLines, requestListingRead } from './analyzeListing';
 import { useAdminAccess } from '../../hooks/useAdminAccess';
-import { matchesEraRange } from '../../lib/market/familyEras';
+import { parseEraRange } from '../../lib/market/familyEras';
 
 // The classified asks that came online, nationwide, with three lenses: near the viewer, the owner's band, and the
 // asking-price tier. The point stays in memory (never in the URL); logged out there is none until the viewer shares it.
@@ -157,6 +157,36 @@ function AnalyzeControl({ vehicleId }: { vehicleId: string }) {
 // The board's position and the seller's stated condition (classified_ask_board 20261015150000).
 type PlacedRow = AskRow & { position?: PositionRead | null; condition?: string | null };
 
+// mv_family_year_prices keeps unpriced outcomes in offered. The conflicts
+// sit outside that denominator. Only dated prices contribute to the bounds.
+function SaleSample({ position }: { position: PositionRead }) {
+  const sold = position.sold;
+  if (!sold || sold.offered == null || !Number.isSafeInteger(sold.offered) || sold.offered <= 0 ||
+    !Number.isSafeInteger(sold.n) || sold.n < 0 || sold.n > sold.offered) return null;
+  const { offered, n, first_on: first, last_on: last, conflicts } = sold;
+  const dates = first && last && first <= last && n > 0
+    ? first === last ? first : `${first} – ${last}` : null;
+  const recent = sold.recency;
+  const through = sold.as_of?.slice(0, 10);
+  const showAge = recent && through && /^\d{4}-\d{2}-\d{2}$/.test(through) &&
+    Number.isSafeInteger(recent.dated) && Number.isSafeInteger(recent.days_730) &&
+    recent.days_730 >= 0 && recent.days_730 <= recent.dated && recent.dated <= n && n > 0;
+  const group = [years(sold), position.family].filter(Boolean).join(' ');
+  return <details className="market-ask__sample">
+    <summary><Text role="caption">{count(n)} of {count(offered)} {offered === 1 ? 'outcome' : 'outcomes'} priced</Text></summary>
+    {group && <Text role="label" as="div">{group}</Text>}
+    {dates && <Text role="caption" as="div">Known sale dates · {dates}</Text>}
+    {showAge && <Text role="caption" as="div">
+      {count(recent.days_730)} of {count(n)} priced in the 730 days through {through}.
+      {recent.dated < n && ` ${count(n - recent.dated)} undated.`}
+    </Text>}
+    {n < offered && <Text role="caption" as="div">{count(offered - n)} without a usable sale price, including any unsold lots.</Text>}
+    {conflicts != null && Number.isSafeInteger(conflicts) && conflicts > 0 &&
+      <Text role="caption" as="div">{count(conflicts)} more excluded for possible model mismatch.</Text>}
+    <Text role="caption" as="div">Grouped by family and model year. Condition, trim and mileage can differ.</Text>
+  </details>;
+}
+
 function AskPlacement({ ask, position }: { ask: number | null; position?: PositionRead | null }) {
   const head = headline(position);
   // Each population: where the ask sits, then the venues it was read on. Miles come from the sales where they say.
@@ -169,7 +199,8 @@ function AskPlacement({ ask, position }: { ask: number | null; position?: Positi
   return <div className="market-ask__position">
     {head && <Text role="label" as="div">{head.word}{head.span ? ` · ${head.span}` : ''}</Text>}
     {ask != null && basis?.p25 != null && basis.p75 != null && <PriceStrip ask={ask} p25={basis.p25} p50={basis.p50} p75={basis.p75} />}
-    {lines.filter(Boolean).map(line => <Text key={line} role="caption" as="div">{line}</Text>)}
+    {lines.filter(Boolean).map((line, i) => <Text key={i} role="caption" as="div">{line}</Text>)}
+    {position && <SaleSample position={position} />}
   </div>;
 }
 
@@ -207,48 +238,34 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
 
   const located = near && point ? point : null;
   const sort: AskSort = requestedSort === 'nearest' && !located ? 'newest' : requestedSort ?? (located ? 'nearest' : 'newest');
-  const askQuery = useMemo(() => ({ hours, tier, band, sort, point: located, radius: located ? radius : null }),
-    [hours, tier, band, sort, located, radius]);
-  const query = useAskBoard(askQuery, !near || locating !== 'asking');
-  const first = query.data?.pages[0];
-  const population = first?.population;
-  const allRows = query.data?.pages.flatMap(page => page.rows) ?? [];
   const scopeMake = params.get('make')?.trim() || null;
   const scopeFamily = params.get('family')?.trim() || null;
   const scopeFamilyName = params.get('family_name')?.trim() || null;
   const scopeModel = params.get('model')?.trim() || null;
-  const scopeYear = params.get('year')?.trim() ? parseInt(params.get('year')!.trim(), 10) : null;
+  const yearText = params.get('year')?.trim() ?? '';
+  const scopeYear = /^\d{4}$/.test(yearText) ? Number(yearText) : null;
   const scopeEra = params.get('era')?.trim() || null;
-  const hasMarketScope = Boolean(scopeMake && scopeMake.toLowerCase() !== 'all');
-  const scopedRows = useMemo(() => {
-    if (!hasMarketScope || !scopeMake) return allRows;
-    const mk = scopeMake.toLowerCase();
-    return allRows.filter((r) => {
-      if ((r.make ?? '').trim().toLowerCase() !== mk) return false;
-      if (scopeModel) {
-        const rm = (r.model ?? '').trim().toLowerCase();
-        const sm = scopeModel.toLowerCase();
-        if (rm !== sm && !rm.startsWith(`${sm} `) && !rm.startsWith(`${sm}-`)) return false;
-      } else if (scopeFamily || scopeFamilyName) {
-        const pos = (r as PlacedRow).position;
-        if (scopeFamily && pos?.family_id === scopeFamily) {
-          // exact family_id match from classified_ask_board
-        } else if (scopeFamilyName) {
-          const fn = scopeFamilyName.toLowerCase();
-          const rm = (r.model ?? '').trim().toLowerCase();
-          const pf = (pos?.family ?? '').trim().toLowerCase();
-          if (pf !== fn && rm !== fn && !rm.startsWith(`${fn} `) && !rm.startsWith(`${fn}-`) && !rm.includes(fn)) return false;
-        }
-      }
-      if (scopeYear != null && Number.isFinite(scopeYear) && r.year !== scopeYear) return false;
-      if (scopeEra && !matchesEraRange(r.year, scopeEra)) return false;
-      return true;
-    });
-  }, [allRows, hasMarketScope, scopeMake, scopeFamily, scopeFamilyName, scopeModel, scopeYear, scopeEra]);
-  // Show scoped rows when matches exist in the loaded window; fall back to allRows so the board never blanks out when 0 of the 60 loaded rows match
-  const rows = hasMarketScope && scopedRows.length > 0 ? scopedRows : allRows;
-  const scopeLabel = hasMarketScope
-    ? [tidyName(scopeMake), scopeModel || scopeFamilyName, scopeEra ? scopeEra.replace('-', '–') : null, scopeYear != null && Number.isFinite(scopeYear) ? String(scopeYear) : null].filter(Boolean).join(' · ')
+  // A global page can miss the whole family. Send the selection with
+  // pagination, refresh and polling, including when a page has zero rows.
+  const scope = useMemo(() => {
+    if (!scopeMake || scopeMake.toLowerCase() === 'all') return null;
+    const keyed = scopeFamily && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(scopeFamily);
+    const era = parseEraRange(scopeEra);
+    return {
+      p_make: scopeMake, p_family_id: keyed ? scopeFamily : null,
+      p_family_name: keyed ? null : scopeFamilyName || scopeFamily, p_model: scopeModel,
+      p_year_min: scopeYear == null ? era?.yearStart ?? null : Math.max(scopeYear, era?.yearStart ?? scopeYear),
+      p_year_max: scopeYear == null ? era?.yearEnd ?? null : Math.min(scopeYear, era?.yearEnd ?? scopeYear),
+    };
+  }, [scopeMake, scopeFamily, scopeFamilyName, scopeModel, scopeYear, scopeEra]);
+  const askQuery = useMemo(() => ({ ...(scope && { scope }), hours, tier, band, sort, point: located, radius: located ? radius : null }),
+    [scope, hours, tier, band, sort, located, radius]);
+  const query = useAskBoard(askQuery, !near || locating !== 'asking');
+  const first = query.data?.pages[0];
+  const population = first?.population;
+  const rows = query.data?.pages.flatMap(page => page.rows) ?? [];
+  const scopeLabel = scope && scopeMake
+    ? [tidyName(scopeMake), scopeModel || scopeFamilyName || (scope.p_family_id ? 'Selected family' : scopeFamily), parseEraRange(scopeEra) && scopeEra ? scopeEra.replace('-', '–') : null, scopeYear != null && Number.isFinite(scopeYear) ? String(scopeYear) : null].filter(Boolean).join(' · ')
     : null;
   const clearMarketScope = () => {
     const next = new URLSearchParams(params);
@@ -301,7 +318,8 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
   return <section aria-label="Classified arrivals" className="market-explorer">
     <Masthead result={<>
       <button type="button" className="market-control" aria-busy={query.isFetching} onClick={() => void refresh()}
-        title={pollFailed ? 'Latest check failed. Showing the last fetched listings; select to retry.'
+        title={pollFailed ? 'Latest check failed. Select to retry.'
+          : scope && capturedAt ? 'Time since the newest matching arrival was first recorded. Select to read again.'
           : capturedAt ? 'Live when our intake captured a listing in the last 20 minutes; otherwise how long since it last did. Select to read the newest.'
           : 'Read the newest listings; the read clock does not establish source capture freshness.'}>
         <Text role="label">{control}</Text>
@@ -312,7 +330,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
     </Masthead>
     <div className="k-section k-strip market-scope" role="group" aria-label="Market view">
       <div role="group" aria-label="Market view" className="market-scope__views">{collection}</div>
-      {hasMarketScope && scopeLabel && (
+      {scopeLabel && (
         <div role="group" aria-label="Active vehicle scope" className="market-scope__views">
           <button
             type="button"
@@ -321,11 +339,14 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
             onClick={clearMarketScope}
             title={`Clear ${scopeLabel} scope`}
           >
-            <Text role="label">{scopeLabel} ({scopedRows.length}) ×</Text>
+            <Text role="label">{scopeLabel} ×</Text>
           </button>
         </div>
       )}
     </div>
+    {scope && first && <Text role="caption" as="p" className="k-section" aria-live="polite">
+      {count(first.matching)} matching · {count(first.population.asks)} total arrivals in the {WINDOW_NAMES[hours]}. Asking prices only. Availability unverified.
+    </Text>}
     <details className="k-section market-filters">
       <summary><Text role="label">Filters</Text></summary>
     <div className="k-section k-strip market-scope" role="group" aria-label="Arrivals scope">
@@ -352,10 +373,11 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
       <Text role="caption" className="market-scope__note">{near && locating === 'asking' ? 'Asking the browser for your location…'
         : near && locating === 'refused' ? 'Location not shared; showing the whole country.'
         : near && locating === 'unavailable' ? 'This browser has no location; showing the whole country.'
-        : 'Asking prices as listed on US classifieds, in dollars; availability and source-wide coverage are unverified.'}</Text>
+        : 'US classified asks in dollars. Availability and source coverage are unverified.'}</Text>
     </div>
     {population && <div className="k-section k-strip market-scope" role="group" aria-label="Price tiers">
       <div role="group" aria-label="Tier" className="market-scope__views">
+        {scope && <Text role="caption">Across all arrivals</Text>}
         {ASK_TIERS.map(t => <button key={t} type="button" className="market-control" aria-pressed={tier === t}
           onClick={() => set('tier', tier === t ? null : t)}>
           <Text role="label">{TIER_NAMES[t]} · {count(population.by_tier[t])}</Text></button>)}

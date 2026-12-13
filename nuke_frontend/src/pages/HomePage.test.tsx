@@ -410,6 +410,9 @@ it('opens explicit sales links on the outcome panel and preserves all panels whe
  expect(market.compareDocumentPosition(sources)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  expect(container.querySelector('[aria-label="Market screen"]')).toBe(market);
  expect(container.querySelector('[data-testid="sources-screen"]')).toBe(sources);
+ await navigate('/?tab=market&collection=listings&make=Ford&window=72');
+ expect(market.compareDocumentPosition(sources)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ expect(container.querySelector('[aria-label="Market screen"]')).toBe(market);
  await navigate('/?tab=market&view=inventory');
  expect(tile().compareDocumentPosition(market)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  expect(container.querySelector('[aria-label="Market screen"]')).toBe(market);

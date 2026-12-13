@@ -22,14 +22,20 @@ import Supabase
 
 @MainActor
 final class AttributionEngine: ObservableObject {
-    static let shared = AttributionEngine()
-    private init() {}
+    static let shared = AttributionEngine(confirmationUser: { SupabaseService.currentUserId })
+    private let confirmationUser: () -> String?
+
+    init(confirmationUser: @escaping () -> String?) {
+        self.confirmationUser = confirmationUser
+        refreshConfirmationAccount()
+    }
 
     @Published private(set) var isRunning = false
     @Published private(set) var lastSummary: String?
     @Published private(set) var progress: (done: Int, total: Int) = (0, 0)
     /// This run's suggestion per image id, so the confirm sheet can lead with it.
-    @Published private(set) var suggestionByImage: [String: String] = [:]
+    private var suggestionByImage: [String: String] = [:]
+    private var suggestionAccount: ConfirmAccount?
     /// Sessions with a cowl tag but no VIN/serial read: no profile until the plate is photographed.
     @Published private(set) var pendingIdentifiers: [CaptureContextReader.PendingIdentifier] = []
     /// Uses the existing authenticated candidate writer and its private needs-identifier state.
@@ -217,9 +223,16 @@ final class AttributionEngine: ObservableObject {
     func run(limit: Int = 2000, ocrBudget: Int = 200, acknowledgedSources: [IdentityFollowupSource] = []) async -> Bool {
         guard !isRunning else { return false }
         guard let userId = SupabaseService.currentUserId else { lastSummary = "Not signed in"; return false }
+        let runAccount = review?.account
         isRunning = true
         qualifiedFollowupKeys = []
-        defer { isRunning = false }
+        defer {
+            isRunning = false
+            if runAccount != review?.account {
+                suggestionAccount = nil
+                suggestionByImage = [:]
+            }
+        }
 
         // Known vehicles + VINs (the small set we fuzzy-match against).
         let knownVehicles: [VehicleRow]
@@ -269,6 +282,7 @@ final class AttributionEngine: ObservableObject {
         var signals: [Signal] = []
         var vinHits = 0, skippedNonLocal = 0, changedSources = 0, read = 0
         suggestionByImage = [:]
+        suggestionAccount = runAccount?.userId == userId ? runAccount : nil
 
         for row in orphans {
             defer { progress.done += 1 }
@@ -1460,7 +1474,7 @@ final class AttributionEngine: ObservableObject {
     // remains an explicit session selection. Both route through
     // the canonical attribute_image_session → attribute_testimony (audited).
 
-    struct OrphanSession: Decodable, Identifiable, Sendable {
+    struct OrphanSession: Decodable, Identifiable, Sendable, Equatable {
         let session_day: String
         let gps_cell: String
         let photo_count: Int
@@ -1482,54 +1496,102 @@ final class AttributionEngine: ObservableObject {
         }
     }
     private struct OrphanParams: Encodable { let p_user_id: String }
-    private struct ConfirmParams: Encodable { let p_image_ids: [String]; let p_vehicle_id: String }
-
-    @Published private(set) var orphanSessions: [OrphanSession] = []
-    @Published private(set) var ownerVehicles: [OwnerVehicle] = []
-    @Published private(set) var isLoadingConfirm = false
-    @Published private(set) var confirmLoaded = false
-    @Published private(set) var confirmLoadError: String?
-
-    /// Load the sessions awaiting confirmation + the owner's vehicles for the picker.
-    func loadConfirmData() async {
-        guard !isLoadingConfirm else { return }
-        guard let userId = SupabaseService.currentUserId else {
-            confirmLoadError = "Sign in to load your sessions."
-            return
-        }
-        isLoadingConfirm = true
-        confirmLoadError = nil
-        defer { isLoadingConfirm = false }
-        do {
-            let sessions: [OrphanSession] = try await SupabaseService.client
-                .rpc("get_orphan_sessions", params: OrphanParams(p_user_id: userId))
-                .execute().value
-            let vehicles: [OwnerVehicle] = try await SupabaseService.client.from("vehicles")
-                .select("id, year, make, model, primary_image_url")
-                .or("user_id.eq.\(userId),owner_id.eq.\(userId)")
-                .neq("make", value: "UNRESOLVED")
-                .order("updated_at", ascending: false)
-                .execute().value
-            orphanSessions = sessions
-            ownerVehicles = vehicles
-            confirmLoaded = true
-        } catch {
-            confirmLoadError = "Couldn't load your sessions. Retry."
-            NSLog("NukeCapture confirmation load failed: %@", String(describing: error))
-        }
+    struct ConfirmParams: Encodable {
+        let p_image_ids: [String]
+        let p_vehicle_id: String
+        let p_owner: String
     }
 
-    /// File the owner's explicitly reviewed subset. auth.uid() gates server-side.
-    @discardableResult
-    func confirm(session: OrphanSession, vehicleId: String, selectedImageIDs: [String]) async throws -> Int {
+    // Account lifetime and read lifetime are distinct. A return to the same account
+    // and a retry returning the same day/cell both invalidate old selections.
+    struct ConfirmAccount: Equatable {
+        let userId: String
+        let id = UUID()
+    }
+    struct Review {
+        let account: ConfirmAccount
+        let id = UUID()
+        let previews = RemoteImageCache.privatePreviews()
+        let note: String?
+        fileprivate(set) var orphanSessions: [OrphanSession] = []
+        fileprivate(set) var ownerVehicles: [OwnerVehicle] = []
+        fileprivate(set) var loading = false
+        fileprivate(set) var loaded = false
+        fileprivate(set) var error: String?
+    }
+    @Published private(set) var review: Review?
+
+    func refreshConfirmationAccount(invalidate: Bool = false) {
+        let user = confirmationUser()
+        guard invalidate || review?.account.userId != user else { return }
+        // An active automatic pass also uses its map for deduplication.
+        // Revoke display immediately and discard that map when the pass ends.
+        suggestionAccount = nil
+        if !isRunning { suggestionByImage = [:] }
+        review = user.map { Review(account: ConfirmAccount(userId: $0), note: nil) }
+    }
+
+    func isCurrent(_ account: ConfirmAccount) -> Bool {
+        review?.account == account && confirmationUser() == account.userId
+    }
+
+    func isCurrent(_ snapshot: Review) -> Bool {
+        snapshot.loaded && review?.id == snapshot.id && isCurrent(snapshot.account)
+    }
+
+    func localSuggestion(for session: OrphanSession, in snapshot: Review) -> String? {
+        guard isCurrent(snapshot), suggestionAccount == snapshot.account else { return nil }
+        return session.image_ids.lazy.compactMap { self.suggestionByImage[$0] }.first
+    }
+
+    nonisolated private static func sessions(_ userId: String) async throws -> [OrphanSession] {
+        try await SupabaseService.client
+            .rpc("get_orphan_sessions", params: OrphanParams(p_user_id: userId))
+            .execute().value
+    }
+
+    nonisolated private static func vehicles(_ userId: String) async throws -> [OwnerVehicle] {
+        try await SupabaseService.client.from("vehicles")
+            .select("id, year, make, model, primary_image_url")
+            .or("user_id.eq.\(userId),owner_id.eq.\(userId)")
+            .neq("make", value: "UNRESOLVED")
+            .order("updated_at", ascending: false)
+            .execute().value
+    }
+
+    func loadConfirmData(for account: ConfirmAccount, note: String? = nil,
+                         readSessions: (String) async throws -> [OrphanSession] = AttributionEngine.sessions,
+                         readVehicles: (String) async throws -> [OwnerVehicle] = AttributionEngine.vehicles) async {
+        guard isCurrent(account), !Task.isCancelled else { return }
+        var pending = Review(account: account, note: note, loading: true)
+        review = pending
+        do {
+            let sessions = try await readSessions(account.userId)
+            try Task.checkCancellation()
+            guard isCurrent(account), review?.id == pending.id else { return }
+            let vehicles = try await readVehicles(account.userId)
+            try Task.checkCancellation()
+            pending.orphanSessions = sessions
+            pending.ownerVehicles = vehicles
+            pending.loaded = true
+        } catch {
+            pending.error = "Couldn't load your sessions. Retry."
+        }
+        guard isCurrent(account), review?.id == pending.id else { return }
+        pending.loading = false
+        review = pending
+    }
+
+    /// File the owner's explicitly reviewed subset. Pin the owner at the RPC too,
+    /// so a token change during dispatch cannot silently change the actor.
+    func confirm(session: OrphanSession, vehicleId: String, selectedImageIDs: [String], in snapshot: Review,
+                 write: (ConfirmParams) async throws -> Int = AttributionEngine.route) async throws -> Int {
+        guard isCurrent(snapshot), snapshot.orphanSessions.contains(session),
+              snapshot.ownerVehicles.contains(where: { $0.id == vehicleId }) else { throw CancellationError() }
         let ids = Self.reviewedPhotoIDs(selectedImageIDs, sessionIDs: session.image_ids)
         guard !ids.isEmpty else { throw SessionConfirmationError.noPhotoMatches }
-        let routed: Int
-        do { routed = try await fileMatchedPhotos(ids, vehicleId: vehicleId) }
-        catch { await loadConfirmData(); throw error }
-        // A zero-row result is not proof that this session was filed.
+        let routed = try await fileMatchedPhotos(ids, vehicleId: vehicleId, in: snapshot, write: write)
         guard routed > 0 else { throw SessionConfirmationError.noPhotosRouted }
-        await loadConfirmData()
         return routed
     }
 
@@ -1557,11 +1619,12 @@ final class AttributionEngine: ObservableObject {
         }.map(\.id)
     }
 
-    private func matchedPhotoIDs(_ ids: [String], vehicleId: String) async throws -> [String] {
-        guard let userId = SupabaseService.currentUserId else { throw SessionConfirmationError.noPhotoMatches }
+    private func matchedPhotoIDs(_ ids: [String], vehicleId: String, in snapshot: Review) async throws -> [String] {
+        let userId = snapshot.account.userId
         var matches: [String] = []
         for start in stride(from: 0, to: ids.count, by: 250) {
             try Task.checkCancellation()
+            guard isCurrent(snapshot) else { throw CancellationError() }
             let chunk = Array(ids[start..<min(start + 250, ids.count)])
             let rows: [PhotoSuggestion] = try await SupabaseService.client.from("vehicle_images")
                 .select("id,vehicle_id,auto_suggested_vehicle_id,auto_suggestion_confidence,auto_suggestion_reasons")
@@ -1571,64 +1634,55 @@ final class AttributionEngine: ObservableObject {
                 .not("is_duplicate", operator: .is, value: true)
                 .or("vision_gate_status.is.null,vision_gate_status.not.in.(rejected_personal,rejected_misattributed)")
                 .execute().value
+            guard isCurrent(snapshot) else { throw CancellationError() }
             matches.append(contentsOf: Self.photoBackedIDs(rows, requestedIDs: Set(chunk), vehicleId: vehicleId))
         }
         return matches
     }
 
-    private func fileMatchedPhotos(_ ids: [String], vehicleId: String) async throws -> Int {
+    nonisolated private static func route(_ params: ConfirmParams) async throws -> Int {
+        try await SupabaseService.client.rpc("attribute_image_session", params: params).execute().value
+    }
+
+    private func fileMatchedPhotos(_ ids: [String], vehicleId: String, in snapshot: Review,
+                                   write: (ConfirmParams) async throws -> Int = AttributionEngine.route) async throws -> Int {
         var filed = 0
         for start in stride(from: 0, to: ids.count, by: 40) {
             try Task.checkCancellation()
+            guard isCurrent(snapshot) else { throw CancellationError() }
             let chunk = Array(ids[start..<min(start + 40, ids.count)])
-            let n: Int = try await SupabaseService.client.rpc("attribute_image_session",
-                params: ConfirmParams(p_image_ids: chunk, p_vehicle_id: vehicleId)).execute().value
+            let n = try await write(ConfirmParams(p_image_ids: chunk, p_vehicle_id: vehicleId,
+                                                  p_owner: snapshot.account.userId))
+            guard isCurrent(snapshot) else { throw CancellationError() }
             filed += n
         }
         return filed
     }
 
-    @discardableResult
-    func confirmSuggested(session: OrphanSession) async throws -> Int {
+    func confirmSuggested(session: OrphanSession, in snapshot: Review) async throws -> Int {
+        guard isCurrent(snapshot), snapshot.orphanSessions.contains(session) else { throw CancellationError() }
         guard let vehicleId = session.suggested_vehicle_id else { throw SessionConfirmationError.noPhotoMatches }
-        let ids = try await matchedPhotoIDs(session.image_ids, vehicleId: vehicleId)
+        let ids = try await matchedPhotoIDs(session.image_ids, vehicleId: vehicleId, in: snapshot)
         guard !ids.isEmpty else { throw SessionConfirmationError.noPhotoMatches }
-        let filed: Int
-        do {
-            filed = try await fileMatchedPhotos(ids, vehicleId: vehicleId)
-        } catch {
-            await loadConfirmData()
-            throw error
-        }
-        await loadConfirmData()
+        let filed = try await fileMatchedPhotos(ids, vehicleId: vehicleId, in: snapshot)
         guard filed > 0 else { throw SessionConfirmationError.noPhotosRouted }
         return filed
     }
 
-    /// One explicit action files photo-backed matches across sessions. Unmatched photos stay
-    /// available for manual review, including after a partial write or a later request failure.
-    @discardableResult
-    func confirmAllSuggested(limit: Int? = nil) async throws -> (sessions: Int, photos: Int) {
-        let candidates = orphanSessions.filter { $0.suggested_vehicle_id != nil }
-        let slice = limit.map { Array(candidates.prefix($0)) } ?? candidates
-        guard !slice.isEmpty else { return (0, 0) }
-
+    /// One explicit action files photo-backed matches across the displayed sessions.
+    func confirmAllSuggested(in snapshot: Review, limit: Int? = nil) async throws -> Int {
+        guard isCurrent(snapshot) else { throw CancellationError() }
+        let candidates = snapshot.orphanSessions.filter { $0.suggested_vehicle_id != nil }
+        let slice = candidates.prefix(limit ?? candidates.count)
+        guard !slice.isEmpty else { return 0 }
         let byVehicle = Dictionary(grouping: slice, by: { $0.suggested_vehicle_id ?? "" })
         var totalPhotos = 0
-        do {
-            for (vehicleId, group) in byVehicle {
-                let ids = try await matchedPhotoIDs(group.flatMap(\.image_ids), vehicleId: vehicleId)
-                totalPhotos += try await fileMatchedPhotos(ids, vehicleId: vehicleId)
-            }
-        } catch {
-            await loadConfirmData()
-            throw error
+        for (vehicleId, group) in byVehicle {
+            let ids = try await matchedPhotoIDs(group.flatMap(\.image_ids), vehicleId: vehicleId, in: snapshot)
+            totalPhotos += try await fileMatchedPhotos(ids, vehicleId: vehicleId, in: snapshot)
         }
-        await loadConfirmData()
         guard totalPhotos > 0 else { throw SessionConfirmationError.noPhotoMatches }
-        let remaining = Set(orphanSessions.map(\.id))
-        let totalSessions = slice.filter { !remaining.contains($0.id) }.count
-        return (totalSessions, totalPhotos)
+        return totalPhotos
     }
 
     enum SessionConfirmationError: LocalizedError {

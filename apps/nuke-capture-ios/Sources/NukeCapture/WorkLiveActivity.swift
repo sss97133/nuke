@@ -48,7 +48,7 @@ enum WorkLiveProgress {
     /// The rows that are live analysis work right now.
     static func liveRows(_ rows: [CaptureUploadRow], now: Date) -> [CaptureUploadRow] {
         rows.filter { row in
-            guard !row.stage.isSettled else { return false }
+            guard row.isAnalysisWork else { return false }
             guard let touched = [row.updatedAt, row.stepUpdatedAt, row.createdAt].compactMap({ $0 }).max() else { return false }
             return now.timeIntervalSince(touched) <= stallWindow
         }
@@ -71,6 +71,7 @@ enum WorkLiveProgress {
             let start = [since, runStart(rows, now: now)].compactMap { $0 }.min() ?? now
             let liveIDs = Set(live.map(\.id))
             let run = rows.filter { row in
+                guard row.terminal == nil else { return false }
                 if liveIDs.contains(row.id) { return true }
                 guard let t = row.createdAt ?? row.updatedAt else { return false }
                 return t >= start
@@ -96,6 +97,7 @@ enum WorkLiveProgress {
         var run: [CaptureUploadRow] = []
         if let since {
             run = rows.filter { row in
+                guard row.terminal == nil else { return false }
                 guard let t = row.createdAt ?? row.updatedAt else { return false }
                 return t >= since
             }

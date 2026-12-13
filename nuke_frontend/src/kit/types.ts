@@ -42,6 +42,8 @@ export type Claim<T = string | number> = {
   unit?: string | null;
   source: Source;
   observed_at: string | null;
+  /** A price can be dated to a calendar event without a time of observation. */
+  priceEvent?: { kind: 'bid' | 'sold'; on: string };
   trust: number;
   qualification?: {
     role?: string | null;

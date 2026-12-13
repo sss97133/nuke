@@ -29,13 +29,12 @@
  */
 
 import { createClient } from '@supabase/supabase-js';
-import { createHash } from 'crypto';
 import { spawnSync, execSync } from 'child_process';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, appendFileSync } from 'fs';
 import { join, extname } from 'path';
 import { homedir, tmpdir } from 'os';
 import dns from 'dns';
-import { ingestReviewedRenditions, reconcileReviewedRenditions } from './lib/ingest-image-identity-payload.mjs';
+import { libraryObjectMd5, uploadLibraryBytes, ingestReviewedRenditions, reconcileReviewedRenditions } from './lib/ingest-image-identity-payload.mjs';
 import { isPlistExport } from './photos/reject-plist-export.mjs';
 
 // ─── DNS fix (same as iphoto-intake/hd-intake — some networks break supabase DNS) ─
@@ -226,20 +225,14 @@ function exportPhotos(uuids, destDir) {
 async function uploadPhoto(filePath, filename, meta) {
   const bytes = readFileSync(filePath);
   if (isPlistExport(bytes)) return { ok: false, invalidExport: true, err: 'Photos exported a property list instead of image bytes' };
-  const contentSha256 = createHash('sha256').update(bytes).digest('hex'); // identity sealed at the source, pre-upload
   const fileSize = bytes.length;
   const ext = extname(filename).toLowerCase();
   const mimeType = ext === '.png' ? 'image/png' : ext === '.heic' ? 'image/heic' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
   // Personal library namespace — no vehicle yet; server pipeline resolves it
-  const storagePath = `users/${USER_ID}/photo-sync/${filename}`;
-
-  const { error: uploadError } = await supabase.storage
-    .from(BUCKET)
-    .upload(storagePath, bytes, { contentType: mimeType, upsert: false });
-  if (uploadError && !String(uploadError.message || '').includes('already exists')) {
-    return { ok: false, err: uploadError.message };
-  }
-
+  const landed = await uploadLibraryBytes(supabase.storage.from(BUCKET),
+    `users/${USER_ID}/photo-sync/${filename}`, bytes, mimeType);
+  if (!landed.ok) return landed;
+  const { contentSha256, storagePath } = landed;
   const { data: { publicUrl } } = supabase.storage.from(BUCKET).getPublicUrl(storagePath);
 
   const hasLabels = Array.isArray(meta.labels) && meta.labels.length > 0;
@@ -254,6 +247,7 @@ async function uploadPhoto(filePath, filename, meta) {
     // on 'sha256:<hex>' until a caller-side perceptual hash exists; leaf
     // file_hash = this sha). Dedup/idempotency ride on it.
     content_sha256: contentSha256,
+    library_object_md5: libraryObjectMd5(bytes),
     image_url: publicUrl,
     storage_path: storagePath,
     // endpoint provenance — classification input, not a stamp

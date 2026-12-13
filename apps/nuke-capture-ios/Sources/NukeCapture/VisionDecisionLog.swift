@@ -6,7 +6,23 @@
 
 import Foundation
 import GRDB
+import CryptoKit
 import Supabase
+
+/// Only the local decision log uses this value. Never part of a reject report.
+enum CaptureTransferPlan: String, CaseIterable, Sendable {
+    case photo, filter, contributor, away, noLocation
+
+    var explanation: String {
+        switch self {
+        case .photo: return "Eligible to send the photo"
+        case .filter: return "Photo filter kept the image here"
+        case .contributor: return "Contributor privacy rule"
+        case .away: return "Away from a site, no vehicle detected"
+        case .noLocation: return "No location or vehicle detected"
+        }
+    }
+}
 
 struct VisionDecisionRecord: Codable, Equatable, Sendable {
     struct Label: Codable, Equatable, Sendable { let id: String; let score: Double }
@@ -68,6 +84,12 @@ final class VisionDecisionLog: @unchecked Sendable {
                 t.primaryKey(["assetId", "source"])
             }
         }
+        m.registerMigration("v2_transfer_plan") { db in
+            try db.alter(table: "vision_decision") { t in
+                t.add(column: "transferPlan", .text)
+                t.add(column: "transferAccount", .blob)
+            }
+        }
         try m.migrate(db)
     }
 
@@ -80,16 +102,41 @@ final class VisionDecisionLog: @unchecked Sendable {
     }
 
     /// Latest decision per (asset, source) wins.
-    func record(_ r: VisionDecisionRecord) {
+    func record(_ r: VisionDecisionRecord, plan: CaptureTransferPlan? = nil, account: String? = nil) {
+        let scope = r.source == "sync" && plan != nil ? Self.scope(account) : nil
         do {
             try db.write { db in
                 try db.execute(sql: """
-                    INSERT INTO vision_decision(assetId,source,category,reason,labelsJSON,hasFace,decidedAt) VALUES (?,?,?,?,?,?,?)
+                    INSERT INTO vision_decision(assetId,source,category,reason,labelsJSON,hasFace,decidedAt,transferPlan,transferAccount)
+                    VALUES (?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(assetId,source) DO UPDATE SET category=excluded.category, reason=excluded.reason,
-                      labelsJSON=excluded.labelsJSON, hasFace=excluded.hasFace, decidedAt=excluded.decidedAt
-                    """, arguments: [r.assetId, r.source, r.category, r.reason, Self.encodeLabels(r.labels), r.hasFace, r.decidedAt])
+                      labelsJSON=excluded.labelsJSON, hasFace=excluded.hasFace, decidedAt=excluded.decidedAt,
+                      transferPlan=excluded.transferPlan, transferAccount=excluded.transferAccount
+                    """, arguments: [r.assetId, r.source, r.category, r.reason, Self.encodeLabels(r.labels), r.hasFace, r.decidedAt,
+                                     scope == nil ? nil : plan?.rawValue, scope])
             }
         } catch { NSLog("VisionDecisionLog: write failed: %@", String(describing: error)) }
+    }
+
+    private static func scope(_ account: String?) -> Data? {
+        guard let account, !account.isEmpty else { return nil }
+        return Data(SHA256.hash(data: Data("transfer-plan/v1/\(account.lowercased())".utf8)))
+    }
+
+    /// One latest sync decision per library item. Old rows lack this information.
+    /// Nil means unavailable, including signed out. A real empty result is [:].
+    func transfers(account: String?, since: Date) -> [CaptureTransferPlan: Int]? {
+        guard let scope = Self.scope(account) else { return nil }
+        return try? db.read { db in
+            var counts: [CaptureTransferPlan: Int] = [:]
+            for row in try Row.fetchAll(db, sql: """
+                SELECT transferPlan, COUNT(*) AS n FROM vision_decision
+                WHERE source = 'sync' AND transferAccount = ? AND decidedAt >= ? GROUP BY transferPlan
+                """, arguments: [scope, since]) {
+                if let plan = CaptureTransferPlan(rawValue: row["transferPlan"]) { counts[plan] = row["n"] }
+            }
+            return counts
+        }
     }
 
     func counts(source: String? = nil) -> [VisionDecisionCount] {

@@ -545,7 +545,10 @@ final class SessionStore: ObservableObject {
     /// Publish identity changes even when both the old and new sessions are signed in.
     @Published private(set) var viewerId: String? = SupabaseService.currentUserId
 
-    func refreshViewerId() { viewerId = SupabaseService.currentUserId }
+    func refreshViewerId(invalidateReview: Bool = false) {
+        AttributionEngine.shared.refreshConfirmationAccount(invalidate: invalidateReview)
+        viewerId = SupabaseService.currentUserId
+    }
 
     private var watcher: Task<Void, Never>?
 
@@ -567,8 +570,11 @@ final class SessionStore: ObservableObject {
             self?.isSignedIn = SupabaseService.currentUserId != nil
 
             // Then follow every subsequent auth event.
-            for await _ in SupabaseService.client.auth.authStateChanges {
-                self?.refreshViewerId()
+            for await (event, session) in SupabaseService.client.auth.authStateChanges {
+                // A queued logout or intervening account still ends a review even
+                // if the SDK already reports the original user again.
+                let changed = session.map { $0.user.id.uuidString.lowercased() != self?.viewerId } ?? false
+                self?.refreshViewerId(invalidateReview: changed || event == .signedOut || event == .userDeleted)
                 self?.isSignedIn = SupabaseService.currentUserId != nil
             }
         }

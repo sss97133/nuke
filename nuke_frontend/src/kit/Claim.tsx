@@ -108,9 +108,8 @@ export function SourceView({ claim }: { claim: Claim }) {
     ['Current configuration', claim.qualification?.current_configuration_status],
   ].filter((row): row is [string, string] => typeof row[1] === 'string' && row[1].trim().length > 0);
 
-  const isAuctionSaleClaim =
-    !!claim.source.video ||
-    (!!logoUrl && (claim.source.method === 'sold' || claim.unit === 'USD'));
+  const highBid = claim.source.method === 'bid';
+  const action = highBid ? 'Watch auction moment' : 'Watch sale moment';
 
   const embedUrl = buildYoutubeEmbedUrl(
     claim.source.video?.url,
@@ -120,6 +119,9 @@ export function SourceView({ claim }: { claim: Claim }) {
   const directVideoUrl = claim.source.video?.url && /^https?:\/\//i.test(claim.source.video.url)
     ? claim.source.video.url
     : null;
+  const showRecording = highBid
+    ? !!directVideoUrl
+    : !!claim.source.video || (!!logoUrl && (claim.source.method === 'sold' || claim.unit === 'USD'));
   const fallbackSearchQuery =
     claim.source.video?.searchQuery ||
     [
@@ -127,7 +129,7 @@ export function SourceView({ claim }: { claim: Claim }) {
       auctionName,
       lotNumber ? `Lot ${lotNumber}` : null,
       claim.source.video?.title,
-      'auction sold',
+      highBid ? 'auction' : 'auction sold',
     ]
       .filter(Boolean)
       .join(' ');
@@ -140,8 +142,8 @@ export function SourceView({ claim }: { claim: Claim }) {
   return (
     <div className="k-claim__source">
       <p>
-        <Text role="label">Observed</Text>
-        <Text role="body">{day(claim.observed_at)}</Text>
+        <Text role="label">{claim.priceEvent?.kind === 'bid' ? 'Bid date' : claim.priceEvent?.kind === 'sold' ? 'Sale date' : 'Observed'}</Text>
+        <Text role="body">{day(claim.priceEvent?.on ?? claim.observed_at)}</Text>
       </p>
       <p className="k-claim__source-row">
         <Text role="label">Source</Text>
@@ -172,17 +174,17 @@ export function SourceView({ claim }: { claim: Claim }) {
           {claim.qualification?.limitation && <Text role="body">{claim.qualification.limitation}</Text>}
         </section>
       )}
-      {(url || isAuctionSaleClaim) && (
+      {(url || showRecording) && (
         <div className="k-claim__actions">
-          {isAuctionSaleClaim && (
+          {showRecording && (
             <button
               type="button"
               className="k-claim__play-btn"
               onClick={() => setVideoOpen(true)}
-              aria-label="Watch sale moment"
+              aria-label={action}
             >
               <span className="k-claim__play-icon" aria-hidden="true">▶</span>
-              <span>Watch sale moment{startLabel ? ` (${startLabel})` : ''}</span>
+              <span>{action}{startLabel ? ` (${startLabel})` : ''}</span>
             </button>
           )}
           {url && (
@@ -197,7 +199,7 @@ export function SourceView({ claim }: { claim: Claim }) {
           className="k-video-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Sale moment broadcast"
+          aria-label={highBid ? 'Auction broadcast' : 'Sale moment broadcast'}
           onClick={() => setVideoOpen(false)}
         >
           <div className="k-video-modal" onClick={(e) => e.stopPropagation()}>
@@ -209,7 +211,7 @@ export function SourceView({ claim }: { claim: Claim }) {
                     {[sourceName, auctionName, lotNumber ? `LOT ${lotNumber}` : null].filter(Boolean).join(' · ')}
                   </Text>
                   <Text role="entity" dense>
-                    {claim.source.video?.title || `${sourceName} Sale Moment`}
+                    {claim.source.video?.title || `${sourceName} ${highBid ? 'Auction' : 'Sale Moment'}`}
                   </Text>
                 </div>
               </div>
@@ -248,7 +250,7 @@ export function SourceView({ claim }: { claim: Claim }) {
                   <div className="k-video-modal__overlay">
                     {logoUrl && <img className="k-video-modal__stage-logo" src={logoUrl} alt={sourceName} />}
                     <Text role="label">
-                      {[lotLine || sourceName, day(claim.observed_at)].filter(Boolean).join(' · ')}
+                      {[lotLine || sourceName, day(claim.priceEvent?.on ?? claim.observed_at)].filter(Boolean).join(' · ')}
                     </Text>
                     <Text role="figure">{priceDisplay}</Text>
                     <div className="k-video-modal__cta-row">

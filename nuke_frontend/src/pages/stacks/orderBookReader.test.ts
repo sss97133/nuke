@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The reader's gate is tested against a recording supabase double; everything else is pure shaping over synthetic rows.
-const fixture = vi.hoisted(() => ({ reads: [] as Array<{ table: string; calls: Array<[string, unknown[]]> }>, parent: null as unknown, lots: [] as unknown[], bidPages: [] as unknown[][], bidError: false }));
+const fixture = vi.hoisted(() => ({ reads: [] as Array<{ table: string; calls: Array<[string, unknown[]]> }>, parent: null as unknown, lots: [] as unknown[], bidPages: [] as unknown[][], bidError: false, listing: vi.fn() }));
 vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({}) }));
 vi.mock('../../lib/supabase', () => ({
   supabase: {
+    rpc: fixture.listing,
     from: (table: string) => {
       const read = { table, calls: [] as Array<[string, unknown[]]> };
       fixture.reads.push(read);
@@ -264,4 +265,52 @@ it('refuses duplicate episode ownership and failures instead of returning partia
   expect(fixture.reads.map(r => r.table)).toEqual(['vehicles', 'auction_events_canonical']);
   fixture.lots = [lot()]; fixture.bidError = true;
   await expect(readBidBook(VEHICLE, URL)).rejects.toThrow('could not be read completely');
+});
+
+describe('current listing result RPC', () => {
+  const held = lot({ outcome: 'bid_to', high_bid: 19500 });
+  const result = { state: 'reported_sale', method_id: 'bat_listing_sale_v1', vehicle_id: VEHICLE, auction_event_id: LOT,
+    vehicle_event_id: ID_A, evidence_id: ID_A, source_url: URL + '/', closed_at: held.auction_end_date,
+    high_bid: 19500, auction_outcome: 'bid_to', currency: 'USD', amount: 22000,
+    basis: 'listing_snapshot', observed_at: '2026-11-04T12:00:00Z', snapshot_day: '2026-11-03' };
+  const respond = (data: unknown, error: unknown = null) =>
+    fixture.listing.mockReturnValue({ abortSignal: () => Promise.resolve({ data, error }) });
+  beforeEach(() => {
+    fixture.parent = { id: VEHICLE, listing_url: URL + '-relisted' };
+    fixture.lots = [held];
+    fixture.listing.mockReset();
+  });
+
+  it('uses the addressed SQL receipt and keeps the original bid and both publisher clocks', async () => {
+    respond(result);
+    const read = await readOrderBook(VEHICLE, LOT);
+    expect(fixture.listing).toHaveBeenCalledWith('lot_order_book_read',
+      { p_auction_event_id: LOT, p_request: { read: 'listing_sale' } });
+    expect(fixture.reads.map(r => r.table)).not.toContain('vehicle_events');
+    expect(fixture.reads.map(r => r.table)).not.toContain('bat_listings');
+    expect(read?.listingSale).toEqual({ amount: 22000, source: 'listing snapshot', observedAt: result.observed_at,
+      snapshotDay: '2026-11-03', evidenceId: ID_A });
+    expect(read?.lot).toEqual(held);
+  });
+
+  it.each([{ state: 'unavailable' }, { vehicle_id: ID_B }, { auction_event_id: ID_B }, { source_url: URL + '-2/' },
+    { high_bid: 22000 }, { auction_outcome: 'cancelled' }, { currency: 'EUR' }, { closed_at: at(1) },
+    { observed_at: 'invalid' }, { evidence_id: null }, { basis: 'other' }, { amount: 0 }, { amount: '22000' }])
+  ('ignores a mismatched or unavailable receipt %j', async patch => {
+    respond({ ...result, ...patch });
+    expect((await readOrderBook(VEHICLE, LOT))?.listingSale).toBeNull();
+  });
+
+  it('renders no listing result on RPC failure or old deployment', async () => {
+    respond(result, new Error('unavailable'));
+    expect(await readOrderBook(VEHICLE, LOT)).toMatchObject({ listingSale: null, lot: held });
+    respond({ state: 'unavailable', reason: 'invalid_bid_path_request' });
+    expect((await readOrderBook(VEHICLE, LOT))?.listingSale).toBeNull();
+  });
+
+  it('does not request sale context for compact projections', async () => {
+    fixture.parent = { id: VEHICLE, listing_url: URL };
+    await readBidBook(VEHICLE, URL);
+    expect(fixture.listing).not.toHaveBeenCalled();
+  });
 });

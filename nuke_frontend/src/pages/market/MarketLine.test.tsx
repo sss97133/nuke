@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const rpc = vi.fn();
 vi.mock('../../lib/supabase', () => ({ supabase: { rpc: (...a: unknown[]) => rpc(...a) } }));
 
-import MarketLine, { changeText, isShortRange, paceText, parsePaceSeries, visiblePoints } from './MarketLine';
+import MarketLine, { changeText, houseMovement, isShortRange, paceText, parsePaceSeries, visiblePoints } from './MarketLine';
 
 // The reader's shape (market_pace_series, 20261210113300), with made-up figures for the parser and the renderer.
 const days = Array.from({ length: 40 }, (_, i) => {
@@ -96,6 +96,29 @@ describe('MarketLine', () => {
     act(() => { plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); });
     expect(container.textContent).toContain('Dec 9, 2026');
     expect(container.textContent).toContain('settling: lots ended and not all landed');
+  });
+
+  it('shows the net recorded change only when the reader supplies it', async () => {
+    const by_house = [
+      { house: 'Bring a Trailer', base: 2693, recent: 3302 }, { house: 'Mecum', base: 938, recent: 818 },
+      { house: 'Bonhams', base: 58, recent: 0 }, { house: 'Broad Arrow', base: 0, recent: 0 },
+    ];
+    const sample = { through: '2026-12-11', all_sources: 4652, by_house,
+      movement: { house: 'Bring a Trailer', change: 609, others: -178 } };
+    const ranges = { '1y': { ...raw.ranges['1y'], start: '2025-12-11', end: sample.through, sample, n30_start: 3689, n30_end: 4120 } };
+    const r = parsePaceSeries({ ranges })!.ranges['1y']!;
+    const answer = 'Bring a Trailer +609 · Other houses −178';
+    expect(houseMovement(r, '1y', 'sales')).toBe(answer);
+    expect(houseMovement(r, '1y', 'usd')).toBeNull();
+    expect(houseMovement(r, 'all', 'sales')).toBeNull();
+    expect(houseMovement({ ...r, enough: false }, '1y', 'sales')).toBeNull();
+    expect(houseMovement({ ...r, sample: { ...r.sample!, movement: null } }, '1y', 'sales')).toBeNull();
+    rpc.mockResolvedValue({ data: { ...raw, ranges } });
+    await show(<MarketLine brand="House test" familyKey={null} scopeLabel="Test" range="1y" onRange={() => {}} />);
+    expect(container.querySelector('summary')?.textContent).toContain(answer);
+    await act(async () => { Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Dollars')!.click(); });
+    expect(container.querySelector('summary')?.textContent).not.toContain(answer);
+    expect(container.querySelector('table')?.textContent).toContain('Bonhams');
   });
 
   it('keeps the sample scoped to the latest average, even for zero venues and sparse comparisons', async () => {

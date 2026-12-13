@@ -12,6 +12,7 @@ import time
 
 PG = Path(os.environ.get("PG_BINDIR", "/opt/homebrew/opt/postgresql@17/bin"))
 MIGRATION = "supabase/migrations/20261213065524_classified_fold_receipts.sql"
+LIFETIME = "supabase/migrations/20261213065701_vehicle_events_listing_lifetime.sql"
 ROLLBACK = "supabase/rollbacks/20261213065524_classified_fold_receipts_down.sql"
 JOB = "select command from cron.job where jobname='classified-asks-live-fold'"
 STATE = " from platform_config where config_key='classified_asks_live_fold_state'"
@@ -52,6 +53,149 @@ def check(label, result):
     if not result:
         raise AssertionError(label)
     print("PASS", label)
+
+
+def fair_turns(run, sql, command):
+    up = "supabase/migrations/20261213071715_classified_fold_fair_turns.sql"
+    down = "supabase/rollbacks/20261213071715_classified_fold_fair_turns_down.sql"
+    stage = "'public.classified_asks_live_refold_stage(boolean)'::regprocedure"
+    definition = "select pg_get_functiondef(" + stage + ")"
+    metadata = "select oid,proacl,prosecdef,provolatile,proconfig from pg_proc where oid=" + stage
+    old, attrs = sql(definition), sql(metadata)
+    # Five ordered, overdue sources. Reset only clocks in this disposable database.
+    backlog = """update classified_ask_sources set measured_at=now();
+        with due as (select source_platform, row_number() over(order by source_platform) i
+          from classified_ask_sources where admitted order by source_platform limit 5)
+        update classified_ask_sources s set measured_at=now()-interval '2 days'+i*interval '1 minute'
+          from due where due.source_platform=s.source_platform;
+        update platform_config set config_value=config_value||jsonb_build_object(
+          'cursor_at',now()-interval '90 days') where config_key='classified_asks_live_fold_state'"""
+    due = """select source_platform from classified_ask_sources
+        where admitted and (measured_at is null or measured_at<now()-interval '1 day')
+        order by measured_at nulls first,source_platform"""
+    cursor = "select config_value->>'cursor_at'" + STATE
+    sql(backlog)
+    runs, start = int(sql(RUNS)), sql(cursor)
+    for _ in range(5):
+        sql(command)
+    check("original five measurements starve replay despite publication", sql(due) == ""
+          and int(sql(RUNS)) == runs and sql(cursor) == start and sql(AGREEMENT) == "t")
+
+    sql("update cron.job set schedule='3-59/10 * * * *' where jobname='classified-asks-live-fold'")
+    run("-f", up, error="Check classified phase")
+    sql("update cron.job set schedule='7-59/10 * * * *' where jobname='classified-asks-live-fold'")
+    run("-f", up, "-f", up)
+    real = sql(definition)
+    check("same private stage, job and privileges", sql(metadata) == attrs and sql(JOB) == command)
+    sql(command)
+    check("actual clock, nothing due always folds", int(sql(RUNS)) == runs+1 and sql(AGREEMENT) == "t")
+
+    # Substitute only the slot instant in this disposable copy. The real job,
+    # transaction timestamps, evidence cutoffs and shared budget stay intact.
+    def at(hhmm):
+        stamp = "timestamptz '2026-12-13 " + hhmm + ":01+00'"
+        sql(real.replace("statement_timestamp()", stamp))
+
+    sql(backlog)
+    order = sql(due).splitlines()
+    runs, start, saved = int(sql(RUNS)), sql(cursor), sql(SAVED)
+    at("07:07")
+    sql("""create trigger slow_measure after update of measured_at on classified_ask_sources
+        for each statement execute function pause_test('1')""")
+    scaled = command.replace("'50s'", "'300ms'").replace("'50 seconds'", "'300 milliseconds'")
+    sql(scaled, "canceling statement due to statement timeout")
+    check("failed measurement keeps all five due and both clocks", len(order) == 5
+          and sql(due).splitlines() == order and sql(cursor) == start and sql(SAVED) == saved)
+    # Keep the failing trigger in place on the next reserved turn.
+    at("07:17")
+    sql(scaled)
+    sql("drop trigger slow_measure on classified_ask_sources")
+    check("next slot replays past failed measurement", int(sql(RUNS)) == runs+1
+          and sql(cursor) != start and sql(due).splitlines() == order and sql(AGREEMENT) == "t")
+
+    # A late population failure must not undo the measurement or force a retry.
+    sql("""create trigger fault after update on classified_ask_board_population
+        for each row execute function fault()""")
+    at("07:27")
+    saved, start = sql(SAVED), sql(cursor)
+    sql(command, "population fault")
+    check("measurement survives publication failure without claiming replay",
+          sql(due).splitlines() == order[1:] and sql(cursor) == start and sql(SAVED) == saved
+          and int(sql(RUNS)) == runs+1 and sql(BOARD) == "t")
+    sql("drop trigger fault on classified_ask_board_population")
+    for i, hhmm in enumerate(("07:37", "07:47", "07:57", "08:07", "08:17", "08:27", "08:37", "08:47")):
+        at(hhmm)
+        sql(command)
+        check(hhmm + " UTC fair replay, oldest first, six windows",
+              int(sql(RUNS)) == runs+2+i//2 and sql(due).splitlines() == order[1+(i+1)//2:]
+              and sql(AGREEMENT) == "t")
+    # Conversely a lost replay cannot prevent the next daily input.
+    at("08:57")
+    sql("""update classified_ask_sources set measured_at=null where source_platform='craigslist';
+        create trigger slow_expiry after delete on classified_asks_live
+          for each statement execute function pause_test('1')""")
+    runs, start, saved = sql(RUNS), sql(cursor), sql(SAVED)
+    sql(scaled, "canceling statement due to statement timeout")
+    check("replay timeout preserves clocks and outstanding lifetime", sql(RUNS) == runs
+          and sql(cursor) == start and sql(SAVED) == saved and sql(due) == "craigslist")
+    at("09:07")
+    sql(scaled)
+    sql("drop trigger slow_expiry on classified_asks_live")
+    check("measurement still gets its turn after failed replay", sql(due) == ""
+          and sql(RUNS) == runs and sql(cursor) == start and sql(AGREEMENT) == "t")
+    at("09:17")
+    sql("update classified_ask_sources set measured_at=null where source_platform='craigslist'")
+    check("direct caller still measures on a reserved slot", sql(
+        "select classified_asks_live_refold()->'measured'->>'platform'") == "craigslist"
+        and sql(AGREEMENT) == "t")
+    run("-f", down, error="Classified stage drifted")
+    page_up = "supabase/migrations/20261213103618_classified_place_pages.sql"
+    page_down = "supabase/rollbacks/20261213103618_classified_place_pages_down.sql"
+    run("-f", page_up, error="Classified stage drifted")
+    sql(real)
+    run("-f", page_up, "-f", page_up)
+    # Tied timestamps. A private point, a different listing, then a late
+    # matching point. All three are behind the normal place cursor.
+    pages = sql("""begin;
+        update classified_ask_sources set measured_at=now(),swept_at=now();
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'cursor_at',now(),'place_cursor_at',now()) where config_key='classified_asks_live_fold_state';
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'place_drain_vehicles',2,'reverify_vehicles',0) where config_key='classified_asks_live_fold';
+        update classified_asks_live set folded_at=now()+interval '1 minute';
+        update classified_asks_live f set folded_at=now()-interval '1 day', latitude=null
+            from vehicle_place_search p where p.vehicle_id=f.vehicle_id;
+        update vehicle_place_search set is_public=false where vehicle_id='00000000-0000-4000-8000-000000000004';
+        update vehicle_place_search set listing_url='https://wrong.example' where vehicle_id='00000000-0000-4000-8000-000000000006';
+        select r->>'last_place_examined',r->>'last_drained',right(r->>'drain_after_id',1)
+            from classified_asks_live_refold() r;
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'place_drain_vehicles',0) where config_key='classified_asks_live_fold';
+        select r->>'last_place_examined',r->>'last_drained',right(r->>'drain_after_id',1)
+            from classified_asks_live_refold() r;
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'place_drain_vehicles',2) where config_key='classified_asks_live_fold';
+        savepoint retry;
+        select r->>'last_place_examined',r->>'last_drained',r?'drain_stop_at'
+            from classified_asks_live_refold() r;
+        rollback to retry;
+        select r->>'last_place_examined',r->>'last_drained',r?'drain_after_id'
+            from classified_asks_live_refold() r;
+        select latitude=36.02 from classified_asks_live where vehicle_id='00000000-0000-4000-8000-000000000014';
+        update vehicle_place_search set is_public=true where vehicle_id='00000000-0000-4000-8000-000000000004';
+        select r->>'last_place_examined',r->>'last_drained',right(r->>'drain_after_id',1)
+            from classified_asks_live_refold() r;
+        rollback""")
+    check("place pages skip wrong and private points, pause, replay on abort and wrap: " + pages,
+          pages.splitlines() == ["2|0|6", "0|0|6", "1|1|f", "1|1|f", "t", "2|1|6"])
+    check("new stage keeps private privileges and cron", sql(metadata) == attrs and sql(JOB) == command)
+    run("-f", page_down, "-f", page_down)
+    check("place rollback restores exact stage", sql(definition) == real)
+    snapshot = sql("select config_value::text"+STATE), sql(SAVED)
+    run("-f", down, "-f", down)
+    check("fair rollback preserves state and restores exact stage", sql(definition) == old
+          and sql(metadata) == attrs and sql(JOB) == command
+          and snapshot == (sql("select config_value::text"+STATE), sql(SAVED)))
 
 
 def tests(env, ci_service=False):
@@ -193,6 +337,7 @@ def tests(env, ci_service=False):
     check("intervening fold wins, earlier clock cannot overwrite it",
           proc.returncode != 0 and "superseded before population" in err
           and sql(SAVED) == saved and sql(AGREEMENT) == "t")
+    fair_turns(run, sql, command)
     sql("""update platform_config set config_value=config_value||'{"enabled":false}'::jsonb
         where config_key='classified_asks_live_fold'""")
     snapshot = sql("select config_value::text"+STATE), sql(SAVED)
@@ -210,6 +355,98 @@ def tests(env, ci_service=False):
           and snapshot == (sql("select config_value::text"+STATE), sql(SAVED)))
     run("-f", MIGRATION)
     check("reapply after rollback", sql(JOB) == command)
+
+    # A stale source consumes the first transaction before publication or cursor work.
+    sql("""alter table monitored_auctions add column is_in_soft_close boolean;
+        insert into monitored_auctions(is_live,auction_end_time) values(true,now()+interval '10 minutes')""")
+    run("-f", LIFETIME, error="A monitored lot is closing")
+    sql("""update monitored_auctions set is_live=false;
+        alter trigger classified_ask_sources_rule_widened on classified_ask_sources rename to drift""")
+    run("-f", LIFETIME, error="Check classified lifetime measurement")
+    sql("alter trigger drift on classified_ask_sources rename to classified_ask_sources_rule_widened")
+    check("no index on preflight failure", sql(
+        "select to_regclass('public.vehicle_events_listing_lifetime') is null") == "t")
+
+    # The existing 40 endings lived 10..49 hours. The other listings must
+    # not count. A rise from 24 to 39 hours invalidates the source sweep.
+    sample = """begin;
+        update platform_config set config_value=config_value||'{"enabled":true}'::jsonb
+          where config_key='classified_asks_live_fold';
+        update classified_ask_sources set measured_at=now();
+        update classified_ask_sources set measured_at=null, measured_endings=0,
+          fallback_live_hours=24, swept_at=now() where source_platform='craigslist';
+        select classified_asks_live_refold_stage(false)->'measured'->>'platform';
+        select measured_endings, measured_live_hours, live_hours, swept_at is null
+          from classified_ask_sources where source_platform='craigslist';
+        update classified_ask_sources set min_endings=41, lifetime_quantile=0.5
+          where source_platform='craigslist';
+        select classified_ask_sources_measure('craigslist')->>'hours';
+        select live_hours from classified_ask_sources where source_platform='craigslist';
+        rollback"""
+    expected = "craigslist\n40|39|39|t\n29\n24"
+    check("existing measurement, widening and fallback", sql(sample) == expected)
+    sql("create index vehicle_events_listing_lifetime on monitored_auctions(is_live)")
+    run("-f", LIFETIME, error="Conflicting lifetime index definition")
+    sql("drop index vehicle_events_listing_lifetime")
+
+    # An open writer prevents the first concurrent scan. A short lock
+    # timeout must cancel the build, then a retry must recover the index.
+    with sp.Popen(client, env=env, text=True, stdin=sp.PIPE, stdout=sp.PIPE) as writer:
+        writer.stdin.write("begin; lock vehicle_events in row exclusive mode; select 'ready';\n")
+        writer.stdin.flush()
+        try:
+            check("writer holds its lock", writer.stdout.readline().strip() == "ready")
+            run("-c", "set lock_timeout='150ms'; set statement_timeout='5s'",
+                "-f", LIFETIME, error="canceling statement due to lock timeout")
+        finally:
+            writer.communicate("rollback;\n", timeout=5)
+    check("interrupted build leaves an invalid entry", sql(
+        "select not indisvalid from pg_index where indexrelid='vehicle_events_listing_lifetime'::regclass") == "t")
+    limits = run("-c", "set statement_timeout='9s'; set lock_timeout='1s'",
+                 "-f", LIFETIME, "-f", LIFETIME,
+                 "-c", "show statement_timeout; show lock_timeout")
+    check("replay preserves shorter limits and job", limits.endswith("9s\n1s") and sql(JOB) == command)
+    check("covered lifetime keeps the same results", sql(sample) == expected)
+    # Check the real aggregate can use just the index. Only the tiny fixture
+    # needs a planner preference to avoid scanning its few heap pages.
+    sql("vacuum (analyze) vehicle_events")
+    body = sql("select prosrc from pg_proc where oid='classified_ask_sources_measure(text)'::regprocedure")
+    start = body.index("SELECT count(*)")
+    query = body[start:body.index(";", start)].replace("INTO v_n, v_h", "")
+    query = query.replace("r.lifetime_quantile", "0.75").replace("p_platform", "'craigslist'")
+    plan = sql("set enable_seqscan=off; explain " + query)
+    check("index covers the nested percentile", "Index Only Scan using vehicle_events_listing_lifetime" in plan)
+
+    # A legacy card can use counters from its own snapshot only. A newer
+    # card keeps its original counts after the family refresh.
+    run("-f", "supabase/migrations/20261213100116_classified_market_scope.sql")
+    reads = """select oid,md5(prosrc),proacl,prosecdef,provolatile,proconfig from pg_proc
+        where proname in ('classified_asks_live_compute','classified_ask_board_scoped') order by oid"""
+    old = sql(reads)
+    recency = "supabase/migrations/20261213104655_classified_sale_recency.sql"
+    revert = "supabase/rollbacks/20261213104655_classified_sale_recency_down.sql"
+    run("-f", recency, "-f", recency)
+    vehicle = "'00000000-0000-4000-8000-000000000004'::uuid"
+    sql("""update mv_family_year_prices set dated=16,n_24m=7,as_of=now() where basis='sold';
+        update classified_asks_live f set card=c.card,family_id=c.family_id,year=c.year,
+        live_until=now()+interval '1 day',listed_at=now()-interval '10 minutes'
+        from classified_asks_live_compute(array[""" + vehicle + """]) c where f.vehicle_id=c.vehicle_id""")
+    query = """set role anon; select r#>>'{position,sold,n}',r#>>'{position,sold,recency,dated}',
+        r#>>'{position,sold,recency,days_730}' from jsonb_array_elements(
+        classified_ask_board(p_hours=>168,p_limit=>60,p_sort=>'newest')->'rows') r
+        where (r->>'vehicle_id')::uuid=""" + vehicle
+    direct = "select card#>>'{position,sold,recency,dated}' from classified_asks_live where vehicle_id=" + vehicle
+    check("new card includes the date sample", sql(direct) == "16" and sql(query) == "20|16|7")
+    sql("update mv_family_year_prices set dated=19,n_24m=8,as_of=as_of+interval '1 day'")
+    check("next family refresh cannot move a newer count onto a stored price", sql(query) == "20|16|7")
+    sql("update classified_asks_live set card=card #- '{position,sold,recency}' where vehicle_id=" + vehicle)
+    check("older unmarked card remains unmarked", sql(query) == "20||")
+    sql("update mv_family_year_prices set as_of=as_of-interval '1 day', n=21")
+    check("same instant with changed membership stays blank", sql(query) == "20||")
+    sql("update mv_family_year_prices set n=20 where basis='sold'")
+    check("matching legacy count on read, no write", sql(query) == "20|19|8" and sql(direct) == "")
+    run("-f", revert, "-f", revert)
+    check("exact function and access rollback", sql(reads) == old and sql(query) == "20||")
 
 
 if __name__ == "__main__":

@@ -50,7 +50,10 @@ export type AskPosition = {
   // sales ('sold'); null when neither places it. p_sort 'position' orders by it, lowest first.
   share: number | null; basis: 'asked' | 'sold' | null;
   // offered = every recorded outcome (sold or not); conflicts = sales refused because their own page is another car.
-  sold: (AskPricePopulation & { offered: number | null; conflicts: number | null; first_on: string | null; last_on: string | null }) | null;
+  sold: (AskPricePopulation & {
+    recency?: { dated: number; days_730: number } | null;
+    offered: number | null; conflicts: number | null; first_on: string | null; last_on: string | null;
+  }) | null;
   asked: AskPricePopulation | null; // other classified asks in the 365 days before the fold's refresh, this one excluded
 };
 export type AskPopulation = {
@@ -65,14 +68,20 @@ export type AskBoard = {
   merit_model?: { version: string; horizon_days: number; base_rate: number } | null; // the active exit model
   population: AskPopulation; matching: number; rows: AskRow[];
 };
+export type AskScope = {
+  p_make: string; p_family_id: string | null; p_family_name: string | null;
+  p_model: string | null; p_year_min: number | null; p_year_max: number | null;
+};
 export type AskBoardQuery = {
+  scope?: AskScope;
   hours: number; tier: AskTier | null; band: boolean; sort: AskSort;
   point: { lat: number; lng: number } | null; radius: number | null;
 };
 
 export async function readAskBoard(q: AskBoardQuery, offset = 0, signal?: AbortSignal): Promise<AskBoard> {
   const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
-  const { data, error } = await supabase.rpc('classified_ask_board', {
+  const { data, error } = await supabase.rpc(q.scope ? 'classified_ask_board_scoped' : 'classified_ask_board', {
+    ...q.scope,
     p_hours: q.hours,
     p_lat: q.point?.lat ?? null,
     p_lng: q.point?.lng ?? null,

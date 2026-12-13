@@ -30,6 +30,9 @@ enum CaptureColumns {
     static let errorClass = ["error_class"]
     static let httpStatus = ["http_status"]
     static let step = ["current_step"]
+    static let stageDetail = ["stage_detail"]
+    static let appearance = ["appearance_id"]
+    static let basis = ["appearance_basis"]
     static let stepDetail = ["step_detail"]
     static let stepUpdatedAt = ["step_updated_at"]
     // Keys inside step_detail (free-form jsonb, partial results, all optional).
@@ -172,6 +175,13 @@ struct CaptureUploadRow: Identifiable, Equatable {
     var stage: CaptureStage
     var step: CaptureStep?
     var stepDetail: CaptureStepDetail
+    // The upload writer leaves stage=uploaded for both terminal paths.
+    enum Terminal: String { case metadata = "metadata_only", duplicate }
+    var terminal: Terminal?
+    var appearanceID: UUID?
+    var hasOriginal: Bool { terminal != .metadata }
+    var isAnalysisWork: Bool { terminal == nil && !stage.isSettled && step != .failed }
+    var isUnfiled: Bool { !isOnVehicle && terminal == nil && stage == .classified }
     /// True once the photo is on a vehicle's record (the `attached` column; nil if not sent).
     var attachedFlag: Bool?
     var errorClass: String?
@@ -197,6 +207,21 @@ struct CaptureUploadRow: Identifiable, Equatable {
         stepDetail = CaptureStepDetail(json: CaptureParse.first(CaptureColumns.stepDetail, in: json))
         let stageWord = CaptureParse.string(CaptureParse.first(CaptureColumns.stage, in: json))
         stage = CaptureStage(serverValue: stageWord) ?? Self.stageFromStep(step, vehicleId: vehicleId)
+        if let key = CaptureParse.string(CaptureParse.first(CaptureColumns.appearance, in: json)) {
+            appearanceID = UUID(uuidString: key)
+        }
+        if stage == .uploaded {
+            for keys in [CaptureColumns.stageDetail, CaptureColumns.stepDetail] {
+                guard let detail = CaptureParse.first(keys, in: json) as? [String: Any],
+                      let word = CaptureParse.string(detail["terminal"]),
+                      let stop = Terminal(rawValue: word) else { continue }
+                terminal = stop
+                break
+            }
+            if CaptureParse.string(CaptureParse.first(CaptureColumns.basis, in: json)) == "metadata_only" {
+                terminal = .metadata
+            }
+        }
     }
 
     /// On a vehicle's record. Follows the `attached` flag; only when the server sent none does the stage word decide.
@@ -254,6 +279,9 @@ struct CaptureUploadRow: Identifiable, Equatable {
             if let reason = failureReason { return "Didn't work: \(reason)" }
             return "Didn't work"
         }
+        if terminal == .metadata { return "Metadata only" }
+        if terminal == .duplicate { return "Photo already received" }
+        if isUnfiled { return "Classified · no vehicle linked" }
         if isOnVehicle { return "Added to \(vehicleLabel(names: names))" }
         switch stage {
         case .uploaded: return "Uploaded"
@@ -271,14 +299,18 @@ struct CaptureUploadRow: Identifiable, Equatable {
             if let reason = failureReason { return "\(shortName) · didn't work, \(reason)" }
             return "\(shortName) · didn't work"
         }
+        if terminal == .metadata { return "\(shortName) · image stayed on the phone" }
+        if terminal == .duplicate { return "\(shortName) · repeat delivery" }
         if stepDetail.hasMatch {
             let who = stepDetail.matchName
                 ?? stepDetail.matchVehicleId.flatMap { names[$0] }
                 ?? (isOnVehicle ? vehicleLabel(names: names) : CaptureIngestSummary.fallbackVehicleName)
+            if isUnfiled { return "Possible match · \(who)" }
             if let pct = stepDetail.matchConfidence { return "Matched to \(who) (\(pct)%)" }
             return "Matched to \(who)"
         }
         if let found = stepDetail.foundText { return found }
+        if isUnfiled { return shortName }
         if let step = step { return "\(shortName) · \(step.label)" }
         switch stage {
         case .uploaded: return "\(shortName) · waiting its turn"
@@ -290,10 +322,33 @@ struct CaptureUploadRow: Identifiable, Equatable {
     }
 }
 
+enum CaptureReceiptFilter: String, CaseIterable {
+    case all = "All"
+    case unfiled = "Classified without a vehicle"
+    case onVehicle = "On a vehicle"
+    case metadata = "Metadata only"
+    case duplicate = "Repeats"
+    case failed = "Failed"
+
+    func includes(_ row: CaptureUploadRow) -> Bool {
+        switch self {
+        case .all: true
+        case .unfiled: row.isUnfiled
+        case .onVehicle: row.terminal == nil && row.isOnVehicle && row.stage != .failed
+        case .metadata: row.terminal == .metadata
+        case .duplicate: row.terminal == .duplicate
+        case .failed: row.stage == .failed
+        }
+    }
+}
+
 // MARK: - Summary (the bar's text)
 
 struct CaptureIngestSummary: Equatable {
     var uploaded = 0
+    var metadataOnly = 0
+    var duplicates = 0
+    var linkedItems = 0
     var classified = 0
     var attached = 0
     var failed = 0
@@ -302,13 +357,16 @@ struct CaptureIngestSummary: Equatable {
 
     static let fallbackVehicleName = "a vehicle"
 
-    var isEmpty: Bool { uploaded == 0 }
+    var isEmpty: Bool { uploaded + metadataOnly + duplicates == 0 }
 
     /// `names` maps vehicle_id → "1973 Firebird" for rows that carry no name of their own.
     init(rows: [CaptureUploadRow], names: [String: String] = [:]) {
-        uploaded = rows.count
+        linkedItems = Set(rows.compactMap(\.appearanceID)).count
         var groups: [String: Int] = [:]
         for row in rows {
+            if row.terminal == .metadata { metadataOnly += 1; continue }
+            if row.terminal == .duplicate { duplicates += 1; continue }
+            uploaded += 1
             if row.stage == .classified || row.stage == .attached { classified += 1 }
             if row.stage == .failed { failed += 1 }
             // "On a vehicle" follows the attached flag, not the stage (a photo can be attached while still "uploaded").
@@ -322,7 +380,8 @@ struct CaptureIngestSummary: Equatable {
     }
 
     static func == (a: CaptureIngestSummary, b: CaptureIngestSummary) -> Bool {
-        a.uploaded == b.uploaded && a.classified == b.classified && a.attached == b.attached
+        a.linkedItems == b.linkedItems && a.metadataOnly == b.metadataOnly && a.duplicates == b.duplicates
+            && a.uploaded == b.uploaded && a.classified == b.classified && a.attached == b.attached
             && a.failed == b.failed && a.onVehicle.map { "\($0.name)|\($0.count)" } == b.onVehicle.map { "\($0.name)|\($0.count)" }
     }
 
@@ -337,7 +396,10 @@ struct CaptureIngestSummary: Equatable {
     /// except uploaded. A third vehicle onward folds into "N on other vehicles".
     var text: String {
         guard !isEmpty else { return "" }
-        var parts = ["\(uploaded) uploaded"]
+        var parts: [String] = []
+        if uploaded > 0 { parts.append("\(uploaded) uploaded") }
+        if metadataOnly > 0 { parts.append("\(metadataOnly) metadata only") }
+        if duplicates > 0 { parts.append(duplicates == 1 ? "1 repeat" : "\(duplicates) repeats") }
         if classified > 0 { parts.append("\(classified) classified") }
         for group in onVehicle.prefix(2) { parts.append("\(group.count) on \(group.name)") }
         let rest = onVehicle.dropFirst(2).reduce(0) { $0 + $1.count }
@@ -498,7 +560,7 @@ enum CapturePhotoLineup {
         var ordered: [VehicleGalleryImage] = []
         var startIndex: Int?
         for row in rows {
-            guard let photo = photos[row.id.lowercased()] else { continue }
+            guard row.hasOriginal, let photo = photos[row.id.lowercased()] else { continue }
             if row.id == selectedId { startIndex = ordered.count }
             ordered.append(photo)
         }

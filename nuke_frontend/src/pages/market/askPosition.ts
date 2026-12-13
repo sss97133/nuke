@@ -17,7 +17,11 @@ export type PricePopulation = {
 export type PositionRead = {
   family: string | null;
   share?: number | null; basis?: 'asked' | 'sold' | null;
-  sold?: PricePopulation | null; asked?: PricePopulation | null;
+  sold?: (PricePopulation & {
+    as_of?: string; recency?: { dated: number; days_730: number } | null;
+    offered?: number | null; conflicts?: number | null; first_on?: string | null; last_on?: string | null;
+  }) | null;
+  asked?: PricePopulation | null;
 };
 
 // The words for a share of prices at or below the ask. Measured, never a judgment of the car: the photos and the
@@ -30,7 +34,7 @@ export function placement(share: number): string {
   return 'bottom of the market';
 }
 
-const years = (s: PricePopulation | null | undefined) => s?.year_from && s.year_to
+export const years = (s: PricePopulation | null | undefined) => s?.year_from && s.year_to
   ? (s.year_from === s.year_to ? String(s.year_from) : `${s.year_from}–${String(s.year_to).slice(-2)}`) : null;
 const money = (v: number) => v >= 1000 ? `$${(v / 1000).toFixed(v >= 100_000 ? 0 : 1).replace(/\.0$/, '')}K` : `$${Math.round(v)}`;
 

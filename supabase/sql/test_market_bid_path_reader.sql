@@ -28,6 +28,12 @@ CREATE TABLE fixture_clock(t timestamptz);INSERT INTO fixture_clock VALUES(now()
 SET statement_timeout='3s';SET lock_timeout='1s';
 \ir ../migrations/20261128060305_market_bid_path_reader.sql
 \ir ../migrations/20261128060305_market_bid_path_reader.sql
+-- PG17, disposable database only. Exercise the same overload and bid tests before rollback.
+CREATE TEMP TABLE prior_reader AS
+ SELECT oid,prosrc,proacl,proowner,proconfig FROM pg_proc WHERE oid='lot_order_book_read(uuid,jsonb)'::regprocedure;
+\ir ../migrations/20261213080031_lot_order_book_listing_sale.sql
+\ir ../migrations/20261213080031_lot_order_book_listing_sale.sql
+
 CREATE FUNCTION pg_temp.check_it(ok boolean,label text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF ok IS NOT TRUE THEN RAISE EXCEPTION 'FAIL: %',label; END IF; END $$;
 SELECT pg_temp.check_it((SELECT p.prosrc=b.prosrc AND p.proacl IS NOT DISTINCT FROM b.proacl FROM pg_proc p CROSS JOIN legacy_body b
@@ -211,3 +217,134 @@ BEGIN
  END LOOP;
 END $$;
 SELECT format('SELECT pg_temp.simulate_bid_path(%s);',s) FROM generate_series(1,32)s \gexec
+
+-- Separate synthetic snapshots. No source writes. These fixtures also run with
+-- the invoker restricted to just the public parent and current episode.
+SELECT pg_temp.check_it((SELECT p.proacl IS NOT DISTINCT FROM b.proacl AND p.proowner=b.proowner
+ AND p.proconfig=b.proconfig AND NOT p.prosecdef AND p.provolatile='s' FROM pg_proc p JOIN prior_reader b USING(oid)),
+ 'no access, OID or configuration change');
+CREATE TYPE sale_outcome_t AS ENUM ('sold','bid_to','no_sale','withdrawn','unknown');
+CREATE TABLE sale_cases AS
+ SELECT g,reason,expected,md5('lot'||g)::uuid lot,md5('episode'||g)::uuid episode,md5('catalog'||g)::uuid listing,
+ 'https://bringatrailer.com/listing/contract-'||g url,'2025-12-10 20:12:10+00'::timestamptz closed,
+ CASE WHEN g>=40 THEN '10000000-0000-4000-8000-000000000006' ELSE '10000000-0000-4000-8000-000000000001' END::uuid car
+ FROM (VALUES
+ (1,'page, different bid',22000),(2,'page, equal bid',22000),(3,'catalog, reserve miss',22000),
+ (4,'catalog still bid to',NULL),(5,'relist',NULL),(6,'episode clock',NULL),(7,'foreign currency',NULL),
+ (8,'unsupported source',NULL),(9,'withdrawal',NULL),(10,'suspect',NULL),(11,'duplicate role',NULL),
+ (12,'identity mismatch',NULL),(13,'missing sale quote',NULL),(14,'mismatched final price',NULL),
+ (15,'bad snapshot date',NULL),(16,'stale snapshot',NULL),(17,'no knowledge clock',NULL),
+ (18,'other quote URL',NULL),(19,'later conflicting catalog',NULL),(20,'hidden episode',NULL),
+ (21,'catalog active',NULL),(22,'catalog bid mismatch',NULL),(23,'catalog clock',NULL),
+ (24,'catalog malformed amount',NULL),(25,'catalog other item',NULL),(26,'catalog stale',NULL),
+ (27,'catalog currency',NULL),(28,'ambiguous episode',NULL),(29,'ambiguous catalog',NULL),
+ (30,'query alias',NULL),(31,'withdrawn lot',NULL),(32,'winner',NULL),(33,'hammer',NULL),
+ (34,'lot currency',NULL),(35,'conflict',NULL),(36,'future read',NULL),(37,'missing quote with equal bid',NULL),
+ (38,'conflicting catalog binding',NULL),(39,'same report twice',22000),(40,'canonical mismatch',NULL),
+ (41,'live',NULL),(42,'sold lot',NULL),(43,'no sale lot',NULL),(44,'reversed claim',NULL),
+ (45,'oversize quote',NULL),(46,'wrong catalog provenance',NULL),(47,'other vehicle',NULL),
+ (48,'newer ended catalog',NULL),(49,'seller prose',NULL),(50,'typed amount without citation',NULL),
+ (51,'bid notice alone',NULL),(52,'missing bid',NULL),(53,'missing close',NULL),(54,'oversized catalog',NULL),
+ (55,'missing publisher notice',NULL),(56,'wrong auction end',NULL),(57,'conflicting URL alias',NULL)
+ ) v(g,reason,expected);
+-- Keep less than fifty per vehicle except for the explicit ceiling test below.
+CREATE OR REPLACE VIEW auction_events_canonical WITH(security_invoker=true) AS
+ SELECT *,NULL::text canonical_listing_url,NULL::numeric high_bid,NULL::numeric hammer_price FROM auction_events WHERE canonical
+ UNION ALL
+ SELECT CASE WHEN alias THEN md5('alias')::uuid ELSE lot END,car,CASE WHEN g=8 THEN 'other' ELSE 'bat' END,
+ url||CASE WHEN alias AND g=57 THEN '/' WHEN alias THEN '?copy' ELSE '' END,CASE WHEN g<>53 THEN closed END,CASE WHEN g=34 THEN 'EUR' ELSE 'USD' END,
+ NULL,NULL,NULL,NULL,CASE WHEN g=35 THEN true END,CASE WHEN g=32 THEN 22000 END,
+ CASE WHEN g IN (3,4) THEN 'reserve_not_met' WHEN g=31 THEN 'cancelled' WHEN g=41 THEN 'live'
+   WHEN g=42 THEN 'sold' WHEN g=43 THEN 'no_sale' ELSE 'bid_to' END,true,
+ CASE WHEN g=40 THEN url||'-other' ELSE url END,CASE WHEN g IN (2,37) THEN 22000 WHEN g<>52 THEN 19500 END,
+ CASE WHEN g=33 THEN 19500 END
+ FROM sale_cases CROSS JOIN (VALUES(false),(true)) t(alias) WHERE NOT alias OR g IN (30,57);
+CREATE TABLE vehicle_events AS
+ SELECT episode id,CASE WHEN g=47 THEN md5('other')::uuid ELSE car END vehicle_id,'bat'::text source_platform,
+ url||CASE WHEN g=5 THEN '-later' WHEN n=2 THEN '' ELSE '/' END source_url,
+ closed+CASE WHEN g=6 THEN interval '1s' WHEN g=56 THEN interval '1 day' ELSE interval '0' END ended_at,'auction'::text event_type,
+ CASE WHEN g=9 THEN 'withdrawn' ELSE 'ended' END event_status,
+ CASE WHEN g=7 THEN 'EUR' WHEN NOT feed THEN 'USD' END currency_code,
+ CASE WHEN NOT feed THEN CASE WHEN g=14 THEN 19500 ELSE 22000 END END::numeric final_price,
+ CASE WHEN NOT feed THEN CASE WHEN g=44 THEN 'withdrawn' ELSE 'sold' END END::sale_outcome_t sale_outcome,
+ CASE WHEN NOT feed AND g<>50 THEN url||CASE WHEN g=18 THEN '-other' ELSE '' END END sale_outcome_source_url,
+ CASE WHEN g=49 THEN 'Seller: Sold for USD $22,000 (snapshot 2026-01-03)' WHEN g=45 THEN repeat('x',1000) WHEN NOT feed AND g NOT IN (13,37)
+ THEN 'Listing page fetched: Sold for USD $22,000 (snapshot '||
+ CASE g WHEN 15 THEN '2026-02-31' WHEN 16 THEN '2025-12-09' ELSE '2026-01-03' END||')' END sale_outcome_evidence,
+ CASE WHEN g=36 THEN 'infinity'::timestamptz WHEN NOT feed AND g<>17 THEN '2026-01-04 04:00+00'::timestamptz END sale_outcome_observed_at,
+ CASE WHEN g=11 THEN 'duplicate' END sale_truth_role,CASE WHEN g=12 THEN 'mismatch' END identity_check,
+ CASE WHEN g=10 THEN ARRAY['vehicle_id'] END source_suspect,NULL::boolean price_basis_conflict
+ FROM sale_cases CROSS JOIN LATERAL (SELECT g IN (3,4,21,22,23,24,25,26,27,46,51,54,55) feed) f
+ CROSS JOIN LATERAL generate_series(1,CASE WHEN g=28 THEN 2 ELSE 1 END) n;
+CREATE TABLE bat_listings AS
+ SELECT listing id,CASE WHEN g=38 THEN md5('other')::uuid END vehicle_id,url||CASE n WHEN 1 THEN '/' ELSE '' END bat_listing_url,
+ CASE WHEN g IN (1,4,48) THEN 'ended' ELSE 'sold' END listing_status,
+ CASE WHEN g=26 THEN closed-interval '1s' WHEN g=1 THEN closed+interval '1 day' ELSE '2026-01-06 07:30+00' END::timestamptz scraped_at,
+ CASE WHEN g NOT IN (1,48) THEN jsonb_build_object('url',url||CASE WHEN g=25 THEN '-other/' ELSE '/' END,
+  'active',g=21,'sync',CASE WHEN g=46 THEN 'other' ELSE 'bat-closed-lots-sync:1.3.0' END,
+  'currency',CASE WHEN g=27 THEN 'EUR' ELSE 'USD' END,'timestamp_end',extract(epoch FROM closed)::bigint+(g=23)::int,
+  'current_bid',CASE WHEN g=22 THEN 19501 ELSE 19500 END,
+  'extra',CASE WHEN g=54 THEN (SELECT string_agg(md5(i::text),'') FROM generate_series(1,5000) i) END,
+  'sold_text',CASE WHEN g IN (4,51) THEN 'Bid to' WHEN g<>55 THEN 'Sold for' END||' USD $'||
+    CASE g WHEN 19 THEN '23,000' WHEN 24 THEN '2,2000' ELSE '22,000' END||' <span> on 12/10/2025 </span>') END raw_data,
+ 19500 sale_price
+ FROM sale_cases CROSS JOIN LATERAL generate_series(1,CASE WHEN g=29 THEN 2 ELSE 1 END) n
+ WHERE g IN (1,3,4,19,21,22,23,24,25,26,27,29,38,39,46,48,51,54,55);
+ALTER TABLE vehicle_events ENABLE ROW LEVEL SECURITY;
+CREATE POLICY visible_episode ON vehicle_events FOR SELECT USING (id<>md5('episode20')::uuid);
+GRANT SELECT ON sale_cases,vehicle_events,bat_listings TO anon,authenticated,service_role;
+CREATE FUNCTION pg_temp.check_sales() RETURNS void LANGUAGE plpgsql AS $$
+DECLARE r jsonb; c record;
+BEGIN
+ FOR c IN SELECT * FROM sale_cases LOOP
+  r:=public.lot_order_book_read(c.lot,'{"read":"listing_sale"}');
+  IF c.expected IS NULL THEN
+   PERFORM pg_temp.check_it(r->>'state'='unavailable' AND NOT r?'amount',c.reason||': '||r);
+  ELSE
+   PERFORM pg_temp.check_it(r @> jsonb_build_object('state','reported_sale','method_id','bat_listing_sale_v1',
+     'amount',c.expected,'currency','USD','auction_outcome',CASE WHEN c.g=3 THEN 'reserve_not_met' ELSE 'bid_to' END,
+     'high_bid',CASE WHEN c.g=2 THEN 22000 ELSE 19500 END,'sold_at',NULL,'source_url',c.url||'/',
+     'closed_at','2025-12-10T20:12:10+00:00','vehicle_id',c.car,'auction_event_id',c.lot,'vehicle_event_id',c.episode,
+     'basis',CASE WHEN c.g IN (3,39) THEN 'catalog' ELSE 'listing_snapshot' END,
+     'evidence_id',CASE WHEN c.g IN (3,39) THEN c.listing ELSE c.episode END,
+     'observed_at',CASE WHEN c.g IN (3,39) THEN '2026-01-06T07:30:00+00:00' ELSE '2026-01-04T04:00:00+00:00' END)
+     AND NOT r?|ARRAY['raw_data','sale_outcome_evidence','winning_bid','states'],c.reason||': '||r);
+  END IF;
+ END LOOP;
+END $$;
+SET ROLE anon;
+SELECT pg_temp.check_sales();
+RESET ROLE;
+SET ROLE authenticated;
+SELECT pg_temp.check_sales();
+RESET ROLE;
+
+SET ROLE anon;
+SELECT pg_temp.check_it((SELECT bool_and(lot_order_book_read(id,'{"read":"listing_sale"}')->>'reason'='unknown_or_ineligible_episode')
+ FROM auction_events WHERE id::text IN ('20000000-0000-4000-8000-000000000002','20000000-0000-4000-8000-000000000003',
+ '20000000-0000-4000-8000-000000000004','20000000-0000-4000-8000-000000000005')),'private, deleted, merged, nonvehicle gates');
+SELECT pg_temp.check_it((SELECT bool_and(lot_order_book_read(md5('lot1')::uuid,q)->>'reason'='invalid_bid_path_request')
+ FROM (VALUES ('{"read":"listing_sale","cutoff":"2025-12-10"}'::jsonb),('{"read":"listing_sale","snapshot_hash":null}'),
+ ('{"read":"listing_sale","knowledge_mode":"current_recorded_state"}'),('{"read":"other"}')) req(q)),
+ 'no mixing with cutoffs, pinned receipts, or other modes');
+SELECT pg_temp.check_it(NOT lot_order_book_read(md5('lot1')::uuid,'{}')?'evidence_id','ordinary bid path unchanged');
+RESET ROLE;
+BEGIN;
+CREATE OR REPLACE VIEW auction_events_canonical WITH(security_invoker=true) AS
+ SELECT *,NULL::text canonical_listing_url,NULL::numeric high_bid,NULL::numeric hammer_price FROM auction_events WHERE canonical
+ UNION ALL
+ SELECT CASE WHEN g=1 THEN md5('lot1')::uuid ELSE md5('extra'||g)::uuid END,car,'bat',url||CASE WHEN g=1 THEN '' ELSE '-'||g END,
+ closed,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'bid_to',true,url||CASE WHEN g=1 THEN '' ELSE '-'||g END,19500,NULL
+ FROM (SELECT car,url,closed FROM sale_cases WHERE g=1) c CROSS JOIN generate_series(1,50) more(g);
+SELECT pg_temp.check_it(lot_order_book_read(md5('lot1')::uuid,'{"read":"listing_sale"}')->>'state'='unavailable','50-lot ceiling');
+ROLLBACK;
+\ir ../rollbacks/20261213080031_lot_order_book_listing_sale_down.sql
+\ir ../rollbacks/20261213080031_lot_order_book_listing_sale_down.sql
+SELECT pg_temp.check_it((SELECT p.prosrc=b.prosrc AND p.proacl IS NOT DISTINCT FROM b.proacl AND p.proowner=b.proowner
+ AND p.proconfig=b.proconfig FROM pg_proc p JOIN prior_reader b USING(oid)), 'exact prior body and access after rollback');
+SELECT pg_temp.check_it(lot_order_book_read(md5('lot1')::uuid,'{"read":"listing_sale"}')->>'reason'='invalid_bid_path_request',
+ 'old reader refuses the new projection');
+\ir ../migrations/20261213080031_lot_order_book_listing_sale.sql
+SET ROLE anon;
+SELECT pg_temp.check_sales();
+RESET ROLE;

@@ -102,7 +102,16 @@ export function useSearchRouter(search: SearchState): SearchRouterActions {
         navigate(`/browse?make=${encodeURIComponent(value)}`);
         break;
       case 'model': {
-        // label is "Make Model", value is model
+        // search_autocomplete (mv_search_suggest) sends value = brand TAB family [TAB sub-model]: the market map's
+        // own address, where the count beside the suggestion is the count of sales shown.
+        const [brand, family, subModel] = value.split('\t');
+        if (brand && family) {
+          const params = new URLSearchParams({ make: brand, family });
+          if (subModel) params.set('model', subModel);
+          navigate(`/?${params.toString()}`);
+          break;
+        }
+        // Older shape: label is "Make Model", value is model
         const parts = label.split(' ');
         const make = parts[0];
         const model = parts.slice(1).join(' ');

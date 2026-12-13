@@ -285,48 +285,126 @@ def rest(path, body=None, method="GET"):
     return json.load(urllib.request.urlopen(req, timeout=60))
 
 def owner_rows(user_id):
-    """Owner's vehicle_images (file_name, taken_at, vehicle_id) in monthly windows; a window that
-    times out is split in half. Returns (rows, failed_windows)."""
-    rows, failed = [], []
+    """Fixed calendar windows, short pages and a stable tie break for bursts.
+    A failed window contributes nothing before retrying its two halves.
+    """
+    rows = []
+    base = f"vehicle_images?select=id,file_name,taken_at,vehicle_id&user_id=eq.{user_id}&limit=1000"
+
+    def pages(bounds, dated):
+        batch, cursor = [], ""
+        order = "taken_at.asc,id.asc" if dated else "id.asc"
+        while True:
+            page = rest(f"{base}&order={order}{bounds}{cursor}")
+            if not isinstance(page, list):
+                raise ValueError("unexpected census response")
+            if not page:
+                return batch
+            # Advance on the complete timestamp and UUID. Keep this key in
+            # memory only. Neither identifier goes into the census receipt.
+            last = page[-1]
+            after = urllib.parse.quote(last["id"], safe="")
+            advance = f"&id=gt.{after}"
+            if dated:
+                stamp = urllib.parse.quote(last["taken_at"], safe="")
+                advance = f"&taken_at=gte.{stamp}&or=(taken_at.gt.{stamp},id.gt.{after})"
+            if advance == cursor:
+                raise RuntimeError("owner page did not advance")
+            batch.extend(page)
+            if len(page) < 1000:
+                return batch
+            cursor = advance
+
     def window(a, b):
-        q = (f"vehicle_images?select=file_name,taken_at,vehicle_id&user_id=eq.{user_id}"
-             f"&taken_at=gte.{urllib.parse.quote(a.isoformat())}&taken_at=lt.{urllib.parse.quote(b.isoformat())}&limit=1000")
-        off = 0
+        bounds = f"&taken_at=gte.{urllib.parse.quote(a.isoformat())}&taken_at=lt.{urllib.parse.quote(b.isoformat())}"
         try:
-            while True:
-                page = rest(q + f"&offset={off}")
-                rows.extend(page)
-                if len(page) < 1000: return
-                off += 1000
-        except urllib.error.HTTPError as e:
-            if e.code not in (500, 502, 503, 504, 408, 429):  # a rejected query is a bug, not a timeout
-                raise RuntimeError(f"vehicle_images query rejected ({e.code}): {e.read()[:200]!r}")
-            if (b - a).days <= 1: failed.append(a.isoformat()); return
+            rows.extend(pages(bounds, True))
+        except (TimeoutError, urllib.error.URLError) as exc:
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
+                if exc.code not in (500, 502, 503, 504, 408):
+                    raise RuntimeError(f"vehicle_images query rejected ({exc.code})") from None
+            elif isinstance(exc, urllib.error.URLError) and not isinstance(exc.reason, TimeoutError):
+                raise
+            if b - a <= dt.timedelta(days=1):
+                # Without a complete window another row can be hidden,
+                # fabricating a unique match. Do not publish partial results.
+                raise RuntimeError("owner census incomplete, no receipt published") from None
             mid = a + (b - a) / 2
-            window(a, mid); window(mid, b)
-    y0, y1 = 2003, dt.date.today().year
+            window(a, mid)
+            window(mid, b)
+
+    # Same 2003 through current UTC month range as before. Empty months no
+    # longer require individual trips. A rate limit must not multiply calls.
     now = dt.datetime.now(dt.timezone.utc)
-    for y in range(y0, y1 + 1):
-        for m in range(1, 13):
-            a = dt.datetime(y, m, 1, tzinfo=dt.timezone.utc)
-            if a > now: break
-            b = dt.datetime(y + (m == 12), m % 12 + 1, 1, tzinfo=dt.timezone.utc)
-            window(a, b)
-    rows += [r for r in rest(f"vehicle_images?select=file_name,taken_at,vehicle_id&user_id=eq.{user_id}&taken_at=is.null&limit=1000")]
-    return rows, failed
+    stop = dt.datetime(now.year + (now.month == 12), now.month % 12 + 1, 1, tzinfo=dt.timezone.utc)
+    for year in range(2003, now.year + 1):
+        window(dt.datetime(year, 1, 1, tzinfo=dt.timezone.utc),
+               min(stop, dt.datetime(year + 1, 1, 1, tzinfo=dt.timezone.utc)))
+    rows.extend(pages("&taken_at=is.null", False))
+    # A sync or date correction can move the same row between requests.
+    # Fail closed instead of silently counting it twice.
+    if len({r["id"] for r in rows}) != len(rows):
+        raise RuntimeError("owner row moved during census, no receipt published")
+    return rows
+
 
 def match(keys, rows):
     byname, bytime = collections.defaultdict(list), collections.defaultdict(list)
     for r in rows:
         e = epoch(dt.datetime.fromisoformat(r["taken_at"].replace("Z", "+00:00"))) if r.get("taken_at") else None
         byname[(os.path.splitext(r["file_name"] or "")[0].lower(), e)].append(r)
-        if e: bytime[e].append(r)
+        if e is not None: bytime[e].append(r)
+    # Retain the approximate historical metric. Keep the one-to-one
+    # candidate count separate, so a burst cannot reuse one owner row.
+    pair_counts = collections.Counter((stem, e) for stem, e, _ in keys)
+    second_counts = collections.Counter(e for _, e, _ in keys)
+    buckets = dict.fromkeys(("unique_stem_second", "unique_second_only", "ambiguous",
+                             "missing_clock", "no_candidate"), 0)
     cap = cap_veh = cap_car = 0
+    unique_filed = unique_car = 0
     for stem, e, car in keys:
-        hit = byname.get((stem, e)) or (bytime.get(e, []) if e else [])
+        exact = byname.get((stem, e))
+        hit = exact or (bytime.get(e, []) if e else [])
         if hit:
-            cap += 1; cap_car += car; cap_veh += any(h["vehicle_id"] for h in hit)
-    return {"captured": cap, "captured_on_a_vehicle": cap_veh, "captured_vehicle_label": cap_car}
+            cap += 1
+            cap_car += car
+            cap_veh += any(h["vehicle_id"] for h in hit)
+        if e is None:
+            buckets["missing_clock"] += 1
+        elif stem and exact and len(exact) == pair_counts[(stem, e)] == 1:
+            buckets["unique_stem_second"] += 1
+            unique_filed += bool(exact[0]["vehicle_id"])
+            unique_car += car
+        elif len(bytime.get(e, [])) == second_counts[e] == 1:
+            buckets["unique_second_only"] += 1
+        elif hit or bytime.get(e):
+            buckets["ambiguous"] += 1
+        else:
+            buckets["no_candidate"] += 1
+    return {"captured": cap, "captured_on_a_vehicle": cap_veh, "captured_vehicle_label": cap_car,
+            "match_quality": buckets, "unique_stem_second_on_vehicle": unique_filed,
+            "unique_stem_second_vehicle_label": unique_car}
+
+
+def measured_library():
+    """Only the Mac census library read. An OS open can block before
+    Python can handle an exception. Use a native deadline for this read-only
+    phase, before remote reads or publication, never during a write.
+    """
+    import signal
+    import sys
+    print("iphoto census: reading local metadata (30 minute deadline)", file=sys.stderr, flush=True)
+    previous = signal.signal(signal.SIGALRM, signal.SIG_DFL)
+    signal.alarm(1800)
+    try:
+        result = library_census()
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    print("iphoto census: metadata complete, comparing owner records", file=sys.stderr, flush=True)
+    return result
+
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("--user-id"); ap.add_argument("--write", action="store_true")
@@ -362,14 +440,15 @@ if __name__ == "__main__":
         raise SystemExit(0)
     if not a.user_id:
         ap.error('--user-id is required for the existing remote census mode')
-    c, by_year, keys = library_census()
-    rows, failed = owner_rows(a.user_id)
+    c, by_year, keys = measured_library()
+    rows = owner_rows(a.user_id)
     m = match(keys, rows)
     raw = {"definitions": {
+              "match_quality": "visible photos partitioned by metadata candidates. unique_stem_second requires one source and one owner row with a nonempty stem and known second. Time alone cannot establish file delivery or vehicle identity.",
               "universe_total": "visible photos: not hidden, not in Recently Deleted; videos counted separately",
               "universe_active": "visible photos with an Apple on-device label from a broad vehicle-like set: an UPPER BOUND on automotive relevance",
               "captured": "library photo whose filename stem + capture second (or capture second alone) matches a vehicle_images row of the owner; approximate"},
-           "library": c, "match": m, "owner_rows_read": len(rows), "failed_windows": failed,
+           "library": c, "match": m, "owner_rows_read": len(rows), "failed_windows": [],
            "coverage": {"captured_of_universe": round(m["captured"] / max(c["photos"], 1), 4),
                         "captured_vehicle_label_of_vehicle_label": round(m["captured_vehicle_label"] / max(c["vehicle_label"], 1), 4)},
            "check": "compare universe_total with the count shown in the Photos app header"}

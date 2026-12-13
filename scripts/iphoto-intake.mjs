@@ -17,13 +17,14 @@
  */
 
 import { execSync, spawnSync } from 'child_process';
-import { createHash } from 'crypto';
 import { createClient } from '@supabase/supabase-js';
-import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, rmSync, existsSync } from 'fs';
-import { join, basename } from 'path';
+import { readFileSync, writeFileSync, readdirSync, mkdtempSync, mkdirSync, rmSync, existsSync } from 'fs';
+import { join } from 'path';
+import { createHash } from 'node:crypto';
+import { isPlistExport } from './photos/reject-plist-export.mjs';
 import os from 'os';
 import dns from 'dns';
-import { buildIdentityFirstPayload, personalLibraryStoragePath } from './lib/ingest-image-identity-payload.mjs';
+import { libraryObjectMd5, uploadLibraryBytes, buildIdentityFirstPayload, personalLibraryStoragePath } from './lib/ingest-image-identity-payload.mjs';
 
 // ─── DNS fix: bypass broken macOS system resolver using Google DNS ──────────
 const resolver = new dns.Resolver();
@@ -49,40 +50,119 @@ const supabase = createClient(process.env.VITE_SUPABASE_URL, process.env.SUPABAS
   global: { fetch: nodeFetch }
 });
 const BUCKET = 'vehicle-photos';
-const BATCH_SIZE = 1;
+const RECEIPT_BATCH = 32;
 const USER_ID = '0b9f107a-d124-49de-9ded-94698f63c1c4'; // skylar's user_id
 const INTAKE_SLUG = 'iphoto-intake';
 
-async function ingestThroughIdentityFirst({ bytes, filename, filePath, mimeType, meta, albumName, suggestedVehicleId }) {
-  const contentSha256 = createHash('sha256').update(bytes).digest('hex');
-  const storagePath = personalLibraryStoragePath(USER_ID, INTAKE_SLUG, filename);
-  const { error: uploadError } = await supabase.storage
-    .from(BUCKET)
-    .upload(storagePath, bytes, { contentType: mimeType, upsert: false });
-  if (uploadError && !String(uploadError.message || '').includes('already exists')) {
-    return { ok: false, err: uploadError.message };
-  }
-  const { data: { publicUrl } } = supabase.storage.from(BUCKET).getPublicUrl(storagePath);
-  const payload = buildIdentityFirstPayload({
-    contentSha256,
-    publicUrl,
-    storagePath,
-    filename,
-    mimeType,
-    fileSize: bytes.length,
-    userId: USER_ID,
-    meta,
-    albumName,
-    suggestedVehicleId,
-    syncedBy: 'iphoto-intake',
-    sourcePath: filePath,
-  });
-  const { data, error } = await supabase.rpc('ingest_image_identity_first', { p_payload: payload });
-  if (error) return { ok: false, err: String(error.message || error) };
-  if (!data?.ok) return { ok: false, err: `rpc returned ${JSON.stringify(data)}` };
-  return { ok: true, dup: data.reused_leaf === true, id: data.id || data.image_id || null };
+const assetId = value => typeof value === 'string' && value !== '00000000-0000-0000-0000-000000000000' &&
+  /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
+  ? value.toLowerCase() : null;
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const objectPath = (sha, suffix) => personalLibraryStoragePath(USER_ID, INTAKE_SLUG, sha + suffix);
+
+// The identity writer shares a leaf by account, source and SHA. It records
+// each Photos asset separately as a local_filesystem appearance, even when
+// the leaf is still unfiled. Neither the suggested vehicle nor a name is a key.
+async function readAll(query) {
+  const { data, count, error } = await query;
+  if (error || !Array.isArray(data) || count !== data.length) throw new Error('incomplete_receipt_read');
+  return data;
 }
 
+async function currentReceipts(hashes) {
+  const rows = await readAll(supabase.from('vehicle_images')
+    .select('id,user_id,source,file_hash,file_size,image_url,storage_path,image_identity_id,is_superseded,superseded_by,is_sensitive,mode:ai_scan_metadata->processing_policy->>mode', { count: 'exact' })
+    .eq('source', 'iphoto').eq('user_id', USER_ID).in('file_hash', hashes));
+  const result = new Map();
+  if (!rows.length) return result;
+  const roots = [...new Set(rows.map(r => r.image_identity_id).filter(Boolean))];
+  const held = await readAll(supabase.from('vehicle_image_byte_mismatches')
+    .select('image_id', { count: 'exact' }).in('image_id', rows.map(r => r.id)));
+  const appearances = roots.length ? await readAll(supabase.from('image_appearances')
+    .select('id,image_identity_id,source_identifier,content_hash', { count: 'exact' })
+    .eq('seen_by', USER_ID).eq('source_type', 'local_filesystem').eq('metadata->>channel', 'iphoto')
+    .in('image_identity_id', roots).in('content_hash', hashes)) : [];
+  for (const row of rows) {
+    const sha = row.file_hash;
+    const path = row.storage_path;
+    if (result.has(sha) || !row.id || !row.image_identity_id || row.user_id !== USER_ID || row.source !== 'iphoto' ||
+        row.is_superseded !== false || row.superseded_by != null || row.is_sensitive || row.mode === 'subscription_review' ||
+        held.some(h => h.image_id === row.id) || !path?.startsWith('users/' + USER_ID + '/') ||
+        path.includes('..') || row.image_url !== supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl) {
+      result.set(sha, { held: true });
+      continue;
+    }
+    const assets = new Map();
+    let sourceCount = 0;
+    for (const a of appearances) {
+      if (a.image_identity_id !== row.image_identity_id || a.content_hash !== sha) continue;
+      sourceCount++;
+      const uuid = assetId(a.source_identifier);
+      if (!uuid) continue; // Old path-based identifiers cannot prove an asset.
+      if (!a.id || assets.has(uuid)) {
+        result.set(sha, { held: true });
+        break;
+      }
+      assets.set(uuid, a.id);
+    }
+    if (!result.has(sha)) result.set(sha, { row, assets, sourceCount });
+  }
+  return result;
+}
+
+async function ingestThroughIdentityFirst(item, receipt, albumName, suggestedVehicleId) {
+  const { filename, filePath, mimeType, meta, sha, size } = item;
+  const uuid = assetId(meta.uuid);
+  if (!uuid || receipt.held || (receipt.row && Number(receipt.row.file_size) !== size)) {
+    return { ok: false, err: 'source_receipt_requires_reconciliation' };
+  }
+
+  const bucket = supabase.storage.from(BUCKET);
+  const target = objectPath(sha, mimeType === 'image/png' ? '.png' : '.jpg');
+  if (!receipt.storagePath) {
+    const path = receipt.row?.storage_path ?? target;
+    if (receipt.row && path === target && receipt.assets.size) {
+      receipt.storagePath = path;
+    } else if (receipt.row || (await bucket.exists(path)).data) {
+      // Old name-based objects may contain other bytes. A prior run may
+      // also have landed storage before losing the RPC. Verify before reuse.
+      const { data, error } = await bucket.download(path);
+      if (error || !data || digest(Buffer.from(await data.arrayBuffer())) !== sha) {
+        return { ok: false, err: 'unconfirmed_existing_object' };
+      }
+      receipt.storagePath = path;
+    } else {
+      const bytes = readFileSync(filePath);
+      if (digest(bytes) !== sha) return { ok: false, err: 'export_changed' };
+      const landed = await uploadLibraryBytes(bucket, target, bytes, mimeType);
+      if (!landed.ok) return landed;
+      receipt.storagePath = landed.storagePath;
+    }
+  }
+  if (receipt.assets.has(uuid)) return { ok: true, skipped: true };
+  const storagePath = receipt.storagePath;
+  const payload = buildIdentityFirstPayload({
+    contentSha256: sha,
+    // Match the exact content-addressed album key or its collision alternative.
+    // Other legacy leaf paths retain their existing verified SHA-only route.
+    objectMd5: storagePath === target || storagePath === target.replace('/' + sha + '.', '/' + sha + '/' + sha + '.')
+      ? item.objectMd5 : undefined,
+    publicUrl: bucket.getPublicUrl(storagePath).data.publicUrl,
+    storagePath, filename, mimeType, fileSize: size, userId: USER_ID, meta,
+    albumName, suggestedVehicleId, syncedBy: 'iphoto-intake', sourcePath: filePath,
+  });
+  const { data, error } = await supabase.rpc('ingest_image_identity_first', { p_payload: payload });
+  if (error || data?.ok !== true || data.processing_mode !== 'automatic' || typeof data.reused_leaf !== 'boolean' ||
+      !data.image_id || !data.identity_id || !data.appearance_id ||
+      (receipt.row && (!data.reused_leaf || receipt.row.id !== data.image_id ||
+        receipt.row.image_identity_id !== data.identity_id)) ||
+      [...receipt.assets.values()].includes(data.appearance_id)) {
+    return { ok: false, err: 'unconfirmed_asset_receipt' };
+  }
+  receipt.assets.set(uuid, data.appearance_id);
+  receipt.row ??= { id: data.image_id, image_identity_id: data.identity_id, file_size: size };
+  return { ok: true, dup: data.reused_leaf === true };
+}
 
 // ─── CLI args ────────────────────────────────────────────────────────────────
 
@@ -269,28 +349,18 @@ function queryAlbumMetadata(albumName) {
     return new Map();
   }
 
-  // Build lookup by base filename (no extension) since HEIC→JPG conversion changes extension.
-  // Map both `filename` (Photos library name, often UUID-based) and `original_filename`.
   const metaMap = new Map();
-  let withGps = 0;
-  for (const p of photos) {
-    const meta = extractPhotoMeta(p);
-    if (meta.latitude) withGps++;
-
-    // Key by base name without extension (handles HEIC→JPG renaming)
-    const keys = new Set();
-    if (p.filename) keys.add(baseName(p.filename));
-    if (p.original_filename) keys.add(baseName(p.original_filename));
-    for (const k of keys) {
-      metaMap.set(k, meta);
-    }
+  let unbound = 0;
+  for (const photo of photos) {
+    const id = assetId(photo.uuid);
+    if (!id) { unbound++; continue; }
+    // Duplicate metadata for one UUID is ambiguous, including after case folding.
+    if (metaMap.has(id)) unbound += metaMap.get(id) ? 2 : 1;
+    metaMap.set(id, metaMap.has(id) ? null : extractPhotoMeta(photo));
   }
-  console.log(`  Metadata: ${photos.length} photos, ${withGps} with GPS`);
+  if (unbound) console.warn(`  Held ${unbound} metadata records without a unique asset UUID`);
+  console.log(`  Metadata: ${photos.length} items`);
   return metaMap;
-}
-
-function baseName(filename) {
-  return filename.replace(/\.[^.]+$/, '').toLowerCase();
 }
 
 function extractPhotoMeta(p) {
@@ -337,8 +407,10 @@ function extractPhotoMeta(p) {
   const takenAt = p.date_original || exif.date || p.date || null;
 
   return {
-    latitude: p.latitude || null,
-    longitude: p.longitude || null,
+    uuid: p.uuid,
+    original_filename: p.original_filename || p.filename,
+    latitude: p.latitude ?? null,
+    longitude: p.longitude ?? null,
     taken_at: takenAt,
     location_name: locationName,
     exif_data: Object.keys(exifData).length > 0 ? exifData : null,
@@ -351,111 +423,86 @@ function exportAlbum(albumName, destDir, downloadFromICloud = false) {
   mkdirSync(destDir, { recursive: true });
   console.log(`  Exporting "${albumName}" → ${destDir}${downloadFromICloud ? ' (downloading from iCloud)' : ''}`);
 
-  if (downloadFromICloud) {
-    // Pipe "y" to handle the interactive "Do you want to continue?" prompt
-    const result = spawnSync('bash', ['-c',
-      `echo "y" | osxphotos export "${destDir}" --album "${albumName}" --download-missing --overwrite`
-    ], { encoding: 'utf8', stdio: 'pipe', timeout: 1800000 }); // 30 min timeout per album
-    if (result.status !== 0 && result.status !== null) {
-      console.error('  Export error:', (result.stderr || '').slice(0, 200));
-      return false;
-    }
-  } else {
-    const result = spawnSync('osxphotos', [
-      'export', destDir, '--album', albumName, '--overwrite',
-    ], { encoding: 'utf8', stdio: 'pipe' });
-    if (result.status !== 0) {
-      console.error('  Export error:', (result.stderr || '').slice(0, 200));
-      return false;
-    }
-  }
-  return true;
+  // Ask the exporter for an asset-bound name before it can collide. Preserve
+  // both original and edited renditions. No overwrite or shell interpolation.
+  const result = spawnSync('osxphotos', [
+    'export', destDir, '--album', albumName, '--filename', '{uuid}', '--edited-suffix', '_edited',
+    ...(downloadFromICloud ? ['--download-missing'] : []),
+  ], { stdio: ['pipe', 'ignore', 'ignore'], ...(downloadFromICloud && { input: 'y\n', timeout: 1800000 }) });
+  if (result.status !== 0) console.error('  Album export did not finish. No uploads attempted.');
+  return result.status === 0;
 }
 
-function convertHeicToJpeg(srcDir, destDir) {
-  mkdirSync(destDir, { recursive: true });
-  const heicFiles = readdirSync(srcDir).filter(f => /\.heic$/i.test(f));
-  let skipped = 0;
-  for (const f of heicFiles) {
-    const outName = f.replace(/\.heic$/i, '.jpg');
-    try {
-      execSync(`sips -s format jpeg "${join(srcDir, f)}" --out "${join(destDir, outName)}" -s formatOptions 85 > /dev/null 2>&1`);
-    } catch (e) {
-      // File may be iCloud-only stub or corrupted — skip silently
-      skipped++;
-    }
+function prepareFile(srcDir, destDir, file, metaMap) {
+  const match = /^([a-f0-9-]+)(_edited)?\.(heic|jpe?g|png)$/i.exec(file);
+  const meta = match && metaMap.get(assetId(match[1]));
+  if (!meta) return null;
+  let filePath = join(srcDir, file);
+  const filename = file.replace(/\.heic$/i, '.jpg');
+  if (filename !== file) {
+    // Never mix converted files with copied JPEGs, even for one rendition.
+    const out = join(destDir, file + '.jpg');
+    if (existsSync(out)) return null;
+    const converted = spawnSync('sips', ['-s', 'format', 'jpeg', filePath, '--out', out, '-s', 'formatOptions', '85']);
+    if (converted.status !== 0) return null;
+    filePath = out;
   }
-  if (skipped > 0) console.log(`  Skipped ${skipped} HEIC files (iCloud-only or unreadable)`);
-  // Copy non-HEIC images
-  for (const f of readdirSync(srcDir)) {
-    if (/\.(jpg|jpeg|png)$/i.test(f)) {
-      execSync(`cp "${join(srcDir, f)}" "${join(destDir, f)}"`);
-    }
-  }
-  return readdirSync(destDir).filter(f => /\.(jpg|jpeg|png)$/i.test(f)).length;
+  const bytes = readFileSync(filePath);
+  if (!bytes.length || isPlistExport(bytes)) return null;
+  return { filename, filePath, meta, sha: digest(bytes), objectMd5: libraryObjectMd5(bytes), size: bytes.length,
+    mimeType: /\.png$/i.test(filename) ? 'image/png' : 'image/jpeg' };
 }
 
-// ─── Supabase upload ─────────────────────────────────────────────────────────
-
-async function uploadPhotos(vehicleId, jpegDir, metaMap = new Map(), albumName = null) {
-  const files = readdirSync(jpegDir).filter(f => /\.(jpg|jpeg|png)$/i.test(f));
-  console.log(`  Uploading ${files.length} images for vehicle ${vehicleId}...`);
-
-  // Check existing to skip dupes
-  const { data: existing } = await supabase
-    .from('vehicle_images')
-    .select('file_name')
-    .eq('vehicle_id', vehicleId)
-    .eq('source', 'iphoto');
-  const existingNames = new Set((existing || []).map(r => r.file_name));
-
-  const toUpload = files.filter(f => !existingNames.has(f));
-  console.log(`  Skipping ${files.length - toUpload.length} already uploaded`);
-
-  let uploaded = 0, errors = 0, gpsCount = 0;
-  let consecutiveErrors = 0;
-  const CONSECUTIVE_ERR_ABORT = 30; // bail if 30 in a row — network/storage is down
-  let aborted = false;
-  for (let i = 0; i < toUpload.length && !aborted; i += BATCH_SIZE) {
-    const batch = toUpload.slice(i, i + BATCH_SIZE);
-    await Promise.all(batch.map(async (filename) => {
-      if (aborted) return;
-      const filePath = join(jpegDir, filename);
-      const fileData = readFileSync(filePath);
-      const mimeType = /\.png$/i.test(filename) ? 'image/png' : 'image/jpeg';
-      const meta = metaMap.get(baseName(filename)) || {};
-      if (meta.latitude) gpsCount++;
-
-      let ingested = null;
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        ingested = await ingestThroughIdentityFirst({
-          bytes: fileData,
-          filename,
-          filePath,
-          mimeType,
-          meta,
-          albumName,
-          suggestedVehicleId: vehicleId,
-        });
-        if (ingested.ok) break;
-        if (attempt < 3) await new Promise(res => setTimeout(res, attempt * 2000));
-      }
-      if (!ingested?.ok) {
+async function uploadPhotos(vehicleId, srcDir, destDir, metaMap, albumName, sync) {
+  const files = readdirSync(srcDir).filter(f => /\.(heic|jpe?g|png)$/i.test(f));
+  const missing = new Set([...metaMap].filter(([, meta]) => /\.(heic|jpe?g|png)$/i.test(meta?.original_filename))
+    .map(([id]) => id));
+  let uploaded = 0, reused = 0, skipped = 0, errors = 0, consecutiveErrors = 0;
+  const receipts = new Map();
+  const confirmed = new Set();
+  // Keep the existing serial transfer bound. Batch only indexed receipt
+  // reads, and retain hashes and receipts in memory, never the album bytes.
+  for (let i = 0; i < files.length; i += RECEIPT_BATCH) {
+    const batch = [];
+    for (const file of files.slice(i, i + RECEIPT_BATCH)) {
+      let item;
+      try { item = prepareFile(srcDir, destDir, file, metaMap); }
+      catch { /* Count unreadable exports as held alongside failed conversions. */ }
+      if (item) {
+        missing.delete(assetId(item.meta.uuid));
+        batch.push(item);
+      } else errors++;
+    }
+    const hashes = [...new Set(batch.map(item => item.sha).filter(hash => !receipts.has(hash)))];
+    if (hashes.length) {
+      const current = await withRetry(() => currentReceipts(hashes), 'album receipts');
+      for (const hash of hashes) receipts.set(hash, current.get(hash) ?? { assets: new Map() });
+    }
+    for (const item of batch) {
+      const receipt = receipts.get(item.sha);
+      const result = await withRetry(async () => {
+        const outcome = await ingestThroughIdentityFirst(item, receipt, albumName, vehicleId);
+        if (!outcome.ok && !receipt.held && !['export_changed', 'source_receipt_requires_reconciliation',
+          'unconfirmed_existing_object', 'library_object_conflict', 'invalid_library_object_proof',
+          'unconfirmed_library_object', 'library_object_digest_conflict'].includes(outcome.err)) throw new Error('intake failed');
+        return outcome;
+      }, 'album intake').catch(() => ({ ok: false }));
+      if (!result.ok) {
         errors++;
-        consecutiveErrors++;
-        if (errors <= 10 || errors % 25 === 0) console.error(`  Ingest error [${filename}] (${errors} total, ${consecutiveErrors} consec): ${ingested?.err}`);
-        if (consecutiveErrors >= CONSECUTIVE_ERR_ABORT && !aborted) {
-          aborted = true;
-          console.error(`\n  ⛔ ABORT — ${consecutiveErrors} consecutive ingest failures. Network/storage appears down. ${uploaded} uploaded so far; remaining ${toUpload.length - (i + batch.length)} skipped. Re-run after network recovers; already-uploaded files will be skipped via dedup.`);
-        }
-        return;
+        if (++consecutiveErrors >= 30) throw new Error('30 consecutive intake failures. Remaining files held for retry.');
+        continue;
       }
       consecutiveErrors = 0;
-      if (!ingested.dup) uploaded++;
-    }));
-    process.stdout.write(`\r  ${i + batch.length}/${toUpload.length} (${uploaded} new, ${gpsCount} GPS, ${errors} err)  `);
+      confirmed.add(receipt.row.id);
+      if (result.skipped) skipped++;
+      else if (result.dup) reused++;
+      else uploaded++;
+    }
   }
-  process.stdout.write('\n');
+  if (missing.size) console.warn(`  Missing usable exports for ${missing.size} expected Photos items. Retry the album.`);
+  console.log(`  Done: ${uploaded} new, ${reused} additional appearances, ${skipped} confirmed, ${errors} held`);
+  const summary = { uploaded, reused, skipped, errors, missing: missing.size, total: files.length };
+  if (sync || !uploaded) return summary;
 
   // Set primary if none exists
   const { count: primaryCount } = await supabase
@@ -464,21 +511,28 @@ async function uploadPhotos(vehicleId, jpegDir, metaMap = new Map(), albumName =
     .eq('vehicle_id', vehicleId)
     .eq('is_primary', true);
 
-  if (!primaryCount) {
+  if (primaryCount === 0) {
     const { data: first } = await supabase
       .from('vehicle_images')
-      .select('id')
+      .select('id,file_hash,image_url')
       .eq('vehicle_id', vehicleId)
+      .eq('user_id', USER_ID)
       .eq('source', 'iphoto')
       .order('created_at', { ascending: true })
       .limit(1)
       .single();
-    if (first) {
-      await supabase.from('vehicle_images').update({ is_primary: true }).eq('id', first.id);
+    // The oldest row could be a placeholder left by an earlier import.
+    const receipt = receipts.get(first?.file_hash);
+    if (first && confirmed.has(first.id) && receipt?.row?.id === first.id &&
+        first.image_url === supabase.storage.from(BUCKET).getPublicUrl(receipt.storagePath).data.publicUrl) {
+      await supabase.from('vehicle_images').update({ is_primary: true })
+        .eq('id', first.id).eq('vehicle_id', vehicleId).eq('user_id', USER_ID).eq('source', 'iphoto')
+        .eq('file_hash', first.file_hash).eq('image_url', first.image_url)
+        .eq('is_superseded', false).is('superseded_by', null);
     }
   }
 
-  return { uploaded, errors, total: files.length };
+  return summary;
 }
 
 // ─── Vehicle/Album mismatch guard ────────────────────────────────────────────
@@ -546,25 +600,19 @@ async function processAlbum(albumName, vehicleId = null) {
     await validateVehicleAlbumMatch(vehicleId, albumName);
   }
 
-  const tmpExport = join(os.tmpdir(), `iphoto_export_${Date.now()}`);
-  const tmpJpeg = join(os.tmpdir(), `iphoto_jpeg_${Date.now()}`);
+  return importAlbum(albumName, vehicleId, false);
+}
 
+async function importAlbum(albumName, vehicleId, sync) {
+  const metaMap = queryAlbumMetadata(albumName);
+  if (!metaMap.size) { console.warn('  No identified assets. Album held.'); return null; }
+  const temp = mkdtempSync(join(os.tmpdir(), 'iphoto_intake_'));
   try {
-    // Query GPS + EXIF metadata from osxphotos BEFORE export
-    const metaMap = queryAlbumMetadata(albumName);
-
-    const ok = exportAlbum(albumName, tmpExport, flag('--download-missing'));
-    if (!ok) return null;
-
-    const count = convertHeicToJpeg(tmpExport, tmpJpeg);
-    console.log(`  Converted: ${count} images`);
-
-    const result = await uploadPhotos(vehicleId, tmpJpeg, metaMap, albumName);
-    console.log(`  Done: ${result.uploaded} uploaded, ${result.errors} errors`);
-    return result;
+    const exported = join(temp, 'export');
+    if (!exportAlbum(albumName, exported, sync || flag('--download-missing'))) return null;
+    return await uploadPhotos(vehicleId, exported, temp, metaMap, albumName, sync);
   } finally {
-    try { rmSync(tmpExport, { recursive: true, force: true }); } catch {}
-    try { rmSync(tmpJpeg, { recursive: true, force: true }); } catch {}
+    rmSync(temp, { recursive: true, force: true });
   }
 }
 
@@ -587,7 +635,8 @@ async function backfillAlbumGps(albumName, vehicleId = null) {
   // Get existing iphoto images missing GPS
   const { data: images, error } = await supabase
     .from('vehicle_images')
-    .select('id, file_name')
+    .select('id,file_hash,uuid:exif_data->>uuid')
+    .eq('user_id', USER_ID)
     .eq('vehicle_id', vehicleId)
     .eq('source', 'iphoto')
     .is('latitude', null);
@@ -603,22 +652,33 @@ async function backfillAlbumGps(albumName, vehicleId = null) {
   if (metaMap.size === 0) { console.log('  No metadata available'); return 0; }
 
   let updated = 0, noMatch = 0;
-  for (const img of images) {
-    const key = baseName(img.file_name);
-    const meta = metaMap.get(key);
-    if (!meta || meta.latitude == null) { noMatch++; continue; }
-
-    const patch = {
-      latitude: meta.latitude,
-      longitude: meta.longitude,
-      documented_by_user_id: USER_ID,
-    };
-    if (meta.location_name) patch.location_name = meta.location_name;
-    if (meta.taken_at) patch.taken_at = meta.taken_at;
-    if (meta.exif_data) patch.exif_data = meta.exif_data;
-
-    const { error: upErr } = await supabase.from('vehicle_images').update(patch).eq('id', img.id);
-    if (!upErr) updated++;
+  for (let i = 0; i < images.length; i += RECEIPT_BATCH) {
+    const batch = images.slice(i, i + RECEIPT_BATCH);
+    const hashes = batch.filter(img => metaMap.get(assetId(img.uuid)) && /^[a-f0-9]{64}$/.test(img.file_hash))
+      .map(img => img.file_hash);
+    const receipts = hashes.length ? await currentReceipts(hashes) : new Map();
+    for (const img of batch) {
+      const uuid = assetId(img.uuid);
+      const meta = metaMap.get(uuid);
+      const receipt = receipts.get(img.file_hash);
+      // A file name cannot authorize GPS or credit. Leave shared leaves,
+      // legacy rows and any existing testimony alone.
+      if (meta?.latitude == null || meta.longitude == null || !img.id || receipt?.row?.id !== img.id ||
+          receipt.sourceCount !== 1 || !receipt.assets.has(uuid) ||
+          !['.jpg', '.png'].some(ext => receipt.row.storage_path === objectPath(img.file_hash, ext))) {
+        noMatch++;
+        continue;
+      }
+      const { error: upErr, data } = await supabase.from('vehicle_images')
+        .update({ latitude: meta.latitude, longitude: meta.longitude })
+        .eq('id', img.id).eq('user_id', USER_ID).eq('source', 'iphoto').eq('vehicle_id', vehicleId)
+        .eq('file_hash', img.file_hash).eq('image_identity_id', receipt.row.image_identity_id)
+        .eq('image_url', receipt.row.image_url).eq('exif_data->>uuid', img.uuid)
+        .eq('is_superseded', false).is('superseded_by', null)
+        .is('latitude', null).is('longitude', null).select('id');
+      if (!upErr && data?.[0]?.id === img.id) updated++;
+      else noMatch++;
+    }
   }
   console.log(`  Updated ${updated}/${images.length} images with GPS (${noMatch} no metadata match)`);
   return updated;
@@ -643,43 +703,19 @@ async function mapOnlyAlbum(albumName, vehicleId = null) {
   const metaMap = queryAlbumMetadata(albumName);
   if (metaMap.size === 0) { console.log('  No metadata available'); return 0; }
 
-  // Check existing iphoto images for this vehicle (to avoid dupes)
-  const { data: existing } = await supabase
-    .from('vehicle_images')
-    .select('file_name')
-    .eq('vehicle_id', vehicleId)
-    .eq('source', 'iphoto');
-  const existingNames = new Set((existing || []).map(r => r.file_name));
-
-  let inserted = 0, skipped = 0, noGps = 0;
   const mappings = [];
-  // Deduplicate — metaMap has 2 keys per photo (filename + original_filename).
-  // Track which meta objects we've already processed.
-  const seenMeta = new WeakSet();
-
-  for (const [key, meta] of metaMap.entries()) {
-    if (seenMeta.has(meta)) continue;
-    seenMeta.add(meta);
-    if (!meta.latitude) { noGps++; continue; }
-
-    // Use original-style filename (IMG_XXXX.jpg) for consistency
-    const fileName = key + '.jpg';
-    if (existingNames.has(fileName) || existingNames.has(key + '.JPG') || existingNames.has(key + '.heic')) {
-      skipped++;
-      continue;
-    }
-
-    const row = {
-      file_name: fileName,
+  for (const [uuid, meta] of metaMap) {
+    if (meta?.latitude == null || meta.longitude == null) continue;
+    mappings.push({
+      photos_asset_uuid: uuid,
+      file_name: uuid + '.jpg',
+      original_filename: meta.original_filename,
       latitude: meta.latitude,
       longitude: meta.longitude,
       ...(meta.location_name && { location_name: meta.location_name }),
       ...(meta.taken_at && { taken_at: meta.taken_at }),
       ...(meta.exif_data && { exif_data: meta.exif_data }),
-    };
-
-    mappings.push(row);
-    inserted++;
+    });
   }
 
   // Write to local JSON file instead of DB (no more placeholder URLs)
@@ -687,22 +723,18 @@ async function mapOnlyAlbum(albumName, vehicleId = null) {
   if (!existsSync(mappingDir)) mkdirSync(mappingDir, { recursive: true });
   const mappingFile = join(mappingDir, `${vehicleId}.json`);
 
-  // Merge with existing mappings if file already exists
-  let savedMappings = [];
-  if (existsSync(mappingFile)) {
-    try { savedMappings = JSON.parse(readFileSync(mappingFile, 'utf8')); } catch {}
-  }
-  const existingFileNames = new Set(savedMappings.map(r => r.file_name));
-  const newMappings = mappings.filter(r => !existingFileNames.has(r.file_name));
-  const merged = [...savedMappings, ...newMappings];
-  writeFileSync(mappingFile, JSON.stringify(merged, null, 2));
-
-  console.log(`  Saved ${newMappings.length} photo mappings to ${mappingFile} (${skipped} dupe, ${noGps} no GPS)`);
-  return newMappings.length;
+  // Unattributed legacy entries stay untouched. A damaged file is never
+  // replaced with an empty map, and two UUIDs can share an original name.
+  const saved = existsSync(mappingFile) ? JSON.parse(readFileSync(mappingFile, 'utf8')) : [];
+  const existing = new Set(saved.map(r => assetId(r.photos_asset_uuid)));
+  const added = mappings.filter(r => !existing.has(r.photos_asset_uuid));
+  if (added.length) writeFileSync(mappingFile, JSON.stringify([...saved, ...added], null, 2), { mode: 0o600 });
+  console.log(`  Saved ${added.length} additional asset mappings`);
+  return added.length;
 }
 
-// ─── Sync mode: download from iCloud → upload → replace placeholders ────────
-
+// Sync uses the same UUID-bound intake. A legacy placeholder's name is
+// insufficient to authorize a write to its row or removal of a local map.
 async function syncAlbum(albumName, vehicleId = null) {
   console.log(`\nSync: "${albumName}"`);
 
@@ -717,160 +749,7 @@ async function syncAlbum(albumName, vehicleId = null) {
     await validateVehicleAlbumMatch(vehicleId, albumName);
   }
 
-  const tmpExport = join(os.tmpdir(), `iphoto_sync_${Date.now()}`);
-  const tmpJpeg = join(os.tmpdir(), `iphoto_jpeg_${Date.now()}`);
-
-  try {
-    // Query metadata BEFORE export
-    const metaMap = queryAlbumMetadata(albumName);
-
-    // Download from iCloud + export
-    const ok = exportAlbum(albumName, tmpExport, true);
-    if (!ok) return null;
-
-    const count = convertHeicToJpeg(tmpExport, tmpJpeg);
-    console.log(`  Converted: ${count} images`);
-    if (count === 0) { console.log('  No images to upload'); return null; }
-
-    // Load local JSON mappings if they exist (from --map-only)
-    const localMappingFile = join(process.cwd(), 'data', 'iphoto-mappings', `${vehicleId}.json`);
-    let localMappings = [];
-    if (existsSync(localMappingFile)) {
-      try { localMappings = JSON.parse(readFileSync(localMappingFile, 'utf8')); } catch {}
-      console.log(`  Found ${localMappings.length} local mappings from --map-only`);
-    }
-
-    // Get existing placeholder records for this vehicle (to replace them)
-    // Placeholders may be keyed by UUID filename or original filename — build a
-    // reverse lookup from the osxphotos metadata that maps original→UUID and vice versa.
-    const { data: placeholders } = await withRetry(async () => {
-      const r = await supabase
-        .from('vehicle_images')
-        .select('id, file_name')
-        .eq('vehicle_id', vehicleId)
-        .eq('source', 'iphoto')
-        .like('image_url', '%placeholder.nuke.app%');
-      if (r.error) throw new Error(r.error.message);
-      return r;
-    }, 'placeholders');
-    const placeholderById = new Map();
-    for (const p of (placeholders || [])) {
-      placeholderById.set(baseName(p.file_name), p.id);
-    }
-    // Also build mapping from original_filename → placeholder ID via metaMap's dual keys
-    // metaMap has entries for both UUID filename and original filename pointing to same meta.
-    // Placeholders were keyed by whichever came first. We need to find the placeholder for
-    // each exported file (which uses original_filename like IMG_XXXX).
-    const placeholderMap = new Map(placeholderById);
-    // Walk the metaMap to find UUID↔original pairs
-    const metaToKeys = new Map();
-    for (const [key, meta] of metaMap.entries()) {
-      if (!metaToKeys.has(meta)) metaToKeys.set(meta, []);
-      metaToKeys.get(meta).push(key);
-    }
-    for (const [_meta, keys] of metaToKeys.entries()) {
-      // Find which key has a placeholder
-      let phId = null;
-      for (const k of keys) { phId = placeholderById.get(k); if (phId) break; }
-      // Map ALL keys to that placeholder ID
-      if (phId) { for (const k of keys) placeholderMap.set(k, phId); }
-    }
-
-    // Get existing real images (skip these)
-    const { data: realExisting } = await withRetry(async () => {
-      const r = await supabase
-        .from('vehicle_images')
-        .select('file_name')
-        .eq('vehicle_id', vehicleId)
-        .eq('source', 'iphoto')
-        .like('image_url', '%supabase.co/storage%');
-      if (r.error) throw new Error(r.error.message);
-      return r;
-    }, 'real-images');
-    const realNames = new Set((realExisting || []).map(r => r.file_name));
-
-    const files = readdirSync(tmpJpeg).filter(f => /\.(jpg|jpeg|png)$/i.test(f));
-    let uploaded = 0, replaced = 0, skipped = 0, errors = 0;
-
-    for (let i = 0; i < files.length; i += BATCH_SIZE) {
-      const batch = files.slice(i, i + BATCH_SIZE);
-      await Promise.all(batch.map(async (filename) => {
-        // Skip if already have a real image for this file
-        if (realNames.has(filename)) { skipped++; return; }
-
-        const filePath = join(tmpJpeg, filename);
-        const fileData = readFileSync(filePath);
-        const mimeType = /\.png$/i.test(filename) ? 'image/png' : 'image/jpeg';
-        const meta = metaMap.get(baseName(filename)) || {};
-
-        // Placeholders already live on a vehicle leaf from an earlier stamp.
-        // Refresh their bytes/URL only — do not re-stamp or insert a new leaf here.
-        const placeholderId = placeholderMap.get(baseName(filename));
-        if (placeholderId) {
-          const storagePath = personalLibraryStoragePath(USER_ID, INTAKE_SLUG, filename);
-          let uploadError;
-          for (let attempt = 1; attempt <= 3; attempt++) {
-            const r = await supabase.storage
-              .from(BUCKET)
-              .upload(storagePath, fileData, { contentType: mimeType, upsert: true });
-            uploadError = r.error;
-            if (!uploadError) break;
-            if (attempt < 3) await new Promise(r => setTimeout(r, attempt * 1000));
-          }
-          if (uploadError) {
-            if (errors < 5) { process.stdout.write('\n'); console.error(`  *** UPLOAD ERROR (${filename}): ${uploadError.message || JSON.stringify(uploadError)}`); }
-            errors++;
-            return;
-          }
-          const { data: { publicUrl } } = supabase.storage.from(BUCKET).getPublicUrl(storagePath);
-          const { error: upErr } = await supabase.from('vehicle_images')
-            .update({
-              image_url: publicUrl,
-              storage_path: storagePath,
-              mime_type: mimeType,
-              file_size: fileData.length,
-            })
-            .eq('id', placeholderId);
-          if (!upErr) { replaced++; uploaded++; } else { errors++; }
-          return;
-        }
-
-        let ingested = null;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          ingested = await ingestThroughIdentityFirst({
-            bytes: fileData,
-            filename,
-            filePath,
-            mimeType,
-            meta,
-            albumName,
-            suggestedVehicleId: vehicleId,
-          });
-          if (ingested.ok) break;
-          if (attempt < 3) await new Promise(r => setTimeout(r, attempt * 1000));
-        }
-        if (!ingested?.ok) {
-          if (errors < 5) { process.stdout.write('\n'); console.error(`  *** INGEST ERROR (${filename}): ${ingested?.err}`); }
-          errors++;
-          return;
-        }
-        uploaded++;
-      }));
-      process.stdout.write(`\r  ${i + batch.length}/${files.length} (${uploaded} up, ${replaced} replaced, ${skipped} skip, ${errors} err)  `);
-    }
-    process.stdout.write('\n');
-    console.log(`  Done: ${uploaded} uploaded (${replaced} replaced placeholders), ${skipped} skipped, ${errors} errors`);
-
-    // Clean up local mapping file after successful sync
-    if (errors === 0 && existsSync(localMappingFile)) {
-      try { rmSync(localMappingFile); console.log(`  Cleaned up local mapping file`); } catch {}
-    }
-
-    return { uploaded, replaced, skipped, errors, total: files.length };
-  } finally {
-    try { rmSync(tmpExport, { recursive: true, force: true }); } catch {}
-    try { rmSync(tmpJpeg, { recursive: true, force: true }); } catch {}
-  }
+  return importAlbum(albumName, vehicleId, true);
 }
 
 // ─── Entry point ─────────────────────────────────────────────────────────────
@@ -901,16 +780,16 @@ if (flag('--backfill-gps')) {
     await syncAlbum(albumName, vehicleId);
   } else {
     console.log(`Syncing ${albums.length} vehicle albums (download from iCloud → upload)...`);
-    let totalUploaded = 0, totalReplaced = 0, albumsDone = 0;
+    let totalUploaded = 0, totalReused = 0, albumsDone = 0;
     for (const a of albums) {
       const result = await syncAlbum(a.name);
       if (result) {
         totalUploaded += result.uploaded;
-        totalReplaced += result.replaced;
+        totalReused += result.reused;
         albumsDone++;
       }
     }
-    console.log(`\nTotal: ${totalUploaded} photos uploaded (${totalReplaced} replaced) across ${albumsDone} albums`);
+    console.log(`\nTotal: ${totalUploaded} new photos, ${totalReused} additional appearances across ${albumsDone} albums`);
   }
 
 } else if (flag('--map-only')) {
@@ -975,7 +854,7 @@ Map-only mode (GPS metadata without image upload — works with iCloud-only phot
   node scripts/iphoto-intake.mjs --map-only                              # all albums
   node scripts/iphoto-intake.mjs --map-only --album "1968 Porsche 911"
 
-Full sync (download from iCloud → convert → upload → replace placeholders):
+Full sync (download from iCloud → convert → identity-first upload):
   node scripts/iphoto-intake.mjs --sync                                  # all albums
   node scripts/iphoto-intake.mjs --sync --album "1977 K5 Chevrolet Blazer"
   `);
