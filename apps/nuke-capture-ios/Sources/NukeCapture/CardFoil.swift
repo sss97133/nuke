@@ -344,7 +344,7 @@ struct CardFoilPrint: ViewModifier {
     @State private var attached = false
 
     func body(content: Content) -> some View {
-        if let r = recipe {
+        if let r = recipe, r.parallelKey != "base", r.parallelKey != "none" {
             let follows = moves && !reduceMotion && light == nil
             let v = light ?? (follows ? tilt.vector : FoilLight.rest)
             let ink = r.inkRGB

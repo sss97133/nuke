@@ -74,4 +74,38 @@ final class ExploreCardDrillTests: XCTestCase {
         XCTAssertEqual(item(listedAt: listed).listedAt, listed)
         XCTAssertNil(item(kind: .classified).listedAt)
     }
+
+    func testListingQualifiersKeepTheRolloverAndUseOnlyTheMatchingVenue() throws {
+        let data = Data(#"""
+        {"event_id":"offer","source":"craigslist","vehicle_id":"d75b6d59-ffed-4bd0-8af2-4631850e08f6",
+         "year":1994,"make":"Ford","model":"RANGER XLT","region":"MT","odometer":"rolled_over",
+         "asking_price":4900,"mileage":179037,"transmission":"automatic","drivetrain":"4wd","condition":"good",
+         "position":{"family":"Ranger","family_id":"ranger","basis":"asked",
+          "asked":{"year_from":1994,"year_to":1994,"n":91,"thin":false,"p50":2500,
+          "venues":{"Craigslist":{"n":38,"p50":3200}},"as_of":"2026-12-13T08:00:00Z"}}}
+        """#.utf8)
+        let row = try JSONDecoder().decode(AskRow.self, from: data)
+        let card = ExploreFeedItem.from(row)
+        XCTAssertEqual(card.cardSubject.model, "Ranger")
+        XCTAssertEqual(card.model, "RANGER XLT")
+        XCTAssertNil(card.miles)
+        XCTAssertEqual(card.qualifiers.map(\.decal), ["ROLLOVER", "4×4", "AUTO", "MT"])
+        let now = try XCTUnwrap(ProfileClock.date("2026-12-13T15:00:00Z"))
+        XCTAssertEqual(card.comparableAsks(at: now)?.median, 2500)
+        XCTAssertEqual(card.comparableAsks(at: now)?.count, 91)
+        XCTAssertEqual(card.venueAsks(at: now)?.median, 3200)
+        XCTAssertEqual(card.venueAsks(at: now)?.count, 38)
+        XCTAssertNil(card.venueAsks(at: now.addingTimeInterval(172800)))
+        var wrong = row
+        wrong.region = nil
+        wrong.drivetrain = nil
+        wrong.transmission = nil
+        XCTAssertEqual(ListingQualifier.read(wrong).map(\.decal), ["ROLLOVER"])
+        for change in [("\"craigslist\"", "\"ksl\""), ("\"n\":38", "\"n\":3"),
+                       ("\"thin\":false", "\"thin\":true"), ("\"year_from\":1994", "\"year_from\":1993")] {
+            let altered = String(decoding: data, as: UTF8.self).replacingOccurrences(of: change.0, with: change.1)
+            let other = try JSONDecoder().decode(AskRow.self, from: Data(altered.utf8))
+            XCTAssertNil(ExploreFeedItem.from(other).venueAsks(at: now))
+        }
+    }
 }

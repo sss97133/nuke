@@ -350,6 +350,8 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let title_status: String?
     let image: String?
     let location: String?
+    var drivetrain: String? = nil
+    var transmission: String? = nil
     var city: String? = nil
     var region: String? = nil
     var taste: Int? = nil
@@ -363,7 +365,7 @@ struct AskRow: Decodable, Equatable, Identifiable {
         case event_id, vehicle_id, source, seller_type, observation_id, url, seen_at, witnessed_at, live_until, low_ask_until, first_seen_at, listed_at, posted_at
         case year, make, model, title, ask, asking_price, price_kind
         case miles, mileage, listing_mileage, read_miles
-        case odometer, condition, title_status, image, location, city, region, taste, in_band, position
+        case odometer, condition, title_status, image, location, city, region, taste, in_band, position, drivetrain, transmission
         case lat, lng
     }
 
@@ -397,6 +399,8 @@ struct AskRow: Decodable, Equatable, Identifiable {
             ?? (try? c.decodeIfPresent(Double.self, forKey: .read_miles))
             ?? (try? c.decodeIfPresent(Double.self, forKey: .mileage))
             ?? (try? c.decodeIfPresent(Double.self, forKey: .miles))
+        self.drivetrain = try? c.decodeIfPresent(String.self, forKey: .drivetrain)
+        self.transmission = try? c.decodeIfPresent(String.self, forKey: .transmission)
         self.odometer = try? c.decodeIfPresent(String.self, forKey: .odometer)
         self.condition = try? c.decodeIfPresent(String.self, forKey: .condition)
         self.title_status = try? c.decodeIfPresent(String.self, forKey: .title_status)

@@ -74,6 +74,7 @@ struct ExploreFeedItem: Identifiable, Equatable {
     var noReserve = false
     /// The lot's similar-sales band (market_pulse_live band_p10/p50/p90, band_comps); nil when the lot is not priced.
     var band: LiveAuction.Band? = nil
+    var qualifiers: [ListingQualifier] = []
 
     /// The vehicle id a live lot's finish estimate is keyed by (the card id without its "live:" prefix).
     var lotId: String? {
@@ -158,7 +159,8 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         privateEbayAd: row.privateEbayAd, dealerEbayAd: row.dealerEbayAd,
                         ingestedAt: ProfileClock.date(row.seen_at),
                         listingTitle: row.title,
-                        condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
+                        condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
+                        qualifiers: ListingQualifier.read(row))
     }
 }
 
