@@ -4,6 +4,36 @@ import Foundation
 
 enum DeliveryError: Error { case invalid, unavailable, rejected }
 
+// Hash the three staged originals in their prescribed roles. The verifier
+// independently checks the received files before it issues a challenge.
+// Recheck the reviewed bytes before requesting a key operation.
+struct ReviewedFiles {
+    let before, clip, after: URL
+
+    private func digest(_ file: URL) throws -> String {
+        guard file.isFileURL, try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+        else { throw DeliveryError.invalid }
+        let source = try FileHandle(forReadingFrom: file)
+        defer { try? source.close() }
+        var hash = SHA256()
+        var nonempty = false
+        while let chunk = try source.read(upToCount: 65536), !chunk.isEmpty {
+            hash.update(data: chunk)
+            nonempty = true
+        }
+        guard nonempty else { throw DeliveryError.invalid }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    func manifest() throws -> String {
+        let hashes = try [before, clip, after].map(digest)
+        guard Set(hashes).count == 3 else { throw DeliveryError.invalid }
+        let roles = ["before photo", "during clip", "after photo"]
+        let records = zip(roles, hashes).map { $0 + ":" + $1 }.joined(separator: "\n")
+        return SHA256.hash(data: Data(records.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
 // Freeze the review and the bytes together. An enrollment is a server-bound key
 // ID for the current account, never an identity supplied by the proof submitter.
 struct DeliveryReview: Codable {
@@ -66,8 +96,9 @@ enum DeviceDeliveryKey {
 
     // Invoke off the main thread only after showing this exact, immutable review,
     // the payee, scope and evidence. The server verifies against its own enrollment.
-    static func sign(_ review: DeliveryReview, account: UUID, registeredPublicKey: Data) throws -> Data {
+    static func sign(_ review: DeliveryReview, files: ReviewedFiles, account: UUID, registeredPublicKey: Data) throws -> Data {
         guard SecureEnclave.isAvailable, account == review.signer else { throw DeliveryError.unavailable }
+        guard try files.manifest() == review.evidenceHash else { throw DeliveryError.invalid }
         let bytes = try review.bytes(at: Int64(Date().timeIntervalSince1970))
         let context = LAContext()
         defer { context.invalidate() }

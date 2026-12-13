@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import pg from 'pg'
@@ -20,10 +20,38 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const hex = () => randomBytes(32).toString('hex')
 const simulator = process.env.PROOF_SIMULATOR
 const now = () => Math.floor(Date.now() / 1000)
-const evidence = ['before photo', 'during video', 'after photo'].map(sha)
+const files = ['before.jpg', 'during.mp4', 'after.jpg'].map(f => join(tmp, f))
+const other = join(tmp, 'short.mp4')
+
+// Locally generated test patterns only. Never read a photo library or fetch media.
+function generate(file, color, seconds) {
+  const format = seconds ? ['-t', String(seconds), '-c:v', 'mpeg4'] : ['-frames:v', '1']
+  exec('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=256x144:r=10',
+    ...format, '-threads', '1', file])
+}
+
+function manifest(paths) {
+  const roles = ['before photo', 'during clip', 'after photo']
+  assert.equal(paths.length, roles.length)
+  const hashes = paths.map((file, i) => {
+    const probe = JSON.parse(exec('ffprobe', ['-v', 'error', '-show_entries',
+      'stream=codec_name,codec_type,duration,nb_frames', '-of', 'json', file]))
+    assert.equal(probe.streams.length, 1)
+    const s = probe.streams[0]
+    assert.equal(s.codec_type, 'video')
+    // Exact fixture formats only. Full production media validation is out of scope.
+    if (i === 1) {
+      assert.equal(s.codec_name, 'mpeg4')
+      assert(Number(s.duration) > 0 && Number(s.nb_frames) > 1)
+    } else assert.equal(s.codec_name, 'mjpeg')
+    return sha(readFileSync(file))
+  })
+  assert.equal(new Set(hashes).size, 3)
+  return sha(roles.map((role, i) => role + ':' + hashes[i]).join('\n'))
+}
 const terms = {
   job: randomUUID(), vehicle: randomUUID(), operation: randomUUID(), assignment: randomUUID(),
-  payee: randomUUID(), termsHash: sha('synthetic K10 quote v2'), evidenceHash: sha(JSON.stringify(evidence)),
+  payee: randomUUID(), termsHash: sha('synthetic K10 quote v2'), evidenceHash: null,
   amountMinor: 30000, currency: 'USD', starts: now() - 3600, ends: now()
 }
 
@@ -35,6 +63,12 @@ function message(c) {
     c.currency, c.starts, c.ends, c.issued, c.expires].join('\n'), 'utf8')
 }
 
+function signTest(challenge, paths) {
+  return JSON.parse(simulator
+    ? exec('xcrun', ['simctl', 'spawn', simulator, signer, ...paths], JSON.stringify(challenge))
+    : exec(signer, paths, JSON.stringify(challenge)))
+}
+
 function fixture(purpose) {
   const issued = now()
   const challenge = {
@@ -42,9 +76,7 @@ function fixture(purpose) {
     nonce: hex(), issued, expires: issued + 90
   }
   // Stand in for a separately registered key. No runtime registration protocol here.
-  const generated = JSON.parse(simulator
-    ? exec('xcrun', ['simctl', 'spawn', simulator, signer], JSON.stringify(challenge))
-    : exec(signer, [], JSON.stringify(challenge)))
+  const generated = signTest(challenge, files)
   const key = createPublicKey({ format: 'der', type: 'spki', key: Buffer.from(generated.pub, 'base64') })
   return { challenge, signature: Buffer.from(generated.signature, 'base64'), key }
 }
@@ -70,8 +102,20 @@ async function submit(pool, trusted, session, signature) {
 }
 
 async function replay(pool) {
+  generate(files[0], 'red')
+  generate(files[1], 'black', 2)
+  generate(files[2], 'blue')
+  generate(other, 'black', 1)
+  terms.evidenceHash = manifest(files)
+  assert.throws(() => manifest([files[0], files[2], files[1]]))
+  assert.throws(() => manifest([files[0], files[1], files[0]]))
   const provider = fixture('fileEvidence'), customer = fixture('acceptDelivery')
   const c = provider.challenge
+  const shortened = [files[0], other, files[2]]
+  for (const bad of [shortened, [files[2], files[1], files[0]], [files[0], files[1], files[0]]]) {
+    assert.deepEqual(signTest(c, bad), { refused: true })
+  }
+  console.log('PASS original file hashes agree, swapped photos, duplicate image and shortened clip refused')
   assert.notEqual(c.signer, customer.challenge.signer)
   assert.notEqual(c.nonce, customer.challenge.nonce)
   assert.equal(c.evidenceHash, customer.challenge.evidenceHash)
@@ -84,7 +128,7 @@ async function replay(pool) {
     purpose: 'acceptDelivery', signer: customer.challenge.signer, enrollment: randomUUID(),
     job: randomUUID(), vehicle: randomUUID(), operation: randomUUID(), assignment: randomUUID(),
     payee: randomUUID(), termsHash: sha('new quote'), nonce: hex(), amountMinor: 30001, currency: 'EUR',
-    evidenceHash: sha(JSON.stringify([evidence[0], sha('different clip'), evidence[2]])),
+    evidenceHash: manifest(shortened),
     starts: c.starts - 1, ends: c.ends + 1, issued: c.issued - 1, expires: c.expires + 1
   }
   assert.deepEqual(Object.keys(c).sort(), Object.keys(mutations).sort())
