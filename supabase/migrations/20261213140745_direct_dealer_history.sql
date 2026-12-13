@@ -11,7 +11,7 @@ BEGIN
        SELECT FROM pg_proc WHERE oid='public.organization_source_inventory_read(uuid)'::regprocedure
          AND (regexp_replace(prosrc,'[[:space:]]','','g') =
            'SELECTpublic.organization_source_inventory_read(p_organization_id,NULL::text);'
-           OR position('direct_dealer_history_v1' in prosrc)>0)
+           OR md5(prosrc)='4811a0f7560cc3e9f789f53c1a45406b')
      ) THEN RAISE EXCEPTION 'Unexpected organization inventory reader'; END IF;
 END $guard$;
 
@@ -64,7 +64,7 @@ WITH publisher AS MATERIALIZED (
       AND r.stock=split_part(r.source_url,'/',5)||':'||split_part(r.source_url,'/',6)
     ELSE r.source_url ~ '^https://www[.]streetsideclassics[.]com/vehicles/[0-9]+-[a-z]{2,4}/[a-z0-9-]+$'
       AND r.stock=split_part(r.source_url,'/',5) END
-    AND NOT EXISTS (SELECT FROM public.organization_vehicles x WHERE x.vehicle_id=r.vehicle_id
+    AND NOT EXISTS (SELECT FROM public.organization_vehicles x WHERE x.vehicle_id=r.vehicle_id AND x.organization_id=r.id
       AND (x.hidden_from_public OR x.user_rejected))
     AND NOT EXISTS (
       SELECT FROM (SELECT x.id FROM public.vehicle_events x WHERE x.source_url=r.source_url LIMIT 2) same_url

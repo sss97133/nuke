@@ -33,8 +33,10 @@ SELECT md5('car')::uuid id, 1966 AS year, 'Ford' AS make, fixture.scenario()<>'p
   CASE WHEN fixture.scenario()='merged' THEN md5('other')::uuid END merged_into_vehicle_id,
   'active' status, 'vehicle' listing_kind;
 CREATE VIEW public.organization_vehicles WITH (security_invoker=true) AS
-SELECT md5('car')::uuid vehicle_id, fixture.scenario()='hidden' hidden_from_public,
-  fixture.scenario()='rejected' user_rejected;
+SELECT md5('car')::uuid vehicle_id, fixture.scenario() IN ('hidden','other hidden') hidden_from_public,
+  fixture.scenario() IN ('rejected','other rejected') user_rejected,
+  CASE WHEN fixture.scenario() IN ('other hidden','other rejected') THEN md5('shop')::uuid
+       ELSE 'cdb28fbb-0d1c-43e9-af06-81bbac2f301c'::uuid END organization_id;
 CREATE VIEW fixture.sites AS
 SELECT * FROM (VALUES
  ('www.gatewayclassiccars.com','aa:123','https://www.gatewayclassiccars.com/vehicles/aa/123/1966-ford',
@@ -117,6 +119,12 @@ BEGIN
     PERFORM set_config('fixture.scenario',flag,false);
     ASSERT fixture.read_history() IS NULL, flag;
   END LOOP;
+  FOREACH flag IN ARRAY ARRAY['other hidden','other rejected'] LOOP
+    PERFORM set_config('fixture.scenario',flag,false);
+    ASSERT fixture.read_history()->>'source'='gateway-classic-cars', flag;
+  END LOOP;
+  PERFORM set_config('fixture.scenario','hidden',false);
+  ASSERT public.organization_source_inventory_read('a2e9d8a9-ce2c-4f56-a30f-ba606325e6e6')->>'source'='streetside-classics';
   PERFORM set_config('fixture.scenario','other currency',false);
   ASSERT fixture.read_history()#>'{listings,0,readings,0,ask_usd}'='null'::jsonb;
   PERFORM set_config('fixture.scenario','no head price',false);

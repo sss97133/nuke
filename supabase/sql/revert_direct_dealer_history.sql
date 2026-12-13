@@ -5,7 +5,7 @@ SET LOCAL statement_timeout='5s';
 DO $guard$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_proc WHERE oid='public.organization_source_inventory_read(uuid)'::regprocedure
-    AND NOT prosecdef AND md5(prosrc)='b393be2fbdb91b1eb60a0aa47d7e0086')
+    AND NOT prosecdef AND md5(prosrc)='4811a0f7560cc3e9f789f53c1a45406b')
   THEN RAISE EXCEPTION 'Unexpected organization inventory reader'; END IF;
 END $guard$;
 CREATE OR REPLACE FUNCTION public.organization_source_inventory_read(p_organization_id uuid)
