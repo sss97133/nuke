@@ -1,0 +1,8 @@
+-- Revert 20261213030500_model_text_vocab_batch2. Run by hand only after a decision to back these vocabularies out.
+-- Rule rows are superseded, not deleted; the tick re-folds every name under the changed rules version.
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+UPDATE public.vehicle_decode_rules SET superseded_at = now(), superseded_by = id
+ WHERE rule_key = 'model_text_token' AND superseded_at IS NULL AND cited_on = DATE '2026-12-12'
+   AND ((make = 'Chevrolet' AND model = 'Bel Air') OR (make = 'Jaguar' AND model = 'E-Type') OR (make = 'BMW' AND model = 'M3') OR (make = 'Ferrari' AND model = 'Enzo') OR (make = 'Ferrari' AND model = 'La Ferrari') OR (make = 'Land Rover' AND model = 'Defender') OR (make = 'Mercedes-Benz' AND model = 'S-Class') OR (make = 'Ferrari' AND model = '365') OR (make = 'Mercedes-Benz' AND model = '540K') OR (make = 'Dodge' AND model = 'Viper') OR (make = 'Ferrari' AND model = 'F40') OR (make = 'Ferrari' AND model = 'Daytona SP3') OR (make = 'Bugatti' AND model = 'Chiron') OR (make = 'Mercedes-Benz' AND model = '300 SL') OR (make = 'Duesenberg' AND model = 'Model J') OR (make = 'Bugatti' AND model = 'Type 57') OR (make = 'Aston Martin' AND model = 'DB4') OR (make = 'Pontiac' AND model = 'GTO') OR (make = 'Mercedes-Benz' AND model = 'G-Class') OR (make = 'Bentley' AND model = '3 1/2 Litre') OR (make = 'Ferrari' AND model = 'Dino 246') OR (make = 'Ferrari' AND model = 'F430') OR (make = 'Ferrari' AND model = '488') OR (make = 'Porsche' AND model = '550') OR (make = 'Mercedes-Benz' AND model = 'E-Class') OR (make = 'Ford' AND model = 'Thunderbird') OR (make = 'Chevrolet' AND model = 'Impala') OR (make = 'Chevrolet' AND model = 'C10') OR (make = 'Plymouth' AND model = 'Barracuda') OR (make = 'Ford' AND model = 'F-150'));
+COMMIT;
