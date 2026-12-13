@@ -20,19 +20,49 @@ SELECT set_config(name, least(nullif(setting::int, 0),
        CASE name WHEN 'statement_timeout' THEN 60000 ELSE 20000 END)::text, false)
   FROM pg_settings WHERE name IN ('statement_timeout','lock_timeout');
 
+-- An interrupted concurrent build may leave a ready, invalid index. Only
+-- retry this specific definition. A different valid index is not evidence
+-- that the coverage the reader depends on is available either.
 DO $closing$
+DECLARE
+  deadline timestamptz;
+  busy boolean;
 BEGIN
+  IF to_regclass('public.idx_vehicle_events_platform_sold_close') IS NOT NULL AND
+     pg_get_indexdef(to_regclass('public.idx_vehicle_events_platform_sold_close')) IS DISTINCT FROM
+       'CREATE INDEX idx_vehicle_events_platform_sold_close ON public.vehicle_events USING btree (source_platform, ended_at DESC NULLS LAST) INCLUDE (vehicle_id) WHERE ((event_status = ''sold''::text) AND (ended_at IS NOT NULL))' THEN
+    RAISE EXCEPTION 'Conflicting market house index definition';
+  END IF;
   IF EXISTS (SELECT FROM pg_index WHERE indrelid='public.vehicle_events'::regclass AND indexrelid = to_regclass('public.idx_vehicle_events_platform_sold_close') AND indisvalid) THEN
     RETURN;
   END IF;
+
+  -- Both scans finished in about 31 seconds in a quiet window. Old snapshots
+  -- still prevented validation. Avoid starting either DDL operation on a
+  -- saturated disk or behind an already long-lived snapshot. Observe only.
+  -- Poll before acquiring table locks, within the caller's shorter deadline.
+  deadline := clock_timestamp() + (SELECT least(40000, greatest(0, setting::int - 1000))
+                                    FROM pg_settings WHERE name='statement_timeout') * interval '1 ms';
+  LOOP
+    PERFORM pg_stat_clear_snapshot();
+    SELECT count(*) FILTER (WHERE wait_event_type='IO') > 6
+           OR count(*) FILTER (WHERE backend_xmin IS NOT NULL AND xact_start < clock_timestamp() - interval '12 seconds'
+                                AND backend_type = 'client backend') > 0
+      INTO busy FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid();
+    EXIT WHEN NOT busy;
+    IF clock_timestamp() + interval '2 seconds' >= deadline THEN
+      RAISE EXCEPTION 'I/O pressure or old reader snapshots persist. Retry the house index in a quieter window.';
+    END IF;
+    PERFORM pg_sleep(2);
+  END LOOP;
   IF EXISTS (SELECT FROM pg_stat_progress_create_index WHERE relid='public.vehicle_events'::regclass)
      OR (SELECT count(*) FROM pg_stat_activity WHERE pid<>pg_backend_pid()
          AND state='active' AND query ILIKE '%vehicle_events%') > 2 THEN
     RAISE EXCEPTION 'vehicle_events is busy. Retry the concurrent index later.';
   END IF;
   IF EXISTS (SELECT 1 FROM public.monitored_auctions m WHERE m.is_live
-      AND ((m.auction_end_time > now() - interval '15 minutes' AND m.auction_end_time <= now() + interval '30 minutes')
-        OR (m.is_in_soft_close AND m.auction_end_time > now() - interval '60 minutes'))) THEN
+      AND ((m.auction_end_time > clock_timestamp() - interval '15 minutes' AND m.auction_end_time <= clock_timestamp() + interval '30 minutes')
+        OR (m.is_in_soft_close AND m.auction_end_time > clock_timestamp() - interval '60 minutes'))) THEN
     RAISE EXCEPTION 'a monitored lot is closing: build idx_vehicle_events_platform_sold_close after it ends';
   END IF;
 END
