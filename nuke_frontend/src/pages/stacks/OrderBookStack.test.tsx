@@ -245,7 +245,7 @@ it('does not treat a platform-default currency claim as a qualified live hammer 
 });
 
 it('separates the reserve miss from the reported listing sale in the outcome layer', async () => {
-  const data = read({ listingSale: { amount: 88000, source: 'catalog', observedDay: '2026-12-13' } });
+  const data = read({ listingSale: { amount: 88000, source: 'catalog', observedAt: '2026-12-13T16:30:00Z', snapshotDay: null, evidenceId: LOT } });
   Object.assign(data.lot!, { outcome: 'reserve_not_met', high_bid: 66001, winning_bid: null,
     winning_bidder: null, winning_bidder_external_identity_id: null });
   fixture.query = { data, isPending: false, isError: false };
@@ -253,7 +253,8 @@ it('separates the reserve miss from the reported listing sale in the outcome lay
   expect(container.querySelector('.stack-meta')?.textContent).toContain('reserve not met · listing reports sold');
   const result = container.querySelector('[data-listing-result]')!;
   expect(result.textContent).toContain('BaT reports sold for USD 88,000');
-  expect(result.textContent).toContain('catalog observed 2026-12-13');
+  expect(result.textContent).toContain('recorded Dec 13, 2026');
+  expect(result.getAttribute('data-listing-result')).toBe(LOT);
   expect(result.querySelector('a')?.href).toBe(URL.replace(/\/$/, '') + '/');
   expect(container.textContent).toContain('Recorded winning bidnone recorded');
   expect(container.textContent).toContain('High bid as recorded66,001');

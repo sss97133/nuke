@@ -84,7 +84,7 @@ it('the profile default compares within the advisor model-year band (vehicle yea
 it('explains a separate listing sale without ranking it as a winning bid', () => {
   const { dataset, read } = fixture();
   Object.assign(read.lot!, { outcome: 'bid_to', winning_bid: null });
-  read.listingSale = { amount: 22000, source: 'listing snapshot', observedDay: '2026-11-03' };
+  read.listingSale = { amount: 22000, source: 'listing snapshot', observedAt: '2026-11-04T01:00:00Z', snapshotDay: '2026-11-03', evidenceId: 'snapshot' };
   const result = cohortReadings(dataset, read, 'model', 'typical');
   expect(result.reading).toBeNull();
   expect(result.admissionFailure).toContain('no recorded winning bid');

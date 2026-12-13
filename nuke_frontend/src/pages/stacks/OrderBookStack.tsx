@@ -200,9 +200,10 @@ function OutcomeLayer({ read, view }: { read: OrderBookRead; view: OrderBookView
     <table className="stack-table">
       <tbody>
         <tr><td>{read.listingSale ? 'Auction record' : 'Result'}</td><td>{outcomeWord(lot, false)}</td></tr>
-        {read.listingSale && <tr><td>Listing result</td><td data-listing-result>
+        {read.listingSale && <tr><td>Listing result</td><td data-listing-result={read.listingSale.evidenceId}>
           <a href={trimUrl(lot.source_url) + '/'} target="_blank" rel="noopener noreferrer">BaT reports sold for USD {read.listingSale.amount.toLocaleString('en-US')}</a>
-          {' · '}{read.listingSale.source} observed {read.listingSale.observedDay}. Sale time and winning bid unconfirmed.
+          {' · '}{read.listingSale.source} {read.listingSale.snapshotDay} · recorded {clock(Date.parse(read.listingSale.observedAt), true)}.
+          {' '}Sale time and winning bid unconfirmed.
         </td></tr>}
         <tr><td>Recorded winning bid</td><td className="stack-mono">{lot.winning_bid != null ? `${sourceAmount(Number(lot.winning_bid))} (fee basis unestablished)` : 'none recorded'}</td></tr>
         <tr><td>High bid as recorded</td><td className="stack-mono">{lot.high_bid != null ? sourceAmount(Number(lot.high_bid)) : 'not recorded'}</td></tr>
