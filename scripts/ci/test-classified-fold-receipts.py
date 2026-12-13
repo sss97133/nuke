@@ -283,6 +283,117 @@ def find_checks(run, sql):
     check("board rollback exact", sql("select pg_get_functiondef(oid) from pg_proc where proname='classified_ask_board_scoped'") == old)
 
 
+def project_terms_checks(run, sql, board, numeric, restore):
+    private = "supabase/migrations/20261213143307_classified_private_seller_scope.sql"
+    undo = "supabase/rollbacks/20261213143307_classified_private_seller_scope_down.sql"
+    up = "supabase/migrations/20261213172200_classified_project_terms.sql"
+    down = "supabase/rollbacks/20261213172200_classified_project_terms_down.sql"
+    run("-f", private, "-f", numeric)
+    # A disposable view over the RLS-protected claims fixture, never a testimony write.
+    sql("""alter table vehicle_observations rename to old_observations;
+        create view vehicle_observations with (security_invoker=true) as
+        select vehicle_id,observation_id id,'listing'::text kind,
+          'https://x.craigslist.org/101'::text source_url,
+          current_setting('fixture.obsolete',true) is not distinct from 'yes' as is_superseded,
+          coalesce(current_setting('fixture.ad',true),'Project (Does not run ) new paint') content_text,
+          '{"condition":"good","listing_asking_price":10000}'::jsonb structured_data
+        from vehicle_card_claims where current_setting('fixture.ad',true) is not null;
+        grant select on vehicle_observations to anon;
+        create table saved_project_card as select vehicle_id,card from classified_asks_live
+          where vehicle_id in (select vehicle_id from vehicle_card_claims);
+        update classified_asks_live set card=card||'{"marketplace_ask_screened":true}'
+          where vehicle_id in (select vehicle_id from vehicle_card_claims)""")
+    definitions = """select oid,md5(prosrc),proacl,prosecdef,provolatile,proconfig from pg_proc
+        where proname in ('classified_ask_finds','classified_low_ask_until','classified_asks_live_compute')
+        order by oid"""
+    before = sql(definitions)
+    state = """select vehicle_id,event_id,folded_at,witnessed_at,live_until,
+        md5((card-'marketplace_title'-'marketplace_condition')::text)
+        from classified_asks_live order by vehicle_id"""
+    prior = sql(state)
+    ad = "No title so selling it as a parts truck, you get the whole truck. Text only."
+    run("-c", f"set fixture.text='{ad}'", "-f", up, "-f", up)
+    check("labels preserve other fields and clocks", sql(state) == prior)
+    helper = "classified_marketplace_ask_terms"
+    sig = helper + "(uuid,text,numeric,timestamptz)"
+    check("project reader is internal", sql(f"""select not has_function_privilege('anon','{sig}','execute')
+        and not has_function_privilege('authenticated','{sig}','execute')
+        and has_function_privilege('service_role','{sig}','execute')""") == "t")
+    read = """set role anon; select r->>'title_status',r->>'condition',
+        (r->>'low_ask_until' is not null),r::text not like '%Text only%'
+        from jsonb_array_elements(classified_ask_finds(LOW,false,p_make=>'Dodge',p_hours=>168)->'rows') r"""
+    for arg in ["true", "false"]:
+        check("whole project retained and marked " + arg,
+              sql(read.replace("LOW", arg)) == "missing|parts truck|t|t")
+    call = f"""select a->>'marketplace_ask_screened',a->>'marketplace_title',a->>'marketplace_condition'
+        from (select {helper}(vehicle_id,url,current_price,last_seen_at) a from marketplace_listings) x"""
+    for text, expected in [
+        ("No title. No motor, no transmission.", "true|missing|no engine or transmission"),
+        ("No title issues. No engine or transmission problems.", "true||"),
+        ("No title, but now have the title.", "true||"),
+        ("Not a parts truck.", "true||"), ("Included a parts car.", "true||"),
+        ("318ti parts car. Take whole.", "true||parts car"),
+        ("Truck\n**For Parts or Repair**", "true||for parts or repair"),
+        ("Does not run hot.", "true||"), ("Does not run.", "true||does not run"),
+        ("No title. $450 per month.", "false||"),
+    ]:
+        check("specific disclosure " + repr(text), sql("set fixture.text='" + text + "';" + call) == expected)
+    for price in [2, 4, 21, 99, 100, 123, 500, 3000]:
+        change = f"""begin; update classified_asks_live set current_price={price},
+            card=card||jsonb_build_object('asking_price',{price})
+            where vehicle_id in (select vehicle_id from vehicle_card_claims);"""
+        keep = price >= 100 and price != 123
+        check("comparison amount " + str(price), sql(change + board("true,false,p_make=>'Dodge'") +
+              ";rollback") == ("1|1|" if keep else "0|0|"))
+        check("ordinary listing amount " + str(price), sql(change + board("false,false,p_make=>'Dodge'") +
+              ";rollback") == "1|1|")
+    switch = """begin; set fixture.ad='Coupe (Does not run ) text only';
+        update classified_asks_live set source_platform='craigslist',
+          card=card||'{"source":"craigslist","url":"https://x.craigslist.org/101"}'
+        where vehicle_id in (select vehicle_id from vehicle_card_claims);"""
+    public = read.replace("LOW", "true")
+    check("seller condition retained beside the warning",
+          sql(switch + public + ";rollback") == "|good · ad says “does not run”|t|t")
+    ordinary = read.replace("LOW", "false")
+    check("no overheating false hit", sql(switch +
+          "set fixture.ad='Does not run hot.';" + public + ";rollback") == "|good|t|t")
+    check("include frame warning", sql(switch +
+          "set fixture.ad='Body needs work, frame is shot.';" + public +
+          ";rollback") == "|good · ad says “frame is shot”|t|t")
+    for body, eligible in [
+        ("This add is for Motor only (NOT the car)", False), ("Motor only", False),
+        ("Wheels only. No trades.", False), ("Selling the transmission, not the car.", False),
+        ("Rust repair $125 pr hr", False), ("Parting out the Charger", False),
+        ("No engine, rust free project. Take whole.", True), ("Parts truck, selling whole.", True),
+        ("Not parting out. The motor only has 5000 miles.", True),
+        ("New motor. Only two owners.", True),
+    ]:
+        tweak = "set fixture.ad='" + body + "';"
+        expected = "|good|t|t" if eligible else "|good|f|t"
+        check("comparison " + body, sql(switch + tweak + public + ";rollback") ==
+              (expected if eligible else ""))
+        check("inventory " + body, sql(switch + tweak + ordinary + ";rollback") == expected)
+    for tweak in ["set fixture.obsolete='yes'",
+                  "update classified_asks_live set card=card||'{\"url\":\"https://x.craigslist.org/102\"}'",
+                  "update classified_asks_live set current_price=9000,card=card||'{\"asking_price\":9000}'"]:
+        check("no warning or promotion for " + tweak, sql(switch + tweak + ";" +
+              ordinary + ";rollback") == "|good|f|t")
+    check("search-only ad cannot borrow the body", sql(switch +
+          "update classified_asks_live set card=card-'observation_id',observation_id=null;" +
+          public + ";rollback") == "||t|t")
+    check("RLS hides the condition and warning", sql(switch +
+          "drop policy readable_fixture on vehicle_card_claims;" + ordinary + ";rollback") == "||f|t")
+    check("complete fold compiles", sql("""select count(*)>0 from classified_asks_live_compute(
+        array['00000000-0000-4000-8000-000000000004'::uuid])""") == "t")
+    run("-f", down, "-f", down)
+    check("exact project rollback", sql(definitions) == before and sql(state) == prior)
+    sql("""drop view vehicle_observations;
+        alter table old_observations rename to vehicle_observations;
+        update classified_asks_live f set card=s.card from saved_project_card s where s.vehicle_id=f.vehicle_id;
+        drop table saved_project_card""")
+    run("-f", restore, "-f", undo)
+
+
 def marketplace_screen_checks(run, sql, board):
     up = "supabase/migrations/20261213143133_marketplace_price_basis.sql"
     down = "supabase/rollbacks/20261213143133_marketplace_price_basis_down.sql"
@@ -373,6 +484,7 @@ def marketplace_screen_checks(run, sql, board):
         check("no cross-ad evidence " + args, sql(f"select {screen}({args}) from marketplace_listings") == "f")
     check("new fold compiles on current schema", sql("""select count(*)>0 from classified_asks_live_compute(
         array['00000000-0000-4000-8000-000000000004'::uuid])""") == "t")
+    project_terms_checks(run, sql, board, numeric, restore)
     run("-f", revert, "-f", revert)
     check("restore payment evaluator exactly", sql(definition) == old and sql(snapshot) == prior)
     check("rollback does not grant eligibility without a fresh check", sql(board("true,false,p_make=>'Dodge'")) == "0|0|")
