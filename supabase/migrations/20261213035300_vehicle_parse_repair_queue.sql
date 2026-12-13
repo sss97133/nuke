@@ -1,3 +1,5 @@
+-- NOT APPLIED. Superseded by 20261213053900_vehicle_parse_repair_queue.sql: this file's inline REFERENCES vehicles(id) hit the
+-- 5 s lock timeout in deploy run 49061040502 and rolled back whole. Kept as the record of what was merged in #4759.
 -- Vehicle parse repairs (20261213035300): rules that find a badly parsed public-facing vehicle row, a queue of the cited
 -- corrections they propose, and a tick that applies each through the sanctioned writers.
 --
