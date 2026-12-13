@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { useQuery } from '@tanstack/react-query';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import ProfileIdentity from './ProfileIdentity';
+import { HeaderPriceClaim } from './HeaderPriceClaim';
 import { EngineIdentity } from '../../components/common/MakeIdentity';
 import { ZipOutlineContent } from '../../components/map/ZipOutlineContent';
 import { zipAreaRequest } from '../../components/map/zipAreaGeometry';
@@ -448,9 +449,9 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         citation={isPublicViewer ? liveBidFact?.citation ?? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
         sourceName={isPublicViewer ? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
         hideAmount={reduced}
-        onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setZipOpen(false); setLiveOpen(current => !current); }} /></React.Suspense> : !reduced && enrichedPriceClaim && <ClaimView
+        onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setZipOpen(false); setLiveOpen(current => !current); }} /></React.Suspense> : !reduced && enrichedPriceClaim && <HeaderPriceClaim
         label={displayPriceLabel(masthead.priceLabel, listing) ?? 'Recorded price'}
-        role="measure"
+        vehicleId={vehicle.id}
         claim={enrichedPriceClaim}
         format={value => classified ? Number(value).toLocaleString('en-US') : formatMeasure(Number(value), 'USD')}
         extra={<>

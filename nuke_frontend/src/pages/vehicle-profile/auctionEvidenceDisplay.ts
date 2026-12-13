@@ -28,7 +28,7 @@ export function isEndedBatBid(fact: BidFact | null): boolean {
 
 // The price and its optional proof arrive independently. Never attach an old
 // result to another route, a later sale, or even a different bid on this lot.
-function endedCurrency(fact: BidFact, proof: unknown): string | null {
+export function endedCurrency(fact: BidFact, proof: unknown): string | null {
   if (!isEndedBatBid(fact) || !proof || typeof proof !== 'object') return null;
   const row = proof as Record<string, unknown>;
   if (row.basis !== 'bat_reserve_not_met_offer_v1' || row.vehicle_id !== fact.vehicle_id
