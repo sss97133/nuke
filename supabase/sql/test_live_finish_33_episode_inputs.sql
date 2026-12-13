@@ -147,12 +147,17 @@ DECLARE doc jsonb; req jsonb := '[
  {"vehicle_id":"00000000-0000-4000-8000-000000000108","listing_url":"https://bringatrailer.com/listing/www-alias"},
  {"vehicle_id":"00000000-0000-4000-8000-000000000109","listing_url":"https://bringatrailer.com/listing/case-alias"}]';
 BEGIN
- doc:=public.live_finish_33_episode_inputs(req,now()-interval '10 minutes');
+ -- The timestamp deliberately contains the digits of a withheld bid.
+ doc:=public.live_finish_33_episode_inputs(req,date_trunc('second',now())-interval '10 minutes'+interval '0.900012 seconds');
  PERFORM pg_temp.ok('current and empty exact episodes accepted, unsafe episodes withheld',
    jsonb_array_length(doc->'lots')=2 AND jsonb_array_length(doc->'accepted')=2 AND (doc->>'withheld_count')::int=7);
  PERFORM pg_temp.ok('only current-event rows recorded by the source clock leave',
-   jsonb_array_length(doc->'comments')=2 AND (doc->'comments'->0->>6)::numeric=3100
-   AND position('26250' IN doc::text)=0 AND position('9000' IN doc::text)=0 AND position('6000' IN doc::text)=0);
+   doc#>>'{comment_columns,6}'='bid_amount'
+   AND (SELECT jsonb_agg(jsonb_build_array(c->0,c->2,c->3,c->6) ORDER BY ord)
+        FROM jsonb_array_elements(doc->'comments') WITH ORDINALITY AS rows(c,ord))
+       =jsonb_build_array(
+          jsonb_build_array(req->0->>'vehicle_id','bid',md5('examplebidder'),3100),
+          jsonb_build_array(req->0->>'vehicle_id','question',md5('exampleperson'),NULL)));
  PERFORM pg_temp.ok('username and source text do not leave',
    position('ExampleBidder' IN doc::text)=0 AND position('ExamplePerson' IN doc::text)=0 AND position('private words' IN doc::text)=0
    AND doc->'comments'->0->>3=md5('examplebidder'));

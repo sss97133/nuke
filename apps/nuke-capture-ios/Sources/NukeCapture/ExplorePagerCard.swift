@@ -20,17 +20,33 @@ import UIKit
 /// The per-card reads. Photos only; a failed read leaves the cover alone.
 @MainActor
 enum ExploreCardReads {
-    private static let cache = CoalescingCache<[GarageReelPhoto]>(ttl: 300, limit: 200)
+    struct Row: Decodable {
+        let photo: GarageReelPhoto
+        let frame: CardArtGate.Frame?
+
+        init(from decoder: Decoder) throws {
+            photo = try GarageReelPhoto(from: decoder)
+            // An unknown classification or malformed optional box must not
+            // discard the gallery or turn a fallback into measured art.
+            frame = try? CardArtGate.Frame(from: decoder)
+        }
+    }
+
+    private static let cache = CoalescingCache<[Row]>(ttl: 300, limit: 200)
+
+    static func photos(_ vehicleId: String) async -> [GarageReelPhoto]? {
+        await rows(vehicleId)?.map(\.photo)
+    }
 
     /// The vehicle's gallery-eligible, non-sensitive photos in the web's order (primary, position, upload),
     /// at most ExplorePhotos.cap, from the signed-in or public source the profile reads. nil when the read fails.
-    static func photos(_ vehicleId: String) async -> [GarageReelPhoto]? {
+    static func rows(_ vehicleId: String) async -> [Row]? {
         let viewer = SupabaseService.currentUserId
-        let fetch: () async throws -> [GarageReelPhoto] = {
+        let fetch: () async throws -> [Row] = {
             guard SupabaseService.currentUserId == viewer else { throw CancellationError() }
-            let rows: [GarageReelPhoto] = try await VehicleGalleryImage.eligible(SupabaseService.client
+            let rows: [Row] = try await VehicleGalleryImage.eligible(SupabaseService.client
                 .from(VehicleImageLoader.source(signedIn: viewer != nil))
-                .select("image_url,taken_at,is_sensitive,source")
+                .select(CardArtGate.Frame.columns + ",taken_at,is_sensitive,source")
                 .eq("vehicle_id", value: vehicleId))
                 .not("is_sensitive", operator: .is, value: "true")
                 .order("is_primary", ascending: false, nullsFirst: false)
@@ -48,6 +64,109 @@ enum ExploreCardReads {
             guard SupabaseService.currentUserId == viewer else { return nil }
             return rows
         } catch { return nil }
+    }
+}
+
+/// Keep the photo, counter, source, swipe order and prefetch on one list.
+/// Scope the entire result, including a promoted first photo, to this viewer.
+struct BrowseCardArt {
+    struct Scope: Equatable {
+        let item: String
+        let vehicle: UUID?
+        let viewer: String?
+        let cover: String?
+
+        func matches(_ current: Scope, authenticatedViewer: String?) -> Bool {
+            self == current && viewer == authenticatedViewer
+        }
+    }
+
+    let scope: Scope
+    let lead: String?
+    let reel: [GarageReelPhoto]?
+    let urls: [String]
+
+    init(scope: Scope, lead: String?, rows: [ExploreCardReads.Row]? = nil) {
+        self.scope = scope
+        self.lead = lead
+        let cover = scope.cover
+        let photos = rows?.map(\.photo).filter { $0.is_sensitive != true }
+        reel = photos
+        // Once the first swipe starts, never swap the page the user left.
+        // Prefer a whole-car view for the next new page, then gallery order.
+        let first = CardArtGate.orderedURLs(lead: lead, cover: cover, gallery: [], limit: 2)
+        let shown = Set(first.compactMap { CardArtGate.photoURL($0) })
+        let candidates = (rows ?? []).compactMap { row -> CardArtGate.Frame? in
+            guard row.photo.is_sensitive != true, let url = CardArtGate.photoURL(row.photo.image_url),
+                  !shown.contains(url) else { return nil }
+            return row.frame
+        }
+        let next = CardArtGate.choose(candidates).flatMap { candidates[$0.index].image_url }
+        let gallery = [next].compactMap { $0 } + (photos ?? []).compactMap(\.image_url)
+        urls = CardArtGate.orderedURLs(lead: lead, cover: cover, gallery: gallery, limit: ExplorePhotos.cap)
+    }
+
+    func source(at index: Int) -> String? {
+        guard urls.indices.contains(index), index > 0 || CardArtGate.photoURL(urls[index]) != CardArtGate.photoURL(scope.cover)
+        else { return nil }
+        return ExplorePhotos.sourceLabel(url: urls[index], reel: reel ?? [])
+    }
+}
+
+/// The pager owns gestures and foil. Only the image fits inside the art opening.
+/// Neither an unmeasured shot nor a differently shaped CDN variant is a safe
+/// target for a source-space crop. The stock shows around the actual photo.
+struct BrowseCardPhoto: View {
+    let url: URL?
+    @Environment(\.nukePhotoMatte) private var stock
+    @Environment(\.nukePhotoInset) private var inset
+    @Environment(\.layoutDirection) private var direction
+    @State private var loaded: (url: URL, image: UIImage)?
+    @State private var failed: URL?
+
+    init(url: URL?) {
+        self.url = url
+        if let url, let image = RemoteImageCache.shared.cached(url, maxPixel: CardArtGate.decodeLimit) {
+            _loaded = State(initialValue: (url, image))
+        }
+    }
+
+    var body: some View {
+        (stock ?? Color(.tertiarySystemFill))
+            .overlay {
+                if let url, let loaded, loaded.url == url {
+                    GeometryReader { proxy in
+                        let open = CGRect(x: direction == .rightToLeft ? inset.trailing : inset.leading,
+                                          y: inset.top, width: proxy.size.width - inset.leading - inset.trailing,
+                                          height: proxy.size.height - inset.top - inset.bottom)
+                        let image = loaded.image
+                        let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+                        if let rect = CardArtGate.placement(pixels: pixels, in: open) {
+                            Image(uiImage: image).resizable()
+                                .frame(width: rect.width, height: rect.height)
+                                .position(x: rect.midX, y: rect.midY)
+                                .accessibilityIdentifier("nuke-photo-loaded")
+                        }
+                    }
+                } else if url == nil || failed == url {
+                    Image(systemName: url == nil ? "car.side" : "photo.badge.exclamationmark")
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Photo unavailable")
+                } else {
+                    Color(.tertiarySystemFill).nukeShimmer()
+                }
+            }
+            .clipped()
+            .accessibilityIdentifier("card-art-photo")
+            .task(id: url) {
+                guard let url else { loaded = nil; failed = nil; return }
+                if loaded?.url == url { return }
+                loaded = nil
+                failed = nil
+                let read = await RemoteImageCache.shared.image(url, maxPixel: CardArtGate.decodeLimit)
+                guard !Task.isCancelled else { return }
+                if let read { loaded = (url, read) } else { failed = url }
+            }
     }
 }
 
@@ -194,9 +313,7 @@ struct ExplorePagerCard: View {
 
     @State private var selected: PageID = .photo(0)
     @State private var lastBeforeListing: PageID = .photo(0)
-    @State private var reel: [GarageReelPhoto]?
-    /// The graded card's art: the photo CardArtGate chose from the stored frame geometry, and how it is drawn.
-    @State private var artChoice: (url: String, treatment: CardArtGate.Treatment, crop: CGRect)?
+    @State private var acquiredArt: BrowseCardArt?
     @State private var reelAsked = false
     @State private var reelFailed = false
     @State private var reelEpoch = 0
@@ -215,6 +332,16 @@ struct ExplorePagerCard: View {
     @State private var foil: CardFoilRecipe?
     /// The printed face (vehicle_card_face: the frame the rule picked, the headline number, the stats).
     @State private var face: CardFace?
+    @State private var caseCohort: CardCohort?
+    @State private var caseRoom: CardLotEngagement?
+    private var showcase: CardShowcase? {
+        guard pinnedFrame == TradingCardChoice.rule, caseCohort != nil else { return nil }
+        return CardShowcase.select(item: item, face: face, foil: foil, cohort: caseCohort,
+                                   room: caseRoom, now: ServerClock.now())
+    }
+    private var displayFrame: TradingCardFrame? {
+        TradingCardChoice.frame(pinned: pinnedFrame, face: face, showcase: showcase != nil)
+    }
     /// "rule" (the frame card_frames picks), a frame's key pinned for every car, or "classic" (the 4:3 card).
     @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.standard
     @State private var showFrames = false
@@ -234,7 +361,15 @@ struct ExplorePagerCard: View {
 
     // MARK: Pages
 
-    private var photoURLs: [String] { ExplorePhotos.urls(cover: item.image, reel: reel ?? []) }
+    private var artScope: BrowseCardArt.Scope {
+        .init(item: item.id, vehicle: item.vehicleId, viewer: viewer, cover: item.image)
+    }
+    private var currentArt: BrowseCardArt? {
+        guard acquiredArt?.scope.matches(artScope, authenticatedViewer: SupabaseService.currentUserId) == true else { return nil }
+        return acquiredArt
+    }
+    private var reel: [GarageReelPhoto]? { currentArt?.reel }
+    private var photoURLs: [String] { currentArt?.urls ?? ExplorePhotos.urls(cover: item.image, reel: []) }
 
     /// Reserve the next photo's stable page identity while its reel is read.
     /// Replacing a selected loading-page ID can make TabView jump back to the cover.
@@ -256,7 +391,7 @@ struct ExplorePagerCard: View {
 
     /// The framed trading card carries its page bar and actions inside its art window; only the plain card
     /// keeps them underneath.
-    private var isFramed: Bool { TradingCardChoice.frame(pinned: pinnedFrame, face: face) != nil }
+    private var isFramed: Bool { displayFrame != nil }
 
     // MARK: Body
 
@@ -290,7 +425,9 @@ struct ExplorePagerCard: View {
             updateExposure()
             followEpoch += 1; following = nil; followViewer = nil
             followNeedsCheck = false; followMessage = nil
-            reelEpoch += 1; reel = nil; reelAsked = false; reelFailed = false
+        }
+        .onChange(of: artScope) { _, _ in
+            reelEpoch += 1; acquiredArt = nil; reelAsked = false; reelFailed = false
             selected = .photo(0)
         }
         .onChange(of: scenePhase) { _, phase in
@@ -321,18 +458,24 @@ struct ExplorePagerCard: View {
             if foil != recipe { foil = recipe }
             if face != printed { face = printed }
         }
-        // The graded card's art gate: one small read of the measured candidates (CardArtReads), only for that frame.
-        .task(id: item.vehicleId) {
-            guard TradingCardChoice.frame(pinned: pinnedFrame, face: face) == .graded,
-                  let vid = item.vehicleId?.uuidString.lowercased(), let frames = await CardArtReads.frames(vid),
-                  !Task.isCancelled else { return }
-            if let pick = CardArtGate.choose(frames), let url = frames[pick.index].image_url {
-                artChoice = (url, pick.treatment, pick.crop)
+        // The same coalesced readers the printed face already uses. No per-card RPC.
+        .task(id: item.kind == .live && face?.frameKey == "tech" ? item.vehicleId : nil) {
+            guard item.kind == .live, face?.frameKey == "tech", let id = item.vehicleId else {
+                caseCohort = nil
+                caseRoom = nil
+                return
             }
+            async let group = CardCohortReads.row(id)
+            async let room = CardEngagementReads.row(id)
+            let inputs = await (group, room)
+            guard !Task.isCancelled else { return }
+            caseCohort = inputs.0
+            caseRoom = inputs.1
         }
+        .task(id: displayFrame == .graded ? item.vehicleId : nil) { await loadMeasuredArt() }
         .sheet(isPresented: $showFrames) {
             NavigationStack {
-                TradingCardGallery(print: cardPrint, photoURL: NukeImage.thumb(item.image, width: 1080))
+                TradingCardGallery(print: cardPrint, photoURL: CardArtGate.photoURL(item.image))
             }
             .presentationDetents([.large])
         }
@@ -341,7 +484,7 @@ struct ExplorePagerCard: View {
     private var cardPrint: TradingCardPrint {
         TradingCardPrint(item: item, face: face, foil: foil,
                          rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
-                         estimate: finishFresh ? finish : nil)
+                         estimate: finishFresh ? finish : nil, showcase: showcase)
     }
 
     /// Life size (63 × 88 mm on the glass), smaller only where the screen can't hold it whole.
@@ -413,7 +556,7 @@ struct ExplorePagerCard: View {
 
     /// The printed trading card (the frame the rule picked, or the one pinned), or the 4:3 card when "classic" is pinned.
     @ViewBuilder private var cardFace: some View {
-        if let frame = TradingCardChoice.frame(pinned: pinnedFrame, face: face) {
+        if let frame = displayFrame {
             let width = cardWidth
             // The perimeter (owner, 2026-12-04: the four buttons over the art "suck"; the card starts at 1:1 and the
             // screen around it holds tools). Beside the card: the actions as one glass capsule, the side rail's shape,
@@ -468,8 +611,8 @@ struct ExplorePagerCard: View {
         .background(Color(.secondarySystemFill))
         .accessibilityIdentifier("explore-card-pager")
         .overlay(alignment: .topLeading) {
-            if case .photo(let i) = selected, i > 0, let reel, i < photoURLs.count {
-                Text(ExplorePhotos.sourceLabel(url: photoURLs[i], reel: reel))
+            if case .photo(let i) = selected, let source = currentArt?.source(at: i) {
+                Text(source)
                     .font(.caption2)
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -580,8 +723,8 @@ struct ExplorePagerCard: View {
                 }
             }
             .overlay(alignment: .topLeading) {
-                if !glassOn, case .photo(let i) = selected, i > 0, let reel, i < photoURLs.count {
-                    Text(ExplorePhotos.sourceLabel(url: photoURLs[i], reel: reel))
+                if !glassOn, case .photo(let i) = selected, let source = currentArt?.source(at: i) {
+                    Text(source)
                         .font(.caption2)
                         .foregroundStyle(.white)
                         .lineLimit(2)
@@ -619,7 +762,7 @@ struct ExplorePagerCard: View {
         var source: String?
         if case .photo(let i) = selected {
             counter = ExplorePhotos.counter(index: i, total: photoURLs.count, reelKnown: reel != nil)
-            if i > 0, let reel, i < photoURLs.count { source = ExplorePhotos.sourceLabel(url: photoURLs[i], reel: reel) }
+            source = currentArt?.source(at: i)
         }
         return ExploreGlassOverlay(item: item, hasBidReading: hasBidReading, onDrill: onDrill,
                                    rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
@@ -648,20 +791,7 @@ struct ExplorePagerCard: View {
     private func photoPage(_ i: Int) -> some View {
         let urls = photoURLs
         let url = i < urls.count ? urls[i] : item.image
-        return Group {
-            if TradingCardChoice.frame(pinned: pinnedFrame, face: face) == .graded {
-                // The graded card's square window never cuts a car: the first page is the gate's photo cropped from its
-                // vehicle box; every other photo (and the first, until the gate answers or when nothing passes) is the
-                // defined fallback, the whole photo fitted over its own blur.
-                if i == 0, let art = artChoice {
-                    CardArtPhoto(url: NukeImage.thumb(art.url, width: 1080), treatment: art.treatment, crop: art.crop)
-                } else {
-                    CardArtPhoto(url: NukeImage.thumb(url, width: 1080), treatment: .fit, crop: CGRect(x: 0, y: 0, width: 1, height: 1))
-                }
-            } else {
-                NukePhoto(url: NukeImage.thumb(url, width: 1080), maxPixel: 1280)
-            }
-        }
+        return BrowseCardPhoto(url: CardArtGate.photoURL(url))
             .cardFoil(foil, live: item.kind == .live ? CardFoilLive.strength(endsAt: item.endsAt) : nil, sheet: i)
             .contentShape(Rectangle())
             .onTapGesture { openProfile() }
@@ -1044,21 +1174,48 @@ struct ExplorePagerCard: View {
         }
     }
 
+    /// Anchor page one to the current offer. The vehicle gallery may
+    /// include another sale or owner. Look for measured art when the
+    /// listing has no cover, then keep the alternate's attribution.
+    private func loadMeasuredArt() async {
+        let scope = artScope
+        let epoch = reelEpoch
+        func stillOnCover() -> Bool {
+            !Task.isCancelled && !reelAsked && selected == .photo(0) && epoch == reelEpoch
+                && scope.matches(artScope, authenticatedViewer: SupabaseService.currentUserId)
+        }
+        guard displayFrame == .graded, CardArtGate.photoURL(scope.cover) == nil,
+              currentArt == nil, stillOnCover(), let vid = scope.vehicle?.uuidString.lowercased(),
+              let frames = await CardArtReads.frames(vid), stillOnCover() else { return }
+        let candidates = frames.filter { CardArtGate.photoURL($0.image_url) != nil }
+        guard let pick = CardArtGate.choose(candidates) else { return }
+        let lead = candidates[pick.index]
+        // Keep the cover on screen while the one chosen request resolves.
+        // The photo view consumes this same decoded cache entry.
+        guard let url = CardArtGate.photoURL(lead.image_url), url != CardArtGate.photoURL(scope.cover),
+              let image = await RemoteImageCache.shared.image(url, maxPixel: CardArtGate.decodeLimit),
+              stillOnCover() else { return }
+        let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        guard CardArtGate.matchesMeasurement(lead, pixels: pixels) else { return }
+        acquiredArt = BrowseCardArt(scope: scope, lead: lead.image_url)
+    }
+
     private func loadReel() {
         let reader = viewer
         guard reader == SupabaseService.currentUserId, !reelAsked,
               let vid = item.vehicleId?.uuidString.lowercased() else { return }
         let epoch = reelEpoch
+        let scope = artScope
         reelAsked = true
         Task {
-            let rows = await ExploreCardReads.photos(vid)
-            guard epoch == reelEpoch, reader == viewer, reader == SupabaseService.currentUserId else { return }
+            let rows = await ExploreCardReads.rows(vid)
+            guard epoch == reelEpoch, scope.matches(artScope, authenticatedViewer: SupabaseService.currentUserId) else { return }
             guard let rows else {
                 reelFailed = true
                 if case .photo(let i) = selected, i >= photoURLs.count { selected = .photo(0) }
                 return
             }
-            reel = rows
+            acquiredArt = BrowseCardArt(scope: scope, lead: currentArt?.lead, rows: rows)
             if case .photo(let i) = selected {
                 if i >= photoURLs.count {
                     selected = .photo(0)
@@ -1077,8 +1234,8 @@ struct ExplorePagerCard: View {
         let urls = photoURLs
         guard i + 1 < urls.count else { return }
         for j in (i + 1)...min(i + 2, urls.count - 1) {
-            if let u = NukeImage.thumb(urls[j], width: 1080) {
-                Task(priority: .utility) { _ = await RemoteImageCache.shared.image(u, maxPixel: 1280) }
+            if let u = CardArtGate.photoURL(urls[j]) {
+                Task(priority: .utility) { _ = await RemoteImageCache.shared.image(u, maxPixel: CardArtGate.decodeLimit) }
             }
         }
     }

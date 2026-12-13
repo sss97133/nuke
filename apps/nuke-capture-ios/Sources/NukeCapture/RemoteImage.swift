@@ -75,7 +75,7 @@ final class RemoteImageCache {
         cfg.urlCache = cache
         cfg.requestCachePolicy = .returnCacheDataElseLoad
         #if DEBUG
-        if FixtureBackend.isActive && (FixtureBackend.scenario == "source-inspection" ||
+        if FixtureBackend.isActive && (FixtureBackend.scenario == "browse-finds" || FixtureBackend.scenario == "source-inspection" ||
             (FixtureBackend.scenario == "research-photo" && !ResearchPhotoFixtures.usesPublicImage)) {
             cfg.protocolClasses = [FixtureURLProtocol.self]
         }

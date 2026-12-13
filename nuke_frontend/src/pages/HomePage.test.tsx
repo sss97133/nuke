@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: null, loading: false }) }));
 vi.mock('../hooks/useVehiclesDashboard', () => ({ useVehiclesDashboard: () => ({}) }));
 vi.mock('../components/onboarding/OnboardingSlideshow', () => ({ OnboardingSlideshow: () => null }));
+vi.mock('./market/MarketFinds', () => ({ default: () => <section aria-label="Market finds" /> }));
 vi.mock('./market/MarketInventory', () => ({ default: () => {
   if (fixture.pendingPanel === 'market') throw fixture.pending;
   return <div role="region" aria-label="Market screen" />;
@@ -56,10 +57,11 @@ async function navigate(url: string) {
 function screen() { return container.querySelector('[role="region"]')?.getAttribute('aria-label'); }
 
 describe('public market navigation', () => {
-  it('opens the market on arrival even when a previous session saved Garage', async () => {
+  it('opens the market without a low-ask strip even when a previous session saved Garage', async () => {
     localStorage.setItem('nuke_hub_tab_v2', 'garage');
     await render();
     expect(screen()).toBe('Market screen');
+    expect(container.querySelector('[aria-label="Market finds"]')).toBeNull();
     expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe('Market');
   });
   it('updates the displayed screen for header navigation and history changes', async () => {
@@ -128,7 +130,7 @@ describe('map loading belongs to its current level', () => {
     await renderTreemap('tab=market&' + scope);
     expect(fixture.client.rpc).toHaveBeenCalledWith(reader, expect.any(Object));
     expect(loadingMessages()).toHaveLength(1);
-    const all = [...container.querySelectorAll<HTMLButtonElement>('button.home-map-crumb')].find(button => button.textContent === 'ALL MAKES')!;
+    const all = [...container.querySelectorAll<HTMLButtonElement>('button.home-map-crumb')].find(button => button.textContent === 'All makes')!;
     await act(async () => all.click());
     expect(window.location.search).toBe('?tab=market');
     expect(container.querySelector('button.market-tile[aria-label="Porsche"]')).not.toBeNull();
@@ -249,6 +251,9 @@ describe('phone vehicle browsing', () => {
     await renderTreemap();
     expect(container.querySelector('.home-phone-browse-list')).toBeNull();
     expect(container.querySelector('select[aria-label="Choose a make"]')).toBeNull();
+    expect(container.querySelector('.home-map-toolbar [aria-label="Browse display"]')).not.toBeNull();
+    expect(container.querySelectorAll('.home-phone-display')).toHaveLength(1);
+    expect(container.querySelector('.home-map-toolbar')?.textContent).not.toContain('MAKES');
     expect(container.querySelector('button[aria-pressed="true"]')?.textContent).toBe('Map');
     await click('List');
     expect(list().getAttribute('aria-label')).toBe('Browse make choices');
@@ -406,6 +411,7 @@ it('opens explicit sales links on the outcome panel and preserves all panels whe
  const tile=()=>container.querySelector('button.market-tile[aria-label="Porsche"]')!;
  expect(tile().compareDocumentPosition(market)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  await navigate('/?tab=market&view=sales');
+ expect(container.querySelector('[aria-label="Market finds"]')).toBeNull();
  expect(market.compareDocumentPosition(tile())&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  expect(market.compareDocumentPosition(sources)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  expect(container.querySelector('[aria-label="Market screen"]')).toBe(market);

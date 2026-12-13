@@ -36,7 +36,25 @@ enum CardCabinets {
 
     static func read(hours: Int) async throws -> [CardCabinet] {
         struct Params: Encodable { let p_hours: Int }
-        return try await SupabaseService.client.rpc("card_cabinets", params: Params(p_hours: hours)).execute().value
+        return try await withinBrowseBudget {
+            try await SupabaseService.client.rpc("card_cabinets", params: Params(p_hours: hours)).execute().value
+        }
+    }
+
+    /// The classified page waits for a cabinet. Use the same unfiltered feed as a failed read
+    /// if this optional lookup stalls, and cancel the outstanding request when the timer wins.
+    static func withinBrowseBudget(_ budget: Duration = .seconds(2),
+                                   read: @escaping @Sendable () async throws -> [CardCabinet]) async throws -> [CardCabinet] {
+        try await withThrowingTaskGroup(of: [CardCabinet].self) { group in
+            defer { group.cancelAll() }
+            group.addTask { try await read() }
+            group.addTask {
+                try await Task.sleep(for: budget)
+                throw URLError(.timedOut)
+            }
+            guard let result = try await group.next() else { throw CancellationError() }
+            return result
+        }
     }
 
     /// The cabinet the walk goes to after `current`: the next one in `walk` that holds a card, or nil at the end.

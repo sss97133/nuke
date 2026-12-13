@@ -1,7 +1,9 @@
 // ExploreFeed.swift — Explore's passive landing: one scrolling full-bleed feed of real
-// records, no scores. Two existing reads, fetched together:
+// records, no scores. The ordinary feed reads both boards together:
 //   • market_pulse_live      → open auction lots (current bid, time left)
 //   • classified_ask_board   → live classified asks from every admitted source, first seen in the last 720 h (asking price)
+// A bounded classified_ask_finds read follows first render for upcoming cards. The explicit
+// private-seller preference uses this reader alone, with its own classified keyset.
 // Every card is facts the record carries: photo, identity, the recorded amount and what
 // kind of amount it is, the clock, the source. A read that fails or comes back empty
 // hides its cards; a failed source is named and can be retried.
@@ -38,13 +40,21 @@ struct ExploreFeedItem: Identifiable, Equatable {
     /// The listing's own clock for a classified: "posted" (posted_at) or "listed" (listed_at); nil when it has neither.
     var postedAt: Date? = nil
     var postedWord: String? = nil
-    /// The listing's mileage; nil when the odometer is recorded as broken.
+    /// Only comparable mileage. Keep a qualified reading with its listing.
     var miles: Double? = nil
+    var odometerNote: String? = nil
+    var priceKind: String? = nil
     /// Where the listing is, rounded to 0.01° by the read (classified rows only).
     var lat: Double? = nil
     var lng: Double? = nil
     /// The row's cohort placement (classified rows only); the buyer's page reads it through ExploreAnalytics.
     var position: AskPosition? = nil
+    var askWitnessed: Date? = nil
+    var askExpires: Date? = nil
+    var lowAskUntil: Date? = nil
+    /// Never inferred from the vehicle, seller history, title or another listing.
+    var privateEbayAd = false
+    var dealerEbayAd = false
     /// When the read that produced this classified card was made (the board's as_of), for the "why" stack.
     var asOf: Date? = nil
     /// A live lot's last record write (the board's updated_at): the bid on the card is no newer than this.
@@ -140,8 +150,12 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         postedAt: ProfileClock.date(row.posted_at) ?? ProfileClock.date(row.listed_at),
                         postedWord: ProfileClock.date(row.posted_at) != nil ? "posted"
                             : (ProfileClock.date(row.listed_at) != nil ? "listed" : nil),
-                        miles: row.odometer == "broken" ? nil : row.miles,
+                        miles: row.odometerNote == nil ? row.miles : nil,
+                        odometerNote: row.odometerNote, priceKind: row.priceKind,
                         lat: row.lat, lng: row.lng, position: row.position,
+                        askWitnessed: ProfileClock.date(row.witnessed_at), askExpires: ProfileClock.date(row.live_until),
+                        lowAskUntil: ProfileClock.date(row.low_ask_until),
+                        privateEbayAd: row.privateEbayAd, dealerEbayAd: row.dealerEbayAd,
                         ingestedAt: ProfileClock.date(row.seen_at),
                         listingTitle: row.title,
                         condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
@@ -230,6 +244,22 @@ enum ExploreFeedPaging {
 
 struct ExploreFeedView: View {
     @EnvironmentObject private var session: SessionStore
+
+    var body: some View {
+        // An identity change also replaces pending sheets, pages and on-device interests.
+        BrowseFeed(viewer: session.viewerId).id(session.viewerId)
+    }
+}
+
+private struct BrowseFeed: View {
+    @EnvironmentObject private var session: SessionStore
+    let viewer: String?
+    private var sameViewer: Bool { viewer == session.viewerId && viewer == SupabaseService.currentUserId }
+    @AppStorage(ExploreSignalLog.uploadFlagKey) private var useActivity = true
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var finds = ExploreFinds()
+    @State private var findTask: Task<Void, Never>?
+
     @State private var live: [ExploreFeedItem] = []
     @State private var classified: [ExploreFeedItem] = []
     /// The cards as shown: the two reads interleaved, then the person's saved choices applied, then this
@@ -246,7 +276,7 @@ struct ExploreFeedView: View {
     @State private var openVehicle: VehicleHeaderRow?
     @State private var discussion: ExploreFeedItem?
     /// Browse's explicit filters (kept on the phone) and the sheet that sets them.
-    @State private var tuning = ExploreTuning.load()
+    @State private var tuning = ExploreTuning.load(viewer: SupabaseService.currentUserId)
     @State private var showTune = false
     /// Listings from the current load, before local filters, for the filter sheet's live count.
     @State private var rawLoaded: [ExploreFeedItem] = []
@@ -309,11 +339,41 @@ struct ExploreFeedView: View {
     private var browseColumns: Int { ExploreBrowseDensity.columns(stored: browseStored, width: viewport.width, floor: browseFloor) }
     /// The cards that open a cabinet: each starts a grid row, under its cabinet's plate (CardCabinets.opens).
     private var browseBreaks: Set<Int> {
-        guard !cabinetOf.isEmpty else { return [] }
-        return Set(feed.indices.filter { CardCabinets.opens($0, feed: feed, cabinetOf: cabinetOf) != nil })
+        guard !cabinetOf.isEmpty || !finds.inserted.isEmpty else { return [] }
+        return Set(feed.indices.filter { i in
+            finds.inserted.contains(feed[i].id) || (i > 0 && finds.inserted.contains(feed[i - 1].id))
+                || CardCabinets.opens(i, feed: feed, cabinetOf: cabinetOf) != nil
+        })
     }
+    /// Suggestions stand alone, including in the pinch grid. Resume the
+    /// original cabinet's plate on the very next ordinary card.
+    @ViewBuilder private func plate(at index: Int) -> some View {
+        if finds.inserted.contains(feed[index].id) {
+            ExploreFindPlate(make: feed[index].make)
+        } else if let c = openingCabinet(index),
+                  let opened = cabinets.first(where: { $0.cabinet == c }) {
+            CardCabinetPlate(cabinet: opened)
+        }
+    }
+
+    private func openingCabinet(_ index: Int) -> Int? {
+        // Keep the underlying cabinet assignment for a restored listing.
+        if index > 0, finds.inserted.contains(feed[index - 1].id) { return cabinetOf[feed[index].id] }
+        return CardCabinets.opens(index, feed: feed, cabinetOf: cabinetOf)
+    }
+
     /// The filter chips' height above the first card (zero while no filter is on).
     @State private var headerHeight: CGFloat = 0
+
+    private var tuneButton: some View {
+        ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
+    }
+
+    private var densityButton: some View {
+        ExploreBrowseDensityButton(shown: browseColumns, max: browseMax, columns: $browseStored,
+                                   ids: feed.map(\.id), breaks: browseBreaks, anchors: browseAnchors,
+                                   jump: $browseJump)
+    }
 
     var body: some View {
         // The filter button sits in Explore's bar beside search; the chips of active filters ride at the top
@@ -321,13 +381,24 @@ struct ExploreFeedView: View {
         ExploreBrowseScroll(jump: $browseJump, anchors: browseAnchors) { content }
         .task { browseFloor = await ExploreBrowseFloor.load() }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                ExploreBrowseDensityButton(shown: browseColumns, max: browseMax, columns: $browseStored,
-                                           ids: feed.map(\.id), breaks: browseBreaks, anchors: browseAnchors,
-                                           jump: $browseJump)
+            // SwiftUI places the child's trailing items on opposite sides of the
+            // parent toolbar search across these releases. Keep Tune beside Search.
+            if #available(iOS 27, *) {
+                ToolbarItem(placement: .topBarTrailing) { tuneButton }
+                ToolbarItem(placement: .topBarTrailing) { densityButton }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) { densityButton }
+                ToolbarItem(placement: .topBarTrailing) { tuneButton }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { expireSuggestions() }
+        }
+        .onChange(of: useActivity) { _, enabled in
+            if !enabled {
+                findTask?.cancel()
+                expireSuggestions()
+                finds.stopLearning()
             }
         }
         .onChange(of: tuneRequests) { _, _ in showTune = true }
@@ -413,6 +484,14 @@ struct ExploreFeedView: View {
                     NukeEmptyState(icon: "magnifyingglass", title: "Classified browsing limit reached",
                                    message: ExploreFeedPaging.askLimitMessage,
                                    actionTitle: "Adjust filters") { showTune = true }
+                } else if tuning.ebayPrivate {
+                    NukeEmptyState(icon: "slider.horizontal.3", title: "No unseen private eBay ads match",
+                                   message: "Only ads marked Private Seller qualify. Pull down to refresh.",
+                                   actionTitle: "Remove seller filter") {
+                        var next = tuning
+                        next.ebayPrivate = false
+                        applyTuning(next)
+                    }
                 } else if tuning.isActive {
                     NukeEmptyState(icon: "slider.horizontal.3", title: "Nothing matches your tuning",
                                    message: "Widen the place, era or price, or clear them.",
@@ -427,7 +506,7 @@ struct ExploreFeedView: View {
                                    actionTitle: "Refresh") { Task { await load(bypassCache: true) } }
                 }
                 }
-                .refreshable { await load(bypassCache: true) }
+                .refreshable { await refresh() }
             } else {
                 ScrollView {
                     // Measured so the first card, which sits under the chips, still fits whole (exploreCardBox).
@@ -469,36 +548,33 @@ struct ExploreFeedView: View {
                                         // Paging only: a cell shows its 600 px cover, so the pager's
                                         // 1,080 px look-ahead is not fetched here.
                                         recordShown(item)
-                                        if let c = cabinetOf[item.id] { visibleCabinet = c }
+                                        if !finds.inserted.contains(item.id), let c = cabinetOf[item.id] { visibleCabinet = c }
                                         if ExploreFeedPaging.shouldLoadMore(appeared: idx, count: feed.count) {
                                             Task { await loadMore() }
                                         }
                                     }
                             } plate: { first in
-                                // The cabinet's plate at the grid's width, over the row its first card starts.
-                                if let c = CardCabinets.opens(first, feed: feed, cabinetOf: cabinetOf),
-                                   let opened = cabinets.first(where: { $0.cabinet == c }) {
-                                    CardCabinetPlate(cabinet: opened)
-                                }
+                                plate(at: first)
                             }
                         } else {
-                        ForEach(Array(feed.enumerated()), id: \.element.id) { idx, item in
-                            ExplorePagerCard(item: item, position: idx,
-                                             hasBidReading: !item.liveStatusUnavailable && lots[item.id] != nil,
-                                             finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
-                                             finishFresh: finish?.fresh == true,
-                                             onDrill: openDrill, onOpenProfile: openProfile,
-                                             onOpenDiscussion: { discussion = $0 }, onChoice: choose,
-                                             onWhy: openWhy, onCohort: { openCohort = $0 })
-                                .exploreBrowseAnchor(item.id, columns: 1, in: browseAnchors)
-                                .onAppear {
-                                    recordShown(item)
-                                    prefetch(after: idx)
-                                    if let c = cabinetOf[item.id] { visibleCabinet = c }
+                            ForEach(Array(feed.enumerated()), id: \.element.id) { idx, item in
+                                VStack(spacing: NukeSpace.md) {
+                                    plate(at: idx)
+                                    ExplorePagerCard(item: item, position: idx,
+                                                     hasBidReading: !item.liveStatusUnavailable && lots[item.id] != nil,
+                                                     finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
+                                                     finishFresh: finish?.fresh == true,
+                                                     onDrill: openDrill, onOpenProfile: openProfile,
+                                                     onOpenDiscussion: { discussion = $0 }, onChoice: choose,
+                                                     onWhy: openWhy, onCohort: { openCohort = $0 })
+                                        .exploreBrowseAnchor(item.id, columns: 1, in: browseAnchors)
+                                        .onAppear {
+                                            recordShown(item)
+                                            prefetch(after: idx)
+                                            if !finds.inserted.contains(item.id), let c = cabinetOf[item.id] { visibleCabinet = c }
+                                        }
                                 }
-                                .cardCabinetPlate(CardCabinets.opens(idx, feed: feed, cabinetOf: cabinetOf)
-                                    .flatMap { c in cabinets.first { $0.cabinet == c } })
-                        }
+                            }
                         }
                         pagingFooter
                         if !footer.isEmpty {
@@ -513,7 +589,7 @@ struct ExploreFeedView: View {
                                         ids: feed.map(\.id), breaks: browseBreaks, anchors: browseAnchors,
                                         jump: $browseJump)
                 }
-                .refreshable { await load(bypassCache: true) }
+                .refreshable { await refresh() }
                 // The scroll's frame is already the space between the bars (measured on the Duo on its side: 553 pt
                 // of a 669 pt window, the 82 pt bar and 34 pt home strip outside it), so it is the box as it stands.
                 .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
@@ -559,8 +635,16 @@ struct ExploreFeedView: View {
                 .onDisappear { Task { await ExploreSignalLog.shared.flushIfEnabled() } }
             }
         }
-        .task { if !loaded { await load() } }
+        .task { if !loaded { await load() } else { expireSuggestions() } }
         .task(id: generation) { await watchClosing() }
+        .task(id: finds.nextCheck) {
+            // Recheck the next unseen placement at its own deadline, independent of the auction clock.
+            guard let deadline = finds.nextCheck else { return }
+            let delay = deadline.timeIntervalSince(ServerClock.now())
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard !Task.isCancelled, sameViewer else { return }
+            expireSuggestions()
+        }
     }
 
     /// While a card's lot is in its last minutes or just past its recorded end, re-read the board every 20 s so a
@@ -569,7 +653,7 @@ struct ExploreFeedView: View {
     private func watchClosing() async {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 20_000_000_000)
-            guard !Task.isCancelled, loaded else { continue }
+            guard !Task.isCancelled, loaded, sameViewer else { continue }
             let now = ServerClock.now()
             if abs(now.timeIntervalSince(estimateClock)) >= 60 {
                 estimateClock = now
@@ -647,7 +731,8 @@ struct ExploreFeedView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, NukeSpace.xl).padding(.vertical, NukeSpace.lg)
         } else if !hasMore && !liveFailed && !askFailed {
-            Text(ExploreFeedPaging.endLine(tuned: tuning.isActive))
+            Text(finds.inserted.isEmpty ? ExploreFeedPaging.endLine(tuned: tuning.isActive)
+                                        : "End of unseen listings. Pull down to refresh.")
                 .font(.footnote).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
@@ -658,11 +743,14 @@ struct ExploreFeedView: View {
     private var footer: String {
         var parts: [String] = []
         if !live.isEmpty { parts.append("Bids are Bring a Trailer's recorded bids, in US dollars — not sold prices.") }
-        if !classified.isEmpty { parts.append("An asking price is what the seller listed when we saw it, not a sale.") }
+        if !classified.isEmpty || !finds.inserted.isEmpty { parts.append("An asking price is what the seller listed when we saw it, not a sale.") }
         return parts.joined(separator: " ")
     }
 
-    private func openDrill(_ d: ExploreCardDrill) { drill = d }
+    private func openDrill(_ d: ExploreCardDrill) {
+        drill = d
+        engaged(d.item, kind: .press)
+    }
 
     /// The rail: the walk starts again at the picked cabinet (kept on the phone for the next open).
     private func pickCabinet(_ c: Int) {
@@ -674,6 +762,7 @@ struct ExploreFeedView: View {
     private func openWhy(_ item: ExploreFeedItem) {
         let estimate = item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount) }
         why = ExploreWhy(item: item, estimate: estimate, fresh: estimate != nil)
+        engaged(item, kind: .press)
     }
 
     /// The stack's cohort row: close the sheet, then push the cohort page.
@@ -688,9 +777,14 @@ struct ExploreFeedView: View {
     /// A changed filter is kept, reloads the reads and is logged by name (never by value).
     private func applyTuning(_ new: ExploreTuning) {
         let changed = new.changedFields(from: tuning)
-        guard !changed.isEmpty else { return }
+        guard !changed.isEmpty, sameViewer else { return }
+        // Invalidate immediately, before the reload Task runs. A late ordinary
+        // response must never appear under the private-seller chip or vice versa.
+        generation += 1
+        findTask?.cancel()
+        loaded = false
         tuning = new
-        new.save()
+        new.save(viewer: viewer)
         let event = ExploreSignalEvent.makeTune(changed)
         let owner = ExploreSignalLog.captureOwner(viewer: session.viewerId)
         Task { await ExploreSignalLog.shared.append(event, uploadOwner: owner) }
@@ -700,6 +794,7 @@ struct ExploreFeedView: View {
     /// Opens the car's profile when the card has a vehicle; otherwise the card's own listing link (as before).
     private func openProfile(_ item: ExploreFeedItem) {
         if let uuid = item.vehicleId {
+            engaged(item, kind: .openProfile)
             openVehicle = VehicleHeaderRow(id: uuid, year: item.year, make: item.make, model: item.model, trim: nil,
                                            primary_image_url: item.image, city: item.location, state: nil)
         } else if let link = item.link {
@@ -728,9 +823,11 @@ struct ExploreFeedView: View {
         }
         prefs.save()
         recordShown(item)
+        if choice == .more { engaged(item, kind: .choice, choice: choice) }
     }
 
     private func recordShown(_ item: ExploreFeedItem) {
+        guard sameViewer, loaded else { return }
         let before = impressions.records.count
         impressions.record([item])
         if impressions.records.count != before {
@@ -743,7 +840,7 @@ struct ExploreFeedView: View {
         if ExploreFeedPaging.shouldLoadMore(appeared: idx, count: all.count) { Task { await loadMore() } }
         guard idx + 1 < all.count else { return }
         for j in (idx + 1)..<min(idx + 4, all.count) {
-            if let u = NukeImage.thumb(all[j].image, width: 1080) {
+            if let u = CardArtGate.photoURL(all[j].image) {
                 Task(priority: .utility) { _ = await RemoteImageCache.shared.image(u, maxPixel: 1280) }
             }
         }
@@ -751,7 +848,51 @@ struct ExploreFeedView: View {
         CardFaceReads.prefetch(all[(idx + 1)..<min(idx + 21, all.count)].compactMap(\.vehicleId))
     }
 
+    /// One optional, bounded read per load. Actions and scrolling only reuse
+    /// that response, regardless of which arrives first.
+    private func readSuggestions(_ tune: ExploreTuning, generation gen: Int) async {
+        guard !Task.isCancelled, generation == gen, sameViewer, useActivity else { return }
+        let place = tune.place
+        do {
+            // Only the optional pool is restricted to the last three days of arrivals.
+            let board = try await AskBoard.fetch(hours: 72, limit: ExploreFinds.limit,
+                                                 lat: place?.lat, lng: place?.lng, radiusMiles: place?.radius,
+                                                 selection: .leads)
+            guard !Task.isCancelled, generation == gen, sameViewer, useActivity, tune == tuning else { return }
+            finds.receive(board.browseCards)
+            mixSuggestions()
+        } catch {
+            if !Task.isCancelled { NSLog("NukeCapture optional Browse suggestions unavailable") }
+        }
+    }
+
+    private func engaged(_ item: ExploreFeedItem, kind: ExploreSignalEvent.Kind,
+                         choice: ExploreSignalEvent.Choice? = nil) {
+        guard sameViewer, loaded, !reloading, ExploreFinds.canRead(tuning, enabled: useActivity),
+              feed.contains(where: { $0.id == item.id }) else { return }
+        finds.opened(item, kind: kind, choice: choice, now: ServerClock.now())
+        mixSuggestions()
+    }
+
+    private func mixSuggestions() {
+        guard !finds.candidates.isEmpty, !feed.isEmpty else { return }
+        finds.mix(into: &feed, shown: impressions.shownIds, tune: tuning, prefs: prefs, now: ServerClock.now())
+    }
+
+    private func expireSuggestions() {
+        guard finds.nextCheck != nil else { return }
+        finds.expire(in: &feed, shown: impressions.shownIds, now: ServerClock.now(), enabled: useActivity)
+    }
+
+    private func refresh() async {
+        // The scroll can cancel its refresh context as the feed changes. Await the
+        // read independently. load still enforces the active viewer and generation.
+        await Task { await load(bypassCache: true) }.value
+    }
+
     private func load(bypassCache: Bool = false) async {
+        guard sameViewer else { return }
+        findTask?.cancel()
         generation += 1
         let gen = generation
         reloading = true
@@ -766,16 +907,17 @@ struct ExploreFeedView: View {
         // (including fixture pages that fail at offset 40).
         let askTarget = bypassCache ? ExploreFeedPaging.refreshAskPage : ExploreFeedPaging.askPage
         let askFillPages = bypassCache ? ExploreFeedFreshness.refreshAskFillPages : 1
-        async let l = Self.readLive(bypassCache: bypassCache)
-        // The cabinets first (about 0.5 s, beside the live read): the ask read takes the walk's cabinet.
-        let cabs = (try? await CardCabinets.read(hours: ExploreFeedPaging.askHours)) ?? []
+        async let l = Self.readLive(bypassCache: bypassCache, enabled: !tune.ebayPrivate)
+        // Read cabinets beside live auctions. Private seller results have their own cursor.
+        let cabs = tune.ebayPrivate ? [] : (try? await CardCabinets.read(hours: ExploreFeedPaging.askHours)) ?? []
+        guard !Task.isCancelled, gen == generation, sameViewer else { return }
         let start = CardCabinets.start(picked: cabinetPick, in: cabs)
         // A pull-to-refresh asks the board how many asks landed since the newest one this person was shown.
         async let a = Self.readUnseenClassified(tune, shown: shown, cursor: cursor,
                                                 target: askTarget, start: ExploreFeedPaging.AskKey(), fillPages: askFillPages,
                                                 newSince: bypassCache ? cursor : nil, cabinet: start)
         let (lr, ar) = await (l, a)
-        guard !Task.isCancelled, gen == generation else { return }
+        guard !Task.isCancelled, gen == generation, sameViewer else { return }
         let liveRows: [(item: ExploreFeedItem, lot: LiveAuction)]
         switch lr {
         case .success(let rows): liveRows = rows; liveFailure = nil
@@ -821,6 +963,7 @@ struct ExploreFeedView: View {
         #endif
         moreFailure = nil
         morePaused = false
+        finds.beginLoad()
         feed = ExplorePreferences.apply(page.cards, prefs)
         // The first page's faces and foils, asked for before its cards mount (later pages: prefetch(after:)).
         CardFaceReads.prefetch(feed.prefix(20).compactMap(\.vehicleId))
@@ -828,16 +971,20 @@ struct ExploreFeedView: View {
         caughtUp = feed.isEmpty && !hasMore && hadRows && !shown.isEmpty && !liveFailed && !askFailed
         loaded = true
         reloading = false
+        if ExploreFinds.canRead(tune, enabled: useActivity) {
+            findTask = Task(priority: .utility) { await readSuggestions(tune, generation: gen) }
+        }
         // With no visible first-page cards, no card can trigger prefetch. Continue
         // through the same bounded empty-page search used while scrolling.
         if feed.isEmpty && hasMore { await loadMore() }
-        guard !Task.isCancelled, gen == generation else { return }
+        guard !Task.isCancelled, gen == generation, sameViewer else { return }
         if feed.isEmpty && !hasMore && hadRows && !impressions.shownIds.isEmpty && !liveFailed && !askFailed {
             caughtUp = true
         }
         // The projection board only fills in the lots' rails (about 220 KB); the cards don't wait for it.
+        guard !tune.ebayPrivate else { finish = nil; return }
         let board = await FinishBoard.fetch()
-        guard gen == generation else { return }
+        guard !Task.isCancelled, gen == generation, sameViewer else { return }
         estimateClock = ServerClock.now()
         finish = board
     }
@@ -845,7 +992,7 @@ struct ExploreFeedView: View {
     /// The next page: the next slice of unseen lots and the next page of unseen asks, assembled
     /// with the same freshness rule and saved choices, and no card already in the feed.
     private func loadMore() async {
-        guard loaded, !reloading, !loadingMore, hasMore,
+        guard loaded, sameViewer, !reloading, !loadingMore, hasMore,
               !moreFailed || liveShown < liveAll.count || askShown < askAll.count else { return }
         let gen = generation
         loadingMore = true
@@ -872,11 +1019,14 @@ struct ExploreFeedView: View {
             } else if !askExhausted && !moreFailed {
                 switch await Self.readClassified(tune, key: askKey, pageSize: ExploreFeedPaging.askPage, cabinet: cabinet) {
                 case .failure(let error):
-                    guard !Task.isCancelled, gen == generation else { return }
+                    guard !Task.isCancelled, gen == generation, sameViewer else { return }
                     moreFailure = ReadFailure.text(error)
                 case .success(let page):
+                    guard !Task.isCancelled, gen == generation, sameViewer else { return }
                     appendRaw(page.items)
-                    if let cabinet { for item in page.items { cabinetOf[item.id] = cabinet } }
+                    if let cabinet {
+                        for item in page.items { cabinetOf[item.id] = cabinet }
+                    }
                     let progress = ExploreFeedPaging.advance(askKey, read: page.read, asked: page.asked, next: page.next)
                     askKey = progress.key
                     askExhausted = progress.exhausted
@@ -887,15 +1037,16 @@ struct ExploreFeedView: View {
                     nextAsks = Array(askAll.dropFirst(askShown).prefix(ExploreFeedPaging.askPage))
                 }
             }
-            guard !Task.isCancelled, gen == generation else { return }
+            guard !Task.isCancelled, gen == generation, sameViewer else { return }
             liveShown += nextLive.count
             askShown += nextAsks.count
             live += nextLive
             classified += nextAsks
             let fresh = ExploreFeedPaging.nextCards(live: nextLive, classified: nextAsks,
-                                                    existing: Set(feed.map(\.id)), prefs: prefs)
-            feed += fresh
-            if !fresh.isEmpty || !hasMore || (moreFailed && liveShown >= liveAll.count && askShown >= askAll.count) {
+                                                    existing: Set(feed.map(\.id)).subtracting(finds.inserted), prefs: prefs)
+            let additions = finds.excludingSuggestions(fresh, feed: feed)
+            feed += additions
+            if !additions.isEmpty || !hasMore || (moreFailed && liveShown >= liveAll.count && askShown >= askAll.count) {
                 return
             }
         }
@@ -915,8 +1066,9 @@ struct ExploreFeedView: View {
 
     /// Every open lot. Order is applied later by ingest time (ExploreFeedFreshness), not by auction end.
     /// `bypassCache` is true for a pull-to-refresh so the 30-second live-board cache cannot satisfy it.
-    private static func readLive(bypassCache: Bool) async -> Result<[(item: ExploreFeedItem, lot: LiveAuction)], Error> {
+    private static func readLive(bypassCache: Bool, enabled: Bool) async -> Result<[(item: ExploreFeedItem, lot: LiveAuction)], Error> {
         do {
+            guard enabled else { return .success([]) }
             let board = try await LiveBoard.fetch(maxAge: bypassCache ? 0 : 30)
             return .success(board.open(at: Date()).map { (ExploreFeedItem.from($0), $0) })
         } catch { return .failure(error) }
@@ -970,13 +1122,9 @@ struct ExploreFeedView: View {
             let board = try await AskBoard.fetch(hours: ExploreFeedPaging.askHours, sort: .newest, limit: limit,
                                                  offset: key.offset,
                                                  lat: place?.lat, lng: place?.lng, radiusMiles: place?.radius,
-                                                 before: key.before, newSince: newSince, cabinet: cabinet)
-            let asOf = ProfileClock.date(board.as_of)
-            let items = board.rows.map { row -> ExploreFeedItem in
-                var card = ExploreFeedItem.from(row)
-                card.asOf = asOf
-                return card
-            }
+                                                 before: key.before, newSince: newSince, cabinet: cabinet,
+                                                 selection: tune.ebayPrivate ? .ebayPrivate : .ordinary)
+            let items = board.browseCards
             return .success((items, board.rows.count, limit, board.next, board.new_since))
         } catch { return .failure(error) }
     }

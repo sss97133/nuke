@@ -83,6 +83,17 @@ final class CardClaimsLineTests: XCTestCase {
         XCTAssertEqual(CardFace.Stat(label: "Title", value: "Clean", field: "title_status", basis: "record").presentationLabel, "Title")
     }
 
+    func testCornerPreservesTitleAlternativesAndPrivateSellerEvidence() {
+        let title = "Rebuilt, rebuildable & reconstructed"
+        let report = CardFace.Stat(label: "Title", value: title, field: "title_status", basis: "listing")
+        XCTAssertEqual(report.cornerReport, "Title report · " + title)
+        let role = CardFace.Stat(label: "Seller", value: "Private seller", field: "seller_type", basis: "listing")
+        XCTAssertEqual(role.cornerReport, "Seller report · Private")
+        XCTAssertEqual(role.value, "Private seller")
+        XCTAssertEqual(CardFace.zone(of: report), "title")
+        XCTAssertEqual(CardFace.zone(of: role), "seller")
+    }
+
     private func face(stats: String, cylinders: String = "8", seller: String = "\"dealer\"") -> CardFace {
         try! JSONDecoder().decode(CardFace.self, from: Data("""
         {"vehicle_id":"01ae5121-99fb-4e47-8504-5c36c9416c35","frame_key":"house","stats":[\(stats)],

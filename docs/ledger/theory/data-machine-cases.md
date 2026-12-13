@@ -4362,3 +4362,84 @@ identity and the intended asset/person readers for each of these cases:
 The foundation repair is open. This section introduces no schema, writer, identity merge, data correction or release.
 Reconcile the active art design and ingestion lanes before changing their owners. Technical checks alone do not close these
 cases: verify the source-to-consumer activity with the actual records and the intended visibility.
+
+## 22. A model name is a member of several sets (owner, 2026-12-13)
+
+> "a puddle and an ocean are both bodies of water, understanding model nomenclature will resolve a lot of mix up data.
+> its why trucks and c10s and v10s and blazers or pickups suburbans all belong together in some ways but not all."
+> (owner, 2026-12-13)
+
+> "theres name fold for model too models have very complex nomenclature" (owner, 2026-12-13)
+
+### The case
+
+`mv_family_market` holds Chevrolet C10 (2,391 sold), Silverado (1,131), Pickup (1,073), 3100 (979), K5 Blazer (892),
+K10 (705), Suburban (592) and Tahoe (456) as flat siblings, with 673 more sold rows under no family. They share a
+platform and a generation (GM C/K, 1973-87) and differ by series (C = two-wheel drive, K = four-wheel drive, R/V the
+same two renamed for 1987; 10/20/30 the weight class) and by body (pickup, Blazer, Suburban). A fold key that puts a
+name in one family can say only one of those things. `canonical_models` has the same limit: one series, one generation
+and one platform per family row.
+
+### The rule
+
+A model name is not one key in one family. It is a member of several sets on different axes, and the reader picks the
+axis.
+
+| object | what it holds |
+|---|---|
+| `model_groups` | a set on one axis: `platform`, `generation`, `series`, `body`, `line`; a group can span makes (Chevrolet and GMC) and names its platform |
+| `vehicle_decode_rules`, `rule_key = 'model_group_member'` | the membership rule: make, `code` = `group_key`, `year_min`..`year_max`, qualifiers `families`, `name_pattern`, `name_require`, `name_exclude`, `series`, `body`; every rule row is cited |
+| `model_group_members` | the edge: vehicle -> group, with the rule that wrote it and its evidence (`nomenclature` or `name+year`) |
+| `model_group_conflicts` | a car whose rules name two groups on one axis: no edge there, one row here |
+| `model_group_market` | cars, sold and dollars per group; summed during a pass, published when it ends |
+| `model_group_cursor` | where the resolver's pass is: one row per make and family it walks |
+| `model_group_resolve()` | the only writer of the edges, conflicts and market rows; cron `model-group-resolve` |
+| `model_group_rows(axis, platform)` | the reader for map and search |
+
+Drive, weight class, cab, bed, trim, engine and special edition are facts about one vehicle, not sets of names: they
+live in `vehicle_nomenclature`, written by the VIN and SPID lane, and join to the edges on `vehicle_id`. A series group
+(C10, K10) already says the drive and the weight class, so it is a fill source for those two columns, not a second
+group.
+
+Constraints that carry the rule:
+
+- `PRIMARY KEY (vehicle_id, platform_id, axis)` on the edges: a car is in at most one generation, one series and one
+  body of a platform, so a sum over a platform's generations never counts it twice.
+- A rule matches when (family in `families` OR name ~ `name_pattern`) AND name ~ `name_require` AND name !~
+  `name_exclude`, inside its years. Every rule has a year range. A car with no year gets no edge. Unknown is recorded
+  as no edge, never as a guess.
+- Every axis but `platform` is asked only of the platform's members.
+- Two rules that disagree about one car on one axis write no edge and one `model_group_conflicts` row.
+- Per-vehicle facts (`vehicle_nomenclature.series`, `.body_designation`) decide the series and body edges when they
+  exist; the name decides only when they do not.
+- A name that is a trim in one era and a model in another is ruled by year: Silverado and Sierra give a pickup body
+  edge from 1999; before that the name says trim, and body comes from the rest of the title.
+- In the overlap years the token decides, not the year: 1988-91 R/V names, K5 Blazer, Jimmy and Suburban are the
+  1973-87 generation; C/K 1500-3500 names are GMT400.
+
+How the resolver reads (the instance is I/O-bound; one wide regex join over a make's outcomes is not allowed):
+
+- A pass walks `mv_family_outcomes` by its `(brand, family_id)` index: only the families the make's rules name, plus
+  the make's cars with no family. A rule with only a name pattern is asked of those, never of the whole make.
+- One more unit per make: the cars whose `vehicle_nomenclature` decode is in scope. Such a decode, with a series or
+  body a rule of the platform lists, puts the car on the platform by itself (platform edge evidence `nomenclature`):
+  a title that says only "Pickup" or "Custom" does not have to say truck.
+- One call takes the next (make, family) unit, reads its vehicle ids once onto the cursor row, resolves 300 cars at a
+  time with one rule per statement, always does one batch, then stops after its time budget. Position, cars read and
+  cars that got a platform edge stay in `model_group_cursor` per family. Statement limit 30 s; yields to closing
+  auctions.
+- A pass starts once a day, or when a `model_group_member` rule is added or superseded. Edges and conflicts the pass
+  did not see are dropped at its end, in the call that finishes the last unit.
+
+### First case: GM full-size trucks 1947-2006 (platform `gm_ck`)
+
+Generations: Advance Design 1947-55, Task Force 1955-59, C/K 1960-66, 1967-72, 1973-87 (R/V to 1991), GMT400
+1988-2000, GMT800 1999-2006. 1955 rows get no generation edge until a per-vehicle fact says first or second series.
+Kept out: S-10 and S-15, El Camino and Caballero, Trailblazer, medium duty (C40 and up), vans, and bare "Blazer" or
+"Jimmy" from 1983, when the name also means the S-truck.
+
+### Acceptance
+
+- Platform sold count = distinct sold cars with a platform edge; the generation counts sum to no more than it.
+- 30 edges sampled per axis, 0 wrong, before a platform is published; the sample and the reading are in the PR.
+- Family tiles, `mv_family_market` and `canonical_models` are unchanged by a new platform.

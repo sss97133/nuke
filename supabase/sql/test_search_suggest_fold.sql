@@ -23,7 +23,8 @@ CREATE TABLE public.mv_vehicle_name_dictionary (make_l text, model_l text, name_
 CREATE TABLE public.mv_family_market (brand text, family_key text, family text, model_key text, model text, sold bigint, usd bigint);
 CREATE TABLE public.model_name_decodes (brand text, family_key text, model_key text, family text, sub_model text, sub_model_key text);
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), year int, make text, model text, is_public boolean,
-  canonical_vehicle_type text, search_vector tsvector);
+  canonical_vehicle_type text, search_vector tsvector, heat_score numeric, deleted_at timestamptz, listing_kind text);
+CREATE TABLE public.hero_make_heat (make text PRIMARY KEY, total_heat numeric, vehicle_count integer, computed_at timestamptz);
 
 INSERT INTO public.canonical_makes (canonical_name, display_name, aliases, is_active) VALUES
   ('CHEVROLET', 'Chevrolet', '{chevy,chev,Chevy}', true),
@@ -38,7 +39,7 @@ INSERT INTO public.mv_vehicle_name_dictionary VALUES
   ('winnebago', 'revel', 'winnebago revel', 541), ('winton', 'six', 'winton six', 31),
   ('chevrolet', 'camaro', 'chevrolet camaro', 900), ('chevrolet', 'corvette', 'chevrolet corvette', 1100),
   ('chevelle', 'ss', 'chevelle ss', 160), ('cheverolet', 'c10', 'cheverolet c10', 25), ('chevy', 'c10', 'chevy c10', 19),
-  ('mercedes-benz', '280sl', 'mercedes-benz 280sl', 500), ('porsche', '911', 'porsche 911', 700), ('ford', 'f-150', 'ford f-150', 300);
+  ('mercedes-benz', '280sl', 'mercedes-benz 280sl', 500), ('mercedes benz', '280sl', 'mercedes benz 280sl', 55), ('porsche', '911', 'porsche 911', 700), ('ford', 'f-150', 'ford f-150', 300);
 INSERT INTO public.mv_family_market VALUES
   ('Winnebago', 'revel', 'Revel', 'revel', 'Revel', 37, 1), ('Winton', 'six', 'Six', 'six', 'Six', 13, 1),
   ('Porsche', '911', '911', '911', '911', 50, 1), ('Porsche', '911', '911', '911 carrera coupe', '911 Carrera Coupe', 30, 1),
@@ -75,6 +76,21 @@ $before$;
 
 \ir ../migrations/20261213130300_search_suggest_auto_only.sql
 
+-- Before 20261213141100 the make count is the canonical spelling alone.
+DO $before2$
+BEGIN
+  IF (SELECT count FROM public.search_autocomplete('merc', 8) WHERE category = 'make') <> 500 THEN
+    RAISE EXCEPTION 'fixture: Mercedes-Benz 500 expected before the spelling fold';
+  END IF;
+END
+$before2$;
+
+-- canonical_make_labels comes with the readers migration; its other function bodies are not exercised here.
+SET check_function_bodies = off;
+\ir ../migrations/20261213133300_readers_canonical_make_labels.sql
+SET check_function_bodies = on;
+\ir ../migrations/20261213141100_search_suggest_make_count_all_spellings.sql
+
 DO $t$
 DECLARE r record; v_n int; v_txt text;
 BEGIN
@@ -82,7 +98,7 @@ BEGIN
   -- count is the public vehicles under the canonical spelling.
   SELECT count(*), string_agg(label || '=' || count, ',' ORDER BY label) INTO v_n, v_txt
     FROM public.search_autocomplete('chev', 8) WHERE category = 'make';
-  IF v_txt <> 'Chevrolet=2000,Chevron Cars=0' AND v_txt <> 'Chevrolet=2000' THEN RAISE EXCEPTION 'chev makes: %', v_txt; END IF;
+  IF v_txt <> 'Chevrolet=2019' THEN RAISE EXCEPTION 'chev makes: %', v_txt; END IF;
   IF EXISTS (SELECT 1 FROM public.search_autocomplete('Chevy', 8) WHERE category = 'make' AND label <> 'Chevrolet')
      OR NOT EXISTS (SELECT 1 FROM public.search_autocomplete('Chevy', 8) WHERE category = 'make') THEN
     RAISE EXCEPTION 'chevy does not fold to Chevrolet';
@@ -95,6 +111,12 @@ BEGIN
   -- win: a make in non_auto_makes_excluded is not offered, nor its families; Winton stays.
   SELECT string_agg(category || ':' || label, '|' ORDER BY category, label) INTO v_txt FROM public.search_autocomplete('Win', 10);
   IF v_txt IS DISTINCT FROM 'make:Winton|model:Winton Six' THEN RAISE EXCEPTION 'win: %', v_txt; END IF;
+
+  -- merc: one Mercedes-Benz row counting both spellings (500 + 55); chev counts chevrolet + chevy (2000 + 19).
+  SELECT string_agg(label || '=' || count, ',') INTO v_txt FROM public.search_autocomplete('merc', 8) WHERE category = 'make';
+  IF v_txt IS DISTINCT FROM 'Mercedes-Benz=555' THEN RAISE EXCEPTION 'merc: %', v_txt; END IF;
+  SELECT string_agg(label || '=' || count, ',') INTO v_txt FROM public.search_autocomplete('mercedes b', 8) WHERE category = 'make';
+  IF v_txt IS DISTINCT FROM 'Mercedes-Benz=555' THEN RAISE EXCEPTION 'mercedes b: %', v_txt; END IF;
 
   -- 911: the family first with its sales, then the folded sub-model once (two names, 42 sales); a one-sale label is out.
   SELECT string_agg(label || '=' || count || '=' || replace(value, E'\t', '>'), ' | ' ORDER BY count DESC) INTO v_txt

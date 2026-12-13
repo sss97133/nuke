@@ -1,3 +1,4 @@
+import { useNoteLook } from './useFinds';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { usePageTitle } from '../../hooks/usePageTitle';
@@ -538,6 +539,7 @@ export function matchesModelScope(a: LiveAuction, model: string | null): boolean
 
 export default function MarketPulse({ onUnavailable, collection }: { onUnavailable?: React.ReactNode; collection?: React.ReactNode }) {
   usePageTitle('Market');
+  const noteLook = useNoteLook();
   const { data, isLoading, isError, risenIds, refetch, dataUpdatedAt, newBids } = useMarketPulse();
   const share = useHouseShare();
   // A bell for each bid as it lands, off until the viewer turns it on.
@@ -581,6 +583,7 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
   const inspection: LotInspection = params.get('inspect') === 'vehicle' ? 'vehicle' : params.get('inspect') === 'sources' ? 'sources' : 'auction';
   // The inline inspection reads BaT's listing evidence; another house's lot opens its Nuke record.
   const openActivity = (auction: LiveAuction, view: LotInspection) => {
+    if (activityId !== auction.id) noteLook(auction);
     if (auction.house !== BAT_HOUSE) { navigate(`/vehicle/${auction.id}`); return; }
     const next = new URLSearchParams(params);
     if (activityId === auction.id && inspection === view) { next.delete('lot'); next.delete('inspect'); }

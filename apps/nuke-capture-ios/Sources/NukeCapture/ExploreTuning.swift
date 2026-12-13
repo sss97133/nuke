@@ -37,7 +37,14 @@ struct ExploreTuning: Equatable {
     /// Selected source names. Empty means any source. OR within the group.
     var sources: [String] = []
 
+    /// Kept per viewer, outside the older device-wide tuning blob. While on, the
+    /// classified read replaces phase/source, preserving both for a one-tap return.
+    var ebayPrivate = false
+    static let privateLabel = "eBay private sellers"
     static let defaultsKey = "explore.tuning.v1"
+    private static func privateKey(_ viewer: String?) -> String {
+        defaultsKey + ".ebayPrivate." + ExploreFeedImpressions.userKey(viewer)
+    }
     static let radiusRange = 25...500
     static let eraRange = 1900...2026
 
@@ -71,7 +78,7 @@ struct ExploreTuning: Equatable {
     var hasSources: Bool { !sources.isEmpty }
     /// Filters applied here, to rows already read.
     var hasLocalFilters: Bool {
-        hasEra || hasPrice || !makeWords.isEmpty || hasPhases || hasMakes || hasSources
+        hasEra || hasPrice || !makeWords.isEmpty || hasPhases || hasMakes || hasSources || ebayPrivate
     }
     var isActive: Bool { hasHome || hasLocalFilters }
 
@@ -83,11 +90,13 @@ struct ExploreTuning: Equatable {
     }
 
     func matches(_ item: ExploreFeedItem) -> Bool {
-        if hasPhases {
+        if ebayPrivate {
+            guard item.kind == .classified, item.privateEbayAd else { return false }
+        } else if hasPhases {
             let phase: Phase = item.kind == .live ? .live : .classified
             if !phases.contains(phase) { return false }
         }
-        if hasSources {
+        if !ebayPrivate && hasSources {
             if !sources.contains(where: { Self.sameSource($0, item.source) }) { return false }
         }
         if hasMakes {
@@ -136,7 +145,9 @@ struct ExploreTuning: Equatable {
         }
         if priceMin != old.priceMin || priceMax != old.priceMax { out.append("price") }
         if Set(phases) != Set(old.phases) { out.append("phase") }
-        if Set(sources.map(Self.sourceKey)) != Set(old.sources.map(Self.sourceKey)) { out.append("source") }
+        if ebayPrivate != old.ebayPrivate || Set(sources.map(Self.sourceKey)) != Set(old.sources.map(Self.sourceKey)) {
+            out.append("source")
+        }
         return out
     }
 
@@ -195,7 +206,10 @@ struct ExploreTuning: Equatable {
 
     var chips: [ExploreFilterChip] {
         var out: [ExploreFilterChip] = []
-        for phase in Phase.allCases where phases.contains(phase) {
+        if ebayPrivate {
+            out.append(ExploreFilterChip(id: "ebay-private", group: .ebayPrivate, title: Self.privateLabel))
+        }
+        for phase in Phase.allCases where !ebayPrivate && phases.contains(phase) {
             out.append(ExploreFilterChip(id: "phase:\(phase.rawValue)", group: .phase, title: phase.label))
         }
         for name in makes {
@@ -215,7 +229,7 @@ struct ExploreTuning: Equatable {
             let title = [homeLabel, "\(radiusMiles) mi"].compactMap { $0 }.joined(separator: " · ")
             out.append(ExploreFilterChip(id: "place", group: .place, title: title.isEmpty ? "Nearby" : title))
         }
-        for name in sources {
+        for name in sources where !ebayPrivate {
             out.append(ExploreFilterChip(id: "source:\(Self.sourceKey(name))", group: .source, title: name, sourceName: name))
         }
         return out
@@ -223,6 +237,7 @@ struct ExploreTuning: Equatable {
 
     mutating func removing(_ chip: ExploreFilterChip) {
         switch chip.group {
+        case .ebayPrivate: ebayPrivate = false
         case .phase:
             let raw = chip.id.split(separator: ":").last.map(String.init)
             phases.removeAll { $0.rawValue == raw }
@@ -281,7 +296,7 @@ struct ExploreTuning: Equatable {
         sourceKey(a) == sourceKey(b)
     }
 
-    static func load(defaults: UserDefaults = .standard) -> ExploreTuning {
+    static func load(defaults: UserDefaults = .standard, viewer: String? = nil) -> ExploreTuning {
         #if DEBUG
         // A fixture launch is a fresh room: tuning saved by an earlier launch in the same install
         // (a person's, or an earlier UI test's — the tuning sheet's Live phase, say) must not
@@ -289,21 +304,22 @@ struct ExploreTuning: Equatable {
         // only fixture car was an ask. Tuning changed inside the launch still saves and applies;
         // the next fixture launch simply starts unfiltered again, like the signal log's
         // in-memory queue (ExploreSignals).
-        if FixtureBackend.isActive { return ExploreTuning() }
+        if FixtureBackend.isActive && defaults === UserDefaults.standard { return ExploreTuning() }
         #endif
-        guard let data = defaults.data(forKey: defaultsKey),
-              let t = try? JSONDecoder().decode(ExploreTuning.self, from: data) else { return ExploreTuning() }
+        var t = defaults.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? Self()
+        t.ebayPrivate = defaults.bool(forKey: privateKey(viewer))
         return t
     }
 
-    func save(defaults: UserDefaults = .standard) {
+    func save(defaults: UserDefaults = .standard, viewer: String? = nil) {
+        defaults.set(ebayPrivate, forKey: Self.privateKey(viewer))
         if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.defaultsKey) }
     }
 }
 
 /// One removable chip in the filter bar. Logos are looked up from the existing make and source tables.
 struct ExploreFilterChip: Identifiable, Equatable {
-    enum Group: Equatable { case phase, make, words, era, price, place, source }
+    enum Group: Equatable { case phase, make, words, era, price, place, source, ebayPrivate }
     let id: String
     let group: Group
     let title: String

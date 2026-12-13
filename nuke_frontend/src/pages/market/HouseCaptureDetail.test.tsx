@@ -24,7 +24,7 @@ it('opens both denominators on a phone without an extra read and keeps zero dist
     const dialog = document.querySelector<HTMLDialogElement>('.house-proof')!;
     dialog.showModal = vi.fn();
     dialog.close = vi.fn();
-    expect(el.textContent).toContain('Coverage · 2 houses');
+    expect(el.textContent).toContain('Map coverage');
     el.querySelector('button')!.click();
     expect(dialog.showModal).toHaveBeenCalledOnce();
     const [first, second] = dialog.querySelectorAll('section');

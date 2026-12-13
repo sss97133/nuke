@@ -25,6 +25,7 @@ import { RecentlyViewed } from './RecentlyViewed';
 import { ReturnVisitBanner } from './ReturnVisitBanner';
 import { HeroPanel, type HeroDimension, type HeroFilter } from './HeroPanel';
 import { DEFAULT_FILTERS } from '../../lib/filterPersistence';
+import MarketFinds from '../../pages/market/MarketFinds';
 import { useInterests } from '../../hooks/useInterests';
 import { useViewHistory } from '../../hooks/useViewHistory';
 import { useIsMobile } from '../../hooks/useIsMobile';
@@ -366,6 +367,8 @@ export default function FeedPage() {
           onFilter={handleHeroFilter}
           onClose={() => setActiveHeroPanel(null)}
         />
+
+        {!hasActiveFilters && !searchText && <MarketFinds feedGrid={viewMode === 'grid' && sortBy === 'newest' && !activeHeroPanel} />}
 
         {/* Return visit banner — personalized "what's new since last visit" */}
         <ReturnVisitBanner

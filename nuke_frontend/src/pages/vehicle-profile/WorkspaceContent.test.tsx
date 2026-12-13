@@ -12,6 +12,9 @@ vi.mock('../../components/vehicle/VehicleCommentsCard', () => ({
 vi.mock('./FinancialReceiptRecords', () => ({ ProfileReceiptRecords: () => <section data-testid="receipt-pages">Work &amp; parts</section> }));
 vi.mock('./VehicleWorkingConcepts', () => ({ default: (props: unknown) => { fixture.concepts(props); return null; } }));
 vi.mock('./WorkMemorySection', () => ({ default: () => null }));
+// These lazy job readers use their own auth context and have separate reader tests.
+vi.mock('../jobs/VehicleWorkCard', () => ({ default: () => null }));
+vi.mock('../jobs/InspectionCallout', () => ({ default: () => null }));
 vi.mock('./LaborAppraisal', () => ({ LaborAppraisal: () => null }));
 vi.mock('./documentMode', () => ({ PrintRecordButton: () => null, useDocumentMode: () => false }));
 vi.mock('./VehicleDossierPanel', () => ({ default: () => <div data-testid="specifications">Retained specifications</div> }));
@@ -153,6 +156,17 @@ it('waits for authentication resolution before mounting the gallery source reade
   expect(fixture.gallery).not.toHaveBeenCalled();
   expect(fixture.findings.mock.calls.at(-1)?.[0].read).toBeNull();
 });
+it('links the attributed Cars & Bids lot once and drops the link on a mixed read', async () => {
+  await mount();
+  const carsBidsUrl = 'https://carsandbids.com/auctions/AbCd1234/2001-coupe';
+  const read = { vehicleId: 'offline-subject', filterKey: 'null', shown: 3, partial: false };
+  await act(async () => fixture.gallery.mock.calls.at(-1)![0].onReadCount({ ...read, carsBidsUrl }));
+  expect(host.querySelectorAll('.gallery-header .gallery-auction-source')).toHaveLength(1);
+  expect(host.querySelector('.gallery-auction-source')?.getAttribute('href')).toBe(carsBidsUrl);
+  await act(async () => fixture.gallery.mock.calls.at(-1)![0].onReadCount(read));
+  expect(host.querySelector('.gallery-auction-source')).toBeNull();
+});
+
 it('keeps failed gallery reads distinct from zero and replaces them after retry', async () => {
   await mount();
   const count = () => host.querySelector('.gallery-header .widget__count')?.textContent;

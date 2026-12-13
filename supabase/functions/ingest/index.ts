@@ -29,6 +29,7 @@ import { writeObservation } from "../_shared/observationWriter.ts";
 import { insertMissingVehicleImages } from "../_shared/vehicleImageWrite.ts";
 import { applyCraigslistImagePlan, planCraigslistImages } from "../_shared/craigslistImages.ts";
 import { landCraigslistBlip, modelFromText, type ModelCitation } from "./craigslistBlip.ts";
+import { listingReview } from "../_shared/listingReview.ts";
 import { type CraigslistCapture, pickCapture } from "../_shared/craigslistAttributes.ts";
 import { type CaptureLanding, landCraigslistCapture, ledgerFields } from "./craigslistCapture.ts";
 import { vinMakeConflict } from "./vinGate.ts";
@@ -1304,6 +1305,13 @@ function normalizeLocation(loc: unknown): string | null {
 }
 
 async function ingestOne(input: IngestInput, userId: string | null): Promise<IngestResult> {
+  // Keep the accepted extractor response available if a subsequent write fails.
+  // Never synthesize a landing receipt for an interrupted operation.
+  let capture: CraigslistCapture | null = null;
+  let captureDescription: string | null = null;
+  let review: ReturnType<typeof listingReview> | undefined;
+  const captureAnswer = (landing?: CaptureLanding | null) =>
+    capture ? { listing_capture: { ...ledgerFields(capture, landing), review } } : {};
   try {
     const ccPin = input.cc_snapshot === undefined ? undefined : ccSnapshotPin(input.cc_snapshot);
     if (ccPin && (Object.keys(input).some(k => !['url', 'cc_snapshot'].includes(k))
@@ -1444,11 +1452,6 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     }
 
     // Auto-enrich: call the platform's extractor to get full listing data
-    let capture: CraigslistCapture | null = null;
-    // Keep source prose beside its capture, separately from caller notes or retained vehicle text.
-    let captureDescription: string | null = null;
-    const captureAnswer = (): { listing_capture?: Record<string, unknown> } =>
-      capture ? { listing_capture: ledgerFields(capture) } : {};
     let enrichmentSucceeded = false;
     let enrichmentSkipped = false;
     let ccNonCar: Record<string, unknown> | undefined;
@@ -1531,6 +1534,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
         if (!input.seller_name && enriched.seller_name) input.seller_name = enriched.seller_name;
         if (enriched.capture) {
           capture = enriched.capture;
+          review = listingReview(enriched.description, enriched.image_urls);
           captureDescription = typeof enriched.description === "string" && enriched.description.trim()
             ? enriched.description : null;
         }
@@ -2095,13 +2099,14 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       ...(gatewayReceipt ? { gateway_receipt: gatewayReceipt } : {}),
       ...(dealerReceipt ? { dealer_receipt: dealerReceipt } : {}),
       ...(ccReceipt ? { collecting_cars_receipt: ccReceipt } : {}),
-      ...(capture ? { listing_capture: ledgerFields(capture, landing) } : {}),
+      ...captureAnswer(landing),
       ...(cardLanding ? { card_landing: { event: cardLanding.listing_event.action, place: cardLanding.place } } : {}),
     };
   } catch (err: any) {
     return {
       status: "error",
-      error: err.message,
+      error: err?.message ?? String(err),
+      ...captureAnswer(),
     };
   }
 }

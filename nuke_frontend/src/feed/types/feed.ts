@@ -71,6 +71,8 @@ export interface FeedVehicle {
   // Source & provenance
   discovery_url?: string | null;
   discovery_source?: string | null;
+  /** The venue the row came from (bringatrailer, ebay-motors, ...); the key popup_source_intel counts by. */
+  platform_source?: string | null;
   profile_origin?: string | null;
   origin_organization_id?: string | null;
 

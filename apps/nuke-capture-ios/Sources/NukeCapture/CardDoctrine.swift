@@ -56,6 +56,21 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
         ]
     }
 
+    /// The panel must expand the exact row that was visible, including the
+    /// separate clocks for the discussion and the page. A zero needs a read.
+    func evidence(for id: UUID?) -> String? {
+        guard id == vehicleId, !isEmpty else { return nil }
+        var lines = cells.filter { $0.value != "–" }.map { "\($0.value) \($0.label.lowercased())" }
+        if let thread = ProfileClock.date(threadReadAt) {
+            lines.append("Discussion · " + thread.formatted(date: .abbreviated, time: .shortened))
+        }
+        if let page = ProfileClock.date(pageReadAt) {
+            lines.append("Page · " + page.formatted(date: .abbreviated, time: .shortened))
+        }
+        if let basis = NukeDisplay.text(pageBasis) { lines.append(basis) }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
     struct Cell: Equatable, Identifiable {
         let key: String, label: String, value: String, sub: String?
         var id: String { key }
@@ -412,10 +427,16 @@ struct CardCohort: Decodable, Equatable, Sendable {
     let cabinetLabel: String
     let dressTier: String
     let pointsTotal: Int?
+    struct Point: Decodable, Equatable, Sendable {
+        let key: String?
+        enum CodingKeys: String, CodingKey { case key = "case" }
+    }
+    var points: [String: Point]? = nil
+    var asOf: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case vehicleId = "vehicle_id", cohortKey = "cohort_key", cohortLabel = "cohort_label", cabinet
-        case cabinetLabel = "cabinet_label", dressTier = "dress_tier", pointsTotal = "points_total"
+        case asOf = "as_of", points, cabinetLabel = "cabinet_label", dressTier = "dress_tier", pointsTotal = "points_total"
     }
 }
 

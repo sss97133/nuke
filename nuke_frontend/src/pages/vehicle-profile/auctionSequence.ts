@@ -209,6 +209,13 @@ export function isBatHosted(im: ImageStampRow): boolean {
   return /bat/i.test(im.source ?? '') || nativeBatUrl(im.source_url) !== null;
 }
 
+/** Evidence and photo detail only have the source flag. An import's stored
+ * taken_at cannot establish a capture day or contribute to a camera count. */
+export function imageCaptureTime(image?: ImageStampRow | null): string | null {
+  if (!image?.taken_at || isBatHosted(image) || !Number.isFinite(Date.parse(image.taken_at))) return null;
+  return image.taken_at;
+}
+
 export interface SequenceInput {
   comments: AuctionCommentRow[];
   auctionEvents: AuctionEventRow[];
