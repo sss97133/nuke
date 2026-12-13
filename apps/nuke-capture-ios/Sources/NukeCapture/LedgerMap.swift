@@ -717,6 +717,8 @@ struct ShareMoversRead: Equatable {
     var families: Int = 0
     var significant: Int = 0
     var sources: UpcomingSources? = nil
+    /// The per-window sales floor the reader tested (its min_sales), for the empty side's sentence.
+    var minSales: Int? = nil
     var brandMoves: [String: MoveTuple] = [:]
     var familyMoves: [String: MoveTuple] = [:]
     let gaining: [ShareMover]
@@ -832,6 +834,7 @@ struct ShareMoversRead: Equatable {
             families: families,
             significant: significant,
             sources: sources,
+            minSales: num(obj["min_sales"]).map { Int($0.rounded()) },
             brandMoves: parseMoves(obj["brand_moves"], isFamily: false),
             familyMoves: parseMoves(obj["family_moves"], isFamily: true),
             gaining: g,
@@ -2170,6 +2173,15 @@ enum LedgerMap {
         await VehicleIdentityMark.resolve(brand: brand, family: family, year: year, eraId: eraId)
     }
 
+    private struct WebMoverParams: Encodable { let p_limit = 5 }
+    /// The 12-month movers exactly as the web's list reads them (FamilyMovers.tsx readShareMovers('1y'): p_limit 5, the
+    /// reader's own floor and horizon).
+    static func shareMovers12m() async -> ShareMoversRead? {
+        guard let res = try? await SupabaseService.client.rpc("treemap_family_share_movers", params: WebMoverParams()).execute()
+        else { return nil }
+        return ShareMoversRead.parse(res.data)
+    }
+
     static func shareMovers(horizon: MoverHorizon) async throws -> ShareMoversRead? {
         let res = try await SupabaseService.client
             .rpc("treemap_family_share_movers", params: ShareMoverParams(p_limit: 5, p_min_sales: horizon.gateMinSales, p_horizon: horizon.rawValue))
@@ -2269,7 +2281,15 @@ struct LedgerMapView: View {
     @State private var basis: LedgerMapScale.MapBasis = .ledger
     @State private var brandViewMode: LedgerMapScale.BrandViewMode = .families
     @State private var presentation: LedgerBrowsePresentation = .map
-    @State private var comparisonEnabled = false
+    /// The market line's range (MarketLine.swift). It zooms the line; under 1Y the tiles read plain counts, from 1Y the
+    /// tile color is the like-for-like 12-month move (the web's map, #4727/#4737). Nothing compares two chosen windows.
+    @State private var range: MarketRange = .y1
+    /// The 12-month lists of families outpacing and trailing the market (the web's "Compare sales activity" at 1Y+).
+    @State private var movers: ShareMoversRead?
+    @State private var moversFailed = false
+    @State private var moverRetry = 0
+    /// Where the market line ends: a drag that starts on the line reads a day, it never swipes back.
+    @State private var lineBottom: CGFloat = 0
 
     @State private var nodes: [LedgerNode] = []
     @State private var brandNodesCache: [LedgerNode] = []
@@ -2302,14 +2322,6 @@ struct LedgerMapView: View {
     @State private var identityMarks: [VehicleIdentityMark] = []
     @State private var inspectedIdentityMark: VehicleIdentityMark?
 
-    @State private var moverHorizon: MoverHorizon = .y1
-    @State private var baselineHorizon: BaselineHorizon = .prior
-    @State private var movers: ShareMoversRead?
-    @State private var baselineMovers: ShareMoversRead?
-    @State private var moversLoading = false
-    @State private var moversFailed = false
-    @State private var moverRetry = 0
-    @State private var showRelativityInfo = false
 
     @State private var loading = true
     @State private var failed = false
@@ -2321,7 +2333,7 @@ struct LedgerMapView: View {
                          model: selectedModel, facetLabel: selectedFacetLabel, year: selectedYear, era: selectedEra)
     }
     private var level: Level { browsePath.level }
-    private var mapComparisonEnabled: Bool { comparisonEnabled && moverHorizon == .y1 && baselineHorizon == .prior }
+    private var mapComparisonEnabled: Bool { !range.isShort }
     private var mapBasis: LedgerMapScale.MapBasis { mapComparisonEnabled ? basis : .ledger }
 
     private var pathKey: String {
@@ -2332,54 +2344,8 @@ struct LedgerMapView: View {
         [selectedMake ?? "", selectedFamilyName ?? selectedFamilyKey ?? "", selectedModel ?? "", selectedYear.map(String.init) ?? "", selectedEra ?? ""].joined(separator: "|")
     }
 
-    private var moverTaskKey: String {
-        "\(comparisonEnabled)|\(moverHorizon.rawValue)|\(baselineHorizon.rawValue)|\(moverRetry)"
-    }
-
-    private var activeMovers: ShareMoversRead? {
-        guard let m = movers else { return nil }
-        if baselineHorizon == .prior || baselineHorizon.moverHorizon == moverHorizon {
-            return m
-        }
-        guard let bm = baselineMovers else { return m }
-        return ShareMoversRead.combine(target: m, baseline: bm, targetHorizon: moverHorizon)
-    }
-
-    private var isCustomHorizonOverlay: Bool {
-        moverHorizon != .y1 || baselineHorizon != .prior
-    }
-
-    /// Overlays active `moverHorizon` / `baselineHorizon` counts onto a node (`applyMoverHorizon` in `HomePage.tsx`).
-    private func applyHorizonOverlay(_ node: LedgerNode) -> LedgerNode {
-        guard comparisonEnabled, isCustomHorizonOverlay, let am = activeMovers else { return node }
-        var copy = node
-        if level == .brands {
-            if let tuple = am.brandMoves[node.name] {
-                copy.sold_12m = tuple.sold12m
-                copy.sold_prior_12m = tuple.soldPrior12m
-                copy.usd_12m = tuple.usd12m
-                copy.usd_prior_12m = tuple.usdPrior12m
-            }
-        } else if level == .families, let make = selectedMake, let fk = node.familyKey {
-            if let tuple = am.familyMoves["\(make)::\(fk)"] ?? am.familyMoves["\(make)|\(fk)"] {
-                copy.sold_12m = tuple.sold12m
-                copy.sold_prior_12m = tuple.soldPrior12m
-                copy.usd_12m = tuple.usd12m
-                copy.usd_prior_12m = tuple.usdPrior12m
-            }
-        }
-        return copy
-    }
-
     private var baseline: LedgerMapScale.Baseline? {
-        if isCustomHorizonOverlay, let am = activeMovers, am.marketSold > 0, am.marketPrior > 0 {
-            return LedgerMapScale.Baseline(
-                sold: am.marketSold,
-                prior: am.marketPrior,
-                move: am.marketMove
-            )
-        }
-        return LedgerMapScale.batBaseline(brandNodesCache.isEmpty ? nodes : brandNodesCache)
+        LedgerMapScale.batBaseline(brandNodesCache.isEmpty ? nodes : brandNodesCache)
     }
 
     @State private var showDetails = false
@@ -2387,7 +2353,15 @@ struct LedgerMapView: View {
     var body: some View {
         // One bar: the path and its measure sit in the navigation bar's title slot, the view and refine controls
         // beside search, so the map starts right under the bar and runs to the bottom edge.
-        mainContent
+        VStack(spacing: 6) {
+            // The market line over the map (web: HomePage.tsx MarketLine): the drill's scope, the range zooms it.
+            if showsMarketLine {
+                MarketLineView(brand: selectedMake, familyKey: selectedMake != nil ? selectedFamilyKey : nil,
+                               scopeLabel: marketLineScopeLabel, range: $range)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("ledger.screen")).maxY } action: { lineBottom = $0 }
+            }
+            mainContent
+        }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.horizontal, 6)
             .padding(.top, 2)
@@ -2397,15 +2371,18 @@ struct LedgerMapView: View {
         .animation(.easeOut(duration: 0.15), value: backSwipeTranslation == 0)
         // Back by a swipe from the leading edge. A drag, not an overlay strip: a strip took the taps meant for the
         // leftmost cells (356 and 550 in Porsche did nothing), so only a drag that starts in the first 24 pt counts.
-        .simultaneousGesture(DragGesture(minimumDistance: 14)
-            .updating($backSwipeTranslation) { value, state, _ in
-                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24 else { return }
+        .coordinateSpace(.named("ledger.screen"))
+        .simultaneousGesture(DragGesture(minimumDistance: 14, coordinateSpace: .named("ledger.screen"))
+            .updating($backSwipeTranslation) { [lineBottom, showsMarketLine] value, state, _ in
+                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24,
+                      !(showsMarketLine && value.startLocation.y < lineBottom) else { return }
                 if value.translation.width > 0 && abs(value.translation.height) < value.translation.width * 0.6 {
                     state = value.translation.width
                 }
             }
             .onEnded { value in
-                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24 else { return }
+                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24,
+                      !(showsMarketLine && value.startLocation.y < lineBottom) else { return }
                 let width = value.translation.width
                 guard width > 24, abs(value.translation.height) < width * 0.6,
                       width > 72 || value.predictedEndTranslation.width > 150 else { return }
@@ -2443,29 +2420,12 @@ struct LedgerMapView: View {
                 receipt = await LedgerMap.refreshReceipt()
             }
         }
-        .task(id: moverTaskKey) {
-            let requestedTask = moverTaskKey
-            guard comparisonEnabled else { moversLoading = false; return }
-            moversLoading = true
+        .task(id: "\(showDetails && level == .brands && mapComparisonEnabled)|\(moverRetry)") {
+            guard showDetails, level == .brands, mapComparisonEnabled, movers == nil else { return }
             moversFailed = false
-            movers = nil
-            baselineMovers = nil
-            defer { if requestedTask == moverTaskKey && !Task.isCancelled { moversLoading = false } }
-            let horizon = moverHorizon
-            let baseH = baselineHorizon.moverHorizon
-            do {
-                async let targetTask = LedgerMap.shareMovers(horizon: horizon)
-                async let baseTask: ShareMoversRead? = (baseH != nil && baseH != horizon)
-                    ? LedgerMap.shareMovers(horizon: baseH!)
-                    : nil
-                let (tRes, bRes) = try await (targetTask, baseTask)
-                guard requestedTask == moverTaskKey, !Task.isCancelled else { return }
-                movers = tRes
-                baselineMovers = bRes
-            } catch {
-                guard requestedTask == moverTaskKey, !Task.isCancelled else { return }
-                moversFailed = true
-            }
+            let read = await LedgerMap.shareMovers12m()
+            guard !Task.isCancelled else { return }
+            if let read { movers = read } else { moversFailed = true }
         }
         .sheet(item: $inspectedNode) { node in
             nodeSheet(node)
@@ -2479,9 +2439,11 @@ struct LedgerMapView: View {
         #if DEBUG
         // Screenshot loop, DEBUG only: NUKE_DEBUG_LEDGER_MAKE=Chevrolet opens that make; add
         // NUKE_DEBUG_LEDGER_FAMILY=<family_key> (+ _FAMILY_NAME), NUKE_DEBUG_LEDGER_MODEL=<model> and
-        // NUKE_DEBUG_LEDGER_YEAR=<yyyy> to open deeper; NUKE_DEBUG_LEDGER_DETAILS=1 opens the details sheet.
+        // NUKE_DEBUG_LEDGER_YEAR=<yyyy> to open deeper; NUKE_DEBUG_LEDGER_DETAILS=1 opens the details sheet;
+        // NUKE_DEBUG_LEDGER_RANGE=1w|1m|3m|1y|5y|all sets the market line's range.
         .onAppear {
             let env = ProcessInfo.processInfo.environment
+            if let r = env["NUKE_DEBUG_LEDGER_RANGE"].flatMap(MarketRange.init(rawValue:)) { range = r }
             guard let make = env["NUKE_DEBUG_LEDGER_MAKE"], !make.isEmpty, selectedMake == nil else {
                 if env["NUKE_DEBUG_LEDGER_DETAILS"] == "1" { showDetails = true }
                 return
@@ -2549,6 +2511,14 @@ struct LedgerMapView: View {
                 }
             }
         }
+    }
+
+    /// The line reads the cohort the map shows (all makes, a make, a make's family); not over the chart or the sale records.
+    private var showsMarketLine: Bool { presentation != .chart && level != .vehicles }
+
+    private var marketLineScopeLabel: String {
+        guard let make = selectedMake else { return "All makes" }
+        return [make, selectedFamilyName].compactMap { $0 }.joined(separator: " ")
     }
 
     /// The market's root draws as one canvas you pinch and roll once the make × family map is in; below the root
@@ -2658,22 +2628,14 @@ struct LedgerMapView: View {
                         quickSwitchPills
                     }
                     .disabled(loading)
-                    if level == .brands || level == .families {
+                    if (level == .brands || level == .families) && mapComparisonEnabled {
                         VStack(alignment: .leading, spacing: 8) {
-                            Toggle("Compare sales activity", isOn: $comparisonEnabled).font(.headline)
-                            if comparisonEnabled {
-                                Text("Shows how the number of sales changed against the 12 months before, not whether prices went up. Based on the sales we track, not every sale.")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                                Text(comparisonScopeText).font(.caption).foregroundStyle(.secondary)
-                                segmentedPill(options: LedgerMapScale.MapBasis.allCases, selection: $basis, label: \.label)
-                                    .disabled(!mapComparisonEnabled)
-                                if !mapComparisonEnabled {
-                                    Text("Custom date ranges are shown in the list below. The map keeps showing all sales.")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                if mapComparisonEnabled, level == .brands { mapCalloutsBar }
-                                relativityMoversCard
-                            }
+                            Text("Sales activity, 12 months").font(.headline)
+                            Text("Tile color shows how the number of sales changed against the 12 months before, not whether prices went up. Based on the sales we track, not every sale.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Text(comparisonScopeText).font(.caption).foregroundStyle(.secondary)
+                            segmentedPill(options: LedgerMapScale.MapBasis.allCases, selection: $basis, label: \.label)
+                            if level == .brands { mapCalloutsBar; marketMoversLists }
                         }
                     }
                     if level == .brands, let houses = receipt?.populations?.by_house, !houses.isEmpty {
@@ -2693,7 +2655,6 @@ struct LedgerMapView: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .sheet(isPresented: $showRelativityInfo) { relativityInfoSheet }
     }
 
     private var headerTitle: String {
@@ -3356,14 +3317,10 @@ struct LedgerMapView: View {
             }
             return nodes
         }()
-        if level == .brands {
-            return baseNodes.map { applyHorizonOverlay($0) }
-        }
         if level == .families {
-            let overlaid = baseNodes.map { applyHorizonOverlay($0) }
             return VehicleFacetClassifier.consolidateBrandPickupFamilies(
                 make: selectedMake,
-                families: overlaid,
+                families: baseNodes,
                 groupPickups: groupBrandPickups
             )
         }
@@ -3694,21 +3651,14 @@ struct LedgerMapView: View {
                  ? "Confirmed sales grouped within this selection · all held venues and years\(clock)."
                  : mapComparisonEnabled
                  ? "Color: change in sales, last 12 months against the 12 before\(baseText), not price or appreciation. Size: \(mapBasis == .bat12 ? "measured dollars, selected comparison window" : "confirmed-sale dollars across all held venues and years")\(clock)."
-                 : "Neutral color. Size: confirmed-sale dollars across all held venues and years; labels show recorded sales. \(clock)")
+                 : "No color under 1Y: the line above reads the range. Size: confirmed-sale dollars across all held venues and years; labels show recorded sales. \(clock)")
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundStyle(.secondary)
         }
     }
 
     private var comparisonScopeText: String {
-        let scope: String
-        switch moverHorizon {
-        case .y1: scope = "The 12-month comparison uses Bring a Trailer, Mecum and Bonhams, the houses held in full in both years. Other houses remain in the all-sales ledger."
-        case .upcoming: scope = "Upcoming mixes live Bring a Trailer lots, scheduled auctions and captured classifieds against prior sales. It measures supply activity, not completed sales alone."
-        case .d1: scope = "The 24-hour reader may combine completed auction outcomes and active classified captures, or fall back to dated family sale records. It is not a pure completed-sales measure."
-        default: scope = "This horizon uses dated confirmed family sale records retained across sources. Capture coverage and sale-date availability differ by source."
-        }
-        return scope + (baselineHorizon == .prior ? "" : " A custom baseline can use a different source cohort; compare the declared windows as activity rates.")
+        "The 12-month comparison uses Bring a Trailer, Mecum and Bonhams, the houses held in full in both years. Other houses remain in the all-sales ledger."
     }
 
     private func venueMixBar(_ rows: [LedgerRefreshReceipt.HouseRow]) -> some View {
@@ -3745,164 +3695,41 @@ struct LedgerMapView: View {
         }
     }
 
-    // MARK: - Relativity & Horizon Movers Card
+    // MARK: - Market Movers (FamilyMovers.tsx with controls off)
 
-    private var relativityMoversCard: some View {
-        let displayMovers = activeMovers
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Button {
-                            showRelativityInfo = true
-                        } label: {
-                            Label("Relativity", systemImage: "info.circle").font(.subheadline.weight(.semibold))
-                        }
-                        .buttonStyle(.glass)
-                        .accessibilityIdentifier("ledger.relativity-info")
-                        Text(moverHorizon == .upcoming ? "Upcoming vs recent supply" : "What moved against the market")
-                            .font(.system(.footnote, design: .monospaced).weight(.semibold))
-                    }
-                    if let m = displayMovers {
-                        let mPct = LedgerMapScale.pct(m.marketMove)
-                        let vsLabel = baselineHorizon == .prior ? moverHorizon.windowText : "\(moverHorizon.label) vs \(baselineHorizon.label)"
-                        Text("\(vsLabel) · \(m.marketPrior.formatted()) → \(m.marketSold.formatted()) (\(mPct))")
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
+    /// Families whose 12-month sales ran ahead of or fell behind the market past the reader's noise test, each a way into
+    /// its family. Shown from 1Y, as on the web; no window dial, no baseline picker, no par strip.
+    @ViewBuilder private var marketMoversLists: some View {
+        if let m = movers {
+            VStack(alignment: .leading, spacing: 10) {
+                moverSide(title: "OUTPACING THE MARKET", rows: m.gaining, up: true, read: m)
+                moverSide(title: "TRAILING THE MARKET", rows: m.losing, up: false, read: m)
             }
-
-            // 8-step Horizon Dial + VS Baseline Selector (#1817)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(MoverHorizon.allCases) { h in
-                        let active = moverHorizon == h
-                        Button {
-                            moverHorizon = h
-                        } label: {
-                            Text(h.label)
-                                .font(.system(.caption2, design: .monospaced, weight: active ? .bold : .regular))
-                                .foregroundStyle(active ? Color(.systemBackground) : .primary)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(active ? Color.primary : Color(.tertiarySystemFill), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    Text("VS")
-                        .font(.system(.caption2, design: .monospaced, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .padding(.trailing, 2)
-                    ForEach(BaselineHorizon.allCases) { bh in
-                        let active = baselineHorizon == bh
-                        let disabled = bh.moverHorizon == moverHorizon
-                        Button {
-                            guard !disabled else { return }
-                            baselineHorizon = bh
-                        } label: {
-                            Text(bh.label)
-                                .font(.system(.caption2, design: .monospaced, weight: active ? .bold : .regular))
-                                .foregroundStyle(disabled ? Color.secondary.opacity(0.45) : (active ? Color(.systemBackground) : Color.secondary))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(active ? Color.primary.opacity(0.85) : Color(.tertiarySystemFill), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(disabled)
-                    }
-                }
-            }
-
-            if moversLoading && displayMovers == nil {
-                ProgressView()
-                    .frame(maxWidth: .infinity, minHeight: 80)
-            } else if moversFailed && displayMovers == nil {
-                NukeLoadFailed { moverRetry += 1 }
-                    .frame(maxWidth: .infinity, minHeight: 160)
-            } else if let m = displayMovers {
-                if m.gaining.isEmpty && m.losing.isEmpty {
-                    Text("No family moved clearly beyond random variation in this window.")
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                } else {
-                    if !m.gaining.isEmpty {
-                        moverColumn(
-                            title: moverHorizon == .upcoming ? "COMING UP MORE" : "SELLING MORE",
-                            rows: m.gaining,
-                            up: true
-                        )
-                    }
-                    if !m.losing.isEmpty {
-                        moverColumn(
-                            title: moverHorizon == .upcoming ? "COMING UP LESS" : "SELLING LESS",
-                            rows: m.losing,
-                            up: false
-                        )
-                    }
-                }
-            }
+        } else if moversFailed {
+            NukeLoadFailed { moverRetry += 1 }.frame(maxWidth: .infinity, minHeight: 120)
+        } else {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 60)
         }
-        .padding(12)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private var relativityInfoSheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    EvidenceSheetHeader(eyebrow: "Sales activity", title: "Change in market share",
-                                        detail: "Relativity shows whether a make or model family gained or lost a share of recorded sales during the selected period.")
-                    Text(comparisonScopeText).font(.subheadline).foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Comparison period").font(.headline)
-                        Text("Prior compares the selected period with the immediately preceding period of equal length. For a baseline from one day to five years, the comparison uses the daily sales rate in each period.")
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Upcoming supply").font(.headline)
-                        Text("Live auctions, scheduled lots and classified listings are compared with the last 30 days of completed sales across all venues.")
-                    }
-                    DisclosureGroup("Calculation and confidence") {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Divide the family’s current sales rate by its baseline rate. Divide that result by the same ratio for the market, then subtract one.")
-                            Text("A family appears on the board when its 95% Poisson log-ratio confidence interval falls entirely above or below the market’s rate of change (1×).")
-                        }
-                        .font(.subheadline)
-                        .padding(.top, 6)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
+    @ViewBuilder private func moverSide(title: String, rows: [ShareMover], up: Bool, read: ShareMoversRead) -> some View {
+        if rows.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(.caption2, design: .monospaced, weight: .semibold)).foregroundStyle(.secondary)
+                // The web's empty side: what was tested, from the reader's own counts.
+                Text("none of the \(read.candidates.formatted()) families with \(read.minSales.map { "\($0)+" } ?? "enough") sales each year \(up ? "ran ahead of" : "fell behind") the market past the reader's noise test")
+                    .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)
             }
-            .navigationTitle("Relativity")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { showRelativityInfo = false }
-                }
-            }
+        } else {
+            moverColumn(title: title, rows: rows, up: up)
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
     }
 
     private func moverColumn(title: String, rows: [ShareMover], up: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title)
-                    .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("0.5× · 1× PAR · 2×")
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-            }
+            Text(title)
+                .font(.system(.caption2, design: .monospaced, weight: .semibold))
+                .foregroundStyle(.secondary)
             ForEach(rows) { r in
                 Button {
                     selectedMake = r.brand
@@ -3917,11 +3744,11 @@ struct LedgerMapView: View {
                                 .font(.system(.caption, design: .monospaced).weight(.semibold))
                                 .lineLimit(1)
                             HStack(spacing: 6) {
-                                Text("\(r.prior.formatted()) → \(r.sold.formatted())")
+                                Text("\(r.prior.formatted()) → \(r.sold.formatted()) sold")
                                     .font(.system(.caption2, design: .monospaced))
                                     .foregroundStyle(.secondary)
                                 if let pm = r.avgPriceMove, abs(pm) >= 0.01 {
-                                    Text("avg \(LedgerMapScale.pct(pm))")
+                                    Text("avg sale \(LedgerMapScale.pct(pm))")
                                         .font(.system(.caption2, design: .monospaced))
                                         .foregroundStyle(.secondary)
                                 }
@@ -4000,7 +3827,7 @@ struct LedgerMapView: View {
             List {
                 Section(node.name) {
                     if case .move(let rel, let raw, let sold, let prior) = move {
-                        LabeledContent("Sales, \(moverHorizon.windowText)", value: "\(LedgerMapScale.pct(raw)) (\(prior.formatted()) → \(sold.formatted()))")
+                        LabeledContent("Sales, \(MoverHorizon.y1.windowText)", value: "\(LedgerMapScale.pct(raw)) (\(prior.formatted()) → \(sold.formatted()))")
                         LabeledContent("vs market", value: LedgerMapScale.pct(rel))
                     }
                     if let u = node.usd, u > 0 {
