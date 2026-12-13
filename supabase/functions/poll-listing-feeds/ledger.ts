@@ -249,6 +249,7 @@ export function planIngests(
   now: Date,
   cap: number,
   revisit: Revisit | null = null,
+  chooseFresh?: (fresh: readonly string[], cap: number) => number,
 ): IngestPlan {
   const fresh: string[] = [];
   const retries: string[] = [];
@@ -264,6 +265,14 @@ export function planIngests(
     else if (d === "retry") retries.push(url);
     else if (onVehicles.has(url)) settled++;
     else fresh.push(url);
+  }
+  // Only an index into the already eligible fresh URLs can enter this slot.
+  // Never take a URL from a hint or change the page's counts or cap.
+  if (chooseFresh && cap > 0 && cap < fresh.length) {
+    const index = chooseFresh(fresh, cap);
+    if (Number.isInteger(index) && index >= cap && index < fresh.length) {
+      [fresh[cap - 1], fresh[index]] = [fresh[index], fresh[cap - 1]];
+    }
   }
   return {
     toIngest: [...fresh, ...retries, ...revisits].slice(0, cap),
