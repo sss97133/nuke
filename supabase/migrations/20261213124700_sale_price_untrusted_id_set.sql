@@ -46,7 +46,7 @@ REVOKE ALL ON public.vehicle_sale_price_untrusted_ids_live FROM PUBLIC, anon, au
 GRANT SELECT ON public.vehicle_sale_price_untrusted_ids_live TO service_role;
 
 CREATE TABLE IF NOT EXISTS public.vehicle_sale_price_untrusted_id_set (
-  vehicle_id uuid PRIMARY KEY,
+  vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id) ON DELETE CASCADE,
   added_at   timestamptz NOT NULL DEFAULT now()
 );
 COMMENT ON TABLE public.vehicle_sale_price_untrusted_id_set IS
