@@ -52,6 +52,11 @@ END $$;
 CREATE TEMP TABLE before_fix AS
   SELECT proname, proacl, proconfig, prosrc FROM pg_proc WHERE pronamespace = 'public'::regnamespace;
 \ir ../migrations/20261213032900_pricing_v3_score_next.sql
+CREATE TEMP TABLE protected_definition AS
+  SELECT oid, pg_get_functiondef(oid) AS body FROM pg_proc
+  WHERE oid = 'public.pricing_v3_promote_if_ready(text)'::regprocedure;
+\ir ../migrations/20261213071230_pricing_v3_bounded_picker.sql
+\ir ../migrations/20261213071230_pricing_v3_bounded_picker.sql
 
 BEGIN;
 SET LOCAL plpgsql.check_asserts = on;
@@ -64,6 +69,11 @@ BEGIN
     WHERE p.oid IS NULL OR (b.proacl,b.proconfig) IS DISTINCT FROM (p.proacl,p.proconfig)
        OR (b.proname = 'pricing_v3_score_vehicles' AND b.prosrc <> p.prosrc)
   ), 'model stub or function settings changed';
+  ASSERT (SELECT pg_get_functiondef(oid) = body FROM protected_definition), 'promotion changed';
+  ASSERT has_function_privilege('service_role','public.pricing_v3_score_next(integer)','EXECUTE')
+     AND NOT has_function_privilege('anon','public.pricing_v3_score_next(integer)','EXECUTE')
+     AND NOT has_function_privilege('authenticated','public.pricing_v3_score_next(integer)','EXECUTE'),
+     'scheduled picker must remain service-only';
   ASSERT pricing_v3_score_next() = 0 AND NOT EXISTS (SELECT FROM calls), 'uncalibrated';
 END $$;
 UPDATE pricing_runs SET params = params || '{"disp_cut1":1}'::jsonb;
@@ -136,6 +146,195 @@ SELECT pg_temp.check_page(ARRAY[pg_temp.uid(15)],0,11);
 SELECT pg_temp.check_page(NULL,0,13);
 DO $$ BEGIN
   ASSERT (SELECT value FROM pricing_config WHERE key='active_v2_run') = 'source';
+END $$;
+ROLLBACK;
+
+-- Advance both cursors, then deliver new listings behind the UUID cursor.
+-- Year and freshness exclusions must not pull the 65th listing into the head.
+BEGIN;
+SET LOCAL plpgsql.check_asserts = on;
+SET LOCAL plan_cache_mode = force_generic_plan;
+INSERT INTO pricing_config (key, value) VALUES ('scoring_v3_run','target');
+INSERT INTO pricing_runs (run_id,params) VALUES ('target','{"src_run":"source","disp_cut1":1}');
+INSERT INTO vehicles (id,listing_updated_at)
+SELECT pg_temp.uid(i),now()-i*interval '1 minute' FROM generate_series(1001,9200) i;
+INSERT INTO nuke_estimates_v2 SELECT id,'target',now() FROM vehicles;
+DO $$
+DECLARE p jsonb;
+BEGIN
+  ASSERT pricing_v3_score_next()=0;
+  ASSERT pricing_v3_score_next()=0;
+  SELECT params INTO p FROM pricing_runs WHERE run_id='target';
+  ASSERT (p->>'ask_after')::uuid=pg_temp.uid(5096) AND (p->>'ask_before')::timestamptz=now()-interval '2600 minutes';
+
+  INSERT INTO vehicles (id,listing_updated_at,year)
+  SELECT pg_temp.uid(i),now()-i*interval '1 second',CASE WHEN i<>3 THEN 2000 END FROM generate_series(1,65) i;
+  INSERT INTO nuke_estimates_v2 SELECT pg_temp.uid(i),'target',now() FROM generate_series(4,64) i;
+  INSERT INTO pricing_v2_skips SELECT pg_temp.uid(i),'target',now() FROM generate_series(2,32) i;
+  UPDATE nuke_estimates_v2 SET computed_at=now()-interval '7 days' WHERE vehicle_id=pg_temp.uid(5100);
+  ASSERT pricing_v3_score_next(4)=2, 'newest ask missed behind both cursors';
+  ASSERT (SELECT ids FROM calls)=ARRAY[pg_temp.uid(1),pg_temp.uid(5100)], 'fresh, excluded or overflow key';
+  SELECT params INTO p FROM pricing_runs WHERE run_id='target';
+  ASSERT (p->>'ask_after')::uuid=pg_temp.uid(7144) AND (p->>'ask_before')::timestamptz=now()-interval '3400 minutes';
+
+  -- The walks are now clear. The latest ask also occurs in the source page.
+  TRUNCATE calls;
+  INSERT INTO vehicles (id,listing_updated_at,is_for_sale) VALUES
+    (pg_temp.uid(66),now(),true),(pg_temp.uid(700),NULL,false),(pg_temp.uid(701),NULL,false);
+  INSERT INTO nuke_estimates_v2 SELECT pg_temp.uid(i),'source',now() FROM unnest(ARRAY[66,700,701]) i;
+  ASSERT pricing_v3_score_next(3)=2;
+  ASSERT (SELECT ids FROM calls)=ARRAY[pg_temp.uid(66),pg_temp.uid(700)], 'head and coverage must share one deduplicated batch';
+  ASSERT (SELECT (params->>'score_cursor')::uuid=pg_temp.uid(700) FROM pricing_runs WHERE run_id='target');
+END $$;
+ROLLBACK;
+
+-- At the scheduled cap, let 64 new asks arrive behind both cursors while
+-- 800 older dated asks and 901 undated asks are due. Fill the head again
+-- just as the busy sweep wraps. All 800 source keys also need coverage.
+BEGIN;
+SET LOCAL plpgsql.check_asserts = on;
+INSERT INTO pricing_config (key, value) VALUES ('scoring_v3_run','target');
+INSERT INTO pricing_runs (run_id,params) VALUES ('target',jsonb_build_object(
+  'src_run','source','disp_cut1',1,'ask_after',pg_temp.uid(2048),'ask_before',now()-interval '1 hour'));
+INSERT INTO vehicles (id,listing_updated_at)
+SELECT pg_temp.uid(i),now()-i*interval '1 minute' FROM generate_series(1200,1999) i;
+INSERT INTO vehicles (id) SELECT pg_temp.uid(i) FROM generate_series(2049,2949) i;
+INSERT INTO vehicles (id,is_for_sale) SELECT pg_temp.uid(i),false FROM generate_series(300,1099) i;
+INSERT INTO nuke_estimates_v2 SELECT id,'source',now() FROM vehicles WHERE NOT is_for_sale;
+INSERT INTO vehicles (id,listing_updated_at)
+SELECT pg_temp.uid(i),now()-i*interval '1 second' FROM generate_series(101,164) i;
+DO $$
+DECLARE batch uuid[];
+BEGIN
+  ASSERT pricing_v3_score_next()=800;
+  SELECT ids INTO STRICT batch FROM calls;
+  ASSERT batch[1:64]=ARRAY(SELECT pg_temp.uid(i) FROM generate_series(101,164) i)
+     AND batch[799]=pg_temp.uid(1934) AND batch[800]=pg_temp.uid(2049), 'lost the head or sweep reservation';
+  ASSERT (SELECT (params->>'ask_resume')::uuid=pg_temp.uid(2050) FROM pricing_runs WHERE run_id='target');
+  ASSERT pricing_v3_score_next()=800;
+  ASSERT pricing_v3_score_next()=165;
+  ASSERT (SELECT (params->>'ask_wrap_due')::boolean FROM pricing_runs WHERE run_id='target');
+  INSERT INTO vehicles (id,listing_updated_at)
+  SELECT pg_temp.uid(i),now()-i*interval '1 millisecond' FROM generate_series(201,264) i;
+  ASSERT pricing_v3_score_next()=800;
+  SELECT ids INTO STRICT batch FROM calls WHERE ids[1]=pg_temp.uid(201);
+  ASSERT batch[64]=pg_temp.uid(264) AND batch[65]=pg_temp.uid(300) AND batch[800]=pg_temp.uid(1035),
+    'busy wrap must fit the latest 64 plus 736 source keys';
+  ASSERT (SELECT (params->>'score_cursor')::uuid=pg_temp.uid(1035) FROM pricing_runs WHERE run_id='target');
+  ASSERT pricing_v3_score_next()=64;
+  ASSERT (SELECT count(*)=5 AND max(cardinality(ids))=800 FROM calls);
+  ASSERT (SELECT count(*)=2629 AND count(DISTINCT id)=2629 FROM calls CROSS JOIN unnest(ids) id),
+    'fresh key retried or eligible key lost';
+END $$;
+ROLLBACK;
+
+-- A full fresh prefix, an oversized tie and an undated tail. The first
+-- window advances coverage without scanning through to the distant ask.
+BEGIN;
+SET LOCAL plpgsql.check_asserts = on;
+SET LOCAL plan_cache_mode = force_generic_plan;
+INSERT INTO pricing_config (key, value) VALUES ('scoring_v3_run','target');
+INSERT INTO pricing_runs (run_id,params) VALUES ('target','{"src_run":"source","disp_cut1":1,"keep":"yes"}');
+INSERT INTO vehicles (id,listing_updated_at,is_for_sale)
+SELECT pg_temp.uid(i), CASE WHEN i<=64 THEN now()+interval '1 second' WHEN i<=4000 THEN now() END,
+       i<=6100 FROM generate_series(1,7700) i;
+INSERT INTO nuke_estimates_v2 SELECT pg_temp.uid(i),'source',now() FROM generate_series(6101,7700) i;
+INSERT INTO nuke_estimates_v2 SELECT id,'target',now() FROM vehicles
+WHERE id NOT IN (pg_temp.uid(3999),pg_temp.uid(6100),pg_temp.uid(6899));
+INSERT INTO pricing_v2_skips SELECT id,'target',now() FROM vehicles WHERE id <= pg_temp.uid(2048);
+-- Active checks both clocks. Coverage checks only the estimate, ignoring this skip.
+INSERT INTO pricing_v2_skips VALUES (pg_temp.uid(6899),'target',now());
+UPDATE nuke_estimates_v2 SET computed_at=now() WHERE run_id='target' AND vehicle_id>=pg_temp.uid(6000);
+ANALYZE vehicles;
+ANALYZE nuke_estimates_v2;
+ANALYZE pricing_v2_skips;
+DO $$
+DECLARE p jsonb;
+BEGIN
+  ASSERT pricing_v3_score_next()=1;
+  SELECT params INTO p FROM pricing_runs WHERE run_id='target';
+  ASSERT (p->>'ask_after')::uuid=pg_temp.uid(2048) AND (p->>'score_cursor')::uuid=pg_temp.uid(6900);
+  ASSERT (SELECT ids FROM calls)=ARRAY[pg_temp.uid(6899)], 'skipped or duplicated the only missing source';
+  ASSERT pricing_v3_score_next()=1;
+  ASSERT pricing_v3_score_next()=1;
+  ASSERT (SELECT count(*) FROM calls)=3 AND
+         (SELECT count(DISTINCT id) FROM calls CROSS JOIN unnest(ids) id
+          WHERE id IN (pg_temp.uid(3999),pg_temp.uid(6100)))=2, 'oversized tie or NULL clock lost';
+  ASSERT pricing_v3_score_next()=0;
+  SELECT params INTO p FROM pricing_runs WHERE run_id='target';
+  ASSERT p->>'keep'='yes' AND (p->>'score_cursor')::uuid=pg_temp.uid(7700), 'fresh source page stalled';
+  ASSERT pricing_v3_score_next()=0;
+  ASSERT (SELECT params->>'score_cursor' IS NULL FROM pricing_runs WHERE run_id='target'), 'source did not wrap';
+END $$;
+ROLLBACK;
+
+-- Saturate the dated walk with new arrivals while a NULL-clock row is
+-- waiting. The UUID walk must make progress even with a one-slot batch.
+BEGIN;
+SET LOCAL plpgsql.check_asserts = on;
+INSERT INTO pricing_config (key, value) VALUES ('scoring_v3_run','target');
+INSERT INTO pricing_runs (run_id,params) VALUES ('target','{"src_run":"source","disp_cut1":1}');
+INSERT INTO vehicles (id,listing_updated_at,is_for_sale) VALUES
+  (pg_temp.uid(21),NULL,true), (pg_temp.uid(22),NULL,true), (pg_temp.uid(23),NULL,true),
+  (pg_temp.uid(24),NULL,false);
+INSERT INTO nuke_estimates_v2 VALUES (pg_temp.uid(24),'source',now());
+DO $$
+DECLARE i int;
+BEGIN
+  FOR i IN 1..4 LOOP
+    INSERT INTO vehicles (id,listing_updated_at) VALUES (pg_temp.uid(10+i),now()+i*interval '1 second');
+    ASSERT pricing_v3_score_next(1)=1;
+    IF i=1 THEN
+      ASSERT (SELECT (params->>'ask_resume')::uuid=pg_temp.uid(21) FROM pricing_runs WHERE run_id='target');
+    END IF;
+  END LOOP;
+  ASSERT (SELECT bool_and(cardinality(ids)=1) AND count(*)=4 FROM calls);
+  ASSERT (SELECT count(DISTINCT id) FROM calls CROSS JOIN unnest(ids) id
+          WHERE id IN (pg_temp.uid(21),pg_temp.uid(22),pg_temp.uid(23)))=3, 'UUID sweep stalled';
+  -- Even an arrival beyond the prior last UUID cannot steal the wrap turn.
+  INSERT INTO vehicles (id,listing_updated_at) VALUES (pg_temp.uid(25),now()+interval '5 seconds');
+  ASSERT pricing_v3_score_next(1)=1;
+  ASSERT (SELECT count(*)=5 AND bool_or(ids=ARRAY[pg_temp.uid(24)]) FROM calls);
+  ASSERT (SELECT (params->>'score_cursor')::uuid=pg_temp.uid(24) FROM pricing_runs WHERE run_id='target'),
+    'continuous arrivals blocked the coverage turn';
+END $$;
+ROLLBACK;
+
+-- Compare the entire drained set, including multiplicity, to the old
+-- eligibility predicate. The two walks overlap and ordering is per batch.
+BEGIN;
+SET LOCAL plpgsql.check_asserts = on;
+INSERT INTO pricing_config (key, value) VALUES ('scoring_v3_run','target');
+INSERT INTO pricing_runs (run_id,params) VALUES ('target','{"src_run":"source","disp_cut1":1}');
+INSERT INTO vehicles (id,listing_updated_at,is_for_sale,year,deleted_at,asking_price)
+SELECT pg_temp.uid(i), CASE WHEN i%4>0 THEN now()-(i/7)*interval '1 minute' END,
+       i%19<>0, CASE WHEN i%17<>0 THEN 1980 END, CASE WHEN i%13=0 THEN now() END,
+       CASE WHEN i%11=0 THEN NULL WHEN i%23=0 THEN 0 ELSE 1 END
+FROM generate_series(1,6200) i;
+INSERT INTO nuke_estimates_v2 SELECT pg_temp.uid(i),'target',now() FROM generate_series(1,6200) i WHERE i%3=0;
+INSERT INTO pricing_v2_skips SELECT pg_temp.uid(i),'target',now() FROM generate_series(1,6200) i WHERE i%5=0;
+UPDATE nuke_estimates_v2 SET computed_at=now()-interval '7 days' WHERE vehicle_id=pg_temp.uid(21);
+CREATE TEMP TABLE eligible AS
+  SELECT v.id FROM vehicles v
+  WHERE v.is_for_sale IS TRUE AND v.deleted_at IS NULL AND v.asking_price IS NOT NULL AND v.asking_price>0 AND v.year IS NOT NULL
+    AND NOT EXISTS (SELECT FROM nuke_estimates_v2 e WHERE e.vehicle_id=v.id AND e.run_id='target' AND e.computed_at>now()-interval '7 days')
+    AND NOT EXISTS (SELECT FROM pricing_v2_skips s WHERE s.vehicle_id=v.id AND s.run_id='target' AND s.skipped_at>now()-interval '7 days');
+DO $$
+DECLARE i int;
+BEGIN
+  FOR i IN 1..25 LOOP PERFORM pricing_v3_score_next(137); END LOOP;
+  ASSERT NOT EXISTS (
+    (SELECT id FROM eligible EXCEPT ALL SELECT unnest(ids) FROM calls)
+    UNION ALL
+    (SELECT unnest(ids) FROM calls EXCEPT ALL SELECT id FROM eligible)
+  ), 'different eligibility, repeated or starved key';
+  ASSERT NOT EXISTS (
+    SELECT FROM calls c WHERE cardinality(c.ids)>137 OR c.ids IS DISTINCT FROM
+      (SELECT array_agg(v.id ORDER BY v.listing_updated_at DESC NULLS LAST,v.id)
+       FROM vehicles v WHERE v.id=ANY(c.ids))
+  ), 'batch bound or listing order changed';
+  ASSERT NOT EXISTS (SELECT FROM pricing_v2_skips WHERE vehicle_id=pg_temp.uid(21)),
+    'post-score freshness check failed to see an updated estimate';
 END $$;
 ROLLBACK;
 
