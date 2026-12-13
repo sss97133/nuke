@@ -265,6 +265,11 @@ struct PaperworkPage: Codable, Equatable, Identifiable {
     var batch: PaperworkBatch?
     var attempts = 0
     var lastError: String?
+    // Local queue state only. The server derives uploaded_by from the caller.
+    // Missing ownership on a legacy page must never be filled from the next login.
+    var accountID: UUID?
+    var jpegSHA256: String?
+    var receiptID: UUID?
 }
 
 enum PaperworkRules {

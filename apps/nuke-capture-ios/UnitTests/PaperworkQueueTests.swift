@@ -1,0 +1,371 @@
+import XCTest
+import UIKit
+@testable import NukeCapture
+
+@MainActor
+final class PaperworkQueueTests: XCTestCase {
+    private let a = UUID(), b = UUID()
+    private var signedIn: UUID?
+    private var paused = true
+    private var sent: [PaperworkPage] = []
+    private var root: URL!
+    private var reads = 0
+
+    override func setUp() async throws {
+        signedIn = a
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        root = dir
+        addTeardownBlock { try FileManager.default.removeItem(at: dir) }
+    }
+
+    private func queue(send: ((PaperworkPage, Data) async throws -> PaperworkReceipt)? = nil) -> PaperworkQueue {
+        PaperworkQueue(directory: root, currentAccount: { self.signedIn }, shouldHold: { self.paused },
+                       send: { page, bytes in
+            self.sent.append(page)
+            if let send { return try await send(page, bytes) }
+            return self.receipt(page)
+        }, recognize: { _ in
+            self.reads += 1
+            return "Box 3"
+        })
+    }
+
+    private func receipt(_ p: PaperworkPage, account: UUID? = nil, pageID: UUID? = nil) -> PaperworkReceipt {
+        let n = String(format: "%03d", p.pageIndex + 1)
+        return PaperworkReceipt(id: UUID(), uploaded_by: account ?? p.accountID,
+            client_page_id: pageID ?? UUID(uuidString: p.id)!, document_id: UUID(uuidString: p.documentId)!,
+            page_index: p.pageIndex, page_count: p.pageCount, scanned_at: p.scannedAt,
+            storage_path: "documents/2026/12/13/paperwork_\(p.documentId)_p\(n)_\(p.id).jpg")
+    }
+
+    private func file(_ p: PaperworkPage, _ ext: String) -> URL {
+        root.appendingPathComponent(p.accountID!.uuidString.lowercased()).appendingPathComponent("\(p.id).\(ext)")
+    }
+
+    private func image() -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
+            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+    }
+
+    private func stage(_ q: PaperworkQueue, label: Bool = false) async throws -> PaperworkPage {
+        await q.enqueue(document: [image()], explicitLabel: label, account: a)
+        return try XCTUnwrap(q.pages.first)
+    }
+
+    func testUnreadableJPEGAfterOCRSurvivesRelaunchAndRetriesTheOriginalPage() async throws {
+        let q = queue { _, _ in throw URLError(.notConnectedToInternet) }
+        let p = try await stage(q)
+        paused = false
+        await q.kick()?.value
+        XCTAssertTrue(try XCTUnwrap(q.pages.first).ocrDone)
+        sent.removeAll()
+        let jpg = file(p, "jpg"), sidecar = file(p, "json")
+        let bytes = try Data(contentsOf: jpg)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: jpg.path)
+        XCTAssertThrowsError(try Data(contentsOf: jpg))
+        let restored = queue()
+        await restored.kick()?.value
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertEqual(restored.pages.first?.id, p.id)
+        XCTAssertEqual(restored.uploadedCount, 0)
+        XCTAssertNotNil(restored.lastError)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: jpg.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sidecar.path))
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: jpg.path)
+        let retry = queue()
+        retry.retryFailed()
+        await retry.kick()?.value
+        XCTAssertEqual(sent.map(\.id), [p.id])
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(retry.pendingCount, 0)
+        XCTAssertEqual(try Data(contentsOf: jpg), bytes)
+        let again = queue()
+        await again.kick()?.value
+        XCTAssertEqual(again.uploadedCount, 1)
+        XCTAssertEqual(sent.count, 1)
+    }
+
+    func testMissingOrReplacedJPEGCannotAdvanceLabelOrUpload() async throws {
+        let q = queue()
+        let p = try await stage(q, label: true)
+        let jpg = file(p, "jpg")
+        let original = try Data(contentsOf: jpg)
+        try FileManager.default.removeItem(at: jpg)
+        paused = false
+        await q.kick()?.value
+        XCTAssertFalse(try XCTUnwrap(q.pages.first).ocrDone)
+        try Data([1, 2, 3]).write(to: jpg)
+        await q.kick()?.value
+        XCTAssertNil(q.tracker.current)
+        XCTAssertEqual(reads, 0)
+        XCTAssertTrue(sent.isEmpty)
+        try original.write(to: jpg)
+        await q.kick()?.value
+        XCTAssertEqual(q.tracker.current?.labelPageId, p.id)
+        XCTAssertEqual(q.uploadedCount, 1)
+    }
+
+    func testUnreadableSecondPageStopsBatchUntilExplicitRetryAfterLimit() async throws {
+        let q = queue()
+        await q.enqueue(document: [image(), image()], explicitLabel: true, account: a)
+        let original = q.pages
+        let jpg = file(try XCTUnwrap(original.last), "jpg")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: jpg.path)
+        paused = false
+        for _ in 0..<9 { await q.kick()?.value }
+        XCTAssertEqual(q.pages.map(\.attempts), [0, 8])
+        XCTAssertNil(q.tracker.current)
+        XCTAssertTrue(sent.isEmpty)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: jpg.path)
+        let reopened = queue()
+        await reopened.kick()?.value
+        XCTAssertTrue(sent.isEmpty)
+        reopened.retryFailed()
+        await reopened.kick()?.value
+        XCTAssertEqual(sent.map(\.id), original.map(\.id))
+        XCTAssertEqual(sent.map(\.pageIndex), [0, 1])
+        XCTAssertEqual(reopened.tracker.current?.labelPageId, original.first?.id)
+        XCTAssertEqual(reopened.uploadedCount, 2)
+    }
+
+    func testReceiptCheckpointFailureRecoversWithOneReadAfterUnlock() async throws {
+        let q = queue { page, _ in
+            let folder = self.file(page, "json").deletingLastPathComponent()
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+            return self.receipt(page)
+        }
+        let p = try await stage(q)
+        let jsonFile = file(p, "json")
+        let folder = jsonFile.deletingLastPathComponent()
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        paused = false
+        await q.kick()?.value
+        XCTAssertEqual(q.pendingCount, 1)
+        XCTAssertEqual(q.uploadedCount, 0)
+        XCTAssertNotNil(q.lastError)
+        XCTAssertNil(try JSONDecoder().decode(PaperworkPage.self, from: Data(contentsOf: jsonFile)).receiptID)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: jsonFile.path)
+        let restored = httpQueue()
+        XCTAssertFalse(restored.canScan)
+        XCTAssertNotNil(restored.lastError)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: jsonFile.path)
+        ScannerHTTP.install([.init(200, try json(for: p))])
+        let kicks = (0..<4).map { _ in restored.kick() }
+        for task in kicks { await task?.value }
+        XCTAssertTrue(restored.canScan)
+        XCTAssertEqual(ScannerHTTP.methods, ["GET"])
+        XCTAssertEqual(restored.uploadedCount, 1)
+        XCTAssertEqual(queue().uploadedCount, 1)
+    }
+
+    func testRefusedPageAndPrivateBatchNeverFollowTheNextLogin() async throws {
+        let q = queue { _, _ in throw NSError(domain: "private-server-text", code: 403) }
+        let p = try await stage(q, label: true)
+        paused = false
+        await q.kick()?.value
+        XCTAssertEqual(q.tracker.current?.labelPageId, p.id)
+        XCTAssertFalse(try String(contentsOf: file(p, "json"), encoding: .utf8).contains("private-server-text"))
+        signedIn = nil
+        await q.kick()?.value
+        XCTAssertTrue(q.pages.isEmpty)
+        XCTAssertNil(q.tracker.current)
+        signedIn = b
+        let reopened = queue()
+        await reopened.kick()?.value
+        XCTAssertNil(reopened.tracker.current)
+        XCTAssertNil(reopened.lastError)
+        XCTAssertEqual(reopened.capturedCount, 0)
+        XCTAssertEqual(sent.count, 1)
+        signedIn = a
+        await reopened.kick()?.value
+        XCTAssertEqual(sent.map(\.accountID), [a, a])
+        XCTAssertEqual(sent.map(\.id), [p.id, p.id])
+        XCTAssertEqual(reopened.tracker.current?.labelPageId, p.id)
+        XCTAssertEqual(reopened.uploadedCount, 1)
+        signedIn = b
+        await reopened.kick()?.value
+        XCTAssertEqual(reopened.capturedCount, 0)
+        XCTAssertNil(reopened.tracker.current)
+    }
+
+    func testAccountChangeBeforeResponseCannotSettleOrChargeThePage() async throws {
+        let q = queue { page, _ in
+            self.signedIn = self.b
+            return self.receipt(page)
+        }
+        let p = try await stage(q)
+        paused = false
+        await q.kick()?.value
+        await q.kick()?.value
+        XCTAssertEqual(q.capturedCount, 0)
+        signedIn = a
+        let pending = queue()
+        XCTAssertEqual(pending.pages.first?.id, p.id)
+        XCTAssertEqual(pending.pages.first?.attempts, 0)
+        XCTAssertEqual(pending.uploadedCount, 0)
+    }
+
+    func testLegacyFilesAndLabelsStayUnclaimed() async throws {
+        let old = PaperworkPage(id: UUID().uuidString, documentId: UUID().uuidString, pageIndex: 0,
+            pageCount: 1, scannedAt: Date(), sequence: 1, explicitLabel: true, ocrDone: true, ocrText: "private")
+        let bytes = try JSONEncoder().encode(old)
+        let jpg = root.appendingPathComponent("\(old.id).jpg")
+        let json = root.appendingPathComponent("\(old.id).json")
+        try bytes.write(to: json)
+        try Data([1, 2]).write(to: jpg)
+        paused = false
+        let q = queue()
+        for owner in [a, b] {
+            signedIn = owner
+            await q.kick()?.value
+            XCTAssertEqual(q.pendingCount, 0)
+            XCTAssertNil(q.tracker.current)
+        }
+        XCTAssertEqual(try Data(contentsOf: json), bytes)
+        XCTAssertEqual(try Data(contentsOf: jpg), Data([1, 2]))
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    func testWrongAccountAndPageStayPendingUntilVerifiedRetry() async throws {
+        let q = queue { page, _ in
+            if self.sent.count == 1 { return self.receipt(page, account: self.b) }
+            if self.sent.count == 2 { return self.receipt(page, pageID: UUID()) }
+            return self.receipt(page)
+        }
+        let p = try await stage(q)
+        paused = false
+        for expected in [1, 2] {
+            await q.kick()?.value
+            XCTAssertEqual(q.uploadedCount, 0)
+            XCTAssertEqual(q.pages.first?.attempts, expected)
+        }
+        await q.kick()?.value
+        XCTAssertEqual(q.uploadedCount, 1)
+        XCTAssertEqual(sent.map(\.id), [p.id, p.id, p.id])
+    }
+
+    func testLostResponseRecoversByReadingEvidenceWithoutPostingTwice() async throws {
+        let q = httpQueue()
+        let p = try await stage(q)
+        let proof = try json(for: p)
+        ScannerHTTP.install([.init(200, "[]"), .init(500, "{}"), .init(200, proof)])
+        paused = false
+        await q.kick()?.value
+        XCTAssertEqual(q.pendingCount, 1)
+        XCTAssertEqual(q.uploadedCount, 0)
+        let recovered = httpQueue()
+        await recovered.kick()?.value
+        XCTAssertEqual(ScannerHTTP.methods, ["GET", "POST", "GET"])
+        XCTAssertEqual(recovered.uploadedCount, 1)
+        XCTAssertEqual(recovered.pendingCount, 0)
+        XCTAssertTrue(ScannerHTTP.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer fixture" })
+        for request in ScannerHTTP.requests where request.httpMethod == "GET" {
+            let query = try XCTUnwrap(request.url?.query)
+            XCTAssertTrue(query.contains("uploaded_by=eq.\(a.uuidString)"))
+            XCTAssertTrue(query.contains("client_page_id=eq.\(p.id)"))
+            XCTAssertFalse(query.contains("ocr_text"))
+        }
+    }
+
+    func testDuplicateReplyNeedsMatchingEvidenceAndCannotCreateTwoReceipts() async throws {
+        let q = httpQueue()
+        let p = try await stage(q)
+        let proof = try json(for: p)
+        ScannerHTTP.install([.init(200, "[]"), .init(200, #"{"ok":true,"duplicate":true}"#),
+                             .init(200, "[]"), .init(200, "[]"),
+                             .init(200, #"{"ok":true}"#), .init(200, proof)])
+        paused = false
+        await q.kick()?.value
+        XCTAssertEqual(q.pendingCount, 1)
+        XCTAssertEqual(q.uploadedCount, 0)
+        await q.kick()?.value
+        XCTAssertEqual(q.pendingCount, 0)
+        XCTAssertEqual(q.uploadedCount, 1)
+        await httpQueue().kick()?.value
+        XCTAssertEqual(ScannerHTTP.methods, ["GET", "POST", "GET", "GET", "POST", "GET"])
+    }
+
+    func testMismatchedOrAmbiguousEvidenceStopsBeforeUpload() async throws {
+        let q = httpQueue()
+        let p = try await stage(q)
+        let invalid: [[String: Any]] = [
+            ["uploaded_by": b.uuidString], ["uploaded_by": NSNull()], ["client_page_id": UUID().uuidString],
+            ["document_id": UUID().uuidString], ["page_index": 1], ["page_count": 2],
+            ["scanned_at": "2021-01-01T00:00:00Z"], ["storage_path": "documents/wrong.jpg"],
+            ["storage_path": receipt(p).storage_path.replacingOccurrences(of: "/12/", with: "/../")]
+        ]
+        for change in invalid {
+            let restored = httpQueue()
+            ScannerHTTP.install([.init(200, try json(for: p, changing: change))])
+            paused = false
+            restored.retryFailed()
+            await restored.kick()?.value
+            XCTAssertEqual(ScannerHTTP.methods, ["GET"])
+            XCTAssertEqual(restored.uploadedCount, 0)
+            XCTAssertEqual(restored.pendingCount, 1)
+        }
+        let proof = try json(for: p)
+        ScannerHTTP.install([.init(200, String(proof.dropLast()) + "," + String(proof.dropFirst()))])
+        await q.kick()?.value
+        XCTAssertEqual(q.uploadedCount, 0)
+        XCTAssertEqual(q.pendingCount, 1)
+        XCTAssertEqual(ScannerHTTP.methods, ["GET"])
+    }
+
+    private func json(for p: PaperworkPage, changing: [String: Any] = [:]) throws -> String {
+        let fields: [String: Any] = [
+            "id": UUID().uuidString, "uploaded_by": a.uuidString, "client_page_id": p.id,
+            "document_id": p.documentId, "page_index": p.pageIndex, "page_count": p.pageCount,
+            "scanned_at": PaperworkPagePayload.isoFormatter.string(from: p.scannedAt).replacingOccurrences(of: "Z", with: "+00:00"),
+            "storage_path": receipt(p).storage_path
+        ]
+        let data = try JSONSerialization.data(withJSONObject: [fields.merging(changing) { _, new in new }])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func httpQueue() -> PaperworkQueue {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ScannerHTTP.self]
+        let client = PaperworkIntake.boundClient(url: URL(string: "https://scanner.invalid")!, key: "fixture-anon",
+                                                token: "fixture", transport: URLSession(configuration: config))
+        return queue { page, bytes in
+            try await PaperworkIntake.confirm(page, data: bytes, client: client) { self.signedIn }
+        }
+    }
+}
+
+/// No network, auth credentials, camera or Photos library. Exercise the real SDK's reads and POST.
+private final class ScannerHTTP: URLProtocol {
+    struct Reply {
+        let status: Int
+        let body: String
+        init(_ status: Int, _ body: String) { self.status = status; self.body = body }
+    }
+    private static let lock = NSLock()
+    private static var responses: [Reply] = []
+    private static var history: [URLRequest] = []
+    static var requests: [URLRequest] { lock.withLock { history } }
+    static var methods: [String] { requests.compactMap(\.httpMethod) }
+    static func install(_ plan: [Reply]) {
+        lock.withLock { responses = plan; history = [] }
+    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let reply = Self.lock.withLock {
+            Self.history.append(request)
+            return Self.responses.isEmpty ? Reply(400, "{}") : Self.responses.removeFirst()
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(reply.body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
