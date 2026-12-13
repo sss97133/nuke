@@ -21,8 +21,8 @@ export const vehicleName = (vehicle: GarageVehicle) =>
   [vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ') || 'this vehicle';
 
 /** Photos and papers dropped or picked for one car go to the shared upload queue. */
-export function addFilesToVehicle(vehicle: GarageVehicle, files: File[]) {
-  if (files.length) uploadQueue.addFiles(vehicle.id, vehicleName(vehicle), files);
+export function addFilesToVehicle(vehicle: GarageVehicle, files: File[], viewerId: string | null) {
+  if (viewerId && files.length) void uploadQueue.addFiles(vehicle.id, vehicleName(vehicle), files, viewerId);
 }
 
 export type GarageSheet = { kind: 'agent' | 'log'; vehicle: GarageVehicle };
@@ -31,7 +31,8 @@ export type GarageSheet = { kind: 'agent' | 'log'; vehicle: GarageVehicle };
 // The menu
 // ---------------------------------------------------------------------------
 
-export function GarageCardMenu({ vehicle, x, y, onClose, onSheet, onMerge, onDisclaim }: {
+export function GarageCardMenu({ vehicle, viewerId, x, y, onClose, onSheet, onMerge, onDisclaim }: {
+  viewerId: string | null;
   vehicle: GarageVehicle; x: number; y: number; onClose: () => void;
   onSheet: (sheet: GarageSheet) => void; onMerge: (vehicle: GarageVehicle) => void;
   onDisclaim?: (vehicle: GarageVehicle) => void;
@@ -66,7 +67,7 @@ export function GarageCardMenu({ vehicle, x, y, onClose, onSheet, onMerge, onDis
     }}>{copied ? 'VIN copied' : 'Copy VIN'}</button>}
     <Link role="menuitem" to={`/vehicle/${vehicle.id}`} onClick={onClose}>Open the profile</Link>
     <input ref={picker} type="file" multiple hidden accept="image/*,application/pdf"
-      onChange={event => { addFilesToVehicle(vehicle, [...(event.target.files ?? [])]); onClose(); }} />
+      onChange={event => { addFilesToVehicle(vehicle, [...(event.target.files ?? [])], viewerId); onClose(); }} />
   </div>;
 }
 

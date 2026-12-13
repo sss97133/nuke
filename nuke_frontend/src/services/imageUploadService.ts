@@ -4,6 +4,7 @@
  */
 
 import { supabase } from '../lib/supabase';
+import type { UploadAccount } from './uploadAccount';
 import { extractImageMetadata } from '../utils/imageMetadata';
 import { TimelineEventService } from './timelineEventService';
 import { DocumentTypeDetector } from './documentTypeDetector';
@@ -195,9 +196,13 @@ export class ImageUploadService {
   static async uploadImage(
     vehicleId: string | undefined, 
     file: File, 
-    category: string = 'general'
+    category: string = 'general',
+    account?: UploadAccount
   ): Promise<ImageUploadResult> {
+    const client = account?.client ?? supabase;
+    const signal = account?.signal;
     try {
+      signal?.throwIfAborted();
       // Validate file - allow images and documents for document category
       const isImage = file.type.startsWith('image/');
       const isPdf = file.type === 'application/pdf';
@@ -227,8 +232,12 @@ export class ImageUploadService {
         return { success: false, error: 'File must be smaller than 10MB' };
       }
 
-      // Get authenticated user
-      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      // Queue requests use the account verified before enqueue/resume, even
+      // when compression or hashing spans a login change.
+      signal?.throwIfAborted();
+      const { data: { user }, error: authError } = account
+        ? { data: { user: { id: account.ownerId } }, error: null }
+        : await supabase.auth.getUser();
       if (authError || !user) {
         return { success: false, error: 'Please login to upload images' };
       }
@@ -267,7 +276,8 @@ export class ImageUploadService {
       if (fileHash) {
         const holders = [`user_id.eq.${user.id}`];
         if (vehicleId && vehicleId !== 'title-scan-temp') holders.push(`vehicle_id.eq.${vehicleId}`);
-        const { data: exactDup, error: exactErr } = await supabase
+        signal?.throwIfAborted();
+        const { data: exactDup, error: exactErr } = await client
           .from('vehicle_images')
           .select('id, image_url, vehicle_id')
           .in('file_hash', originalHash && originalHash !== fileHash ? [fileHash, originalHash] : [fileHash])
@@ -292,7 +302,7 @@ export class ImageUploadService {
       // Perceptual duplicates (same vehicle only)
       if (!duplicateOf && isImage && perceptualHash && vehicleId) {
         try {
-          const { data: perceptualDup, error: phErr } = await supabase
+          const { data: perceptualDup, error: phErr } = await client
             .from('vehicle_images')
             .select('id')
             .eq('vehicle_id', vehicleId)
@@ -335,8 +345,9 @@ export class ImageUploadService {
       }
 
       if (isImage) {
-        console.log('Extracting EXIF metadata from:', file.name);
-        metadata = await extractImageMetadata(file);
+        if (!signal) console.log('Extracting EXIF metadata from:', file.name);
+        signal?.throwIfAborted();
+        metadata = await extractImageMetadata(file, signal);
 
         if (listingCapturedAt) {
           metadata.listingCapturedAt = listingCapturedAt;
@@ -346,7 +357,7 @@ export class ImageUploadService {
           metadata.listingSource = listingSource;
         }
       } else {
-        console.log('Skipping EXIF extraction for non-image file:', file.name);
+        if (!signal) console.log('Skipping EXIF extraction for non-image file:', file.name);
       }
 
       const uniqueId = crypto.randomUUID();
@@ -375,7 +386,7 @@ export class ImageUploadService {
       const photoDate: Date | null = listingCapturedAt
         || metadata.dateTaken
         || (file.lastModified ? new Date(file.lastModified) : null);
-      console.log('Using date for timeline:', photoDate ? photoDate.toISOString() : '(none — taken_at left null)');
+      if (!signal) console.log('Using date for timeline:', photoDate ? photoDate.toISOString() : '(none — taken_at left null)');
 
       // One landing rule with iOS (lib/ownStorage): a photo to vehicle-photos users/<uid>/capture-relay/<sha256>/<name>,
       // a paper to the private user-documents bucket. Only the original goes up; the image renderer makes the sizes.
@@ -385,15 +396,19 @@ export class ImageUploadService {
       const isPaper = isDocument || vehicleId === 'title-scan-temp';
       const bucket = isPaper ? PAPER_BUCKET : PHOTO_BUCKET;
       const storagePath = isPaper ? paperObjectPath(user.id, fileHash, file.name) : photoObjectPath(user.id, fileHash, file.name);
-      const refused = await uploadOwnObject(bucket, storagePath, fileToUpload, fileToUpload.type || undefined);
+      signal?.throwIfAborted();
+      const refused = await uploadOwnObject(bucket, storagePath, fileToUpload, fileToUpload.type || undefined, client);
+      signal?.throwIfAborted();
       if (refused) {
         return { success: false, outcome: 'refused', error: `Upload refused by storage: ${refused}` };
       }
 
       // A paper is private: its row carries the object's storage URL in the private bucket, which opens for nobody until
       // a reader signs it (lib/privateStorage signPrivateStorageUrl, the rule every private-document reader uses).
-      const urlData = { publicUrl: supabase.storage.from(bucket).getPublicUrl(storagePath).data.publicUrl };
-      const readBack = async () => (isPaper ? await signPrivateStorageUrl(urlData.publicUrl, 600) : urlData.publicUrl) || undefined;
+      const urlData = { publicUrl: client.storage.from(bucket).getPublicUrl(storagePath).data.publicUrl };
+      // The queue never opens the file and must not sign a paper via the shared login.
+      const readBack = async () => account ? undefined
+        : (isPaper ? await signPrivateStorageUrl(urlData.publicUrl, 600) : urlData.publicUrl) || undefined;
 
       // Skip database insert for title scanning temp uploads
       if (vehicleId === 'title-scan-temp') {
@@ -409,7 +424,7 @@ export class ImageUploadService {
       // Check if this is the first image for the vehicle (only if vehicle_id provided)
       let count = 0;
       if (vehicleId) {
-        const result = await supabase
+        const result = await client
           .from('vehicle_images')
           .select('id', { count: 'exact', head: true })
           .eq('vehicle_id', vehicleId);
@@ -421,7 +436,7 @@ export class ImageUploadService {
       if (metadata.location?.latitude && metadata.location?.longitude && !metadata.location.city) {
         try {
           const { reverseGeocode } = await import('../utils/imageMetadata');
-          const address = await reverseGeocode(metadata.location.latitude, metadata.location.longitude);
+          const address = await reverseGeocode(metadata.location.latitude, metadata.location.longitude, signal);
           if (address) {
             const parts = address.split(', ');
             locationWithAddress = {
@@ -430,7 +445,7 @@ export class ImageUploadService {
               city: parts[0] || null,
               state: parts[1] || null
             };
-            console.log('Reverse geocoded location:', locationWithAddress);
+            if (!signal) console.log('Reverse geocoded location:', locationWithAddress);
           }
         } catch (err) {
           console.warn('Reverse geocoding failed (non-blocking):', err);
@@ -525,7 +540,8 @@ export class ImageUploadService {
         nowIso: new Date().toISOString(),
       });
 
-      let { data: dbResult, error: dbError } = await supabase
+      signal?.throwIfAborted();
+      let { data: dbResult, error: dbError } = await client
         .from('vehicle_images')
         .insert(row)
         .select('id')
@@ -536,7 +552,8 @@ export class ImageUploadService {
         // The database admits a photo onto a car only when the uploader may edit that car. Land it unfiled instead:
         // the pick stays recorded in exif_data.filing, and the photo waits in the uploader's own library.
         refusedPick = String(row.vehicle_id);
-        ({ data: dbResult, error: dbError } = await supabase
+        signal?.throwIfAborted();
+        ({ data: dbResult, error: dbError } = await client
           .from('vehicle_images')
           .insert({ ...row, vehicle_id: null, is_primary: false })
           .select('id')
@@ -544,6 +561,7 @@ export class ImageUploadService {
         if (!dbError) vehicleId = undefined;
       }
 
+      signal?.throwIfAborted();
       if (dbError?.code === '23505') {
         // The picked car already holds these bytes (one row per car and hash): nothing new, nothing moved.
         return { success: true, outcome: 'duplicate', message: 'Already on this vehicle: the same bytes have a row there' };
@@ -567,10 +585,12 @@ export class ImageUploadService {
           file.name,
           metadata?.exif || {},
           user.id,
-          undefined // Will be set if user has an org
+          undefined, // Will be set if user has an org
+          client
         ).then(result => {
+          if (signal?.aborted) return;
           if (result.isDuplicate && result.match) {
-            console.log(`🔑 Duplicate found! Linked to ${result.match.vehicleInfo.year} ${result.match.vehicleInfo.make} ${result.match.vehicleInfo.model}`);
+            if (!signal) console.log(`🔑 Duplicate found! Linked to ${result.match.vehicleInfo.year} ${result.match.vehicleInfo.make} ${result.match.vehicleInfo.model}`);
             // Emit event for UI update
             if (typeof window !== 'undefined') {
               window.dispatchEvent(new CustomEvent('image_duplicate_linked', {
@@ -584,13 +604,14 @@ export class ImageUploadService {
             }
           } else {
             // Fall back to GPS/time-based auto-matching
-            this.autoMatchImage(dbResult.id, user.id).catch(err => {
+            this.autoMatchImage(dbResult.id, user.id, client, signal).catch(err => {
               console.warn('Auto-match failed (non-blocking):', err);
             });
           }
         }).catch(err => {
+          if (signal?.aborted) return;
           console.warn('Duplicate check failed, trying auto-match:', err);
-          this.autoMatchImage(dbResult.id, user.id).catch(autoErr => {
+          this.autoMatchImage(dbResult.id, user.id, client, signal).catch(autoErr => {
             console.warn('Auto-match also failed:', autoErr);
           });
         });
@@ -600,17 +621,18 @@ export class ImageUploadService {
       // Backstops: pg_net INSERT trigger + photo-pipeline-drain cron requeue
       // anything that slips through, so a lost invoke is recoverable.
       if (isImage && !isPaper && dbResult?.id && !duplicateOf) {
-        console.log('📸 Triggering photo pipeline for:', dbResult.id);
+        if (!signal) console.log('📸 Triggering photo pipeline for:', dbResult.id);
         const pipelineBody = {
           image_id: dbResult.id,
           image_url: urlData.publicUrl,
           vehicle_id: vehicleId || null,
-          user_id: (await supabase.auth.getUser()).data.user?.id || null,
+          user_id: user.id,
         };
         (async () => {
           for (let attempt = 0; attempt < 3; attempt++) {
+            if (signal?.aborted) return;
             try {
-              const { error } = await supabase.functions.invoke('photo-pipeline-orchestrator', { body: pipelineBody });
+              const { error } = await client.functions.invoke('photo-pipeline-orchestrator', { body: pipelineBody });
               if (!error) return;
               throw error;
             } catch (err: any) {
@@ -632,7 +654,7 @@ export class ImageUploadService {
           }));
         }
       } else if (isImage && dbResult?.id && duplicateOf) {
-        console.log('⏩ Skipping AI analysis for duplicate image; linked to existing asset', { imageId: dbResult.id, duplicateOf });
+        if (!signal) console.log('⏩ Skipping AI analysis for duplicate image; linked to existing asset', { imageId: dbResult.id, duplicateOf });
       }
 
       return {
@@ -719,10 +741,10 @@ export class ImageUploadService {
    * overload (filename-LIKE scorer) was dropped in migration
    * 20260611040000_close_destructive_paths.sql.
    */
-  private static async autoMatchImage(imageId: string, userId: string): Promise<void> {
+  private static async autoMatchImage(imageId: string, userId: string, client: typeof supabase, signal?: AbortSignal): Promise<void> {
     try {
       // The GPS overload needs the image's coordinates — fetch them first.
-      const { data: img } = await supabase
+      const { data: img } = await client
         .from('vehicle_images')
         .select('latitude, longitude, taken_at')
         .eq('id', imageId)
@@ -732,7 +754,7 @@ export class ImageUploadService {
       let matchReason = 'gps_proximity';
 
       if (img?.latitude != null && img?.longitude != null) {
-        const { data: matches, error } = await supabase.rpc('auto_match_image_to_vehicles', {
+        const { data: matches, error } = await client.rpc('auto_match_image_to_vehicles', {
           p_image_id: imageId,
           p_latitude: img.latitude,
           p_longitude: img.longitude,
@@ -749,7 +771,8 @@ export class ImageUploadService {
       // Fallback: client-side matcher for no-GPS images or RPC failure.
       if (!bestMatch) {
         const { ImageVehicleMatcher } = await import('./imageVehicleMatcher');
-        const match = await ImageVehicleMatcher.matchImage(imageId, { userId });
+        if (signal?.aborted) return;
+        const match = await ImageVehicleMatcher.matchImage(imageId, { userId }, client);
         if (match && match.vehicleId) {
           bestMatch = { vehicle_id: match.vehicleId, confidence: match.confidence };
           matchReason = 'client_side_matcher';
@@ -757,13 +780,14 @@ export class ImageUploadService {
       }
 
       if (!bestMatch) {
-        console.log(`No auto-match found for image ${imageId}`);
+        if (!signal) console.log(`No auto-match found for image ${imageId}`);
         return;
       }
 
       // SAFETY: never auto-assign vehicle_id based on heuristic matching.
       // This prevents cross-vehicle contamination; we only store a suggestion for review.
-      const { error: updateError } = await supabase
+      if (signal?.aborted) return;
+      const { error: updateError } = await client
         .from('vehicle_images')
         .update({
           suggested_vehicle_id: bestMatch.vehicle_id,
@@ -771,12 +795,13 @@ export class ImageUploadService {
         })
         .eq('id', imageId);
 
+      if (signal?.aborted) return;
       if (updateError) {
         console.error('Failed to apply auto-match:', updateError);
         return;
       }
 
-      console.log(`✅ Suggested match for image ${imageId}: vehicle ${bestMatch.vehicle_id} (confidence: ${(bestMatch.confidence * 100).toFixed(0)}%, via ${matchReason})`);
+      if (!signal) console.log(`✅ Suggested match for image ${imageId}: vehicle ${bestMatch.vehicle_id} (confidence: ${(bestMatch.confidence * 100).toFixed(0)}%, via ${matchReason})`);
 
       // Notify UI that image was matched
       if (typeof window !== 'undefined') {

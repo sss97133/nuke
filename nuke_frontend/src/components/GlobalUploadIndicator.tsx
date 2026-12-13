@@ -12,6 +12,7 @@ const GlobalUploadIndicator: React.FC = () => {
     // Subscribe to upload queue changes
     const unsubscribe = uploadQueue.subscribe((newQueue) => {
       setQueue(newQueue);
+      if (!newQueue.length) setIsExpanded(false);
     });
     return unsubscribe;
   }, []);
@@ -143,7 +144,11 @@ const GlobalUploadIndicator: React.FC = () => {
               </div>
             ))}
           </div>
-          {waiting && <div role="note" style={{ marginTop: '4px', padding: '2px' }}>{UPLOAD_TAB_CLOSE_LIMIT}</div>}
+          {waiting && <div role="note" style={{ marginTop: '4px', padding: '2px' }}>
+            {queue.some(item => item.memoryOnly)
+              ? 'Some uploads are only in this tab. Stay signed in and keep it open until they finish.'
+              : UPLOAD_TAB_CLOSE_LIMIT}
+          </div>}
           <div style={{ 
             marginTop: '4px',
             padding: '2px',
@@ -152,10 +157,14 @@ const GlobalUploadIndicator: React.FC = () => {
             fontSize: '9px'
           }}>
             <span>{completedCount} landed, {duplicateCount} already uploaded, {failedCount} refused</span>
+            {failedCount > 0 && <button type="button" onClick={event => {
+              event.stopPropagation();
+              void uploadQueue.retryFailed(queue[0].ownerId);
+            }}>Retry failed</button>}
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                uploadQueue.clearCompleted();
+                void uploadQueue.clearCompleted(queue[0].ownerId);
               }}
               style={{
                 backgroundColor: 'var(--border)',

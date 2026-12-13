@@ -80,15 +80,20 @@ interface AddVehicleProps {
   onSuccess?: (vehicleId: string) => void;
 }
 
-const AddVehicle: React.FC<AddVehicleProps> = ({
+const AddVehicle: React.FC<AddVehicleProps> = props => {
+  // File selections belong to the account that opened this form.
+  const { user } = useAuth();
+  return <AccountAddVehicle key={user?.id ?? 'signed-out'} {...props} />;
+};
+
+const AccountAddVehicle: React.FC<AddVehicleProps> = ({
   mode = 'page',
   onClose,
   onSuccess
 }) => {
   const navigate = useNavigate();
   // Read user from global AuthContext — synchronous for returning users, no getUser() call
-  const { user: authUser } = useAuth();
-  const [user, setUser] = useState<any>(() => authUser ?? null);
+  const { user } = useAuth();
 
   // Form state using custom hook
   const {
@@ -141,11 +146,11 @@ const AddVehicle: React.FC<AddVehicleProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [vinMatchedVehicle, setVinMatchedVehicle] = useState<VinMatch | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Sync user state when global auth resolves (handles returning users + sign-in)
+  const formActive = useRef(true);
   useEffect(() => {
-    if (authUser) setUser(authUser);
-  }, [authUser]);
+    formActive.current = true;
+    return () => { formActive.current = false; };
+  }, []);
 
   // Note: Do NOT return early here based on isMobile.
   // We must call all hooks in this component before any conditional return
@@ -1268,12 +1273,12 @@ Redirecting to vehicle profile...`);
           }
         }
         
-        // Add images to global upload queue for persistent, resumable uploads
+        // A submitted upload can outlive this form. Only the original account can queue it.
         if (extractedImages.length > 0) {
           const vehicleName = `${vehicle.year || ''} ${vehicle.make || ''} ${vehicle.model || ''}`.trim() || 'Vehicle';
-          console.log(`Adding ${extractedImages.length} images to global upload queue...`);
-          uploadQueue.addFiles(vehicleId, vehicleName, extractedImages);
+          await uploadQueue.addFiles(vehicleId, vehicleName, extractedImages, user.id);
         }
+        if (!formActive.current) return;
         
         // Clear autosave data
         clearAutosave();
@@ -1357,7 +1362,7 @@ Redirecting to vehicle profile...`);
         try {
           // Add timeout to prevent hanging on problematic images
           const batchResults = await Promise.race([
-            Promise.all(batch.map(extractImageMetadata)),
+            Promise.all(batch.map(file => extractImageMetadata(file))),
             new Promise<ImageMetadata[]>((_, reject) => 
               setTimeout(() => reject(new Error('EXIF extraction timeout')), 10000)
             )
