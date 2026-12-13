@@ -4,7 +4,8 @@ import SwiftUI
 /// opens as ExploreSignals, synchronously at the door. Never train from the upload queue:
 /// it loses acknowledged events and can contain other accounts and ownerless rows.
 struct ExploreFinds {
-    static let limit = 60
+    // Same one-response shortlist as web. No additional read per open.
+    static let limit = 160
     static let lifetime: TimeInterval = 30 * 60
     private static let maximum = 2
     private static let stride = 6
@@ -93,10 +94,19 @@ struct ExploreFinds {
         }
         typealias Rank = (preference: Int, recency: Int, era: Int, comparison: Int)
         let matches = eligible.compactMap { item -> (item: ExploreFeedItem, rank: Rank, interestUntil: Date)? in
-            guard let key = ExplorePreferences.key(item),
-                  let recent = opens.lastIndex(where: { key.hasPrefix($0.make) }) else { return nil }
-            let exact = opens.lastIndex { $0.key == key }
-            let group = preferred(item) ? 2 : (exact != nil ? 1 : 0)
+            guard let key = ExplorePreferences.key(item) else { return nil }
+            let chosen = preferred(item)
+            // A '70 Charger open cannot by itself promote a '96 Dodge van.
+            // Compare the years of this pair. Another open can match independently.
+            func related(_ open: Open) -> Bool {
+                guard key.hasPrefix(open.make) else { return false }
+                guard !chosen, let year = item.year, let prior = open.year,
+                      (1800...2200).contains(year), (1800...2200).contains(prior) else { return true }
+                return abs(year - prior) <= 15
+            }
+            guard let recent = opens.lastIndex(where: related) else { return nil }
+            let exact = opens.lastIndex { $0.key == key && related($0) }
+            let group = chosen ? 2 : (exact != nil ? 1 : 0)
             let index = exact ?? recent
             let era: Int
             if let year = item.year, let opened = opens[index].year,

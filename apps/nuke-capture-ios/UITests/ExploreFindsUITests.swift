@@ -33,7 +33,7 @@ final class ExploreFindsUITests: XCTestCase {
             return String(decoding: data, as: UTF8.self)
         }
         let ordinary = [
-            row(1, 2006, "Chevrolet", "2500HD", 13000), row(2, 2012, "Cadillac", "CTS", 5900),
+            row(1, 1976, "Chevrolet", "K10", 13000), row(2, 2012, "Cadillac", "CTS", 5900),
             row(3, 2017, "Jeep", "Wrangler Unlimited", 16500), row(4, 2018, "Hyundai", "Sonata SE", 3900),
             row(5, 2022, "Land Rover", "Range Rover Sport", 33000), row(6, 1966, "Ford", "Mustang", 37000),
             row(7, 1983, "Lincoln", "Continental Mark VI", 17500), row(8, 2004, "Toyota", "Sienna", 4682)
@@ -130,7 +130,7 @@ final class ExploreFindsUITests: XCTestCase {
         let cards = app.descendants(matching: .any).matching(identifier: "browse-grid-card")
         let first = cards.element(boundBy: 0), second = cards.element(boundBy: 1)
         XCTAssertTrue(first.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertEqual(first.label, "2006 Chevrolet 2500HD")
+        XCTAssertEqual(first.label, "1976 Chevrolet K10")
         let firstRow = [first.label, second.label]
         let label = app.descendants(matching: .any)["browse-suggestion"].firstMatch
         XCTAssertFalse(label.exists)
@@ -171,7 +171,7 @@ final class ExploreFindsUITests: XCTestCase {
         let bronco = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '1990 Ford Bronco'")).firstMatch
         XCTAssertTrue(bronco.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["cabinet-rail"].exists)
-        for excluded in ["1991 Ford Bronco", "2025 Ford Mustang", "2006 Chevrolet 2500HD"] {
+        for excluded in ["1991 Ford Bronco", "2025 Ford Mustang", "1976 Chevrolet K10"] {
             XCTAssertFalse(app.staticTexts[excluded].exists)
         }
         shot(app, "private-seller")

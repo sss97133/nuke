@@ -659,7 +659,7 @@ enum FixtureBackend {
                 case "classified_ask_finds":
                     guard args["p_cabinet"] == nil, let low = args["p_low_ask"] as? Bool,
                           let sellers = args["p_ebay_private"] as? Bool, low != sellers else { return (400, Data()) }
-                    if low, args["p_limit"] as? Int != 60 || args["p_hours"] as? Int != 72 { return (400, Data()) }
+                    if low, args["p_limit"] as? Int != 160 || args["p_hours"] as? Int != 72 { return (400, Data()) }
                     if sellers, let first = env["FINDS_FIRST"] {
                         guard args["p_offset"] as? Int == 0 else { return (400, Data()) }
                         if args["p_before_id"] == nil { return ok(first) }

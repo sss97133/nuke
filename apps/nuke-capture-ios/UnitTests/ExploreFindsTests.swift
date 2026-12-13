@@ -161,6 +161,27 @@ final class ExploreFindsTests: XCTestCase {
         XCTAssertEqual(feed, before)
     }
 
+    func testDoNotInventInterestAcrossErasOrIgnoreExplicitChoices() throws {
+        let open = try ask(1, "Charger", make: "Dodge", year: 1970)
+        let van = try ask(2, "RAM 3500", make: "Dodge", year: 1996)
+        let newer = try ask(3, "Charger", make: "Dodge", year: 2020)
+        let dart = try ask(4, "Dart", make: "Dodge", year: 1972)
+        func result(_ offers: [ExploreFeedItem], _ prefs: ExplorePreferences = .init()) -> [ExploreFeedItem] {
+            var feed = [open]
+            var picks = ExploreFinds()
+            picks.receive(offers)
+            picks.opened(open, kind: .press, now: now)
+            picks.mix(into: &feed, shown: [open.id], tune: .init(), prefs: prefs, now: now)
+            return feed
+        }
+        XCTAssertEqual(result([van, newer]), [open])
+        XCTAssertEqual(result(Array(repeating: van, count: 100) + [dart]), [open, dart])
+        XCTAssertEqual(result(Array(repeating: van, count: 160) + [dart]), [open])
+        var prefs = ExplorePreferences()
+        prefs.prefer("dodge|charger")
+        XCTAssertEqual(result([van, newer, dart], prefs), [open, newer])
+    }
+
     func testEraThenEvidenceBreakSameModelTiesInBothDirections() throws {
         func first(_ year: Int, _ options: [ExploreFeedItem]) throws -> ExploreFeedItem {
             var feed = [try ask(1, "Corvette", make: "Chevrolet", price: 25000, year: year)]
