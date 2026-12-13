@@ -14,6 +14,7 @@ import { Button } from '../../components/ui/button';
 import './vehicle-evidence-detail.css';
 import { supabase } from '../../lib/supabase';
 import { vehicleImageRowColumns, VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
+import { imageCaptureTime } from './auctionSequence';
 import { webSourceUrl, readImageWitnesses } from './hooks/useVehicleImageEvidence';
 
 // The registry columns a viewer may read. notes and trust_factors are internal (free text, strategy keys) and are not
@@ -306,6 +307,7 @@ const ImagePageContent: React.FC = () => {
   // defaults to resize=cover and produces distorted/cropped output on portrait
   // iPhone captures. For a single-image detail view, bandwidth is acceptable.
   const renderSrc = webSourceUrl(image?.image_url);
+  const captureTime = imageCaptureTime(image);
 
   return (
     <div className="evidence-detail image-evidence-detail"
@@ -420,7 +422,8 @@ const ImagePageContent: React.FC = () => {
             <div className="evidence-metadata" style={{ lineHeight: 1.5, color: 'var(--text-secondary)' }}>
               <div>id · {image.id}</div>
               {image.file_name && <div>file · {image.file_name}</div>}
-              {image.taken_at && <div>taken · {image.taken_at.slice(0, 19).replace('T', ' ')}</div>}
+              {captureTime ? <div>taken · {captureTime.slice(0, 19).replace('T', ' ')}</div>
+                : image.taken_at && <div>Capture time unknown.</div>}
               {image.created_at && <div>created · {image.created_at.slice(0, 19).replace('T', ' ')}</div>}
             </div>
 

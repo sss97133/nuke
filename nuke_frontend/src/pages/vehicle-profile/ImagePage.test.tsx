@@ -282,3 +282,15 @@ it('reads the source registry by its viewer columns, never * or the internal one
   expect(cols).toHaveLength(24);
   for (const internal of ['*', 'notes', 'trust_factors']) expect(cols).not.toContain(internal);
 });
+it.each([
+  ['bat_import', 'Capture time unknown.', 'taken ·'],
+  ['user_upload', 'taken · 2026-04-08 12:45:00', 'Capture time unknown.'],
+])('separates the %s clock from row creation', async (source, expected, absent) => {
+  fixture.read.mockImplementation(c => c.table === 'vehicle_images'
+    ? { data: c.single ? image({ source, taken_at: '2026-04-08T12:45:00Z', created_at: '2026-04-08T12:45:00Z' }) : [], error: null }
+    : read(c));
+  await mount();
+  expect(host.textContent).toContain(expected);
+  expect(host.textContent).not.toContain(absent);
+  expect(host.textContent).toContain('created · 2026-04-08 12:45:00');
+});
