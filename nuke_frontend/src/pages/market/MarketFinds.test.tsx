@@ -117,6 +117,14 @@ it('personalizes in place without another request and isolates history and selle
     expect(host.querySelector('article button')?.ariaLabel).toContain('Charger');
     await click('article button');
     expect(host.textContent).toContain('20 recorded sales');
+    expect(host.querySelector('article button')?.textContent).toContain('No ad details');
+    expect(host.textContent).toContain('Check Craigslist for damage');
+    client.setQueryData(['live-ask-finds','nuke:finds:1:one',false], {
+      ...board, rows: rows.map(r => ({ ...r, observation_id:'detail' })),
+    });
+    await draw();
+    expect(host.textContent).toContain('20 recorded sales');
+    expect(host.textContent).not.toContain('No ad details');
     expect(host.querySelector('article button')?.getAttribute('aria-expanded')).toBe('true');
     viewer.id='two';
     await draw();

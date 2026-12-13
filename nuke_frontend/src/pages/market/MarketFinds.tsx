@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { VehicleIdentity } from '../../components/common/MakeIdentity';
@@ -28,6 +28,24 @@ function Picks({ history }: { history: ReturnType<typeof useFindsHistory> }) {
   const [now, setNow] = useState(Date.now);
   const [failed, setFailed] = useState<Set<string>>(() => new Set());
   const [open, setOpen] = useState<{ id: string; slot: number } | null>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    // On rotation a three-column grid becomes a horizontal strip. Keep the
+    // price explanation next to its selected card without moving the page.
+    const element = strip.current;
+    if (!element) return;
+    const reveal = () => {
+      const current = element.querySelector<HTMLElement>('button[aria-expanded=true]');
+      if (!current || element.scrollWidth <= element.clientWidth) return;
+      element.scrollLeft += current.getBoundingClientRect().left - element.getBoundingClientRect().left;
+    };
+    reveal();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [open]);
   const query = useQuery({
     queryKey: ['live-ask-finds', history.key, privateEbay],
     queryFn: ({ signal }) => readAskBoard({ lowAsk: true, privateEbay, hours: 72,
@@ -67,13 +85,13 @@ function Picks({ history }: { history: ReturnType<typeof useFindsHistory> }) {
       <Text role="caption">{board.matching.toLocaleString()} of {board.population.asks.toLocaleString()} arrivals · 3 days</Text>
       <Link to={listings}><Text role="label">{privateEbay ? 'Private eBay ads' : 'Classifieds'} ›</Text></Link>
     </div>
-    {!!picks.length && <div className="market-finds__strip">
+    {!!picks.length && <div ref={strip} className="market-finds__strip">
       {picks.map(({ row, reason }, slot) => {
         const asks = row.position!.asked!, below = asks.at_or_below!;
         const label = [row.year, row.make, tidyName(row.model)].join(' ');
         const risk = listingFacts(row).title || (row.odometer && 'Odometer ' + row.odometer.replaceAll('_', ' '));
         const seller = row.seller_type === 'private seller' ? 'Private' : row.seller_type === 'dealer' ? 'Dealer' : null;
-        const source = [seller, sourceName(row.source)].filter(Boolean).join(' · ');
+        const source = [seller, sourceName(row.source), missingAdDetails(row) && 'No ad details'].filter(Boolean).join(' · ');
         return <article key={row.event_id} className="market-find">
           <button type="button" aria-label={'Compare ' + label} aria-expanded={inspecting === row}
             onClick={() => {
@@ -100,11 +118,17 @@ function Picks({ history }: { history: ReturnType<typeof useFindsHistory> }) {
     {(privateEbay || looks.length > 0) && <div className="market-finds__history">
       {looks.length > 0 && <>
         <Text role="caption">Based on recent opens in this tab</Text>
-        <button type="button" onClick={() => { setOpen(null); history.forget(); }}><Text role="label">Reset picks</Text></button>
+        <button type="button" onClick={() => { setOpen(null); history.forget(); if (strip.current) strip.current.scrollLeft = 0; }}><Text role="label">Reset picks</Text></button>
       </>}
       {privateEbay && <button type="button" onClick={() => history.setPrivateEbay(false)}><Text role="label">All sellers</Text></button>}
     </div>}
   </section>;
+}
+
+// A search sighting can be the best lead. A link to its ad does not mean
+// this result has the observation from reading that individual listing.
+function missingAdDetails(row: AskRow) {
+  return row.source === 'craigslist' && !row.observation_id;
 }
 
 function Comparison({ row, now }: { row: AskRow; now: number }) {
@@ -120,6 +144,7 @@ function Comparison({ row, now }: { row: AskRow; now: number }) {
       {sold.recency && <Text role="caption">{sold.recency.days_730} sales in the last two years</Text>}
     </div>
     <div>
+      {missingAdDetails(row) && <Text role="body" as="div">No ad details linked. Check Craigslist for damage, missing parts and payment terms.</Text>}
       {terms && <Text role="body" as="div">{terms}</Text>}
       <Text role="caption" as="div">Below the lower quarter of both samples. Trim, mileage and repairs can explain the gap.</Text>
       <Text role="caption" as="div">{listingAgeLabel(row, now)}</Text>
