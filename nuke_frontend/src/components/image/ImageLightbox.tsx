@@ -11,6 +11,7 @@ import { ManualAnnotationViewer } from './ManualAnnotationViewer';
 import { ClickablePartModal } from '../parts/ClickablePartModal';
 import { AnnotoriousImageTagger } from './AnnotoriousImageTagger';
 import { ImageExpandedData } from './ImageExpandedData';
+import { RetainedImageAnalysis } from './ImageInfoPanel';
 import { AdminNotificationService } from '../../services/adminNotificationService';
 import toast from 'react-hot-toast';
 import '../../design-system.css';
@@ -383,6 +384,10 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
 
   const [attribution, setAttribution] = useState<any>(null);
   const [imageMetadata, setImageMetadata] = useState<any>(null);
+  // Reads for a previous frame can settle after navigation.
+  const selectedMetadata = imageId && imageMetadata?.id === imageId ? imageMetadata : null;
+  const selectedRecord = imageId && imageRecord?.id !== imageId ? null : imageRecord;
+  const retained = selectedMetadata ?? selectedRecord;
   // Deep (BYOK) analysis request state — distinct from the legacy ai_processing_status
   // triage. "Analyzed" here means ai_scan_metadata.byok_deep_analysis exists.
   const [deepRequesting, setDeepRequesting] = useState(false);
@@ -1984,9 +1989,9 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
               {activeTab === 'info' && (
                 <div className="space-y-0" style={{ fontSize: '11px' }}>
                   <ImageExpandedData
-                    imageRecord={imageRecord}
-                    imageMetadata={imageId && imageMetadata?.id !== imageId ? null : imageMetadata}
-                    attribution={imageId && imageMetadata?.id !== imageId ? null : attribution}
+                    imageRecord={selectedRecord}
+                    imageMetadata={selectedMetadata}
+                    attribution={selectedMetadata ? attribution : null}
                     resolvedAngle={angleData}
                     tags={tags}
                     commentsCount={comments.length}
@@ -2056,8 +2061,9 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
               {/* Tags Tab */}
               {activeTab === 'tags' && (
                 <div className="space-y-2">
+                  <RetainedImageAnalysis imageMetadata={retained} />
                   {tags.length === 0 ? (
-                    <div className="text-center text-gray-500 mt-10">No tags yet. Click "+ TAG" to add one.</div>
+                    <div className="text-center text-gray-500 mt-10">No individual tags.</div>
                   ) : (
                     tags.map(tag => (
                       <div key={tag.id} className="flex justify-between items-center bg-white/5 p-2 hover:bg-white/10 cursor-pointer">

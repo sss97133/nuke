@@ -298,199 +298,7 @@ export const ImageInfoPanel: React.FC<ImageInfoPanelProps> = ({
         );
       })()}
 
-      {/* Provenance — cross-source duplicate tracking */}
-      {(() => {
-        const scanMeta = imageMetadata?.ai_scan_metadata;
-        const provenance: string[] | undefined = scanMeta?.cross_source_provenance;
-        const duplicateSources: Array<{ source: string; detected_at?: string }> | undefined = scanMeta?.duplicate_sources;
-        const isDuplicate = imageMetadata?.is_duplicate === true;
-        const duplicateOf = imageMetadata?.duplicate_of;
-
-        const sourceLabels: Record<string, string> = {
-          user_upload: 'User Upload',
-          photo_auto_sync: 'Auto Sync',
-          iphoto: 'Apple Photos',
-          bat_import_mirrored: 'BaT (mirrored)',
-          bat_import: 'BaT Import',
-          bat_image_library: 'BaT Library',
-          extractor: 'Extractor',
-          bat_listing: 'BaT Listing',
-        };
-        const getLabel = (s: string) => sourceLabels[s] || s.replace(/_/g, ' ');
-
-        const sourcePriority: Record<string, number> = { user_upload: 1, photo_auto_sync: 2, iphoto: 3 };
-        const isUserSource = (s: string) => (sourcePriority[s] ?? 50) <= 3;
-
-        if (provenance && provenance.length > 1) {
-          const imgSource = imageMetadata?.source || 'unknown';
-          const isOriginal = scanMeta?.is_original === true;
-
-          return (
-            <>
-              <div style={{ height: '12px', borderBottom: '1px solid rgba(255,255,255,0.1)', margin: '12px 0' }} />
-              <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: '11px', marginBottom: '6px' }}>PROVENANCE</div>
-              <div style={{
-                fontFamily: "'Courier New', monospace",
-                fontSize: '10px',
-                lineHeight: '16px',
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  {isOriginal && (
-                    <span style={{
-                      padding: '1px 4px',
-                      fontSize: '8px',
-                      fontWeight: 'bold',
-                      backgroundColor: 'rgba(34,197,94,0.2)',
-                      border: '1px solid rgba(34,197,94,0.4)',
-                      color: 'rgba(74,222,128,1)',
-                      textTransform: 'uppercase',
-                    }}>ORIGINAL</span>
-                  )}
-                  <span style={{ color: 'rgba(255,255,255,0.7)' }}>
-                    Original: {getLabel(imgSource)}
-                  </span>
-                </div>
-                <div style={{ color: 'rgba(255,255,255,0.5)', marginTop: '2px' }}>
-                  Also found on: {provenance.filter(s => s !== imgSource).map(s => getLabel(s)).join(', ')}
-                </div>
-                {isUserSource(imgSource) && provenance.some(s => !isUserSource(s)) && (
-                  <div style={{
-                    marginTop: '4px',
-                    padding: '3px 6px',
-                    backgroundColor: 'rgba(34,197,94,0.08)',
-                    border: '1px solid rgba(34,197,94,0.15)',
-                    color: 'rgba(163,230,183,0.9)',
-                    fontSize: '9px',
-                  }}>
-                    Uploaded by user before appearing on auction platforms.
-                  </div>
-                )}
-              </div>
-            </>
-          );
-        }
-
-        if (isDuplicate && duplicateOf) {
-          return (
-            <>
-              <div style={{ height: '12px', borderBottom: '1px solid rgba(255,255,255,0.1)', margin: '12px 0' }} />
-              <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: '11px', marginBottom: '6px' }}>PROVENANCE</div>
-              <div style={{
-                fontFamily: "'Courier New', monospace",
-                fontSize: '10px',
-                lineHeight: '16px',
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <span style={{
-                    padding: '1px 4px',
-                    fontSize: '8px',
-                    fontWeight: 'bold',
-                    backgroundColor: 'rgba(239,68,68,0.2)',
-                    border: '1px solid rgba(239,68,68,0.4)',
-                    color: 'rgba(252,165,165,1)',
-                    textTransform: 'uppercase',
-                  }}>DUPLICATE</span>
-                </div>
-                <div style={{ color: 'rgba(255,255,255,0.6)', marginTop: '2px' }}>
-                  Original: {duplicateOf.substring(0, 8)}...
-                </div>
-              </div>
-            </>
-          );
-        }
-
-        return null;
-      })()}
-
-      {/* AI Analysis if available - supports both appraiser and tier_1_analysis formats */}
-      {(imageMetadata?.ai_scan_metadata?.appraiser || imageMetadata?.ai_scan_metadata?.tier_1_analysis) && (
-        <>
-          <div style={{ height: '12px', borderBottom: '1px solid rgba(255,255,255,0.1)', margin: '12px 0' }} />
-          <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: '11px', marginBottom: '4px' }}>AI ANALYSIS</div>
-
-          {/* Tier 1 Analysis (new format) */}
-          {imageMetadata?.ai_scan_metadata?.tier_1_analysis && (
-            <>
-              {/* Angle and Category */}
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
-                {imageMetadata.ai_scan_metadata.tier_1_analysis.angle && (
-                  <span style={{
-                    padding: '2px 6px',
-                    backgroundColor: 'rgba(255,255,255,0.1)',
-                    border: '1px solid rgba(255,255,255,0.2)',
-                    fontSize: '11px'
-                  }}>
-                    {imageMetadata.ai_scan_metadata.tier_1_analysis.angle.replace(/_/g, ' ')}
-                  </span>
-                )}
-                {imageMetadata.ai_scan_metadata.tier_1_analysis.category && (
-                  <span style={{
-                    padding: '2px 6px',
-                    backgroundColor: 'rgba(255,255,255,0.1)',
-                    border: '1px solid rgba(255,255,255,0.2)',
-                    fontSize: '11px'
-                  }}>
-                    {imageMetadata.ai_scan_metadata.tier_1_analysis.category.replace(/_/g, ' ')}
-                  </span>
-                )}
-                {imageMetadata.ai_scan_metadata.tier_1_analysis.condition_glance && (
-                  <span style={{
-                    padding: '2px 6px',
-                    backgroundColor: imageMetadata.ai_scan_metadata.tier_1_analysis.condition_glance.includes('excellent') ? 'color-mix(in srgb, var(--success) 20%, transparent)' :
-                                     imageMetadata.ai_scan_metadata.tier_1_analysis.condition_glance.includes('good') ? 'color-mix(in srgb, var(--accent) 20%, transparent)' :
-                                     imageMetadata.ai_scan_metadata.tier_1_analysis.condition_glance.includes('poor') ? 'color-mix(in srgb, var(--error) 20%, transparent)' : 'rgba(255,255,255,0.1)',
-                    border: '1px solid rgba(255,255,255,0.2)',
-                    fontSize: '11px'
-                  }}>
-                    {imageMetadata.ai_scan_metadata.tier_1_analysis.condition_glance.replace(/_/g, ' ')}
-                  </span>
-                )}
-              </div>
-
-              {/* Components visible */}
-              {imageMetadata.ai_scan_metadata.tier_1_analysis.components_visible?.length > 0 && (
-                <div style={{ marginBottom: '8px' }}>
-                  <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: '9px', marginBottom: '2px' }}>COMPONENTS</div>
-                  <div style={{ fontSize: '11px', color: 'var(--surface-glass)' }}>
-                    {imageMetadata.ai_scan_metadata.tier_1_analysis.components_visible.map((c: string) => c.replace(/_/g, ' ')).join(' • ')}
-                  </div>
-                </div>
-              )}
-
-              {/* Basic observations - the key insight */}
-              {imageMetadata.ai_scan_metadata.tier_1_analysis.basic_observations && (
-                <div style={{ color: 'var(--surface-glass)', fontSize: '12px', lineHeight: '1.4' }}>
-                  {imageMetadata.ai_scan_metadata.tier_1_analysis.basic_observations}
-                </div>
-              )}
-
-              {/* Image quality score */}
-              {imageMetadata.ai_scan_metadata.tier_1_analysis.image_quality && (
-                <div style={{ marginTop: '8px', display: 'flex', gap: '8px', fontSize: '9px', color: 'rgba(255,255,255,0.5)' }}>
-                  <span>Quality: {imageMetadata.ai_scan_metadata.tier_1_analysis.image_quality.overall_score}/10</span>
-                  <span>Focus: {imageMetadata.ai_scan_metadata.tier_1_analysis.image_quality.focus}</span>
-                  <span>Lighting: {imageMetadata.ai_scan_metadata.tier_1_analysis.image_quality.lighting}</span>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* Legacy appraiser format */}
-          {imageMetadata?.ai_scan_metadata?.appraiser && !imageMetadata?.ai_scan_metadata?.tier_1_analysis && (
-            <>
-              {imageMetadata.ai_scan_metadata.appraiser.angle && (
-                <div>{imageMetadata.ai_scan_metadata.appraiser.angle}</div>
-              )}
-              {imageMetadata.ai_scan_metadata.appraiser.description && (
-                <div style={{ color: 'var(--surface-glass)', fontSize: '12px', marginTop: '4px' }}>
-                  {imageMetadata.ai_scan_metadata.appraiser.description}
-                </div>
-              )}
-            </>
-          )}
-        </>
-      )}
-
+      <RetainedImageAnalysis imageMetadata={imageMetadata} />
       {/* Deep Analysis — Reference Catalog forensic data (supersedes tier_1 when present) */}
       {imageMetadata?.ai_scan_metadata?.deep_analysis && (() => {
         const deep = imageMetadata.ai_scan_metadata.deep_analysis;
@@ -743,125 +551,6 @@ export const ImageInfoPanel: React.FC<ImageInfoPanelProps> = ({
         );
       })()}
 
-      {/* Engine Bay Analysis — deep component breakdown from analyze-engine-bay */}
-      {imageMetadata?.components?.engine_family && (
-        <>
-          <div style={{ height: '12px', borderBottom: '1px solid rgba(255,255,255,0.1)', margin: '12px 0' }} />
-          <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: '11px', marginBottom: '6px' }}>ENGINE BAY ANALYSIS</div>
-
-          {/* Engine family + displacement */}
-          <div style={{ marginBottom: '6px' }}>
-            <span style={{ fontSize: '13px', fontWeight: 600 }}>
-              {imageMetadata.components.engine_family}
-              {imageMetadata.components.estimated_displacement ? ` ${imageMetadata.components.estimated_displacement}` : ''}
-            </span>
-            {imageMetadata.components.engine_family_confidence != null && (
-              <span style={{
-                marginLeft: '6px',
-                padding: '1px 5px',
-                fontSize: '9px',
-                backgroundColor: imageMetadata.components.engine_family_confidence >= 0.8 ? 'color-mix(in srgb, var(--success) 25%, transparent)' :
-                                 imageMetadata.components.engine_family_confidence >= 0.5 ? 'color-mix(in srgb, var(--warning) 25%, transparent)' : 'color-mix(in srgb, var(--error) 25%, transparent)',
-                border: `1px solid ${imageMetadata.components.engine_family_confidence >= 0.8 ? 'var(--success)' :
-                                      imageMetadata.components.engine_family_confidence >= 0.5 ? 'var(--warning)' : 'var(--error)'}`,
-              }}>
-                {Math.round(imageMetadata.components.engine_family_confidence * 100)}%
-              </span>
-            )}
-          </div>
-
-          {/* Component rows */}
-          <div style={{ fontSize: '11px', lineHeight: '1.8', color: 'rgba(255,255,255,0.8)' }}>
-            {imageMetadata.components.fuel_system?.type && (
-              <div>
-                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Fuel: </span>
-                {imageMetadata.components.fuel_system.brand && imageMetadata.components.fuel_system.brand !== 'unknown'
-                  ? `${imageMetadata.components.fuel_system.brand} ${imageMetadata.components.fuel_system.model || imageMetadata.components.fuel_system.type}`
-                  : imageMetadata.components.fuel_system.type.replace(/_/g, ' ')}
-                {imageMetadata.components.fuel_system.barrels ? ` (${imageMetadata.components.fuel_system.barrels}bbl)` : ''}
-                {imageMetadata.components.fuel_system.confidence != null && (
-                  <span style={{ color: 'rgba(255,255,255,0.3)', marginLeft: '4px' }}>
-                    {Math.round(imageMetadata.components.fuel_system.confidence * 100)}%
-                  </span>
-                )}
-              </div>
-            )}
-            {imageMetadata.components.ignition_system?.type && (
-              <div>
-                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Ignition: </span>
-                {imageMetadata.components.ignition_system.brand && imageMetadata.components.ignition_system.brand !== 'unknown'
-                  ? imageMetadata.components.ignition_system.brand.replace(/_/g, ' ')
-                  : imageMetadata.components.ignition_system.type.replace(/_/g, ' ')}
-                {imageMetadata.components.ignition_system.aftermarket_ignition ? ' (aftermarket)' : ''}
-              </div>
-            )}
-            {imageMetadata.components.valve_covers?.type && imageMetadata.components.valve_covers.type !== 'unknown' && (
-              <div>
-                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Valve Covers: </span>
-                {imageMetadata.components.valve_covers.type.replace(/_/g, ' ')}
-              </div>
-            )}
-            {imageMetadata.components.exhaust_manifolds?.type && imageMetadata.components.exhaust_manifolds.type !== 'unknown' && (
-              <div>
-                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Exhaust: </span>
-                {imageMetadata.components.exhaust_manifolds.type.replace(/_/g, ' ')}
-              </div>
-            )}
-            {imageMetadata.components.air_cleaner?.type && imageMetadata.components.air_cleaner.type !== 'unknown' && (
-              <div>
-                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Air Cleaner: </span>
-                {imageMetadata.components.air_cleaner.type.replace(/_/g, ' ')}
-                {imageMetadata.components.air_cleaner.aftermarket ? ' (aftermarket)' : ''}
-              </div>
-            )}
-            {imageMetadata.components.condition && imageMetadata.components.condition !== 'unknown' && (
-              <div>
-                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Condition: </span>
-                <span style={{
-                  color: imageMetadata.components.condition === 'show_quality' ? 'var(--success)' :
-                         imageMetadata.components.condition === 'well_maintained' ? 'var(--accent)' :
-                         imageMetadata.components.condition === 'neglected' ? 'var(--error)' :
-                         imageMetadata.components.condition === 'project' ? 'var(--warning)' : 'inherit'
-                }}>
-                  {imageMetadata.components.condition.replace(/_/g, ' ')}
-                </span>
-              </div>
-            )}
-            {imageMetadata.components.estimated_era && imageMetadata.components.estimated_era !== 'mixed' && (
-              <div>
-                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Era: </span>
-                {imageMetadata.components.estimated_era}
-              </div>
-            )}
-          </div>
-
-          {/* Visible modifications */}
-          {imageMetadata.components.visible_modifications?.length > 0 && (
-            <div style={{ marginTop: '6px' }}>
-              <div style={{ color: 'rgba(255,255,255,0.4)', fontSize: '9px', marginBottom: '2px' }}>
-                MODS ({imageMetadata.components.visible_modifications.length})
-              </div>
-              <div style={{ fontSize: '11px', color: 'var(--surface-glass)' }}>
-                {imageMetadata.components.visible_modifications.join(' / ')}
-              </div>
-            </div>
-          )}
-
-          {/* Notes */}
-          {imageMetadata.components.notes && (
-            <div style={{ marginTop: '4px', fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>
-              {imageMetadata.components.notes}
-            </div>
-          )}
-
-          {/* Analysis metadata */}
-          <div style={{ marginTop: '6px', fontSize: '9px', color: 'rgba(255,255,255,0.25)' }}>
-            {imageMetadata.components.analyzed_by}
-            {imageMetadata.components.analysis_version > 1 ? ` v${imageMetadata.components.analysis_version}` : ''}
-            {imageMetadata.components.vehicle_context_used ? ' +context' : ''}
-          </div>
-        </>
-      )}
       {tags.length > 0 ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '16px' }}>
           {tags.map((tag, i) => (
@@ -1177,3 +866,174 @@ export const ImageInfoPanel: React.FC<ImageInfoPanelProps> = ({
     </div>
   );
 };
+
+const sourceNames: Record<string, string> = {
+  user_upload: 'User Upload', photo_auto_sync: 'Auto Sync', iphoto: 'Apple Photos',
+  bat_import_mirrored: 'BaT (mirrored)', bat_import: 'BaT Import', bat_image_library: 'BaT Library',
+  extractor: 'Extractor', bat_listing: 'BaT Listing', cars_and_bids: 'Cars & Bids',
+};
+
+const displayText = (value: unknown) => typeof value === 'string' ? value.replace(/_/g, ' ') : '';
+const sourceName = (source: string) => Object.hasOwn(sourceNames, source) ? sourceNames[source] : displayText(source);
+const textList = (value: unknown): string[] => Array.isArray(value)
+  ? value.filter((s): s is string => typeof s === 'string' && !!s.trim()) : [];
+
+// These results predate editable tags. Keep them available even if a photo
+// has no tags, and never infer chronology from the order of its sources.
+export function RetainedImageAnalysis({ imageMetadata }: Pick<ImageInfoPanelProps, 'imageMetadata'>) {
+  const scan = imageMetadata?.ai_scan_metadata;
+  const tier = scan?.tier_1_analysis;
+  const appraiser = scan?.appraiser;
+  const quality = tier?.image_quality;
+  const source = imageMetadata?.source;
+  const sources = [...new Set(textList(scan?.cross_source_provenance))];
+  const duplicateOf = imageMetadata?.is_duplicate && typeof imageMetadata.duplicate_of === 'string'
+    ? imageMetadata.duplicate_of : undefined;
+  const title = { color: 'rgba(255,255,255,0.65)', fontSize: '11px', marginBottom: 4 };
+  return (
+    <div style={{ color: 'white', lineHeight: 1.5, fontSize: 12, overflowWrap: 'anywhere' }}>
+      {(sources.length > 1 || duplicateOf) && (
+        <div style={{ marginBottom: 12 }}>
+          <div style={title}>PROVENANCE</div>
+          {source && <div>{scan?.is_original === true ? 'Original' : 'Source'}: {sourceName(source)}</div>}
+          {sources.length > 1 && <div>Also found on: {sources.filter(s => s !== source).map(sourceName).join(', ')}</div>}
+          {duplicateOf && <div>Duplicate of {duplicateOf.slice(0, 8)}…</div>}
+        </div>
+      )}
+      {(tier || appraiser) && (
+        <div style={{ marginBottom: 12 }}>
+          <div style={title}>AI ANALYSIS</div>
+          <div>{[tier?.angle ?? appraiser?.angle, tier?.category, tier?.condition_glance].map(displayText).filter(Boolean).join(' · ')}</div>
+          <div>{textList(tier?.components_visible).map(displayText).join(' · ')}</div>
+          <div>{displayText(tier ? tier.basic_observations : appraiser.description)}</div>
+          {quality && (
+            <div style={{ ...title, marginTop: 6 }}>
+              {typeof quality.overall_score === 'number' && <div>Quality: {quality.overall_score}/10</div>}
+              {quality.focus && <div>Focus: {displayText(quality.focus)}</div>}
+              {quality.lighting && <div>Lighting: {displayText(quality.lighting)}</div>}
+            </div>
+          )}
+        </div>
+      )}
+      {/* Engine Bay Analysis — deep component breakdown from analyze-engine-bay */}
+      {imageMetadata?.components?.engine_family && (
+        <>
+          <div style={{ height: '12px', borderBottom: '1px solid rgba(255,255,255,0.1)', margin: '12px 0' }} />
+          <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: '11px', marginBottom: '6px' }}>ENGINE BAY ANALYSIS</div>
+
+          {/* Engine family + displacement */}
+          <div style={{ marginBottom: '6px' }}>
+            <span style={{ fontSize: '13px', fontWeight: 600 }}>
+              {imageMetadata.components.engine_family}
+              {imageMetadata.components.estimated_displacement ? ` ${imageMetadata.components.estimated_displacement}` : ''}
+            </span>
+            {imageMetadata.components.engine_family_confidence != null && (
+              <span style={{
+                marginLeft: '6px',
+                padding: '1px 5px',
+                fontSize: '9px',
+                backgroundColor: imageMetadata.components.engine_family_confidence >= 0.8 ? 'color-mix(in srgb, var(--success) 25%, transparent)' :
+                                 imageMetadata.components.engine_family_confidence >= 0.5 ? 'color-mix(in srgb, var(--warning) 25%, transparent)' : 'color-mix(in srgb, var(--error) 25%, transparent)',
+                border: `1px solid ${imageMetadata.components.engine_family_confidence >= 0.8 ? 'var(--success)' :
+                                      imageMetadata.components.engine_family_confidence >= 0.5 ? 'var(--warning)' : 'var(--error)'}`,
+              }}>
+                {Math.round(imageMetadata.components.engine_family_confidence * 100)}%
+              </span>
+            )}
+          </div>
+
+          {/* Component rows */}
+          <div style={{ fontSize: '11px', lineHeight: '1.8', color: 'rgba(255,255,255,0.8)' }}>
+            {imageMetadata.components.fuel_system?.type && (
+              <div>
+                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Fuel: </span>
+                {imageMetadata.components.fuel_system.brand && imageMetadata.components.fuel_system.brand !== 'unknown'
+                  ? `${imageMetadata.components.fuel_system.brand} ${imageMetadata.components.fuel_system.model || imageMetadata.components.fuel_system.type}`
+                  : imageMetadata.components.fuel_system.type.replace(/_/g, ' ')}
+                {imageMetadata.components.fuel_system.barrels ? ` (${imageMetadata.components.fuel_system.barrels}bbl)` : ''}
+                {imageMetadata.components.fuel_system.confidence != null && (
+                  <span style={{ color: 'rgba(255,255,255,0.3)', marginLeft: '4px' }}>
+                    {Math.round(imageMetadata.components.fuel_system.confidence * 100)}%
+                  </span>
+                )}
+              </div>
+            )}
+            {imageMetadata.components.ignition_system?.type && (
+              <div>
+                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Ignition: </span>
+                {imageMetadata.components.ignition_system.brand && imageMetadata.components.ignition_system.brand !== 'unknown'
+                  ? imageMetadata.components.ignition_system.brand.replace(/_/g, ' ')
+                  : imageMetadata.components.ignition_system.type.replace(/_/g, ' ')}
+                {imageMetadata.components.ignition_system.aftermarket_ignition ? ' (aftermarket)' : ''}
+              </div>
+            )}
+            {imageMetadata.components.valve_covers?.type && imageMetadata.components.valve_covers.type !== 'unknown' && (
+              <div>
+                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Valve Covers: </span>
+                {imageMetadata.components.valve_covers.type.replace(/_/g, ' ')}
+              </div>
+            )}
+            {imageMetadata.components.exhaust_manifolds?.type && imageMetadata.components.exhaust_manifolds.type !== 'unknown' && (
+              <div>
+                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Exhaust: </span>
+                {imageMetadata.components.exhaust_manifolds.type.replace(/_/g, ' ')}
+              </div>
+            )}
+            {imageMetadata.components.air_cleaner?.type && imageMetadata.components.air_cleaner.type !== 'unknown' && (
+              <div>
+                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Air Cleaner: </span>
+                {imageMetadata.components.air_cleaner.type.replace(/_/g, ' ')}
+                {imageMetadata.components.air_cleaner.aftermarket ? ' (aftermarket)' : ''}
+              </div>
+            )}
+            {imageMetadata.components.condition && imageMetadata.components.condition !== 'unknown' && (
+              <div>
+                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Condition: </span>
+                <span style={{
+                  color: imageMetadata.components.condition === 'show_quality' ? 'var(--success)' :
+                         imageMetadata.components.condition === 'well_maintained' ? 'var(--accent)' :
+                         imageMetadata.components.condition === 'neglected' ? 'var(--error)' :
+                         imageMetadata.components.condition === 'project' ? 'var(--warning)' : 'inherit'
+                }}>
+                  {imageMetadata.components.condition.replace(/_/g, ' ')}
+                </span>
+              </div>
+            )}
+            {imageMetadata.components.estimated_era && imageMetadata.components.estimated_era !== 'mixed' && (
+              <div>
+                <span style={{ color: 'rgba(255,255,255,0.4)' }}>Era: </span>
+                {imageMetadata.components.estimated_era}
+              </div>
+            )}
+          </div>
+
+          {/* Visible modifications */}
+          {imageMetadata.components.visible_modifications?.length > 0 && (
+            <div style={{ marginTop: '6px' }}>
+              <div style={{ color: 'rgba(255,255,255,0.4)', fontSize: '9px', marginBottom: '2px' }}>
+                MODS ({imageMetadata.components.visible_modifications.length})
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--surface-glass)' }}>
+                {imageMetadata.components.visible_modifications.join(' / ')}
+              </div>
+            </div>
+          )}
+
+          {/* Notes */}
+          {imageMetadata.components.notes && (
+            <div style={{ marginTop: '4px', fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>
+              {imageMetadata.components.notes}
+            </div>
+          )}
+
+          {/* Analysis metadata */}
+          <div style={{ marginTop: '6px', fontSize: '9px', color: 'rgba(255,255,255,0.25)' }}>
+            {imageMetadata.components.analyzed_by}
+            {imageMetadata.components.analysis_version > 1 ? ` v${imageMetadata.components.analysis_version}` : ''}
+            {imageMetadata.components.vehicle_context_used ? ' +context' : ''}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

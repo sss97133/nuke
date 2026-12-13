@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/supabase', () => ({ supabase: {
+  channel: () => ({ on: () => ({ subscribe: () => ({}) }) }), removeChannel: vi.fn(),
   auth: { getSession: async () => ({ data: { session: null } }) },
 } }));
 vi.mock('../../hooks/useImageTags', () => ({ useImageTags: () => ({ tags: [], loading: false, createTag: vi.fn(), loadTags: vi.fn() }) }));
@@ -127,6 +128,41 @@ describe('photo-first lightbox', () => {
     await render(source, false);
     await render();
     expect(panel()).toBeNull();
+  });
+
+  async function inspectTags(record: object, imageId = imported.id) {
+    vi.stubGlobal('innerWidth', 390);
+    await act(async () => root.render(<ImageLightbox imageId={imageId} imageUrl={source} isOpen onClose={close} canEdit={false} imageRecord={record} />));
+    if (!panel()) await act(async () => details().click());
+    const tab = Array.from(panel()!.querySelectorAll('button')).find(b => b.textContent === 'TAGS');
+    await act(async () => tab!.click());
+    return panel()!.textContent;
+  }
+
+  it('retains existing observations and labeled cross-source evidence with no manual tags', async () => {
+    const record = { ...imported, source: 'user_upload', ai_scan_metadata: {
+      cross_source_provenance: ['user_upload', 'bat_listing', 'cars_and_bids'],
+      tier_1_analysis: {
+        angle: 'side_view', category: 'interior', condition_glance: 'good',
+        components_visible: ['steering_wheel'], basic_observations: 'Black leather',
+        image_quality: { overall_score: 9, focus: 'sharp', lighting: 'natural' },
+      },
+    } };
+    const text = await inspectTags(record);
+    expect(text).toContain('Source: User Upload');
+    expect(text).toContain('Also found on: BaT Listing, Cars & Bids');
+    expect(text).not.toContain('Original');
+    expect(text).toMatch(/side view.*interior.*good.*steering wheel.*Black leather.*9\/10.*sharp.*natural/);
+    const next = await inspectTags(record, 'another-photo');
+    expect(next).not.toMatch(/Black leather|PROVENANCE/);
+  });
+
+  it('retains legacy appraisals, duplicate references and engine analysis on a phone', async () => {
+    const text = await inspectTags({ ...imported, is_duplicate: true, duplicate_of: '12345678-aaaa',
+      ai_scan_metadata: { appraiser: { angle: 'rear', description: 'Chrome trim' } },
+      components: { engine_family: 'Inline six' },
+    });
+    expect(text).toMatch(/Duplicate of 12345678.*AI ANALYSIS.*rear.*Chrome trim.*Inline six/);
   });
 
   it('leaves the desktop sidebar open and distinguishes a Cars & Bids import from capture', async () => {
