@@ -199,13 +199,18 @@ function OutcomeLayer({ read, view }: { read: OrderBookRead; view: OrderBookView
   return (
     <table className="stack-table">
       <tbody>
-        <tr><td>Result</td><td>{outcomeWord(lot, false)}</td></tr>
+        <tr><td>{read.listingSale ? 'Auction record' : 'Result'}</td><td>{outcomeWord(lot, false)}</td></tr>
+        {read.listingSale && <tr><td>Listing result</td><td data-listing-result={read.listingSale.evidenceId}>
+          <a href={trimUrl(lot.source_url) + '/'} target="_blank" rel="noopener noreferrer">BaT reports sold for USD {read.listingSale.amount.toLocaleString('en-US')}</a>
+          {' · '}{read.listingSale.source} {read.listingSale.snapshotDay} · recorded {clock(Date.parse(read.listingSale.observedAt), true)}.
+          {' '}Sale time and winning bid unconfirmed.
+        </td></tr>}
         <tr><td>Recorded winning bid</td><td className="stack-mono">{lot.winning_bid != null ? `${sourceAmount(Number(lot.winning_bid))} (fee basis unestablished)` : 'none recorded'}</td></tr>
         <tr><td>High bid as recorded</td><td className="stack-mono">{lot.high_bid != null ? sourceAmount(Number(lot.high_bid)) : 'not recorded'}</td></tr>
         <tr><td>Winner</td><td>{winner && lot.winning_bidder_external_identity_id
           ? <Link to={`/profile/external/${lot.winning_bidder_external_identity_id}`} className="stack-mono">{winner.handle}</Link>
           : <span className="stack-mono">{lot.winning_bidder ?? 'not recorded'}{lot.winning_bidder ? ' (not keyed)' : ''}</span>}</td></tr>
-        <tr><td>As of</td><td className="stack-mono">{Number.isFinite(at) ? `${clock(at)} (lot row last written, by a page read or a live frame)` : 'unknown'}</td></tr>
+        <tr><td>{read.listingSale ? 'Auction row as of' : 'As of'}</td><td className="stack-mono">{Number.isFinite(at) ? `${clock(at)} (lot row last written, by a page read or a live frame)` : 'unknown'}</td></tr>
       </tbody>
     </table>
   );
@@ -290,6 +295,7 @@ export default function OrderBookStack() {
   const current = STACK.layers[layerIndex];
   const readings = layerReadings(read, view,
     !baselineApplies ? 'no point' : temperature.data ? '1 point' : temperature.isPending ? 'reading' : 'no point');
+  if (read.listingSale && !view.window.open) readings.outcome = 'listing reports sold';
   readings.log = path ? `${count(path.summary.bid_count)} bids` : 'unavailable';
   readings.fold = path ? `${count(path.summary.bid_count)} SQL states` : 'unavailable';
   readings.key = path ? `${count(path.summary.keyed_participant_count)} identities` : 'unavailable';
@@ -302,7 +308,8 @@ export default function OrderBookStack() {
       <p className="stack-question">Inspect captured bids, prices and discussion on this auction.</p>
       <div className="stack-meta">
         <span className="stack-mono">BaT lot {lot.lot_number ?? 'number not recorded'}</span>
-        <span><span className="stack-label">Status</span> {outcomeWord(lot, view.window.open)}</span>
+        <span><span className="stack-label">Status</span> {outcomeWord(lot, view.window.open)}
+          {read.listingSale && !view.window.open && ' · listing reports sold'}</span>
         <span><span className="stack-label">{view.window.open ? 'Scheduled close' : 'Closed'}</span> <span className="stack-mono">{view.window.closeAt == null ? 'unknown' : clock(view.window.closeAt)}</span></span>
         {view.window.open && toClose != null && <span><span className="stack-label">To close</span> <span className="stack-mono">{span(toClose)}</span></span>}
         <Link to={`/vehicle/${read.vehicle.id}?${new URLSearchParams({returnTo: `/stacks/order-book/${read.vehicle.id}?${params}`})}`}>Current vehicle record →</Link>

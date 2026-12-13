@@ -36,5 +36,7 @@ export function cohortReadings(dataset: StudyDataset, read: OrderBookRead, scope
   const result = evaluateBidExpression(peers,expression);
   const subjectResult = subject ? evaluateBidExpression({...dataset,lots:[subject]},expression) : null;
   return {result,expression,subject,reading:read.lot?.outcome === 'sold' ? subjectResult?.groups[0]?.mean ?? null : null,make,model,vehicleYear,effectiveScope,
-    admissionFailure:read.lot?.outcome !== 'sold' ? 'selected episode is not recorded sold' : admitted?.exclusions[0]?.reason ?? null};
+    admissionFailure:read.lot?.outcome !== 'sold' ? (read.listingSale
+      ? 'BaT reports a sale for this listing, but the auction has no recorded winning bid'
+      : 'selected episode is not recorded sold') : admitted?.exclusions[0]?.reason ?? null};
 }

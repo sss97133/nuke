@@ -6,6 +6,7 @@ import { supabase } from '../../lib/supabase';
 //   vehicles            public parent gate (is_public, not deleted, not a non-vehicle item); nothing else is read
 //                       without it, because auction_comments keeps a legacy broad public policy.
 //   auction_events      the vehicle's BaT lots (grain: one lot); counts and outcome as of the lot's last source read.
+//   lot_order_book_read current qualified publisher result for this episode, independent of bid inputs.
 //   auction_comments    the rows keyed to the chosen lot (auction_event_id), posted_at = event clock,
 //                       created_at = ingest clock; plus a count of rows on the lot URL that carry no lot key.
 //   external_identities the identities the bids are keyed to (handle only: BaT handles are public).
@@ -90,6 +91,7 @@ export interface OrderBookRead {
   lots: LotRow[];
   /** The lot this read is about; null when the vehicle has no BaT lot. */
   lot: LotRow | null;
+  listingSale?: ListingSale | null;
   /** Every row keyed to the lot, in or out of its window. */
   comments: CommentRow[];
   /** Rows on this vehicle with the lot's URL that carry no lot key. */
@@ -143,6 +145,35 @@ export function chooseLot(lots: LotRow[], listingUrl: string | null, lotId: stri
   return current ?? lots[0] ?? null;
 }
 
+type ListingSale = {
+  amount: number;
+  source: 'listing snapshot' | 'catalog';
+  observedAt: string;
+  snapshotDay: string | null;
+  evidenceId: string;
+};
+
+// This is current listing context, independent of the pinned/reconstructed bid book.
+// Check the RPC envelope and binding to the rendered auction, never parse publisher testimony here.
+async function readListingSale(vehicleId: string, lot: LotRow, signal: AbortSignal): Promise<ListingSale | null> {
+  const { data, error } = await supabase.rpc('lot_order_book_read', {
+    p_auction_event_id: lot.id, p_request: { read: 'listing_sale' },
+  }).abortSignal(signal);
+  if (error || data?.state !== 'reported_sale' || data.method_id !== 'bat_listing_sale_v1'
+    || data.vehicle_id !== vehicleId || data.auction_event_id !== lot.id
+    || data.source_url !== trimUrl(lot.source_url) + '/' || data.auction_outcome !== lot.outcome
+    || data.high_bid !== lot.high_bid || lot.winning_bid != null
+    || Date.parse(data.closed_at) !== Date.parse(lot.auction_end_date ?? '')
+    || !UUID_RE.test(data.vehicle_event_id) || !UUID_RE.test(data.evidence_id)
+    || !Number.isSafeInteger(data.amount) || data.amount <= 0 || data.currency !== 'USD'
+    || !Number.isFinite(Date.parse(data.observed_at))
+    || !['listing_snapshot', 'catalog'].includes(data.basis)
+    || (data.basis === 'listing_snapshot' && !/^\d{4}-\d\d-\d\d$/.test(data.snapshot_day))) return null;
+  return { amount: data.amount, source: data.basis === 'catalog' ? 'catalog' : 'listing snapshot',
+    observedAt: data.observed_at, snapshotDay: data.basis === 'listing_snapshot' ? data.snapshot_day : null,
+    evidenceId: data.evidence_id };
+}
+
 async function readBook(vehicleId: string, lotId: string | null, signal?: AbortSignal,
   bidProjection?: { sourceUrl: string }): Promise<OrderBookRead | null> {
   if (!UUID_RE.test(vehicleId)) return null;
@@ -171,7 +202,7 @@ async function readBook(vehicleId: string, lotId: string | null, signal?: AbortS
   if (!lot) return { vehicle, lots, lot: null, comments: [], unkeyedOnUrl: 0, frames: [], identities: {}, readAt: readAt() };
 
   const url = trimUrl(lot.source_url);
-  const [comments, unkeyed, frames] = await Promise.all([
+  const [comments, unkeyed, frames, listingSale] = await Promise.all([
     readAll<CommentRow>((after) => {
       let q = supabase.from('auction_comments').select(`${bidProjection ? COMMENT_SELECT.replace(',comment_text', '') : COMMENT_SELECT},canonical:auction_events_canonical(id)`).or('auction_event_id.is.null,canonical.not.is.null')
         .eq('auction_event_id', lot.id).eq('vehicle_id', vehicleId)
@@ -191,6 +222,8 @@ async function readBook(vehicleId: string, lotId: string | null, signal?: AbortS
       if (after) q = q.gt('id', after);
       return q;
     }),
+    bidProjection || !['bid_to', 'reserve_not_met'].includes(lot.outcome ?? '')
+      ? null : readListingSale(vehicleId, lot, abort).catch(() => null),
   ]);
   if (unkeyed.error || typeof unkeyed.count !== 'number') throw unreadable();
 
@@ -210,6 +243,7 @@ async function readBook(vehicleId: string, lotId: string | null, signal?: AbortS
     vehicle,
     lots,
     lot,
+    listingSale,
     comments: comments.map((row) => {
       const copy: CommentRow & { vehicles?: unknown } = { ...row };
       delete copy.vehicles; // the public-parent join, not part of the row
