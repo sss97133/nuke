@@ -3,8 +3,10 @@
 -- WHY (prod, 2026-12-13). refresh-feed-mv is the second largest reader of the disk: 1,758,831 blocks read a run,
 -- 526 s at 08:20Z, cancelled at 600 s at 12:20Z (and at 04:20Z, 06:20Z). Its plan (index scans and nested loops
 -- off, as the job sets them) seq-scans vehicle_events three times and vehicles three times; two of each are the
--- view vehicle_sale_price_untrusted_ids, expanded inline. On its own, with the default planner, the same view is
--- one pass: EXPLAIN ANALYZE 111 s, 431,789 blocks read, 115,566 ids.
+-- view vehicle_sale_price_untrusted_ids, expanded inline. (That was the plan at 08:07Z; 20261213 #4849 and #4883
+-- rewrote the view since, and the plan at 12:55Z scans vehicles three times and vehicle_events once: about 1.34M
+-- blocks.) On its own, with the default planner, the view is one pass: EXPLAIN ANALYZE 111 s, 431,789 blocks
+-- read, 115,566 ids.
 -- The view's readers are three materialized views and nothing else (pg_depend; no function names it):
 -- vehicle_valuation_feed (refresh-feed-mv) and mv_treemap_outcomes / mv_treemap_outcomes_prev (treemap-refresh).
 -- WHAT.
@@ -15,7 +17,7 @@
 --      the three materialized views are untouched).
 --   5. Both jobs rebuild the set as their first statement, then COMMIT, then do what they did. So each consumer
 --      still reads ids computed minutes before it, by the same rule; the feed refresh no longer carries the
---      view's four scans inside its own plan. Expected: about 1.76M -> 0.95M blocks read per feed run (0.43M of
+--      view's four scans inside its own plan. Expected: about 1.34M -> 0.95M blocks read per feed run (0.43M of
 --      it the set rebuild), and the REFRESH statement itself well under its 600 s limit.
 -- Not covered: refresh_vehicle_valuation_feed_safe() called by hand reads the set as last rebuilt (at most one
 -- job interval old).
@@ -61,6 +63,11 @@ SET search_path TO 'public', 'pg_temp'
 AS $fn$
 DECLARE n_add int; n_del int; n_all int; t0 timestamptz := clock_timestamp();
 BEGIN
+  -- the rule lives in the _live view; a later CREATE OR REPLACE of the public view would bypass the set unseen
+  IF pg_get_viewdef('public.vehicle_sale_price_untrusted_ids'::regclass) !~ 'vehicle_sale_price_untrusted_id_set'
+     AND coalesce(current_setting('app.untrusted_set_first_fill', true), '') <> '1' THEN
+    RAISE EXCEPTION 'vehicle_sale_price_untrusted_ids no longer reads vehicle_sale_price_untrusted_id_set: move the new rule into vehicle_sale_price_untrusted_ids_live and point the view back at the set';
+  END IF;
   CREATE TEMP TABLE IF NOT EXISTS _untrusted_now (vehicle_id uuid PRIMARY KEY) ON COMMIT DROP;
   TRUNCATE _untrusted_now;
   INSERT INTO _untrusted_now SELECT DISTINCT l.vehicle_id FROM public.vehicle_sale_price_untrusted_ids_live l
@@ -84,8 +91,20 @@ COMMIT;
 
 -- First fill, before the view reads the set: one pass of the live view (111 s measured). If it fails, the
 -- migration stops here and the view still reads the live rule.
+DO $closing$
+BEGIN
+  IF to_regclass('public.monitored_auctions') IS NOT NULL AND EXISTS (SELECT 1 FROM public.monitored_auctions m WHERE m.is_live
+      AND ((m.auction_end_time > now() - interval '15 minutes' AND m.auction_end_time <= now() + interval '30 minutes')
+        OR (m.is_in_soft_close AND m.auction_end_time > now() - interval '60 minutes'))) THEN
+    RAISE EXCEPTION 'a monitored lot is closing: fill vehicle_sale_price_untrusted_id_set after it ends';
+  END IF;
+END
+$closing$;
 SET statement_timeout = '10min';
+SET app.untrusted_set_first_fill = '1';
 SELECT public.sale_price_untrusted_id_set_refresh();
+RESET app.untrusted_set_first_fill;
+ANALYZE public.vehicle_sale_price_untrusted_id_set;
 SET statement_timeout = '30s';
 
 BEGIN;
