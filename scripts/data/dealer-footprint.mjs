@@ -140,7 +140,7 @@ const uuid = key => `case when e.metadata->>'${key}' ~ '^[0-9a-f]{8}(-[0-9a-f]{4
   then (e.metadata->>'${key}')::uuid end`;
 
 const marketplace = String.raw`pages as materialized (
-  select e.id, case when pg_input_is_valid(s.html,'jsonb') then s.html::jsonb end as doc
+  select e.id, s.fetched_at, case when pg_input_is_valid(s.html,'jsonb') then s.html::jsonb end as doc
   from eligible e
   join lateral (
     select vehicle_id,source_id,source_url,source_identifier,kind,is_superseded,
@@ -159,7 +159,11 @@ const marketplace = String.raw`pages as materialized (
     and s.metadata->'seller_handles_sha256' ? ebay_member_sha256(e.metadata->>'seller_username')
 ), verified as materialized (
   select e.*, p.doc->>'description' as ad,
-    p.doc->>'itemCreationDate' as posted,
+    p.doc->>'itemCreationDate' as posted, p.fetched_at as detail_at,
+    -- Price history has no currency. Only the matching detail read proves USD.
+    case when p.doc#>>'{price,currency}'='USD'
+      and p.doc#>>'{price,value}' ~ '^[0-9]{1,14}([.][0-9]{1,4})?$'
+      then (p.doc#>>'{price,value}')::numeric end as detail_usd,
     (select array_agg(a->>'value') from jsonb_array_elements(case
       when jsonb_typeof(p.doc->'localizedAspects')='array' then p.doc->'localizedAspects' end) a
       where lower(a->>'name')='for sale by') as declarations
@@ -188,7 +192,7 @@ select ${fields}, e.seller_external_identity_id is not null as has_seller_id,
         order by as_of desc limit 12) h
       where h.source=e.source_platform and h.proof_url=e.source_url and h.proof_type='listing'
         and h.logged_by is null and not h.is_estimate and not h.is_outlier and not h.is_approximate
-        and h.as_of<=now() and h.value>0 and h.value<'Infinity'::numeric) end as usd_asks
+        and h.as_of=e.detail_at and h.as_of<=now() and h.value=e.detail_usd and h.value>0) end as usd_asks
 from verified e
 order by e.source_listing_id, e.id`;
 

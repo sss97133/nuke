@@ -80,12 +80,14 @@ vehicle_observations as (
       'source_claims_only',true,'price_currency','USD','asking_price',20000) structured_data from vehicle_events, scenario
 ),
 listing_page_snapshots as (
-  select (metadata->>'snapshot_id')::uuid id,true success,
+  select (metadata->>'snapshot_id')::uuid id,true success,now() fetched_at,
     source_platform platform,source_url listing_url,'ebay_browse_getItem' fetch_method,
     jsonb_build_object('seller_handles_sha256',jsonb_build_array(ebay_member_sha256(
       case when tag='wrong hash' then 'other' else 'fixtureprivate' end))) ||
       case when tag='page redacted' then '{"privacy_redactions":[]}'::jsonb else '{}'::jsonb end metadata,
     case when tag='broken' then 'broken' else jsonb_build_object(
+      'price',jsonb_build_object('currency',case when tag='foreign' then 'EUR' when tag<>'missing currency' then 'USD' end,
+        'value', case when tag='bad value' then 'NaN' when tag='changed' then '9000' else '10000.00' end),
       'legacyItemId',case when tag='wrong item' then '987654321' else '123456789' end,
       'itemId','v1|123456789|0','seller',jsonb_build_object('username',
         case when tag='wrong member' then 'Other' else 'FixturePrivate' end),
@@ -97,9 +99,10 @@ listing_page_snapshots as (
   from vehicle_events, scenario where id=2
 ),
 vehicle_price_history as (
-  select vehicle_id,'asking' price_type,now() as_of,'ebay_motors' as source,source_url proof_url,
+  select vehicle_id,'asking' price_type,now()-age_days*interval '1 day' as_of,'ebay_motors' as source,source_url proof_url,
     'listing' proof_type,null::int logged_by,false is_estimate,false is_outlier,
-    false is_approximate,id*5000 as value from vehicle_events
+    false is_approximate,id*5000 as value from vehicle_events,scenario,(values (0),(1)) ages(age_days)
+  where age_days>0 or tag<>'previous only'
 )`;
 
 const bin = process.env.TEST_PG_BIN;
@@ -131,6 +134,9 @@ test('publisher proof, ad declarations, price isolation and deletion vetoes', { 
       assert.deepEqual(ad.source_org_vehicle_roles, ['service_provider']);
       assert.equal(ad.gateway_ad_stock, '123-ABC');
       assert.deepEqual(ad.usd_asks.map(x => x[1]), [10000]);
+      for (const tag of ['previous only','foreign','missing currency','bad value','changed']) {
+        assert.equal(read('ebay', tag)[0].usd_asks, null, tag);
+      }
       assert.equal(ad.publisher_org, undefined);
       for (const tag of ['private','deleted','rejected','hidden','unreadable','mismatch','wrong host']) {
         for (const mode of ['native','ebay']) assert.deepEqual(read(mode, tag), [], tag);
