@@ -116,6 +116,54 @@ async function mount(props: Record<string, any> = {}) {
 
 // Each case renders 399 rows through 20 timer steps (about 0.6 s locally, near 5 s on loaded CI runners; one timed out on 2026-10-13).
 describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
+  const lot = 'https://carsandbids.com/auctions/AbCd1234/1999-car';
+  const auctionPhotos = () => photos(4).map((r, i) => ({
+    ...r, source: 'external_import', is_primary: false, exif_source_url: lot,
+    image_url: 'https://media.carsandbids.com/cdn-cgi/image/width=' + (i ? 2080 : 542) +
+      ',quality=80/hash/photos/' + ['Key', 'Key', 'key', 'Key/edit/1'][i] + '.jpg?t=' + i,
+  }));
+  const renders = () => [...container.querySelectorAll('img[src*="media.carsandbids.com"]')];
+
+  it('shows one full render per exact path for the same lot, keeps edits and case, reports one source link', async () => {
+    fixture.rows = auctionPhotos();
+    const onReadCount = vi.fn(), onAnalysisRead = vi.fn();
+    await mount({ galleryView: 'GRID', onReadCount, onAnalysisRead });
+    expect(onReadCount.mock.calls.at(-1)?.[0]).toMatchObject({ shown: 3, carsBidsUrl: lot });
+    expect(onAnalysisRead.mock.calls.at(-1)?.[0].images).toHaveLength(3);
+    expect(container.querySelector('[title="Source: External"]')).toBeNull();
+    expect(renders()).toHaveLength(3);
+    expect(renders().some(img => img.getAttribute('src')?.includes('542'))).toBe(false);
+    await act(async () => renders()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(container.querySelector('[data-testid="lightbox"]')?.textContent).toBe(fixture.rows[1].id);
+  });
+
+  it('keeps the original image by ID for an explicit evidence selection', async () => {
+    fixture.rows = auctionPhotos();
+    await mount({ galleryFilter: { imageIds: [fixture.rows[0].id] } });
+    expect(renders()).toHaveLength(1);
+    await act(async () => renders()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(container.querySelector('[data-testid="lightbox"]')?.textContent).toBe(fixture.rows[0].id);
+  });
+
+  it('recognizes signed-out media without EXIF and keeps a classification on the render that was read', async () => {
+    fixture.rows = auctionPhotos().slice(0, 2).map(row => ({ ...row, exif_source_url: undefined }));
+    fixture.rows[0].ai_classification = { image_type: 'exterior' };
+    const onReadCount = vi.fn(), onAnalysisRead = vi.fn();
+    await mount({ galleryView: 'GRID', onReadCount, onAnalysisRead });
+    expect(onReadCount.mock.calls.at(-1)?.[0]).toMatchObject({ shown: 1, carsBidsMedia: true, carsBidsUrl: undefined });
+    expect(onAnalysisRead.mock.calls.at(-1)?.[0].images.map((row: any) => row.id)).toEqual([fixture.rows[0].id]);
+    expect(renders()).toHaveLength(1);
+  });
+
+  it('keeps sightings at different auctions and declines a shared label', async () => {
+    fixture.rows = auctionPhotos().slice(0, 2);
+    fixture.rows[1].exif_source_url = lot.replace('AbCd', 'abcd');
+    const onReadCount = vi.fn();
+    await mount({ galleryView: 'GRID', onReadCount });
+    expect(onReadCount.mock.calls.at(-1)?.[0].carsBidsUrl).toBeUndefined();
+    expect(renders()).toHaveLength(2);
+  });
+
   it('closes the old login immediately and discards a late upload response on the same vehicle', async () => {
     fixture.rows = photos(1);
     fixture.session = { user: { id: 'a' }, access_token: 'fixture-a' };

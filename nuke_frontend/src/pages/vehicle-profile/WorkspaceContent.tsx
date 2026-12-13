@@ -133,6 +133,7 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
   // All data comes from context — no more prop drilling
   const {
     vehicle,
+    auctionPulse,
     session,
     permissions,
     isRowOwner,
@@ -192,6 +193,14 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
         .filter((u) => u.startsWith('http'))
     )
   );
+  // Signed out, use only a public, unambiguous auction URL already on this profile.
+  const publicCarsBids = dataSources.filter(url => /^https:\/\/carsandbids\.com\/auctions\/[A-Za-z0-9]+(?:\/[-a-zA-Z0-9_]+)?\/?$/.test(url));
+  // Older discovery URLs lowercased the auction ID. Only link the case-preserving
+  // event when it also agrees with the current profile, never a folded URL alone.
+  const eventUrl = auctionPulse?.listing_url;
+  const eventLot = eventUrl?.match(/^https:\/\/carsandbids\.com\/auctions\/([A-Za-z0-9]+)(?:\/[-a-zA-Z0-9_]+)?\/?$/)?.[1];
+  const carsBidsUrl = readNow?.carsBidsUrl || (readNow?.carsBidsMedia && eventLot && publicCarsBids.length === 1 &&
+    publicCarsBids[0].split('/')[4].toLowerCase() === eventLot.toLowerCase() ? eventUrl : null);
   const sourceLabel = (url: string) => {
     try {
       const parsed = new URL(url);
@@ -518,6 +527,9 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
             <div className="widget__header-left">
               <span className="widget__label">Images</span>
               <span className="widget__count">{galleryCountText}</span>
+              {carsBidsUrl ? <a className="gallery-auction-source" href={carsBidsUrl}
+                target="_blank" rel="noopener noreferrer" aria-label="View original Cars & Bids auction">Cars &amp; Bids ↗</a>
+                : readNow?.carsBidsMedia && <span className="widget__count">Cars &amp; Bids</span>}
               {galleryFilter && <button type="button" className="gallery-filter-clear" onClick={() => setGalleryFilter(null)}>Clear filter</button>}
             </div>
             <div className="widget__controls">

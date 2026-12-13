@@ -17,7 +17,7 @@ import { isRelatedFieldImage, useVehicleImageEvidence } from '../../pages/vehicl
 /** Profile toolbar mode: maps to viewMode + groupBySource + chronologicalMode */
 export type GalleryViewMode = 'ZONES' | 'GRID' | 'FULL' | 'INFO' | 'SESSIONS' | 'CATEGORY' | 'CHRONO' | 'SOURCE';
 
-export type GalleryReadCount = { vehicleId: string; filterKey: string; shown: number; partial: boolean; failed?: boolean };
+export type GalleryReadCount = { vehicleId: string; filterKey: string; shown: number; partial: boolean; failed?: boolean; carsBidsMedia?: boolean; carsBidsUrl?: string };
 export type GalleryAnalysisRead = {
   vehicleId: string;
   viewerKey: string;
@@ -234,6 +234,50 @@ const getOptimalImageUrl = (image: any, size: 'thumbnail' | 'medium' | 'large' |
   return image.image_url;
 };
 
+// A Cars & Bids thumbnail and full-size render share the complete, case-sensitive
+// media path after the CDN options. A set, a filename or a VIN cannot identify
+// the photo. Signed-out projections withhold EXIF. Only group renders of the
+// identical path there and never infer an auction ID from the media host.
+function carsBidsRender(row: any) {
+  if (row?.source !== 'external_import' || row.user_id || row.is_sensitive || row.is_document) return null;
+  const file = /^https:\/\/media\.carsandbids\.com\/cdn-cgi\/image\/([^/]+)\/([^/?#]+\/(?:photos|attachments)\/[^?#]+)/.exec(row.image_url);
+  if (!file) return null;
+  const refs = [row.exif_data?.source_url, row.exif_data?.discovery_url].filter(Boolean);
+  const lots = refs.map(url => /^https:\/\/carsandbids\.com\/auctions\/([A-Za-z0-9]+)(?:\/[-a-zA-Z0-9_]+)?\/?$/.exec(url));
+  const lot = lots[0];
+  if (lots.length && (!lot || lots.some(match => match?.[1] !== lot[1]))) return null;
+  return { lot: lot?.[1], url: lot?.[0], key: (lot?.[1] ?? '') + '/' + file[2], width: Number(file[1].match(/(?:^|,)width=(\d+)/)?.[1]) || 0 };
+}
+
+function carsBidsGallery(rows: any[]) {
+  const photos: any[] = [];
+  const seen = new Map<string, { at: number; width: number }>();
+  let singleLot = true;
+  let first: ReturnType<typeof carsBidsRender> = null;
+  for (const row of rows) {
+    const render = carsBidsRender(row);
+    if (!render) { singleLot = false; photos.push(row); continue; }
+    first ??= render;
+    if (render.lot !== first.lot) singleLot = false;
+    const prior = seen.get(render.key);
+    if (!prior) {
+      seen.set(render.key, { at: photos.length, width: render.width });
+      photos.push(row);
+    } else {
+      const current = photos[prior.at];
+      // Never move a citation, analysis or caption onto a different image ID.
+      const currentEvidence = !!(current.ai_scan_metadata || current.caption);
+      const nextEvidence = !!(row.ai_scan_metadata || row.caption);
+      if (currentEvidence && nextEvidence) photos.push(row);
+      else if (nextEvidence || (!currentEvidence && !current.is_primary && (row.is_primary || render.width > prior.width))) {
+        photos[prior.at] = row;
+        prior.width = render.width;
+      }
+    }
+  }
+  return { photos: photos.length === rows.length ? rows : photos, media: singleLot && !!first, url: singleLot ? first?.url : undefined };
+}
+
 const getImportedSourceDomain = (image: any): string | null => {
   try {
     const src = String(image?.exif_data?.source_url || image?.exif_data?.discovery_url || '').trim();
@@ -395,7 +439,11 @@ const ImageGallery = ({
   const fieldEvidence = useVehicleImageEvidence(galleryFilter?.field ? vehicleId : undefined, galleryFilter?.field);
   const citedImageKey = (fieldEvidence.data?.citedImages || []).map(item => item.image.id).join('|');
   const citedImageIds = useMemo(() => new Set(citedImageKey ? citedImageKey.split('|') : []), [citedImageKey]);
-  const [allImages, setAllImages] = useState<any[]>([]);
+  const [imageRows, setAllImages] = useState<any[]>([]);
+  const gallery = useMemo(() => carsBidsGallery(imageRows), [imageRows]);
+  // An exact selection can still open a cited thumbnail by its original ID.
+  const allImages = galleryFilter?.imageIds || galleryFilter?.field ? imageRows : gallery.photos;
+  const carsBidsMedia = !!(onReadCount && galleryView && !galleryFilter && gallery.media);
   // How much of what the database admits actually loaded (fetchVehicleImages reports it). The count
   // label says "n of N" only when a cap or the deadline left rows behind; what loaded is never the whole.
   const [loadCoverage, setLoadCoverage] = useState<LoadCoverage | null>(null);
@@ -475,12 +523,12 @@ const ImageGallery = ({
   const recentUploadSet = useMemo(() => new Set(queue ? recentUploadIds : []), [queue, recentUploadIds]);
   const allImagesById = useMemo(() => {
     const next = new Map<string, any>();
-    for (const image of allImages || []) {
+    for (const image of imageRows) {
       const id = String(image?.id || '').trim();
       if (id) next.set(id, image);
     }
     return next;
-  }, [allImages]);
+  }, [imageRows]);
   const sortedLegacyBundles = useMemo(() => {
     return [...bundles].sort((a, b) => {
       const startA = a?.session_start ? new Date(a.session_start).getTime() : 0;
@@ -1444,15 +1492,15 @@ const ImageGallery = ({
     const status = error ? 'error' : loading ? 'loading' : 'ready';
     onAnalysisRead?.({ vehicleId, viewerKey, status,
       // URL-only fallback tiles have no admitted image analysis or stable source ID.
-      images: status === 'ready' && !usingFallback ? allImages : [],
+      images: status === 'ready' && !usingFallback ? gallery.photos : [],
       partial: partialLoad || !loadCoverage,
       readAt: status === 'ready' ? new Date().toISOString() : null,
     });
-  }, [onAnalysisRead, vehicleId, viewerKey, allImages, usingFallback, loading, error, partialLoad, loadCoverage]);
+  }, [onAnalysisRead, vehicleId, viewerKey, gallery.photos, usingFallback, loading, error, partialLoad, loadCoverage]);
   useEffect(() => {
     if (!loading || preview) onReadCount?.({ vehicleId, filterKey, shown: galleryFilteredImages.length, partial: partialLoad || preview,
-      ...(error && !preview ? { failed: true } : {}) });
-  }, [onReadCount, vehicleId, filterKey, galleryFilteredImages.length, loading, partialLoad, preview, error]);
+      ...(error && !preview ? { failed: true } : carsBidsMedia ? { carsBidsMedia, carsBidsUrl: gallery.url } : {}) });
+  }, [onReadCount, vehicleId, filterKey, galleryFilteredImages.length, loading, partialLoad, preview, error, carsBidsMedia, gallery.url]);
   const matchingImageIds = useMemo(() => new Set(galleryFilteredImages.map(image => image.id)), [galleryFilteredImages]);
   const scopedSessions = galleryFilter ? sessions.map(session => ({ ...session,
     image_ids: (session.image_ids || []).filter((id: string) => matchingImageIds.has(id)),
@@ -1649,6 +1697,8 @@ const ImageGallery = ({
     };
     
     const keyFor = (img: any): string => {
+      // Preserve source IDs and path case here. Group CDN renders only after admission.
+      if (img?.id && carsBidsRender(img)) return `cab-row:${img.id}`;
       // Priority 0: Mecum/Cloudinary path (strips transformations/resolutions)
       const mecumPath = extractMecumPath(img?.image_url);
       if (mecumPath) return `mecum:${mecumPath}`;
@@ -2002,7 +2052,7 @@ const ImageGallery = ({
           setAllImages(images);
           // Load an initial batch (50 or fewer) immediately using the SAME sort logic used for pagination.
           // This prevents "reordering" / "scrambled" galleries as you scroll.
-          const sorted = sortRows(images, sortBy);
+          const sorted = sortRows(carsBidsGallery(images).photos, sortBy);
           setDisplayedImages(sorted.slice(0, Math.min(50, sorted.length)));
           setShowImages(true);
         }
@@ -3600,7 +3650,7 @@ const ImageGallery = ({
                           {/* Analysis badges removed — internal state, not user-facing */}
 
                           {/* Source Badge - Only show if not user (already grouped by source) */}
-                          {source.type !== 'user' && (
+                          {source.type !== 'user' && !carsBidsMedia && (
                             <div style={{
                               position: 'absolute',
                               bottom: 'var(--space-1)',
@@ -3725,7 +3775,7 @@ const ImageGallery = ({
                       {/* Source Badge */}
                       {(() => {
                         const source = getImageSource(image);
-                        if (source.type === 'user') return null;
+                        if (source.type === 'user' || carsBidsMedia) return null;
                         return (
                           <div style={{
                             position: 'absolute',
@@ -3851,7 +3901,7 @@ const ImageGallery = ({
               {(() => {
                 const source = getImageSource(image);
                 // Only show badge if not a user upload (to reduce clutter)
-                if (source.type === 'user') return null;
+                if (source.type === 'user' || carsBidsMedia) return null;
                 return (
                   <div 
                     style={{
@@ -4017,7 +4067,7 @@ const ImageGallery = ({
               {/* Source Badge - Round stamp for validation (masonry view) */}
               {(() => {
                 const source = getImageSource(image);
-                if (source.type === 'user') return null;
+                if (source.type === 'user' || carsBidsMedia) return null;
                 return (
                   <div 
                     style={{
@@ -4116,7 +4166,7 @@ const ImageGallery = ({
                 {/* Source Badge - Round stamp (list view) */}
                 {(() => {
                   const source = getImageSource(image);
-                  if (source.type === 'user') return null;
+                  if (source.type === 'user' || carsBidsMedia) return null;
                   return (
                     <div 
                       style={{
