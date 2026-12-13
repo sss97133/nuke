@@ -86,7 +86,7 @@ const MEDIA_URL = /https:\/\/media\.carsandbids\.com\/[^"'\s)>]+/gi;
 export function cabOtherLotPhotoKeys(html: string, lotId: string | null): Set<string> {
   const keys = new Set<string>();
   for (const m of html.matchAll(/<a\b[^>]*\bhref="(?:https:\/\/(?:www\.)?carsandbids\.com)?\/auctions\/([A-Za-z0-9]+)[^"]*"[^>]*>/gi)) {
-    if (lotId && m[1].toLowerCase() === lotId.toLowerCase()) continue;
+    if (lotId && m[1] === lotId) continue;
     const inner = balanced(html, m.index!);
     if (inner) for (const u of inner.matchAll(MEDIA_URL)) keys.add(cabPhotoKey(decode(u[0])));
   }

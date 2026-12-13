@@ -1,7 +1,8 @@
 // Landing Cars & Bids lots from source_targets, spending Firecrawl credits sparingly (direct fetch is 403).
 //   discover_targets    reads C&B's auctions sitemap (1 credit), adds auction ids not held as vehicle_events or targets,
 //                       newest sitemap entries first so they get the lowest target ids
-//   batch_from_targets  walks cars-and-bids targets in id order; one Firecrawl scrape per lot (html+markdown, no actions,
+//   batch_all_ended    takes the next eligible unqueued lots from Postgres, across years
+//   batch_from_targets  retains explicit caller filters; one Firecrawl scrape per lot (html+markdown, no actions,
 //                       1 credit measured 2026-10-15), then the single-lot path in index.ts archives and parses it
 // Each target tried gets an import_queue row (extractor_version TARGETS_TAG, raw_data.target_id): that row is the cursor.
 // Hard cap: max_total lots landed by this tag (default 5000) so the monthly credit pool is never drained.
@@ -76,76 +77,123 @@ export async function discoverTargets(supabase: any, firecrawlApiKey: string) {
   return { success: true, sitemap_urls: urls.length, held_ids: held.size, known_targets: known.size, added };
 }
 
+type Target = { id: number; listing_url: string };
+
+// The scheduled run resolves membership beside the indexed queue, in Postgres.
+// Scoped/manual requests still need the old filters. Never let a failed or
+// oversized GET turn a page of held lots into a page of new paid candidates.
+export async function unqueuedPage(supabase: any, targets: Target[]): Promise<Target[]> {
+  const pending: Target[] = [];
+  for (let i = 0; i < targets.length; i += 16) {
+    const page = targets.slice(i, i + 16);
+    const urls = page.flatMap(t => {
+      const base = t.listing_url.replace(/\/+$/, "");
+      return [base, base + "/"];
+    });
+    const { data, error } = await supabase.from("import_queue").select("listing_url").in("listing_url", urls);
+    if (error || !Array.isArray(data)) throw new Error("Cannot verify Cars & Bids queue membership");
+    const held = new Set(data.map((r: any) => r.listing_url.replace(/\/+$/, "")));
+    pending.push(...page.filter(t => !held.has(t.listing_url.replace(/\/+$/, ""))));
+  }
+  return pending;
+}
+
+export function sameLotEvent(held: { id: string; source_listing_id: string | null; source_url: string | null }[], lot: string) {
+  const matches = held.filter(e => {
+    const urlLot = auctionId(e.source_url ?? "");
+    if (urlLot !== lot && e.source_listing_id !== lot) return false;
+    if ((urlLot && urlLot !== lot) || (e.source_listing_id && e.source_listing_id !== lot)) {
+      throw new Error("Cars & Bids lot ID and URL disagree");
+    }
+    return true;
+  });
+  if (matches.length > 1) throw new Error("Multiple Cars & Bids events claim this lot");
+  return matches[0]?.id ?? null;
+}
+
 export async function batchFromTargets(supabase: any, supabaseUrl: string, key: string, firecrawlApiKey: string, body: Record<string, any>) {
-  const limit = Math.min(Math.max(Math.floor(Number(body.limit)) || 7, 1), 12);
+  const scheduled = body.action === "batch_all_ended";
+  const limit = Math.min(Math.max(Math.floor(Number(body.limit)) || 7, 1), scheduled ? 7 : 12);
   const delayMs = Math.max(Math.floor(Number(body.delay_ms)) || 2000, 2000);
-  const maxTotal = Math.max(Math.floor(Number(body.max_total)) || 5000, 1);
+  const maxTotal = Math.min(scheduled ? 20000 : Infinity, Math.max(Math.floor(Number(body.max_total)) || 5000, 1));
   const budgetMs = 110_000;
   const started = Date.now();
 
-  const { count: tried } = await supabase.from("import_queue").select("id", { count: "exact", head: true }).eq("extractor_version", TARGETS_TAG);
+  const { count: tried, error: countError } = await supabase.from("import_queue").select("id", { count: "exact", head: true }).eq("extractor_version", TARGETS_TAG);
+  if (countError || !Number.isSafeInteger(tried)) return { success: false, stopped: "queue_count_unreadable" };
+  if (tried >= maxTotal) return { success: true, stopped: "max_total_reached", tried, max_total: maxTotal };
+  let batchSize = Math.min(limit, maxTotal - tried);
   // Credit floor: the account is shared across lanes (FIRECRAWL-BUDGET.md). Stop when the balance is at or under min_balance.
-  const minBalance = Math.floor(Number(body.min_balance)) || 0;
+  const minBalance = Math.max(scheduled ? 100 : 0, Math.floor(Number(body.min_balance)) || 0);
   if (minBalance > 0) {
     const cu = await fetch("https://api.firecrawl.dev/v1/team/credit-usage", { headers: { Authorization: `Bearer ${firecrawlApiKey}` }, signal: AbortSignal.timeout(15_000) }).then((r) => r.json()).catch(() => null); // guardrail-allow: raw-fetch
-    const remaining = Number(cu?.data?.remaining_credits);
+    const remaining = Number(cu?.data?.remaining_credits ?? NaN);
     if (!Number.isFinite(remaining)) return { success: false, stopped: "credit_balance_unreadable" };
-    if (remaining <= minBalance) return { success: true, stopped: "credit_floor_reached", remaining, min_balance: minBalance };
+    batchSize = Math.min(batchSize, Math.floor(remaining - minBalance));
+    if (batchSize < 1) return { success: true, stopped: "credit_floor_reached", remaining, min_balance: minBalance };
   }
-  // Year window from the slug (/auctions/<id>/<year>-...): 1964-1991 first, per the owner's tiers.
-  // Ended lots only (2026-12-09). A scrape of a live auction is a wasted credit and a result that will change. A target is
-  // ended when its page's close date (source_targets.sale_at, read free from the page meta by screening) is before today,
-  // or, with no screened date, when the sitemap first listed it more than ended_after_days ago (C&B auctions run 7 days
-  // and soft-close by minutes, so 8+ days after first listing is always final).
-  const endedOnly = body.ended_only === true;
-  const endedAfterDays = Math.max(8, Math.floor(Number(body.ended_after_days)) || 8);
-  const todayStart = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z").toISOString();
-  const listedBefore = new Date(Date.now() - endedAfterDays * 86_400_000).toISOString();
-  // sale_since: with ended_only, only lots that closed on or after this instant (a backfill window). A screened close date
-  // (sale_at) decides; a target with no screened date counts only if it was first listed inside [sale_since - 7 d, today - 8 d].
-  const saleSinceMs = Date.parse(String(body.sale_since ?? ""));
-  const saleSince = Number.isFinite(saleSinceMs) ? new Date(saleSinceMs).toISOString() : null;
-  const listedAfter = saleSinceMs && Number.isFinite(saleSinceMs) ? new Date(saleSinceMs - 7 * 86_400_000).toISOString() : null;
-  const minTargetId = Math.max(0, Math.floor(Number(body.min_target_id)) || 0);
-  const yearMin = Math.floor(Number(body.year_min)) || 0;
-  const yearMax = Math.floor(Number(body.year_max)) || 0;
-  const yearRe = yearMin && yearMax ? `/auctions/[^/]+/(${Array.from({ length: yearMax - yearMin + 1 }, (_, i) => yearMin + i).join("|")})-` : null;
-  if ((tried ?? 0) >= maxTotal) return { success: true, stopped: "max_total_reached", tried, max_total: maxTotal };
+  let cursor = 0;
+  const picked: Target[] = [];
+  if (scheduled) {
+    const { data, error } = await supabase.rpc("cars_bids_unqueued_targets");
+    if (error || !Array.isArray(data)) return { success: false, stopped: "target_lookup_failed" };
+    picked.push(...data.slice(0, batchSize * 3));
+  } else {
+    // Year window from the slug (/auctions/<id>/<year>-...): 1964-1991 first, per the owner's tiers.
+    // Ended lots only (2026-12-09). A scrape of a live auction is a wasted credit and a result that will change. A target is
+    // ended when its page's close date (source_targets.sale_at, read free from the page meta by screening) is before today,
+    // or, with no screened date, when the sitemap first listed it more than ended_after_days ago (C&B auctions run 7 days
+    // and soft-close by minutes, so 8+ days after first listing is always final).
+    const endedOnly = body.ended_only === true;
+    const endedAfterDays = Math.max(8, Math.floor(Number(body.ended_after_days)) || 8);
+    const todayStart = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z").toISOString();
+    const listedBefore = new Date(Date.now() - endedAfterDays * 86_400_000).toISOString();
+    // sale_since: with ended_only, only lots that closed on or after this instant (a backfill window). A screened close date
+    // (sale_at) decides; a target with no screened date counts only if it was first listed inside [sale_since - 7 d, today - 8 d].
+    const saleSinceMs = Date.parse(String(body.sale_since ?? ""));
+    const saleSince = Number.isFinite(saleSinceMs) ? new Date(saleSinceMs).toISOString() : null;
+    const listedAfter = saleSinceMs && Number.isFinite(saleSinceMs) ? new Date(saleSinceMs - 7 * 86_400_000).toISOString() : null;
+    const minTargetId = Math.max(0, Math.floor(Number(body.min_target_id)) || 0);
+    const yearMin = Math.floor(Number(body.year_min)) || 0;
+    const yearMax = Math.floor(Number(body.year_max)) || 0;
+    const yearRe = yearMin && yearMax ? `/auctions/[^/]+/(${Array.from({ length: yearMax - yearMin + 1 }, (_, i) => yearMin + i).join("|")})-` : null;
 
-  const { data: last } = await supabase.from("import_queue").select("raw_data").eq("extractor_version", TARGETS_TAG).order("created_at", { ascending: false }).limit(1).maybeSingle();
-  let cursor = Math.max(minTargetId, Number(body.after_id) || Number(last?.raw_data?.target_id) || 0);
+    const { data: last, error: cursorError } = await supabase.from("import_queue").select("raw_data").eq("extractor_version", TARGETS_TAG).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (cursorError) return { success: false, stopped: "cursor_unreadable" };
+    cursor = Math.max(minTargetId, Number(body.after_id) || Number(last?.raw_data?.target_id) || 0);
 
-  const picked: { id: number; listing_url: string }[] = [];
-  // Candidates beyond `limit`: a lot another run already claimed (unique import_queue.listing_url) is skipped for free.
-  for (let page = 0; page < 10 && picked.length < limit * 3; page++) {
-    let tq = supabase.from("source_targets").select("id, listing_url").eq("source_slug", "cars-and-bids").gt("id", cursor);
-    if (yearRe) tq = tq.filter("listing_url", "match", yearRe);
-    if (endedOnly) {
-      tq = saleSince && listedAfter
-        ? tq.or(`and(sale_at.gte.${saleSince},sale_at.lt.${todayStart}),and(sale_at.is.null,first_discovered_at.gte.${listedAfter},first_discovered_at.lt.${listedBefore})`)
-        : tq.or(`sale_at.lt.${todayStart},and(sale_at.is.null,first_discovered_at.lt.${listedBefore})`);
+    // Candidates beyond `limit`: a lot another run already claimed (unique import_queue.listing_url) is skipped for free.
+    for (let page = 0; page < 10 && picked.length < batchSize * 3; page++) {
+      let tq = supabase.from("source_targets").select("id, listing_url").eq("source_slug", "cars-and-bids").gt("id", cursor);
+      if (yearRe) tq = tq.filter("listing_url", "match", yearRe);
+      if (endedOnly) {
+        tq = saleSince && listedAfter
+          ? tq.or(`and(sale_at.gte.${saleSince},sale_at.lt.${todayStart}),and(sale_at.is.null,first_discovered_at.gte.${listedAfter},first_discovered_at.lt.${listedBefore})`)
+          : tq.or(`sale_at.lt.${todayStart},and(sale_at.is.null,first_discovered_at.lt.${listedBefore})`);
+      }
+      const { data: targets, error } = await tq.order("id", { ascending: true }).limit(200);
+      if (error) throw error;
+      if (!targets?.length) break;
+      cursor = targets[targets.length - 1].id;
+      for (const t of await unqueuedPage(supabase, targets)) if (picked.length < batchSize * 3) picked.push(t);
     }
-    const { data: targets, error } = await tq.order("id", { ascending: true }).limit(200);
-    if (error) throw error;
-    if (!targets?.length) break;
-    cursor = targets[targets.length - 1].id;
-    const urls = targets.map((t: any) => t.listing_url);
-    const { data: queued } = await supabase.from("import_queue").select("listing_url").in("listing_url", urls);
-    const done = new Set((queued ?? []).map((r: any) => r.listing_url));
-    for (const t of targets) if (picked.length < limit * 3 && !done.has(t.listing_url)) picked.push(t);
   }
 
-  const results = { candidates: picked.length, landed: 0, failed: 0, credits: 0, cache_hits: 0, stopped: null as string | null, errors: [] as string[] };
+  const results = { candidates: picked.length, duplicate_claims: 0, landed: 0, failed: 0, credits: 0, cache_hits: 0, stopped: null as string | null, errors: [] as string[] };
   let streak = 0;
   let claimed = 0;
   for (const t of picked) {
-    if (claimed >= limit) break;
+    if (claimed >= batchSize) break;
     if (Date.now() - started > budgetMs) { results.stopped = "time_budget"; break; }
     const { data: row, error: claimErr } = await supabase.from("import_queue").insert({
       listing_url: t.listing_url, status: "processing", extractor_version: TARGETS_TAG,
       raw_data: { target_id: t.id }, locked_at: new Date().toISOString(), source_id: CAB_SOURCE_ID,
     }).select("id").single();
-    if (claimErr || !row) continue; // claimed by the other cron job before any credit was spent
+    if (claimErr?.code === "23505" && claimErr.message?.includes("import_queue_listing_url_key")) {
+      results.duplicate_claims++;
+      continue;
+    }
+    if (claimErr || !row?.id) return { ...results, success: false, stopped: "claim_failed", code: claimErr?.code ?? null };
     claimed++;
     const finish = async (status: string, error?: string, vehicleId?: string) =>
       softWrite("import_queue update", await supabase.from("import_queue").update({ status, error_message: error?.slice(0, 500) ?? null, vehicle_id: vehicleId ?? null, processed_at: new Date().toISOString() }).eq("id", row.id), results.errors);
@@ -174,18 +222,27 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
       const res = await fetch(`${supabaseUrl}/functions/v1/extract-cars-and-bids-core`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, apikey: key },
-        body: JSON.stringify(retained ? { url: t.listing_url } : { url: t.listing_url, html, markdown }),
+        body: JSON.stringify({
+          url: t.listing_url, skip_image_match: scheduled, require_ended: scheduled,
+          ...(retained ? { retained_only: true, retained_snapshot_id: retained } : { html, markdown, recapture: true }),
+        }),
         signal: AbortSignal.timeout(90_000),
       });
       const out = await res.json().catch(() => ({}));
       if (res.status === 410) { await finish("skipped", "page_gone"); await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "dead_page", p_detail: { page: "gone" } }); streak = 0; await sleep(delayMs); continue; }
       if (!res.ok || out.success === false) throw new Error(`extract ${res.status}: ${out.error ?? "failed"}`);
+      if (!out.vehicle_id || out.comments_write_error || out.image_insert_error || out.listing_write_error ||
+          (scheduled && !out.snapshot_id)) {
+        throw new Error("Incomplete Cars & Bids write: " +
+          (out.comments_write_error || out.image_insert_error || out.listing_write_error || "missing vehicle or snapshot receipt"));
+      }
       await finish("complete", undefined, out.vehicle_id);
       if (out.completeness) {
         softWrite("import_queue completeness", await supabase.from("import_queue").update({ raw_data: { target_id: t.id, ...out.completeness } }).eq("id", row.id), results.errors);
         const c = out.completeness;
         const gaps = [
           ...(c.comments_claimed != null && c.comments_landed < c.comments_claimed - 2 ? ["comments"] : []),
+          ...(c.bids_claimed != null && c.bids_landed < c.bids_claimed ? ["bids"] : []),
           ...(c.photos_claimed != null && c.photos_landed < c.photos_claimed ? ["photos"] : []),
         ];
         if (gaps.length) await recordRevision(supabase, { url: t.listing_url, missing: gaps, reason: "thin_landing", next: "refetch", raisedBy: "extract-cars-and-bids-core", vehicleId: out.vehicle_id, detail: c });
@@ -202,7 +259,8 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
     }
     await sleep(delayMs);
   }
-  return { success: true, cursor, ...results };
+  if (picked.length && results.duplicate_claims === picked.length) results.stopped = "all_candidates_already_claimed";
+  return { success: results.failed === 0 && results.stopped !== "all_candidates_already_claimed", cursor, ...results };
 }
 
 /** reparse_retained worker: re-run the current parser on the retained capture. retained_only makes the extractor refuse to fetch. */

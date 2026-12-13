@@ -27,12 +27,12 @@ import { parseLocation } from "../_shared/parseLocation.ts";
 import { loadCabObservation } from "./cabObservation.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { batchFromTargets, discoverTargets, reviseCab, recaptureCab } from "./targets.ts";
+import { batchFromTargets, discoverTargets, reviseCab, recaptureCab, sameLotEvent, auctionId } from "./targets.ts";
 import { cabCapturePredatesResult, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
 import { cleanCabText, extractCabFacets } from "./cabFacets.ts";
 import { mileageFromCabTitle } from "./titleMileage.ts";
 import { recordSellerTypes, sellerTypeRow } from "../_shared/sellerType.ts";
-import { insertMissingVehicleImages } from "../_shared/vehicleImageWrite.ts";
+import { saveCabGallery } from "./cabGallery.ts";
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from "../_shared/identityMatch.ts";
 import { buildCabAuctionCommentRows, legacyCabCommentId, linkAuctionCommentIdentities } from "../_shared/batAuctionRecord.ts";
 
@@ -513,8 +513,11 @@ Deno.serve(async (req) => {
     });
 
     const body = await req.json().catch(() => ({}));
-    if (body?.action === "batch_from_targets") {
-      return new Response(JSON.stringify(await batchFromTargets(supabase, supabaseUrl, serviceRoleKey, firecrawlApiKey, body)), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    if (body?.action === "batch_from_targets" || body?.action === "batch_all_ended") {
+      const run = await batchFromTargets(supabase, supabaseUrl, serviceRoleKey, firecrawlApiKey, body);
+      return new Response(JSON.stringify(run), {
+        status: run.success ? 200 : 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
     if (body?.action === "mark_gone") {
       // One-off repair for 2026-10-15: the extractor wrote auction_events outcome 'live' from C&B's not-found shell. A lot with a
@@ -552,14 +555,12 @@ Deno.serve(async (req) => {
     // Cache-first: check listing_page_snapshots before calling Firecrawl
     // Historical auction pages are immutable once ended — no TTL needed.
     // Use any existing snapshot (no age filter) to avoid re-fetching stripped ended-auction pages.
-    const { data: cachedSnapshot } = await supabase
-      .from('listing_page_snapshots')
-      .select('html, markdown, fetched_at')
-      .eq('listing_url', listingUrlNorm)
-      .eq('success', true)
-      .order('fetched_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    let cacheRead = supabase.from("listing_page_snapshots")
+      .select("id, html, markdown, fetched_at").eq("success", true);
+    cacheRead = body?.retained_snapshot_id
+      ? cacheRead.eq("id", body.retained_snapshot_id).in("listing_url", [listingUrlCanonical, listingUrlNorm])
+      : cacheRead.eq("listing_url", listingUrlNorm);
+    const { data: cachedSnapshot } = await cacheRead.order("fetched_at", { ascending: false }).limit(1).maybeSingle();
 
     let html: string;
     let markdown: string = '';
@@ -574,6 +575,7 @@ Deno.serve(async (req) => {
       httpStatus = 200;
       responseTimeMs = 0;
       fromCache = true;
+      newSnapshotId = cachedSnapshot.id;
       console.log(`✅ C&B: Cache hit — using snapshot from ${cachedSnapshot.fetched_at} (${html.length} chars, markdown: ${markdown.length} chars)`);
     } else if (body?.retained_only === true) {
       // reparse_retained: never fetch (a fetch here costs a Firecrawl credit).
@@ -586,8 +588,13 @@ Deno.serve(async (req) => {
       responseTimeMs = 0;
       const goneOnArrival = isGonePage(html);
       await trySaveHtmlSnapshot({ supabase, listingUrl: listingUrlNorm, httpStatus, success: !goneOnArrival, errorMessage: goneOnArrival ? "page gone: no auction DOM (C&B serves its not-found shell with HTTP 200)" : null, html, metadata: { markdown } });
-      const { data: snapRow } = await supabase.from("listing_page_snapshots").select("id").eq("listing_url", listingUrlNorm).eq("success", true).order("fetched_at", { ascending: false }).limit(1).maybeSingle();
-      newSnapshotId = snapRow?.id ?? null;
+      if (!goneOnArrival) {
+        const { data: snapRow } = await supabase.from("listing_page_snapshots").select("id")
+          .eq("listing_url", listingUrlNorm).eq("success", true).eq("html_sha256", await sha256Hex(html))
+          .order("fetched_at", { ascending: false }).limit(1).maybeSingle();
+        newSnapshotId = snapRow?.id ?? null;
+        if (body.require_ended && !newSnapshotId) throw new Error("Missing matching Cars & Bids snapshot");
+      }
     } else {
       // Cache miss — fetch via Firecrawl (C&B is a React SPA, blocks direct fetch)
       const scrapeStart = Date.now();
@@ -669,6 +676,11 @@ Deno.serve(async (req) => {
     const depth = parseCabDepth(html, cachedSnapshot?.fetched_at ? new Date(cachedSnapshot.fetched_at) : new Date(), extracted.lotNumber);
     if (depth.seller) { extracted.sellerName = depth.seller.name; extracted.sellerProfileUrl = depth.seller.profileUrl; }
     if (depth.endedAt) extracted.endDate = depth.endedAt;
+    if (body.require_ended && !["sold", "reserve_not_met", "ended"].includes(depth.outcome)) {
+      return new Response(JSON.stringify({ success: false, error: "no_ended_outcome", snapshot_id: newSnapshotId }), {
+        status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     extracted.auctionStatus = depth.outcome;
     if (depth.amount) extracted.currentBid = depth.amount;
     if (depth.bidCount != null) extracted.bidCount = depth.bidCount;
@@ -1031,70 +1043,17 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Upsert images - use same attribution pattern as BaT extractor to satisfy vehicle_images_attribution_check
     let imagesInserted = 0;
+    let photosLanded = 0;
     let imageInsertError: string | null = null;
     if (vehicleId && extracted.images.length > 0) {
-      const nowIso = new Date().toISOString();
-      // NOTE: Do NOT include user_id field - omitting it allows the constraint to pass
-      // The attribution check requires either user_id OR (source='*_import' with specific fields)
-      const photoKey = (u: string) => u.replace(/^.*\/cdn-cgi\/image\/[^/]*\//, "").split("?")[0];
-      const { data: heldImgs } = await supabase.from("vehicle_images").select("id, image_url, exif_data").eq("vehicle_id", vehicleId).eq("source", "external_import").or("is_superseded.is.null,is_superseded.eq.false").limit(1000);
-      const fullRes = (u: string) => /width=2080[,/]/.test(u);
-      const current = new Set(extracted.images.map(photoKey));
-      const mine = (heldImgs ?? []).filter((r: { exif_data: any }) => r.exif_data?.imported_from === "cars_and_bids");
-      // Earlier runs stored every media URL on the page (similar-auction thumbnails, avatars) and gallery copies at 542 px.
-      // Supersede those (the original stays, flagged) when this page's gallery is known; keep a full-resolution copy of each.
-      const stale = depth.photos.length
-        ? mine.filter((r: { image_url: string }) => !current.has(photoKey(r.image_url)) || !fullRes(r.image_url)).map((r: { id: string }) => r.id)
-        : [];
-      if (stale.length) {
-        const { error: supErr } = await supabase.from("vehicle_images").update({ is_superseded: true, superseded_at: nowIso }).in("id", stale);
-        if (supErr) console.warn(`⚠️ C&B: supersede images failed: ${supErr.message}`);
-      }
-      const staleSet = new Set(stale);
-      const held = new Set((heldImgs ?? []).filter((r: { id: string }) => !staleSet.has(r.id)).map((r: { image_url: string }) => photoKey(r.image_url)));
-      const imageRows = extracted.images.filter((u) => !held.has(photoKey(u))).slice(0, 200).map((url, idx) => ({
-        vehicle_id: vehicleId,
-        image_url: url,
-        source: "external_import", // Use external_import source to satisfy attribution check (cab_import not whitelisted)
-        source_url: url,
-        is_external: true,
-        approval_status: "auto_approved",
-        is_approved: true,
-        redaction_level: "none",
-        position: held.size + idx,
-        display_order: held.size + idx,
-        is_primary: held.size + idx === 0,
-        exif_data: {
-          source_url: listingUrlCanonical,
-          discovery_url: listingUrlCanonical,
-          imported_from: "cars_and_bids",
-          photos_on_page: extracted.images.length,
-          photos_claimed: depth.photoCountClaimed,
-        },
-      }));
-
-      // Testimony is never deleted: images already held stay, only new ones are added.
-      console.log(`✅ C&B: Attempting to insert ${imageRows.length} images for vehicle ${vehicleId}`);
-      console.log(`✅ C&B: First image row: ${JSON.stringify(imageRows[0])}`);
-
-      // Exact-URL guard on top of the photo-key filter above: one row per URL per vehicle.
-      const { data: insertedImages, error: imgErrorRaw } = imageRows.length
-        ? await insertMissingVehicleImages(supabase, vehicleId, imageRows, { select: "id" })
-        : { data: [] as { id: string }[], error: null };
-      const imgError = imgErrorRaw as any;
-
-      if (imgError) {
-        console.error(`⚠️ C&B: Image insert failed: ${imgError.message}`);
-        console.error(`⚠️ C&B: Image insert error code: ${imgError.code}`);
-        console.error(`⚠️ C&B: Image insert error details: ${imgError.details}`);
-        console.error(`⚠️ C&B: Image insert error hint: ${imgError.hint}`);
-        imageInsertError = `${imgError.code || 'ERROR'}: ${imgError.message}`;
-        // Don't fail the entire operation - log error in response
-      } else {
-        imagesInserted = insertedImages?.length || imageRows.length;
-        console.log(`✅ C&B: Successfully inserted ${imagesInserted} images`);
+      const gallery = await saveCabGallery(supabase, vehicleId, listingUrlCanonical, extracted.images, depth.photoCountClaimed);
+      imagesInserted = gallery.inserted;
+      // An Open Graph fallback is a cover only. It cannot verify the gallery.
+      photosLanded = depth.photos.length ? gallery.landed : 0;
+      imageInsertError = gallery.error;
+      if (gallery.error) console.warn("C&B: incomplete image import", gallery.error);
+      if (imagesInserted > 0 && body?.skip_image_match !== true) {
         // Fire-and-forget: async image-vehicle match validation
         fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/check-image-vehicle-match`, {
           method: 'POST',
@@ -1168,22 +1127,24 @@ Deno.serve(async (req) => {
       }
     });
 
-    // No unique index on (source_platform, source_url), so ON CONFLICT cannot be used (that upsert never wrote):
-    // find this vehicle's event, then update or insert.
-    const { data: heldEvent } = await supabase.from("vehicle_events").select("id").eq("vehicle_id", vehicleId)
-      .in("source_platform", ["cars_and_bids", "carsandbids"]).order("created_at", { ascending: true }).limit(1).maybeSingle();
-    const { error: listingError } = heldEvent?.id
-      ? await supabase.from("vehicle_events").update({ ...vehicleEventData, updated_at: new Date().toISOString() }).eq("id", heldEvent.id)
-      : await supabase.from("vehicle_events").insert(vehicleEventData);
+    // A repeat sale gets its own lot. Never update the vehicle's oldest
+    // Cars & Bids event just because the VIN or vehicle id is the same.
+    const lotId = auctionId(listingUrlCanonical);
+    if (!lotId || lotId !== extracted.lotNumber) throw new Error("Missing or conflicting Cars & Bids lot ID");
+    const { data: priorLots, error: priorError } = await supabase.from("vehicle_events")
+      .select("id,source_listing_id,source_url").eq("vehicle_id", vehicleId)
+      .in("source_platform", ["cars_and_bids", "carsandbids", "cars-and-bids"]);
+    if (priorError || !priorLots) throw new Error("Cannot verify prior Cars & Bids events");
+    const priorId = sameLotEvent(priorLots, lotId);
+    const eventWrite = priorId
+      ? supabase.from("vehicle_events").update({ ...vehicleEventData, updated_at: new Date().toISOString() }).eq("id", priorId)
+      : supabase.from("vehicle_events").insert(vehicleEventData);
+    const { data: writtenEvent, error: listingError } = await eventWrite.select("id").single();
+    if (listingError) console.warn(`C&B: Vehicle event write failed: ${listingError.message}`);
 
-    if (listingError) {
-      console.warn(`⚠️ C&B: Vehicle event write failed: ${listingError.message}`);
-    }
-
-    // Seller type of the lot (the source's own "Seller Type" label, declared 0.9; absent = unknown), through record_lot_quality_signals.
+    // Seller type must be recorded against this auction only.
     try {
-      const evId = heldEvent?.id ?? (await supabase.from("vehicle_events").select("id").eq("vehicle_id", vehicleId)
-        .in("source_platform", ["cars_and_bids", "carsandbids"]).order("created_at", { ascending: true }).limit(1).maybeSingle()).data?.id;
+      const evId = writtenEvent?.id;
       if (evId) {
         const value = extracted.sellerId === "dealer" || extracted.sellerId === "private" ? extracted.sellerId : "unknown";
         await recordSellerTypes(supabase, [sellerTypeRow({ eventId: evId, value, basis: "declared", field: "Seller Type", text: value === "unknown" ? null : `Seller Type: ${value}`, method: "cab_seller_type_label" })], "extract-cars-and-bids-core");
@@ -1343,10 +1304,11 @@ Deno.serve(async (req) => {
       result: { outcome: depth.outcome, amount: depth.amount, ended_at: depth.endedAt, buyer: depth.buyer?.name ?? null },
       comments_written: commentsWritten,
       comments_write_error: commentsWriteError,
+      listing_write_error: listingError?.message ?? null,
       completeness: {
         comments_landed: depth.comments.filter((c) => !c.bidAmount).length, comments_claimed: depth.commentCount,
         bids_landed: depth.comments.filter((c) => c.bidAmount).length, bids_claimed: depth.bidCount,
-        photos_landed: depth.photos.length, photos_claimed: depth.photoCountClaimed,
+        photos_landed: photosLanded, photos_claimed: depth.photoCountClaimed,
       },
       timestamp: new Date().toISOString(),
     }), {
