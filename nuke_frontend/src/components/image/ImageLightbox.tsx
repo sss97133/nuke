@@ -10,7 +10,6 @@ import SpatialPartPopup from '../parts/SpatialPartPopup';
 import { ManualAnnotationViewer } from './ManualAnnotationViewer';
 import { ClickablePartModal } from '../parts/ClickablePartModal';
 import { AnnotoriousImageTagger } from './AnnotoriousImageTagger';
-import { ImageInfoPanel } from './ImageInfoPanel';
 import { ImageExpandedData } from './ImageExpandedData';
 import { AdminNotificationService } from '../../services/adminNotificationService';
 import toast from 'react-hot-toast';
@@ -128,6 +127,11 @@ const SpatialTagMarker: React.FC<SpatialTagMarkerProps> = ({ tag, isShoppable, o
       )}
     </div>
   );
+};
+
+const mobileControl: React.CSSProperties = {
+  minHeight: 44, minWidth: 44, fontFamily: 'var(--font-family)', fontSize: 15, fontWeight: 600,
+  background: 'transparent', border: 0,
 };
 
 const ImageLightbox: React.FC<ImageLightboxProps> = ({
@@ -358,13 +362,12 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
         if (Math.abs(deltaY) > 50) {
           if (deltaY < -50) {
             // Swipe up - show comments tab (user requested)
-            setShowInfoPanel(true);
             setActiveTab('comments');
             setShowSidebar(true);
-          } else if (deltaY > 50 && showInfoPanel) {
+          } else if (deltaY > 50 && isMobile && showSidebar) {
             // Swipe down - hide info panel
-            setShowInfoPanel(false);
-          } else if (deltaY > 100 && !showInfoPanel) {
+            setShowSidebar(false);
+          } else if (deltaY > 100) {
             // Long swipe down - close lightbox
             onClose();
           }
@@ -388,16 +391,25 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
   const [vehicleOwnerId, setVehicleOwnerId] = useState<string | null>(null);
   const [previousOwners, setPreviousOwners] = useState<Set<string>>(new Set());
 
-  // Sidebar State (Desktop only now) - Open by default
-  const [showSidebar, setShowSidebar] = useState(true);
+  // One detail panel. On narrow screens it opens below the photo on request.
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
+  const [showSidebar, setShowSidebar] = useState(!narrow);
+  useEffect(() => {
+    if (!isOpen) return;
+    const wide = window.matchMedia?.('(min-width: 640px)');
+    const reset = () => {
+      const isWide = wide?.matches ?? window.innerWidth >= 640;
+      setNarrow(!isWide);
+      setShowSidebar(isWide);
+    };
+    reset();
+    wide?.addEventListener('change', reset);
+    return () => wide?.removeEventListener('change', reset);
+  }, [isOpen]);
   const [activeTab, setActiveTab] = useState<'info' | 'comments' | 'tags' | 'actions'>('info');
   const [comments, setComments] = useState<any[]>([]);
   const [newComment, setNewComment] = useState('');
   const [locationDisplay, setLocationDisplay] = useState<'coordinates' | 'city' | 'org'>('city');
-  
-  // Mobile Info Panel State - Start closed, swipe up to reveal
-  const [showInfoPanel, setShowInfoPanel] = useState(false);
-  const infoPanelRef = useRef<any>(null);
   
   // Touch gesture state
   const [touchStart, setTouchStart] = useState<{ x: number; y: number } | null>(null);
@@ -1327,63 +1339,30 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
     >
       {/* Header - Mobile-Optimized */}
       <div className="bg-[#111] border-b-2 border-white/20">
-        {/* Mobile: Single Row, Actually Minimal */}
-        <div className="block sm:hidden">
-          <div 
-            style={{ 
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              backgroundColor: '#0a0a0a',
-              padding: '4px 8px',
-              flexWrap: 'nowrap',
-              gap: '8px',
-              minWidth: 0,
-              width: '100%'
+        {narrow ? (
+        <div className="flex items-center justify-between gap-2 px-2" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+          <button type="button" onClick={onClose} className="shrink-0 px-2 text-white" style={mobileControl}>
+            Close
+          </button>
+          {(imageDisplayName || title) && (
+            <span className="truncate text-white/80" style={{ fontSize: 13 }}>{imageDisplayName || title}</span>
+          )}
+          <button
+            type="button"
+            aria-expanded={showSidebar}
+            onClick={() => {
+              if (!showSidebar) setActiveTab('info');
+              setShowSidebar(!showSidebar);
             }}
+            className="shrink-0 px-2 text-white"
+            style={mobileControl}
           >
-            <button 
-              onClick={onClose}
-              style={{ 
-                fontFamily: 'Arial, sans-serif', 
-                fontSize: '8px', 
-                padding: '2px 4px', 
-                flexShrink: 0,
-                color: 'var(--surface-glass)',
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap'
-              }}
-            >
-              CLOSE
-            </button>
-            
-            {(imageDisplayName || title) && (
-              <span 
-                style={{ 
-                  fontSize: '8px' as const, 
-                  whiteSpace: 'nowrap', 
-                  overflow: 'hidden', 
-                  textOverflow: 'ellipsis', 
-                  minWidth: 0,
-                  flex: '1 1 auto',
-                  color: 'rgba(255,255,255,0.85)',
-                  fontWeight: 600,
-                  textAlign: 'center'
-                }}
-                title={imageDisplayName ? `${imageDisplayName}${title ? ` · ${title}` : ''}` : title}
-              >
-                {imageDisplayName || title}
-              </span>
-            )}
-          </div>
+            {showSidebar ? 'Hide details' : 'Details'}
+          </button>
         </div>
 
-        {/* Desktop: Original horizontal layout */}
-        <div className="hidden sm:flex items-center justify-between px-3 py-2">
+        ) : (
+        <div className="flex items-center justify-between px-3 py-2">
         <div className="flex items-center gap-4">
           <button 
             onClick={onClose}
@@ -1585,6 +1564,7 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
           </button>
           </div>
         </div>
+        )}
       </div>
 
       {/* Two-Finger Quick Actions Bar (Mobile) */}
@@ -1719,13 +1699,13 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
         style={{ 
           minHeight: 0,
           display: 'flex',
-          flexDirection: 'row'
+          flexDirection: narrow ? 'column' : 'row'
         }}
       >
         {/* Image Canvas - Takes remaining space */}
         <div
           ref={containerRef}
-          className="flex-1 flex items-center justify-center p-4 relative"
+          className="flex-1 flex items-center justify-center sm:p-4 relative"
           style={{ 
             minWidth: 0, 
             minHeight: 0,
@@ -1795,12 +1775,13 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
         {showSidebar && (
           <div 
             ref={sidebarRef}
-            className="bg-[#111] border-l-2 border-white/20 flex flex-col overflow-hidden"
+            role="region"
+            aria-label="Photo details"
+            className="bg-[#111] border-t-2 sm:border-t-0 sm:border-l-2 border-white/20 flex flex-col overflow-hidden"
             style={{
-              width: '256px',
+              width: narrow ? '100%' : 256,
+              height: narrow ? '55%' : undefined,
               flexShrink: 0,
-              minWidth: '256px',
-              maxWidth: '256px',
               minHeight: 0,
               transition: 'transform 0.3s ease-out',
               // On mobile, allow swipe gestures on the sidebar itself
@@ -1808,6 +1789,7 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
             }}
           >
             {/* Sidebar Header with Minimize Button */}
+            {!narrow && (
             <div className="flex items-center justify-between px-3 py-2 border-b-2 border-white/20">
               <span className="text-[8px] text-white/50 font-bold uppercase tracking-wide">DETAIL</span>
               <button 
@@ -1819,6 +1801,7 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
                 MINIMIZE
               </button>
             </div>
+            )}
 
             {/* Tabs - Cursor Style */}
             <div className="flex border-b-2 border-white/20">
@@ -2002,8 +1985,8 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
                 <div className="space-y-0" style={{ fontSize: '11px' }}>
                   <ImageExpandedData
                     imageRecord={imageRecord}
-                    imageMetadata={imageMetadata}
-                    attribution={attribution}
+                    imageMetadata={imageId && imageMetadata?.id !== imageId ? null : imageMetadata}
+                    attribution={imageId && imageMetadata?.id !== imageId ? null : attribution}
                     resolvedAngle={angleData}
                     tags={tags}
                     commentsCount={comments.length}
@@ -2118,31 +2101,6 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
           userId={session?.user?.id}
         />
       )}
-
-      {/* Mobile Info Panel (Swipe Up) - Only on mobile */}
-      <div className="block sm:hidden">
-        {showInfoPanel && (
-          <ImageInfoPanel
-            imageMetadata={imageMetadata}
-            attribution={attribution}
-            tags={tags}
-            comments={comments}
-            imageRecord={imageRecord}
-            canEdit={canEdit}
-            onTag={() => setShowTagger(true)}
-            onSetPrimary={setAsPrimary}
-            onRotate={() => {
-              const newRotation = (rotation + 90) % 360;
-              setRotation(newRotation);
-              saveRotation(newRotation);
-            }}
-            onToggleSensitive={toggleSensitive}
-            onDelete={deleteImage}
-            onClose={() => setShowInfoPanel(false)}
-            session={session}
-          />
-        )}
-      </div>
 
       {/* Claim Identity Wizard (minimal) */}
       {claimDialogOpen && claimTarget && (

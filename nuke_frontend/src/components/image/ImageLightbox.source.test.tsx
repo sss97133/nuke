@@ -15,8 +15,6 @@ vi.mock('../parts/SpatialPartPopup', () => ({ default: () => null }));
 vi.mock('./ManualAnnotationViewer', () => ({ ManualAnnotationViewer: () => null }));
 vi.mock('../parts/ClickablePartModal', () => ({ ClickablePartModal: () => null }));
 vi.mock('./AnnotoriousImageTagger', () => ({ AnnotoriousImageTagger: () => null }));
-vi.mock('./ImageInfoPanel', () => ({ ImageInfoPanel: () => null }));
-vi.mock('./ImageExpandedData', () => ({ ImageExpandedData: () => null }));
 vi.mock('../../services/adminNotificationService', () => ({ AdminNotificationService: {} }));
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn(), success: vi.fn() } }));
 
@@ -36,7 +34,7 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => {
-  await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks();
+  await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 
 describe('lightbox retained source display', () => {
@@ -102,5 +100,52 @@ describe('lightbox retained source display', () => {
     expect(document.querySelector('[role="alert"]')).toBeNull();
     await act(async () => root.render(null));
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('photo-first lightbox', () => {
+  const panel = () => document.querySelector('[aria-label="Photo details"]');
+  const details = () => document.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+  const imported = {
+    id: 'cab-photo', source: 'external_import', source_url: 'https://media.carsandbids.com/cdn-cgi/image/width=2080/h/photos/detail.jpg',
+    created_at: '2026-12-13T16:00:00Z', taken_at: '2026-12-13T16:00:00Z',
+  };
+
+  it('opens a narrow viewer without the sidebar and keeps all detail tabs reachable', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    await render();
+    expect(panel()).toBeNull();
+    expect(details().getAttribute('aria-expanded')).toBe('false');
+    await act(async () => details().click());
+    expect(details().getAttribute('aria-expanded')).toBe('true');
+    expect(panel()?.textContent).toMatch(/INFO.*COMMENTS.*TAGS/);
+    expect((panel() as HTMLElement).style.width).toBe('100%');
+    expect(document.querySelector('[title="Minimize sidebar"]')).toBeNull();
+    await act(async () => details().click());
+    expect(panel()).toBeNull();
+    await act(async () => details().click());
+    await render(source, false);
+    await render();
+    expect(panel()).toBeNull();
+  });
+
+  it('leaves the desktop sidebar open and distinguishes a Cars & Bids import from capture', async () => {
+    vi.stubGlobal('innerWidth', 1440);
+    await act(async () => root.render(<ImageLightbox imageUrl={source} isOpen onClose={close} canEdit={false} imageRecord={imported} />));
+    expect((panel() as HTMLElement).style.width).toBe('256px');
+    expect(panel()?.textContent).toContain('Cars & Bids');
+    expect(panel()?.textContent).toContain('CapturedUnknown');
+    expect(panel()?.textContent).toContain('ImportedDec');
+    expect(panel()?.querySelector('a')?.href).toBe(imported.source_url);
+    await act(async () => document.querySelector<HTMLButtonElement>('[title="Minimize sidebar"]')!.click());
+    expect(panel()).toBeNull();
+  });
+
+  it('does not infer an auction source from lookalike domains or change unrelated capture dates', async () => {
+    const other = { ...imported, source_url: 'https://media.carsandbids.com.example.test/photo' };
+    await act(async () => root.render(<ImageLightbox imageUrl={source} isOpen onClose={close} canEdit={false} imageRecord={other} />));
+    expect(panel()?.textContent).toContain('External');
+    expect(panel()?.textContent).toContain('DateDec');
+    expect(panel()?.textContent).not.toContain('Cars & Bids');
   });
 });
