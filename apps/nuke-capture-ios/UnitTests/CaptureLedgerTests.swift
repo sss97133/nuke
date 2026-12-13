@@ -27,6 +27,35 @@ final class CaptureLedgerTests: XCTestCase {
         XCTAssertEqual(CaptureLedgerWords.summary(totals: totals, vehicles: vehicles), "30 photos · 20 on A · 6 on B · 4 on other vehicles")
     }
 
+    func testCalendarKeepsAnEmptyFileReceiptVisibleAndExplainsOtherSettledRows() throws {
+        let json = """
+        {"totals":{"taken":1,"on_vehicle":0,"unverified":0,"waiting":0,"held":0,"pulled":0,"private":0,
+          "unsorted":0,"failed":0,"skipped":0,"no_file":1,"non_vehicle":0,"junk":0,"duplicate":0},"days":[]}
+        """
+        let payload = try JSONDecoder().decode(CaptureLedgerPayload.self, from: Data(json.utf8))
+        var t = payload.totals
+        XCTAssertEqual(CaptureLedgerWords.summary(totals: t, vehicles: []), "1 photo · 1 kept on the phone")
+        t.taken = 6
+        t.duplicate = 2
+        t.skipped = 1
+        t.non_vehicle = 1
+        t.junk = 2
+        XCTAssertEqual(CaptureLedgerWords.summary(totals: t, vehicles: []),
+                       "6 photos · 2 duplicates · 1 skipped on the phone · 1 kept on the phone · 1 not a vehicle photo · 2 not photos")
+    }
+
+    func testRescanReportsOnlyConfirmedPhotosAndKeepsTheQueueSeparate() {
+        let metadata = CaptureTransferCounts(uploaded: 1, metadataOnly: 1, queuedForUpload: 0)
+        XCTAssertEqual(metadata.rescanResult(skipped: 0, failed: 0),
+                       ["photos_delivered": 0, "metadata_only": 1, "queued": 0, "skipped": 0, "failed": 0])
+        let queued = CaptureTransferCounts(uploaded: 0, metadataOnly: 0, queuedForUpload: 1)
+        XCTAssertEqual(queued.rescanResult(skipped: 0, failed: 0),
+                       ["photos_delivered": 0, "metadata_only": 0, "queued": 1, "skipped": 0, "failed": 0])
+        let mixed = CaptureTransferCounts(uploaded: 3, metadataOnly: 2, queuedForUpload: 3)
+        XCTAssertEqual(mixed.rescanResult(skipped: 4, failed: 5),
+                       ["photos_delivered": 1, "metadata_only": 2, "queued": 3, "skipped": 4, "failed": 5])
+    }
+
     @MainActor
     func testRecordQueuesOneDecisionPerAssetUntilTheReasonChanges() {
         let reporter = CaptureLedgerReporter()

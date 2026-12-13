@@ -619,8 +619,9 @@ final class SyncEngine: ObservableObject {
             "page_full": assets.count >= Config.maxPerRun ? 1 : 0,  // a full page every pass with an unmoved watermark = a stuck cursor
         ], extra: ["gates": gates, "stop": stopReason ?? "end",
                    "watermark": ISO8601DateFormatter().string(from: watermark)])
+        let transfers = CaptureTransferCounts(uploaded: uploaded, metadataOnly: metadataOnly, queuedForUpload: queuedForUpload)
         lastPassSummary = [
-            Self.deliverySummary(uploaded: uploaded, metadataOnly: metadataOnly, queuedForUpload: queuedForUpload),
+            transfers.summary,
             "\(deduped) previously handled",
             gates.isEmpty ? nil : "skipped: " + gates.sorted { $0.key < $1.key }
                 .map { "\($0.value) \($0.key.replacingOccurrences(of: "_", with: " "))" }.joined(separator: ", "),
@@ -644,7 +645,7 @@ final class SyncEngine: ObservableObject {
         recordHeldPrivate(heldPrivate)
         // The ledger: what this pass decided not to upload, and the re-scan request this pass served (if one was claimed).
         await CaptureLedgerReporter.shared.flush()
-        await CaptureLedgerReporter.shared.finishRescan(uploaded: uploaded, skipped: skipped + heldPrivate, failed: failed)
+        await CaptureLedgerReporter.shared.finishRescan(transfers: transfers, skipped: skipped + heldPrivate, failed: failed)
 
         // Silent-failure law (same as the daemon): advance the watermark ONLY
         // when nothing failed — a failed asset must be retried next pass.
@@ -714,10 +715,6 @@ final class SyncEngine: ObservableObject {
         queue.append(contentsOf: add)
         defaults.set(queue, forKey: Key.backfillQueue)
         backfillRemaining = queue.count
-    }
-
-    nonisolated static func deliverySummary(uploaded: Int, metadataOnly: Int, queuedForUpload: Int) -> String {
-        "\(uploaded - metadataOnly) photos delivered · \(metadataOnly) metadata only · \(queuedForUpload) queued"
     }
 
     /// Where the cursor goes after a clean pass. A caught-up pass moves to the run start. A full page
