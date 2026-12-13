@@ -6,7 +6,7 @@
 //
 // (The capture_session_summary RPC returns totals, not per-photo rows, so the list seeds from the table.)
 // If the table or the Realtime publication is missing, every call fails quietly: the rows
-// stay empty and the bar stays hidden. Failures are logged, never shown, never thrown.
+// stay empty and the bar stays hidden. Do not log request errors here. They can include account or image identifiers.
 
 import Foundation
 import Supabase
@@ -32,13 +32,13 @@ final class CaptureIngestStore: ObservableObject {
     @Published private(set) var loadingRecent = false
 
     // A separate store for the on-demand sheet. Historical rows never restart the Live Activity.
-    func loadRecent() async {
+    func loadRecent(account: String) async {
         guard !loadingRecent else { return }
         loadingRecent = true
         defer { loadingRecent = false }
         resetRows()
-        guard let uid = SupabaseService.currentUserId else { recentUnavailable = true; return }
-        userId = uid
+        guard SupabaseService.currentUserId == account else { recentUnavailable = true; return }
+        userId = account
         since = Date().addingTimeInterval(-7 * 86400)
         recentUnavailable = false
         await seed(recent: true)
@@ -96,17 +96,24 @@ final class CaptureIngestStore: ObservableObject {
                 .order(recent ? CaptureColumns.createdAt : CaptureColumns.updatedAt, ascending: false)
                 .limit(Self.seedLimit)
                 .execute()
-            fetched = CaptureUploadRow.parseList(response.data)
+            fetched = recent ? CaptureDeliveryReviews.deliveries(response.data, account: userId)
+                             : CaptureUploadRow.parseList(response.data)
         } catch {
-            NSLog("NukeCapture ingest status select unavailable: %@", String(describing: error))
+            fetched = nil
         }
         guard !Task.isCancelled, self.userId == userId, SupabaseService.currentUserId == userId else { return }
         guard let fetched else {
             if recent { recentUnavailable = true }
             return
         }
-        for row in fetched { merge(row) }
-        await lookUpVehicleNames()
+        if recent {
+            // The query is ordered by arrival. A classification or review update
+            // should not move an older delivery ahead of a newer receipt.
+            rows = fetched
+        } else {
+            for row in fetched { merge(row) }
+        }
+        await lookUpVehicleNames(includeMatches: !recent)
         await lookUpPhotos()
     }
 
@@ -153,27 +160,36 @@ final class CaptureIngestStore: ObservableObject {
     // MARK: Vehicle names
 
     /// One quiet lookup per vehicle id, for rows that carry no name of their own.
-    private func lookUpVehicleNames() async {
+    private func lookUpVehicleNames(includeMatches: Bool = true) async {
         // Names for the vehicles photos are on, and for ones the engine only matched so far.
         let ids = Set(rows.flatMap { row -> [String] in
-            [row.vehicleName == nil ? row.vehicleId : nil, row.stepDetail.matchVehicleId].compactMap { $0 }
+            if !includeMatches {
+                guard row.vehicleName == nil, row.filedVehicleID != nil, let id = row.vehicleId else { return [] }
+                return [id]
+            }
+            return [row.vehicleName == nil ? row.vehicleId : nil, row.stepDetail.matchVehicleId].compactMap { $0 }
         })
             .subtracting(lookedUp).subtracting(vehicleNames.keys)
         guard !ids.isEmpty else { return }
         let account = userId
         lookedUp.formUnion(ids)
         do {
-            let response = try await SupabaseService.client
-                .from("vehicles").select("id,year,make,model")
-                .in("id", values: Array(ids))
-                .execute()
-            guard !Task.isCancelled, account == userId, account == SupabaseService.currentUserId else { return }
-            guard let list = (try? JSONSerialization.jsonObject(with: response.data)) as? [[String: Any]] else { return }
-            for v in list {
-                if let id = CaptureParse.string(v["id"]), let title = CaptureParse.vehicleTitle(v) { vehicleNames[id] = title }
+            let keys = Array(ids)
+            let batchSize = includeMatches ? keys.count : 50
+            for start in stride(from: 0, to: keys.count, by: batchSize) {
+                guard !Task.isCancelled, account == userId, account == SupabaseService.currentUserId else { return }
+                let response = try await SupabaseService.client
+                    .from("vehicles").select("id,year,make,model")
+                    .in("id", values: Array(keys.dropFirst(start).prefix(batchSize)))
+                    .execute()
+                guard !Task.isCancelled, account == userId, account == SupabaseService.currentUserId else { return }
+                guard let list = (try? JSONSerialization.jsonObject(with: response.data)) as? [[String: Any]] else { return }
+                for v in list {
+                    if let id = CaptureParse.string(v["id"]), let title = CaptureParse.vehicleTitle(v) { vehicleNames[id] = title }
+                }
             }
         } catch {
-            NSLog("NukeCapture ingest vehicle names unavailable: %@", String(describing: error))
+            // Keep the receipt even when its vehicle name is unavailable.
         }
     }
 
@@ -213,7 +229,6 @@ final class CaptureIngestStore: ObservableObject {
             }
         } catch {
             lookedUpPhotos.subtract(ids)
-            NSLog("NukeCapture ingest photos unavailable: %@", String(describing: error))
         }
     }
 }
