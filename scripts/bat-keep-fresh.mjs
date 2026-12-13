@@ -65,6 +65,8 @@ const DELAY_MS = getArg('--delay-ms', 750);
 const CAUGHT_UP_PAGES = getArg('--caught-up', 2);
 const DRY_RUN = args.includes('--dry-run');
 const NO_DB = args.includes('--no-db');
+// The daily archive is refreshed from a fixed number of complete catalog pages.
+const REQUIRE_PAGES = args.includes('--require-pages');
 const BY_YEAR = args.includes('--by-year');
 const BY_CATEGORY = args.includes('--by-category');
 const CENSUS = args.includes('--census');
@@ -373,10 +375,12 @@ async function daily() {
     try {
       data = await getPage(key, page, {});
     } catch (e) {
+      if (REQUIRE_PAGES) throw e;
       console.log(`page ${page}: failed after retries (${e.message}), stopping.`);
       break;
     }
     const items = (data.items || []).filter((i) => i.url);
+    if (!items.length && REQUIRE_PAGES) throw new Error(`page ${page}: empty catalog page, archive unchanged`);
     if (!items.length) break;
 
     const { nNew, nChanged } = await processItems(items, { insertOnly: false });

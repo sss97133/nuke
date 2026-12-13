@@ -26,6 +26,7 @@ SET TimeZone = 'UTC';
 
 -- ── sales: one row per BaT lot, from BaT's own listings-filter data ─────────────────────────
 CREATE OR REPLACE TABLE sales AS
+-- BEGIN catalog query (also read-only in bat-archive-append.sh)
 WITH raw AS (
   SELECT fetched_at, unnest(items) AS it
   FROM read_json(['scripts/data/bat-catalog/y*/p*.json', 'scripts/data/bat-catalog/feed-*/p*.json',
@@ -46,6 +47,7 @@ SELECT regexp_extract(it.url, '/listing/([^/]+)', 1)       AS slug,
        it.premium                                           AS premium,
        it.country_code                                      AS country
 FROM d;
+-- END catalog query
 
 -- ── lots: parsed lot pages + BaT taxonomy ───────────────────────────────────────────────────
 CREATE OR REPLACE MACRO vin_checkdigit_ok(v) AS (
