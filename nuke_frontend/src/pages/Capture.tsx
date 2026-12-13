@@ -3,8 +3,15 @@ import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { readCachedSession } from '../utils/cachedSession';
 import { UniversalImageUpload } from '../components/UniversalImageUpload';
+import { useAuth } from '../hooks/useAuth';
 
 const Capture: React.FC = () => {
+  // Tear down the old preview URLs and camera when the account changes.
+  const { user } = useAuth();
+  return <AccountCapture key={user?.id ?? 'signed-out'} />;
+};
+
+const AccountCapture: React.FC = () => {
   const navigate = useNavigate();
   const [session, setSession] = useState<any>(() => readCachedSession());
   const [loading, setLoading] = useState(true);
@@ -12,6 +19,7 @@ const Capture: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const active = useRef(true);
 
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -48,7 +56,9 @@ const Capture: React.FC = () => {
   }, [navigate]);
 
   useEffect(() => {
+    active.current = true;
     return () => {
+      active.current = false;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
@@ -70,6 +80,10 @@ const Capture: React.FC = () => {
         video: { facingMode: 'environment' },
         audio: false,
       });
+      if (!active.current) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
       streamRef.current = stream;
       setCameraOpen(true);
     } catch (e: any) {
@@ -103,7 +117,7 @@ const Capture: React.FC = () => {
       canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9);
     });
 
-    if (!blob) return;
+    if (!blob || !active.current) return;
     const file = new File([blob], `capture_${Date.now()}.jpg`, { type: 'image/jpeg' });
     const preview = URL.createObjectURL(file);
     setCaptured((prev) => [...prev, { file, preview }]);

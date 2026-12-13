@@ -7,7 +7,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({ rows: {} as Record<string, any[]>, fail: '', forbiddenVehicleColumns: [] as string[], calls: [] as any[], hold: null as Promise<void> | null, rpcHolds: {} as Record<string, Promise<void>> }));
 vi.mock('../lib/supabase', () => ({ supabase: {
-  auth: { getUser: async () => ({ data: { user: { id: 'user' } } }) },
+  auth: {
+    getUser: async () => ({ data: { user: { id: 'user' } }, error: null }),
+    // Garage actions mount the account-bound upload queue alongside the dashboard.
+    getSession: async () => ({ data: { session: { user: { id: 'user' }, access_token: 'fixture-user' } }, error: null }),
+    onAuthStateChange: vi.fn(() => ({ data: { subscription: { unsubscribe: vi.fn() } } })),
+  },
   from: (table: string) => {
     let rows = fixture.rows[table] ?? [];
     let denied = false;
