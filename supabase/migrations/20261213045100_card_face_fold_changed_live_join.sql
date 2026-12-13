@@ -14,7 +14,8 @@
 --
 -- WHAT.
 --   1. card_face_fold_run: the same set (live card, has a face, asks fold or claims fold newer than the face) as a
---      UNION of two joins over the live faces, which the planner hashes: 7.4 s cold, 28,690 buffers, same 262 rows.
+--      UNION of two joins over the live faces: 14.4 s cold as the planner runs it (fold join hashed, 19,640
+--      index probes into classified_asks_live), 7.4 s / 28,690 buffers when both joins hash; same 262 rows.
 --      Patched in place on the installed body; nothing else in the function changes.
 --   2. cron-notice-risk-watch: SET client_min_messages = error, statement_timeout 50 s, lock_timeout 5 s.
 -- Not changed: the run cap (450 rows a run, six runs an hour = 2,700 faces an hour against about 20,000 live cards)
