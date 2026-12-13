@@ -443,7 +443,16 @@ final class MapSearchControlsUITests: XCTestCase {
             entry.tap()
         }
         XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitForHittable(field))
         field.tap()
+        // The minimized toolbar can expose the field before it takes keyboard
+        // focus. Retry just the focus tap once, before entering any text.
+        let keyboard = app.keyboards.firstMatch
+        if !keyboard.exists && !keyboard.waitForExistence(timeout: 4) {
+            XCTAssertTrue(waitForHittable(field))
+            field.tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 6), "Map search never opened the keyboard")
+        }
         return field
     }
 

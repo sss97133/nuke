@@ -47,14 +47,21 @@ final class BrowsePhotoSourceUITests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end)
         }
         swipe()
-        let progress = app.descendants(matching: .any)["fixture.reel-progress"]
-        let started = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "a-started"), object: progress)
+        // A failed element predicate can spend the entire wait capturing its
+        // debug hierarchy. Query the current overlay on each poll instead.
+        func phase(_ label: String) -> XCTNSPredicateExpectation {
+            XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let progress = app.descendants(matching: .any)["fixture.reel-progress"]
+                return progress.exists && progress.label == label
+            }, object: nil)
+        }
+        let started = phase("a-started")
         XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 10), .completed, app.debugDescription)
         let switchAccount = app.buttons["fixture.switch-account"]
         switchAccount.tap()
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "00000000-0000-4000-8000-0000000000d3"), object: switchAccount)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
-        let finished = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "a-finished"), object: progress)
+        let finished = phase("a-finished")
         XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 12), .completed)
         let source = app.staticTexts["explore-photo-source"]
         XCTAssertFalse(source.exists, "The delayed first-account reel must not replace the current account's cover.")
