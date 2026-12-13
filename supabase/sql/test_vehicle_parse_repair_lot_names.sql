@@ -71,12 +71,15 @@ INSERT INTO public.vehicle_parse_repair_cursor (rules_version, passes_done) SELE
 UPDATE public.vehicle_parse_repair_cursor SET created_after = now();
 
 \i supabase/migrations/20261213095300_parse_repair_lot_name_and_make_word_rules.sql
+\i supabase/migrations/20261213101700_parse_repair_sweep_400_tick_15s.sql
 
 DO $t$
 DECLARE j jsonb; r record;
 BEGIN
   IF (SELECT unresolved_make_after FROM public.vehicle_parse_repair_cursor) <> '00000000-0000-0000-0000-000000000000' THEN
     RAISE EXCEPTION 'unresolved pass not armed'; END IF;
+  IF pg_get_functiondef('public.vehicle_parse_repair_sweep(integer)'::regprocedure) !~ ', 1\), 400\)'
+     OR pg_get_functiondef('public.vehicle_parse_repair_tick(integer)'::regprocedure) !~ '15 seconds' THEN RAISE EXCEPTION 'caps not applied'; END IF;
   j := public.vehicle_parse_repair_sweep(10000);
   IF (j ->> 'unresolved_make')::int <> 6 THEN RAISE EXCEPTION 'sweep read: %', j; END IF;
   IF (SELECT unresolved_make_after FROM public.vehicle_parse_repair_cursor) IS NOT NULL THEN RAISE EXCEPTION 'unresolved pass not closed'; END IF;
