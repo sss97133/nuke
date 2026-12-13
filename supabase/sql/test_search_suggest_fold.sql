@@ -18,6 +18,7 @@ CREATE FUNCTION cron.unschedule(p_id bigint) RETURNS boolean LANGUAGE sql AS $$
 
 CREATE TABLE public.canonical_makes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), canonical_name text, display_name text,
   aliases text[], is_active boolean);
+CREATE TABLE public.non_auto_makes_excluded (make text, category text, created_at timestamptz DEFAULT now());
 CREATE TABLE public.mv_vehicle_name_dictionary (make_l text, model_l text, name_l text, vehicles bigint);
 CREATE TABLE public.mv_family_market (brand text, family_key text, family text, model_key text, model text, sold bigint, usd bigint);
 CREATE TABLE public.model_name_decodes (brand text, family_key text, model_key text, family text, sub_model text, sub_model_key text);
@@ -29,12 +30,17 @@ INSERT INTO public.canonical_makes (canonical_name, display_name, aliases, is_ac
   ('CHEVRON CARS', 'Chevron Cars', '{}', true),
   ('MERCEDES-BENZ', 'Mercedes-Benz', '{mercedes,"mercedes benz"}', true),
   ('PORSCHE', 'Porsche', NULL, true),
-  ('FORD', 'Ford', '{}', true);
+  ('FORD', 'Ford', '{}', true),
+  ('WINNEBAGO', 'Winnebago', '{}', true),
+  ('WINTON', 'Winton', '{}', true);
+INSERT INTO public.non_auto_makes_excluded (make, category) VALUES ('WINNEBAGO', 'rv');
 INSERT INTO public.mv_vehicle_name_dictionary VALUES
+  ('winnebago', 'revel', 'winnebago revel', 541), ('winton', 'six', 'winton six', 31),
   ('chevrolet', 'camaro', 'chevrolet camaro', 900), ('chevrolet', 'corvette', 'chevrolet corvette', 1100),
   ('chevelle', 'ss', 'chevelle ss', 160), ('cheverolet', 'c10', 'cheverolet c10', 25), ('chevy', 'c10', 'chevy c10', 19),
   ('mercedes-benz', '280sl', 'mercedes-benz 280sl', 500), ('porsche', '911', 'porsche 911', 700), ('ford', 'f-150', 'ford f-150', 300);
 INSERT INTO public.mv_family_market VALUES
+  ('Winnebago', 'revel', 'Revel', 'revel', 'Revel', 37, 1), ('Winton', 'six', 'Six', 'six', 'Six', 13, 1),
   ('Porsche', '911', '911', '911', '911', 50, 1), ('Porsche', '911', '911', '911 carrera coupe', '911 Carrera Coupe', 30, 1),
   ('Porsche', '911', '911', '911 carrera cabriolet', '911 Carrera Cabriolet', 12, 1), ('Porsche', '911', '911', '911 one-off', '911 One-Off', 1, 1),
   ('Mercedes-Benz', 'sl', 'SL', '280sl', '280SL', 40, 1), ('Mercedes-Benz', 'sl', 'SL', '280 sl roadster', '280 SL Roadster', 6, 1),
@@ -43,6 +49,7 @@ INSERT INTO public.mv_family_market VALUES
   ('Chevrolet', 'camaro', 'Camaro', 'camaro', 'Camaro', 25, 1),
   ('Chevrolet', 'other', NULL, 'chevy thing', 'Chevy Thing', 99, 1);
 INSERT INTO public.model_name_decodes VALUES
+  ('Winnebago', 'revel', 'revel', 'Revel', 'Revel', 'revel'), ('Winton', 'six', 'six', 'Six', 'Six', 'six'),
   ('Porsche', '911', '911', '911', '911', '911'), ('Porsche', '911', '911 carrera coupe', '911', '911 Carrera', '911 carrera'),
   ('Porsche', '911', '911 carrera cabriolet', '911', '911 Carrera', '911 carrera'), ('Porsche', '911', '911 one-off', '911', '911 One-Off', '911 one off'),
   ('Mercedes-Benz', 'sl', '280sl', 'SL', '280SL', '280sl'), ('Mercedes-Benz', 'sl', '280 sl roadster', 'SL', '280SL', '280sl'),
@@ -56,6 +63,17 @@ INSERT INTO public.vehicles (year, make, model, is_public, canonical_vehicle_typ
 
 \ir ../migrations/20261213101100_search_suggest_fold.sql
 \ir ../migrations/20261213120900_search_suggest_table.sql
+
+-- Before the auto-only rule the RV make and its family are offered.
+DO $before$
+BEGIN
+  IF (SELECT count(*) FROM public.search_autocomplete('win', 8) WHERE label ILIKE 'Winnebago%') <> 2 THEN
+    RAISE EXCEPTION 'fixture: Winnebago rows expected before the rule';
+  END IF;
+END
+$before$;
+
+\ir ../migrations/20261213130300_search_suggest_auto_only.sql
 
 DO $t$
 DECLARE r record; v_n int; v_txt text;
@@ -73,6 +91,10 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.search_autocomplete('chev', 8) WHERE category = 'model' AND label = 'Chevrolet Camaro'
                     AND value = E'Chevrolet\tCamaro' AND count = 25) THEN RAISE EXCEPTION 'chev: no Chevrolet Camaro'; END IF;
   IF EXISTS (SELECT 1 FROM public.search_autocomplete('chev', 50) WHERE label ILIKE '%thing%') THEN RAISE EXCEPTION 'unfamilied name offered'; END IF;
+
+  -- win: a make in non_auto_makes_excluded is not offered, nor its families; Winton stays.
+  SELECT string_agg(category || ':' || label, '|' ORDER BY category, label) INTO v_txt FROM public.search_autocomplete('Win', 10);
+  IF v_txt IS DISTINCT FROM 'make:Winton|model:Winton Six' THEN RAISE EXCEPTION 'win: %', v_txt; END IF;
 
   -- 911: the family first with its sales, then the folded sub-model once (two names, 42 sales); a one-sale label is out.
   SELECT string_agg(label || '=' || count || '=' || replace(value, E'\t', '>'), ' | ' ORDER BY count DESC) INTO v_txt
