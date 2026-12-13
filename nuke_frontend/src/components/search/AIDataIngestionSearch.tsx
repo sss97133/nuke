@@ -16,7 +16,7 @@ import { universalSearchService, type UniversalSearchResult } from '../../servic
 import { classifyIntent, type SearchIntent } from '../../lib/search/intentRouter';
 import { KNOWN_MAKES, MAKE_ALIASES } from '../../lib/search/dictionaries';
 import { buildMarketScopeUrl, isOnMarketTab, resolveMarketScopeQuery } from '../../lib/search/marketScopeResolver';
-import { fetchMakeSuggestStats, fetchSearchSuggestions, mergeSuggestResults } from '../../lib/search/searchSuggest';
+import { fetchMakeSuggestStats, fetchSearchSuggestions, mergeSuggestResults, resolveGroupPhrase } from '../../lib/search/searchSuggest';
 import { useToast } from '../../hooks/useToast';
 import VehicleCritiqueMode from './VehicleCritiqueMode';
 import { SmartInvoiceUploader } from '../SmartInvoiceUploader';
@@ -250,6 +250,12 @@ export default function AIDataIngestionSearch({ initialQuery = '', pendingSubmit
     const q = rawQuery.trim();
     if (!q) {
       navigate('/search');
+      return;
+    }
+    // A phrase that is exactly a model group's name ("gm trucks", "squarebody", "c10") opens the group, from any page.
+    const groupPath = await resolveGroupPhrase(q);
+    if (groupPath) {
+      navigate(groupPath);
       return;
     }
     if (isOnMarketTab(location.pathname, location.search)) {

@@ -6,27 +6,49 @@ import { buildMarketScopeUrl } from './marketScopeResolver';
 export interface SearchSuggestRow {
   category: string;
   label: string;
-  /** make: the make name. model: brand TAB family [TAB sub-model], the market map's own address. */
+  /** make: the make name. model: brand TAB family [TAB sub-model], the market map's own address. group: the group_key. */
   value: string;
   count: number | string | null;
 }
 
+const MAX_GROUPS = 3;
+const GROUP_PHRASE_WAIT_MS = 800;
 const MAX_MAKES = 2;
 const MAX_MODELS = 6;
 
+/** A model group's page (platform, generation, series ...): every record in the group, across makes. */
+export function modelGroupPath(groupKey: string): string {
+  return `/group/${encodeURIComponent(groupKey)}`;
+}
+
 /**
  * Turn suggestion rows into the header search's existing market rows (type `tag` with `metadata.marketUrl`).
+ * A group row ("gm trucks", "squarebody") opens the group's page; its count is the group's stored record count, the
+ * same number that page's header shows.
  * A model row opens the family or folded sub-model on the map. Its count is the map's tile count for that label
  * (treemap_family_models). A family's landing header shows the same number; a sub-model's header can show more,
  * because the map's drill also counts longer labels that start with it (Defender 90: tile 547, header 829).
  */
 export function suggestRowsToResults(rows: readonly SearchSuggestRow[], currentSearch = ''): UniversalSearchResult[] {
   const out: UniversalSearchResult[] = [];
+  let groups = 0;
   let makes = 0;
   let models = 0;
   for (const row of rows) {
     const count = Number(row.count) || 0;
-    if (row.category === 'make' && makes < MAX_MAKES && row.value) {
+    if (row.category === 'group' && groups < MAX_GROUPS && row.value) {
+      // A group counts every record it holds (sold, listed, never sold), so the word is RECORDS, not SALES.
+      groups += 1;
+      const marketUrl = modelGroupPath(row.value);
+      out.push({
+        id: `model_group:${row.value}`,
+        type: 'tag',
+        title: row.label,
+        subtitle: `GROUP · ${count.toLocaleString('en-US')} RECORDS · CLICK TO VIEW`,
+        relevance_score: 1,
+        metadata: { marketUrl, tag: row.label, suggest: 'group' },
+      });
+    } else if (row.category === 'make' && makes < MAX_MAKES && row.value) {
       makes += 1;
       const marketUrl = buildMarketScopeUrl({ make: row.value }, currentSearch);
       out.push({
@@ -81,6 +103,25 @@ export async function fetchSearchSuggestions(prefix: string, currentSearch = '')
     return suggestRowsToResults(data as SearchSuggestRow[], currentSearch);
   } catch {
     return [];
+  }
+}
+
+/**
+ * The group a typed phrase names exactly ("gm trucks", "squarebody", "c10"): its page path, or null. One stored-row
+ * read (`model_group_by_alias`). Never throws; an error is no group.
+ */
+export async function resolveGroupPhrase(text: string): Promise<string | null> {
+  const q = text.trim();
+  if (!q || q.length > 80) return null;
+  try {
+    // A slow read never holds a search: after GROUP_PHRASE_WAIT_MS the phrase is treated as no group.
+    const read = Promise.resolve(supabase.rpc('model_group_by_alias', { p_text: q })).then(({ data, error }) => (
+      error || !Array.isArray(data) || !data[0]?.group_key ? null : modelGroupPath(String(data[0].group_key))
+    ));
+    const wait = new Promise<null>((resolve) => { setTimeout(() => resolve(null), GROUP_PHRASE_WAIT_MS); });
+    return await Promise.race([read, wait]);
+  } catch {
+    return null;
   }
 }
 
