@@ -92,6 +92,9 @@ struct ProviderProductivityContent: View {
 
     static func footer(_ p: ProviderProductivity) -> String {
         var lines = ["Photo time is the span between the first and last photo of a work session, not hours worked."]
+        if p.basis["image_evidence"] != nil {
+            lines.append("Photos document vehicles. The photographer and the person who did the work each need separate evidence.")
+        }
         if !p.notAdopted.isEmpty { lines.append("Not counted: " + p.notAdopted.joined(separator: ", ") + ".") }
         if !p.isSelf { lines.append("Visitors see public vehicles and cleared photos only.") }
         return lines.joined(separator: " ")
