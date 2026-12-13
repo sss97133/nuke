@@ -169,7 +169,7 @@ it('opens classifieds: a refresh control instead of a clock, filters folded away
   expect(container.querySelector('.market-asks')?.textContent).not.toContain('asking');
   expect(container.textContent).toContain('Unpriced'); expect(container.textContent).toContain('Place unrecorded');
   expect(container.querySelector('a[href="/vehicle/v1"]')).not.toBeNull();
-  expect(lastQuery()).toEqual({ hours: 24, tier: null, band: false, sort: 'newest', point: null, radius: null });
+  expect(lastQuery()).toEqual({ privateEbay: false, hours: 24, tier: null, band: false, sort: 'newest', point: null, radius: null });
   await act(async () => button('Load more').click());
   expect(fixture.more).toHaveBeenCalledOnce();
 });
@@ -494,4 +494,16 @@ it('keeps thin undated sales visible without inventing a range or a missing deno
   expect(boxes).toHaveLength(1);
   expect(boxes[0].textContent).toContain('1 of 1 outcome priced');
   expect(boxes[0].textContent).not.toMatch(/Known sale dates|excluded|other|730 days/);
+});
+
+it('keeps an eBay seller selection with the entire market scope and lets a visitor turn it off', async () => {
+  await render('tab=market&collection=listings&make=Ford&window=72');
+  const control = () => container.querySelector<HTMLButtonElement>('[aria-label="Listing seller"] button')!;
+  expect(control().getAttribute('aria-pressed')).toBe('false');
+  await act(async () => control().click());
+  expect(lastQuery()).toMatchObject({ privateEbay:true, hours:72, scope:{ p_make:'Ford' } });
+  expect(new URLSearchParams(location.search).get('seller')).toBe('ebay-private');
+  await act(async () => control().click());
+  expect(lastQuery()).toMatchObject({ privateEbay:false, hours:72, scope:{ p_make:'Ford' } });
+  expect(new URLSearchParams(location.search).has('seller')).toBe(false);
 });

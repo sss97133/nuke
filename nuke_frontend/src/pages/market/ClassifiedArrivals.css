@@ -5,7 +5,7 @@
   padding: 10px 12px; border-bottom: 2px solid var(--border); background: var(--bg); color: var(--text); }
 .market-ask a { color: inherit; }
 .market-ask__image { display: block; }
-.market-ask__image img, .market-ask__blank { display: block; width: 240px; height: 160px; object-fit: cover; background: var(--surface); }
+.market-ask__image img, .market-ask__blank { display: block; width: 240px; height: 160px; object-fit: contain; background: var(--surface); }
 /* Every photo of the listing in one frame: a swipe on a phone, an arrow under a pointer, the count in the corner. */
 .market-ask__photos { position: relative; }
 .market-ask__strip { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;

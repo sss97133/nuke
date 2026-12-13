@@ -15,6 +15,9 @@ export type AskSort = typeof ASK_SORTS[number];
 const PAGE_SIZE = 60;
 
 export type AskRow = {
+  seller_type?: 'dealer' | 'private seller' | null;
+  low_ask_until?: string | null;
+  witnessed_at?: string | null; live_until?: string | null; price_kind?: string | null;
   event_id: string; vehicle_id: string; source: string; url: string | null;
   asking_price: number | null; tier: AskTier | null; first_seen_at: string; posted_at: string | null;
   listed_at?: string | null; // least(posted_at, first_seen_at): when the listing went up (20261015070000)
@@ -73,6 +76,7 @@ export type AskScope = {
   p_model: string | null; p_year_min: number | null; p_year_max: number | null;
 };
 export type AskBoardQuery = {
+  lowAsk?: boolean; privateEbay?: boolean;
   scope?: AskScope;
   hours: number; tier: AskTier | null; band: boolean; sort: AskSort;
   point: { lat: number; lng: number } | null; radius: number | null;
@@ -80,7 +84,10 @@ export type AskBoardQuery = {
 
 export async function readAskBoard(q: AskBoardQuery, offset = 0, signal?: AbortSignal): Promise<AskBoard> {
   const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000);
-  const { data, error } = await supabase.rpc(q.scope ? 'classified_ask_board_scoped' : 'classified_ask_board', {
+  const screened = q.lowAsk || q.privateEbay;
+  const reader = screened ? 'classified_ask_finds' : q.scope ? 'classified_ask_board_scoped' : 'classified_ask_board';
+  const { data, error } = await supabase.rpc(reader, {
+    ...(screened && { p_low_ask: !!q.lowAsk, p_ebay_private: !!q.privateEbay }),
     ...q.scope,
     p_hours: q.hours,
     p_lat: q.point?.lat ?? null,
@@ -89,16 +96,22 @@ export async function readAskBoard(q: AskBoardQuery, offset = 0, signal?: AbortS
     p_min_taste: q.band ? 60 : null,
     p_tier: q.tier,
     p_sort: q.sort === 'nearest' && !q.point ? 'newest' : q.sort,
-    p_limit: PAGE_SIZE,
+    // One bounded pool for local matching. Never refetch on a card click.
+    p_limit: q.lowAsk ? 160 : PAGE_SIZE,
     p_offset: offset,
   }).abortSignal(requestSignal);
   if (error) throw error;
-  return data as AskBoard;
+  const board = data as AskBoard;
+  if (q.privateEbay && (!Array.isArray(board?.rows) ||
+      board.rows.some(r => r.source !== 'ebay_motors' || r.seller_type !== 'private seller' || !r.observation_id))) {
+    throw new Error('Private seller selection could not be verified');
+  }
+  return board;
 }
 
-export function useAskBoard(q: AskBoardQuery, enabled = true) {
+export function useAskBoard(q: AskBoardQuery, enabled = true, viewer = '') {
   return useInfiniteQuery({
-    queryKey: ['classified-ask-board', q],
+    queryKey: ['classified-ask-board', q, viewer],
     queryFn: ({ pageParam, signal }) => readAskBoard(q, pageParam, signal),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => {

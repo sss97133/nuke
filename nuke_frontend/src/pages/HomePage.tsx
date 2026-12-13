@@ -5,6 +5,7 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import { supabase } from '../lib/supabase';
 import { useVehiclesDashboard } from '../hooks/useVehiclesDashboard';
 import { OnboardingSlideshow } from '../components/onboarding/OnboardingSlideshow';
+import { useNoteLook } from './market/useFinds';
 import { useInterests } from '../hooks/useInterests';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
 import { squarify } from '../lib/squarify';
@@ -1448,6 +1449,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   const [searchParams, setSearchParams] = useSearchParams();
   usePageTitle(embedded ? 'Market' : 'Nuke — Vehicle Intelligence');
   const { recordInterest } = useInterests();
+  const noteLook = useNoteLook();
 
   // Drill-down state, synced with the page URL so Back, reload, search and lower sections share one scope.
   const urlAxis = parseFacetAxisParam(searchParams.get('axis'));
@@ -2254,15 +2256,18 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       return;
     }
     if (levelType === 'brands') {
+      noteLook({ id: 'make:' + node.name, make: node.name });
       recordInterest('make', node.name);
       setDrillStack(prev => [...prev, { label: node.name, make: node.name }]);
     } else if (levelType === 'families' && node.familyKey) {
+      noteLook({ id: 'family:' + node.familyKey, make: currentLevel.make, family: node.familyKey });
       setDrillStack(prev => [...prev, { label: node.name, make: currentLevel.make, family: node.familyKey, names: node.models ?? undefined }]);
     } else if (levelType === 'families' || levelType === 'models') {
       // A family's model name, or the brand's own when families could not be read; a sale without a name stops here.
       if (node.noModel) return;
       const effectiveAxis = node.facetAxis ?? facetAxisRef.current;
       const targetModel = effectiveAxis !== 'raw' ? node.name : (node.facetRepresentativeModel ?? node.name);
+      noteLook({ id: 'model:' + currentLevel.make + '/' + targetModel, make: currentLevel.make, model: targetModel });
       recordInterest('model', targetModel);
       setDrillStack(
         prev => [...prev, { label: node.name, make: currentLevel.make, family: currentLevel.family, model: targetModel }],
@@ -2274,9 +2279,10 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         setDrillStack(prev => [...prev, { label: String(year), make: currentLevel.make, family: currentLevel.family, model: currentLevel.model, year }]);
       }
     } else if (levelType === 'vehicles' && node.id) {
+      noteLook({ id: node.id, make: currentLevel.make, family: currentLevel.family, model: currentLevel.model, year: currentLevel.year });
       navigate(`/vehicle/${node.id}`);
     }
-  }, [truckMode, truckNavigation.axis, searchParams, updateTruckNavigation, levelType, currentLevel, navigate, recordInterest]);
+  }, [truckMode, truckNavigation.axis, searchParams, updateTruckNavigation, levelType, currentLevel, navigate, recordInterest, noteLook]);
 
   // Navigate back
   const goBack = useCallback((toIndex: number) => {
@@ -3115,8 +3121,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
               houses={houses}
               windowLabel={horizonWindowLabel}
               horizonShortLabel={horizon === '1y' && !isCustomBase ? '12 mo' : horizonMeta.label}
-              onPickBrand={(brand, focusAfterPick) => { focusAfterDrill.current = !!focusAfterPick; recordInterest('make', brand); setFlatMake(brand); setDrillStack([{ label: 'ALL MAKES' }, { label: brand, make: brand }]); }}
-              onPickFamily={(brand, key, family, focusAfterPick) => { focusAfterDrill.current = !!focusAfterPick; recordInterest('make', brand); setDrillStack([{ label: 'ALL MAKES' }, { label: brand, make: brand }, { label: family, make: brand, family: key }]); }} />
+              onPickBrand={(brand, focusAfterPick) => { noteLook({ id: 'make:' + brand, make: brand }); focusAfterDrill.current = !!focusAfterPick; recordInterest('make', brand); setFlatMake(brand); setDrillStack([{ label: 'ALL MAKES' }, { label: brand, make: brand }]); }}
+              onPickFamily={(brand, key, family, focusAfterPick) => { noteLook({ id: 'family:' + key, make: brand, family: key }); focusAfterDrill.current = !!focusAfterPick; recordInterest('make', brand); setDrillStack([{ label: 'ALL MAKES' }, { label: brand, make: brand }, { label: family, make: brand, family: key }]); }} />
           ) : showFamilySales && currentLevel.family && currentLevel.make && dims.w > 0 ? (
             <FamilySalesChart brand={currentLevel.make} familyKey={currentLevel.family} family={currentLevel.label}
               width={dims.w} height={dims.h} onOpen={(id) => navigate(`/vehicle/${id}`)}
@@ -3537,6 +3543,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 // ────────────────────────────────────────────────────────────
 
 const FeedPage = lazy(() => import('../feed/components/FeedPage'));
+const MarketFinds = lazy(() => import('./market/MarketFinds'));
 const MarketPulse = lazy(() => import('./market/MarketInventory'));
 const SourcesBoard = lazy(() => import('./market/SourcesBoard'));
 const GarageTab = lazy(() => import('../components/garage/GarageTab'));
@@ -3623,6 +3630,8 @@ export default function HomePage() {
         ))}
       </nav>
 
+      {activeTab === 'market' && !['collection','view','source','lot','make','model','family','era','year','day','inspect']
+        .some(key => searchParams.has(key)) && <Suspense fallback={null}><MarketFinds /></Suspense>}
       <Suspense fallback={<TabSkeleton />}>
         {activeTab === 'market' && (searchParams.get('view')==='sales' || searchParams.get('collection')==='listings'
           ? [marketPanels[2],marketPanels[0],marketPanels[1]] : marketPanels)}

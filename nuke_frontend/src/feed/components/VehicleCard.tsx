@@ -15,6 +15,7 @@ import { CardIdentity } from './card/CardIdentity';
 import { CardDealScore } from './card/CardDealScore';
 import { resolveSourceLabel } from './card/CardSource';
 import { CardActions } from './card/CardActions';
+import { useNoteLook } from '../../pages/market/useFinds';
 import { usePopup } from '../../components/popups/usePopup';
 import { VehiclePopup } from '../../components/popups/VehiclePopup';
 
@@ -65,6 +66,7 @@ export function VehicleCard({
   style,
 }: VehicleCardProps) {
   const { openPopup } = usePopup();
+  const noteLook = useNoteLook();
   const price = useMemo(() => resolveVehiclePrice(vehicle), [vehicle]);
   const timeLabel = useMemo(() => vehicleTimeLabel(vehicle), [vehicle]);
 
@@ -87,8 +89,9 @@ export function VehicleCard({
 
   const handleCardClick = useCallback(() => {
     const title = [vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ') || 'Vehicle';
+    noteLook(vehicle);
     openPopup(<VehiclePopup vehicle={vehicle} />, title, 420);
-  }, [vehicle, openPopup]);
+  }, [vehicle, openPopup, noteLook]);
 
   const alt = [vehicle.year, vehicle.make, vehicle.model]
     .filter(Boolean)

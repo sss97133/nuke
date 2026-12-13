@@ -35,6 +35,7 @@ function sourceClock(value: unknown): string | null {
   return value;
 }
 const SOURCE_HOSTS: Record<string, string> = {
+  ebay_motors: 'ebay.com',
   craigslist: 'craigslist.org', facebook_marketplace: 'facebook.com', ksl: 'ksl.com',
   bat: 'bringatrailer.com', bring_a_trailer: 'bringatrailer.com', cars_and_bids: 'carsandbids.com', mecum: 'mecum.com',
   barrettjackson: 'barrett-jackson.com', barrett_jackson: 'barrett-jackson.com',
@@ -42,6 +43,7 @@ const SOURCE_HOSTS: Record<string, string> = {
 // Listing paths from ingest/index.ts and the existing platform readers. A host
 // alone cannot qualify an unresolved row (account/login/redirect paths are not listings).
 const SOURCE_PATHS: Record<string, RegExp> = {
+  ebay_motors: /^\/itm\/\d{9,15}\/?$/,
   craigslist: /^(?:\/view\/d\/[\w-]+\/[a-zA-Z0-9]+|\/\w+\/d\/[\w-]+\/\d+\.html)\/?$/,
   facebook_marketplace: /^\/marketplace\/item\/\d+\/?$/,
   ksl: /^\/listing\/\d+\/?$/,
@@ -54,6 +56,8 @@ const SOURCE_PATHS: Record<string, RegExp> = {
 export function sourceLink(platform: string, value: string | null): string | null {
   try {
     const url = new URL(value ?? ''), host = SOURCE_HOSTS[platform];
+    if (platform === 'ebay_motors' && (url.protocol !== 'https:' ||
+      !['www.ebay.com', 'ebay.com'].includes(url.hostname))) return null;
     if (!host || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port || url.search || url.hash ||
       !(url.hostname === host || url.hostname.endsWith('.' + host))) return null;
     if (!SOURCE_PATHS[platform]?.test(url.pathname)) return null;
