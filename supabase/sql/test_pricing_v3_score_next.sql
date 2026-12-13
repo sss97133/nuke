@@ -1,13 +1,20 @@
--- PG17, empty disposable cluster only. From the repo root:
--- createdb pricing_v3_picker_test
--- psql -X -d pricing_v3_picker_test -f supabase/sql/test_pricing_v3_score_next.sql
+-- PG17: scripts/ci/run-db-contracts.sh test_pricing_v3_score_next.sql
 \set ON_ERROR_STOP on
+-- The harness uses a Unix socket locally and localhost via a published
+-- container port in CI. The server sees a bridge address in the latter.
+SELECT current_database() = 'dm_refinement_pricing_v3_score_next'
+   AND (inet_server_addr() IS NULL OR :'HOST' = 'localhost')
+   AND NOT EXISTS (SELECT FROM pg_extension WHERE extname = 'pg_cron')
+   AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace)
+   AND NOT EXISTS (SELECT FROM pg_proc WHERE pronamespace = 'public'::regnamespace)
+   AS disposable_pricing_db \gset
+\if :disposable_pricing_db
+\else
+  DO $$ BEGIN RAISE EXCEPTION 'requires an empty local dm_refinement_pricing_v3_score_next without cron'; END $$;
+\endif
+
 DO $$
 BEGIN
-  IF current_database() <> 'pricing_v3_picker_test' OR inet_server_addr() IS NOT NULL
-     OR EXISTS (SELECT FROM pg_extension WHERE extname = 'pg_cron') THEN
-    RAISE EXCEPTION 'requires a disposable local pricing_v3_picker_test without cron';
-  END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
