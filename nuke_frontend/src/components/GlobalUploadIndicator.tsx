@@ -94,7 +94,9 @@ const GlobalUploadIndicator: React.FC = () => {
       
       {/* Count display */}
       <span style={{ color: 'var(--text)' }}>
-        {activeUploads.length > 0 ? `${activeUploads.length}↑` : '✓'}
+        {activeUploads.length > 0 ? `${activeUploads.length}↑` :
+          failedCount > 0 ? `${failedCount} refused` :
+          completedCount > 0 ? '✓' : 'Already uploaded'}
       </span>
 
       
@@ -136,6 +138,7 @@ const GlobalUploadIndicator: React.FC = () => {
                   <span>{item.status === 'completed' ? '✓' :
                          item.status === 'duplicate' ? '=' :
                          item.status === 'failed' ? 'X' :
+                         item.status === 'pending' ? 'Queued' :
                          `${item.progress}%`}</span>
                 </div>
                 {uploadEndStateWords(item) && (

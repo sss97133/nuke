@@ -16,6 +16,15 @@ const session = (id: string, anonymous = false) => ({
 });
 let current: ReturnType<typeof session> | null;
 const file = (bytes = 'a') => new File([bytes], 'same.jpg', { type: 'image/jpeg', lastModified: 1 });
+// Red and blue 1×1 RGB PNGs. Both are 69 bytes, with the same name and modification time.
+function collisionPair() {
+  return [
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC',
+  ].map(data => new File([Uint8Array.from(atob(data), c => c.charCodeAt(0))],
+    'same.png', { type: 'image/png', lastModified: 1 }));
+}
+const bytesOf = async (file: File) => new Uint8Array(await file.arrayBuffer());
 type Stored = { ownerId: string; id: string; file: File; status: string };
 const saved = new Map<string, Stored>();
 const reads = vi.fn();
@@ -93,6 +102,55 @@ afterEach(() => {
 });
 
 describe('global uploads belong to the verified account at selection', () => {
+  it('keeps distinct same-metadata selections for one car through offline reload', async () => {
+    const queue = await launch('A');
+    const pair = collisionPair();
+    expect(pair.map(f => [f.name, f.size, f.lastModified])).toEqual([['same.png', 69, 1], ['same.png', 69, 1]]);
+    expect(await bytesOf(pair[0])).not.toEqual(await bytesOf(pair[1]));
+    for (const image of pair) expect(await queue.addFiles('car', 'Car', [image], 'A')).toBe(true);
+    expect(saved.size).toBe(2);
+    expect(new Set(queue.getQueue().map(item => item.id)).size).toBe(2);
+    const restored = await launch('A');
+    await vi.waitFor(() => expect(restored.getActiveCount()).toBe(2));
+    online();
+    await vi.waitFor(() => expect(saved.size).toBe(0));
+    const transfers = fixture.uploadImage.mock.calls.map(([, image]) => image as File);
+    expect(await Promise.all(transfers.map(bytesOf))).toEqual(await Promise.all(pair.map(bytesOf)));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('queues a collision after delivery and leaves byte-identical duplicate decisions to the service', async () => {
+    const queue = await launch('A');
+    const [red, blue] = collisionPair();
+    const updated = vi.fn();
+    window.addEventListener('vehicle_images_updated', updated);
+    online();
+    for (const image of [red, blue]) {
+      await queue.addFiles('car', 'Car', [image], 'A');
+      await vi.waitFor(() => expect(saved.size).toBe(0));
+    }
+    expect(updated).toHaveBeenCalledTimes(2);
+    fixture.uploadImage.mockResolvedValueOnce({ success: true, outcome: 'duplicate', message: 'Already on this vehicle' });
+    await queue.addFiles('car', 'Car', [collisionPair()[0]], 'A');
+    await vi.waitFor(() => expect(queue.getQueue().map(item => item.status)).toEqual(['completed', 'completed', 'duplicate']));
+    expect(updated).toHaveBeenCalledTimes(2);
+    expect(fixture.uploadImage).toHaveBeenCalledTimes(3);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('reports the service result for each file in one selection, including an unfiled delivery and a refusal', async () => {
+    const queue = await launch('A');
+    const { uploadEndStateWords } = await import('./globalUploadQueue');
+    fixture.uploadImage.mockResolvedValueOnce({ success: true, outcome: 'landed', message: 'Landed in your unfiled photos' })
+      .mockResolvedValueOnce({ success: false, outcome: 'refused', error: 'Storage refused' });
+    online();
+    await queue.addFiles('car', 'Car', collisionPair(), 'A');
+    await vi.waitFor(() => expect(queue.getActiveCount()).toBe(0));
+    expect(queue.getQueue().map(uploadEndStateWords)).toEqual(['Landed in your unfiled photos', 'Refused: Storage refused']);
+    expect(saved.size).toBe(1);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('resumes only the original bytes and vehicle after offline reload, even with identical file metadata', async () => {
     const a = await launch('A');
     expect(await a.addFiles('car-A', 'A only', [file()], 'A')).toBe(true);

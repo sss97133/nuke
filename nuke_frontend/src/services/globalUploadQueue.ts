@@ -4,7 +4,7 @@
  * CONSOLIDATED: Now uses ImageUploadService for consistent upload handling.
  * Handles background uploads across multiple vehicle profiles.
  * Persists upload state across navigation and crashes.
- * Prevents duplicate uploads using file fingerprints.
+ * Leaves byte-identity and duplicate decisions to ImageUploadService.
  *
  * DURABILITY: queue items (including File blobs — they are structured-cloneable)
  * are persisted to IndexedDB at enqueue time and restored on next app launch,
@@ -21,7 +21,7 @@ import { verifiedUploadAccount, type UploadAccount } from './uploadAccount';
 
 /** The one line a person reads for an item that finished. */
 export function uploadEndStateWords(item: { status: string; error?: string; note?: string }): string | null {
-  if (item.status === 'completed') return 'Landed';
+  if (item.status === 'completed') return item.note || 'Landed';
   if (item.status === 'duplicate') return item.note || 'Already uploaded; left where it is';
   if (item.status === 'failed') return `Refused: ${item.error || 'no reason given'}`;
   return null;
@@ -47,9 +47,8 @@ interface UploadItem {
   status: 'pending' | 'uploading' | 'completed' | 'duplicate' | 'failed';
   progress: number;
   error?: string;
-  /** For a duplicate: where the existing row is, in the upload service's words. */
+  /** The service can explain an unfiled delivery or where identical bytes already landed. */
   note?: string;
-  fingerprint: string; // Unique identifier: filename + size + lastModified
   addedAt: number; // Timestamp when added to queue
   attempts: number; // Upload attempts (for retry backoff)
   memoryOnly?: boolean;
@@ -64,8 +63,6 @@ class GlobalUploadQueue {
   private readonly MAX_ATTEMPTS = 3;
   private readonly db = openUploadDb();
   private readonly backingOff = new Set<UploadItem>();
-  private uploadedFingerprints = new Set<string>();
-  private fingerprintsPromise: Promise<void> | null = null;
   private account: UploadAccount | null = null;
   private candidate?: string | null;
   private controller = new AbortController();
@@ -107,8 +104,6 @@ class GlobalUploadQueue {
     this.queue = [];
     this.activeUploads = 0;
     this.backingOff.clear();
-    this.uploadedFingerprints.clear();
-    this.fingerprintsPromise = null;
     this.notifyListeners();
   }
 
@@ -206,22 +201,6 @@ class GlobalUploadQueue {
     }
   }
 
-  private async loadUploadedFingerprints(account: UploadAccount) {
-    try {
-      const since = new Date(Date.now() - 30 * 86400_000);
-      const { data } = await account.client.from('vehicle_images')
-        .select('filename, file_size, taken_at')
-        .eq('user_id', account.ownerId).gte('created_at', since.toISOString());
-      if (account.signal.aborted) return;
-      for (const img of data ?? []) {
-        if (img.filename && img.file_size) {
-          const taken = img.taken_at ? new Date(img.taken_at).getTime() : 0;
-          this.uploadedFingerprints.add([img.filename, img.file_size, taken].join('_'));
-        }
-      }
-    } catch { /* optional duplicate hint */ }
-  }
-
   // The initiating form supplies its own account. A later login cannot adopt
   // an earlier file selection while the form is processing EXIF or creating a car.
   async addFiles(vehicleId: string | null, vehicleName: string, files: File[], expectedOwner: string): Promise<boolean> {
@@ -231,36 +210,24 @@ class GlobalUploadQueue {
       toast.error('Files not queued. Reconnect and confirm the account that selected them.');
       return false;
     }
-    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-      this.fingerprintsPromise ??= this.loadUploadedFingerprints(account);
+    // Two distinct photos can share all File metadata. Give each selection
+    // its own durable entry and let the existing upload service check the bytes.
+    const batch = files.map((file): UploadItem => ({
+      id: crypto.randomUUID(), ownerId: account.ownerId, vehicleId, vehicleName, file,
+      status: 'pending', progress: 0, addedAt: Date.now(), attempts: 0,
+    }));
+    const saved = await this.persist(batch);
+    if (account.signal.aborted) return false;
+    if (!saved && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      toast.error('Browser storage unavailable. Files were not queued. Keep the originals and try again.');
+      return false;
     }
-    const batch: UploadItem[] = [];
-    let duplicates = 0;
-    for (const file of files) {
-      const fingerprint = [file.name, file.size, file.lastModified].join('_');
-      if (this.uploadedFingerprints.has(fingerprint)) { duplicates++; continue; }
-      if (this.queue.some(item => item.fingerprint === fingerprint && item.vehicleId === vehicleId)) continue;
-      const item: UploadItem = {
-        id: crypto.randomUUID(), ownerId: account.ownerId, vehicleId, vehicleName, file,
-        status: 'pending', progress: 0, fingerprint, addedAt: Date.now(), attempts: 0,
-      };
-      batch.push(item);
+    if (!saved) {
+      // Keep the existing online path when the browser denies storage.
+      for (const item of batch) item.memoryOnly = true;
+      toast.error('Browser storage unavailable. Keep this tab open and stay signed in until the uploads finish.');
     }
-    if (batch.length) {
-      const saved = await this.persist(batch);
-      if (account.signal.aborted) return false;
-      if (!saved && typeof navigator !== 'undefined' && navigator.onLine === false) {
-        toast.error('Browser storage unavailable. Files were not queued. Keep the originals and try again.');
-        return false;
-      }
-      if (!saved) {
-        // Keep the existing online path when the browser denies storage.
-        for (const item of batch) item.memoryOnly = true;
-        toast.error('Browser storage unavailable. Keep this tab open and stay signed in until the uploads finish.');
-      }
-      this.queue.push(...batch);
-    }
-    if (duplicates > 0) toast('Skipped ' + duplicates + ' already uploaded image(s)', { icon: '⏭' });
+    this.queue.push(...batch);
     this.notifyListeners();
     void this.processQueue();
     return true;
@@ -306,7 +273,6 @@ class GlobalUploadQueue {
       item.status = result.outcome === 'duplicate' ? 'duplicate' : 'completed';
       item.note = result.message;
       item.progress = 100;
-      this.uploadedFingerprints.add(item.fingerprint);
       void this.unpersistItem(item);
       if (item.status === 'completed') {
         window.dispatchEvent(new CustomEvent('vehicle_images_updated', { detail: { vehicleId: item.vehicleId } }));
