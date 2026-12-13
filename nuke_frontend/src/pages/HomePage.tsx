@@ -392,11 +392,11 @@ export function mapLegend(level: MapLevel, measured = level === 'brands' || leve
 /** The legend under the map: the sales chart's when a family shows its chart (the tiles' legend described tiles that
  *  were not on screen, 2026-10-15), the level's otherwise. */
 export const SALES_CHART_LEGEND = 'one dot = one confirmed sale with a date, the last five years · color = auction house · '
-  + 'blue (where a family has enough sales) = the price of one standard car, the same mix of variant, miles, gearbox, model year '
-  + 'and venue in every period, with its 95% band, and the headline is that car\'s change over 12 months; gray = the plain median '
-  + 'of every sale, which mixes different cars · otherwise one panel per decade the cars were built, all on one price scale that '
-  + 'leaves out the cheapest and dearest 1% (those sit on the edge, counted), line = the typical (median) price of sales within '
-  + '60 days either side, band = their middle half · prices not adjusted for inflation · click a dot to open the car';
+  + 'the family price model compares two 365-day sales samples and adjusts for vehicle mix, mileage and venue. '
+  + 'Its interval describes the estimated change in recorded prices. Coverage can change. '
+  + 'Blue, when available, shows the historical adjusted index and its 95% band. The rolling median mixes different cars. '
+  + 'In decade panels the band shows the middle half of observed prices. Edge marks count toward sales. '
+  + 'Prices are not adjusted for inflation. Click a dot to open the car.';
 export function legendFor(level: MapLevel, chartShown: boolean, measured?: boolean): string {
   return chartShown ? SALES_CHART_LEGEND : measured === undefined ? mapLegend(level) : mapLegend(level, measured);
 }
@@ -2185,6 +2185,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   // On a phone the map is the default view, sized to the visible viewport: from its top to the bottom navigation bar,
   // so the whole map shows without scrolling (owner, 2026-12-03; the iOS app is the reference renderer). Measured from
   // the page top, so it fits at load; at least 320 px when the chrome above leaves less.
+  const showFamilySales = !truckMode && levelType === 'models' && familyView === 'sales';
   const [phoneMapH, setPhoneMapH] = useState<number | null>(null);
   const fitPhoneMap = useCallback(() => {
     const el = containerRef.current;
@@ -3051,7 +3052,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           position: 'relative',
           overflow: phoneList ? 'auto' : 'hidden',
           background: 'var(--bg)',
-          minHeight: phoneList ? 120 : 0,
+          // Leave at least one full sale panel below the stacked price evidence and venue controls.
+          minHeight: phoneList ? 120 : isNarrow && showFamilySales ? 500 : 0,
         }}
         onMouseLeave={() => setTooltip(null)}
       >
@@ -3115,7 +3117,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
               horizonShortLabel={horizon === '1y' && !isCustomBase ? '12 mo' : horizonMeta.label}
               onPickBrand={(brand, focusAfterPick) => { focusAfterDrill.current = !!focusAfterPick; recordInterest('make', brand); setFlatMake(brand); setDrillStack([{ label: 'ALL MAKES' }, { label: brand, make: brand }]); }}
               onPickFamily={(brand, key, family, focusAfterPick) => { focusAfterDrill.current = !!focusAfterPick; recordInterest('make', brand); setDrillStack([{ label: 'ALL MAKES' }, { label: brand, make: brand }, { label: family, make: brand, family: key }]); }} />
-          ) : !truckMode && levelType === 'models' && currentLevel.family && currentLevel.make && familyView === 'sales' && dims.w > 0 ? (
+          ) : showFamilySales && currentLevel.family && currentLevel.make && dims.w > 0 ? (
             <FamilySalesChart brand={currentLevel.make} familyKey={currentLevel.family} family={currentLevel.label}
               width={dims.w} height={dims.h} onOpen={(id) => navigate(`/vehicle/${id}`)}
               selectedEra={selectedEra} onSelectEra={setSelectedEra}

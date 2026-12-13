@@ -51,19 +51,6 @@ export function logTicks(lo: number, hi: number): number[] {
 
 // The rolling median: every 14 days, the median price of the sales within 60 days either side, where there are at
 // least 5. Sales sorted by date.
-/** The family's median sale over the last 365 days against the 365 before it, every venue, priced sales (null under 5 a year):
- *  what a plain median line would say, to set beside the like-for-like answer. */
-export function plainMedianChange(sales: Sale[], now = Date.now()): number | null {
-  const med = (v: number[]) => { const s = [...v].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-  const last: number[] = [], prior: number[] = [];
-  for (const x of sales) {
-    const t = Date.parse(x.sale_date);
-    if (!Number.isFinite(t) || !(x.usd >= PRICE_FLOOR) || t > now) continue;
-    if (t > now - 365 * DAY) last.push(x.usd); else if (t > now - 730 * DAY) prior.push(x.usd);
-  }
-  return last.length >= 5 && prior.length >= 5 ? med(last) / med(prior) - 1 : null;
-}
-
 export function rollingMedian(points: { t: number; usd: number }[], stepDays = 14, halfDays = 60, min = 5): { t: number; usd: number }[] {
   if (!points.length) return [];
   const out: { t: number; usd: number }[] = [];
@@ -987,20 +974,22 @@ export default function FamilySalesChart({
     [eraFilteredSales, selectedYear],
   );
   const sales = yearFilteredSales && yearFilteredSales.length > 0 ? yearFilteredSales : eraFilteredSales;
-  // Same car, same miles (family_price_index_read): when the family has a fitted index, the chart is one panel of every
-  // sale with the like-for-like line over it, and the head answers with its 12-month change instead of a median.
-  const ix = useFamilyIndex(singleFamilyBrand, familyKey);
-  const indexed = !selectedEra && !(yearFilteredSales && yearFilteredSales.length > 0) && !(modelSales && modelSales.length > 0) && !!ix && ix.series.length > 1;
-  // The plain median's own 12-month change over every venue, for the sentence beside the answer when the reader has none.
-  const plain = useMemo(() => (sales ? plainMedianChange(sales) : null), [sales]);
+  // The fitted sample spans the whole family. A chart selection, including
+  // a composite pickup family, has no corresponding price index.
+  const pickup = family === 'Pickup' && (isGmTruckBrand(brand) || brand === 'Ford');
+  const scoped = !!selectedEra || !!effectiveSelectedModel || selectedYear != null;
+  const familyIndex = useFamilyIndex(scoped || pickup ? null : singleFamilyBrand, familyKey);
   const [hover, setHover] = useState<{ band: number; dot: number } | null>(null);
   const [refHover, setRefHover] = useState<number | null>(null);
   // Venues hidden from the legend: their dots and their share of the medians go, the axes stay.
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => { setHidden(new Set()); }, [brand, familyKey]);
   const toggle = (key: string) => setHidden((h) => { const next = new Set(h); if (!next.delete(key)) next.add(key); return next; });
+  const ix = hidden.size ? null : familyIndex;
+  const indexed = !!ix && ix.series.length > 1;
   const narrow = width < NARROW;
   const panelsRef = useRef<HTMLDivElement | null>(null);
+  const [panelTop, setPanelTop] = useState(0);
   const [measuredHead, setMeasuredHead] = useState(0);
   useEffect(() => {
     const el = panelsRef.current;
@@ -1055,7 +1044,7 @@ export default function FamilySalesChart({
     const years: { x: number; label: string }[] = [];
     for (let yr = new Date(t0).getUTCFullYear() + 1; yr <= new Date(t1).getUTCFullYear(); yr++) years.push({ x: x(Date.UTC(yr, 0, 1)), label: `’${String(yr).slice(2)}` });
     const ticks = logTicks(lo, hi).map((v) => ({ y: y(v), label: money(v) }));
-    const moves = new Map(eraMoves(sales).map((m) => [m.era, m]));
+    const moves = new Map(eraMoves(shown).map((m) => [m.era, m]));
     const panels = bands.map(([era, g], i) => {
       const dots = g.map((p) => ({ ...p, cx: x(p.t), cy: y(p.usd), color: venueOf(p.source).color, out: p.usd < lo ? -1 : p.usd > hi ? 1 : 0 }));
       const band = g.length >= 40 ? rollingBand(g) : g.length >= 15 ? rollingBand(g, 14, 120, 5) : rollingBand(g, 21, 180, 3);
@@ -1093,12 +1082,12 @@ export default function FamilySalesChart({
         + 'L' + [...refPts].reverse().map((r) => `${r.cx.toFixed(1)},${y(r.lo).toFixed(1)}`).join('L') + 'Z',
     } : null;
     const counts = VENUES.map((v) => ({ ...v, n: pts.filter((p) => venueOf(p.source).key === v.key).length })).filter((v) => v.n > 0);
-    const outside = shown.filter((p) => p.usd < lo || p.usd > hi).length;
+    const outside = panels.reduce((n, panel) => n + panel.dots.filter(d => d.out !== 0).length, 0);
     const p25 = Math.round(quantile(sorted, 0.25));
     const p50 = Math.round(quantile(sorted, 0.5));
     const p75 = Math.round(quantile(sorted, 0.75));
-    return { panels, years, ticks, counts, head, cols, pw, ph, ref, n: dated.length, under: dated.length - pts.length,
-      shown: shown.length, outside, unpanelled, lo, hi, p25, p50, p75, since: new Date(dated[0].t) };
+    return { panels, years, ticks, counts, cols, pw, ph, ref, n: dated.length, under: dated.length - pts.length,
+      shown: shown.length - unpanelled, outside, unpanelled, lo, hi, p25, p50, p75, since: new Date(dated[0].t) };
   }, [sales, width, height, hidden, narrow, ix, indexed, onSelectEra, eraCohorts.length, measuredHead, filteredSupply]);
   const move = useMemo(() => (sales ? batMove(sales) : null), [sales]);
   const held = useMemo(() => (sales ? mixFixed(eraMoves(sales)) : null), [sales]);
@@ -1125,6 +1114,9 @@ export default function FamilySalesChart({
   const onMove = (band: number) => (e: React.MouseEvent<SVGSVGElement>) => {
     if (!plot) return;
     const r = e.currentTarget.getBoundingClientRect();
+    // Use the visible panel position, including any scroll within the chart.
+    const chart = panelsRef.current?.parentElement;
+    if (chart) setPanelTop(r.top - chart.getBoundingClientRect().top);
     const mx = e.clientX - r.left, my = e.clientY - r.top;
     let best = -1, bestD = 14 * 14;
     plot.panels[band].dots.forEach((d, i) => { const dd = (d.cx - mx) ** 2 + (d.cy - my) ** 2; if (dd < bestD) { bestD = dd; best = i; } });
@@ -1140,8 +1132,8 @@ export default function FamilySalesChart({
   if (!plot) return <div className="family-sales__empty"><Text role="caption">No dated sales of this family in the last five years.</Text></div>;
   const hp = hover ? plot.panels[hover.band] : null;
   const hd = hp && hover ? hp.dots[hover.dot] : null;
-  const since = plot.since.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
-  const count = truncated ? `newest ${plot.n.toLocaleString('en-US')} of ${windowCount.toLocaleString('en-US')}` : plot.n.toLocaleString('en-US');
+  const since = plot.since.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const count = truncated && !scoped ? `newest ${plot.n.toLocaleString('en-US')} of ${windowCount.toLocaleString('en-US')}` : plot.n.toLocaleString('en-US');
   const raw = move ? `${money(move.last)} vs ${money(move.prior)} (${signed(move.last / move.prior - 1)})` : '';
   return <div className={['family-sales', narrow ? 'family-sales--narrow' : '', ix ? 'family-sales--indexed' : ''].filter(Boolean).join(' ')}>
     <div className="family-sales__head">
@@ -1152,15 +1144,17 @@ export default function FamilySalesChart({
           if (selectedYear != null && yearFilteredSales?.length) parts.push(String(selectedYear));
           return parts.join(' · ');
         })()}</Text>
-        <Text role="caption">{(narrow ? `${count} sales since ${since}` : indexed
-          ? `${count} sales with a date since ${since} · one dot each · blue = the same car, same miles (95% band) · gray = plain median, which mixes different cars`
-          : `${count} sales with a date since ${since} · one dot each · panels by model-year decade · line = rolling median, band = middle half`)
+        <Text role="caption">{(narrow ? `${count} dated sales since ${since}` : `${count} sales with a date since ${since}`)
+          + ` · ${plot.shown.toLocaleString('en-US')} shown`
+          + (truncated && scoped ? ' · filtered from partial history' : '')
+          + (plot.ref ? ' · blue = adjusted prices (95% band) · gray = rolling median'
+            : plot.panels.some(p => p.line) ? ' · rolling median and middle half' : '')
           + (plot.under ? ` · ${plot.under.toLocaleString('en-US')} under ${money(PRICE_FLOOR)} not drawn` : '')
           + (plot.outside ? ` · ${plot.outside.toLocaleString('en-US')} outside ${money(plot.lo)}–${money(plot.hi)} on the edge` : '')
           + (plot.unpanelled ? ` · ${plot.unpanelled.toLocaleString('en-US')} with a rare or unknown model year not drawn` : '')
-          + (hidden.size ? ` · ${plot.shown.toLocaleString('en-US')} shown` : '')}</Text>
+        }</Text>
       </div>
-      {!selectedEra && ix ? <LikeForLike ix={plain != null && ix.rawChange == null ? { ...ix, rawChange: plain } : ix} narrow={narrow} /> : (held || move || allVenueMove || plot.p50 > 0) && <div className="family-sales__move">
+      {ix ? <LikeForLike ix={ix} narrow={narrow} /> : !hidden.size && (held || move || allVenueMove || plot.p50 > 0) && <div className="family-sales__move">
         {held ? <>
           <Text role="measure">{signed(held.change)}</Text>
           <Text role="caption">{narrow ? `BaT price, decades held at last year's mix · raw median ${raw}`
@@ -1176,7 +1170,7 @@ export default function FamilySalesChart({
         </> : <>
           <Text role="measure">{money(plot.p50)}</Text>
           <Text role="caption">{narrow ? `Median · middle half ${money(plot.p25)}–${money(plot.p75)}`
-            : `Median sale across ${plot.n.toLocaleString('en-US')} sales · middle half ${money(plot.p25)}–${money(plot.p75)}`}</Text>
+            : `Median sale across ${(plot.n - plot.under).toLocaleString('en-US')} sales · middle half ${money(plot.p25)}–${money(plot.p75)}`}</Text>
         </>}
       </div>}
     </div>
@@ -1351,12 +1345,12 @@ export default function FamilySalesChart({
         </div>
       )}
     </div>
-    <div ref={panelsRef} className="family-sales__panels" style={{ gridTemplateColumns: `repeat(${plot.cols}, ${plot.pw}px)` }}>
+    <div ref={panelsRef} className="family-sales__panels" onScroll={() => { setHover(null); setRefHover(null); }} style={{ gridTemplateColumns: `repeat(${plot.cols}, ${plot.pw}px)` }}>
       {plot.panels.map((pn, bi) => <svg key={pn.era} className="family-sales__plot" width={plot.pw} height={plot.ph}
         role="img" aria-label={`${family} ${pn.era}: ${pn.n} sales over five years, price against date`}
         onMouseMove={onMove(bi)} onMouseLeave={() => { setHover(null); setRefHover(null); }} onClick={() => { if (hd && hover?.band === bi) onOpen(hd.vehicle_id); }}>
         <text x={P.left} y={12} className="family-sales__panel-title">{pn.era} · {pn.n.toLocaleString('en-US')}
-          {pn.move && !plot.ref ? ` · median ${money(pn.move.last)} ${signed(pn.move.last / pn.move.prior - 1)} (${pn.move.nPrior}→${pn.move.nLast})` : ''}</text>
+          {pn.move && !plot.ref ? ` · BaT median ${money(pn.move.last)} ${signed(pn.move.last / pn.move.prior - 1)} (${pn.move.nPrior}→${pn.move.nLast})` : ''}</text>
         {plot.ticks.map((t) => <g key={t.label}>
           <line x1={P.left} x2={plot.pw - P.right} y1={t.y} y2={t.y} className="family-sales__grid" />
           {pn.firstCol && <text x={P.left - 6} y={t.y + 3} textAnchor="end" className="family-sales__axis">{t.label}</text>}
@@ -1393,26 +1387,29 @@ export default function FamilySalesChart({
       const r = plot.ref && refHover != null ? plot.ref.points[refHover] : null;
       const saleFacets = !r && hd && hover ? deriveSaleTooltipFacets(hd, { brand, family, year: hd.year }) : null;
       const tip = r ? {
-        left: Math.min(r.cx + 12, width - 260), top: plot.head + r.cy + 12,
+        left: r.cx + 12, y: panelTop + r.cy,
         label: `${ix?.periodKind === 'month'
           ? new Date(r.t).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
-          : `${new Date(r.t).getUTCFullYear()} Q${Math.floor(new Date(r.t).getUTCMonth() / 3) + 1}`} · the same car`,
+          : `${new Date(r.t).getUTCFullYear()} Q${Math.floor(new Date(r.t).getUTCMonth() / 3) + 1}`} · adjusted family price`,
         measure: money(r.usd),
         caption: `${r.n.toLocaleString('en-US')} sales · 95% ${money(r.lo)}–${money(r.hi)}${r.median ? ` · plain median ${money(r.median)}` : ''}`,
         pills: [] as SaleTooltipFacetPill[],
         identityMark: null as VehicleIdentityMark | null,
         badgeSvg: null as string | null,
       } : hd && hover ? {
-        left: Math.min((hover.band % plot.cols) * (plot.pw + 6) + hd.cx + 12, width - 260),
-        top: plot.head + Math.floor(hover.band / plot.cols) * (plot.ph + 6) + hd.cy + 12,
+        left: (hover.band % plot.cols) * (plot.pw + 6) + hd.cx + 12,
+        y: panelTop + hd.cy,
         label: [hd.year, saleFacets?.rawSubModel ?? hd.model].filter(Boolean).join(' ') || family,
         measure: `$${hd.usd.toLocaleString('en-US')}`,
-        caption: `${venueOf(hd.source).key === 'other' ? hd.source ?? 'venue unrecorded' : hd.source} · ${new Date(hd.t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} · click to open`,
+        caption: `${venueOf(hd.source).key === 'other' ? hd.source ?? 'venue unrecorded' : hd.source} · ${new Date(hd.t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })} · click to open`,
         pills: saleFacets?.pills ?? [],
         identityMark: saleFacets?.identityMark ?? null,
         badgeSvg: saleFacets?.badgeSvg ?? null,
       } : null;
-      return tip && <div className="family-sales__tip" data-testid="family-sales-tooltip" style={{ left: tip.left, top: tip.top }}>
+      if (!tip) return null;
+      const vertical = tip.y > height / 2 ? { bottom: height - tip.y + 12 } : { top: tip.y + 12 };
+      return <div className="family-sales__tip" data-testid="family-sales-tooltip"
+        style={{ left: Math.max(0, Math.min(tip.left, width - 280)), ...vertical }}>
         <div className="family-sales__tip-head">
           <Text role="label" as="div">{tip.label}</Text>
           {tip.badgeSvg && (

@@ -198,18 +198,21 @@ it('draws a panel per decade with eight or more sales, counts the rest, and coun
   const labels = [...container.querySelectorAll('svg.family-sales__plot')].map((p) => p.getAttribute('aria-label'));
   expect(labels).toEqual(['911 1990s: 40 sales over five years, price against date', '911 2010s: 41 sales over five years, price against date']);
   expect(container.querySelector('.family-sales__title')?.textContent).toContain('3 with a rare or unknown model year not drawn');
+  expect(container.querySelector('.family-sales__title')?.textContent).toContain('81 shown');
   expect(container.querySelectorAll('svg.family-sales__plot path.family-sales__edge').length).toBeGreaterThan(0);
   expect(container.querySelector('.family-sales__title')?.textContent).toMatch(/· \d+ outside \$[\d.]+K–\$[\d.]+[KM] on the edge/);
 });
 
-it('answers same car, same miles when the family has a like-for-like index: one panel, the blue line, the change and its chips', async () => {
+const floor = { sales_each_year: 30, sales_total: 150, flat_within: 0.05, chip_sales_each_year: 15 };
+
+it('separates dated dots and adjusted samples, keeping the historical index and its band', async () => {
   const sales = [
     ...Array.from({ length: 12 }, (_, k) => sale(k + 1, 10 + 8 * k, 100000 + k * 1000, 'Bring a Trailer')),
     ...[13, 14, 15, 16, 17].map((i) => sale(i, 380 + i * 5, 90000, 'Bring a Trailer')),
   ];
   const q = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
   const index = {
-    period_kind: 'quarter', fitted_at: '2026-10-16T11:20:00Z', stale: false, counts: { n_last12: 79, n_prior12: 43, n_total: 334 },
+    brand: 'Ferrari', family_key: 'f430', floor, period_kind: 'quarter', fitted_at: '2026-10-16T11:20:00Z', stale: false, counts: { n_last12: 79, n_prior12: 43, n_total: 334 },
     change: { verdict: 'up', change_12m: 0.388, lo: 0.295, hi: 0.488, n_prior12: 43, n_last12: 79, raw_change: 0.375, pairs: 23, rs_change: 0.52,
       chips: [
         { key: 'coupe-f1', label: 'Coupe F1', change_12m: 0.41, lo: 0.3, hi: 0.52, n_prior12: 20, n_last12: 31, verdict: 'up' },
@@ -222,11 +225,15 @@ it('answers same car, same miles when the family has a like-for-like index: one 
   await act(async () => root.render(<FamilySalesChart brand="Ferrari" familyKey="f430" family="F430" width={900} height={500} onOpen={() => {}} />));
   expect(fixture.rpc).toHaveBeenCalledWith('family_price_index_read', { p_brand: 'Ferrari', p_family_key: 'f430' });
   expect(container.querySelector('.family-sales')?.classList.contains('family-sales--indexed')).toBe(true);
-  expect(container.querySelector('.family-index__answer')?.textContent).toBe('▲39% in 12 months');
-  expect(container.querySelector('.family-index')?.textContent).toContain('±10 points (95%) · 122 sales in the two years · plain median said ▲38%');
+  expect(container.querySelector('.family-index__answer')?.textContent).toBe('+38.8%');
+  expect(container.querySelector('.family-index')?.textContent).toContain('95% interval +29.5% to +48.8%');
   // one readable segment is not a row worth drawing
   expect(container.querySelectorAll('.family-index__chip')).toHaveLength(0);
-  expect(container.querySelector('.family-index__evidence')?.textContent).toContain('plain median said');
+  const fit = container.querySelector('.family-index')!.textContent!;
+  expect(fit).toContain('43 sales in the prior 365 days → 79 in the latest 365');
+  expect(fit).toContain('Fitted Oct 16, 2026 UTC');
+  expect(fit).not.toMatch(/plain median|122 sales|±/);
+  expect(container.querySelector('.family-sales__title')?.textContent).toContain('17 shown');
   expect(container.querySelectorAll('svg.family-sales__plot')).toHaveLength(1);
   expect(container.querySelector('path.family-sales__ref')?.getAttribute('d')).toMatch(/^M/);
   expect(container.querySelector('path.family-sales__ref-band')).not.toBeNull();
@@ -234,10 +241,10 @@ it('answers same car, same miles when the family has a like-for-like index: one 
   expect(container.querySelector('.family-sales__move')).toBeNull();
 });
 
-it('keeps the segment chips when at least two carry a number, and says what the plain median said from the sales it has', async () => {
+it('keeps supported segments separate and never splices a median from plotted rows into the fit', async () => {
   // 12 sales in the last year at about $100k, 12 the year before at about $150k: a plain median that fell by a third
   const sales = Array.from({ length: 24 }, (_, k) => sale(k + 1, 10 + 30 * k, (k < 12 ? 100000 : 150000) + k * 100, 'Bring a Trailer'));
-  const index = { period_kind: 'quarter', fitted_at: '2026-10-16T11:20:00Z', stale: false, counts: { n_last12: 12, n_prior12: 12, n_total: 200 },
+  const index = { brand: 'Chevrolet', family_key: 'vette', floor, period_kind: 'quarter', fitted_at: '2026-10-16T11:20:00Z', stale: false, counts: { n_last12: 12, n_prior12: 12, n_total: 200 },
     change: { verdict: 'flat', change_12m: 0.01, lo: -0.02, hi: 0.04, n_last12: 40, n_prior12: 35, chips: [
       { key: 'a', label: 'C2 1963–67', change_12m: 0.05, lo: 0.01, hi: 0.09, n_last12: 20, n_prior12: 18, verdict: 'up' },
       { key: 'b', label: 'C8 2020+', change_12m: -0.11, lo: -0.18, hi: -0.04, n_last12: 30, n_prior12: 22, verdict: 'down' },
@@ -247,8 +254,12 @@ it('keeps the segment chips when at least two carry a number, and says what the 
   fixture.rpc.mockImplementation((fn: string) => Promise.resolve(fn === 'treemap_family_sales' ? { data: value(sales), error: null }
     : fn === 'family_price_index_read' ? { data: index, error: null } : { data: null, error: { message: 'none' } }));
   await act(async () => root.render(<FamilySalesChart brand="Chevrolet" familyKey="vette" family="Corvette" width={900} height={500} onOpen={() => {}} />));
-  expect([...container.querySelectorAll('.family-index__chip')].map((c) => c.textContent)).toEqual(['C2 1963–67 ▲5%', 'C8 2020+ ▼11%', 'C5 1997–2004 too few']);
-  expect(container.querySelector('.family-index__evidence')?.textContent).toMatch(/plain median said ▼\d+%/);
+  expect([...container.querySelectorAll('.family-index__chip')].map((c) => c.textContent)).toEqual(['C2 1963–67 +5.0%', 'C8 2020+ -11.0%', 'C5 1997–2004 unclear']);
+  const fit = container.querySelector('.family-index')!.textContent!;
+  expect(fit).toContain('Roughly flat');
+  expect(fit).toContain('35 sales in the prior 365 days → 40 in the latest 365');
+  expect(fit).not.toContain('plain median');
+  expect(container.querySelector('.family-index__chip')?.getAttribute('title')).toContain('prior 18 → latest 20 sales');
 });
 
 it('renders automotive generation cohort pills and scopes plotted sales when an era is selected', async () => {
@@ -290,7 +301,7 @@ it('reserves vertical headroom for multi-row index chips and generation pills so
     ...Array.from({ length: 10 }, (_, k) => mk(k + 80, 35 + k * 10, 30_000 + k * 500, 2008)),
   ];
   const index = {
-    period_kind: 'month',
+    brand: 'Ford', family_key: 'mustang', floor, period_kind: 'month',
     fitted_at: '2026-10-16T11:20:00Z',
     stale: false,
     counts: { n_last12: 1820, n_prior12: 1626, n_total: 7157 },
@@ -446,7 +457,7 @@ describe('sale dot tooltip facets and period SVG identity marks', () => {
     const sales: Sale[] = [
       {
         vehicle_id: 'veh-k10-cheyenne-super-74',
-        sale_date: day(12),
+        sale_date: '2022-01-01',
         usd: 68500,
         source: 'Bring a Trailer',
         year: 1974,
@@ -495,6 +506,8 @@ describe('sale dot tooltip facets and period SVG identity marks', () => {
     expect(tooltip).not.toBeNull();
     expect(tooltip?.textContent).toContain('1974 K10');
     expect(tooltip?.textContent).toContain('$68,500');
+    expect(tooltip?.textContent).toContain('Jan 1, 2022');
+    expect(container.querySelector('.family-sales__title')?.textContent).toContain('since Jan 2022');
 
     const markEl = container.querySelector('[data-testid="family-sales-tip-mark"]');
     expect(markEl).not.toBeNull();
@@ -664,4 +677,78 @@ it('withholds a selected chart when its source sale window is incomplete', async
   await act(async () => root.render(<FamilySalesChart brand="Chevrolet" familyKey="pickup" family="Truck" width={900} height={500} memberIds={new Set([accepted[0].vehicle_id])} onOpen={() => {}} />));
   expect(container.textContent).toContain('Complete sales for this selection are unavailable');
   expect(container.querySelectorAll('svg.family-sales__plot circle')).toHaveLength(0);
+});
+
+describe('the recorded family estimate', () => {
+  const change = { verdict: 'too few to tell', change_12m: 0.104, lo: -0.012, hi: 0.2336, n_prior12: 136, n_last12: 183 };
+  const index = {
+    brand: 'Chevrolet', family_key: 'blazer', floor, as_of: '2026-12-13T00:01:00Z',
+    fitted_at: '2026-12-12T00:01:00Z', stale: false, change,
+    counts: { n_prior12: 138, n_last12: 184, n_total: 803 },
+  };
+  const sales = Array.from({ length: 10 }, (_, n) => sale(n, n * 35, 35000 + n, 'Mecum'));
+  const render = async (delta: Record<string, unknown> = {}, selectedYear?: number) => {
+    fixture.rpc.mockImplementation(async (name: string) => ({
+      data: name === 'treemap_family_sales' ? value(sales) : name === 'family_price_index_read' ? { ...index, ...delta } : null,
+      error: null,
+    }));
+    await act(async () => root.render(
+      <FamilySalesChart brand="Chevrolet" familyKey="blazer" family="K5 Blazer"
+        width={390} height={460} onOpen={() => {}} selectedYear={selectedYear} />,
+    ));
+    return container.querySelector('.family-index')?.textContent;
+  };
+
+  it('distinguishes an interval crossing zero from a sparse sample, even without a series', async () => {
+    const fit = await render();
+    expect(fit).toContain('Direction unclear');
+    expect(fit).toContain('95% interval -1.2% to +23.4%');
+    expect(fit).toContain('136 sales in the prior 365 days → 183 in the latest 365');
+    expect(fit).toContain('Fitted Dec 12, 2026 UTC');
+    expect(fit).not.toMatch(/Too few|10.4%|138|184|319/);
+    const venue = container.querySelector<HTMLButtonElement>('.family-sales__venue')!;
+    await act(async () => venue.click());
+    expect(container.querySelector('.family-index')).toBeNull();
+    await act(async () => venue.click());
+    expect(container.querySelector('.family-index')?.textContent).toBe(fit);
+    expect(await render({}, 1990)).toBeUndefined();
+  });
+
+  it('uses the read clock and rolling counts only for a family without a fit', async () => {
+    const fit = await render({ change: null, fitted_at: null, counts: { n_prior12: 6, n_last12: 11, n_total: 52 } });
+    expect(fit).toContain('Too few sales');
+    expect(fit).toContain('6 sales in the prior 365 days → 11 in the latest 365');
+    expect(fit).toContain('Checked Dec 13, 2026 UTC');
+    expect(fit).not.toMatch(/Model sample|Fitted|%/);
+  });
+
+  it('does not call an eligible family waiting for a fit thin', async () => {
+    expect(await render({ change: null, fitted_at: null })).toContain('No fitted estimate yet');
+  });
+
+  it('keeps stale fits dated and withholds movement, series and chips', async () => {
+    const fit = await render({ stale: true, change: { ...change, verdict: 'up', lo: 0.01 },
+      series: [42, 84].map(n => ({ period_start: day(n), index_usd: 25000, lo_usd: 20000, hi_usd: 30000, n })) });
+    expect(fit).toContain('Update overdue');
+    expect(fit).toContain('Fitted Dec 12, 2026 UTC');
+    expect(fit).not.toContain('%');
+    expect(container.querySelector('.family-sales__ref')).toBeNull();
+  });
+
+  it('does not replace a missing fitted count with a rolling count', async () => {
+    expect(await render({ change: { ...change, n_prior12: null } })).toBeUndefined();
+  });
+
+  it('rejects a response for a different family', async () => {
+    expect(await render({ family_key: 'other' })).toBeUndefined();
+  });
+});
+
+it('does not request a single-family estimate for an aggregated Pickup chart', async () => {
+  fixture.rpc.mockResolvedValue({ data: value([sale(1, 30, 23000, 'Mecum')]), error: null });
+  await act(async () => root.render(
+    <FamilySalesChart brand="Ford" familyKey="pickup" family="Pickup" width={720} height={420} onOpen={() => {}} />,
+  ));
+  expect(container.querySelector('.family-sales__title')?.textContent).toContain('1 shown');
+  expect(fixture.rpc.mock.calls.some(([name]) => name === 'family_price_index_read')).toBe(false);
 });
