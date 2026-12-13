@@ -17,13 +17,12 @@
  */
 
 import { execSync, spawnSync } from 'child_process';
-import { createHash } from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { readFileSync, writeFileSync, readdirSync, statSync, mkdirSync, rmSync, existsSync } from 'fs';
 import { join, basename } from 'path';
 import os from 'os';
 import dns from 'dns';
-import { buildIdentityFirstPayload, personalLibraryStoragePath } from './lib/ingest-image-identity-payload.mjs';
+import { uploadLibraryBytes, buildIdentityFirstPayload, personalLibraryStoragePath } from './lib/ingest-image-identity-payload.mjs';
 
 // ─── DNS fix: bypass broken macOS system resolver using Google DNS ──────────
 const resolver = new dns.Resolver();
@@ -54,14 +53,10 @@ const USER_ID = '0b9f107a-d124-49de-9ded-94698f63c1c4'; // skylar's user_id
 const INTAKE_SLUG = 'iphoto-intake';
 
 async function ingestThroughIdentityFirst({ bytes, filename, filePath, mimeType, meta, albumName, suggestedVehicleId }) {
-  const contentSha256 = createHash('sha256').update(bytes).digest('hex');
-  const storagePath = personalLibraryStoragePath(USER_ID, INTAKE_SLUG, filename);
-  const { error: uploadError } = await supabase.storage
-    .from(BUCKET)
-    .upload(storagePath, bytes, { contentType: mimeType, upsert: false });
-  if (uploadError && !String(uploadError.message || '').includes('already exists')) {
-    return { ok: false, err: uploadError.message };
-  }
+  const landed = await uploadLibraryBytes(supabase.storage.from(BUCKET),
+    personalLibraryStoragePath(USER_ID, INTAKE_SLUG, filename), bytes, mimeType);
+  if (!landed.ok) return landed;
+  const { contentSha256, storagePath } = landed;
   const { data: { publicUrl } } = supabase.storage.from(BUCKET).getPublicUrl(storagePath);
   const payload = buildIdentityFirstPayload({
     contentSha256,
@@ -810,10 +805,12 @@ async function syncAlbum(albumName, vehicleId = null) {
           const storagePath = personalLibraryStoragePath(USER_ID, INTAKE_SLUG, filename);
           let uploadError;
           for (let attempt = 1; attempt <= 3; attempt++) {
-            const r = await supabase.storage
-              .from(BUCKET)
-              .upload(storagePath, fileData, { contentType: mimeType, upsert: true });
-            uploadError = r.error;
+            // This branch has only a legacy filename match. Never overwrite an
+            // occupied path or redirect a placeholder on conflicting evidence.
+            const result = await uploadLibraryBytes(supabase.storage.from(BUCKET),
+              storagePath, fileData, mimeType, { allowAlternate: false });
+            uploadError = result.ok ? null : { message: result.err };
+            if (result.err === 'library_object_conflict') break;
             if (!uploadError) break;
             if (attempt < 3) await new Promise(r => setTimeout(r, attempt * 1000));
           }
