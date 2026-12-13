@@ -9,7 +9,7 @@ CREATE FUNCTION cron.schedule(n text, s text, c text) RETURNS bigint LANGUAGE sq
 DO $$ BEGIN CREATE ROLE anon; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE ROLE authenticated; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE ROLE service_role; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-CREATE TABLE public.vehicles(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), year int, make text, model text, vin text, title text,
+CREATE TABLE public.vehicles(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), is_public boolean DEFAULT true, year int, make text, model text, vin text, title text,
   listing_title text, bat_listing_title text, description text, highlights text, equipment text, modifications text,
   status text, deleted_at timestamptz, created_at timestamptz DEFAULT now());
 CREATE TABLE public.vehicle_decode_rules (
@@ -39,7 +39,7 @@ CREATE TABLE public._t_first AS SELECT count(*) AS n FROM public.vehicle_decode_
 CREATE FUNCTION pg_temp.f(d jsonb, k text) RETURNS text LANGUAGE sql AS $$ SELECT d #>> ARRAY['facts', k, 'value'] $$;
 
 DO $test$
-DECLARE d jsonb; r jsonb; a uuid; b uuid; c uuid; o uuid; n int; v1 text;
+DECLARE d jsonb; r jsonb; a uuid; b uuid; c uuid; o uuid; pv uuid; n int; v1 text;
 BEGIN
   -- applying twice adds no rule and no second job; every rule row carries its citation
   ASSERT (SELECT count(*) FROM public.vehicle_decode_rules) = (SELECT t.n FROM public._t_first t), 're-apply added rules';
@@ -117,12 +117,16 @@ BEGIN
     VALUES (1985, 'Chevrolet', 'S-10 Blazer', '1985 Chevrolet S-10 Blazer', now() - interval '1 day') RETURNING id INTO c;
   INSERT INTO public.vehicles(year, make, model, vin, listing_title, created_at)
     VALUES (1977, 'Chevrolet', 'K5 Blazer', 'CKL187F100001', '1977 Chevrolet K5 Blazer', now() - interval '4 days') RETURNING id INTO o;
+  -- vehicle_nomenclature is readable by everyone: a private vehicle gets no row, sold or walked
+  INSERT INTO public.vehicles(year, make, model, vin, listing_title, is_public, created_at)
+    VALUES (1980, 'Chevrolet', 'K10', 'CKL14AF100001', '1980 Chevrolet K10 Silverado', false, now() - interval '6 hours') RETURNING id INTO pv;
   INSERT INTO public.vehicles(year, make, model, created_at) SELECT 1999, 'Porsche', '911', now() - interval '5 days' FROM generate_series(1, 20);
   INSERT INTO public.vehicle_nomenclature(vehicle_id, year, make, model, series, source) VALUES (o, 1977, 'Chevrolet', 'Blazer', 'K5 owner words', 'user_input');
   INSERT INTO public.mv_family_sales VALUES (a, 'GMC', 'k1500', 'K1500', 1978, 'x', 10000, current_date - 5),
-                                            (gen_random_uuid(), 'GMC', 'k1500', 'K1500', 1978, 'x', 10000, current_date - 5);
+                                            (gen_random_uuid(), 'GMC', 'k1500', 'K1500', 1978, 'x', 10000, current_date - 5),
+                                            (pv, 'Chevrolet', 'k10', 'K10', 1980, 'x', 10000, current_date - 9);
   r := public.gm_truck_nomenclature_tick_v1(300, 4000);
-  ASSERT r ->> 'phase' = 'sold' AND (r ->> 'picked')::int = 1, r::text;
+  ASSERT r ->> 'phase' = 'sold' AND (r ->> 'picked')::int = 3 AND (r ->> 'in_scope')::int = 1, r::text;
   r := public.gm_truck_nomenclature_tick_v1(300, 4000);   -- sold drained (the sale with no vehicle row does not hold it open)
   r := public.gm_truck_nomenclature_tick_v1(300, 4000);
   ASSERT r ->> 'phase' = 'walk', r::text;
@@ -136,7 +140,8 @@ BEGIN
   ASSERT (SELECT series = 'K5 owner words' AND source = 'user_input' AND rules_version IS NULL
             FROM public.vehicle_nomenclature WHERE vehicle_id = o), 'owner row was written';
   ASSERT (SELECT count(*) FROM public.vehicle_nomenclature) = 4;
-  ASSERT (SELECT walked = 24 AND walk_completed_at IS NOT NULL FROM public.gm_truck_decode_state), 'walk state';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.vehicle_nomenclature WHERE vehicle_id = pv), 'private vehicle published';
+  ASSERT (SELECT walked = 25 AND sales_done AND errors = 0 AND walk_completed_at IS NOT NULL FROM public.gm_truck_decode_state), 'walk state';
 
   -- a caught-up tick writes nothing; a changed rule set starts the fold again
   SELECT count(*) INTO n FROM public.vehicle_nomenclature WHERE decoded_at < now() + interval '1 hour';

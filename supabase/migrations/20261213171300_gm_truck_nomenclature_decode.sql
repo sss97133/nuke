@@ -22,7 +22,7 @@
 --     the table, the row shape and the citation columns are the same.
 --  3. gm_truck_decode_v1(year, make, vin, title, text): the decode of one truck from the rules (STABLE, no writes).
 --  4. gm_truck_nomenclature_tick_v1(limit): sold trucks first (mv_family_sales, newest sale first), then every vehicle
---     in created_at order; job gm-truck-nomenclature-decode, every 5 minutes at :02, 300 vehicles a run.
+--     in created_at order; job gm-truck-nomenclature-decode, every 5 minutes at :02; 300 sold vehicles a run, then 100 walked candidates a run.
 --
 -- NOT DECODED (left unknown, no rule): pre-1960 serial numbers, GMC 1960-71 VINs, GMC pre-1967 series numbers
 -- (a 1965 GMC "1500" is a 3/4-ton), Heavy Half / Indy Hauler / Olympic / Spirit of '76 (no page found that prints
@@ -33,11 +33,18 @@
 -- written to production): 12,122 candidates -> 11,484 in scope, 431 excluded by rule, 207 unclassified (95 of them a
 -- record whose titles name a truck and a passenger car). Of the 11,484: VIN layout read 7,101; series 9,611; driven
 -- wheels 8,570; weight class 9,987; body 10,757; trim 3,411; bed length 1,498; bed style 1,492; cab 2,782; factory
--- engine 6,677; stated engine 8,878; transmission 6,943; A/C 4,750 (factory 424); special edition 386; modified
--- 3,674; stock claimed 169. 255 rows hold a conflict (driven wheels 107, weight class 71, year 28, make 16, trim 14,
--- body 12). Hand reads of 30 (or all) per fact: title trim 20/20, description trim 30/30 after it was bound to a
--- series, body or trim word (24/30 before), special edition 27/30 before the passenger-car rule, factory A/C 22/22,
--- lift 20/20. 300 vehicles decode in about 2 s on a laptop.
+-- engine 6,677; stated engine 8,878; transmission type 9,832 (agrees with the stored transmission on 9,635 of the
+-- 9,690 that have both); A/C 4,750 (factory 424); special edition 386; modified 3,674; stock claimed 169. 255 rows
+-- hold a conflict (driven wheels 107, weight class 71, year 28, make 16, trim 14, body 12). Hand reads: title trim
+-- 20/20; description trim 24/30, so it now counts only beside a series, body or trim word (matches re-read 30/30);
+-- special edition 27/30 before the passenger-car rule removed its three misses; factory A/C 22/22 in context;
+-- replaced engine 16/16 in context. Lift, lowered and the stock claims were read as matched words only.
+-- 87 of the 401 rules cite the listing wording itself (title conventions and our own measured wording), not a
+-- factory or reference page. 300 vehicles decode in about 2 s on a laptop.
+--
+-- LIMITS. Only public, live vehicles get a row (the table is readable by everyone). A vehicle is decoded once per
+-- rule set: a title or VIN filled in later is read again only when a rule row changes. The year and make columns
+-- hold the stored values even when conflicts lists a VIN that disagrees; a reader must skip rows with those keys.
 --
 -- Tables written: vehicle_decode_rules (insert), vehicle_nomenclature (add columns; derived rows by the tick),
 -- gm_truck_decode_state (new, one row). vehicles is read only. Revert: supabase/sql/revert_20261213171300_gm_truck_nomenclature_decode.sql
@@ -54,6 +61,7 @@ ALTER TABLE public.vehicle_nomenclature
   ADD COLUMN IF NOT EXISTS engine_current text,
   ADD COLUMN IF NOT EXISTS engine_family text,
   ADD COLUMN IF NOT EXISTS transmission_stated text,
+  ADD COLUMN IF NOT EXISTS transmission_type text,
   ADD COLUMN IF NOT EXISTS has_ac boolean,
   ADD COLUMN IF NOT EXISTS factory_ac boolean,
   ADD COLUMN IF NOT EXISTS top_style text,
@@ -87,6 +95,9 @@ CREATE TABLE IF NOT EXISTS public.gm_truck_decode_state (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),
   rules_version text,
   sales_done boolean NOT NULL DEFAULT false,
+  sold_date date,
+  sold_id uuid,
+  errors bigint NOT NULL DEFAULT 0,
   walk_created_at timestamptz,
   walk_id uuid,
   walked bigint NOT NULL DEFAULT 0,
@@ -437,8 +448,8 @@ SELECT 'truck_text_token', t.make, t.code, t.y0, t.y1,
   -- stock or modified
   (NULL,'mod_ls_swap',1947,2006,'text',50,'\mls[- ]?swap(ped)?\M|\mls[1-9x]?[- ]?(swapped|powered)\M','{"mods":"ls_swap"}','bat'),
   (NULL,'mod_ls_engine',1947,1998,'text',50,'\m(ls[1-37]|lq[49]|lm7|l33|l92)\M|\m(4\.8|5\.3|6\.0)l?[- ](liter )?(ls|vortec)','{"mods":"ls_swap"}','bat'),
-  (NULL,'mod_powered_title',1947,2006,'title',50,'\m[0-9a-z.]+[- ]powered\M','{"mods":"engine_swap"}','bat'),
-  (NULL,'mod_engine_swap',1947,2006,'text',40,'engine swap|\mswapped\M|replacement ([0-9]{3}ci|[0-9.]+-liter|engine|v8)|crate (engine|motor)','{"mods":"engine_swap"}','bat'),
+  (NULL,'mod_powered_title',1947,2006,'title',50,'\m[0-9a-z.]+[- ]powered\M','{"mods":"engine_not_original"}','bat'),
+  (NULL,'mod_engine_not_original',1947,2006,'text',40,'engine swap|\mswapped\M|replacement ([0-9]{3}ci|[0-9.]+-liter|engine|v8)|crate (engine|motor)','{"mods":"engine_not_original"}','bat'),
   (NULL,'mod_lifted',1947,2006,'text',50,'\mlifted\M|lift kit|suspension[- ]lift|[0-9]["”″]? (suspension )?lift\M','{"mods":"lifted"}','bat'),
   (NULL,'mod_lowered',1947,2006,'text',50,'\mlowered\M|lowering (kit|springs|blocks)|drop(ped)? spindles|\mc-?notch','{"mods":"lowered"}','bat'),
   (NULL,'mod_bagged',1947,2006,'text',50,'\mbagged\M|air[- ]?ride|air suspension|\maccuair\M','{"mods":"air_suspension"}','bat'),
@@ -487,6 +498,21 @@ SELECT 'truck_text_token', NULL, 'trans_' || s.n || '_' || left(k.kind, 4), 1947
        jsonb_build_object('scope', 'text', 'priority', 10, 'pattern', '\m(' || s.word || '|' || s.n || ')[- ]speed ' || k.kind),
        jsonb_build_object('transmission_stated', s.n || '-speed ' || k.kind), 'bat'
   FROM (VALUES ('three','3'),('four','4'),('five','5'),('six','6')) AS s(word, n), (VALUES ('manual'),('automatic')) AS k(kind);
+-- the kind of gearbox is its own fact, so "4-Speed" in a title and "SM465" in the text agree instead of colliding
+INSERT INTO _gm_rule VALUES
+  ('truck_text_token', NULL, 'trans_type_automatic', 1947, 2006,
+   jsonb_build_object('scope', 'text', 'priority', 5, 'pattern',
+     'automatic (transmission|gearbox|overdrive)|[0-9a-z]-speed automatic|\mautomatic,|, automatic\M|\mauto(matic)? trans'),
+   '{"transmission_type":"automatic"}', 'bat'),
+  ('truck_text_token', NULL, 'trans_type_manual', 1947, 2006,
+   jsonb_build_object('scope', 'text', 'priority', 5, 'pattern',
+     'manual (transmission|gearbox)|speed manual|\m(three|four|five|six|[3-6])[- ]speed\M(?! (auto|wiper|fan|heater|blower|transfer))|three on the tree'),
+   '{"transmission_type":"manual"}', 'bat');
+UPDATE _gm_rule r
+   SET value = r.value || jsonb_build_object('transmission_type',
+         CASE WHEN r.value ->> 'transmission_stated' ~* 'automatic' THEN 'automatic' ELSE 'manual' END)
+ WHERE r.rule_key = 'truck_text_token' AND r.value ? 'transmission_stated';
+
 
 DO $chk$ BEGIN
   IF EXISTS (SELECT 1 FROM _gm_rule r LEFT JOIN _gm_cit c ON c.k = r.cit WHERE c.k IS NULL) THEN
@@ -707,7 +733,7 @@ BEGIN
      AND (facts #>> '{engine_factory_ci,value}') <> (facts #>> '{engine_current_ci,value}') THEN
     v_mods := array_append(coalesce(v_mods, '{}'), 'engine_differs_from_vin');
   END IF;
-  v_build := CASE WHEN v_mods && ARRAY['ls_swap', 'engine_swap', 'lifted', 'lowered', 'air_suspension', 'restomod', 'forced_induction',
+  v_build := CASE WHEN v_mods && ARRAY['ls_swap', 'engine_not_original', 'lifted', 'lowered', 'air_suspension', 'restomod', 'forced_induction',
                                       'modified_stated', 'engine_differs_from_vin'] THEN 'modified'
                   WHEN v_mods && ARRAY['numbers_matching_claim', 'survivor_claim'] THEN 'stock_claimed' END;
 
@@ -724,6 +750,7 @@ CREATE OR REPLACE FUNCTION public.gm_truck_nomenclature_tick_v1(p_limit integer 
 DECLARE
   v_ver text; s public.gm_truck_decode_state%ROWTYPE; v_t0 timestamptz := clock_timestamp();
   ids uuid[]; v_pat text; v_vpat text; v record; d jsonb; f jsonb;
+  n_err int := 0; v_done int := 0; v_done_id uuid; v_walk_end boolean := false;
   n_in int := 0; n_other int := 0; n_seen int := 0; v_phase text; v_last_c timestamptz; v_last_id uuid; res jsonb;
 BEGIN
   IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 2000 THEN RAISE EXCEPTION 'gm_truck_nomenclature_tick_v1: limit 1..2000'; END IF;
@@ -738,7 +765,8 @@ BEGIN
   v_ver := public.gm_truck_rules_version_v1();
   SELECT * INTO s FROM public.gm_truck_decode_state WHERE id FOR UPDATE;
   IF s.rules_version IS DISTINCT FROM v_ver THEN
-    UPDATE public.gm_truck_decode_state SET rules_version = v_ver, sales_done = false, walk_created_at = NULL, walk_id = NULL,
+    UPDATE public.gm_truck_decode_state SET rules_version = v_ver, sales_done = false, sold_date = NULL, sold_id = NULL, errors = 0,
+           walk_created_at = NULL, walk_id = NULL,
            walked = 0, walk_completed_at = NULL WHERE id RETURNING * INTO s;
   END IF;
   SELECT d2.value ->> 'pattern' INTO v_pat FROM public.vehicle_decode_rules d2
@@ -748,17 +776,14 @@ BEGIN
   IF v_pat IS NULL OR v_vpat IS NULL THEN RAISE EXCEPTION 'gm_truck_nomenclature_tick_v1: truck_candidate rules missing'; END IF;
 
   IF NOT s.sales_done THEN
+    -- sold trucks, newest sale first, by a cursor over the sale date (one row per vehicle in mv_family_sales)
     v_phase := 'sold';
-    SELECT array_agg(x.vehicle_id) INTO ids FROM (
-      SELECT q.vehicle_id FROM (
-        SELECT fs.vehicle_id, max(fs.sale_date) AS sd
-          FROM public.mv_family_sales fs
-         WHERE fs.brand IN ('Chevrolet', 'GMC') AND fs.year BETWEEN 1947 AND 2006 AND lower(coalesce(fs.model, '')) ~ v_pat
-         GROUP BY fs.vehicle_id) q
-       WHERE EXISTS (SELECT 1 FROM public.vehicles w WHERE w.id = q.vehicle_id)
-         AND NOT EXISTS (SELECT 1 FROM public.vehicle_nomenclature n WHERE n.vehicle_id = q.vehicle_id
-                            AND (n.rules_version = v_ver OR n.source IS DISTINCT FROM 'gm_truck_decode_v1'))
-       ORDER BY q.sd DESC NULLS LAST, q.vehicle_id LIMIT p_limit) x;
+    SELECT array_agg(x.vehicle_id ORDER BY x.sd DESC, x.vehicle_id DESC) INTO ids FROM (
+      SELECT fs.vehicle_id, coalesce(fs.sale_date, DATE '0001-01-01') AS sd
+        FROM public.mv_family_sales fs
+       WHERE fs.brand IN ('Chevrolet', 'GMC') AND fs.year BETWEEN 1947 AND 2006 AND lower(coalesce(fs.model, '')) ~ v_pat
+         AND (s.sold_date IS NULL OR (coalesce(fs.sale_date, DATE '0001-01-01'), fs.vehicle_id) < (s.sold_date, s.sold_id))
+       ORDER BY 2 DESC, 1 DESC LIMIT p_limit) x;
     IF ids IS NULL THEN
       UPDATE public.gm_truck_decode_state SET sales_done = true WHERE id;
     END IF;
@@ -766,44 +791,52 @@ BEGIN
   IF ids IS NULL THEN
     v_phase := 'walk';
     FOR v IN
-      SELECT w.id, w.created_at, w.year, w.make, w.model, w.vin, w.deleted_at, w.status
+      SELECT w.id, w.created_at, w.year, w.make, w.model, w.vin, w.deleted_at, w.status, w.is_public
         FROM public.vehicles w
        WHERE s.walk_created_at IS NULL OR (w.created_at, w.id) > (s.walk_created_at, s.walk_id)
        ORDER BY w.created_at, w.id LIMIT p_walk
     LOOP
       n_seen := n_seen + 1; v_last_c := v.created_at; v_last_id := v.id;
-      IF lower(coalesce(v.make, '')) IN ('chevrolet', 'gmc', 'chevy') AND v.year BETWEEN 1947 AND 2006 AND v.deleted_at IS NULL
-         AND v.status IS DISTINCT FROM 'merged'
+      IF lower(coalesce(v.make, '')) IN ('chevrolet', 'gmc', 'chevy') AND v.year BETWEEN 1947 AND 2006
          AND (lower(coalesce(v.model, '')) ~ v_pat OR upper(coalesce(v.vin, '')) ~ v_vpat)
          AND NOT EXISTS (SELECT 1 FROM public.vehicle_nomenclature n WHERE n.vehicle_id = v.id
                             AND (n.rules_version = v_ver OR n.source IS DISTINCT FROM 'gm_truck_decode_v1')) THEN
         ids := array_append(ids, v.id);
       END IF;
       -- the cursor moves past every row seen, so the walk takes only what one tick can decode
-      EXIT WHEN coalesce(cardinality(ids), 0) >= least(p_limit, 100);
+      EXIT WHEN coalesce(cardinality(ids), 0) >= least(p_limit, 100) OR clock_timestamp() - v_t0 > interval '8 seconds';
     END LOOP;
-    IF n_seen > 0 THEN
-      UPDATE public.gm_truck_decode_state SET walk_created_at = v_last_c, walk_id = v_last_id, walked = walked + n_seen,
-             walk_completed_at = CASE WHEN n_seen < p_walk AND coalesce(cardinality(ids), 0) < least(p_limit, 100) THEN now() ELSE walk_completed_at END
-       WHERE id;
-    END IF;
+    v_walk_end := n_seen < p_walk AND coalesce(cardinality(ids), 0) < least(p_limit, 100) AND clock_timestamp() - v_t0 <= interval '8 seconds';
   END IF;
 
   IF ids IS NOT NULL THEN
     FOR v IN
-      SELECT w.id, w.year, w.make, w.vin,
+      SELECT u.ord, u.vid AS id, w.id AS wid, w.year, w.make, w.vin, w.is_public, w.deleted_at, w.status,
              concat_ws(' ', w.listing_title, w.bat_listing_title, w.title, w.model) AS ttl,
              concat_ws(' ', w.description, w.highlights, w.equipment, w.modifications) AS txt
-        FROM public.vehicles w WHERE w.id = ANY (ids)
+        FROM unnest(ids) WITH ORDINALITY u(vid, ord) LEFT JOIN public.vehicles w ON w.id = u.vid
+       ORDER BY u.ord
     LOOP
-      -- sold phase only: a row left undone is picked again by the next tick
-      EXIT WHEN v_phase = 'sold' AND clock_timestamp() - v_t0 > interval '15 seconds';
-      d := public.gm_truck_decode_v1(v.year, v.make, v.vin, v.ttl, v.txt);
+      -- a row left undone is where the next tick starts: the cursor stops at the last vehicle handled
+      EXIT WHEN clock_timestamp() - v_t0 > interval '15 seconds';
+      v_done := v.ord; v_done_id := v.id;
+      -- vehicle_nomenclature is readable by everyone, so only a public, live vehicle gets a row;
+      -- an owner's own row (any other source) is never written
+      CONTINUE WHEN v.wid IS NULL OR v.is_public IS NOT TRUE OR v.deleted_at IS NOT NULL OR v.status IS NOT DISTINCT FROM 'merged';
+      CONTINUE WHEN EXISTS (SELECT 1 FROM public.vehicle_nomenclature n WHERE n.vehicle_id = v.id
+                               AND (n.rules_version = v_ver OR n.source IS DISTINCT FROM 'gm_truck_decode_v1'));
+      -- the decode reads only, so this block takes no transaction id; one bad row cannot stop the fold
+      BEGIN
+        d := public.gm_truck_decode_v1(v.year, v.make, v.vin, v.ttl, v.txt);
+      EXCEPTION WHEN OTHERS THEN
+        d := jsonb_build_object('scope', 'unclassified', 'scope_reason', 'decode_error ' || SQLSTATE);
+        n_err := n_err + 1;
+      END;
       f := coalesce(d -> 'facts', '{}'::jsonb);
       IF d ->> 'scope' = 'in' THEN n_in := n_in + 1; ELSE n_other := n_other + 1; END IF;
       INSERT INTO public.vehicle_nomenclature AS n (vehicle_id, year, make, model, trim, series, body_designation, drive_type, weight_class,
         wheelbase, bed_length, cab_style, is_dually, is_diesel, is_special_edition, special_edition_name, package_code,
-        driven_wheels, bed_style, engine_factory, engine_current, engine_family, transmission_stated, has_ac, factory_ac, top_style,
+        driven_wheels, bed_style, engine_factory, engine_current, engine_family, transmission_stated, transmission_type, has_ac, factory_ac, top_style,
         build_class, mods, vin_format, facts, conflicts, decode_scope, scope_reason, rules_version, decoded_at, confidence_score,
         source, updated_at)
       VALUES (v.id, v.year,
@@ -816,7 +849,7 @@ BEGIN
         (SELECT string_agg(e #>> '{}', '; ' ORDER BY e #>> '{}') FROM jsonb_array_elements(coalesce(d -> 'special_editions', '[]'::jsonb)) e),
         (SELECT string_agg(e #>> '{}', ',' ORDER BY e #>> '{}') FROM jsonb_array_elements(coalesce(d -> 'rpo', '[]'::jsonb)) e),
         f #>> '{driven_wheels,value}', f #>> '{bed_style,value}', f #>> '{engine_factory,value}', f #>> '{engine_current,value}',
-        coalesce(f #>> '{engine_family,value}', f #>> '{engine_factory_family,value}'), f #>> '{transmission_stated,value}',
+        coalesce(f #>> '{engine_family,value}', f #>> '{engine_factory_family,value}'), f #>> '{transmission_stated,value}', f #>> '{transmission_type,value}',
         (f #>> '{has_ac,value}')::boolean, (f #>> '{factory_ac,value}')::boolean, f #>> '{top_style,value}',
         d ->> 'build_class', ARRAY(SELECT jsonb_array_elements_text(coalesce(d -> 'mods', '[]'::jsonb))), d ->> 'vin_format',
         CASE WHEN d ->> 'scope' = 'in' THEN f END, CASE WHEN d ->> 'scope' = 'in' THEN d -> 'conflicts' END,
@@ -830,7 +863,7 @@ BEGIN
         is_diesel = EXCLUDED.is_diesel, is_special_edition = EXCLUDED.is_special_edition, special_edition_name = EXCLUDED.special_edition_name,
         package_code = EXCLUDED.package_code, driven_wheels = EXCLUDED.driven_wheels, bed_style = EXCLUDED.bed_style,
         engine_factory = EXCLUDED.engine_factory, engine_current = EXCLUDED.engine_current, engine_family = EXCLUDED.engine_family,
-        transmission_stated = EXCLUDED.transmission_stated, has_ac = EXCLUDED.has_ac, factory_ac = EXCLUDED.factory_ac,
+        transmission_stated = EXCLUDED.transmission_stated, transmission_type = EXCLUDED.transmission_type, has_ac = EXCLUDED.has_ac, factory_ac = EXCLUDED.factory_ac,
         top_style = EXCLUDED.top_style, build_class = EXCLUDED.build_class, mods = EXCLUDED.mods, vin_format = EXCLUDED.vin_format,
         facts = EXCLUDED.facts, conflicts = EXCLUDED.conflicts, decode_scope = EXCLUDED.decode_scope, scope_reason = EXCLUDED.scope_reason,
         rules_version = EXCLUDED.rules_version, decoded_at = EXCLUDED.decoded_at, confidence_score = EXCLUDED.confidence_score,
@@ -838,8 +871,27 @@ BEGIN
       WHERE n.source = 'gm_truck_decode_v1';
     END LOOP;
   END IF;
+  IF v_phase = 'sold' AND v_done > 0 THEN
+    UPDATE public.gm_truck_decode_state st SET errors = st.errors + n_err,
+           sold_date = (SELECT coalesce(fs.sale_date, DATE '0001-01-01') FROM public.mv_family_sales fs WHERE fs.vehicle_id = v_done_id LIMIT 1),
+           sold_id = v_done_id
+     WHERE st.id;
+  ELSIF v_phase = 'walk' AND n_seen > 0 THEN
+    IF v_done < coalesce(cardinality(ids), 0) THEN
+      -- out of time before the last candidate: resume right after the last one handled (or where this tick began)
+      v_walk_end := false;
+      IF v_done > 0 THEN
+        SELECT w.created_at, w.id INTO v_last_c, v_last_id FROM public.vehicles w WHERE w.id = v_done_id;
+      ELSE
+        v_last_c := s.walk_created_at; v_last_id := s.walk_id;
+      END IF;
+    END IF;
+    UPDATE public.gm_truck_decode_state st SET walk_created_at = v_last_c, walk_id = v_last_id, walked = st.walked + n_seen,
+           errors = st.errors + n_err, walk_completed_at = CASE WHEN v_walk_end THEN now() ELSE st.walk_completed_at END
+     WHERE st.id;
+  END IF;
   res := jsonb_build_object('phase', v_phase, 'picked', coalesce(cardinality(ids), 0), 'in_scope', n_in, 'not_in_scope', n_other,
-                            'walked', n_seen, 'rules_version', v_ver, 'ms', round(extract(epoch FROM clock_timestamp() - v_t0) * 1000));
+                            'walked', n_seen, 'errors', n_err, 'decoded_to', v_done, 'rules_version', v_ver, 'ms', round(extract(epoch FROM clock_timestamp() - v_t0) * 1000));
   UPDATE public.gm_truck_decode_state SET last_tick_at = now(), last_result = res WHERE id;
   RETURN res;
 END $function$;
