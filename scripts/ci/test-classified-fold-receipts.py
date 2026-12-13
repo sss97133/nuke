@@ -354,13 +354,35 @@ def project_terms_checks(run, sql, board, numeric, restore):
     public = read.replace("LOW", "true")
     check("seller condition retained beside the warning",
           sql(switch + public + ";rollback") == "|good · ad says “does not run”|t|t")
-    for tweak in ["set fixture.ad='Does not run hot.'", "set fixture.obsolete='yes'",
+    ordinary = read.replace("LOW", "false")
+    check("no overheating false hit", sql(switch +
+          "set fixture.ad='Does not run hot.';" + public + ";rollback") == "|good|t|t")
+    check("include frame warning", sql(switch +
+          "set fixture.ad='Body needs work, frame is shot.';" + public +
+          ";rollback") == "|good · ad says “frame is shot”|t|t")
+    for body, eligible in [
+        ("This add is for Motor only (NOT the car)", False), ("Motor only", False),
+        ("Wheels only. No trades.", False), ("Selling the transmission, not the car.", False),
+        ("Rust repair $125 pr hr", False), ("Parting out the Charger", False),
+        ("No engine, rust free project. Take whole.", True), ("Parts truck, selling whole.", True),
+        ("Not parting out. The motor only has 5000 miles.", True),
+        ("New motor. Only two owners.", True),
+    ]:
+        tweak = "set fixture.ad='" + body + "';"
+        expected = "|good|t|t" if eligible else "|good|f|t"
+        check("comparison " + body, sql(switch + tweak + public + ";rollback") ==
+              (expected if eligible else ""))
+        check("inventory " + body, sql(switch + tweak + ordinary + ";rollback") == expected)
+    for tweak in ["set fixture.obsolete='yes'",
                   "update classified_asks_live set card=card||'{\"url\":\"https://x.craigslist.org/102\"}'",
-                  "update classified_asks_live set card=card-'observation_id'",
                   "update classified_asks_live set current_price=9000,card=card||'{\"asking_price\":9000}'"]:
-        check("no warning for " + tweak, sql(switch + tweak + ";" + public + ";rollback") == "|good|t|t")
+        check("no warning or promotion for " + tweak, sql(switch + tweak + ";" +
+              ordinary + ";rollback") == "|good|f|t")
+    check("search-only ad cannot borrow the body", sql(switch +
+          "update classified_asks_live set card=card-'observation_id',observation_id=null;" +
+          public + ";rollback") == "||t|t")
     check("RLS hides the condition and warning", sql(switch +
-          "drop policy readable_fixture on vehicle_card_claims;" + public + ";rollback") == "||t|t")
+          "drop policy readable_fixture on vehicle_card_claims;" + ordinary + ";rollback") == "||f|t")
     check("complete fold compiles", sql("""select count(*)>0 from classified_asks_live_compute(
         array['00000000-0000-4000-8000-000000000004'::uuid])""") == "t")
     run("-f", down, "-f", down)
