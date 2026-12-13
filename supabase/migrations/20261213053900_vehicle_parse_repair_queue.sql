@@ -1,4 +1,5 @@
--- Vehicle parse repairs (20261213035300): rules that find a badly parsed public-facing vehicle row, a queue of the cited
+-- Vehicle parse repairs (20261213053900; replaces 20261213035300, which never applied: its CREATE TABLE took the
+-- foreign key's lock on vehicles inline and timed out after 5 s, deploy run 49061040502): rules that find a badly parsed public-facing vehicle row, a queue of the cited
 -- corrections they propose, and a tick that applies each through the sanctioned writers.
 --
 -- WHY. 2026-12-12 audit (vehicle_parse_defect_daily): legacy extractor versions left rows no current extractor rewrites:
@@ -19,7 +20,7 @@
 --     A new rules_version restarts the walk and runs it every minute until one full pass is done; after that the walk
 --     advances on minutes divisible by 10, so a row that arrives wrong later is found within a day.
 --  4. vehicle_parse_repair_tick(n): applies up to n pending rows, one writer call each inside its own exception block,
---     stops at 35 s. Yields to closing auctions (auction_close_yield).
+--     stops at 8 s (its row locks on vehicles end with the call, so DDL on vehicles is never held off for long). Yields to closing auctions (auction_close_yield).
 --  5. crons vehicle-parse-repair-sweep and vehicle-parse-repair (every minute).
 -- Revert: unschedule both crons; drop the three functions and the two tables. Applied corrections are reverted from
 -- superseded_rows / the writers' audit, not from here.
@@ -30,7 +31,8 @@ SET LOCAL statement_timeout = '60s';
 
 CREATE TABLE IF NOT EXISTS public.vehicle_parse_repair_queue (
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  vehicle_id  uuid        NOT NULL REFERENCES public.vehicles(id),
+  -- guardrail-allow(center-key-fk): vehicle_parse_repair_queue.vehicle_id: keyed to vehicles(id) by the ALTER TABLE at the end of this file, with short lock waits
+  vehicle_id  uuid        NOT NULL,
   repair      text        NOT NULL,
   writer      text        NOT NULL CHECK (writer IN ('correct_vehicle_sale_provenance_batch', 'correct_vehicle_vin')),
   corrections jsonb       NOT NULL,
@@ -70,7 +72,7 @@ COMMENT ON TABLE public.vehicle_parse_repair_cursor IS
 ALTER TABLE public.vehicle_parse_repair_cursor ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.vehicle_parse_repair_cursor FROM anon, authenticated;
 
-CREATE OR REPLACE FUNCTION public.vehicle_parse_repair_rules_version() RETURNS text LANGUAGE sql IMMUTABLE AS $fn$ SELECT '20261213035300'::text $fn$;
+CREATE OR REPLACE FUNCTION public.vehicle_parse_repair_rules_version() RETURNS text LANGUAGE sql IMMUTABLE AS $fn$ SELECT '20261213053900'::text $fn$;
 
 CREATE OR REPLACE FUNCTION public.vehicle_parse_repair_candidates(p_lo uuid, p_hi uuid)
 RETURNS TABLE (vehicle_id uuid, repair text, writer text, corrections jsonb, source jsonb, reason text)
@@ -153,13 +155,13 @@ END $fn$;
 COMMENT ON FUNCTION public.vehicle_parse_repair_sweep(integer) IS
   'Advances the primary-key walk of vehicles by n rows and queues what vehicle_parse_repair_candidates proposes for them (once per vehicle x repair). Cron vehicle-parse-repair-sweep.';
 
-CREATE OR REPLACE FUNCTION public.vehicle_parse_repair_tick(p_n integer DEFAULT 150)
+CREATE OR REPLACE FUNCTION public.vehicle_parse_repair_tick(p_n integer DEFAULT 100)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public', 'pg_temp' AS $fn$
 DECLARE q record; v_res jsonb; v_status text; v_t0 timestamptz := clock_timestamp(); v_counts jsonb := '{}'::jsonb;
 BEGIN
   FOR q IN SELECT * FROM public.vehicle_parse_repair_queue WHERE status = 'pending' ORDER BY id LIMIT greatest(p_n, 1) FOR UPDATE SKIP LOCKED
   LOOP
-    EXIT WHEN clock_timestamp() - v_t0 > interval '35 seconds';
+    EXIT WHEN clock_timestamp() - v_t0 > interval '8 seconds';  -- short: the writers' row locks on vehicles end with this call
     BEGIN
       IF q.writer = 'correct_vehicle_vin' THEN
         v_res := public.correct_vehicle_vin(q.vehicle_id, q.corrections -> 'vin' ->> 'expected', q.corrections -> 'vin' ->> 'value',
@@ -202,7 +204,27 @@ BEGIN
   PERFORM cron.schedule('vehicle-parse-repair-sweep', '* * * * *',
     $job$SET client_min_messages = error; SET statement_timeout = '50s'; SET lock_timeout = '2s'; SELECT public.vehicle_parse_repair_sweep(20000);$job$);
   PERFORM cron.schedule('vehicle-parse-repair', '* * * * *',
-    $job$SET client_min_messages = error; SET statement_timeout = '50s'; SET lock_timeout = '2s'; SELECT public.vehicle_parse_repair_tick(150) WHERE NOT public.auction_close_yield('vehicle-parse-repair');$job$);
+    $job$SET client_min_messages = error; SET statement_timeout = '30s'; SET lock_timeout = '2s'; SELECT public.vehicle_parse_repair_tick(100) WHERE NOT public.auction_close_yield('vehicle-parse-repair');$job$);
 END $cron$;
 
 COMMIT;
+
+-- the queue's key to vehicles, added with short lock waits: the constraint needs a brief lock on vehicles that any
+-- open write on it holds off, and a long wait here would queue every other writer behind this statement
+DO $fk$
+DECLARE i integer;
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vehicle_parse_repair_queue_vehicle_id_fkey') THEN RETURN; END IF;
+  FOR i IN 1..40 LOOP
+    BEGIN
+      PERFORM set_config('lock_timeout', '2s', true);
+      ALTER TABLE public.vehicle_parse_repair_queue
+        ADD CONSTRAINT vehicle_parse_repair_queue_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.vehicles(id) NOT VALID;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF i = 40 THEN RAISE EXCEPTION 'vehicle_parse_repair_queue: vehicles stayed locked for 40 attempts; the foreign key is not added'; END IF;
+      PERFORM pg_sleep(2);
+    END;
+  END LOOP;
+END $fk$;
+ALTER TABLE public.vehicle_parse_repair_queue VALIDATE CONSTRAINT vehicle_parse_repair_queue_vehicle_id_fkey;
