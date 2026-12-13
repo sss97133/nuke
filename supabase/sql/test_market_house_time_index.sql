@@ -25,8 +25,20 @@ SELECT :'previous' \gexec
 ALTER FUNCTION public.market_house_capture() RENAME TO house_before;
 SELECT :'previous' \gexec
 REVOKE ALL ON FUNCTION public.market_house_capture() FROM PUBLIC;
+SET statement_timeout='5s';
+SET lock_timeout='1s';
 \ir ../migrations/20261213074900_market_house_time_index.sql
+DO $$ BEGIN
+  ASSERT current_setting('statement_timeout')='5s';
+  ASSERT current_setting('lock_timeout')='1s';
+END $$;
+RESET statement_timeout;
+RESET lock_timeout;
 \ir ../migrations/20261213074900_market_house_time_index.sql
+DO $$ BEGIN
+  ASSERT (SELECT 0 < setting::int AND setting::int<=60000 FROM pg_settings WHERE name='statement_timeout');
+  ASSERT (SELECT 0 < setting::int AND setting::int<=20000 FROM pg_settings WHERE name='lock_timeout');
+END $$;
 
 BEGIN;
 DO $$ BEGIN

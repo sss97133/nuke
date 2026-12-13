@@ -14,13 +14,21 @@ BEGIN
 END
 $guard$;
 
-SET statement_timeout = '30min';
-SET lock_timeout = '10min';  -- a CONCURRENTLY build waits out older transactions under lock_timeout (20261209220500)
+-- This file owns one deploy session. Cap each wait and keep any shorter
+-- deadline inherited from the caller (zero in pg_settings means unlimited).
+SELECT set_config(name, least(nullif(setting::int, 0),
+       CASE name WHEN 'statement_timeout' THEN 60000 ELSE 20000 END)::text, false)
+  FROM pg_settings WHERE name IN ('statement_timeout','lock_timeout');
 
 DO $closing$
 BEGIN
   IF EXISTS (SELECT FROM pg_index WHERE indrelid='public.vehicle_events'::regclass AND indexrelid = to_regclass('public.idx_vehicle_events_platform_sold_close') AND indisvalid) THEN
     RETURN;
+  END IF;
+  IF EXISTS (SELECT FROM pg_stat_progress_create_index WHERE relid='public.vehicle_events'::regclass)
+     OR (SELECT count(*) FROM pg_stat_activity WHERE pid<>pg_backend_pid()
+         AND state='active' AND query ILIKE '%vehicle_events%') > 2 THEN
+    RAISE EXCEPTION 'vehicle_events is busy. Retry the concurrent index later.';
   END IF;
   IF EXISTS (SELECT 1 FROM public.monitored_auctions m WHERE m.is_live
       AND ((m.auction_end_time > now() - interval '15 minutes' AND m.auction_end_time <= now() + interval '30 minutes')
@@ -49,8 +57,9 @@ END
 $done$;
 
 BEGIN;
-SET LOCAL lock_timeout = '2s';
-SET LOCAL statement_timeout = '10s';
+SELECT set_config(name, least(setting::int,
+       CASE name WHEN 'statement_timeout' THEN 10000 ELSE 2000 END)::text, true)
+  FROM pg_settings WHERE name IN ('statement_timeout','lock_timeout');
 DO $guard$
 BEGIN
   IF md5((SELECT prosrc FROM pg_proc WHERE oid='public.market_house_capture()'::regprocedure))
@@ -136,5 +145,3 @@ AS $function$
   ORDER BY h.ord
 $function$;
 COMMIT;
-RESET statement_timeout;
-RESET lock_timeout;
