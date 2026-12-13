@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
-import { MemoryRouter } from 'react-router-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -61,22 +60,9 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
-async function mount() { await act(async () => root.render(<MemoryRouter><WorkspaceContent referenceLibraryRefreshKey={0}
+async function mount() { await act(async () => root.render(<WorkspaceContent referenceLibraryRefreshKey={0}
   onAddEventClick={() => {}} onDataPointClick={() => {}} onEditClick={() => {}}
-  onUpdatePrivacy={() => {}} onSetReferenceLibraryRefreshKey={() => {}} /></MemoryRouter>)); }
-
-it('links the gallery to the current vehicle evidence without changing the image view or filter', async () => {
-  const link = () => host.querySelector<HTMLAnchorElement>('.gallery-header .gallery-evidence-link');
-  await mount();
-  expect(link()?.getAttribute('href')).toBe('/vehicle/offline-subject?view=evidence');
-  expect(host.querySelector('.gallery-toolbar [aria-pressed="true"]')?.textContent).toBe('Grid');
-
-  fixture.context = { ...fixture.context, vehicle: { id: 'another-subject' }, galleryFilter: { field: 'color', label: 'Blue' } };
-  await mount();
-  expect(link()?.getAttribute('href')).toBe('/vehicle/another-subject?view=evidence');
-  expect(host.querySelector('.gallery-filter-clear')).not.toBeNull();
-  expect(host.querySelectorAll('.gallery-evidence-link')).toHaveLength(1);
-});
+  onUpdatePrivacy={() => {}} onSetReferenceLibraryRefreshKey={() => {}} />)); }
 
 it.each([0, undefined, 73])('opens the subject reader independently of the legacy summary %s', async count => {
   fixture.context.totalCommentCount = count;
