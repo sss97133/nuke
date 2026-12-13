@@ -64,6 +64,7 @@ struct PhotoCohortEdge: Identifiable, Equatable {
     let target: Target?          // nil = nothing to open (a gap, or a group with no page yet)
     var missing: Bool = false
     var key: String?
+    var connection: String?
     var id: String { kind.rawValue + "|" + (key ?? title) }
 
     var systemImage: String {
@@ -109,8 +110,9 @@ enum PhotoCohorts {
             for org in read?.orgs ?? [] {
                 let event = org.onEvent ? " · Also on event" : ""
                 let role = org.role.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
-                out.append(.init(kind: .organization, title: "\(org.name) · On vehicle\(role)\(event)",
-                                 target: .organization(id: org.id, name: org.name), key: org.id))
+                let basis = "On vehicle\(role)\(event)"
+                out.append(.init(kind: .organization, title: "\(org.name) · \(basis)",
+                                 target: .organization(id: org.id, name: org.name), key: org.id, connection: basis))
             }
             let hidden = read?.privateOrgCount ?? 0
             if hidden > 0 {
@@ -284,6 +286,7 @@ struct PhotoCohortStrip: View {
                     groups(.textOnly)
                 }
             }
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
         }
         .padding(.vertical, 10)
         .environment(\.colorScheme, .dark)
@@ -322,6 +325,7 @@ struct PhotoCohortStrip: View {
                 }
             }
         }
+        .scrollTargetLayout()
         .padding(.horizontal, 16)
     }
 
@@ -347,6 +351,19 @@ struct PhotoCohortStrip: View {
                     if edge.kind == .vehicle && vehicle.year == nil && NukeDisplay.text(vehicle.make) == nil && NukeDisplay.text(vehicle.model) == nil {
                         Text(edge.title)
                     }
+                }
+            case .organization:
+                if case .organization(_, let name) = edge.target, let connection = edge.connection {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name).font(.subheadline.weight(.semibold))
+                        Text(connection).font(.footnote).foregroundStyle(.primary)
+                    }
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 216, alignment: .leading)
+                } else {
+                    Label(edge.title, systemImage: edge.systemImage)
                 }
             default: Label(edge.title, systemImage: edge.systemImage)
             }

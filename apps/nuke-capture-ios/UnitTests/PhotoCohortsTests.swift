@@ -80,6 +80,8 @@ final class PhotoCohortsTests: XCTestCase {
         XCTAssertEqual(businesses.count, 2)
         XCTAssertNotEqual(businesses[0].id, businesses[1].id)
         XCTAssertEqual(businesses[0].title, "Garage · On vehicle · service provider, work location · Also on event")
+        XCTAssertEqual(businesses[0].connection, "On vehicle · service provider, work location · Also on event")
+        XCTAssertEqual(businesses[1].connection, "On vehicle · work location")
         XCTAssertEqual(businesses[1].title, "Garage · On vehicle · work location")
         XCTAssertTrue(edges.contains { $0.title == "Linked to your work session" })
         XCTAssertFalse(edges.contains { $0.title == "No capture session" })
