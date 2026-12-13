@@ -46,6 +46,7 @@
  * instead of refetching (resume), unless --refetch.
  */
 
+import { catalogTerms, preserveCatalogRow } from "../supabase/functions/_shared/batCatalogTerms.mjs";
 import { createClient } from '@supabase/supabase-js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -137,20 +138,14 @@ async function fetchPage(page, filter = {}, perPage = 50) {
 }
 
 function toRow(item) {
-  const ts = item.sold_text_timestamp || item.timestamp_end;
-  const endDate = ts ? new Date(ts * 1000).toISOString().slice(0, 10) : null;
-  const sold = (item.sold_text || '').includes('Sold for');
+  const { evidence, ...terms } = catalogTerms(item);
   const { country_flag, ...raw } = item;
   return {
     bat_listing_url: item.url,
     bat_listing_title: decodeEntities(item.title),
-    final_bid: item.current_bid || null,
-    sale_price: sold ? item.current_bid || null : null,
-    auction_end_date: endDate,
-    sale_date: sold ? endDate : null,
-    listing_status: sold ? 'sold' : item.active ? 'active' : 'ended',
+    ...terms,
     scraped_at: new Date().toISOString(),
-    raw_data: raw,
+    raw_data: { ...raw, catalog_result: evidence },
   };
 }
 
@@ -163,8 +158,9 @@ function differs(existing, row) {
 // Dedup a page of feed items against bat_listings and write. insertOnly=true
 // writes only unseen URLs and returns the would-be updates as diffs.
 async function processItems(items, { insertOnly }) {
-  const rows = items.map(toRow);
   if (NO_DB) return { nNew: 0, nChanged: 0, diffs: [] };
+  const rows = items.filter((item) => typeof item.active === "boolean").map(toRow);
+  if (!rows.length) return { nNew: 0, nChanged: 0, diffs: [] };
   const urls = rows.map((r) => r.bat_listing_url);
   const { data: existing, error: selErr } = await supabase
     .from('bat_listings')
@@ -175,7 +171,11 @@ async function processItems(items, { insertOnly }) {
   const byUrl = new Map((existing || []).map((e) => [e.bat_listing_url, e]));
   const fresh = rows.filter((r) => !byUrl.has(r.bat_listing_url));
   const changed = rows.filter((r) => byUrl.has(r.bat_listing_url) && differs(byUrl.get(r.bat_listing_url), r));
-  const toWrite = insertOnly ? fresh : fresh.concat(changed);
+  const updates = changed.filter((r) => !preserveCatalogRow(byUrl.get(r.bat_listing_url), r));
+  if (!insertOnly && changed.length !== updates.length) {
+    console.warn(`Preserved ${changed.length - updates.length} rows with conflicting or missing catalog terms.`);
+  }
+  const toWrite = insertOnly ? fresh : fresh.concat(updates);
 
   if (toWrite.length && !DRY_RUN) {
     const { error } = await supabase.from('bat_listings').upsert(toWrite, { onConflict: 'bat_listing_url' });
@@ -191,7 +191,7 @@ async function processItems(items, { insertOnly }) {
       };
     })
     : [];
-  return { nNew: fresh.length, nChanged: changed.length, diffs };
+  return { nNew: fresh.length, nChanged: insertOnly ? changed.length : updates.length, diffs };
 }
 
 function savedPagePath(key, page) {

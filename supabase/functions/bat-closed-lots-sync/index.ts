@@ -5,7 +5,7 @@
  * laptop), newest-first, and for every CLOSED lot it has not seen:
  *   1. upserts the catalog row into bat_listings (conflict key bat_listing_url; the trigger
  *      sync_bat_listing_to_vehicle gap-fills a matching vehicles row) — sold / date / final bid
- *      are BaT's own, no page needed;
+ *      come from the feed. A different reported result needs the lot record;
  *   2. queues the lot URL in import_queue (unique listing_url) for bat-queue-worker →
  *      extract-bat-core v4, which writes the rows and links (price from the page's sale record,
  *      buyer only when sold, VIN check digit, images as CDN links, a fetch receipt — no HTML).
@@ -22,6 +22,7 @@
  * unfiltered feed pages the newest ~10,000. The worker that drains import_queue must run too.
  */
 
+import { catalogTerms, preserveCatalogRow, queuePrice } from "../_shared/batCatalogTerms.mjs";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
@@ -33,7 +34,7 @@ const corsHeaders = {
 
 const API = "https://bringatrailer.com/wp-json/bringatrailer/1.0/data/listings-filter";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-const SYNC_VERSION = "bat-closed-lots-sync:1.3.0";
+const SYNC_VERSION = "bat-closed-lots-sync:1.4.0";
 const BAT_SOURCE_SLUG = "bat";
 // import_queue.source_id for every row this sync queues: the scrape_sources row created by migration
 // 20260927083100 (import_queue.source_id has an FK to scrape_sources — the first run without that row
@@ -58,20 +59,14 @@ function canonicalLotUrl(raw: string): string | null {
 /** Same row shape as scripts/bat-keep-fresh.mjs toRow(): BaT's catalog is the sold/date authority. */
 export { BAT_SETTLEMENT_SOURCE_ID };
 export function catalogRow(item: any) {
-  const ts = item.sold_text_timestamp || item.timestamp_end;
-  const endDate = ts ? new Date(Number(ts) * 1000).toISOString().slice(0, 10) : null;
-  const sold = String(item.sold_text || "").includes("Sold for");
+  const { evidence, ...terms } = catalogTerms(item);
   const { country_flag: _flag, ...raw } = item;
   return {
     bat_listing_url: canonicalLotUrl(item.url) ?? item.url,
     bat_listing_title: decodeEntities(item.title),
-    final_bid: item.current_bid || null,
-    sale_price: sold ? item.current_bid || null : null,
-    auction_end_date: endDate,
-    sale_date: sold ? endDate : null,
-    listing_status: sold ? "sold" : item.active ? "active" : "ended",
+    ...terms,
     scraped_at: new Date().toISOString(),
-    raw_data: { ...raw, sync: SYNC_VERSION },
+    raw_data: { ...raw, sync: SYNC_VERSION, catalog_result: evidence },
   };
 }
 
@@ -120,7 +115,7 @@ Deno.serve(async (req) => {
     if (body?.minimum_year) filter.minimum_year = Number(body.minimum_year);
     if (body?.maximum_year) filter.maximum_year = Number(body.maximum_year);
 
-    const stats = { pages: 0, items: 0, closed: 0, already_known: 0, listings_upserted: 0, queued: 0, queue_dupes: 0, requeued_known: 0, errors: [] as string[] };
+    const stats = { pages: 0, items: 0, closed: 0, already_known: 0, listings_upserted: 0, queued: 0, queue_dupes: 0, requeued_known: 0, held_sale_terms: 0, preserved: 0, errors: [] as string[] };
     let cleanPages = 0;
     let itemsTotal: number | null = null;
 
@@ -132,7 +127,7 @@ Deno.serve(async (req) => {
       stats.items += items.length;
       if (items.length === 0) break;
 
-      const closed = items.filter((it) => !it?.active && canonicalLotUrl(it?.url));
+      const closed = items.filter((it) => it?.active === false && canonicalLotUrl(it?.url));
       stats.closed += closed.length;
       if (closed.length === 0) { cleanPages++; if (cleanPages >= caughtUpPages) break; await sleep(750); continue; }
 
@@ -145,9 +140,11 @@ Deno.serve(async (req) => {
       const knownByUrl = new Map<string, any>((known || []).map((r: any) => [r.bat_listing_url, r]));
 
       const rows = closed.map(catalogRow);
+      stats.held_sale_terms += rows.filter((r) => r.listing_status === "sold" && r.sale_price == null).length;
       const fresh = rows.filter((r) => {
         const k = knownByUrl.get(r.bat_listing_url);
         if (!k) return true;
+        if (preserveCatalogRow(k, r)) { stats.preserved++; return false; }
         return k.listing_status !== r.listing_status || Number(k.sale_price ?? 0) !== Number(r.sale_price ?? 0) || Number(k.final_bid ?? 0) !== Number(r.final_bid ?? 0);
       });
       stats.already_known += rows.length - fresh.length;
@@ -185,10 +182,10 @@ Deno.serve(async (req) => {
           listing_url: r.bat_listing_url,
           source_id: BAT_SETTLEMENT_SOURCE_ID,
           listing_title: r.bat_listing_title,
-          listing_price: r.sale_price ?? r.final_bid ?? null,
+          listing_price: preserveCatalogRow(knownByUrl.get(r.bat_listing_url), r) ? null : queuePrice(r),
           status: "pending",
           priority: 10,
-          raw_data: { source: SYNC_VERSION, listing_status: r.listing_status, auction_end_date: r.auction_end_date },
+          raw_data: { source: SYNC_VERSION, listing_status: r.listing_status, auction_end_date: r.auction_end_date, catalog_result: r.raw_data.catalog_result },
         }));
         const { data: queued, error: qErr } = await supabase
           .from("import_queue")
