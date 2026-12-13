@@ -18,6 +18,22 @@ struct LibraryDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var index: Int
     @State private var showInfo = false
+    @State private var revealed: String?
+    @State private var link: LibraryPhotoLink?
+    @EnvironmentObject private var session: SessionStore
+    @ObservedObject private var overlay = LibraryOverlayStore.shared
+    @ObservedObject private var serverPrivacy = LibraryServerPrivacy.shared
+    @AppStorage("personalMode.v2") private var personalMode = PersonalMode.blur
+
+    private func cover(_ id: String) -> LibraryPixelVerdict? {
+        LibraryPhotoLink.cover(id: id, revealed: revealed, mode: personalMode,
+                               verdict: overlay.pixelVerdict(id, server: serverPrivacy.reason(for: id)))
+    }
+
+    private var visibleID: String? {
+        guard let id = LibraryStore.shared.asset(at: index)?.localIdentifier, cover(id) == nil else { return nil }
+        return id
+    }
 
     init(startIndex: Int, indices: [Int]? = nil, localOnly: Bool = false) {
         self.startIndex = startIndex
@@ -33,7 +49,7 @@ struct LibraryDetailView: View {
             Color.black.ignoresSafeArea()
             TabView(selection: $index) {
                 ForEach(pages, id: \.self) { idx in
-                    LibraryDetailPage(index: idx, localOnly: localOnly).tag(idx)
+                    LibraryDetailPage(index: idx, localOnly: localOnly, revealed: $revealed).tag(idx)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -47,12 +63,14 @@ struct LibraryDetailView: View {
                 }
                 .accessibilityLabel("Close")
                 Spacer()
-                Button { showInfo = true } label: {
-                    Image(systemName: "info.circle")
-                        .font(.title3).foregroundStyle(.white)
-                        .padding(10).background(.black.opacity(0.4), in: Circle())
+                if visibleID != nil {
+                    Button { showInfo = true } label: {
+                        Image(systemName: "info.circle")
+                            .font(.title3).foregroundStyle(.white)
+                            .padding(10).background(.black.opacity(0.4), in: Circle())
+                    }
+                    .accessibilityLabel("Photo info")
                 }
-                .accessibilityLabel("Photo info")
             }
             .padding()
         }
@@ -60,16 +78,44 @@ struct LibraryDetailView: View {
         // cohort, place, session), each opening that group. Needs the network and a session, so the
         // album drill's local-only mode leaves it out.
         .overlay(alignment: .bottom) {
-            if !localOnly, SupabaseService.currentUserId != nil, let asset = LibraryStore.shared.asset(at: index) {
-                PhotoCohortStrip(localIdentifier: asset.localIdentifier, deviceLocation: asset.location?.coordinate)
-                    .id(asset.localIdentifier)
+            if !localOnly, let viewer = session.viewerId, viewer == SupabaseService.currentUserId,
+               let id = visibleID, let asset = LibraryStore.shared.asset(at: index), asset.localIdentifier == id {
+                PhotoCohortStrip(localIdentifier: id, deviceLocation: asset.location?.coordinate) { result in
+                    link = result?.vehicle.map { LibraryPhotoLink(asset: id, account: viewer, vehicle: $0.id) }
+                }
+                .id(id)
             }
         }
+        .onChange(of: index) { _, _ in revealed = nil; showInfo = false; link = nil }
+        .onChange(of: visibleID) { _, id in if id == nil { showInfo = false; link = nil } }
+        .onChange(of: session.viewerId) { _, _ in revealed = nil; showInfo = false; link = nil }
         .sheet(isPresented: $showInfo) {
-            if let asset = LibraryStore.shared.asset(at: index) {
-                LibraryInfoView(asset: asset, localOnly: localOnly)
+            if let id = visibleID, let asset = LibraryStore.shared.asset(at: index), id == asset.localIdentifier {
+                LibraryInfoView(asset: asset, localOnly: localOnly,
+                                currentLink: link?.destination(id: id, viewer: session.viewerId,
+                                                               account: SupabaseService.currentUserId))
             }
         }
+    }
+}
+
+/// A covered photo also covers its place, organization and vehicle. The
+/// information sheet uses the same resolved vehicle as the strip, never a
+/// vehicle id left in the on-device analysis cache.
+struct LibraryPhotoLink {
+    let asset: String
+    let account: String
+    let vehicle: String
+
+    func destination(id: String, viewer: String?, account current: String?) -> String? {
+        asset == id && account == viewer && account == current ? vehicle : nil
+    }
+
+    static func cover(id: String, revealed: String?, mode: PersonalMode,
+                      verdict: @autoclosure () -> LibraryPixelVerdict) -> LibraryPixelVerdict? {
+        guard mode != .show, revealed != id else { return nil }
+        let status = verdict()
+        return status.paintsPixels ? nil : status
     }
 }
 
@@ -80,17 +126,16 @@ private struct LibraryDetailPage: View {
     @State private var loaded = false
     @State private var localID: String?
     /// The owner tapped "Show this photo" on this page. Not stored: the next open is covered again.
-    @State private var revealed = false
+    @Binding var revealed: String?
     @ObservedObject private var overlay = LibraryOverlayStore.shared
     @ObservedObject private var serverPrivacy = LibraryServerPrivacy.shared
     @AppStorage("personalMode.v2") private var personalMode = PersonalMode.blur
 
     /// The same fail-closed gate as the grid: the fullscreen page never paints what the cell covers.
     private var cover: LibraryPixelVerdict? {
-        guard !revealed, personalMode != .show else { return nil }
         guard let localID else { return .unchecked }
-        let v = overlay.pixelVerdict(localID, server: serverPrivacy.reason(for: localID))
-        return v.paintsPixels ? nil : v
+        return LibraryPhotoLink.cover(id: localID, revealed: revealed, mode: personalMode,
+                                      verdict: overlay.pixelVerdict(localID, server: serverPrivacy.reason(for: localID)))
     }
 
     var body: some View {
@@ -105,7 +150,7 @@ private struct LibraryDetailPage: View {
                          : "Covered so it doesn't show on screen.")
                         .font(.footnote).multilineTextAlignment(.center)
                         .foregroundStyle(.white.opacity(0.7))
-                    Button("Show this photo") { revealed = true }
+                    Button("Show this photo") { revealed = localID }
                         .buttonStyle(.bordered).tint(.white)
                 }
                 .foregroundStyle(.white)
@@ -120,7 +165,7 @@ private struct LibraryDetailPage: View {
             }
         }
         .task(id: index) {
-            image = nil; loaded = false; revealed = false
+            image = nil; loaded = false; localID = nil
             guard let asset = LibraryStore.shared.asset(at: index) else { loaded = true; return }
             localID = asset.localIdentifier
             overlay.recheck(asset.localIdentifier, allowNetwork: !localOnly)

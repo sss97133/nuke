@@ -6,24 +6,38 @@
 // has, each opening that group, and names the missing ones honestly ("Not filed to a vehicle",
 // "No GPS") instead of guessing.
 //
-// v1 reads the existing per-row links from the phone (the owner's own vehicle_images row, joined
-// by exif_data.uuid == PHAsset.localIdentifier). Make, model, cohort and organization are derived
-// from the vehicle, not stored per photo yet. docs/library/PHOTO_COHORT_GRAPH.md drafts the
-// server-side per-image cohort edges and the one reader (image_cohorts_read) that replaces these
-// reads once it is applied.
-
+// One read through the caller's existing permissions. A relationship
+// through the vehicle does not assign authorship or work to an organization.
 import CoreLocation
 import MapKit
 import SwiftUI
 
 /// What the record says about one photo, read from the phone.
 struct PhotoCohortRead: Equatable {
-    struct Vehicle: Equatable { let id: String; let year: Int?; let make: String?; let model: String? }
-    struct Org: Equatable { let id: String; let name: String; let role: String? }
+    struct Vehicle: Equatable, Decodable { let id: String; let year: Int?; let make: String?; let model: String? }
+    struct Org: Equatable { let id: String; let name: String; let role: String?; var onEvent = false }
     struct ImageSet: Equatable { let id: String; let name: String?; let sessionKind: String? }
 
     /// false = this photo has no row in the owner's Nuke record (never uploaded or not matched).
     var onRecord: Bool
+    enum State: String, Decodable {
+        case filed, unfiled, unavailable, absent, metadata, retired, ambiguous, unverified, withheld
+        var hold: String? {
+            switch self {
+            case .unavailable: return "Vehicle unavailable"
+            case .metadata: return "Metadata only"
+            case .retired: return "This record was replaced"
+            case .ambiguous: return "Multiple or unresolved records"
+            case .unverified: return "Vehicle link unverified"
+            case .withheld: return "Photo links withheld"
+            case .filed, .unfiled, .absent: return nil
+            }
+        }
+    }
+    var state: State?
+    var moreOrgs = false
+    var moreSets = false
+    var hasWorkSession = false
     var imageId: String?
     var uploaderId: String?
     var vehicle: Vehicle?
@@ -49,7 +63,8 @@ struct PhotoCohortEdge: Identifiable, Equatable {
     let title: String
     let target: Target?          // nil = nothing to open (a gap, or a group with no page yet)
     var missing: Bool = false
-    var id: String { kind.rawValue + "|" + title }
+    var key: String?
+    var id: String { kind.rawValue + "|" + (key ?? title) }
 
     var systemImage: String {
         switch kind {
@@ -71,6 +86,9 @@ enum PhotoCohorts {
     /// - deviceLocation: the photo's own GPS from PhotoKit, used when the record has none.
     static func edges(_ read: PhotoCohortRead?, viewerId: String?,
                       deviceLocation: CLLocationCoordinate2D? = nil) -> [PhotoCohortEdge] {
+        if let message = read?.state?.hold {
+            return [.init(kind: .vehicle, title: message, target: nil)]
+        }
         var out: [PhotoCohortEdge] = []
         let onRecord = read?.onRecord == true
         if !onRecord {
@@ -84,17 +102,23 @@ enum PhotoCohorts {
 
         if onRecord, let uploader = read?.uploaderId {
             let you = viewerId.map { $0.lowercased() == uploader.lowercased() } ?? false
-            out.append(.init(kind: .uploader, title: you ? "You" : "Uploader", target: .profile(uploader)))
+            out.append(.init(kind: .uploader, title: you ? "Uploaded by you" : "Uploader", target: .profile(uploader)))
         }
 
         if onRecord, read?.vehicle != nil {
             for org in read?.orgs ?? [] {
-                out.append(.init(kind: .organization, title: org.name, target: .organization(id: org.id, name: org.name)))
+                let event = org.onEvent ? " · Also on event" : ""
+                let role = org.role.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
+                out.append(.init(kind: .organization, title: "\(org.name) · On vehicle\(role)\(event)",
+                                 target: .organization(id: org.id, name: org.name), key: org.id))
             }
             let hidden = read?.privateOrgCount ?? 0
             if hidden > 0 {
-                out.append(.init(kind: .organization, title: hidden == 1 ? "1 private organization" : "\(hidden) private organizations",
+                out.append(.init(kind: .organization, title: hidden == 1 ? "1 organization unavailable" : "\(hidden) organizations unavailable",
                                  target: nil))
+            }
+            if read?.moreOrgs == true {
+                out.append(.init(kind: .organization, title: "More vehicle organizations", target: nil))
             }
             if (read?.orgs ?? []).isEmpty && hidden == 0 {
                 out.append(.init(kind: .organization, title: "No organization linked", target: nil, missing: true))
@@ -120,9 +144,14 @@ enum PhotoCohorts {
             }
         }
 
-        let lat = read?.latitude ?? deviceLocation?.latitude
-        let lng = read?.longitude ?? deviceLocation?.longitude
-        if let lat, let lng {
+        let point: CLLocationCoordinate2D?
+        if let lat = read?.latitude, let lng = read?.longitude {
+            point = .init(latitude: lat, longitude: lng)
+        } else {
+            point = deviceLocation
+        }
+        if let point, CLLocationCoordinate2DIsValid(point) {
+            let lat = point.latitude, lng = point.longitude
             out.append(.init(kind: .place, title: String(format: "%.3f, %.3f", lat, lng), target: .place(latitude: lat, longitude: lng)))
         } else {
             out.append(.init(kind: .place, title: "No GPS", target: nil, missing: true))
@@ -130,85 +159,94 @@ enum PhotoCohorts {
 
         if onRecord {
             let sets = read?.sets ?? []
-            for set in sets.prefix(3) {
-                let name = set.name?.isEmpty == false ? set.name! : (set.sessionKind.map { $0.replacingOccurrences(of: "_", with: " ").capitalized } ?? "Capture session")
-                out.append(.init(kind: .session, title: name, target: nil))
+            if read?.hasWorkSession == true {
+                out.append(.init(kind: .session, title: "Linked to your work session", target: nil))
             }
-            if sets.isEmpty {
+            for set in sets {
+                let name = set.name?.isEmpty == false ? set.name! : (set.sessionKind.map { $0.replacingOccurrences(of: "_", with: " ").capitalized } ?? "Capture session")
+                out.append(.init(kind: .session, title: name, target: nil, key: set.id))
+            }
+            if read?.moreSets == true {
+                out.append(.init(kind: .session, title: "More photo groups", target: nil))
+            }
+            if sets.isEmpty && read?.hasWorkSession != true {
                 out.append(.init(kind: .session, title: "No capture session", target: nil, missing: true))
             }
         }
         return out
     }
 
-    // MARK: - The read (the owner's own row; RLS-scoped)
+    // MARK: - One caller-scoped database snapshot
 
-    private struct ImageRow: Decodable {
-        let id: String
-        let vehicle_id: String?
-        let user_id: String?
-        let latitude: Double?
-        let longitude: Double?
-        let is_superseded: Bool?
+    private struct Reply: Decodable {
+        let account: UUID
+        let state: PhotoCohortRead.State
+        let imageId: UUID?
+        let vehicle: PhotoCohortRead.Vehicle?
+        let latitude, longitude: Double?
+        let workSessionId: UUID?
+        let orgs: [Company]
+        let unavailableOrgs: Int
+        let moreOrgs: Bool
+        let sets: [Membership]
+        let moreSets: Bool
+
+        struct Company: Decodable {
+            let id: UUID
+            let name: String
+            let on_event: Bool
+            let roles: [String]
+        }
+        struct Membership: Decodable {
+            let id: UUID
+            let name, kind: String?
+        }
     }
-    private struct VehicleRow: Decodable { let id: String; let year: Int?; let make: String?; let model: String? }
-    private struct OrgLink: Decodable { let organization_id: String; let relationship_type: String? }
-    private struct OrgRow: Decodable { let id: String; let business_name: String? }
-    private struct SetLink: Decodable { let image_set_id: String }
-    private struct SetRow: Decodable { let id: String; let name: String?; let session_type_key: String? }
 
-    /// nil = the read failed (offline): the screen says so rather than showing gaps that aren't real.
+    /// Keep a failed request distinct from a missing record. Never display a
+    /// previous vehicle, an unverified destination, or another account's reply.
+    static func decode(_ data: Data, viewer: UUID) throws -> PhotoCohortRead? {
+        let r = try JSONDecoder().decode(Reply.self, from: data)
+        guard r.account == viewer else { return nil }
+        var result = PhotoCohortRead(onRecord: r.state != .absent, state: r.state)
+        guard r.state == .filed || r.state == .unfiled else { return result }
+        guard let image = r.imageId else { return nil }
+        result.imageId = image.uuidString.lowercased()
+        result.uploaderId = viewer.uuidString.lowercased()
+        if r.state == .filed {
+            guard let car = r.vehicle, UUID(uuidString: car.id) != nil else { return nil }
+            result.vehicle = car
+            result.orgs = r.orgs.map { company in
+                let titles = company.roles.map { $0.replacingOccurrences(of: "_", with: " ") }
+                return .init(id: company.id.uuidString.lowercased(), name: company.name,
+                             role: titles.joined(separator: ", "), onEvent: company.on_event)
+            }
+            result.privateOrgCount = r.unavailableOrgs
+            result.moreOrgs = r.moreOrgs
+            result.hasWorkSession = r.workSessionId != nil
+        }
+        result.latitude = r.latitude
+        result.longitude = r.longitude
+        result.sets = r.sets.map { .init(id: $0.id.uuidString.lowercased(), name: $0.name, sessionKind: $0.kind) }
+        result.moreSets = r.moreSets
+        return result
+    }
+
     static func read(localIdentifier: String, userId: String) async -> PhotoCohortRead? {
-        let client = SupabaseService.client
+        struct Params: Encodable { let p_account: UUID; let p_asset: String }
+        guard !Task.isCancelled, let account = UUID(uuidString: userId),
+              SupabaseService.currentUserId == userId, !localIdentifier.isEmpty else { return nil }
         do {
-            let rows: [ImageRow] = try await client.from("vehicle_images")
-                .select("id,vehicle_id,user_id,latitude,longitude,is_superseded")
-                .eq("user_id", value: userId)
-                .eq("exif_data->>uuid", value: localIdentifier)
-                .limit(5).execute().value
-            // Prefer the current row that is filed, then any current row.
-            let current = rows.filter { $0.is_superseded != true }
-            guard let row = current.first(where: { $0.vehicle_id != nil }) ?? current.first ?? rows.first else {
-                return PhotoCohortRead(onRecord: false)
-            }
-            var read = PhotoCohortRead(onRecord: true, imageId: row.id, uploaderId: row.user_id,
-                                       latitude: row.latitude, longitude: row.longitude)
-            if let vid = row.vehicle_id {
-                let vehicles: [VehicleRow] = (try? await client.from("vehicles").select("id,year,make,model")
-                    .eq("id", value: vid).limit(1).execute().value) ?? []
-                // A vehicle the viewer cannot read still is the photo's vehicle: link it by id.
-                let v = vehicles.first
-                read.vehicle = .init(id: vid, year: v?.year, make: v?.make, model: v?.model)
-                let links: [OrgLink] = (try? await client.from("organization_vehicles")
-                    .select("organization_id,relationship_type").eq("vehicle_id", value: vid)
-                    .not("user_rejected", operator: .is, value: true)   // a link the owner rejected is not membership
-                    .limit(25).execute().value) ?? []
-                let ids = Array(Set(links.map(\.organization_id)))
-                if !ids.isEmpty {
-                    let orgs: [OrgRow] = (try? await client.from("organizations").select("id,business_name")
-                        .in("id", values: ids).execute().value) ?? []
-                    let byId = Dictionary(orgs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-                    read.orgs = ids.compactMap { id in
-                        guard let o = byId[id], let name = o.business_name, !name.isEmpty else { return nil }
-                        return .init(id: id, name: name, role: links.first { $0.organization_id == id }?.relationship_type)
-                    }.sorted { $0.name < $1.name }
-                    read.privateOrgCount = ids.count - read.orgs.count
-                }
-            }
-            let setLinks: [SetLink] = (try? await client.from("image_set_members").select("image_set_id")
-                .eq("image_id", value: row.id).limit(10).execute().value) ?? []
-            if !setLinks.isEmpty {
-                let sets: [SetRow] = (try? await client.from("image_sets").select("id,name,session_type_key")
-                    .in("id", values: setLinks.map(\.image_set_id)).execute().value) ?? []
-                read.sets = sets.map { .init(id: $0.id, name: $0.name, sessionKind: $0.session_type_key) }
-            }
-            return read
+            let data = try await SupabaseService.client.rpc("library_photo_context",
+                params: Params(p_account: account, p_asset: localIdentifier)).execute().data
+            guard !Task.isCancelled, SupabaseService.currentUserId == userId else { return nil }
+            return try decode(data, viewer: account)
         } catch {
-            NSLog("PhotoCohorts.read failed: %@", String(describing: error))
             return nil
         }
     }
 }
+
 
 // MARK: - UI
 
@@ -216,6 +254,7 @@ enum PhotoCohorts {
 struct PhotoCohortStrip: View {
     let localIdentifier: String
     let deviceLocation: CLLocationCoordinate2D?
+    var onRead: (PhotoCohortRead?) -> Void = { _ in }
     @State private var read: PhotoCohortRead?
     @State private var failed = false
     @State private var loaded = false
@@ -228,7 +267,7 @@ struct PhotoCohortStrip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("In these groups").font(.subheadline.weight(.semibold))
+            Text("Photo connections").font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
                 if !loaded || loadedKey != key || session.viewerId != SupabaseService.currentUserId {
@@ -250,6 +289,7 @@ struct PhotoCohortStrip: View {
         .environment(\.colorScheme, .dark)
         .task(id: key) {
             let request = key
+            onRead(nil)
             loaded = false; failed = false; read = nil; open = nil
             guard let viewer = request.viewer else {
                 loadedKey = request; loaded = true; failed = true; return
@@ -257,6 +297,7 @@ struct PhotoCohortStrip: View {
             let result = await PhotoCohorts.read(localIdentifier: request.photo, userId: viewer)
             guard !Task.isCancelled, request == key, viewer == SupabaseService.currentUserId else { return }
             read = result; failed = result == nil; loadedKey = request; loaded = true
+            onRead(result)
         }
         .sheet(item: Binding(get: { open.map(CohortSheetItem.init) }, set: { open = $0?.target })) { item in
             if loadedKey == key, session.viewerId == SupabaseService.currentUserId {
