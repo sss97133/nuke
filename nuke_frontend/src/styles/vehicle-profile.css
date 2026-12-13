@@ -306,6 +306,7 @@
    user-profile/UserBarcodeTimeline.tsx. Do not redefine barcode/hm-* rules here. */
 
 /* Gallery filter: the heading says "N of total · filtered to X" and its clear control sits beside it */
+.gallery-auction-source { display: inline-flex; align-items: center; min-height: var(--control-height); color: var(--link); font: var(--text-callout)/1.4 var(--font-family); white-space: nowrap; }
 .gallery-filter-clear { flex-shrink: 0; min-height: var(--control-height); padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: var(--accent-dim); color: var(--link); font: var(--text-callout)/1.4 var(--font-family); cursor: pointer; }
 
 /* Receipt popup */
