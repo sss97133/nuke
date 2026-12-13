@@ -18,7 +18,8 @@
 --     the writer (rule 3), never by a trigger.
 --  3. vehicle_parse_repair_candidates gains: model_listing_noise (the same two functions over stored rows),
 --     erclassics_identity_from_url, jamesedition_identity_from_url, volvo_1800_read_as_year. Rules version bumps, so
---     the sweep walks the table again.
+--     the sweep walks the table again. The rules read one shared scan of the key range (r).
+--  4. Both crons move to a 20-second beat; the sweep takes 10,000 rows a call.
 -- vehicle_text_make_prefix(text) is the shared reader: the canonical make a text starts with (canonical, display or
 -- short name; hyphens read as spaces), longest first.
 -- Not touched: body, trim, transmission, engine and edition words in the model (model_text_token rules own those).
@@ -119,6 +120,12 @@ CREATE OR REPLACE FUNCTION public.vehicle_parse_repair_rules_version() RETURNS t
 CREATE OR REPLACE FUNCTION public.vehicle_parse_repair_candidates(p_lo uuid, p_hi uuid)
 RETURNS TABLE (vehicle_id uuid, repair text, writer text, corrections jsonb, source jsonb, reason text)
 LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $fn$
+  -- one pass over the key range; every rule below reads these rows
+  WITH r AS MATERIALIZED (
+    SELECT v.id, v.year, v.make, v.model, v.vin, v.sale_price, v.asking_price, v.title, v.listing_title, v.body_style,
+           v.auction_source, v.discovery_url, v.listing_url, v.listing_kind
+      FROM public.vehicles v
+     WHERE v.id > p_lo AND v.id <= p_hi AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL)
   -- Mecum Road Art: the house's own category for signs, pumps, pedal cars, engines and displays
   SELECT v.id, 'mecum_road_art_not_a_vehicle', 'correct_vehicle_sale_provenance_batch',
          jsonb_build_object('listing_kind', jsonb_build_object('value', 'non_vehicle_item', 'expected', v.listing_kind)),
@@ -126,12 +133,11 @@ LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $fn$
                             'url', coalesce(e.source_url, v.discovery_url, v.listing_url), 'category', 'Road Art',
                             'read_from', CASE WHEN e.id IS NOT NULL THEN 'vehicle_events.metadata.body_style' ELSE 'vehicles.body_style' END),
          'Mecum catalogues this lot under Road Art (memorabilia, signs, engines, displays), not as a vehicle'
-    FROM public.vehicles v
+    FROM r v
     LEFT JOIN LATERAL (SELECT ev.id, ev.source_url FROM public.vehicle_events ev
                         WHERE ev.vehicle_id = v.id AND ev.source_platform = 'mecum' AND ev.metadata ->> 'body_style' = 'Road Art'
                         ORDER BY ev.id LIMIT 1) e ON true
-   WHERE v.id > p_lo AND v.id <= p_hi AND v.auction_source = 'mecum' AND v.listing_kind = 'vehicle'
-     AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
+   WHERE v.auction_source = 'mecum' AND v.listing_kind = 'vehicle'
      AND (v.body_style = 'Road Art' OR e.id IS NOT NULL)
      AND (v.vin IS NULL OR length(btrim(v.vin)) <> 17)
   UNION ALL
@@ -141,10 +147,9 @@ LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $fn$
          jsonb_build_object('type', 'listing', 'ref', coalesce(v.listing_url, v.discovery_url, 'vehicles/' || v.id),
                             'finding', 'the stored value is the dealer''s stock number (three letters and three to five digits), not a chassis number: a ' || v.year || ' vehicle carries a 17-character VIN'),
          'classiccars.com dealer stock number was read into vin; the VIN is unknown'
-    FROM public.vehicles v
-   WHERE v.id > p_lo AND v.id <= p_hi AND v.auction_source = 'classiccars' AND v.year >= 1981
+    FROM r v
+   WHERE v.auction_source = 'classiccars' AND v.year >= 1981
      AND v.vin ~ '^(0{5,})?[A-Z]{3}-?[0-9]{3,5}$'
-     AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
   UNION ALL
   -- jamesedition.com: the stored page is the marketplace landing page or its not-found page, so the amount is not this listing's
   SELECT v.id, 'jamesedition_landing_page_amount', 'correct_vehicle_sale_provenance_batch',
@@ -153,12 +158,10 @@ LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $fn$
          jsonb_build_object('type', 'stored_page_title', 'ref', coalesce(v.discovery_url, v.listing_url), 'title', v.title,
                             'finding', 'the page stored for this listing is the marketplace landing or not-found page; no amount on it belongs to this listing'),
          'jamesedition.com amount was read from the landing page, not the listing; the price is unknown'
-    FROM public.vehicles v
-   WHERE v.id > p_lo AND v.id <= p_hi
-     AND coalesce(v.discovery_url, v.listing_url) ~ '^https?://(www\.)?jamesedition\.com/'
+    FROM r v
+   WHERE coalesce(v.discovery_url, v.listing_url) ~ '^https?://(www\.)?jamesedition\.com/'
      AND v.title ~ '^(The World''s\s+Luxury Marketplace|Hmm, we can.t find that page\.?)$'
      AND (v.sale_price IS NOT NULL OR v.asking_price IS NOT NULL)
-     AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
   UNION ALL
   -- listing words at the end of the model, and the make repeated at its start
   SELECT v.id, 'model_listing_noise', 'correct_vehicle_sale_provenance_batch',
@@ -166,11 +169,10 @@ LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $fn$
          jsonb_build_object('type', 'rule', 'ref', 'vehicle_model_strip_listing_noise+vehicle_model_strip_repeated_make',
                             'url', coalesce(v.discovery_url, v.listing_url), 'model_as_written', v.model),
          'the model text held listing words or a second copy of the make; the model itself is unchanged'
-    FROM public.vehicles v
+    FROM r v
     CROSS JOIN LATERAL (SELECT coalesce(public.vehicle_model_strip_listing_noise(v.model), v.model) AS m1) a
     CROSS JOIN LATERAL (SELECT coalesce(public.vehicle_model_strip_repeated_make(v.make, a.m1), a.m1) AS fixed) f
-   WHERE v.id > p_lo AND v.id <= p_hi AND v.listing_kind = 'vehicle' AND v.model IS NOT NULL
-     AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
+   WHERE v.listing_kind = 'vehicle' AND v.model IS NOT NULL
      AND (v.model ~* '(mile(s|age)?\M|\mmi\M|\$|for sale|no reserve|owner|http|\msold\M|[\r\n])'
           OR lower(left(v.model, length(v.make) + 1)) = lower(v.make) || ' ')
      AND f.fixed IS DISTINCT FROM v.model
@@ -185,13 +187,12 @@ LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $fn$
               THEN jsonb_build_object('make', jsonb_build_object('value', s.make, 'expected', v.make)) ELSE '{}'::jsonb END,
          jsonb_build_object('type', 'url_slug', 'ref', u.url, 'slug', u.slug),
          'erclassics.com URL names the car (make, model words, year); the stored row had dropped part of it'
-    FROM public.vehicles v
+    FROM r v
     CROSS JOIN LATERAL (SELECT coalesce(v.listing_url, v.discovery_url) AS url) x
     CROSS JOIN LATERAL (SELECT x.url, (regexp_match(x.url, '^https?://www\.erclassics\.com/([a-z0-9-]+?)-((?:18|19|20)[0-9]{2})-[a-z]?[0-9]+/?$')) AS m) r
     CROSS JOIN LATERAL (SELECT r.url, replace(r.m[1], '-', ' ') AS slug, r.m[2]::integer AS yr) u
     CROSS JOIN LATERAL (SELECT k.make, btrim(substr(u.slug, k.consumed + 1)) AS rest FROM public.vehicle_text_make_prefix(u.slug) k) s
-   WHERE v.id > p_lo AND v.id <= p_hi AND x.url LIKE 'https://www.erclassics.com/%'
-     AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
+   WHERE x.url LIKE 'https://www.erclassics.com/%'
      AND (nullif(btrim(v.model), '') IS NULL OR v.year IS NULL OR nullif(btrim(v.make), '') IS NULL)
      AND (v.year IS NULL OR v.year = u.yr)
      AND (nullif(btrim(v.make), '') IS NULL OR lower(replace(s.make, '-', ' ')) LIKE lower(replace(v.make, '-', ' ')) || '%'
@@ -206,13 +207,12 @@ LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $fn$
                      CASE WHEN t.rest = lower(t.rest) THEN public.vehicle_slug_text_case(s.rest) ELSE s.rest END, 'expected', v.model)) ELSE '{}'::jsonb END,
          jsonb_build_object('type', 'listing_title_in_url', 'ref', v.discovery_url, 'title', t.title),
          'jamesedition.com listing title kept with the URL names year, make and model; the stored row had none'
-    FROM public.vehicles v
+    FROM r v
     CROSS JOIN LATERAL (SELECT regexp_replace(btrim(substring(v.discovery_url FROM ' "(.+)"$'), ' \"'), '\s+', ' ', 'g') AS title) q
     CROSS JOIN LATERAL (SELECT q.title, (substring(q.title FROM '^((?:19|20)[0-9]{2}) '))::integer AS yr, substr(q.title, 6) AS rest) t
     CROSS JOIN LATERAL (SELECT k.make, btrim(substr(t.rest, k.consumed + 1)) AS rest FROM public.vehicle_text_make_prefix(t.rest) k) s
-   WHERE v.id > p_lo AND v.id <= p_hi AND v.discovery_url ~ '^https?://(www\.)?jamesedition\.com/.* ".+"$'
+   WHERE v.discovery_url ~ '^https?://(www\.)?jamesedition\.com/.* ".+"$'
      AND v.year IS NULL AND t.yr IS NOT NULL
-     AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
      AND (nullif(btrim(v.make), '') IS NULL OR EXISTS (SELECT 1 FROM public.vehicle_text_make_prefix(v.make) k2 WHERE k2.make = s.make))
   UNION ALL
   -- a "Volvo 1800" (or "1800's") headline read as the model year 1800
@@ -222,11 +222,23 @@ LANGUAGE sql STABLE SET search_path TO 'public', 'pg_temp' AS $fn$
                             'title', coalesce(v.listing_title, v.title),
                             'finding', '1800 in the headline is the model name or a century, not a model year; the year is unknown'),
          'the year 1800 was read from a model name or a century in the headline; the year is unknown'
-    FROM public.vehicles v
-   WHERE v.id > p_lo AND v.id <= p_hi AND v.year = 1800
+    FROM r v
+   WHERE v.year = 1800
      AND coalesce(v.listing_title, v.title, '') || ' ' || coalesce(v.discovery_url, '') ~ '1800'
-     AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
 $fn$;
+
+-- the sweep and the tick on a 20-second beat. Measured on the first minutes of 20261213053900 (2026-12-13 04:24 UTC):
+-- a 20,000-row sweep took 24 s, then hit its 50 s timeout (each rule scanned the range again), and the tick applied
+-- about 34 rows in its 8 s. The rules now share one scan, the sweep takes 10,000 rows a call, and both run three
+-- times a minute.
+DO $cron$
+BEGIN
+  PERFORM cron.unschedule(jobid) FROM cron.job WHERE jobname IN ('vehicle-parse-repair-sweep', 'vehicle-parse-repair');
+  PERFORM cron.schedule('vehicle-parse-repair-sweep', '20 seconds',
+    $job$SET client_min_messages = error; SET statement_timeout = '45s'; SET lock_timeout = '2s'; SELECT public.vehicle_parse_repair_sweep(10000);$job$);
+  PERFORM cron.schedule('vehicle-parse-repair', '20 seconds',
+    $job$SET client_min_messages = error; SET statement_timeout = '30s'; SET lock_timeout = '2s'; SELECT public.vehicle_parse_repair_tick(100) WHERE NOT public.auction_close_yield('vehicle-parse-repair');$job$);
+END $cron$;
 
 COMMIT;
 

@@ -138,5 +138,13 @@ BEGIN
     RAISE EXCEPTION 'insert hook: %', (SELECT jsonb_agg(to_jsonb(v)) FROM public.vehicles v WHERE id::text LIKE '%f_');
   END IF;
   IF public.vehicle_parse_repair_rules_version() <> '20261213061100' THEN RAISE EXCEPTION 'rules version not bumped'; END IF;
+  IF (SELECT count(*) FROM cron.job WHERE jobname IN ('vehicle-parse-repair', 'vehicle-parse-repair-sweep')
+        AND schedule = '20 seconds' AND command LIKE 'SET client_min_messages = error;%') <> 2 THEN
+    RAISE EXCEPTION 'crons not on the 20-second beat: %', (SELECT jsonb_agg(to_jsonb(j)) FROM cron.job j);
+  END IF;
+  -- the first rules still hold on the shared scan
+  UPDATE public.vehicles SET auction_source = 'mecum', body_style = 'Road Art' WHERE id = '00000000-0000-0000-0000-000000000003';
+  IF (SELECT c.repair FROM public.vehicle_parse_repair_candidates('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000003') c)
+     <> 'mecum_road_art_not_a_vehicle' THEN RAISE EXCEPTION 'road art rule lost on the shared scan'; END IF;
 END $t$;
 SELECT 'test_vehicle_parse_repair_identity: ok' AS result;
