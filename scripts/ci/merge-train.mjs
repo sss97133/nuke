@@ -198,17 +198,27 @@ async function waitForDeploy(sha) {
 
 // A grant or policy change can deploy green and still break the public site (2026-10-19, #2293): wait for the
 // Logged-out live check that the deploy's completion starts, and treat its failure like a red deploy.
-async function waitForLoggedOut(afterIso, event = 'workflow_run') {
-  const deadline = Date.now() + 25 * 60e3;
-  while (Date.now() < deadline) {
-    const runs = JSON.parse(gh('run', 'list', '--workflow', 'logged-out-live.yml', '--limit', '10',
-      '--json', 'databaseId,event,status,conclusion,createdAt'));
-    const r = runs.filter((x) => x.event === event && x.createdAt >= afterIso && x.conclusion !== 'cancelled')
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+// The workflow keeps one pending run and cancels it when a newer one arrives, so the run that answers is often not the
+// one that was started: any event counts. 2026-12-13: the retry the train dispatched (49059839888) was cancelled by the
+// next deploy's run (49060266070), which passed 6 min later; only workflow_dispatch was accepted and the train halted.
+export function pickLoggedOut(runs, afterIso) {
+  const live = runs.filter((x) => x.createdAt >= afterIso && x.conclusion !== 'cancelled')
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return live.find((x) => x.status === 'completed') ?? live[0] ?? null;
+}
+
+// 25 min without a run, or with one in progress; a run waiting for a shared runner is not failing, up to 2 h.
+async function waitForLoggedOut(afterIso) {
+  const hardStop = Date.now() + 2 * 36e5;
+  let deadline = Date.now() + 25 * 60e3;
+  while (Date.now() < Math.min(deadline, hardStop)) {
+    const r = pickLoggedOut(JSON.parse(gh('run', 'list', '--workflow', 'logged-out-live.yml', '--branch', 'main', '--limit', '40',
+      '--json', 'databaseId,status,conclusion,createdAt')), afterIso);
     if (r && r.status === 'completed') return { ok: r.conclusion === 'success', run: r.databaseId, conclusion: r.conclusion };
+    if (r && r.status !== 'in_progress') deadline = Date.now() + 25 * 60e3;
     await sleep(30e3);
   }
-  return { ok: false, conclusion: 'timeout 25 min' };
+  return { ok: false, conclusion: Date.now() >= hardStop ? 'still queued after 2 h' : 'timeout 25 min' };
 }
 
 function label(n, name, comment) {
@@ -254,7 +264,7 @@ async function main() {
         const after = new Date(Date.parse(last.at) - 90e3).toISOString();
         let l = await waitForLoggedOut(after);
         // One slow request answers 504 now and then (2026-12-02 09:28Z; the next run passed): run it once more first.
-        if (!l.ok) { const again = new Date().toISOString(); gh('workflow', 'run', 'logged-out-live.yml'); await sleep(10e3); l = await waitForLoggedOut(again, 'workflow_dispatch'); }
+        if (!l.ok) { const again = new Date().toISOString(); gh('workflow', 'run', 'logged-out-live.yml'); await sleep(10e3); l = await waitForLoggedOut(again); }
         log({ batch: prsIn, logged_out: l });
         if (!l.ok) d = { ...l, pr: batch.at(-1).n, sha: batch.at(-1).sha, conclusion: 'logged-out live check ' + l.conclusion + ' twice' };
       }

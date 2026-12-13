@@ -19,7 +19,10 @@ export const isShortRange = (r: MarketRange) => r === '1w' || r === '1m' || r ==
 
 /** [day, sales, dollars, pace sales/day, pace $/day]; a settling day carries counts and no pace. */
 export type PacePoint = { day: string; n: number; usd: number; paceN: number | null; paceUsd: number | null };
+type HouseCount = { house: string; recent: number; base: number };
+type PaceSample = { allSources: number; byHouse: HouseCount[] };
 export type PaceRange = {
+  n30Start: number | null; n30End: number | null; sample: PaceSample | null;
   start: string; end: string; paceNStart: number | null; paceNEnd: number | null;
   paceUsdStart: number | null; paceUsdEnd: number | null; changeN: number | null; changeUsd: number | null;
   sold: number; usd: number; enough: boolean;
@@ -32,6 +35,17 @@ export type PaceSeries = {
 const num = (x: unknown): number | null => (typeof x === 'number' && Number.isFinite(x) ? x
   : typeof x === 'string' && x.trim() !== '' && Number.isFinite(Number(x)) ? Number(x) : null);
 const str = (x: unknown): string | null => (typeof x === 'string' && x ? x : null);
+
+function sampleOf(raw: unknown, end: unknown): PaceSample | null {
+  const s = raw as Record<string, unknown> | null;
+  if (!s || s.through !== end || !Array.isArray(s.by_house) || !Number.isSafeInteger(s.all_sources)) return null;
+  const byHouse: HouseCount[] = [];
+  for (const row of s.by_house) {
+    if (!str(row?.house) || !Number.isSafeInteger(row.recent) || !Number.isSafeInteger(row.base)) return null;
+    byHouse.push(row);
+  }
+  return { allSources: s.all_sources as number, byHouse };
+}
 
 function points(raw: unknown): PacePoint[] {
   if (!Array.isArray(raw)) return [];
@@ -51,6 +65,7 @@ export function parsePaceSeries(value: unknown): PaceSeries | null {
     const r = rr[key];
     if (!r || typeof r !== 'object' || !str(r.start)) continue;
     ranges[key] = {
+      n30Start: num(r.n30_start), n30End: num(r.n30_end), sample: sampleOf(r.sample, r.end),
       start: str(r.start)!, end: str(r.end) ?? str(r.start)!,
       paceNStart: num(r.pace_n_start), paceNEnd: num(r.pace_n_end),
       paceUsdStart: num(r.pace_usd_start), paceUsdEnd: num(r.pace_usd_end),
@@ -86,8 +101,8 @@ export function useMarketPace(brand: string | null, familyKey: string | null) {
     readPaceSeries(brand, familyKey).then((data) => { if (live) setState({ key, data, done: true }); });
     return () => { live = false; };
   }, [brand, familyKey, key]);
-  // Keep the last line on screen while the next scope reads, so the chart does not jump.
-  return { data: state.data, loading: state.key !== key };
+  // Never label a previous scope with the newly selected make or family.
+  return { data: state.key === key ? state.data : null, loading: state.key !== key };
 }
 
 /** The points a range draws: daily up to a year, weekly beyond; settling days included (shaded), before the start not. */
@@ -109,6 +124,30 @@ const dayLabel = (d: string, withYear = false) => {
   const t = new Date(`${d}T00:00:00Z`);
   return t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
 };
+
+function PaceContext({ r, range, days }: { r: PaceRange; range: MarketRange; days: number }) {
+  if (r.n30End == null) return null;
+  const { sample } = r;
+  const compare = range !== 'all' && r.n30Start != null;
+  return (
+    <details className="market-line__sample">
+      <summary>{r.n30End.toLocaleString('en-US')} {sample
+        ? `of ${sample.allSources.toLocaleString('en-US')} priced sales`
+        : 'measured sales'} · {days} days</summary>
+      <strong>Latest {days}-day average through {dayLabel(r.end, true)}</strong>
+      {sample ? <>
+        <div>Measured auction houses out of dated, priced vehicle records on this Nuke market chart. Total market share unknown.</div>
+        {compare && <div>Compared with {r.n30Start!.toLocaleString('en-US')} measured sales in the {days} days through {dayLabel(r.start, true)}</div>}
+        <table aria-label="Measured sales by house">
+          <thead><tr><th>House</th>{compare && <th>Earlier</th>}<th>Latest</th></tr></thead>
+          <tbody>{sample.byHouse.map((h) => <tr key={h.house}>
+            <th scope="row">{h.house}</th>{compare && <td>{h.base.toLocaleString('en-US')}</td>}<td>{h.recent.toLocaleString('en-US')}</td>
+          </tr>)}</tbody>
+        </table>
+      </> : <div>Wider sample unavailable</div>}
+    </details>
+  );
+}
 
 const GAP = 6;
 /** Plot heights: a phone keeps the map in reach under the line. */
@@ -223,6 +262,7 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
           </div>
         </div>
       </div>
+      {r && data && <PaceContext r={r} range={range} days={data.windowDays} />}
       <div ref={boxRef} className="market-line__plot" tabIndex={0} role="img"
         aria-label={`${scopeLabel}: ${paceText(latest, measure)}${change != null && r?.enough ? `, ${changeText(change)} over ${range.toUpperCase()}` : ''}. Arrow keys read each day.`}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}

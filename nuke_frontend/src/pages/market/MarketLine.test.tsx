@@ -98,6 +98,25 @@ describe('MarketLine', () => {
     expect(container.textContent).toContain('settling: lots ended and not all landed');
   });
 
+  it('keeps the sample scoped to the latest average, even for zero venues and sparse comparisons', async () => {
+    const sample = { through: '2026-12-03', all_sources: 4100, by_house: [
+      { house: 'A', recent: 3696, base: 2900 }, { house: 'B', recent: 0, base: 100 },
+    ] };
+    const ranges = { '1y': { ...raw.ranges['1y'], sample, enough: false } };
+    rpc.mockResolvedValue({ data: { ...raw, ranges } });
+    await show(<MarketLine brand="A" familyKey={null} scopeLabel="A" range="1y" onRange={() => {}} />);
+    expect(container.querySelector('summary')?.textContent).toBe('3,696 of 4,100 priced sales · 30 days');
+    expect(container.textContent).toContain('too few to tell');
+    expect(container.textContent).toContain('Total market share unknown');
+    expect(container.querySelector('tbody tr:last-child td:last-child')?.textContent).toBe('0');
+    expect(container.querySelector('details')?.textContent).toContain('3,000 measured sales');
+    expect(parsePaceSeries({ ranges: { '1y': { ...ranges['1y'], end: '2026-12-01' } } })?.ranges['1y']?.sample).toBeNull();
+    rpc.mockReturnValue(new Promise(() => {}));
+    await show(<MarketLine brand="B" familyKey={null} scopeLabel="B" range="1y" onRange={() => {}} />);
+    expect(container.textContent).not.toContain('3,696');
+    expect(container.textContent).not.toContain('123 sales/day');
+  });
+
   it('renders nothing when the reader fails', async () => {
     rpc.mockResolvedValue({ data: null, error: { message: 'x' } });
     await show(<MarketLine brand="Nobody" familyKey={null} scopeLabel="Nobody" range="1y" onRange={() => {}} />);

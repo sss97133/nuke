@@ -27,6 +27,8 @@ struct ProviderProductivity: Decodable, Equatable {
         let specsReportedPerformed: Int?
         /// nil when the subject is a technician record with no account (the reader sends null).
         let imageEvidence: Int?
+        let vehiclesDocumented: Int?
+        let linkedPhotoSessions: Int?
         let completionsAccepted: Int?
         var id: String { day }
 
@@ -42,6 +44,8 @@ struct ProviderProductivity: Decodable, Equatable {
             operationsCompleted = try? c.decode(Int.self, forKey: JobCodingKey("operations_completed"))
             specsReportedPerformed = try? c.decode(Int.self, forKey: JobCodingKey("specs_reported_performed"))
             imageEvidence = try? c.decode(Int.self, forKey: JobCodingKey("image_evidence"))
+            vehiclesDocumented = try? c.decode(Int.self, forKey: JobCodingKey("vehicles_documented"))
+            linkedPhotoSessions = try? c.decode(Int.self, forKey: JobCodingKey("linked_photo_sessions"))
             completionsAccepted = try? c.decode(Int.self, forKey: JobCodingKey("completions_accepted"))
         }
     }

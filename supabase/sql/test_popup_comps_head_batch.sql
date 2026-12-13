@@ -402,6 +402,31 @@ BEGIN
   IF fails > 0 THEN RAISE EXCEPTION 'popup_comps_head: % failure(s)', fails; END IF;
 END $$;
 
+-- The gated-feed version and the same cases before/after batching member lookups.
+CREATE VIEW public.vehicle_valuation_feed AS
+  SELECT NULL::uuid vehicle_id, NULL::numeric nuke_estimate, NULL::numeric nuke_estimate_low,
+    NULL::numeric nuke_estimate_high, NULL::text estimate_model, NULL::numeric nuke_estimate_confidence,
+    NULL::text deal_gate_reason, NULL::numeric deal_score, NULL::text deal_score_label WHERE false;
+GRANT SELECT ON public.vehicle_valuation_feed TO anon;
+\ir ../migrations/20261202163000_popup_scores_from_gated_feed.sql
+SET ROLE anon;
+CREATE TEMP TABLE pre_batch AS
+  SELECT c, public.popup_vehicle_intel(pg_temp.uid(c,0)) AS doc FROM pg_temp.cases;
+RESET ROLE;
+\ir ../migrations/20261213051235_popup_member_batch.sql
+\ir ../migrations/20261213051235_popup_member_batch.sql
+SET ROLE anon;
+DO $$
+BEGIN
+  ASSERT (SELECT count(*) FROM pg_temp.pre_batch) = 7;
+  ASSERT NOT EXISTS (
+    SELECT FROM pg_temp.pre_batch b JOIN pg_temp.after a USING (c)
+    WHERE b.doc->'recent_comps' IS DISTINCT FROM a.doc->'recent_comps'
+       OR b.doc IS DISTINCT FROM public.popup_vehicle_intel(pg_temp.uid(b.c,0))
+  ), 'A comparable or the visible popup changed';
+END $$;
+RESET ROLE;
+
 -- The guard refuses a body it does not know.
 CREATE OR REPLACE FUNCTION public.popup_vehicle_intel(p_vehicle_id uuid) RETURNS jsonb LANGUAGE sql STABLE
   AS $$ SELECT '{}'::jsonb $$;

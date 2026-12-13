@@ -8,7 +8,7 @@
  *             ingest-observation via writeObservation (listing)  -> the observation, gap-fill
  *             vehicle_events listing episode by key              -> what the listings readers show
  *           A listing whose identity is incomplete, or that ingest rejects, is kept as an unresolved observation.
- *   revisit the oldest-checked live listings: gone (404) or past its end date -> `ended` (never a sale); a changed price is logged.
+ *   revisit the oldest-checked live listings: gone (404) or past its end date -> `ended` (never a sale); only a comparable fixed seller price change is logged.
  *
  * Every write result is read: a failed write is an error in the run's report and a non-2xx answer.
  */
@@ -21,7 +21,7 @@ import { recordRevision } from "../_shared/revision.ts";
 import { htmlToText } from "../_shared/htmlToText.ts";
 import { endedRow } from "../poll-listing-feeds/removal.ts";
 import { aspectFilterFor, BrowseClient, ItemGone, QuotaExceeded, yearAspect } from "./browseApi.ts";
-import { CLASS_RANK, classifySeller, currentEpisodePrice, type IdentityClaim, linkVin, listingKey, TIERS, toLanding, type SellerClass } from "./browseMap.ts";
+import { CLASS_RANK, classifySeller, currentEpisodePrice, type EbayItem, type IdentityClaim, linkVin, listingKey, originalPrice, TIERS, toLanding, type SellerClass } from "./browseMap.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { landPlace, newPlaceCtx } from "./browsePlace.ts";
 import { deletedLookup, handleHashes, type Lookup, tombstoneItem } from "./deletedMembers.ts";
@@ -48,6 +48,7 @@ export interface Report {
   by_class: Record<string, number>; landed: number; blips: number; rejected: number; ingest_created: number; ingest_matched: number; linked_by_vin?: number; vin_conflicts?: number;
   places?: Record<string, number>;
   from_held?: number;
+  rotated?: number;  // acknowledged scheduling-only updates, never a quote or a removal
   errors: string[];
 }
 export const emptyReport = (action: string): Report => ({
@@ -109,14 +110,16 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
   if (!opts.snapshotId) {
     const body = JSON.stringify(raw);
     const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body)))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const handles = await handleHashes(body);   // the members the body names, by hash: a later deletion request finds it without reading it
+    // Hash member handles so a later deletion request can find the body without reading it.
+    const handles = await handleHashes(body);
     const snap = await supabase.from("listing_page_snapshots").insert({
       platform: PLATFORM, listing_url: landing.url, fetched_at: now, fetch_method: "ebay_browse_getItem", http_status: 200, success: true,
       html: body, html_sha256: sha, content_length: body.length, metadata: { api: "buy/browse/v1/item", marketplace: raw.listingMarketplaceId ?? null, caller: "extract-ebay-motors",
         member_handles_sha256: handles.member, seller_handles_sha256: handles.seller },
     }).select("id").maybeSingle();
     snapshotId = snap.data?.id ?? null;
-    if (snap.error && String(snap.error.code) !== "23505") mustWrite(`snapshot ${landing.listingKey}`, snap);
+    const snapshotError = String(snap.error?.code) === "23505" ? null : snap.error;
+    mustWrite(`snapshot ${landing.listingKey}`, { error: snapshotError });
   }
 
   // 2. the vehicle, through ingest (identity gate, VIN/URL duplicate matching, photos)
@@ -196,7 +199,7 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
         ...(opts.extra ? { page: opts.extra } : {}), observation_id: obs.observationId, snapshot_id: snapshotId, source_observed_at: now, last_checked_at: now },
     }, { preserveEventStatus: true, sourceObservedAt: now });
     if (ev.action === "error") rep.errors.push(`listing event ${landing.listingKey}: ${ev.error}`);
-    if (!raw.buyingOptions?.includes("AUCTION") && landing.price.amount != null && landing.price.kind === "buy_it_now") {
+    if ((ev.action === "inserted" || ev.action === "updated") && !raw.buyingOptions?.includes("AUCTION") && landing.price.amount != null && landing.price.kind === "buy_it_now") {
       softWrite(`price log ${landing.listingKey}`, await supabase.from("vehicle_price_history").insert({
         vehicle_id: vehicleId, price_type: "asking", value: landing.price.amount, source: PLATFORM, as_of: now, confidence: 70,
         proof_type: "listing", proof_url: landing.url, notes: `ebay item ${landing.listingKey}`,
@@ -367,9 +370,53 @@ export async function sweep(supabase: any, client: BrowseClient, o: SweepOptions
   return rep;
 }
 
+function fixedFormat(options: unknown): boolean {
+  return Array.isArray(options) && options.includes("FIXED_PRICE")
+    && options.every(x => x === "FIXED_PRICE" || x === "BEST_OFFER");
+}
+
+/** A missing original or a change of denomination establishes a baseline, never a reduction. */
+function revisitQuote(row: any, raw: EbayItem) {
+  const price = raw.price;
+  if (!fixedFormat(raw.buyingOptions) || raw.currentBidPrice != null || (raw.bidCount ?? 0) !== 0) return null;
+  const amount = currentEpisodePrice(raw);
+  if (price?.currency !== "USD" || amount == null || !/^\d+(?:\.\d+)?$/.test(price.value ?? "")) return null;
+  const own = originalPrice(raw);
+  if ((price.convertedFromCurrency != null || price.convertedFromValue != null)
+    && (!own.converted || own.currency === price.currency || !/^[A-Z]{3}$/.test(own.currency ?? "") || own.amount == null
+      || !/^\d+(?:\.\d+)?$/.test(price.convertedFromValue ?? ""))) return null;
+
+  const meta = row.metadata ?? {};
+  const previous = meta.price_original ?? meta.page?.price_original;
+  const before = Number(previous == null ? row.current_price : previous.amount);
+  const currency = previous == null ? (meta.currency ?? row.currency_code) : previous.currency;
+  const comparable = (row.currency_code ?? meta.currency) === "USD" && (meta.currency ?? "USD") === "USD"
+    && fixedFormat(meta.buying_options) && meta.price_kind === "buy_it_now"
+    && meta.current_bid == null && (row.bid_count ?? 0) === 0 && (meta.bid_count ?? 0) === 0 && !meta.auction_observation_id
+    && Number(row.current_price) > 0 && Number.isFinite(before) && before > 0
+    && (own.converted ? previous?.converted === true : before === Number(row.current_price))
+    && currency === own.currency;
+  return { amount, own, before, comparable, moved: comparable && before !== own.amount };
+}
+
+/** Bind even a 404 to the item we asked for. Ignore www, a title slug and tracking parameters. */
+function matchesItemUrl(source: string, key: string, item: string): boolean {
+  const url = new URL(source);
+  if (url.username || url.password || url.protocol !== "https:" || !["www.ebay.com", "ebay.com", "m.ebay.com"].includes(url.host)
+    || url.pathname.match(/^\/itm\/(?:[^/]+\/)?(\d+)\/?$/)?.[1] !== key) return false;
+  return url.searchParams.getAll("var").every(v => v === item.split("|")[2]);
+}
+
+function revisitKey(row: any): string | null {
+  const key = String(row.source_listing_id);
+  const item = row.metadata?.item_id ?? `v1|${key}|0`;
+  return /^v1\|\d+\|\d+$/.test(item) && item.split("|")[1] === key && matchesItemUrl(row.source_url, key, item) ? item : null;
+}
+
 /** Daily pass over live listings: oldest-checked first. */
 export async function revisit(supabase: any, client: BrowseClient, o: { max?: number; concurrency?: number } = {}): Promise<Report> {
   const rep = emptyReport("revisit");
+  rep.rotated = 0;
   const max = o.max ?? 150;
   try {
     const q = await client.remainingToday();
@@ -377,39 +424,90 @@ export async function revisit(supabase: any, client: BrowseClient, o: { max?: nu
     const limit = Math.min(max, q ? q.remaining - 5 : 40);
     if (limit < 1) { rep.stopped = "quota"; return rep; }
     const live = mustWrite("live listings read", await supabase.from("vehicle_events")
-      .select("id,vehicle_id,source_listing_id,source_url,current_price,metadata")
-      .eq("source_platform", PLATFORM).eq("event_type", "listing").neq("event_status", "ended")
+      .select("id,vehicle_id,source_listing_id,source_url,current_price,currency_code,bid_count,metadata,updated_at,vehicle_event_metadata_digest")
+      .eq("source_platform", PLATFORM).eq("event_type", "listing").eq("event_status", "active")
+      .is("sold_at", null).is("ended_at", null)
       .order("updated_at", { ascending: true }).limit(limit));
-    const now = new Date().toISOString();
     await pool(live.data ?? [], o.concurrency ?? 3, async (row: any) => {
       const key = String(row.source_listing_id);
-      const itemId = row.metadata?.item_id || `v1|${key}|0`;
       try {
-        let raw: any = null, gone = false;
-        try { raw = await client.getItem(itemId); } catch (e) { if (e instanceof ItemGone) gone = true; else throw e; }
-        const pastEnd = raw?.itemEndDate && Date.parse(raw.itemEndDate) < Date.now();
-        if (gone || pastEnd) {
+        const itemId = revisitKey(row);
+        if (!itemId || !row.vehicle_id) throw new Error("unbound eBay item");
+        const now = new Date().toISOString();
+        const meta = row.metadata ?? {};
+        if ([meta.last_checked_at, meta.source_observed_at, meta.source_read_at].some(t => t != null && !(Date.parse(t) < Date.parse(now)))) return;
+        const policy = { sourceObservedAt: now, compactMetadataCas: true, expectedListing: {
+          id: row.id, updatedAt: row.updated_at, currentPrice: row.current_price,
+          currency: row.currency_code, bidCount: row.bid_count, digest: row.vehicle_event_metadata_digest,
+        } };
+        let raw: EbayItem | null = null;
+        try {
+          raw = await client.getItem(itemId);
+          if (!raw) throw new Error("empty item response");
+        } catch (e) {
+          if (!(e instanceof ItemGone) || e.itemId !== itemId) throw e;
+        }
+        if (raw !== null && (raw.itemId !== itemId || listingKey(raw) !== key
+          || (raw.itemWebUrl != null && !matchesItemUrl(raw.itemWebUrl, key, itemId)))) throw new Error("item response mismatch");
+        if (raw?.itemEndDate != null && !Number.isFinite(Date.parse(raw.itemEndDate))) throw new Error("invalid item end");
+        if (raw === null || (raw.itemEndDate && Date.parse(raw.itemEndDate) <= Date.now())) {
           const patch = endedRow({ vehicle_id: row.vehicle_id, source_listing_id: key, source_url: row.source_url },
-            { status: gone ? 404 : 200, observed_at: now, snapshot_id: null });
-          const w = await writeVehicleEventByKey(supabase, { ...patch, source_platform: PLATFORM }, { sourceObservedAt: now });
-          if (w.action === "error") rep.errors.push(`ended ${key}: ${w.error}`); else rep.landed++;
+            { status: raw === null ? 404 : 200, observed_at: now, snapshot_id: null });
+          const w = await writeVehicleEventByKey(supabase, { ...patch, source_platform: PLATFORM }, policy);
+          if (w.action === "error") rep.errors.push(`ended ${key}: ${w.error}`);
+          else if (w.action === "updated") rep.landed++;
           return;
         }
-        const price = Number(raw?.buyingOptions?.includes("AUCTION") ? raw?.currentBidPrice?.value : raw?.price?.value);
-        const changed = Number.isFinite(price) && price > 0 && Number(row.current_price) !== price;
-        const w = await writeVehicleEventByKey(supabase, {
-          vehicle_id: row.vehicle_id, source_platform: PLATFORM, source_listing_id: key, source_url: row.source_url, event_type: "listing", updated_at: now,
-          ...(changed ? { current_price: price } : {}),
-          metadata: { last_checked_at: now, ...(changed ? { price_changed_at: now, price_before: row.current_price ?? null } : {}), bid_count: raw?.bidCount ?? null },
-        }, { preserveEventStatus: true, sourceObservedAt: now });
-        if (w.action === "error") rep.errors.push(`revisit ${key}: ${w.error}`);
-        if (changed) {
-          softWrite(`price log ${key}`, await supabase.from("vehicle_price_history").insert({
-            vehicle_id: row.vehicle_id, price_type: "asking", value: price, source: PLATFORM, as_of: now, confidence: 70,
-            proof_type: "listing", proof_url: row.source_url, notes: `ebay item ${key} revisit`,
-          }), rep.errors);
-          rep.ingest_matched++;   // counts price changes in the report
+        const base = { vehicle_id: row.vehicle_id, source_platform: PLATFORM, source_listing_id: key,
+          source_url: row.source_url, event_type: "listing", updated_at: now };
+        const pastSchedule = !raw.itemEndDate && meta.listing_ends_at && Date.parse(meta.listing_ends_at) <= Date.now();
+        if (pastSchedule) rep.errors.push(`${key}: scheduled end passed without a new end`);
+        const auction = Array.isArray(raw.buyingOptions) && raw.buyingOptions.includes("AUCTION");
+        if (!pastSchedule && auction && fixedFormat(meta.buying_options) && meta.price_kind === "buy_it_now" && !meta.auction_observation_id) {
+          // A confirmed switch invalidates the former ask. The auction writer alone admits bids.
+          const w = await writeVehicleEventByKey(supabase, {
+            ...base, current_price: null,
+            metadata: { price_kind: "unknown", buying_options: raw.buyingOptions, price_snapshot_id: null,
+              price_original: null, last_seen_snapshot_id: null, price_changed_at: null, price_before: null, price_original_before: null },
+          }, policy);
+          if (w.action === "error") rep.errors.push(`auction ${key}: ${w.error}`);
+          return;
         }
+        const quote = pastSchedule || auction ? null : revisitQuote(row, raw);
+        if (!quote) {
+          // Oldest updated_at goes first. A bound response without an admissible ask must
+          // yield its turn without advancing the board's witness clocks or any bid proof.
+          const w = await writeVehicleEventByKey(supabase, base, {
+            ...policy, expectedListing: { ...policy.expectedListing, attemptOnly: true },
+          });
+          if (w.action === "error") rep.errors.push(`rotate ${key}: ${w.error}`);
+          else if (w.action === "updated" && w.id === row.id) rep.rotated = (rep.rotated ?? 0) + 1;
+          return;
+        }
+        const { amount, own, before, comparable, moved } = quote;
+        const w = await writeVehicleEventByKey(supabase, {
+          ...base, current_price: amount, currency_code: "USD", bid_count: null,
+          metadata: {
+            last_checked_at: now, source_observed_at: now, item_id: itemId, buying_options: raw.buyingOptions,
+            price_kind: "buy_it_now", currency: "USD", price_original: own,
+            ...(amount !== Number(row.current_price) || moved || !comparable ? { price_snapshot_id: null } : {}),
+            last_checked_via: "ebay_browse_getItem", last_seen_snapshot_id: null, bid_count: null,
+            ...(!comparable ? { price_changed_at: null, price_before: null, price_original_before: null } : {}),
+            ...(String(meta.capture_kind).startsWith("auction_") ? { capture_kind: null, clock: null, source_read_at: null,
+              source_bid_at: null, item_end_date: null } : {}),
+            current_bid: null, current_bid_kind: null, buy_it_now: null, auction_observation_id: null, auction_snapshot_id: null,
+            ...(raw.itemEndDate ? { listing_ends_at: raw.itemEndDate } : {}),
+            ...(moved ? { price_changed_at: now, price_before: row.current_price, price_original_before: before } : {}),
+          },
+        }, { ...policy, preserveEventStatus: true });
+        if (w.action === "error") throw new Error(w.error);
+        if (w.action !== "updated" || w.id !== row.id || !moved) return;
+        mustWrite(`price log ${key}`, await supabase.from("vehicle_price_history").insert({
+          vehicle_id: row.vehicle_id, price_type: "asking", value: amount, source: PLATFORM, as_of: now, confidence: 70,
+          proof_type: "listing", proof_url: row.source_url, notes: `ebay item ${key} revisit` +
+            (own.converted ? `; seller's price ${own.currency} ${own.amount}, value is eBay's USD conversion` : ""),
+        }));
+        rep.ingest_matched++;
       } catch (e) {
         if (e instanceof QuotaExceeded) throw e;
         rep.errors.push(`${key}: ${(e as Error).message}`.slice(0, 300));
