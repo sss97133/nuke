@@ -398,11 +398,13 @@ struct ExplorePagerCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
             cardFace
-            .contextMenu { menu } preview: {
+            .contextMenu { menu } preview: { [session] in
                 // What the long press lifts: the same card at tile size.
                 NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(item.image, width: 800), maxPixel: 1000,
                                 name: item.title, year: item.year, make: item.make, model: item.model,
                                 detail: item.subtitle, vehicleId: item.vehicleId?.uuidString)
+                    // The separate preview host can lose the artwork reader's session.
+                    .environmentObject(session)
                     .padding(NukeSpace.md)
                     .frame(width: 320)
                     .onAppear { record(.press) }

@@ -5,6 +5,19 @@ import XCTest
 final class BrowseRailUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
 
+    func testBrowseLongPressPreview() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-explore.signals.upload", "NO"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "social-browse",
+                                 "NUKE_DEBUG_CARD_FRAME": "house"]
+        app.launch()
+        let card = app.otherElements["trading-card-house"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 25))
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Show more like this"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     func testVerticalRailSwipeKeepsSecondPhotoAndAccountIsolation() { checkRail(frame: "house", vertical: true) }
     func testHorizontalRailSwipeKeepsSecondPhotoAndAccountIsolation() { checkRail(frame: "creature", vertical: false) }
 
