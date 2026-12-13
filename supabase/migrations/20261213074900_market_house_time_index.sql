@@ -14,11 +14,11 @@ BEGIN
 END
 $guard$;
 
--- This file owns one deploy session. Cap each wait and keep any shorter
--- deadline inherited from the caller (zero in pg_settings means unlimited).
-SELECT set_config(name, least(nullif(setting::int, 0),
-       CASE name WHEN 'statement_timeout' THEN 60000 ELSE 20000 END)::text, false)
-  FROM pg_settings WHERE name IN ('statement_timeout','lock_timeout');
+-- Set outright, not least() of the caller's: the deploy session arrives with 120 s, and a build here needs
+-- more. The first try (run 49083839496) was cancelled at 60 s; the two other concurrent builds on this table the
+-- same day took 212 s and 236 s (run 49068203075, 20261213043700 and 20261213057100, the same two SETs).
+SET statement_timeout = '30min';
+SET lock_timeout = '10min';  -- a CONCURRENTLY build waits out older transactions under lock_timeout (20261209220500)
 
 DO $closing$
 BEGIN
