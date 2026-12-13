@@ -21,6 +21,9 @@ CREATE TABLE public.vehicle_decode_rules (id uuid PRIMARY KEY DEFAULT gen_random
   code text, year_min int, year_max int, qualifiers jsonb NOT NULL DEFAULT '{}', value jsonb NOT NULL DEFAULT '{}',
   citation_url text, citation_title text, citation_locator text, cited_on date, citation_class text, superseded_at timestamptz,
   created_at timestamptz DEFAULT now());
+-- production's current-row key: one live row per rule_key, make, model, code, years and citation
+CREATE UNIQUE INDEX vehicle_decode_rules_current_unique ON public.vehicle_decode_rules (rule_key, COALESCE(make, ''), COALESCE(model, ''),
+  COALESCE(code, ''), COALESCE(year_min, 0), COALESCE(year_max, 0), COALESCE(citation_url, '')) WHERE superseded_at IS NULL;
 CREATE TABLE public.vehicle_nomenclature (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   vehicle_id uuid NOT NULL UNIQUE REFERENCES public.vehicles (id), series text, body_designation text,
   decode_scope text, conflicts jsonb, make text);

@@ -14,7 +14,7 @@
 --   model_group_families  per group: its member (make, family) with records and sold: what a cross-make group page lists
 --   model_group_coverage  per platform and make: names walked, records read, on the platform by edges, kept out by a
 --                         rule's exclusion, no year, and the remainder no rule resolved. The gap is a stored number.
---   vehicle_decode_rules  rule_key 'model_group_alias': code = group_key, value {"alias": ...}, cited
+--   vehicle_decode_rules  rule_key 'model_group_alias': code = group_key, value {"aliases": [...]}, cited
 --   search_suggest        category 'group': key = an alias, value = group_key, count = records; written by
 --                         model_group_suggest_refresh() at the end of a pass
 --   search_autocomplete   returns group rows first
@@ -150,10 +150,12 @@ SELECT 'model_group_member', r.make, r.code, r.year_min, r.year_max, r.qualifier
     WHERE d.rule_key = 'model_group_member' AND d.superseded_at IS NULL AND d.make = r.make AND d.code = r.code
       AND d.year_min = r.year_min AND d.year_max = r.year_max AND d.qualifiers = r.qualifiers);
 
--- Names people type for a group. Rows, cited; inserted once.
+-- Names people type for a group. One row per group and cited page (the table's current-row key is rule_key, code,
+-- years and citation), its names in value.aliases; inserted once.
 INSERT INTO public.vehicle_decode_rules
   (rule_key, code, qualifiers, value, citation_url, citation_title, citation_locator, cited_on, citation_class)
-SELECT 'model_group_alias', a.code, '{}'::jsonb, jsonb_build_object('alias', a.alias), a.url, a.title, a.locator, DATE '2026-12-13', 'web_reference'
+SELECT 'model_group_alias', a.code, '{}'::jsonb, jsonb_build_object('aliases', jsonb_agg(a.alias ORDER BY a.alias)), a.url, max(a.title), min(a.locator),
+       DATE '2026-12-13', 'web_reference'
   FROM (VALUES
   ('gm_ck_gmt900', 'gmt900', 'https://en.wikipedia.org/wiki/Chevrolet_Silverado', 'Chevrolet Silverado, Wikipedia', 'History'),
   ('gm_ck_gmt900', 'gmt-900', 'https://en.wikipedia.org/wiki/Chevrolet_Silverado', 'Chevrolet Silverado, Wikipedia', 'History'),
@@ -260,7 +262,8 @@ SELECT 'model_group_alias', a.code, '{}'::jsonb, jsonb_build_object('alias', a.a
   ) AS a(code, alias, url, title, locator)
  WHERE EXISTS (SELECT 1 FROM public.model_groups g WHERE g.group_key = a.code)
    AND NOT EXISTS (SELECT 1 FROM public.vehicle_decode_rules d
-                    WHERE d.rule_key = 'model_group_alias' AND d.superseded_at IS NULL AND d.code = a.code AND d.value ->> 'alias' = a.alias);
+                    WHERE d.rule_key = 'model_group_alias' AND d.superseded_at IS NULL AND d.code = a.code AND d.citation_url = a.url)
+ GROUP BY a.code, a.url;
 
 -- search_suggest_refresh() replaces the make and model rows; group rows belong to model_group_suggest_refresh().
 DO $patch$
@@ -289,9 +292,10 @@ BEGIN
   SELECT k.key, max(g.label), g.group_key, max(m.records)
     FROM public.model_groups g
     JOIN public.model_group_market m ON m.group_id = g.id AND m.as_of IS NOT NULL
-    JOIN (SELECT d.code, lower(btrim(regexp_replace(d.value ->> 'alias', '\s+', ' ', 'g'))) AS alias
+    JOIN (SELECT DISTINCT d.code, lower(btrim(regexp_replace(x.alias, '\s+', ' ', 'g'))) AS alias
             FROM public.vehicle_decode_rules d
-           WHERE d.rule_key = 'model_group_alias' AND d.superseded_at IS NULL) a ON a.code = g.group_key
+           CROSS JOIN LATERAL jsonb_array_elements_text(d.value -> 'aliases') AS x(alias)
+           WHERE d.rule_key = 'model_group_alias' AND d.superseded_at IS NULL AND jsonb_typeof(d.value -> 'aliases') = 'array') a ON a.code = g.group_key
    CROSS JOIN LATERAL (SELECT a.alias AS key UNION SELECT nullif(regexp_replace(a.alias, '[^a-z0-9]+', '', 'g'), '')) k
    WHERE k.key IS NOT NULL AND k.key <> ''
    GROUP BY k.key, g.group_key;
