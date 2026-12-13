@@ -698,10 +698,11 @@ it('counts the window, not the rows shown: held plus what landed since, archived
   expect(heldKpi.textContent).toContain('19,351');
   expect(heldKpi.textContent).toContain('3,575 measured Oct 19, 03:27 PDT + 15,776 landed since');
 
-  // sell-through is the reader's count of the whole window, not of the rows shown
-  const sell = drill.querySelector('[data-testid="drill-sellthrough"]')?.textContent ?? '';
-  expect(sell).toContain('23%');
-  expect(sell).toContain('3,634 sold of 15,565 concluded');
+  const outcomes = drill.querySelector('[data-testid="drill-outcomes"]')?.textContent ?? '';
+  expect(outcomes).toContain('3,634 marked sold · 11,931 marked ended');
+  expect(outcomes).toContain('Ended can include sales and withdrawals');
+  expect(outcomes).not.toContain('%');
+  expect(drill.textContent).not.toMatch(/sell-through/i);
   expect(drill.querySelector('[data-testid="drill-cohort-median-sold-price"]')).toBeNull();
 
   const rows = [...drill.querySelectorAll('li.market-sources__event')];
