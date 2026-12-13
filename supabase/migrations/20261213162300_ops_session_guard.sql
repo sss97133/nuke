@@ -121,6 +121,7 @@ DECLARE
   v_agent     integer;
   v_cancelled integer := 0;
   v_seen      integer := 0;
+  v_errors    integer := 0;
   r           record;
 BEGIN
   SELECT count(*) FILTER (WHERE a.application_name = 'pg_cron' AND a.state = 'active'),
@@ -168,19 +169,27 @@ BEGIN
       FROM s
   LOOP
     CONTINUE WHEN r.reason IS NULL;
-    IF r.action = 'cancel' THEN
-      CONTINUE WHEN NOT pg_cancel_backend(r.pid);
-      v_cancelled := v_cancelled + 1;
-    ELSE
-      v_seen := v_seen + 1;
-    END IF;
-    INSERT INTO public.ops_session_guard_log
-      (pid, query_start, application_name, usename, client_addr, query_head, action, reason, age_seconds,
-       first_seen_at, seen_at)
-    VALUES (r.pid, r.query_start, r.application_name, r.usename, r.client_addr, r.query_head,
-            CASE WHEN r.action = 'cancel' THEN 'cancelled' ELSE 'seen' END, r.reason, r.age::integer, v_now, v_now)
-    ON CONFLICT (pid, query_start) DO UPDATE
-      SET seen_at = excluded.seen_at, age_seconds = excluded.age_seconds;
+    -- One session's failure (a cancel this role may not send, a log row that will not write) is counted and
+    -- does not undo the gauge row or the other sessions.
+    BEGIN
+      IF r.action = 'cancel' THEN
+        CONTINUE WHEN NOT pg_cancel_backend(r.pid);
+        v_cancelled := v_cancelled + 1;
+      ELSE
+        v_seen := v_seen + 1;
+      END IF;
+      INSERT INTO public.ops_session_guard_log
+        (pid, query_start, application_name, usename, client_addr, query_head, action, reason, age_seconds,
+         first_seen_at, seen_at)
+      VALUES (r.pid, r.query_start, r.application_name, r.usename, r.client_addr, r.query_head,
+              CASE WHEN r.action = 'cancel' THEN 'cancelled' ELSE 'seen' END, r.reason, r.age::integer, v_now, v_now)
+      ON CONFLICT (pid, query_start) DO UPDATE
+        SET seen_at = excluded.seen_at, age_seconds = excluded.age_seconds;
+    EXCEPTION WHEN query_canceled THEN
+      RAISE;
+    WHEN OTHERS THEN
+      v_errors := v_errors + 1;
+    END;
   END LOOP;
 
   -- Retention, once a minute's first run is enough; both deletes walk a seen_at index.
@@ -190,7 +199,7 @@ BEGIN
   END IF;
 
   RETURN jsonb_build_object('cron_active', v_cron, 'client_active', v_client, 'datafileread_waiters', v_dfr,
-                            'agent_read_active', v_agent, 'cancelled', v_cancelled, 'seen', v_seen);
+                            'agent_read_active', v_agent, 'cancelled', v_cancelled, 'seen', v_seen, 'errors', v_errors);
 END
 $fn$;
 COMMENT ON FUNCTION public.ops_session_guard() IS
