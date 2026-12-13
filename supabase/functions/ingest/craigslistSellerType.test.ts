@@ -28,3 +28,8 @@ Deno.test("a private post that uses dealer wording drops to 0.5 and lists the te
   assertEquals((r.evidence as any).wording_terms, ["financing", "we offer", "trade-ins"]);
   assertEquals(dealerWordingIn("clean title, one owner"), []);
 });
+
+Deno.test("links in the description or off-site are not seller declarations", () => {
+  assertEquals(parseSellerClass('<a href="/search/cta?purveyor=owner">Similar trucks</a>'), null);
+  assertEquals(parseSellerClass(crumb("dealer").replace("www.craigslist.org", "example.org")), null);
+});

@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { VehicleIdentity } from '../../components/common/MakeIdentity';
+import { ListingSummary, listingTerms } from './ListingSummary';
 import { Text } from '../../kit';
 import { readAskBoard, type AskRow } from './useAskBoard';
 import { sourceLink, sourceName } from './useCapturedListings';
@@ -90,9 +90,8 @@ function Picks({ history, feedGrid }: { history: ReturnType<typeof useFindsHisto
     </div>
     {!!picks.length && <div ref={strip} className="market-finds__strip">
       {picks.map(({ row, reason }, slot) => {
-        const asks = row.position!.asked!, below = asks.at_or_below!;
+        const terms = listingTerms(row);
         const label = [row.year, row.make, tidyName(row.model)].join(' ');
-        const risk = listingFacts(row).title || (row.odometer && 'Odometer ' + row.odometer.replaceAll('_', ' '));
         const seller = row.seller_type === 'private seller' ? 'Private' : row.seller_type === 'dealer' ? 'Dealer' : null;
         const source = [seller, sourceName(row.source), missingAdDetails(row) && 'No ad details'].filter(Boolean).join(' · ');
         return <Fragment key={row.event_id}>
@@ -106,12 +105,11 @@ function Picks({ history, feedGrid }: { history: ReturnType<typeof useFindsHisto
               <img src={row.image!} width={148} height={104} alt="" decoding="async" loading={slot < 3 ? 'eager' : 'lazy'} referrerPolicy="no-referrer"
                 onError={() => setFailed(prev => new Set(prev).add(row.image!))} />
               <span className="market-find__copy">
-                <VehicleIdentity year={row.year} make={row.make!} model={tidyName(row.model)}
-                  vehicleId={row.vehicle_id} compact scale="text" />
-                <Text role="measure">{dollars(row.asking_price!)}</Text>
-                <Text role="caption">{below === 0 ? 'Lowest of ' + (asks.n + 1) : 'Below ' + (asks.n - below) + ' of ' + asks.n} asks</Text>
-                <Text role="caption">{source}</Text>
-                {(risk || reason) && <Text role="caption">{risk || reason}</Text>}
+                <ListingSummary row={row} now={now} />
+                <Text role="caption">{[row.city, row.region].filter(Boolean).join(', ')}</Text>
+                <Text role="caption">{source} · {listingAgeLabel(row, now)}</Text>
+                {terms && <Text role="caption">{terms}</Text>}
+                {reason && <Text role="caption">{reason}</Text>}
               </span>
             </button>
           </article>
@@ -145,6 +143,9 @@ function Comparison({ row, now }: { row: AskRow; now: number }) {
   return <div className="market-find__proof" aria-label="Asking price comparison" role="group">
     <div>
       <Text role="label">{row.year} {p.family} · {dollars(row.asking_price!)} asking</Text>
+      {asks.at_or_below != null && <Text role="body" as="div">
+        {asks.at_or_below === 0 ? 'Lowest of ' + (asks.n + 1) : 'Below ' + (asks.n - asks.at_or_below) + ' of ' + asks.n} asks
+      </Text>}
       <Text role="body" as="div">{asks.n} other asks · {dollars(asks.p50!)} median</Text>
       <Text role="body" as="div">{sold.n} recorded sales · {dollars(sold.p50!)} median</Text>
       {sold.recency && <Text role="caption">{sold.recency.days_730} sales in the last two years</Text>}

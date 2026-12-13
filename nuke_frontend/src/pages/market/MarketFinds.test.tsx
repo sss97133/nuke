@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { it, expect, vi } from 'vitest';
+import { listingTerms } from './ListingSummary';
 import { currentLead, rankFinds, remember } from './finds';
 import { readAskBoard, type AskRow } from './useAskBoard';
 import { sourceLink } from './useCapturedListings';
@@ -70,6 +71,7 @@ it('recognizes the era of the opened car while keeping condition warnings and ex
   expect(rankFinds(pool, mixed, now, 3)[0].row).toBe(project);
   expect(rankFinds(pool, open(1967), now, 3).map(p => p.row)).toContain(charger);
   expect(first(1967).odometer).toBe('rolled_over');
+  expect(listingTerms(first(1967))).toContain('odometer rolled over');
 });
 
 it('keeps a different source in view even after a strong run of interest', () => {

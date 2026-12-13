@@ -79,7 +79,8 @@ export function arrivalsAfter(rows: Timed[], since: string | null): number {
 export function listingFacts(row: Pick<AskRow, 'mileage' | 'listing_mileage' | 'odometer' | 'title_status'>): { miles: string | null; title: string | null } {
   const n = row.listing_mileage ?? row.mileage;
   const miles = row.odometer === 'broken' ? 'odometer broken'
-    : n != null ? `${n.toLocaleString('en-US')} mi${row.odometer === 'rolled_over' ? ', rolled over' : ''}` : null;
+    : n != null ? `${n.toLocaleString('en-US')} mi${row.odometer === 'rolled_over' ? ', rolled over' : ''}`
+    : row.odometer === 'rolled_over' ? 'odometer rolled over' : null;
   const title = row.title_status && row.title_status !== 'clean' ? `${row.title_status} title` : null;
   return { miles, title };
 }

@@ -132,6 +132,7 @@ export function ledgerFields(capture: CraigslistCapture, landing?: CaptureLandin
     posted_at: capture.posted_at,
     updated_at: capture.updated_at,
     attributes: capture.attributes,
+    ...(capture.seller_class ? { seller_class: capture.seller_class } : {}),
     ...(capture.source_capture ? { source_capture: capture.source_capture } : {}),
     ...(capture.asking_price !== undefined ? { asking_price: capture.asking_price } : {}),
     ...(capture.place ? { place: capture.place } : {}),
