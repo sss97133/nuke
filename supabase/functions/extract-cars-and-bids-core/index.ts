@@ -33,6 +33,7 @@ import { batchFromTargets, discoverTargets, reviseCab, recaptureCab, sameLotEven
 import { cabCapturePredatesResult, cabNoReserveBadge, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
 import { cleanCabText, extractCabFacets } from "./cabFacets.ts";
 import { mileageFromCabTitle } from "./titleMileage.ts";
+import { cabHighlightsTitle } from "./highlightsTitle.ts";
 import { recordSellerTypes, sellerTypeRow } from "../_shared/sellerType.ts";
 import { saveCabGallery } from "./cabGallery.ts";
 import { cabThreadReceipt } from "./cabThread.ts";
@@ -777,6 +778,14 @@ Deno.serve(async (req) => {
           extracted.model = slugParts.slice(1).join(' ');
         }
       }
+    }
+
+    // Named builds with a yearless heading. Only the pinned close path
+    // verifies the retained digest and the subject's exact VIN before intake.
+    if (!extracted.year && providedVehicleId && body.retained_only === true && body.require_ended === true &&
+        fromCache && cachedSnapshot?.id && cachedSnapshot.id === body.retained_snapshot_id && depth.outcome === "reserve_not_met") {
+      const named = cabHighlightsTitle(html, extracted, listingUrlCanonical, cachedSnapshot.fetched_at, depth.endedAt);
+      if (named) Object.assign(extracted, named);
     }
 
     // Still no year/make? Return error
