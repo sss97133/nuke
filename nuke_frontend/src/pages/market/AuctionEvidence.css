@@ -245,7 +245,7 @@
 .market-clock.market-control:hover .k-label { color: var(--text); }
 /* The board's two figures as tickers: label, number, one change on last week, and the line beside them. Each opens
    into what it is made of. */
-.market-figure { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px 48px; padding-block: 14px 18px; }
+.market-figure { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px 48px; padding-block: 14px 18px; }
 .market-figure__item { min-width: 0; }
 .market-figure__value { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 24px; row-gap: 2px; align-items: center; }
 .market-figure__value > :not(.market-figure__chart) { grid-column: 1; }
@@ -262,6 +262,9 @@
 .market-lot-house { display: inline-flex; align-items: center; }
 .market-lot-house .market-house-mark { height: 28px; width: auto; max-width: 120px; }
 .market-figure__note { grid-column: 1 / -1; margin: 0; }
+.market-figure__note .market-control, .market-status .market-control {
+  min-height: 44px; padding: 0 8px; border: 0; background: transparent; color: var(--accent); font-weight: 600;
+}
 .market-board__scope { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
 .market-board__scope strong { font-weight: 700; color: var(--text); }
 /* The drawer: how the bidding went, what is being asked and said, the rest of the car. */
