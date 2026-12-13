@@ -565,3 +565,18 @@ test('a place the reader cannot resolve falls back to the ordinary search', asyn
   assert.notEqual(r.meta.vehicle_source, 'region');
   assert(r.results.some(v => v.type === 'vehicle'));
 });
+
+test('one or two vehicles are real matches even when the query is a short vintage VIN', async () => {
+  const request = { query: '111A22L334455', includeAI: true };
+  for (const n of [1, 2]) {
+    const result = await edgeFixture({ ranked: rows(n) }).search(request);
+    assert.equal(result.status, 200);
+    assert.equal(result.results.length, n);
+    assert.equal(result.ai_suggestion, undefined);
+  }
+  const empty = await edgeFixture({ ranked: [] }).search(request);
+  assert.equal(empty.results.length, 0);
+  assert.match(empty.ai_suggestion, /Try searching/);
+  const optedOut = await edgeFixture({ ranked: [] }).search({ ...request, includeAI: false });
+  assert.equal(optedOut.ai_suggestion, undefined);
+});
