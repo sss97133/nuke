@@ -81,3 +81,46 @@ export async function fetchSearchSuggestions(prefix: string, currentSearch = '')
     return [];
   }
 }
+
+/** What the exact-make panel shows: the make's public-vehicle count and its top families by sales. */
+export interface MakeSuggestStats {
+  make: string;
+  /** Public vehicles under the canonical make name (mv_vehicle_name_dictionary, exact as of the daily refresh). */
+  total: number;
+  /** Families and folded sub-models of the make, most sales first; count is sales; url is the map address. */
+  topModels: Array<{ model: string; count: number; url: string }>;
+}
+
+export function makeStatsFromSuggestRows(
+  make: string,
+  rows: readonly SearchSuggestRow[],
+  currentSearch = '',
+): MakeSuggestStats | null {
+  const wanted = make.trim().toLowerCase();
+  const makeRow = rows.find((r) => r.category === 'make' && String(r.value).toLowerCase() === wanted);
+  if (!makeRow) return null;
+  const name = String(makeRow.value);
+  const topModels: MakeSuggestStats['topModels'] = [];
+  for (const row of rows) {
+    if (row.category !== 'model') continue;
+    const [brand, family, subModel] = String(row.value ?? '').split('\t');
+    if (!brand || !family || brand.toLowerCase() !== wanted) continue;
+    topModels.push({
+      model: subModel || family,
+      count: Number(row.count) || 0,
+      url: buildMarketScopeUrl({ make: brand, family, family_name: family, model: subModel || undefined }, currentSearch),
+    });
+  }
+  return { make: name, total: Number(makeRow.count) || 0, topModels: topModels.slice(0, MAX_MODELS) };
+}
+
+/** One read of the stored fold for an exact make; null when the text is not a canonical make. */
+export async function fetchMakeSuggestStats(make: string, currentSearch = ''): Promise<MakeSuggestStats | null> {
+  try {
+    const { data, error } = await supabase.rpc('search_autocomplete', { p_prefix: make, p_limit: MAX_MODELS });
+    if (error || !Array.isArray(data)) return null;
+    return makeStatsFromSuggestRows(make, data as SearchSuggestRow[], currentSearch);
+  } catch {
+    return null;
+  }
+}

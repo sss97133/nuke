@@ -16,7 +16,7 @@ import { universalSearchService, type UniversalSearchResult } from '../../servic
 import { classifyIntent, type SearchIntent } from '../../lib/search/intentRouter';
 import { KNOWN_MAKES, MAKE_ALIASES } from '../../lib/search/dictionaries';
 import { buildMarketScopeUrl, isOnMarketTab, resolveMarketScopeQuery } from '../../lib/search/marketScopeResolver';
-import { fetchSearchSuggestions, mergeSuggestResults } from '../../lib/search/searchSuggest';
+import { fetchMakeSuggestStats, fetchSearchSuggestions, mergeSuggestResults } from '../../lib/search/searchSuggest';
 import { useToast } from '../../hooks/useToast';
 import VehicleCritiqueMode from './VehicleCritiqueMode';
 import { SmartInvoiceUploader } from '../SmartInvoiceUploader';
@@ -53,78 +53,23 @@ function detectPlatform(url: string): { label: string; short: string } | null {
 /* ─── Make stats for browse intent ─── */
 interface MakeStats {
   make: string;
-  /** The planner's row estimate for the make, not a count; shown as approximate. */
+  /** Public vehicles under the canonical make name, from the stored suggestion fold (mv_search_suggest). */
   total: number;
-  topModels: Array<{ model: string; count: number }>;
-  avgPrice: number | null;
-  yearRange: { min: number; max: number } | null;
+  /** The make's families and folded sub-models, most sales first; count is sales, url the market map address. */
+  topModels: Array<{ model: string; count: number; url: string }>;
 }
 
-async function fetchMakeStats(make: string): Promise<MakeStats | null> {
-  try {
-    const resolved = MAKE_ALIASES[make.toLowerCase()] || make;
-    const normalizedMake = KNOWN_MAKES.find(m => m.toLowerCase() === resolved.toLowerCase()) || resolved;
-
-    // normalizedMake is the canonical spelling from KNOWN_MAKES, so an equality match finds the make through
-    // idx_vehicles_make_year. `make ilike` is not leakproof, cannot be an index qual under the row policies, and
-    // scans the whole heap (measured 2026-10-14: Lotus count 1.5 s with eq, over 10 s with ilike).
-    // An exact count still visits every row of the make for the row policy: Porsche ran into the 15 s anon timeout
-    // (HTTP 500) on 2026-10-17, and `estimated` still counts up to max-rows (1,000 cold heap reads, 3-7 s). `planned` is
-    // the planner's estimate from EXPLAIN (0.1-0.2 s); limit(1) keeps the HEAD request from reading max-rows rows too.
-    const [countRes, modelsRes, priceRes] = await Promise.all([
-      supabase
-        .from('vehicles')
-        .select('id', { count: 'planned', head: true })
-        .eq('make', normalizedMake)
-        .limit(1),
-      supabase
-        .from('vehicles')
-        .select('model')
-        .eq('make', normalizedMake)
-        .not('model', 'is', null)
-        .limit(500),
-      supabase
-        .from('vehicles')
-        .select('sale_price, year')
-        .eq('make', normalizedMake)
-        .not('sale_price', 'is', null)
-        .gt('sale_price', 0)
-        .limit(200),
-    ]);
-
-    if (!modelsRes.data?.length) return null;
-    const total = countRes.count || 0;
-
-    // Aggregate top models
-    const modelCounts: Record<string, number> = {};
-    for (const v of modelsRes.data || []) {
-      if (v.model) {
-        modelCounts[v.model] = (modelCounts[v.model] || 0) + 1;
-      }
-    }
-    const topModels = Object.entries(modelCounts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 6)
-      .map(([model, count]) => ({ model, count }));
-
-    // Price stats
-    const prices = (priceRes.data || []).map(v => v.sale_price).filter(Boolean) as number[];
-    const avgPrice = prices.length > 0 ? Math.round(prices.reduce((a, b) => a + b, 0) / prices.length) : null;
-
-    // Year range
-    const years = (priceRes.data || []).map(v => v.year).filter(Boolean) as number[];
-    const yearRange = years.length > 0
-      ? { min: Math.min(...years), max: Math.max(...years) }
-      : null;
-
-    return { make: normalizedMake, total, topModels, avgPrice, yearRange };
-  } catch {
-    return null;
-  }
+// The make panel reads the stored fold through search_autocomplete (one call, a few ms). It used to read `vehicles`
+// three times per make: a planner estimate for the count, the first 500 rows for "top models" (whatever rows came
+// first: on 2026-12-13 Porsche showed 356, "15x6 Deep Six Fuchs Wheels" and three tractors) and 200 priced rows.
+async function fetchMakeStats(make: string, currentSearch: string): Promise<MakeStats | null> {
+  const resolved = MAKE_ALIASES[make.toLowerCase()] || make;
+  const normalizedMake = KNOWN_MAKES.find(m => m.toLowerCase() === resolved.toLowerCase()) || resolved;
+  return fetchMakeSuggestStats(normalizedMake, currentSearch);
 }
 
 function formatMakeTotal(stats: MakeStats): string {
-  return `≈${Number(stats.total.toPrecision(2)).toLocaleString()}`;
+  return stats.total.toLocaleString('en-US');
 }
 
 function normalizeUrlInput(value: string): string | null {
@@ -545,7 +490,10 @@ export default function AIDataIngestionSearch({ initialQuery = '', pendingSubmit
       if (makeStatsDebounceRef.current) clearTimeout(makeStatsDebounceRef.current);
       setMakeStatsLoading(true);
       makeStatsDebounceRef.current = setTimeout(async () => {
-        const stats = await fetchMakeStats(trimmed.split(/\s+/)[0]);
+        const stats = await fetchMakeStats(
+          trimmed.split(/\s+/)[0],
+          isOnMarketTab(location.pathname, location.search) ? location.search : '',
+        );
         setMakeStats(stats);
         setMakeStatsLoading(false);
       }, 300);
@@ -1771,19 +1719,9 @@ export default function AIDataIngestionSearch({ initialQuery = '', pendingSubmit
                 <div style={{
                   fontFamily: '"Courier New", monospace', fontSize: '11px',
                   color: 'var(--text-secondary)',
-                }} title="Estimated count">
+                }} title="Public vehicles under this make">
                   {formatMakeTotal(makeStats)} VEHICLES
                 </div>
-              </div>
-
-              {/* Stats row */}
-              <div style={{
-                display: 'flex', gap: '16px', fontSize: '9px', marginBottom: '8px',
-                fontFamily: '"Courier New", monospace', color: 'var(--text-secondary)',
-              }}>
-                {makeStats.yearRange && (
-                  <span>{makeStats.yearRange.min}--{makeStats.yearRange.max}</span>
-                )}
               </div>
 
               {/* Top models */}
@@ -1794,7 +1732,7 @@ export default function AIDataIngestionSearch({ initialQuery = '', pendingSubmit
                     letterSpacing: '0.06em', color: 'var(--text-disabled)',
                     marginBottom: '4px',
                   }}>
-                    TOP MODELS
+                    TOP MODELS BY SALES
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                     {makeStats.topModels.map((m) => (
@@ -1803,8 +1741,7 @@ export default function AIDataIngestionSearch({ initialQuery = '', pendingSubmit
                         type="button"
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
-                          setInput(`${makeStats.make} ${m.model}`);
-                          void navigateSearchOrScopeMarket(`${makeStats.make} ${m.model}`);
+                          navigate(m.url);
                           setInput('');
                         }}
                         style={{
@@ -1828,8 +1765,8 @@ export default function AIDataIngestionSearch({ initialQuery = '', pendingSubmit
                         <span style={{
                           fontFamily: '"Courier New", monospace',
                           fontSize: '9px', color: 'var(--text-secondary)',
-                        }}>
-                          {m.count}
+                        }} title="Sales">
+                          {m.count.toLocaleString('en-US')}
                         </span>
                       </button>
                     ))}

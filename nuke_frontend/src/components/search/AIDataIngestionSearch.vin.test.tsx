@@ -68,28 +68,33 @@ describe('AIDataIngestionSearch VIN check', () => {
 });
 
 describe('AIDataIngestionSearch make browse card', () => {
-  it('reads the make by its canonical spelling with equality, never make ilike', async () => {
-    fixture.rows = [{ model: 'Mustang' }];
+  it('reads the make from the stored suggestion fold by its canonical spelling, never from vehicles', async () => {
+    fixture.rpc.mockResolvedValue({ data: [
+      { category: 'make', label: 'Ford', value: 'Ford', count: 120345 },
+      { category: 'model', label: 'Ford Mustang', value: 'Ford\tMustang', count: 9876 },
+    ], error: null });
     await type('ford', 450);
-    const makeFilters = fixture.ops.filter((o) => o.op === 'eq' && o.args[0] === 'make').map((o) => o.args[1]);
-    expect(makeFilters).toEqual(['Ford', 'Ford', 'Ford']);
+    expect(fixture.rpc).toHaveBeenCalledWith('search_autocomplete', { p_prefix: 'Ford', p_limit: 6 });
+    expect(fixture.ops.some((o) => o.op === 'from' && o.args[0] === 'vehicles')).toBe(false);
     expect(fixture.ops.some((o) => o.op === 'ilike')).toBe(false);
   });
 
-  it('asks for the planned count of one row and labels it as an estimate', async () => {
-    fixture.rows = [{ model: '911' }];
-    fixture.count = 50809;
+  it('shows the stored count and the families by sales', async () => {
+    fixture.rpc.mockResolvedValue({ data: [
+      { category: 'make', label: 'Porsche', value: 'Porsche', count: 69980 },
+      { category: 'model', label: 'Porsche 911', value: 'Porsche\t911', count: 19070 },
+      { category: 'model', label: 'Porsche 911 Carrera', value: 'Porsche\t911\t911 Carrera', count: 4308 },
+    ], error: null });
     await type('porsche', 450);
-    const countSelect = fixture.ops.findIndex((o) => o.op === 'select' && o.args[0] === 'id');
-    expect(fixture.ops[countSelect]?.args[1]).toEqual({ count: 'planned', head: true });
-    expect(fixture.ops.slice(countSelect).find((o) => o.op === 'limit')?.args[0]).toBe(1);
-    expect(container.textContent).toContain('≈51,000 VEHICLES');
-    expect(container.textContent).not.toContain('50,809');
+    expect(container.textContent).toContain('69,980 VEHICLES');
+    expect(container.textContent).not.toContain('≈');
+    expect(container.textContent).toContain('TOP MODELS BY SALES');
+    expect(container.textContent).toContain('19,070');
+    expect(container.textContent).toContain('911 Carrera');
   });
 
-  it('shows no make card when the make has no public models, whatever the estimate', async () => {
-    fixture.rows = [];
-    fixture.count = 58;
+  it('shows no make card when the fold has no such make', async () => {
+    fixture.rpc.mockResolvedValue({ data: [], error: null });
     await type('lotus', 450);
     expect(container.textContent).not.toContain('VEHICLES');
   });
