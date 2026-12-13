@@ -1,5 +1,6 @@
--- Contract for 20261213101100_search_suggest_fold in a fresh database: search_autocomplete answers from
--- mv_search_suggest (canonical makes, folded families and sub-models) and never from a vehicles count.
+-- Contract for 20261213101100_search_suggest_fold + 20261213120900_search_suggest_table in a fresh database:
+-- search_autocomplete answers from search_suggest (canonical makes, folded families and sub-models), never from a
+-- vehicles count, and the fold survives its sources being dropped and recreated.
 \set ON_ERROR_STOP on
 DO $roles$
 BEGIN
@@ -54,6 +55,7 @@ INSERT INTO public.vehicles (year, make, model, is_public, canonical_vehicle_typ
   (1968, 'Ford', 'Mustang', true, NULL, to_tsvector('english', '1968 Ford Mustang'));
 
 \ir ../migrations/20261213101100_search_suggest_fold.sql
+\ir ../migrations/20261213120900_search_suggest_table.sql
 
 DO $t$
 DECLARE r record; v_n int; v_txt text;
@@ -102,17 +104,44 @@ BEGIN
   SELECT string_agg(label, '|') INTO v_txt FROM public.search_autocomplete('1967 mustang', 8) WHERE category = 'vehicle';
   IF v_txt IS DISTINCT FROM '1967 Ford Mustang' THEN RAISE EXCEPTION '1967 mustang: %', v_txt; END IF;
 
-  -- anon can call the function and cannot read the relation; the refresh is one daily job.
+  -- anon can call the function and cannot read the relation; the refresh is one daily job calling the function; the
+  -- materialized view is gone, so nothing depends on mv_family_market.
   IF NOT has_function_privilege('anon', 'public.search_autocomplete(text, integer)', 'EXECUTE')
-     OR has_table_privilege('anon', 'public.mv_search_suggest', 'SELECT') THEN RAISE EXCEPTION 'grants'; END IF;
+     OR has_table_privilege('anon', 'public.search_suggest', 'SELECT')
+     OR has_function_privilege('anon', 'public.search_suggest_refresh()', 'EXECUTE') THEN RAISE EXCEPTION 'grants'; END IF;
   IF (SELECT count(*) FROM cron.job WHERE jobname = 'refresh-search-suggest' AND schedule = '20 10 * * *'
-         AND command LIKE 'SET client_min_messages = error;%REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_search_suggest%') <> 1 THEN
+         AND command LIKE 'SET client_min_messages = error;%SELECT public.search_suggest_refresh();') <> 1 THEN
     RAISE EXCEPTION 'refresh job missing';
   END IF;
-  REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_search_suggest;
+  IF EXISTS (SELECT 1 FROM pg_matviews WHERE matviewname = 'mv_search_suggest') THEN RAISE EXCEPTION 'view still there'; END IF;
+
+  -- A second refresh changes nothing; a new sale moves one count; a removed family leaves.
+  IF (public.search_suggest_refresh() - 'rows' - 'before') <> '{"deleted":0,"inserted_or_changed":0}'::jsonb THEN
+    RAISE EXCEPTION 'idle refresh wrote rows';
+  END IF;
+  UPDATE public.mv_family_market SET sold = 26 WHERE brand = 'Chevrolet' AND family_key = 'camaro';
+  DELETE FROM public.mv_family_market WHERE brand = 'Ford' AND family_key = 'f-1';
+  DELETE FROM public.model_name_decodes WHERE brand = 'Ford' AND family_key = 'f-1';
+  PERFORM public.search_suggest_refresh();
+  IF (SELECT count FROM public.search_autocomplete('camaro', 3) WHERE category = 'model') <> 26 THEN RAISE EXCEPTION 'count not refreshed'; END IF;
+  SELECT string_agg(label, '|' ORDER BY count DESC) INTO v_txt FROM public.search_autocomplete('f-1', 8);
+  IF v_txt IS DISTINCT FROM 'Ford F-150|Ford F-150 Raptor' THEN RAISE EXCEPTION 'removed family still offered: %', v_txt; END IF;
+
+  -- mv_family_market dropped and recreated empty (as its own migrations do): the drop is not blocked, the refresh
+  -- refuses, and the stored suggestions keep answering.
+  SELECT count(*) INTO v_n FROM public.search_suggest;
+  DROP TABLE public.mv_family_market;
+  CREATE TABLE public.mv_family_market (brand text, family_key text, family text, model_key text, model text, sold bigint, usd bigint);
+  BEGIN
+    PERFORM public.search_suggest_refresh();
+    RAISE EXCEPTION 'refresh replaced the fold from an empty source';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM NOT LIKE 'search_suggest_refresh: new set has%' THEN RAISE; END IF;
+  END;
+  IF (SELECT count(*) FROM public.search_suggest) <> v_n
+     OR NOT EXISTS (SELECT 1 FROM public.search_autocomplete('911', 8)) THEN RAISE EXCEPTION 'suggestions lost'; END IF;
 END
 $t$;
 
--- Re-applying the migration is a no-op.
-\ir ../migrations/20261213101100_search_suggest_fold.sql
+-- Re-applying the migration is a no-op apart from the guarded refresh, which refuses on the emptied source.
 SELECT 'search_suggest_fold contract ok' AS result;
