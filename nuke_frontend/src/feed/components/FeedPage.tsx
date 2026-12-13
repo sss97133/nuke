@@ -368,7 +368,7 @@ export default function FeedPage() {
           onClose={() => setActiveHeroPanel(null)}
         />
 
-        {!hasActiveFilters && !searchText && <MarketFinds />}
+        {!hasActiveFilters && !searchText && <MarketFinds feedGrid={viewMode === 'grid' && sortBy === 'newest' && !activeHeroPanel} />}
 
         {/* Return visit banner — personalized "what's new since last visit" */}
         <ReturnVisitBanner

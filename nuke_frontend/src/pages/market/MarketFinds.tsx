@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { VehicleIdentity } from '../../components/common/MakeIdentity';
@@ -16,13 +16,13 @@ const age = (time: string, now: number) => {
   return minutes >= 60 ? Math.floor(minutes / 60) + 'h ago' : minutes ? minutes + 'm ago' : 'just now';
 };
 
-export default function MarketFinds() {
+export default function MarketFinds({ feedGrid = false }: { feedGrid?: boolean }) {
   const history = useFindsHistory();
   if (!history.ready) return null;
-  return <Picks key={history.key + String(history.privateEbay)} history={history} />;
+  return <Picks key={history.key + String(history.privateEbay) + String(feedGrid)} history={history} feedGrid={feedGrid} />;
 }
 
-function Picks({ history }: { history: ReturnType<typeof useFindsHistory> }) {
+function Picks({ history, feedGrid }: { history: ReturnType<typeof useFindsHistory>; feedGrid: boolean }) {
   const { privateEbay, looks } = history;
   const note = useNoteLook();
   const [now, setNow] = useState(Date.now);
@@ -72,14 +72,17 @@ function Picks({ history }: { history: ReturnType<typeof useFindsHistory> }) {
   const pool = board.rows.filter(r => !failed.has(r.image ?? '') && currentLead(r, at) && sourceLink(r.source, r.url)
     && (!privateEbay || (r.source === 'ebay_motors' && r.seller_type === 'private seller')));
   const inspecting = pool.find(r => r.event_id === open?.id);
-  const picks = rankFinds(pool.filter(r => r !== inspecting), looks, at, inspecting ? 2 : 3)
+  // Feed can lead with two rows from the same confirmed response. Keep
+  // both the inventory cursor and the Market overview independent of it.
+  const places = feedGrid ? 6 : 3;
+  const picks = rankFinds(pool.filter(r => !inspecting || r.vehicle_id !== inspecting.vehicle_id), looks, at, places - Number(!!inspecting))
     .map(({ row, reason }) => ({ row, reason }));
   // Keep the open example exactly where it was while the other slots
   // learn from it. Don't keep an expired listing alive for this.
   if (inspecting && open) picks.splice(open.slot, 0, { row: inspecting, reason: null });
   if (!picks.length && !looks.length && !privateEbay) return null;
   const listings = '/?tab=market&collection=listings&window=72' + (privateEbay ? '&seller=ebay-private' : '');
-  return <section className="market-finds" aria-label="Market finds">
+  return <section className={feedGrid ? 'market-finds market-finds--grid' : 'market-finds'} aria-label="Market finds">
     <div className="market-finds__heading">
       <Text role="label">Low asks</Text>
       <Text role="caption">{board.matching.toLocaleString()} of {board.population.asks.toLocaleString()} arrivals · 3 days</Text>
@@ -92,28 +95,31 @@ function Picks({ history }: { history: ReturnType<typeof useFindsHistory> }) {
         const risk = listingFacts(row).title || (row.odometer && 'Odometer ' + row.odometer.replaceAll('_', ' '));
         const seller = row.seller_type === 'private seller' ? 'Private' : row.seller_type === 'dealer' ? 'Dealer' : null;
         const source = [seller, sourceName(row.source), missingAdDetails(row) && 'No ad details'].filter(Boolean).join(' · ');
-        return <article key={row.event_id} className="market-find">
-          <button type="button" aria-label={'Compare ' + label} aria-expanded={inspecting === row}
-            onClick={() => {
-              if (inspecting === row) { setOpen(null); return; }
-              setOpen({ id: row.event_id, slot });
-              note(subject(row));
-            }}>
-            <img src={row.image!} width={148} height={104} alt="" decoding="async" referrerPolicy="no-referrer"
-              onError={() => setFailed(prev => new Set(prev).add(row.image!))} />
-            <span className="market-find__copy">
-              <VehicleIdentity year={row.year} make={row.make!} model={tidyName(row.model)}
-                vehicleId={row.vehicle_id} compact scale="text" />
-              <Text role="measure">{dollars(row.asking_price!)}</Text>
-              <Text role="caption">{below === 0 ? 'Lowest of ' + (asks.n + 1) : 'Below ' + (asks.n - below) + ' of ' + asks.n} asks</Text>
-              <Text role="caption">{source}</Text>
-              {(risk || reason) && <Text role="caption">{risk || reason}</Text>}
-            </span>
-          </button>
-        </article>;
+        return <Fragment key={row.event_id}>
+          <article className="market-find">
+            <button type="button" aria-label={'Compare ' + label} aria-expanded={inspecting === row}
+              onClick={() => {
+                if (inspecting === row) { setOpen(null); return; }
+                setOpen({ id: row.event_id, slot });
+                note(subject(row));
+              }}>
+              <img src={row.image!} width={148} height={104} alt="" decoding="async" loading={slot < 3 ? 'eager' : 'lazy'} referrerPolicy="no-referrer"
+                onError={() => setFailed(prev => new Set(prev).add(row.image!))} />
+              <span className="market-find__copy">
+                <VehicleIdentity year={row.year} make={row.make!} model={tidyName(row.model)}
+                  vehicleId={row.vehicle_id} compact scale="text" />
+                <Text role="measure">{dollars(row.asking_price!)}</Text>
+                <Text role="caption">{below === 0 ? 'Lowest of ' + (asks.n + 1) : 'Below ' + (asks.n - below) + ' of ' + asks.n} asks</Text>
+                <Text role="caption">{source}</Text>
+                {(risk || reason) && <Text role="caption">{risk || reason}</Text>}
+              </span>
+            </button>
+          </article>
+          {feedGrid && inspecting === row && <Comparison row={row} now={at} />}
+        </Fragment>;
       })}
     </div>}
-    {inspecting && <Comparison row={inspecting} now={at} />}
+    {!feedGrid && inspecting && <Comparison row={inspecting} now={at} />}
     {!picks.length && <Text role="caption">No more comparable asks in this selection.</Text>}
     {(privateEbay || looks.length > 0) && <div className="market-finds__history">
       {looks.length > 0 && <>

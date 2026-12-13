@@ -140,3 +140,34 @@ it('personalizes in place without another request and isolates history and selle
     expect(rpc).not.toHaveBeenCalled();
   } finally { await act(() => root.unmount()); client.clear(); vi.unstubAllGlobals(); }
 });
+
+it('lets the default Feed show two rows and compare the fifth car in place without a second request', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);
+  const client = new QueryClient();
+  const host = document.createElement('div'), root = createRoot(host);
+  const all = [...rows, ad('5','Opel','GT'), ad('6','Dodge','Dart'), ad('7','Jeep','CJ'), ad('8','Dodge','Coronet')];
+  viewer.id = 'grid';
+  client.setQueryData(['live-ask-finds','nuke:finds:1:grid',false], { rows: all, matching:8, population:{ asks:2023 } });
+  rpc.mockClear();
+  const draw = (feedGrid: boolean) => act(() => root.render(<MemoryRouter><QueryClientProvider client={client}>
+    <MarketFinds feedGrid={feedGrid} />
+  </QueryClientProvider></MemoryRouter>));
+  const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('article button')];
+  try {
+    await draw(false);
+    const first = buttons().map(b => b.ariaLabel);
+    expect(first).toHaveLength(3);
+    await draw(true);
+    expect(buttons()).toHaveLength(6);
+    expect(buttons().slice(0,3).map(b => b.ariaLabel)).toEqual(first);
+    const target = buttons()[4];
+    await act(() => target.click());
+    expect(buttons()[4]).toBe(target);
+    expect(target.closest('article')?.nextElementSibling?.textContent).toContain('20 recorded sales');
+    expect(new Set(buttons().map(b => b.ariaLabel)).size).toBe(6);
+    await act(() => host.querySelector<HTMLButtonElement>('.market-finds__history button')!.click());
+    expect(host.textContent).not.toContain('recorded sales');
+    expect(buttons().slice(0,3).map(b => b.ariaLabel)).toEqual(first);
+    expect(rpc).not.toHaveBeenCalled();
+  } finally { viewer.id = 'one'; await act(() => root.unmount()); client.clear(); vi.unstubAllGlobals(); }
+});
