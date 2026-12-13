@@ -160,6 +160,83 @@ final class PaperworkQueueTests: XCTestCase {
         XCTAssertEqual(queue().tracker, reopened.tracker)
     }
 
+    private func interruptReplacementTracker() async throws -> (previous: PaperworkPage, pending: [PaperworkPage]) {
+        let q = queue()
+        let previous = try await stage(q, label: true)
+        paused = false
+        await q.kick()?.value
+        paused = true
+        await q.enqueue(document: [image(), image()], explicitLabel: true, account: a)
+        await q.enqueue(document: [image(), image()], explicitLabel: false, account: a)
+        let tracker = file(previous, "json").deletingLastPathComponent().appendingPathComponent("tracker")
+        let committed = try Data(contentsOf: tracker)
+        // Fail just the final atomic write, then restore the last durable tracker for relaunch.
+        try FileManager.default.removeItem(at: tracker)
+        try FileManager.default.createDirectory(at: tracker, withIntermediateDirectories: false)
+        paused = false
+        await q.kick()?.value
+        XCTAssertNotNil(q.lastError)
+        XCTAssertEqual(q.tracker.classifiedThrough, previous.sequence)
+        XCTAssertEqual(sent.map(\.id), [previous.id])
+        try FileManager.default.removeItem(at: tracker)
+        try committed.write(to: tracker, options: .atomic)
+        let disk = queue()
+        XCTAssertEqual(disk.tracker.current?.labelPageId, previous.id)
+        XCTAssertEqual(disk.pages.map(\.ocrDone), [true, true, false, false])
+        XCTAssertEqual(disk.pages.map(\.isLabelCard), [true, true, false, false])
+        return (previous, disk.pages)
+    }
+
+    func testCompletedSidecarsWithPreviousTrackerReplayBeforeSendingBatchEvidence() async throws {
+        let (_, pending) = try await interruptReplacementTracker()
+        let label = try XCTUnwrap(pending.first)
+        var payloads: [PaperworkPagePayload] = []
+        let reopened = queue { page, bytes in
+            payloads.append(.make(page: page, imageData: bytes))
+            return self.receipt(page)
+        }
+        await reopened.kick()?.value
+        XCTAssertEqual(payloads.map(\.client_page_id), pending.map(\.id))
+        XCTAssertTrue(payloads.prefix(2).allSatisfy { $0.is_label_card && $0.batch == nil })
+        XCTAssertEqual(payloads.suffix(2).compactMap { $0.batch?.label_page_id }, [label.id, label.id])
+        XCTAssertEqual(payloads.suffix(2).compactMap { $0.batch?.label_document_id }, [label.documentId, label.documentId])
+        let again = queue()
+        await again.kick()?.value
+        XCTAssertEqual(again.tracker.current?.labelPageId, label.id)
+        XCTAssertEqual(again.tracker.classifiedThrough, pending.last?.sequence)
+        XCTAssertEqual(again.tracker.documentsInBatch, 1)
+        XCTAssertEqual(again.uploadedCount, 5)
+        XCTAssertEqual(sent.count, 5)
+        XCTAssertEqual(reads, 5)
+    }
+
+    func testCachedLabelCannotAdvanceTrackerWithReplacedPageDuringRecovery() async throws {
+        let (previous, pending) = try await interruptReplacementTracker()
+        let label = try XCTUnwrap(pending.first)
+        let jpg = file(try XCTUnwrap(pending.dropFirst().first), "jpg")
+        let original = try Data(contentsOf: jpg)
+        try Data([1, 2, 3]).write(to: jpg, options: .atomic)
+        let reopened = queue()
+        await reopened.kick()?.value
+        XCTAssertNotNil(reopened.lastError)
+        XCTAssertEqual(sent.map(\.id), [previous.id])
+        let retry = queue()
+        XCTAssertEqual(retry.tracker.classifiedThrough, previous.sequence)
+        XCTAssertEqual(retry.tracker.current?.labelPageId, previous.id)
+        XCTAssertEqual(retry.pages.map(\.id), pending.map(\.id))
+        XCTAssertEqual(retry.pages.map(\.ocrDone), [true, true, false, false])
+        XCTAssertEqual(reads, 3)
+
+        try original.write(to: jpg, options: .atomic)
+        retry.retryFailed()
+        await retry.kick()?.value
+        XCTAssertEqual(sent.map(\.id), [previous.id] + pending.map(\.id))
+        XCTAssertEqual(sent.suffix(2).compactMap { $0.batch?.labelPageId }, [label.id, label.id])
+        XCTAssertEqual(retry.tracker.documentsInBatch, 1)
+        XCTAssertEqual(retry.pendingCount, 0)
+        XCTAssertEqual(reads, 5)
+    }
+
     func testInterruptedSidecarsKeepPreviousBatchUntilReplacementLabelCommits() async throws {
         let q = queue()
         let previous = try await stage(q, label: true)

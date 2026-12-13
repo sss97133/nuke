@@ -272,13 +272,18 @@ final class PaperworkQueue: ObservableObject {
 
     private func ocrAndClassify(_ document: [PaperworkPage], owner: UUID) async -> Bool {
         var doc = document
-        for i in doc.indices where !doc[i].ocrDone {
-            guard let data = await jpeg(doc[i], owner: owner), let text = await recognize(data) else {
+        for i in doc.indices {
+            // Sidecars can outlive a failed tracker write. Reuse their OCR only
+            // after verifying that every page still matches the staged document.
+            guard let data = await jpeg(doc[i], owner: owner) else {
                 return fail(doc[i], owner: owner, read: true)
             }
-            guard active(owner) else { return false }
-            doc[i].ocrText = text
-            doc[i].ocrDone = true
+            if !doc[i].ocrDone {
+                guard let text = await recognize(data) else { return fail(doc[i], owner: owner, read: true) }
+                guard active(owner) else { return false }
+                doc[i].ocrText = text
+                doc[i].ocrDone = true
+            }
             doc[i].attempts = 0
             doc[i].lastError = nil
         }
