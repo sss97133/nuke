@@ -431,8 +431,11 @@ struct AskRow: Decodable, Equatable, Identifiable {
 
     /// The reader binds the claim to this ad and observation. Reject partial or
     /// malformed responses, including links outside the reader's eBay item grammar.
-    var privateEbayAd: Bool {
-        guard source == "ebay_motors", sellerType == "private seller", observationID != nil,
+    var privateEbayAd: Bool { sellerType == "private seller" && hasEbayObservation }
+    var dealerEbayAd: Bool { sellerType == "dealer" && hasEbayObservation }
+
+    private var hasEbayObservation: Bool {
+        guard source == "ebay_motors", observationID != nil,
               let url, sourceLink != nil else { return false }
         return url.wholeMatch(of: #/https://(www\.)?ebay\.com/itm/[0-9]+/#) != nil
     }

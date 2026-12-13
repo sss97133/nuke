@@ -54,6 +54,7 @@ struct ExploreFeedItem: Identifiable, Equatable {
     var lowAskUntil: Date? = nil
     /// Never inferred from the vehicle, seller history, title or another listing.
     var privateEbayAd = false
+    var dealerEbayAd = false
     /// When the read that produced this classified card was made (the board's as_of), for the "why" stack.
     var asOf: Date? = nil
     /// A live lot's last record write (the board's updated_at): the bid on the card is no newer than this.
@@ -154,7 +155,7 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         lat: row.lat, lng: row.lng, position: row.position,
                         askWitnessed: ProfileClock.date(row.witnessed_at), askExpires: ProfileClock.date(row.live_until),
                         lowAskUntil: ProfileClock.date(row.low_ask_until),
-                        privateEbayAd: row.privateEbayAd,
+                        privateEbayAd: row.privateEbayAd, dealerEbayAd: row.dealerEbayAd,
                         ingestedAt: ProfileClock.date(row.seen_at),
                         listingTitle: row.title,
                         condition: row.condition.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 })
@@ -349,10 +350,16 @@ private struct BrowseFeed: View {
     @ViewBuilder private func plate(at index: Int) -> some View {
         if finds.inserted.contains(feed[index].id) {
             ExploreFindPlate(make: feed[index].make)
-        } else if let c = CardCabinets.opens(index, feed: feed, cabinetOf: cabinetOf),
+        } else if let c = openingCabinet(index),
                   let opened = cabinets.first(where: { $0.cabinet == c }) {
             CardCabinetPlate(cabinet: opened)
         }
+    }
+
+    private func openingCabinet(_ index: Int) -> Int? {
+        // Keep the underlying cabinet assignment for a restored listing.
+        if index > 0, finds.inserted.contains(feed[index - 1].id) { return cabinetOf[feed[index].id] }
+        return CardCabinets.opens(index, feed: feed, cabinetOf: cabinetOf)
     }
 
     /// The filter chips' height above the first card (zero while no filter is on).
@@ -530,7 +537,7 @@ private struct BrowseFeed: View {
                                         // Paging only: a cell shows its 600 px cover, so the pager's
                                         // 1,080 px look-ahead is not fetched here.
                                         recordShown(item)
-                                        if let c = cabinetOf[item.id] { visibleCabinet = c }
+                                        if !finds.inserted.contains(item.id), let c = cabinetOf[item.id] { visibleCabinet = c }
                                         if ExploreFeedPaging.shouldLoadMore(appeared: idx, count: feed.count) {
                                             Task { await loadMore() }
                                         }
@@ -553,7 +560,7 @@ private struct BrowseFeed: View {
                                         .onAppear {
                                             recordShown(item)
                                             prefetch(after: idx)
-                                            if let c = cabinetOf[item.id] { visibleCabinet = c }
+                                            if !finds.inserted.contains(item.id), let c = cabinetOf[item.id] { visibleCabinet = c }
                                         }
                                 }
                             }
@@ -859,7 +866,6 @@ private struct BrowseFeed: View {
     private func mixSuggestions() {
         guard !finds.candidates.isEmpty, !feed.isEmpty else { return }
         finds.mix(into: &feed, shown: impressions.shownIds, tune: tuning, prefs: prefs, now: ServerClock.now())
-        for id in finds.inserted { cabinetOf[id] = nil }
     }
 
     private func expireSuggestions() {
@@ -1008,7 +1014,7 @@ private struct BrowseFeed: View {
                     guard !Task.isCancelled, gen == generation, sameViewer else { return }
                     appendRaw(page.items)
                     if let cabinet {
-                        for item in page.items where !finds.inserted.contains(item.id) { cabinetOf[item.id] = cabinet }
+                        for item in page.items { cabinetOf[item.id] = cabinet }
                     }
                     let progress = ExploreFeedPaging.advance(askKey, read: page.read, asked: page.asked, next: page.next)
                     askKey = progress.key
@@ -1026,7 +1032,7 @@ private struct BrowseFeed: View {
             live += nextLive
             classified += nextAsks
             let fresh = ExploreFeedPaging.nextCards(live: nextLive, classified: nextAsks,
-                                                    existing: Set(feed.map(\.id)), prefs: prefs)
+                                                    existing: Set(feed.map(\.id)).subtracting(finds.inserted), prefs: prefs)
             let additions = finds.excludingSuggestions(fresh, feed: feed)
             feed += additions
             if !additions.isEmpty || !hasMore || (moreFailed && liveShown >= liveAll.count && askShown >= askAll.count) {

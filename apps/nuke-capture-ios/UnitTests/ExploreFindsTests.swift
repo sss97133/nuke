@@ -8,15 +8,15 @@ final class ExploreFindsTests: XCTestCase {
                      source: String = "craigslist", seller: Any? = nil, vehicle: Int? = nil,
                      photo: Bool = true, price: Int = 5500, validFor: TimeInterval? = 600,
                      observation: String? = "00000000-0000-4000-8001-000000000001",
-                     itemURL: String? = nil) throws -> ExploreFeedItem {
+                     itemURL: String? = nil, year: Int = 1972, below: Int = 1) throws -> ExploreFeedItem {
         let stamp = now.addingTimeInterval(-3600).formatted(.iso8601)
-        let slice: [String: Any] = ["year_from": 1972, "year_to": 1972, "thin": false, "as_of": stamp,
-                                    "n": 22, "at_or_below": 1, "p25": 18125, "p50": 25000, "p75": 29100]
+        let slice: [String: Any] = ["year_from": year, "year_to": year, "thin": false, "as_of": stamp,
+                                    "n": 22, "at_or_below": below, "p25": 18125, "p50": 25000, "p75": 29100]
         var row: [String: Any] = [
             "event_id": "id\(n)", "vehicle_id": String(format: "00000000-0000-4000-8000-%012d", vehicle ?? n),
             "url": source == "ebay_motors" ? "https://www.ebay.com/itm/\(n)" : "https://www.craigslist.org/view/d/fixture/\(n)",
             "source": source, "make": make, "model": model,
-            "year": 1972, "asking_price": price, "witnessed_at": stamp,
+            "year": year, "asking_price": price, "witnessed_at": stamp,
             "live_until": now.addingTimeInterval(3600).formatted(.iso8601),
             "position": ["basis": "asked", "family_id": "10000000-0000-4000-8000-000000000001",
                          "family": model, "asked": slice, "sold": slice]
@@ -159,6 +159,77 @@ final class ExploreFindsTests: XCTestCase {
         picks.receive([available])
         picks.mix(into: &feed, shown: shown, tune: .init(), prefs: prefs, now: now)
         XCTAssertEqual(feed, before)
+    }
+
+    func testEraThenEvidenceBreakSameModelTiesInBothDirections() throws {
+        func first(_ year: Int, _ options: [ExploreFeedItem]) throws -> ExploreFeedItem {
+            var feed = [try ask(1, "Corvette", make: "Chevrolet", price: 25000, year: year)]
+            var picks = ExploreFinds()
+            picks.receive(options)
+            picks.opened(feed[0], kind: .press, now: now)
+            picks.mix(into: &feed, shown: [feed[0].id], tune: .init(), prefs: .init(), now: now)
+            return try XCTUnwrap(feed.dropFirst().first)
+        }
+        let modern = try ask(20, "Corvette", make: "Chevrolet", source: "ebay_motors", year: 2024)
+        let project = try ask(21, "corvette", make: "Chevrolet", year: 1972, below: 0)
+        let other = try ask(22, "Corvette", make: "Chevrolet", year: 1970)
+        XCTAssertEqual(try first(1963, [modern, project]), project)
+        XCTAssertEqual(try first(1969, [modern, other, project]), project)
+        XCTAssertEqual(try first(2023, [project, modern]), modern)
+        XCTAssertEqual(try first(1976, [other, project]), project)
+
+        func seller(_ n: Int, _ claim: String, observation: String? = "00000000-0000-4000-8001-000000000001") throws -> ExploreFeedItem {
+            try ask(n, "Corvette", make: "Chevrolet", source: "ebay_motors", seller: claim,
+                    observation: observation, year: 2024)
+        }
+        let dealer = try seller(23, "dealer"), person = try seller(24, "private seller")
+        let unverified = try seller(25, "private seller", observation: nil)
+        XCTAssertEqual(try first(2023, [dealer, modern, person]), person)
+        XCTAssertEqual(try first(2023, [dealer, modern, unverified]), modern)
+        XCTAssertEqual(try first(2023, [dealer]), dealer)
+    }
+
+    func testUnseenPromotionsReturnToOrdinaryOrderWithoutSpendingAnotherSlot() throws {
+        for disabled in [true, false] {
+            var feed = try ordinary()
+            let first = try ask(20, validFor: 2), second = try ask(21, validFor: 3)
+            feed.insert(first, at: 9)
+            feed.insert(second, at: 10)
+            let original = feed
+            var picks = ExploreFinds()
+            let shown: Set = [feed[0].id]
+            picks.opened(feed[0], kind: .press, now: now)
+            picks.opened(feed[0], kind: .openProfile, now: now)
+            picks.receive([second, first, try ask(22)])
+            picks.mix(into: &feed, shown: shown, tune: .init(), prefs: .init(), now: now)
+            XCTAssertEqual(feed[1], second)
+            XCTAssertEqual(feed[7], first)
+            picks.expire(in: &feed, shown: shown, now: now.addingTimeInterval(2), enabled: !disabled)
+            picks.expire(in: &feed, shown: shown, now: now.addingTimeInterval(3), enabled: !disabled)
+            XCTAssertEqual(feed, original)
+            XCTAssertTrue(picks.inserted.isEmpty)
+            picks.mix(into: &feed, shown: shown, tune: .init(), prefs: .init(), now: now.addingTimeInterval(3))
+            XCTAssertEqual(feed, original)
+        }
+    }
+
+    func testLaterPageCanReclaimAnUnseenSuggestionButNeverAnEndedListing() throws {
+        for ended in [true, false] {
+            var feed = try ordinary()
+            let original = feed
+            var picks = ExploreFinds()
+            let shown: Set = [feed[0].id]
+            let ad = try ask(20, validFor: 2)
+            let page = [try ask(21), ad, try ask(22)]
+            picks.opened(feed[0], kind: .press, now: now)
+            picks.receive([ad])
+            picks.mix(into: &feed, shown: shown, tune: .init(), prefs: .init(), now: now)
+            let additions = picks.excludingSuggestions(page, feed: feed)
+            feed += additions
+            XCTAssertEqual(additions, [page[0], page[2]])
+            picks.expire(in: &feed, shown: shown, now: now.addingTimeInterval(ended ? 3601 : 3), enabled: true)
+            XCTAssertEqual(feed, original + (ended ? additions : page))
+        }
     }
 
     func testExactUpcomingAdMovesOnceAndExplicitPreferenceWins() throws {

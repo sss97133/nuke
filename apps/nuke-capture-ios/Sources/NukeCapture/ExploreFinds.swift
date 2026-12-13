@@ -13,6 +13,7 @@ struct ExploreFinds {
         let kind: ExploreSignalEvent.Kind
         let key: String
         let make: String
+        let year: Int?
         let at: Date
     }
 
@@ -20,6 +21,17 @@ struct ExploreFinds {
     private(set) var candidates: [ExploreFeedItem] = []
     private(set) var inserted: Set<String> = []
     private var deadlines: [String: Date] = [:]
+    private var attempted: Set<String> = []
+    // Keep at most two displaced ordinary cards, including their original contents.
+    // Count only ordinary rows so staggered expiration cannot reverse neighbours.
+    private var ordinary: [String: (card: ExploreFeedItem, offset: Int)] = [:]
+
+    private func ordinaryOffset(before index: Int, in feed: [ExploreFeedItem]) -> Int {
+        var offset = feed.prefix(index).filter { !inserted.contains($0.id) }.count
+        for saved in ordinary.values.map(\.offset).sorted() where saved <= offset { offset += 1 }
+        return offset
+    }
+
     var nextCheck: Date? { deadlines.values.min() }
 
     static func canRead(_ tune: ExploreTuning, enabled: Bool) -> Bool {
@@ -30,6 +42,8 @@ struct ExploreFinds {
     mutating func beginLoad() {
         candidates = []
         inserted = []
+        attempted = []
+        ordinary = [:]
         deadlines = [:]
     }
 
@@ -49,24 +63,24 @@ struct ExploreFinds {
               let key = ExplorePreferences.key(item),
               let make = ExplorePreferences.key(make: item.make, model: nil) else { return }
         opens.removeAll { $0.id == item.id && $0.kind == kind }
-        opens.append(Open(id: item.id, kind: kind, key: key, make: make, at: now))
+        opens.append(Open(id: item.id, kind: kind, key: key, make: make, year: item.year, at: now))
         opens = Array(opens.suffix(12))
     }
 
     /// Keep the entire visited prefix, even after scrolling back. Leave at least five
     /// ordinary cards between suggestions and add at most two per load, one per open.
-    /// The server selects offers. Here we recheck expiry and order by explicit preference,
-    /// exact model, then same make. More recent opens break ties, then the reader's order.
+    /// The server selects offers. Use the year of the model the viewer actually opened.
+    /// Two Corvettes fifty years apart should not tie just because the name still fits.
     mutating func mix(into feed: inout [ExploreFeedItem], shown: Set<String>, tune: ExploreTuning,
                       prefs: ExplorePreferences, now: Date) {
         guard !tune.ebayPrivate, !candidates.isEmpty, !opens.isEmpty else { return }
         opens.removeAll { !(0..<Self.lifetime).contains(now.timeIntervalSince($0.at)) }
         let budget = min(Self.maximum, opens.count)
-        guard inserted.count < budget,
+        guard attempted.count < budget,
               let through = feed.lastIndex(where: { shown.contains($0.id) }) else { return }
         let byVehicle = Dictionary(feed.compactMap { item in item.vehicleId.map { ($0, item.id) } },
                                    uniquingKeysWith: { first, _ in first })
-        let excluded = inserted.union(feed[...through].map(\.id))
+        let excluded = attempted.union(feed[...through].map(\.id))
         let eligible = ExplorePreferences.apply(tune.apply(candidates), prefs).filter { item in
             guard !shown.contains(item.id), !excluded.contains(item.id), let vehicle = item.vehicleId,
                   byVehicle[vehicle] == nil || byVehicle[vehicle] == item.id,
@@ -77,19 +91,33 @@ struct ExploreFinds {
         func preferred(_ item: ExploreFeedItem) -> Bool {
             prefs.more.contains { ExplorePreferences.matchesMore(item, key: $0) }
         }
-        let matches = eligible.compactMap { item -> (item: ExploreFeedItem, rank: Int, interestUntil: Date)? in
+        typealias Rank = (preference: Int, recency: Int, era: Int, comparison: Int)
+        let matches = eligible.compactMap { item -> (item: ExploreFeedItem, rank: Rank, interestUntil: Date)? in
             guard let key = ExplorePreferences.key(item),
                   let recent = opens.lastIndex(where: { key.hasPrefix($0.make) }) else { return nil }
             let exact = opens.lastIndex { $0.key == key }
             let group = preferred(item) ? 2 : (exact != nil ? 1 : 0)
             let index = exact ?? recent
-            return (item, group * opens.count + index, opens[index].at.addingTimeInterval(Self.lifetime))
+            let era: Int
+            if let year = item.year, let opened = opens[index].year,
+               (1800...2200).contains(year), (1800...2200).contains(opened) {
+                let gap = abs(year - opened)
+                era = gap <= 5 ? 2 : (gap <= 15 ? 1 : 0)
+            } else {
+                era = 0
+            }
+            // Prefer an outright low and a specific private declaration. Unknown stays neutral.
+            // A disclosed issue remains attached to the card and its price details.
+            let floor = item.position?.asked?.at_or_below == 0 ? 2 : 0
+            let seller = item.privateEbayAd ? 1 : (item.dealerEbayAd ? -1 : 0)
+            let rank: Rank = (group, index, era, floor + seller)
+            return (item, rank, opens[index].at.addingTimeInterval(Self.lifetime))
         }
         var slot = through + 1
         if let prior = feed.lastIndex(where: { inserted.contains($0.id) }) { slot = max(slot, prior + Self.stride) }
         var used = Set<UUID>()
         for match in matches.sorted(by: { $0.rank > $1.rank }) {
-            guard inserted.count < budget, slot <= feed.count else { break }
+            guard attempted.count < budget, slot <= feed.count else { break }
             let item = match.item
             guard let vehicle = item.vehicleId, !used.contains(vehicle), !inserted.contains(item.id),
                   let until = item.lowAskUntil, let expires = item.askExpires else { continue }
@@ -101,23 +129,35 @@ struct ExploreFinds {
             if let index = feed.firstIndex(where: { $0.id == item.id }) {
                 guard index >= slot, feed[index].vehicleId == vehicle, feed[index].amount == item.amount,
                       feed[index].askWitnessed == item.askWitnessed, feed[index].lowAsk(at: now) != nil else { continue }
-                feed.remove(at: index)
+                let offset = ordinaryOffset(before: index, in: feed)
+                ordinary[item.id] = (feed.remove(at: index), offset)
             }
             feed.insert(item, at: slot)
             used.insert(vehicle)
             inserted.insert(item.id)
+            attempted.insert(item.id)
             deadlines[item.id] = min(until, expires, match.interestUntil)
             slot += Self.stride
         }
     }
 
     /// A later cabinet can return the same vehicle, even under a different event.
-    func excludingSuggestions(_ page: [ExploreFeedItem], feed: [ExploreFeedItem]) -> [ExploreFeedItem] {
+    mutating func excludingSuggestions(_ page: [ExploreFeedItem], feed: [ExploreFeedItem]) -> [ExploreFeedItem] {
         guard !inserted.isEmpty else { return page }
-        let vehicles = Set(feed.filter { inserted.contains($0.id) }.compactMap(\.vehicleId))
-        return page.filter { item in
-            !inserted.contains(item.id) && !(item.vehicleId.map(vehicles.contains) ?? false)
+        let placed = feed.filter { inserted.contains($0.id) }
+        var keep: [ExploreFeedItem] = []
+        for card in page {
+            if let match = placed.first(where: { $0.id == card.id || ($0.vehicleId != nil && $0.vehicleId == card.vehicleId) }) {
+                // Pagination has consumed this ordinary slot, even if a suggestion occupies it now.
+                if deadlines[match.id] != nil, ordinary[match.id] == nil {
+                    let offset = ordinaryOffset(before: feed.count, in: feed) + keep.count
+                    ordinary[match.id] = (card, offset)
+                }
+            } else {
+                keep.append(card)
+            }
         }
+        return keep
     }
 
     /// Withhold expired offers ahead. Never shift a card underneath the viewer.
@@ -127,11 +167,19 @@ struct ExploreFinds {
         for (id, deadline) in deadlines {
             guard let i = feed.firstIndex(where: { $0.id == id }), i >= start else {
                 deadlines[id] = nil
+                ordinary[id] = nil
                 continue
             }
             if !enabled || now >= deadline || feed[i].lowAsk(at: now) == nil {
                 feed.remove(at: i)
                 deadlines[id] = nil
+                inserted.remove(id)
+                guard let saved = ordinary.removeValue(forKey: id),
+                      let until = saved.card.askExpires, until > now else { continue }
+                let offset = saved.offset - ordinary.values.filter { $0.offset < saved.offset }.count
+                let index = feed.indices.filter { !inserted.contains(feed[$0].id) }
+                    .dropFirst(max(0, offset)).first ?? feed.count
+                feed.insert(saved.card, at: max(start, index))
             }
         }
     }
