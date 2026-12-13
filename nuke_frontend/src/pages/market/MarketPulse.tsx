@@ -752,9 +752,12 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
     for (const a of live) seen.set(a.house, (seen.get(a.house) ?? 0) + 1);
     return [...seen.entries()].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).map(([h]) => h);
   }, [live]);
+  const partial = !!(data?.batFailed || data?.housesFailed);
+  const missingHouse = houseParam && (houseParam === BAT_HOUSE ? data?.batFailed : data?.housesFailed) ? houseParam : null;
   const house = houseParam && boardHouses.includes(houseParam) ? houseParam : null;
   const cohort = useMemo(() => house == null ? cohortAnyHouse : cohortAnyHouse.filter(a => a.house === house), [cohortAnyHouse, house]);
-  const history = useBoardHistory(cohort, JSON.stringify([make, familyName, era, model != null, house]), !!data && !isLoading && !isError);
+  // A feed disappearing cannot establish that its lots left or that the market moved.
+  const history = useBoardHistory(cohort, JSON.stringify([make, familyName, era, model != null, house]), !!data && !isLoading && !isError && !partial);
   const todayUtc = new Date(now).toISOString().slice(0, 10);
   const sameHour = useSameHourReadings(data?.sameHour?.hourUtc ?? '', todayUtc);
   // The headline adds dollar bids, foreign bids at the published rate.
@@ -857,7 +860,8 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
   const heldOff = (data?.houses ?? []).filter((h: HouseStatus) => !h.onBoard);
   const boardNotes = [
     ...heldOff.map((h: HouseStatus) => `${houseName(h.house)}: ${count(h.lots)} lots held off, last read ${h.readAt ? new Date(h.readAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'never'}`),
-    data?.housesFailed ? 'Other houses could not be read; showing Bring a Trailer only' : null,
+    data?.batFailed ? 'Bring a Trailer is unavailable. Totals cover the other houses shown.' : null,
+    data?.housesFailed ? 'Other houses are unavailable. Totals cover Bring a Trailer only.' : null,
   ].filter((n): n is string => n != null);
   const day = (ms: number) => new Date(ms).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   // Each figure's change, from the series that counts the same population:
@@ -869,7 +873,7 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
   const ticker = (measure: 'bids' | 'lots'): Ticker | null => {
     const fmt = (n: number) => measure === 'bids' ? bidNumber(n, true) : count(n);
     const unit = measure === 'bids' ? 'bids' : 'open lots';
-    if (familyName != null || era != null) return null;
+    if (partial || familyName != null || era != null) return null;
     if (make == null) {
       if (!share.data && !share.isError) return null;
       const basis = shareOnBasis(share.data, now, measure);
@@ -935,7 +939,10 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
       <Figure value={isLoading ? '…' : count(cohort.length)} label="Open lots" open={mapMeasure === 'lots'} onToggle={() => toggleMap('lots')}
         ticker={isLoading ? null : ticker('lots')}
         title={`Open ${make ? `${displayMake(make)} ` : ''}lots on the board, ${house ? houseName(house) : 'every house'}.`} />
-      {boardNotes.length > 0 && <Text role="caption" as="p" className="market-figure__note">{boardNotes.join(' · ')}</Text>}
+      {boardNotes.length > 0 && <Text role="caption" as="p" className="market-figure__note">
+        {boardNotes.join(' · ')}
+        {partial && !isError && <> <button type="button" className="market-control" disabled={reading} onClick={() => void readAgain()}>Retry live board</button></>}
+      </Text>}
     </section>
   ) : null;
   // The market's other views as plain tab words: the one shown is underlined. The make is chosen from the rows and the
@@ -955,6 +962,17 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
     {onUnavailable}
   </>;
 
+  if (view === 'inventory' && (missingHouse || (partial && !live.length))) return <>
+    {masthead}
+    {activityId && <AuctionEvidence key={activityId} vehicleId={activityId} compact inspection={inspection} onInspectionChange={setInspection} onClose={closeActivity} />}
+    {scope}
+    <div role="status" className="market-status">
+      {missingHouse ? houseName(missingHouse) + ' is unavailable.' : 'The available feeds have no open lots to display.'}
+      {' '}<button type="button" className="market-control" disabled={reading} onClick={() => void readAgain()}>Retry live board</button>
+      {missingHouse && live.length > 0 && <button type="button" className="market-control" onClick={() => setParam('house', null)}>Show available houses</button>}
+    </div>
+  </>;
+
   // Filters and sorts sit on the lots they change. A count is said only when it narrows the open lots.
   const filtered = house != null || make != null || familyName != null || model != null || era != null || win !== 'all' || selectedBid != null || inventoryLens.focus != null;
   const activeFilters = (house != null ? 1 : 0) + (win !== 'all' ? 1 : 0) + (selectedBid != null ? 1 : 0);
@@ -969,8 +987,8 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
       {scope}
 
       {view === 'inventory' && mapMeasure && <section id="market-composition" className="market-map" aria-label={mapMeasure === 'bids' ? 'What the bids are made of' : 'What the open lots are'}>
-        <HouseMarket measure={mapMeasure} live={live} data={share.data} isError={share.isError} now={now} />
-        <BoardHistory key={`${make}:${familyName}:${era}:${mapMeasure}`} samples={history} measure={mapMeasure} />
+        {!partial && <HouseMarket measure={mapMeasure} live={live} data={share.data} isError={share.isError} now={now} />}
+        {!partial && <BoardHistory key={`${make}:${familyName}:${era}:${mapMeasure}`} samples={history} measure={mapMeasure} />}
         {mapAuctions.length > 0 && <MarketInventoryMap auctions={mapAuctions} lens={inventoryLens} taxonomy={taxonomy} measure={mapMeasure}
           taxonomyLoading={taxonomyQuery.isLoading} taxonomyError={taxonomyQuery.isError} onRetryTaxonomy={() => { void taxonomyQuery.refetch(); }}
           risenIds={risenIds} selectedModel={model} onLensChange={setInventoryLens} onSelect={selectMapGroup} />}
@@ -1041,7 +1059,7 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
             selectedBid ? BID_BUCKETS.find(b => b.id === selectedBid)?.label : null].filter(Boolean).join(' · ')}</Text>
         </div>}
         {mapFilterPending && <Text role="caption" as="div" className="market-board__scope">Reading classifications…</Text>}
-        {!isLoading && !mapFilterPending && board.length === 0 && <div role="status" className="market-board__empty">No open lots match these filters. <button type="button" className="market-control" onClick={() => {
+        {!isLoading && !mapFilterPending && board.length === 0 && <div role="status" className="market-board__empty">{partial ? 'No matching lots in the available feeds.' : 'No open lots match these filters.'} <button type="button" className="market-control" onClick={() => {
           const next = new URLSearchParams(params);
           ['make', 'family', 'family_name', 'year', 'era', 'live', 'house', 'bidRange', 'mapFocus', 'mapChild'].forEach(k => next.delete(k));
           next.delete('model');

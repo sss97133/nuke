@@ -967,8 +967,46 @@ describe('every live house on one board', () => {
     fixture.pulse.data.auctions = fixture.pulse.data.auctions.filter((a: LiveAuction) => a.house === 'bringatrailer');
     fixture.pulse.data.houses = []; fixture.pulse.data.housesFailed = true;
     await render();
-    expect(container.querySelector('.market-figure__note')?.textContent).toContain('Other houses could not be read; showing Bring a Trailer only');
+    expect(container.querySelector('.market-figure__note')?.textContent).toContain('Other houses are unavailable. Totals cover Bring a Trailer only.');
     expect(container.querySelector('[aria-label="Auction house"]')).toBeNull();
+  });
+  it('keeps other houses on screen through a BaT outage without reporting a market move', async () => {
+    fixture.pulse.data.batFailed = true;
+    fixture.pulse.data.auctions = fixture.pulse.data.auctions.filter((a: LiveAuction) => a.house !== 'bringatrailer');
+    fixture.pulse.data.houses = [];
+    await render('map=lots');
+    expect(container.querySelector('.market-figure__note')?.textContent).toContain('Bring a Trailer is unavailable');
+    expect(boardTitles().sort()).toEqual(['cc-eur', 'cc-gbp', 'cc-usd']);
+    expect(cohortCount()).toBe('3');
+    expect(container.querySelector('.market-figure__chg, .market-stock')).toBeNull();
+    await click('Retry live board');
+    expect(fixture.retry).toHaveBeenCalledOnce();
+  });
+  it('does not present an unavailable reading as zero after every remaining lot expires', async () => {
+    fixture.pulse.data.batFailed = true;
+    fixture.pulse.data.auctions = [{ ...fixture.pulse.data.auctions[0], house: 'collecting-cars', endsAt: Date.now() - 10 }];
+    await render();
+    expect(cohortCount()).toBeUndefined();
+    expect(container.textContent).toContain('available feeds have no open lots to display');
+    expect(container.textContent).not.toContain('Show available houses');
+    await click('Retry live board');
+    expect(fixture.retry).toHaveBeenCalledOnce();
+  });
+  it.each(['bringatrailer', 'collecting-cars'])('keeps the %s filter until a visitor chooses available houses', async house => {
+    fixture.pulse.data.batFailed = house === 'bringatrailer';
+    fixture.pulse.data.housesFailed = !fixture.pulse.data.batFailed;
+    fixture.pulse.data.auctions = fixture.pulse.data.auctions.filter((a: LiveAuction) =>
+      (a.house === 'bringatrailer') !== fixture.pulse.data.batFailed);
+    await render('house=' + house);
+    expect(boardTitles()).toEqual([]);
+    expect(container.textContent).toContain('is unavailable');
+    expect(container.textContent).not.toContain('No open lots');
+    expect(cohortCount()).toBeUndefined();
+    await click('Retry live board');
+    expect(window.location.search).toContain('house=' + house);
+    await click('Show available houses');
+    expect(window.location.search).not.toContain('house=');
+    expect(boardTitles().length).toBeGreaterThan(0);
   });
   it('opens the dollars into a price chart of the total with a watchlist of the houses, and says where the history starts', async () => {
     const t0 = Date.parse('2026-10-03T08:00:00Z');

@@ -532,7 +532,7 @@ export default function AuctionMarketplace() {
             houses={board.data?.houses ?? []} auctions={receiptAuctions} now={nowTick} error={receipts.isError} updatedAt={receipts.dataUpdatedAt}
             onInspect={a => navigate(`/vehicle/${a.id}`)} />}
 
-          {board.isError && <p role="status" className="auctions-status-line">
+          {(board.isError || board.data?.batFailed || board.data?.housesFailed) && <p role="status" className="auctions-status-line">
             {isPublicViewer ? 'Live prices may be a few minutes behind the auction sites.' : 'Live board refresh unavailable. Event listings may lag behind source bids.'}</p>}
           {/* Search */}
           <input
