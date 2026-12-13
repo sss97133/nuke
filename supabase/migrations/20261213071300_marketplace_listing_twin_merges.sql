@@ -1,5 +1,5 @@
--- Twelve vehicles the marketplace resolver created on 2026-12-13 are merged into the vehicle that already held
--- the same listing key. Through merge_into_primary_batch (the dedup job's merge: the duplicate is kept, marked
+-- Eleven twin pairs around the marketplace resolver's creates of 2026-12-13 are merged: ten resolver-created
+-- vehicles into the vehicle that already held the listing key, one pair written 5 s apart for one facebook listing. Through merge_into_primary_batch (the dedup job's merge: the duplicate is kept, marked
 -- merged and pointed at the primary). Nothing is deleted.
 --
 -- WHY. Of 939 vehicles resolve_marketplace_listing_vehicle created 04:59Z-07:30Z, twelve have a twin by listing key
@@ -7,7 +7,9 @@
 -- vehicle's listing_url is the listing's raw url, 2 where a second vehicle was created for the same facebook
 -- listing within a second (a listing event on the other vehicle). 20261213071100 adds the lookups that would have
 -- found the first ten. Checked and clean: 0 twins by facebook_id, 0 by marketplace_listings.url.
--- WHAT. primary = the older vehicle; duplicate = the one the resolver created. A pair is merged only if both rows
+-- A twelfth pair (2217866b -> 9da3b159) was already merged by dedup-vehicles-batch and is not listed.
+-- WHAT. primary = the older vehicle, as run_vehicle_dedup_batch orders a group with no sale price and no VIN
+-- (created_at, id); it merges into a rejected or archived holder too (pairs 4, 8, 10), which keeps that verdict. A pair is merged only if both rows
 -- are still live and unmerged, so a re-run or an earlier merge by the dedup job is a no-op. The duplicates'
 -- listings are queued for the resolver, which follows the merge (action followed_merge) and re-points them.
 -- Reversal: unmerge_vehicle(<duplicate id>, 'twin merge 20261213071300') per pair.
@@ -31,8 +33,8 @@ BEGIN
     ('07b2f38d-b343-49e5-88d4-02b5a01a2650', '0aa58c76-a2ad-4817-a87e-8a6a099eb12a'),
     ('11829882-4fa5-490d-aa3b-7803eff953c0', 'f367ef34-ce7b-4551-965d-0e77d4b6d886'),
     ('dcd86dd5-7d52-4286-aec2-ce101ef3e908', 'f9d66155-81a6-4ffb-aae0-20dbe478ba63'),
-    ('5f4d525a-9b97-4978-b56a-2b117f0c2432', '251bd661-4cc2-4786-8d3b-ef5764f9a4ae'),
-    ('9da3b159-2f62-4cf4-9019-a13f813bbf66', '2217866b-92ee-4223-b59e-4126f577de7c')
+    -- same facebook listing, written 5 s apart by the resolver and the facebook ingest; the older row is primary
+    ('251bd661-4cc2-4786-8d3b-ef5764f9a4ae', '5f4d525a-9b97-4978-b56a-2b117f0c2432')
   ) x(p, d)
   JOIN public.vehicles vp ON vp.id = x.p AND vp.deleted_at IS NULL AND vp.merged_into_vehicle_id IS NULL
                          AND vp.status IS DISTINCT FROM 'merged'
