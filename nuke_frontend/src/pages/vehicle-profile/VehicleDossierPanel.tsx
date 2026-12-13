@@ -17,9 +17,11 @@ import FieldProvenanceDrawer, { SourceBadge } from './FieldProvenanceDrawer';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { readProfileSourcePage, sourceValueText, physicalRecordedValue, PHYSICAL_READING_ROLES,
   type PhysicalReadingField, type StructuredClaim } from './profileSourceClaims';
+import { useEndedBidCurrency } from './hooks/useEndedBidCurrency';
 import { currentBidEvidenceAmount } from './auctionEvidenceDisplay';
 import { useProfileRead } from './profileDocument';
-import { ItemList, day, valueText } from '../../kit';
+import { ItemList, valueText } from '../../kit';
+import { priceEvidenceDay } from './priceEvidenceDay';
 import type { FacetItem, TokenItems } from '../../kit/types';
 import { FIELD_TOKEN } from './hooks/facetImageCitations';
 
@@ -650,7 +652,8 @@ const VehicleDossierPanel: React.FC = () => {
   };
   const engineReadFailed = [configuration, displacement].some(read => !!read.error || provenanceCoverageUnavailable(read.data) || read.data?.canonical?.status === 'unavailable');
   // the SALE PRICE row is the typed price said as what it is (sold / bid / ask), never a raw sale_price
-  const { priceFacts, priceSettled, priceFailed } = useVehiclePriceFacts(vehicle?.id);
+  const { priceFacts, priceSettled, priceFailed, priceReadAt } = useVehiclePriceFacts(vehicle?.id);
+  const endedBid = useEndedBidCurrency(vehicle?.id, priceFailed ? null : priceFacts, priceReadAt);
   const priceKind = priceSettled && !priceFailed ? priceKindLabel(priceFacts) : null;
 
   const [openDrawers, setOpenDrawers] = useState<Set<string>>(new Set());
@@ -863,11 +866,9 @@ const VehicleDossierPanel: React.FC = () => {
                 if (field === 'vin' && !displayValue) displayValue = 'Unknown';
                 let fieldLabel = FIELD_LABELS[field] || field.toUpperCase().replace(/_/g, ' ');
                 if (field === 'sale_price') {
-                  const on = priceFacts?.price_as_of
-                    ? day(priceFacts.price_as_of)
-                    : null;
+                  const on = priceEvidenceDay(priceFacts);
                   displayValue = priceKind && priceFacts ? (priceFacts.price_kind === 'bid'
-                    ? currentBidEvidenceAmount(priceFacts, auctionPulse)
+                    ? currentBidEvidenceAmount(priceFacts, auctionPulse, endedBid)
                     : fmtVal(field, priceFacts.price_amount)) + (on ? ` · ${on}` : '') : '';
                   fieldLabel = priceKind === 'Sold' ? 'SALE PRICE' : (priceKind || '').toUpperCase();
                 }

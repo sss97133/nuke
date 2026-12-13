@@ -11,6 +11,7 @@ import {
   type SavedPool,
   type SavedRow,
 } from '../../services/vehicleFavorites';
+import { FavoriteMarkets } from './FavoriteMarkets';
 import { SaveVehicle } from './SaveVehicle';
 import { useSavedVehiclesOnPage } from '../../hooks/useSavedVehiclesOnPage';
 import { platformName } from './oneMapService';
@@ -172,7 +173,19 @@ export default function MapFavorites() {
           Saved discoveries
         </Link>
       </nav>
-      {count != null && (
+      {pool === 'favorites' && rows.length > 0 && page.data && !page.isRefetchError ? (
+        <FavoriteMarkets
+          key={userId}
+          userId={userId}
+          count={count}
+          pages={page.data.pages.map(part =>
+            part.rows.filter(row => row.vehicle_id === row.vehicles.id).map(row => row.vehicle_id)
+          )}
+          hasMore={page.hasNextPage}
+          fetching={page.isFetching}
+          loadMore={async () => (await page.fetchNextPage()).isSuccess}
+        />
+      ) : count != null && (
         <h2>
           {count.toLocaleString()} {pool === 'favorites'
             ? (count === 1 ? 'favorite' : 'favorites')

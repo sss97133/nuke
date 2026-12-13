@@ -72,16 +72,16 @@ enum ExploreAnalytics {
     /// thin, and sales as its basis (the copy says "sales"; a cohort of other listings' asks is not placed).
     static func usableCohort(_ pos: AskPosition?) -> AskPosition? {
         guard let pos, pos.sales >= minSales else { return nil }
-        let slices = [pos.sold, pos.asked].compactMap { $0 }
-        switch pos.basis {
-        case "asked": return nil
-        case "sold":
-            guard let sold = pos.sold else { return nil }
+        guard pos.basis == nil || pos.basis == "sold" else { return nil }
+        if let sold = pos.sold {
             return sold.thin != true && sold.n >= minSales ? pos : nil
-        default:
-            if slices.isEmpty { return pos }
-            return slices.contains { $0.thin != true && $0.n >= minSales } ? pos : nil
         }
+        return pos.basis == nil && pos.asked == nil ? pos : nil
+    }
+
+    static func askContext(_ pos: AskPosition?) -> String? {
+        guard pos?.basis == "asked", let asks = pos?.asked, asks.n >= 10, asks.thin != true else { return nil }
+        return "Vs. other asks"
     }
 
     /// "just now", "12m ago", "3h ago", "4d ago". A clock in the future reads as "just now".
@@ -132,7 +132,7 @@ enum ExploreAnalytics {
                 if let cohort, let place = AskPlacement.placement(pos: cohort, ask: ask) {
                     r.placement = place
                 } else {
-                    r.placementNote = notEnoughSales
+                    r.placementNote = askContext(item.position) ?? notEnoughSales
                 }
             } else {
                 r.placementNote = "No asking price is recorded to place."

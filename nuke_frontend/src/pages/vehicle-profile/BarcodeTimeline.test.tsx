@@ -14,6 +14,7 @@ vi.mock('../../hooks/useViewHistory', () => ({ useViewHistory: () => ({ recordVi
 vi.mock('./hooks/useVehicleIntel', () => ({ useVehicleIntel: () => ({ vehicleIntel: null, vehicleIntelLoading: false }) }));
 import { VehicleProfileProvider, useVehicleProfile } from './VehicleProfileContext';
 import BarcodeTimeline from './BarcodeTimeline';
+import { useContributionDays } from './useContributionDays';
 
 const common = '2026-10-02', photoA = '2026-08-12', workA = '2026-08-14', photoB = '2026-09-11';
 type Request = { url: URL; method: string; body: any };
@@ -33,10 +34,15 @@ function snapshot() {
     counts: [...host.querySelectorAll('.timeline-filter-pill')].map(button => button.textContent),
     stripeColors: [...host.querySelectorAll<HTMLElement>('.barcode-stripe__fill')].map(stripe => stripe.style.background).filter(Boolean) };
 }
-function Probe() {
+function ActivityClock() {
+  const { vehicleId } = useVehicleProfile();
+  const days = useContributionDays(vehicleId);
+  return <output data-clock>{days[0]?.n}</output>;
+}
+function Probe({ withClock }: { withClock: boolean }) {
   current = useVehicleProfile(); go = useNavigate();
   useLayoutEffect(() => { frames.push(snapshot()); });
-  return <BarcodeTimeline />;
+  return <>{withClock && <ActivityClock />}<BarcodeTimeline /></>;
 }
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -85,9 +91,9 @@ afterEach(async () => {
   }
   vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks();
 });
-async function draw() {
+async function draw(withClock = false) {
   await act(async () => root.render(<QueryClientProvider client={queryClient}><MemoryRouter initialEntries={[`/vehicle/${a}`]}><Routes>
-    <Route path="/vehicle/:vehicleId" element={<VehicleProfileProvider><Probe /></VehicleProfileProvider>} />
+    <Route path="/vehicle/:vehicleId" element={<VehicleProfileProvider><Probe withClock={withClock} /></VehicleProfileProvider>} />
   </Routes></MemoryRouter></QueryClientProvider>));
   await act(async () => { await vi.advanceTimersByTimeAsync(5); });
 }
@@ -103,6 +109,24 @@ const cell = (day: string) => host.querySelector<HTMLElement>(`.hm-c[data-date="
 const calls = (name: string, id: string) => requests.filter(r => r.url.pathname.endsWith(`/rpc/${name}`) && r.body?.p_vehicle_id === id);
 function deferred() { let resolve!: (response: Response) => void; return { promise: new Promise<Response>(done => { resolve = done; }), resolve }; }
 const auxiliary = (request: Request, id: string) => request.body?.p_vehicle_id === id && ['get_vehicle_day_depth', 'get_vehicle_contribution_days'].some(name => request.url.pathname.endsWith(`/rpc/${name}`));
+
+it('shares a pending contribution read between clock and calendar but starts fresh on return', async () => {
+  const first = deferred(), next = deferred();
+  reply = r => r.body?.p_vehicle_id === a && r.url.pathname.endsWith('get_vehicle_contribution_days')
+    ? (calls('get_vehicle_contribution_days', a).length === 1 ? first : next).promise : undefined;
+  await draw(true);
+  expect(calls('get_vehicle_contribution_days', a)).toHaveLength(1);
+  await visit(b);
+  expect(host.querySelector('[data-clock]')?.textContent).toBe('5');
+  await visit(a); await openCalendar();
+  expect(calls('get_vehicle_contribution_days', a)).toHaveLength(2);
+  await act(async () => first.resolve(json([{ day: photoA, kind: 'photo', n: 99 }])));
+  expect(host.querySelector('[data-clock]')?.textContent).toBe('');
+  expect(cell(photoA)).toBeNull();
+  await act(async () => next.resolve(json(contributions(a))));
+  expect(host.querySelector('[data-clock]')?.textContent).toBe('17');
+  expect(cell(photoA)?.title).toContain('17 photos');
+});
 
 it('keeps current contribution titles/counts and current depth useful with one read each', async () => {
   await draw(); await openCalendar(); expect(cell(photoA)?.title).toContain('17 photos'); expect(cell(common)?.className).toContain('l4');
