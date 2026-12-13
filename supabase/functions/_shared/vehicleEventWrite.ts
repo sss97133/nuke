@@ -36,7 +36,11 @@ type LiveRow = { id: string; metadata: Record<string, unknown> | null; sold_at?:
 export interface VehicleEventWritePolicy {
   preserveEventStatus?: boolean;
   /** Update only the still-active episode selected before a remote revisit. Never recreate it. */
-  expectedListing?: { id: string; updatedAt: string; currentPrice: number | null; currency: string | null; bidCount: number | null; digest: string };
+  expectedListing?: {
+    id: string; updatedAt: string; currentPrice: number | null; currency: string | null; bidCount: number | null; digest: string;
+    /** Rotate a bound revisit without rewriting metadata, source evidence or price. */
+    attemptOnly?: boolean;
+  };
   /** Opt-in native active-auction projection; scheduled ends may advance under exact row guards. */
   activeAuction?: { sourceUrl: string; now: string };
   /** Existing service-only digest retains full metadata CAS without placing galleries in request URLs. */
@@ -141,7 +145,8 @@ async function updateLive(supabase: Client, live: LiveRow, row: VehicleEventRow,
   if (policy.preserveEventStatus) delete patch.event_status;
   if (policy.activeAuction && row.ended_at != null && Date.parse(String(row.ended_at)) > Date.parse(policy.activeAuction.now))
     patch.ended_at = row.ended_at; // This guarded active row owns a scheduled end, never a terminal outcome.
-  let update = supabase.from('vehicle_events').update(patch).eq('id', live.id);
+  const changes = expected?.attemptOnly ? { updated_at: policy.sourceObservedAt } : patch;
+  let update = supabase.from('vehicle_events').update(changes).eq('id', live.id);
   if (policy.sourceObservedAt) {
     // Compare the metadata version we merged, including supersession locks: a concurrent writer must win.
     update = policy.compactMetadataCas ? update.eq('vehicle_event_metadata_digest', live.vehicle_event_metadata_digest)

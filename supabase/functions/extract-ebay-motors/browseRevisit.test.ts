@@ -11,10 +11,10 @@ const cad = (value: string, own: string) => ({ ...usd(value), convertedFromCurre
 const quote = { itemId, legacyItemId: key, buyingOptions: fixed, price: usd("8500.00") };
 type Row = Record<string, any>;
 
-async function run(raw: Row | null = quote, opts: {
-  metadata?: Row; row?: Row; race?: Row; absent?: boolean; fail?: string;
-} = {}) {
-  const row: Row = {
+type Options = { metadata?: Row; row?: Row; race?: Row; absent?: boolean; fail?: string };
+
+function listing(opts: Options = {}): Row {
+  return {
     id: "event", vehicle_id: "vehicle", event_status: "active", event_type: "listing", source_platform: "ebay_motors",
     source_listing_id: key, source_url: `https://ebay.com/itm/truck/${key}?tracking=1`, current_price: 10000,
     identity_check: null, source_suspect: null, vehicle_event_metadata_digest: "a".repeat(64),
@@ -23,18 +23,12 @@ async function run(raw: Row | null = quote, opts: {
       observation_id: "original", snapshot_id: "original-page", price_snapshot_id: "older-price",
       source_observed_at: past, ...opts.metadata }, ...opts.row,
   };
-  const writes: Row[] = [], history: Row[] = [], calls: string[] = [];
-  let live = { ...row }, attempts = 0;
-  const client = {
-    calls: 0, remainingToday: async () => ({ remaining: 100 }),
-    getItem(id: string) {
-      calls.push(id);
-      live = { ...live, ...opts.race };
-      if (opts.race?.metadata) live.vehicle_event_metadata_digest = "b".repeat(64);
-      if (raw instanceof Error) throw raw;
-      return Promise.resolve(raw);
-    },
-  };
+}
+
+// Keep the table between invocations. Apply the actual order, limit, guards and patches.
+function database(rows: Row[], opts: Options = {}) {
+  const writes: Row[] = [], history: Row[] = [];
+  let attempts = 0;
   const db = { from(table: string) {
     const filters = new Map<string, unknown>();
     let list = false, patch: Row | undefined;
@@ -42,20 +36,26 @@ async function run(raw: Row | null = quote, opts: {
       select() { return chain; },
       eq(k: string, v: unknown) { filters.set(k, v); return chain; },
       is(k: string, v: unknown) { return chain.eq(k, v); },
-      order() { list = true; return chain; },
-      limit() {
+      order(name: string, opts: { ascending: boolean }) {
+        assertEquals([name, opts.ascending], ["updated_at", true]);
+        list = true;
+        return chain;
+      },
+      limit(n: number) {
         assertEquals(table, "vehicle_events");
         if (opts.fail === "read" && !list) return { error: { message: "read error" } };
         if (opts.absent && !list) return { data: [] };
-        for (const [k,v] of filters) {
-          if ((k === "metadata" ? JSON.stringify(live[k]) : live[k]) !== v) return { data: [] };
-        }
+        const matches = rows.filter(r => Array.from(filters).every(([k, v]) => r[k] === v));
+        if (list) matches.sort((a, b) => Date.parse(a.updated_at) - Date.parse(b.updated_at));
+        const selected = matches.slice(0, n);
+        if (!selected.length) return { data: [] };
         if (patch) {
           if (opts.fail === "event") return { error: { message: "event error" } };
           if (opts.fail === "cas") return { data: [] };
           writes.push(patch);
+          Object.assign(selected[0], patch);
         }
-        return { data: [structuredClone(live)] };
+        return { data: structuredClone(selected) };
       },
       update(p: Row) { patch = p; return chain; },
       insert(p: Row) {
@@ -67,9 +67,73 @@ async function run(raw: Row | null = quote, opts: {
     };
     return chain;
   } };
-  const rep = await revisit(db, client as unknown as BrowseClient);
-  return { rep, writes, history, calls, row, attempts };
+  return { db, writes, history, get attempts() { return attempts; } };
 }
+
+async function run(raw: Row | null = quote, opts: Options = {}) {
+  const row = listing(opts);
+  const live = structuredClone(row), calls: string[] = [];
+  const state = database([live], opts);
+  const client = {
+    calls: 0, remainingToday: async () => ({ remaining: 100 }),
+    getItem(id: string) {
+      calls.push(id);
+      Object.assign(live, opts.race);
+      if (opts.race?.metadata) live.vehicle_event_metadata_digest = "b".repeat(64);
+      if (raw instanceof Error) throw raw;
+      return Promise.resolve(raw);
+    },
+  };
+  const rep = await revisit(state.db, client as unknown as BrowseClient);
+  return { rep, ...state, calls, row };
+}
+
+Deno.test("revisit rotates full batches of unsupported and auction quotes before the next change and removal", async () => {
+  for (const max of [2, 150]) {
+    const blocked = max === 2 ? 2 : 2 * max;
+    const rows = Array.from({ length: blocked + 2 }, (_, i) => {
+      const id = String(Number(key) + i);
+      const r = listing({ row: { id, vehicle_id: "vehicle-" + id, source_listing_id: id,
+        source_url: "https://www.ebay.com/itm/" + id, updated_at: new Date(Date.parse(past) + i).toISOString() },
+        metadata: { item_id: `v1|${id}|0`, last_checked_at: past, listing_ends_at: future } });
+      if (i >= max && i < blocked) Object.assign(r.metadata, {
+        buying_options: ["AUCTION"], price_kind: "current_bid", auction_observation_id: "admitted", bid_count: 2,
+      });
+      return r;
+    });
+    const before = structuredClone(rows);
+    const { db, writes, history } = database(rows);
+    const calls: string[] = [];
+    const client = {
+      calls: 0, remainingToday: async () => ({ remaining: 1000 }),
+      async getItem(itemId: string) {
+        calls.push(itemId);
+        const legacyItemId = itemId.split("|")[1], i = Number(legacyItemId) - Number(key);
+        const item = { ...quote, itemId, legacyItemId };
+        if (i < max) return { ...item, price: { currency: "CAD", value: "5000" } };
+        if (i < blocked) return { ...item, buyingOptions: ["AUCTION", "FIXED_PRICE"], currentBidPrice: usd("15000"), bidCount: 3 };
+        if (i === blocked) return item;
+        throw new ItemGone(itemId);
+      },
+    } as unknown as BrowseClient;
+    for (let i = 0; i < blocked; i += max) {
+      const rep = await revisit(db, client, { max });
+      assertEquals([rep.ok, rep.rotated, rep.ingest_matched, rep.landed, history.length], [true, max, 0, 0, 0]);
+      assertEquals(calls.slice(i), before.slice(i, i + max).map(r => r.metadata.item_id));
+    }
+    assertEquals(writes.length, blocked);
+    for (let i = 0; i < blocked; i++) {
+      assertEquals(Object.keys(writes[i]), ["updated_at"]);
+      assert(Date.parse(rows[i].updated_at) > Date.parse(before[blocked + 1].updated_at));
+      assertEquals(rows[i], { ...before[i], updated_at: rows[i].updated_at });
+    }
+    const rep = await revisit(db, client, { max });
+    assertEquals(calls.slice(blocked, blocked + 2), before.slice(blocked).map(r => r.metadata.item_id));
+    assertEquals([rep.ok, rep.ingest_matched, rep.landed, history.length], [true, 1, 1, 1]);
+    assertEquals([history[0].vehicle_id, history[0].value, rows[blocked + 1].event_status],
+      [rows[blocked].vehicle_id, 8500, "ended"]);
+  }
+});
 
 Deno.test("revisit binds an actual fixed reduction to the selected episode and its source clock", async () => {
   const { rep, writes, history, row, calls } = await run();
@@ -89,13 +153,14 @@ Deno.test("auction, mixed Buy It Now, opening quote and absent bids never enter 
   for (const buyingOptions of [["AUCTION"], ["FIXED_PRICE", "AUCTION"]]) {
     for (const bidCount of [0, 2, null]) {
       const t = await run({ ...quote, buyingOptions, bidCount, currentBidPrice: bidCount == null ? null : usd("1500") });
+      assertEquals([t.writes[0].metadata.source_observed_at, t.writes[0].metadata.last_checked_at], [past, undefined]);
       assertEquals([t.rep.ok, t.history.length, t.rep.ingest_matched, t.writes[0].current_price, t.writes[0].metadata.price_kind],
         [true, 0, 0, null, "unknown"]);
     }
   }
   const metadata = { buying_options: ["AUCTION"], price_kind: "current_bid", auction_observation_id: "bid", current_bid: "10000", bid_count: 2 };
   const bid = await run({ ...quote, buyingOptions: ["AUCTION"], currentBidPrice: usd("12000"), bidCount: 3 }, { metadata });
-  assertEquals([bid.history.length, bid.writes[0].current_price, bid.writes[0].metadata.auction_observation_id], [0, undefined, "bid"]);
+  assertEquals([bid.history.length, Object.keys(bid.writes[0])], [0, ["updated_at"]]);
   const admitted = await run({ ...quote, buyingOptions: ["AUCTION"] }, { metadata: { ...metadata, price_kind: "buy_it_now" } });
   assertEquals(admitted.writes[0].current_price, undefined);
   const switched = await run(quote, { metadata: { ...metadata, capture_kind: "auction_bid_snapshot", source_read_at: past } });
@@ -121,15 +186,32 @@ Deno.test("converted listings compare seller money including the original search
 Deno.test("invalid identity, ambiguous amounts and unsupported formats cannot refresh a quote", async () => {
   for (const raw of [new Error("eBay unavailable"), null, { ...quote, itemId: `v1|${key}|2` }, { ...quote, legacyItemId: "9" },
     { ...quote, itemWebUrl: "https://www.ebay.com/itm/123" }, { ...quote, itemWebUrl: `https://www.ebay.com/itm/${key}?var=9` },
-    { ...quote, buyingOptions: [] }, { ...quote, buyingOptions: ["BEST_OFFER"] }, { ...quote, currentBidPrice: usd("5") },
+    { ...quote, itemEndDate: "invalid" }]) {
+    const t = await run(raw);
+    assertEquals([t.rep.ok, t.rep.rotated, t.history.length, t.writes.length], [false, 0, 0, 0]);
+  }
+  for (const raw of [{ ...quote, buyingOptions: [] }, { ...quote, buyingOptions: ["BEST_OFFER"] }, { ...quote, currentBidPrice: usd("5") },
     { ...quote, price: { currency: "CAD", value: "5000" } }, { ...quote, price: { value: "5000" } },
     { ...quote, price: { ...usd("200"), convertedFromValue: "100" } }, { ...quote, price: usd("0") },
-    { ...quote, price: usd("12oops") }, { ...quote, itemEndDate: "invalid" }]) {
+    { ...quote, price: usd("12oops") }]) {
     const t = await run(raw);
-    assertEquals([t.rep.ok, t.history.length, t.writes.length], [false, 0, 0]);
+    assertEquals([t.rep.ok, t.rep.rotated, t.attempts, t.writes.length], [true, 1, 0, 1]);
+    assertEquals(Object.keys(t.writes[0]), ["updated_at"]);
   }
   for (const row of [{ source_url: "https://ebay.com/itm/456" }, { source_listing_id: "0" }])
     assertEquals((await run(quote, { row })).calls, []);
+});
+
+Deno.test("rotation requires an acknowledged update on the original unlocked listing", async () => {
+  const unsupported = { ...quote, price: { currency: "CAD", value: "5000" } };
+  for (const opts of [{ absent: true }, { fail: "cas" }, { fail: "event" }, { fail: "read" },
+    { metadata: { clock_locked_by_supersession: true } }, { metadata: { source_observed_at: future } },
+    { race: { current_price: 9500 } }, { race: { metadata: { newer: true } } }, { race: { sold_at: past } },
+    { race: { source_suspect: ["held"] } }, { race: { identity_check: "mismatch" } }]) {
+    const t = await run(unsupported, opts);
+    assertEquals([t.rep.ok, t.rep.rotated, t.writes.length, t.attempts],
+      [opts.fail !== "event" && opts.fail !== "read", 0, 0, 0]);
+  }
 });
 
 Deno.test("event races, missing episode, clock locks, write failures and stale clocks suppress dependent history", async () => {
@@ -156,7 +238,11 @@ Deno.test("only a bound terminal observation ends the listing, never a sale or a
     assertEquals((await run(raw, { fail: "cas" })).rep.landed, 0);
   }
   assertEquals((await run(new ItemGone("wrong"))).writes.length, 0);
-  assertEquals((await run(quote, { metadata: { listing_ends_at: past } })).writes.length, 0);
+  for (const buyingOptions of [fixed, ["AUCTION"]]) {
+    const expired = await run({ ...quote, buyingOptions }, { metadata: { listing_ends_at: past } });
+    assertEquals([expired.rep.ok, expired.rep.landed, expired.attempts, Object.keys(expired.writes[0])],
+      [false, 0, 0, ["updated_at"]]);
+  }
   assertEquals((await run(quote, { row: { event_status: "sold" } })).calls.length, 0);
 });
 

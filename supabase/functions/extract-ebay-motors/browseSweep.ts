@@ -48,6 +48,7 @@ export interface Report {
   by_class: Record<string, number>; landed: number; blips: number; rejected: number; ingest_created: number; ingest_matched: number; linked_by_vin?: number; vin_conflicts?: number;
   places?: Record<string, number>;
   from_held?: number;
+  rotated?: number;  // acknowledged scheduling-only updates, never a quote or a removal
   errors: string[];
 }
 export const emptyReport = (action: string): Report => ({
@@ -377,9 +378,9 @@ function fixedFormat(options: unknown): boolean {
 /** A missing original or a change of denomination establishes a baseline, never a reduction. */
 function revisitQuote(row: any, raw: EbayItem) {
   const price = raw.price;
+  if (!fixedFormat(raw.buyingOptions) || raw.currentBidPrice != null || (raw.bidCount ?? 0) !== 0) return null;
   const amount = currentEpisodePrice(raw);
-  if (!fixedFormat(raw.buyingOptions) || raw.currentBidPrice != null || (raw.bidCount ?? 0) !== 0
-    || price?.currency !== "USD" || amount == null || !/^\d+(?:\.\d+)?$/.test(price.value ?? "")) return null;
+  if (price?.currency !== "USD" || amount == null || !/^\d+(?:\.\d+)?$/.test(price.value ?? "")) return null;
   const own = originalPrice(raw);
   if ((price.convertedFromCurrency != null || price.convertedFromValue != null)
     && (!own.converted || own.currency === price.currency || !/^[A-Z]{3}$/.test(own.currency ?? "") || own.amount == null
@@ -415,6 +416,7 @@ function revisitKey(row: any): string | null {
 /** Daily pass over live listings: oldest-checked first. */
 export async function revisit(supabase: any, client: BrowseClient, o: { max?: number; concurrency?: number } = {}): Promise<Report> {
   const rep = emptyReport("revisit");
+  rep.rotated = 0;
   const max = o.max ?? 150;
   try {
     const q = await client.remainingToday();
@@ -458,26 +460,30 @@ export async function revisit(supabase: any, client: BrowseClient, o: { max?: nu
         }
         const base = { vehicle_id: row.vehicle_id, source_platform: PLATFORM, source_listing_id: key,
           source_url: row.source_url, event_type: "listing", updated_at: now };
-        if (Array.isArray(raw.buyingOptions) && raw.buyingOptions.includes("AUCTION")) {
-          // The auction snapshot writer owns quotes. Never preempt its change detection or
-          // attach an old observation to this poll. Retire a former ask on a format switch.
-          const retire = !meta.auction_observation_id && meta.price_kind !== "current_bid";
-          const heldBid = !retire && Number(row.current_price) > 0 && Number(meta.bid_count) > 0;
+        const pastSchedule = !raw.itemEndDate && meta.listing_ends_at && Date.parse(meta.listing_ends_at) <= Date.now();
+        if (pastSchedule) rep.errors.push(`${key}: scheduled end passed without a new end`);
+        const auction = Array.isArray(raw.buyingOptions) && raw.buyingOptions.includes("AUCTION");
+        if (!pastSchedule && auction && fixedFormat(meta.buying_options) && meta.price_kind === "buy_it_now" && !meta.auction_observation_id) {
+          // A confirmed switch invalidates the former ask. The auction writer alone admits bids.
           const w = await writeVehicleEventByKey(supabase, {
-            ...base, ...(retire ? { current_price: null } : {}),
-            metadata: { price_kind: heldBid ? "current_bid" : "unknown", buying_options: raw.buyingOptions,
-              ...(raw.itemEndDate ? { listing_ends_at: raw.itemEndDate } : {}),
-              ...(retire ? { source_observed_at: now, price_snapshot_id: null, price_original: null, last_seen_snapshot_id: null,
-                price_changed_at: null, price_before: null, price_original_before: null } : {}) },
+            ...base, current_price: null,
+            metadata: { price_kind: "unknown", buying_options: raw.buyingOptions, price_snapshot_id: null,
+              price_original: null, last_seen_snapshot_id: null, price_changed_at: null, price_before: null, price_original_before: null },
           }, policy);
           if (w.action === "error") rep.errors.push(`auction ${key}: ${w.error}`);
           return;
         }
-        if (!raw.itemEndDate && meta.listing_ends_at && Date.parse(meta.listing_ends_at) <= Date.now()) {
-          throw new Error("scheduled end passed without a new end");
+        const quote = pastSchedule || auction ? null : revisitQuote(row, raw);
+        if (!quote) {
+          // Oldest updated_at goes first. A bound response without an admissible ask must
+          // yield its turn without advancing the board's witness clocks or any bid proof.
+          const w = await writeVehicleEventByKey(supabase, base, {
+            ...policy, expectedListing: { ...policy.expectedListing, attemptOnly: true },
+          });
+          if (w.action === "error") rep.errors.push(`rotate ${key}: ${w.error}`);
+          else if (w.action === "updated" && w.id === row.id) rep.rotated = (rep.rotated ?? 0) + 1;
+          return;
         }
-        const quote = revisitQuote(row, raw);
-        if (!quote) throw new Error("unqualified fixed quote");
         const { amount, own, before, comparable, moved } = quote;
         const w = await writeVehicleEventByKey(supabase, {
           ...base, current_price: amount, currency_code: "USD", bid_count: null,
