@@ -30,10 +30,10 @@ final class UploadQueueTests: XCTestCase {
         q.markUploading(assetID: "A")
         XCTAssertEqual(q.inFlight.map(\.assetID), ["A"])
         XCTAssertEqual(q.item(for: "A")?.attempts, 1)
-        q.complete(assetID: "A", dayKey: "2026-10-29")
+        q.acknowledge("A", dayKey: "2026-10-29")
         XCTAssertFalse(q.isPending(assetID: "A"))
         XCTAssertEqual(q.landedToday, 1)
-        q.complete(assetID: "B", dayKey: "2026-10-30")
+        q.acknowledge("B", dayKey: "2026-10-30")
         XCTAssertEqual(q.landedToday, 1, "a new day starts the count over")
         XCTAssertEqual(q.landedDay, "2026-10-30")
     }
@@ -62,15 +62,45 @@ final class UploadQueueTests: XCTestCase {
         var q = UploadQueueState()
         q.enqueue(item("A")); q.enqueue(item("B"))
         q.markUploading(assetID: "A"); q.markUploading(assetID: "B")
-        q.requeueOrphans(liveAssetIDs: ["B"])
+        q.requeueOrphans(liveTaskIDs: ["B"])
         XCTAssertEqual(q.item(for: "A")?.state, .queued)
         XCTAssertEqual(q.item(for: "B")?.state, .uploading)
+    }
+
+    func testStorageCheckpointSurvivesRestartAndOnlyCurrentTransferCanFinish() throws {
+        var q = UploadQueueState()
+        q.enqueue(item("A"))
+        q.markUploading(assetID: "A", transferID: "old")
+        let old = try XCTUnwrap(q.activeTransfer("old"))
+        q.requeueOrphans(liveTaskIDs: [])
+        q.markUploading(assetID: "A", transferID: "new")
+        q.markStored(old)
+        XCTAssertNil(q.activeTransfer("old"))
+        XCTAssertNil(q.activeTransfer("A"))
+        let live = try XCTUnwrap(q.activeTransfer("new"))
+        XCTAssertFalse(q.complete(live, currentUserID: "u", dayKey: "day"))
+        q.markStored(live)
+        var restarted = try JSONDecoder().decode(UploadQueueState.self, from: JSONEncoder().encode(q))
+        restarted.requeueOrphans(liveTaskIDs: [])
+        XCTAssertTrue(restarted.queued.isEmpty, "no second storage upload while waiting for a row")
+        XCTAssertNil(restarted.activeTransfer("new"))
+        let stored = try XCTUnwrap(restarted.item(for: "A"))
+        XCTAssertFalse(restarted.complete(stored, currentUserID: nil, dayKey: "day"))
+        XCTAssertFalse(restarted.complete(stored, currentUserID: "other", dayKey: "day"))
+        XCTAssertFalse(restarted.complete(item("A", state: .uploaded), currentUserID: "u", dayKey: "day"))
+        XCTAssertEqual(restarted.landedToday, 0)
+        XCTAssertNil(restarted.identityFollowups)
+        XCTAssertTrue(restarted.complete(stored, currentUserID: "u", dayKey: "day", identityMethodVersion: "method"))
+        XCTAssertFalse(restarted.complete(stored, currentUserID: "u", dayKey: "day", identityMethodVersion: "method"))
+        XCTAssertEqual(restarted.landedToday, 1)
+        XCTAssertEqual(restarted.landedByUser, ["u": 1])
+        XCTAssertEqual(restarted.identityFollowups?.count, 1)
     }
 
     func testStateRoundTripsThroughJSON() throws {
         var q = UploadQueueState()
         q.enqueue(item("A", attempts: 2, state: .uploading))
-        q.complete(assetID: "Z", dayKey: "2026-10-29")
+        XCTAssertFalse(q.complete(item("Z", state: .uploaded), currentUserID: "u", dayKey: "2026-10-29"))
         let data = try JSONEncoder().encode(q)
         let back = try JSONDecoder().decode(UploadQueueState.self, from: data)
         XCTAssertEqual(back, q)
@@ -80,6 +110,10 @@ final class UploadQueueTests: XCTestCase {
         XCTAssertEqual(UploadResponseClass.classify(status: 200, body: "{\"Key\":\"x\"}"), .success)
         XCTAssertEqual(UploadResponseClass.classify(status: 409, body: "Duplicate"), .success)
         XCTAssertEqual(UploadResponseClass.classify(status: 400, body: "The resource already exists"), .success)
+        XCTAssertEqual(UploadResponseClass.classify(status: 409, body: #"{"error":"Duplicate","message":"The resource already exists"}"#), .success)
+        XCTAssertEqual(UploadResponseClass.classify(status: 400, body: #"{"error":"Duplicate","statusCode":409}"#), .success)
+        XCTAssertEqual(UploadResponseClass.classify(status: 409, body: "unrelated conflict"), .rejected)
+        XCTAssertEqual(UploadResponseClass.classify(status: 400, body: "duplicate field rejected"), .rejected)
         XCTAssertEqual(UploadResponseClass.classify(status: 401, body: "Invalid JWT"), .refusedSession)
         XCTAssertEqual(UploadResponseClass.classify(status: 503, body: ""), .transient)
         XCTAssertEqual(UploadResponseClass.classify(status: 429, body: ""), .transient)
@@ -92,7 +126,7 @@ final class UploadQueueTests: XCTestCase {
     func testAcknowledgedUploadPersistsIdentityWorkAcrossRestart() throws {
         var q = UploadQueueState()
         q.enqueue(item("plate"))
-        q.complete(assetID: "plate", dayKey: "2026-10-29", identityMethodVersion: "identity-v1")
+        q.acknowledge("plate", dayKey: "2026-10-29", identityMethodVersion: "identity-v1")
         XCTAssertFalse(q.isPending(assetID: "plate"), "do not upload the original again")
         var restarted = try JSONDecoder().decode(UploadQueueState.self, from: JSONEncoder().encode(q))
         let work = restarted.identityBatch(userID: "u", methodVersion: "identity-v2", limit: 1, now: Date())
@@ -104,9 +138,9 @@ final class UploadQueueTests: XCTestCase {
 
     func testFinishingOnePassPreservesConcurrentArrivalsAndOtherAccounts() {
         var q = UploadQueueState()
-        q.enqueue(item("A")); q.complete(assetID: "A", dayKey: "day", identityMethodVersion: "identity")
+        q.enqueue(item("A")); q.acknowledge("A", dayKey: "day", identityMethodVersion: "identity")
         let batch = q.identityBatch(userID: "u", methodVersion: "identity", limit: 1, now: Date())
-        q.enqueue(item("B")); q.complete(assetID: "B", dayKey: "day", identityMethodVersion: "identity")
+        q.enqueue(item("B")); q.acknowledge("B", dayKey: "day", identityMethodVersion: "identity")
         q.identityFollowups?.append(.init(assetID: "foreign", sha256: "hash", userID: "other", methodVersion: "identity"))
         q.finishIdentity(Set(batch.map(\.key)))
         XCTAssertEqual(Set((q.identityFollowups ?? []).map(\.assetID)), ["B", "foreign"])
@@ -124,7 +158,7 @@ final class UploadQueueTests: XCTestCase {
 
     func testBlockedIdentitySourcesRotateWithoutDroppingTheirWork() {
         var q = UploadQueueState()
-        for id in ["A", "B", "C"] { q.enqueue(item(id)); q.complete(assetID: id, dayKey: "day", identityMethodVersion: "identity") }
+        for id in ["A", "B", "C"] { q.enqueue(item(id)); q.acknowledge(id, dayKey: "day", identityMethodVersion: "identity") }
         let first = q.identityBatch(userID: "u", methodVersion: "identity", limit: 1, now: Date(timeIntervalSince1970: 10))
         let second = q.identityBatch(userID: "u", methodVersion: "identity", limit: 1, now: Date(timeIntervalSince1970: 20))
         XCTAssertNotEqual(first.first?.key, second.first?.key)
@@ -166,5 +200,14 @@ final class UploadQueueTests: XCTestCase {
         try store.recordAlbumImageReview(review("identity", method: identity))
         XCTAssertEqual(try store.albumImageReview(for: photo, methodVersion: identity)?.id, "identity")
         XCTAssertNil(try store.albumImageReview(for: .init(localIdentifier: "source", sourceVersion: "edited-v2"), methodVersion: identity))
+    }
+}
+
+private extension UploadQueueState {
+    mutating func acknowledge(_ id: String, dayKey: String, identityMethodVersion: String? = nil) {
+        if item(for: id)?.state == .queued { markUploading(assetID: id) }
+        guard let item = item(for: id) else { return }
+        markStored(item)
+        complete(self.item(for: id)!, currentUserID: item.userID, dayKey: dayKey, identityMethodVersion: identityMethodVersion)
     }
 }

@@ -118,7 +118,8 @@ enum LibraryInventoryPlan {
     /// session-refused work costs the photo no attempt).
     static func outcomeState(_ outcome: SyncEngine.AssetOutcome) -> (state: String, reason: String?)? {
         switch outcome {
-        case .uploaded, .queued: return ("uploaded", nil)
+        case .uploaded: return ("uploaded", nil)
+        case .queued, .handledLocally: return nil  // no current account receipt
         case .offSite(let r): return ("off_site", r)
         case .notOwnCamera: return ("not_own_camera", nil)
         case .heldPrivate: return ("held_private", nil)
@@ -151,7 +152,9 @@ final class LibraryInventory {
         static let lastFullAt = "libraryInventoryLastFullAt"
         static let lastCompletedAt = "libraryInventoryLastCompletedAt"
         static let settledMarkedRun = "libraryInventorySettledMarkedRun"
-        static let outbox = "libraryInventoryOutbox"           // JSON [InventoryOutcome] not yet reported
+        // Legacy unsent outcomes have no account and may call a staged transfer "uploaded".
+        // Leave them on disk. They cannot be replayed as receipts for the next sign-in.
+        static func outbox(_ userID: String) -> String { "libraryInventoryOutbox.\(userID)" }
     }
     static let pageSize = 500
     private var running = false
@@ -301,29 +304,36 @@ final class LibraryInventory {
 
     // MARK: Outcomes (persisted, so an offline or killed pass loses nothing)
 
-    func note(_ id: String, _ outcome: SyncEngine.AssetOutcome) {
-        guard let o = LibraryInventoryPlan.outcomeState(outcome) else { return }
-        var box = outbox
+    func note(_ id: String, _ outcome: SyncEngine.AssetOutcome, userID: String) {
+        guard SupabaseService.currentUserId == userID, let o = LibraryInventoryPlan.outcomeState(outcome) else { return }
+        var box = outbox(userID)
         box.append(InventoryOutcome(asset_local_id: id, state: o.state, reason: o.reason))
-        outbox = box
+        saveOutbox(box, userID: userID)
     }
 
+    private var flushing = false
     func flushOutcomes() async {
-        var box = outbox
-        guard !box.isEmpty, SupabaseService.currentUserId != nil else { return }
+        guard !flushing, let userID = SupabaseService.currentUserId else { return }
+        flushing = true
+        defer { flushing = false }
         struct P: Encodable { let p_outcomes: [InventoryOutcome] }
-        while !box.isEmpty {
-            let chunk = Array(box.prefix(500))
+        while SupabaseService.currentUserId == userID {
+            let chunk = Array(outbox(userID).prefix(500))
+            guard !chunk.isEmpty else { return }
             do {
                 try await SupabaseService.client.rpc("library_inventory_record_outcomes", params: P(p_outcomes: chunk)).execute()
             } catch { NSLog("NukeCapture inventory outcomes failed: %@", String(describing: error)); return }
-            box.removeFirst(chunk.count)
-            outbox = box
+            // A background receipt can arrive during the request. Retain the appended entries.
+            guard SupabaseService.currentUserId == userID else { return }
+            saveOutbox(Array(outbox(userID).dropFirst(chunk.count)), userID: userID)
         }
     }
 
-    private var outbox: [InventoryOutcome] {
-        get { (defaults.data(forKey: K.outbox)).flatMap { try? JSONDecoder().decode([InventoryOutcome].self, from: $0) } ?? [] }
-        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: K.outbox) }
+    private func outbox(_ userID: String) -> [InventoryOutcome] {
+        defaults.data(forKey: K.outbox(userID)).flatMap { try? JSONDecoder().decode([InventoryOutcome].self, from: $0) } ?? []
+    }
+
+    private func saveOutbox(_ box: [InventoryOutcome], userID: String) {
+        defaults.set(try? JSONEncoder().encode(box), forKey: K.outbox(userID))
     }
 }

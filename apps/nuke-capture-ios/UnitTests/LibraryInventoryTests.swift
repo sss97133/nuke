@@ -108,7 +108,10 @@ final class LibraryInventoryTests: XCTestCase {
     func testOutcomeMapping() {
         func s(_ o: SyncEngine.AssetOutcome) -> String? { LibraryInventoryPlan.outcomeState(o)?.state }
         XCTAssertEqual(s(.uploaded(pixels: true)), "uploaded")
-        XCTAssertEqual(s(.queued), "uploaded")
+        XCTAssertNil(s(.queued), "a transfer can outlive the app without a row receipt")
+        XCTAssertNil(s(.handledLocally), "an old device cache entry cannot settle this account's inventory")
+        XCTAssertEqual(s(.deduped), "deduped")
+        XCTAssertEqual(s(.uploaded(pixels: false)), "uploaded")
         XCTAssertEqual(s(.heldPrivate), "held_private")
         XCTAssertEqual(s(.offSite(reason: "off_site")), "off_site")
         XCTAssertEqual(s(.failed(retry: true)), "retry")
