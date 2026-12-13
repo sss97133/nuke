@@ -202,9 +202,7 @@ struct CaptureSections: View {
             }
             .disabled(attribution.isRunning)
 
-            // Repair photo dates — re-reads each synced asset's true EXIF
-            // (DateTimeOriginal + GPS) on-device and patches rows that an
-            // older build stamped with the iCloud re-add date. One-shot.
+            // Update only the date on an exact file. Location stays as submitted.
             Button {
                 Task { await engine.reconcileLibrary() }
             } label: {
@@ -216,6 +214,9 @@ struct CaptureSections: View {
                 }
             }
             .disabled(engine.isReconciling)
+            if !engine.isReconciling, !engine.reconcileStatus.isEmpty {
+                Text(engine.reconcileStatus).font(.caption).foregroundStyle(.secondary)
+            }
 
             // Confirm sessions — the backlog sweep: one tap routes a day's
             // photos to a vehicle (handles VIN-less + new-vehicle cases).
