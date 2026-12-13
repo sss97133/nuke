@@ -1,7 +1,7 @@
 import XCTest
 
 /// Browse shows one whole trading card between its bar and the tab bar, upright and turned on its side, and the
-/// filter button sits in the bar beside search rather than on a row of its own. Read-only local fixtures.
+/// filter button sits in the bar in the same group as search rather than on a row of its own. Read-only local fixtures.
 final class BrowseCardFitUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false; XCUIDevice.shared.orientation = .portrait }
     override func tearDown() { XCUIDevice.shared.orientation = .portrait }
@@ -27,14 +27,19 @@ final class BrowseCardFitUITests: XCTestCase {
         }
         let tune = app.buttons["Tune Browse"].firstMatch
         XCTAssertTrue(tune.waitForExistence(timeout: 5) && tune.isHittable, app.debugDescription)
-        let shot = XCTAttachment(screenshot: app.screenshot())
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         shot.name = "browse-\(landscape ? "side" : "upright")"; shot.lifetime = .keepAlways; add(shot)
 
-        // The filter is grouped with search (in the bar, the system column or Explore's rail), never on its own row.
+        // Search, density and filter share one row. Check each gap so a second row cannot pass.
         let search = app.buttons["Search"].firstMatch
-        if search.exists {
-            XCTAssertLessThan(hypot(tune.frame.midX - search.frame.midX, tune.frame.midY - search.frame.midY), 80,
-                              "filter \(tune.frame) is not beside search \(search.frame)")
+        let density = app.buttons["browse-density"].firstMatch
+        XCTAssertTrue(search.isHittable && density.isHittable)
+        // Toolbar placement order varies by OS. Measure adjacent controls in screen order.
+        let frames = [search.frame, density.frame, tune.frame].sorted { $0.minX < $1.minX }
+        for (left, right) in zip(frames, frames.dropFirst()) {
+            XCTAssertEqual(left.midY, right.midY, accuracy: 1)
+            XCTAssertLessThanOrEqual(left.maxX, right.minX)
+            XCTAssertLessThan(right.midX - left.midX, 80)
         }
         XCTAssertFalse(tune.frame.intersects(card.frame), "the filter sits on the card: \(tune.frame)")
 
