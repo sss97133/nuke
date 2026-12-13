@@ -41,6 +41,10 @@
 /* Where the ask lands: a word, the price line (the middle half of its population shaded, the median a tick, the ask a
    bar), and the counts it rests on. */
 .market-ask__position { display: grid; gap: 2px; justify-items: end; width: 100%; max-width: 220px; }
+.market-ask__sample { width: 100%; }
+.market-ask__sample summary { cursor: pointer; padding: 11px 0; }
+.market-ask__sample summary:hover, .market-ask__sample summary:focus-visible { text-decoration: underline; }
+.market-ask__sample[open] { display: grid; gap: 4px; padding-bottom: 8px; }
 .market-ask__price { width: 100%; height: 10px; display: block; }
 .market-ask__axis { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .market-ask__band { fill: var(--surface-strong, var(--border)); }
