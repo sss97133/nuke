@@ -404,6 +404,31 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       });
     }
 
+    if (input.mode === "cab_archived_gallery_v1") {
+      const denied = await requireWriteAuth(req);
+      if (denied) return denied;
+      const writer = await authenticateWriter(req);
+      const reply = (data: unknown, status: number) => Response.json(data, { status, headers: corsHeaders });
+      if (!writer.ok || writer.caller.kind !== "service_role") {
+        return reply({ error: "Retained gallery intake requires service role", writes: 0 }, 403);
+      }
+      const fields = input as unknown as Record<string, unknown>;
+      if (Object.keys(fields).some(k => !["mode", "source_observation_id", "snapshot_id", "dry_run"].includes(k))
+        || typeof fields.dry_run !== "boolean" || typeof fields.source_observation_id !== "string"
+        || typeof fields.snapshot_id !== "string") {
+        return reply({ error: "Expected only retained source and snapshot IDs and explicit dry_run", writes: 0 }, 400);
+      }
+      // This is a projection of an admitted listing observation. No submitted
+      // image, vehicle ID, observation content or resolution override is accepted.
+      const { replayCabGallery } = await import("./cabArchiveGallery.ts");
+      try {
+        const receipt = await replayCabGallery(supabase, fields.snapshot_id, fields.source_observation_id, !fields.dry_run);
+        return reply(receipt, receipt.success ? 200 : 409);
+      } catch (e) {
+        return reply({ success: false, error: e instanceof Error ? e.message : "Archive refused" }, 409);
+      }
+    }
+
     if (input.mode === CAB_LISTING_CAPTURE_MODE) {
       const denied = await requireWriteAuth(req);
       if (denied) return denied;

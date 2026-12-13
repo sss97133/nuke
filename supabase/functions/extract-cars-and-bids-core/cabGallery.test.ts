@@ -1,0 +1,199 @@
+import { replayCabGallery } from "../ingest-observation/cabArchiveGallery.ts";
+import { saveCabGallery } from "./cabGallery.ts";
+import { parseCabDepth } from "./cabPage.ts";
+
+const listing = "https://carsandbids.com/auctions/AbCd1234/1999-car";
+const earlier = "https://carsandbids.com/auctions/abcd1234/earlier-car";
+const image = (n: number, width = 2080) =>
+  `https://media.carsandbids.com/cdn-cgi/image/width=${width},quality=70/h/photos/set00001-${n}.jpg`;
+
+function equal(actual: unknown, expected: unknown) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${JSON.stringify(actual)} != ${JSON.stringify(expected)}`);
+  }
+}
+
+// No update or delete method. Existing testimony is immutable to a gallery replay.
+function store() {
+  const rows: any[] = [];
+  const batches: number[] = [];
+  const faults = { read: false, writeAt: 0, missingReceipt: false };
+  function add(url: string, source: string | null, overrides = {}) {
+    rows.push({
+      id: rows.length + 1, image_url: url, position: rows.length,
+      imported: "cars_and_bids", listing: source, discovery: source, ...overrides,
+    });
+  }
+  const db = {
+    from(table: string) {
+      equal(table, "vehicle_images");
+      let after = 0, limit = 0;
+      let insert: any[] | undefined;
+      const query: any = {
+        eq: (column: string, value: string) => {
+          equal([column, value], ["vehicle_id", "vehicle"]);
+          return query;
+        },
+        order: () => query,
+        gt: (_column: string, n: number) => { after = n; return query; },
+        limit: (n: number) => { limit = n; return query; },
+        range: (a: number, b: number) => ({ data: rows.slice(a, b + 1), error: null }),
+        insert: (batch: any[]) => { insert = batch; return query; },
+        select: () => query,
+        then: (resolve: (v: unknown) => void) => {
+          if (!insert) return resolve(faults.read
+            ? { error: { message: "inventory unavailable" } }
+            : { data: rows.filter((r) => r.id > after).slice(0, limit), error: null });
+          batches.push(insert.length);
+          if (faults.writeAt === batches.length) return resolve({ error: { message: "batch failed" } });
+          for (const row of insert) add(row.image_url, row.exif_data.source_url, row);
+          resolve({ data: faults.missingReceipt ? null : rows.slice(-insert.length), error: null });
+        },
+      };
+      return query;
+    },
+  };
+  return { db, rows, batches, add, faults };
+}
+
+Deno.test("preserve earlier, unlinked, withdrawn and mixed-source photos without crediting them to this lot", async () => {
+  const { db, rows, add } = store();
+  add(image(1, 542), earlier);
+  add(image(2), null);
+  add(image(3), listing, { is_superseded: true });
+  add(image(4), listing, { discovery: earlier });
+  add(image(5), listing.replace("1999-car", "old-slug") + "/");
+  add(image(6), earlier); // Only the earlier sale showed this photo.
+  const before = structuredClone(rows);
+  const input = [1, 2, 3, 4, 5, 7].map((n) => image(n));
+  const result = await saveCabGallery(db, "vehicle", listing, input, 6);
+  equal(result, { inserted: 1, landed: 2, error: null });
+  equal(rows.slice(0, before.length), before);
+  equal(rows.at(-1).exif_data, {
+    source_url: listing, discovery_url: listing, imported_from: "cars_and_bids", photos_on_page: 6, photos_claimed: 6,
+  });
+  equal(rows.at(-1).is_primary, false);
+  equal(rows.at(-1).ai_processing_status, "skipped");
+  equal(rows.at(-1).ai_scan_metadata.image_intake.mode, "source_link_only");
+  equal(rows.at(-1).ai_scan_metadata.image_intake.analysis_requested, false);
+});
+
+Deno.test("page past 1,000 held photos and insert all 351 new keys exactly once in order", async () => {
+  const { db, rows, batches, add } = store();
+  for (let i = 0; i < 1000; i++) add(image(i), earlier);
+  add(image(1000, 542), listing, { display_order: 1999 });
+  const urls = Array.from({ length: 352 }, (_, i) => image(i + 1000));
+  urls.push(image(1001, 767) + "?t=2", image(1001));
+  equal(await saveCabGallery(db, "vehicle", listing, urls, 352), { inserted: 351, landed: 352, error: null });
+  equal(batches, [100, 100, 100, 51]);
+  equal(rows.length, 1352);
+  equal(rows.at(-1).display_order, 2350);
+  equal(rows.at(-1).image_url, image(1351));
+  equal(await saveCabGallery(db, "vehicle", listing, urls, 352), { inserted: 0, landed: 352, error: null });
+  equal(batches.length, 4);
+});
+
+Deno.test("partial writes expose confirmed counts, replay resumes without duplicate images or primary", async () => {
+  const { db, rows, faults } = store();
+  const urls = Array.from({ length: 225 }, (_, i) => image(i));
+  faults.writeAt = 2;
+  equal(await saveCabGallery(db, "vehicle", listing, urls, 225), { inserted: 100, landed: 100, error: "batch failed" });
+  equal(await saveCabGallery(db, "vehicle", listing, urls, 225), { inserted: 125, landed: 225, error: null });
+  equal(rows.length, 225);
+  equal(rows.filter((r) => r.is_primary).length, 1);
+});
+
+Deno.test("read failures and absent receipts never become an inferred success", async () => {
+  const { db, rows, faults } = store();
+  faults.read = true;
+  equal(await saveCabGallery(db, "vehicle", listing, [image(1)], 1), { inserted: 0, landed: 0, error: "inventory unavailable" });
+  equal(rows.length, 0);
+  faults.read = false;
+  faults.missingReceipt = true;
+  const result = await saveCabGallery(db, "vehicle", listing, [image(1)], 1);
+  equal([result.inserted, result.landed, !!result.error], [0, 0, true]);
+});
+
+Deno.test("case-sensitive auction IDs keep another sale's linked thumbnail out of the gallery", () => {
+  const html = `<div class="gallery-preview"><img src="${image(0)}"><a href="${earlier}"><img src="${image(1)}"></a></div>`;
+  equal(parseCabDepth(html, new Date(), "AbCd1234").photos, [image(0)]);
+});
+
+const obsId = "22222222-3333-4444-5555-666666666666";
+const snapshotId = "11111111-2222-3333-4444-555555555555";
+async function archived() {
+  const memory = store();
+  const id = "AbCd1234";
+  const vin = "TESTCAR1234567890";
+  const file = (i: number) => "a".repeat(40) + "/photos/set00001-" + i + ".jpg";
+  const photo = (n: number) => "https://media.carsandbids.com/cdn-cgi/image/width=2080,quality=80/" + file(n);
+  const pictures = Array.from({ length: 305 }, (_, i) => ({ id: i, link: file(i) + "?t=5" }));
+  const photos = {
+    base_url: "media.carsandbids.com", exterior: pictures.slice(0, 100), interior: pictures.slice(100, 300),
+    mechanical: pictures.slice(300, 303), docs: [pictures[303]], other: [pictures[304]],
+  };
+  const detail = { id, status: "sold", listing: { vin, photos } };
+  const snap = { listing_url: listing, id: snapshotId, html: "", html_sha256: "",
+    metadata: { auction_id: id, photos_count: pictures.length, extractor: "cab-api-sync:v2" } };
+  const sign = async () => {
+    snap.html = `<!-- cab-v2-api-json:${id} class="bid-bar ended" -->\n<script id="cab-v2-json" type="application/json">` +
+      JSON.stringify({ detail }) + "</script>";
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snap.html)));
+    snap.html_sha256 = Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
+  };
+  await sign();
+  const records = {
+    listing_page_snapshots: [snap],
+    observation_sources: [{ id: "source" }],
+    vehicle_observations: [{ id: obsId, source_id: "source", source_url: listing, vehicle_id: "vehicle", source_identifier: id, cab_id: id }],
+    auction_events: [{ vehicle_id: "vehicle", source_listing_id: id, outcome: "sold" }],
+    vehicle_events: [{ vehicle_id: "vehicle", source_url: listing, event_status: "sold" }],
+    vehicles: [{ vin, listing_kind: "vehicle", is_public: true }],
+  };
+  for (let i = 0; i < 300; i++) memory.add(photo(i), listing);
+  const db = { from(table: string) {
+    if (table === "vehicle_images") return memory.db.from(table);
+    const q: any = { select: () => q, eq: () => q, in: () => q, limit: () => ({ data: records[table as keyof typeof records] }) };
+    return q;
+  } };
+  return { ...memory, db, records, snap, detail, sign };
+}
+
+Deno.test("verified retained archive preview, append only the mechanical tail, rerun unchanged", async () => {
+  const { db, rows } = await archived();
+  const preview = await replayCabGallery(db, snapshotId, obsId, false);
+  equal([preview.archived, preview.eligible, preview.landed, preview.inserted, rows.length], [305, 303, 300, 0, 300]);
+  const receipt = await replayCabGallery(db, snapshotId, obsId, true);
+  equal([receipt.success, receipt.inserted, receipt.landed], [true, 3, 303]);
+  equal(rows[300].exif_data.source_observation_id, obsId);
+  equal(rows.slice(300).map(r => [r.exif_data.category, r.exif_data.photo_id, r.exif_data.snapshot_id]),
+    [300, 301, 302].map(n => ["mechanical", n, snapshotId]));
+  equal((await replayCabGallery(db, snapshotId, obsId, true)).inserted, 0);
+});
+
+Deno.test("refuse damaged, mismatched, misattributed and restricted archive replays", async () => {
+  for (const change of [
+    (s: Case) => { s.records.vehicle_observations.length = 0; },
+    (s: Case) => { s.records.vehicle_observations[0].vehicle_id = "other"; },
+    (s: Case) => { s.records.vehicle_observations[0].source_id = "other"; },
+    (s: Case) => { s.records.vehicle_observations[0].cab_id = "abcd1234"; },
+    (s: Case) => { s.snap.html += " "; },
+    (s: Case) => { s.snap.metadata.auction_id = "abcd1234"; },
+    (s: Case) => { s.records.vehicles[0].is_public = false; },
+    (s: Case) => { s.records.vehicles[0].vin = "DIFFERENT"; },
+    (s: Case) => { s.records.vehicle_events[0].source_url = earlier; },
+    (s: Case) => { s.records.auction_events[0].source_listing_id = "abcd1234"; },
+    (s: Case) => { s.records.auction_events.push(s.records.auction_events[0]); },
+    (s: Case) => { s.records.vehicle_events[0].event_status = "reserve_not_met"; },
+    (s: Case) => { s.rows[12].superseded_by = "withdrawn"; },
+    (s: Case) => { s.rows[299].listing = earlier; },
+    async (s: Case) => { s.detail.listing.photos.mechanical[0].link = "../wrong.jpg"; await s.sign(); },
+    async (s: Case) => { s.detail.listing.photos.docs[0] = s.detail.listing.photos.interior[0]; await s.sign(); },
+  ]) {
+    const s = await archived();
+    await change(s);
+    const result = await replayCabGallery(s.db, snapshotId, obsId, true).catch(() => ({ success: false }));
+    equal([result.success, s.rows.length, s.batches.length], [false, 300, 0]);
+  }
+});
+type Case = Awaited<ReturnType<typeof archived>>;
