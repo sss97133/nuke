@@ -53,6 +53,12 @@ export type Claim<T = string | number> = {
   } | null;
 };
 
+/** An agreement reported after a closed bid has its own source and observation.
+ * This item's event date is unknown. It never replaces the bid or dates a sale. */
+export type HeadlinePrice = Claim<number> & {
+  reported_agreement?: Claim<number> & { occurred_at: null };
+};
+
 /** The denominator every number carries: n of `of` members of `grain`, as of a clock. */
 export type Coverage = {
   n: number;
@@ -116,7 +122,7 @@ export type FacetItem = {
 export type TokenItems = Record<string, FacetItem[]>;
 
 export type Section =
-  | { kind: 'masthead'; identity: IdentityTokens; year: number | null; make: string | null; model: string | null; transmissionModel?: string | null; price?: Claim<number> | null; priceLabel?: string | null; identity_marks?: Record<string, unknown>[]; listing?: ListingState | null; token_items?: TokenItems | null }
+  | { kind: 'masthead'; identity: IdentityTokens; year: number | null; make: string | null; model: string | null; transmissionModel?: string | null; price?: HeadlinePrice | null; priceLabel?: string | null; identity_marks?: Record<string, unknown>[]; listing?: ListingState | null; token_items?: TokenItems | null }
   | { kind: 'strip'; coverage: Coverage; facets: Array<{ dimension: string; label: string; member: Claim<string> }>; gaps?: Array<{ dimension: string; label: string; lead?: { key: string; value: string; status: string } | null }> | null; odometer?: Claim<number> | null }
   | { kind: 'measures'; stack: string; title: string; coverage: Coverage; items: Measure[] }
   | { kind: 'timeline'; coverage: Coverage; days: Array<{ day: string; kinds: Record<string, number> }> }
