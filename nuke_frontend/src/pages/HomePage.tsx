@@ -13,7 +13,6 @@ import { MapCallouts, MapLegend, MarketCard, MarketSheet, MarketTile, money as f
 import { HouseCaptureStrip } from './market/HouseCaptureStrip';
 import { batBaseline, calloutFloor, callouts, gateMinForHorizon, measuredHouses, relativeMove } from './market/mapScale';
 import { combineShareMovers, MOVER_HORIZONS, paceFactor, readShareMovers, type BaselineHorizon, type MoverHorizon, type ShareMovers } from './market/FamilyMovers';
-import IntakePage from './intake/IntakePage';
 import TruckFacetToolbar from './market/TruckFacetToolbar';
 import { filterTruckMembers, parseTruckMembers, partitionTruckMembers, readTruckNavigation, TRUCK_AXES, TRUCK_AXIS_LABELS, type TruckAxis, type TruckRead } from './market/truckFacets';
 import { Text } from '../kit';
@@ -3366,18 +3365,19 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         .home-phone-display { margin-left: auto; }
         .home-phone-browse button, .home-phone-browse select, .home-phone-browse-list > button { min-height: var(--control-height); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 10px 12px; font-family: var(--font-family); cursor: pointer; }
         .home-map-toolbar .map-view-switch, .home-phone-display {
-          padding: 3px; border-radius: var(--radius); background: var(--surface-hover); gap: 2px;
+          padding: 3px; border-radius: var(--radius-lg); background: var(--surface-hover); gap: 2px;
+          box-shadow: inset 0 0 0 1px var(--border);
         }
         .home-map-toolbar .map-view-switch__option, .home-phone-display button {
           min-height: var(--control-height); min-width: var(--control-height);
           padding: 0 10px; font-family: var(--font-family); cursor: pointer; color: var(--text);
-          border: 0; border-radius: calc(var(--radius) - 3px); background: transparent;
+          border: 0; border-radius: calc(var(--radius-lg) - 3px); background: transparent;
         }
         .home-map-toolbar .map-view-switch__option[aria-pressed="true"] .k-label { color: inherit; }
         .home-map-toolbar .house-capture { min-height: var(--control-height); }
         .home-map-toolbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
         .home-map-toolbar .map-view-switch__option[aria-pressed="true"],
-        .home-phone-display button[aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px rgb(0 0 0 / 10%); }
+        .home-phone-display button[aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
         .home-phone-browse-picker { display: grid; gap: 6px; }
         .home-phone-browse-picker select { min-width: 0; width: 100%; font-size: max(16px, var(--text-body)); }
         .home-phone-browse-list { display: grid; gap: 0; margin: 16px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; background: var(--surface); }
@@ -3560,6 +3560,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 // TABS (garage, feed, map) — kept from original
 // ────────────────────────────────────────────────────────────
 
+const IntakePage = lazy(() => import('./intake/IntakePage'));
 const FeedPage = lazy(() => import('../feed/components/FeedPage'));
 const MarketPulse = lazy(() => import('./market/MarketInventory'));
 const SourcesBoard = lazy(() => import('./market/SourcesBoard'));

@@ -21,7 +21,16 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { AuthErrorBoundary } from './components/auth/AuthErrorBoundary';
 import { track } from './lib/track';
 import { useAuth } from './hooks/useAuth';
-const HomePage = React.lazy(() => import('./pages/HomePage'));
+import { readBrandFamilyMap } from './pages/market/brandFamilyRead';
+const HomePage = React.lazy(() => {
+  // Start the map request while the rest of the homepage loads. Never prefetch
+  // the market on a direct Feed, Garage or other tab visit.
+  const tab = new URLSearchParams(window.location.search).get('tab');
+  if (!tab || tab === 'market') {
+    void readBrandFamilyMap();
+  }
+  return import('./pages/HomePage');
+});
 const LandingPage = React.lazy(() => import('./pages/landing/LandingPage'));
 const ProductPage = React.lazy(() => import('./pages/landing/ProductPage'));
 const WorkingConceptFolio = React.lazy(() => import('./pages/vehicle-profile/WorkingConceptFolio'));
