@@ -52,7 +52,7 @@ DO $t$
 DECLARE j jsonb; k jsonb;
 BEGIN
   IF public.popup_source_norm('BaT') <> 'bringatrailer' OR public.popup_source_norm('carsandbids') <> 'cars-and-bids'
-     OR public.popup_source_norm('Mecum') <> 'mecum' OR public.popup_source_norm('ebay') <> 'ebay' THEN RAISE EXCEPTION 'norm'; END IF;
+     OR public.popup_source_norm('Mecum') <> 'mecum' OR public.popup_source_norm('eBay') <> 'ebay-motors' THEN RAISE EXCEPTION 'norm'; END IF;
 
   -- One pass: 6 public rows, 2 for sale, the untrusted 666 sale is not counted or listed, makes fold.
   j := public.popup_source_intel_compute('bat');
@@ -81,20 +81,26 @@ BEGIN
   -- (not tinysource, not the alias spelling BaT, not the empty source), then the reader returns the stored row even
   -- after the data moves.
   IF public.popup_source_intel('bat') <> j THEN RAISE EXCEPTION 'reader without a stored row differs'; END IF;
-  k := public.popup_source_intel_refresh(60, 3);
-  IF k -> 'stored' <> '["bringatrailer"]'::jsonb THEN RAISE EXCEPTION 'refresh: %', k; END IF;
+  k := public.popup_source_intel_refresh(3, interval '6 hours');
+  IF k ->> 'stored' <> 'bringatrailer' THEN RAISE EXCEPTION 'refresh: %', k; END IF;
+  -- one source per call, and none younger than 6 h: the second call stores nothing
+  k := public.popup_source_intel_refresh(3, interval '6 hours');
+  IF k ->> 'stored' IS NOT NULL OR (SELECT count(*) FROM public.market_stats_cache WHERE reader = 'source') <> 1 THEN
+    RAISE EXCEPTION 'second refresh: %', k; END IF;
   DELETE FROM public.vehicles WHERE model = 'Mustang';
   SET LOCAL ROLE anon;
   IF (public.popup_source_intel('BaT') ->> 'total')::int <> 6 THEN RAISE EXCEPTION 'reader did not use the stored row'; END IF;
   IF (public.popup_source_intel('tinysource') ->> 'total')::int <> 1 THEN RAISE EXCEPTION 'small source not computed'; END IF;
   RESET ROLE;
-  PERFORM public.popup_source_intel_refresh(60, 3);
-  IF (public.popup_source_intel('bat') ->> 'total')::int <> 5 THEN RAISE EXCEPTION 'refresh did not replace the stored row'; END IF;
+  UPDATE public.market_stats_cache SET computed_at = now() - interval '7 hours' WHERE reader = 'source';
+  k := public.popup_source_intel_refresh(3, interval '6 hours');
+  IF k ->> 'stored' <> 'bringatrailer' OR (public.popup_source_intel('bat') ->> 'total')::int <> 5 THEN
+    RAISE EXCEPTION 'refresh did not replace the stored row: %', k; END IF;
   -- A cancelled marker row (no result) does not answer.
   INSERT INTO public.market_stats_cache (reader, key, failed_at) VALUES ('source', 'tinysource', now());
   IF (public.popup_source_intel('tinysource') ->> 'total')::int <> 1 THEN RAISE EXCEPTION 'marker row answered'; END IF;
 
-  IF has_function_privilege('anon', 'public.popup_source_intel_refresh(integer, integer)', 'EXECUTE') THEN RAISE EXCEPTION 'anon can refresh'; END IF;
+  IF has_function_privilege('anon', 'public.popup_source_intel_refresh(integer, interval)', 'EXECUTE') THEN RAISE EXCEPTION 'anon can refresh'; END IF;
   IF (SELECT count(*) FROM cron.job WHERE jobname = 'popup-source-intel-refresh' AND schedule = '29,59 * * * *'
          AND command LIKE 'SET client_min_messages = error;%auction_close_yield(''popup-source-intel-refresh'');') <> 1
      OR NOT (SELECT (config_value -> 'jobs') ? 'popup-source-intel-refresh' FROM public.platform_config WHERE config_key = 'auction_close_yield') THEN

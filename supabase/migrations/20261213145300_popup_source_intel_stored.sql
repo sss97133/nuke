@@ -5,15 +5,17 @@
 -- carsandbids were cancelled every time (the plain count for bringatrailer alone: 224,904 rows, 150,643 blocks read,
 -- 66 s), so a visitor opening the three biggest sources got "Source details unavailable."
 --
---   popup_source_norm(text)            the alias CASE that was inline (bat -> bringatrailer, ...), unchanged
+--   popup_source_norm(text)            the alias CASE that was inline (bat -> bringatrailer, ...), plus ebay ->
+--                                      ebay-motors: popup_source_intel('ebay') answered 31 rows for a source of 162,544
 --   popup_source_intel_compute(text)   the same answer in one pass over the source's rows (trust test only on priced
 --                                      rows it needs); 126 s for bringatrailer, 81 s for ebay-motors, cold
 --   market_stats_cache                 reader 'source', key = normalised source (the table get_year_market_stats and
 --                                      get_make_market_stats already read)
---   popup_source_intel_refresh(budget, min_vehicles)  sources with min_vehicles+ public rows, never-stored first by
---                                      size, then oldest; stops after the budget; a cancelled source is marked
---                                      failed_at and keeps its previous answer
---   cron popup-source-intel-refresh    every 30 min (29,59), yields to closing auctions like market-stats-cache-refresh
+--   popup_source_intel_refresh(min_vehicles, min_age)  ONE source per call among those with min_vehicles+ public
+--                                      rows: never stored first (largest first), else the oldest answer, none younger
+--                                      than min_age (6 h); a cancelled source keeps its previous answer and waits
+--   cron popup-source-intel-refresh    29,59 past the hour, one source per run (about 32 sources: each about every
+--                                      16 h), yields to closing auctions like market-stats-cache-refresh
 --   popup_source_intel(text)           stored row when there is one, else the computation (small sources, as before)
 -- Output keys and types are unchanged. No index.
 
@@ -36,6 +38,8 @@ AS $function$
     WHEN lower(p_source) IN ('cl', 'craigslist') THEN 'craigslist'
     WHEN lower(p_source) IN ('classic', 'classic.com') THEN 'classic'
     WHEN lower(p_source) IN ('cc', 'collectingcars', 'collecting-cars') THEN 'collecting-cars'
+    -- eBay cars are platform_source 'ebay-motors' (162,544 public rows); 'ebay' alone holds 31
+    WHEN lower(p_source) IN ('ebay', 'ebay_motors', 'ebaymotors', 'ebay-motors') THEN 'ebay-motors'
     ELSE lower(p_source)
   END
 $function$;
@@ -120,57 +124,56 @@ BEGIN
 END;
 $function$;
 
-CREATE OR REPLACE FUNCTION public.popup_source_intel_refresh(p_budget_seconds integer DEFAULT 120, p_min_vehicles integer DEFAULT 1000)
+CREATE OR REPLACE FUNCTION public.popup_source_intel_refresh(p_min_vehicles integer DEFAULT 1000, p_min_age interval DEFAULT '6 hours')
  RETURNS jsonb
  LANGUAGE plpgsql
  SET search_path TO 'public', 'pg_temp'
 AS $function$
 DECLARE
   v_start timestamptz := clock_timestamp();
-  v_done text[] := '{}';
-  v_failed text;
-  r record;
+  v_key text;
 BEGIN
-  IF p_budget_seconds IS NULL OR p_budget_seconds NOT BETWEEN 1 AND 240 OR p_min_vehicles IS NULL OR p_min_vehicles < 1 THEN
-    RAISE EXCEPTION 'popup_source_intel_refresh: budget 1..240 s, min_vehicles >= 1';
+  IF p_min_vehicles IS NULL OR p_min_vehicles < 1 OR p_min_age IS NULL OR p_min_age < interval '0' THEN
+    RAISE EXCEPTION 'popup_source_intel_refresh: min_vehicles >= 1 and min_age >= 0';
   END IF;
-  FOR r IN
-    WITH want AS (
-      -- index-only on idx_vehicles_platform_source_public
-      SELECT v.platform_source AS key, count(*) AS n
-        FROM public.vehicles v
-       WHERE v.is_public = true AND v.platform_source IS NOT NULL AND v.platform_source <> ''
-       GROUP BY v.platform_source
-      -- only a value that is its own normal form is a key the reader can ask for
-      HAVING count(*) >= p_min_vehicles AND public.popup_source_norm(v.platform_source) = v.platform_source
-    )
-    SELECT w.key FROM want w
-      LEFT JOIN public.market_stats_cache c ON c.reader = 'source' AND c.key = w.key
-     ORDER BY (c.failed_at IS NOT NULL AND c.failed_at > now() - interval '6 hours'),
-              c.computed_at NULLS FIRST, w.n DESC, w.key
-  LOOP
-    EXIT WHEN clock_timestamp() - v_start > make_interval(secs => p_budget_seconds);
-    BEGIN
-      INSERT INTO public.market_stats_cache (reader, key, result, computed_at, failed_at)
-      VALUES ('source', r.key, public.popup_source_intel_compute(r.key), now(), NULL)
-      ON CONFLICT (reader, key) DO UPDATE SET result = EXCLUDED.result, computed_at = EXCLUDED.computed_at, failed_at = NULL;
-      v_done := v_done || r.key;
-    EXCEPTION WHEN query_canceled THEN
-      -- The job's statement_timeout fired inside this source: its previous answer stays, the next runs take the
-      -- other sources first, and this run stops; sources finished earlier in this run stay written.
-      INSERT INTO public.market_stats_cache (reader, key, failed_at) VALUES ('source', r.key, now())
-      ON CONFLICT (reader, key) DO UPDATE SET failed_at = now();
-      v_failed := r.key;
-      EXIT;
-    END;
-  END LOOP;
-  RETURN jsonb_build_object('stored', to_jsonb(v_done), 'cancelled', v_failed,
-                            'ms', round(extract(epoch FROM clock_timestamp() - v_start) * 1000));
+  -- One source per call: the one never stored (largest first), else the oldest answer, and none younger than
+  -- p_min_age. A source cancelled in the last p_min_age waits behind the others.
+  WITH want AS (
+    -- index-only on idx_vehicles_platform_source_public
+    SELECT v.platform_source AS key, count(*) AS n
+      FROM public.vehicles v
+     WHERE v.is_public = true AND v.platform_source IS NOT NULL AND v.platform_source <> ''
+     GROUP BY v.platform_source
+    -- only a value that is its own normal form is a key the reader can ask for
+    HAVING count(*) >= p_min_vehicles AND public.popup_source_norm(v.platform_source) = v.platform_source
+  )
+  SELECT w.key INTO v_key
+    FROM want w
+    LEFT JOIN public.market_stats_cache c ON c.reader = 'source' AND c.key = w.key
+   WHERE (c.computed_at IS NULL OR c.computed_at < now() - p_min_age)
+     AND (c.failed_at IS NULL OR c.failed_at < now() - p_min_age)
+   ORDER BY c.computed_at NULLS FIRST, w.n DESC, w.key
+   LIMIT 1;
+  IF v_key IS NULL THEN
+    RETURN jsonb_build_object('stored', NULL, 'ms', round(extract(epoch FROM clock_timestamp() - v_start) * 1000));
+  END IF;
+  BEGIN
+    INSERT INTO public.market_stats_cache (reader, key, result, computed_at, failed_at)
+    VALUES ('source', v_key, public.popup_source_intel_compute(v_key), now(), NULL)
+    ON CONFLICT (reader, key) DO UPDATE SET result = EXCLUDED.result, computed_at = EXCLUDED.computed_at, failed_at = NULL;
+  EXCEPTION WHEN query_canceled THEN
+    -- The job's statement_timeout fired inside this source: its previous answer stays and it waits p_min_age.
+    INSERT INTO public.market_stats_cache (reader, key, failed_at) VALUES ('source', v_key, now())
+    ON CONFLICT (reader, key) DO UPDATE SET failed_at = now();
+    RETURN jsonb_build_object('stored', NULL, 'cancelled', v_key,
+                              'ms', round(extract(epoch FROM clock_timestamp() - v_start) * 1000));
+  END;
+  RETURN jsonb_build_object('stored', v_key, 'ms', round(extract(epoch FROM clock_timestamp() - v_start) * 1000));
 END;
 $function$;
 
-REVOKE ALL ON FUNCTION public.popup_source_intel_refresh(integer, integer) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.popup_source_intel_refresh(integer, integer) TO service_role;
+REVOKE ALL ON FUNCTION public.popup_source_intel_refresh(integer, interval) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.popup_source_intel_refresh(integer, interval) TO service_role;
 GRANT EXECUTE ON FUNCTION public.popup_source_norm(text) TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.popup_source_intel_compute(text) TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.popup_source_intel(text) TO anon, authenticated, service_role;
@@ -182,6 +185,6 @@ UPDATE public.platform_config
    AND NOT (config_value -> 'jobs') ? 'popup-source-intel-refresh';
 
 SELECT cron.schedule('popup-source-intel-refresh', '29,59 * * * *',
-  $cmd$SET client_min_messages = error; SET statement_timeout = '280s'; SET lock_timeout = '5s'; SELECT public.popup_source_intel_refresh(120, 1000) WHERE NOT public.auction_close_yield('popup-source-intel-refresh');$cmd$);
+  $cmd$SET client_min_messages = error; SET statement_timeout = '280s'; SET lock_timeout = '5s'; SELECT public.popup_source_intel_refresh(1000, interval '6 hours') WHERE NOT public.auction_close_yield('popup-source-intel-refresh');$cmd$);
 
 COMMIT;
