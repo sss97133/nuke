@@ -10,7 +10,7 @@ DO $patch$
 DECLARE
   target regprocedure := 'public.market_pace_series(text,text)'::regprocedure;
   before_hash text := (SELECT md5(prosrc) FROM pg_proc WHERE oid = target);
-  after_hash constant text := '36d45563513ded65cd91ba03e9b7800e';
+  after_hash constant text := '58e64b547e34f1cd0737ff54a93d94f9';
   def text := pg_get_functiondef(target);
 BEGIN
   IF before_hash = after_hash THEN RETURN; END IF;
@@ -19,15 +19,13 @@ BEGIN
     RAISE EXCEPTION 'market_pace_series changed. Review venue scope, snapshot and settlement.';
   END IF;
 
-  -- Keep amounts only for the two rolling endpoints of the named ranges.
+  -- Keep amounts for the longest named range and its 29-day lead-in.
+  -- A young make or family can clip a comparison to its first day.
   -- Reuse the same venue attribution and scope. No second sales scan.
   def := replace(def, $old$sum(s.usd) AS usd
     FROM public.v_family_sales_by_venue s$old$, $new$sum(s.usd) AS usd,
-           array_agg(s.usd) FILTER (WHERE s.source = ANY(v_houses) AND (
-             s.sale_date BETWEEN v_last - 59 AND v_last
-          OR s.sale_date BETWEEN v_last - 120 AND v_last - 91
-          OR s.sale_date BETWEEN v_last - 394 AND v_last - 365
-          OR s.sale_date BETWEEN v_last - 1855 AND v_last - 1826)) AS prices
+           array_agg(s.usd) FILTER (WHERE s.source = ANY(v_houses)
+             AND s.sale_date BETWEEN v_last - 1855 AND v_last) AS prices
     FROM public.v_family_sales_by_venue s$new$);
   -- Null house = all measured venues together. Omit small samples.
   def := replace(def, $old$    'days', coalesce(($old$, $new$    'price_windows', (
@@ -39,8 +37,7 @@ BEGIN
         SELECT e.d, b.source AS house, count(*) AS n, sum(p.usd) AS usd,
                percentile_cont(0.5) WITHIN GROUP (ORDER BY p.usd) AS median,
                (array_agg(p.usd ORDER BY p.usd DESC))[1:2] AS high
-        FROM (VALUES (v_last), (v_last - 7), (v_last - 30),
-                     (v_last - 91), (v_last - 365), (v_last - 1826)) AS e(d)
+        FROM (SELECT v_last AS d UNION SELECT start_d FROM rng WHERE key <> 'all') AS e
         JOIN by_house b ON b.d BETWEEN e.d - 29 AND e.d AND b.source = ANY(v_houses)
         CROSS JOIN LATERAL unnest(b.prices) AS p(usd)
         GROUP BY GROUPING SETS ((e.d, b.source), (e.d))

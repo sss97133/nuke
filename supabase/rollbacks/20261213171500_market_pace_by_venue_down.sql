@@ -17,7 +17,7 @@ DECLARE
   array_hi integer := strpos(def, $anchor$    FROM public.v_family_sales_by_venue s$anchor$);
 BEGIN
   IF current_hash = original_hash THEN RETURN; END IF;
-  IF current_hash IS DISTINCT FROM '36d45563513ded65cd91ba03e9b7800e' OR lo = 0 OR hi <= lo
+  IF current_hash IS DISTINCT FROM '58e64b547e34f1cd0737ff54a93d94f9' OR lo = 0 OR hi <= lo
       OR price_lo = 0 OR price_hi <= price_lo OR array_lo = 0 OR array_hi <= array_lo THEN
     RAISE EXCEPTION 'market_pace_series changed. Review before undoing venue series.';
   END IF;

@@ -27,6 +27,9 @@ INSERT INTO public.v_family_sales_by_venue
   CROSS JOIN LATERAL generate_series(1,n) i;
 INSERT INTO public.v_family_sales_by_venue
   SELECT 'Exact','prices','A',current_date-1,999 FROM generate_series(1,12);
+INSERT INTO public.v_family_sales_by_venue
+  SELECT 'Short history', 'first', 'A', current_date - 2 - age, i
+  FROM (VALUES (0), (200)) AS offsets(age) CROSS JOIN generate_series(1,10) i;
 \ir ../migrations/20261213025935_market_pace_sample.sql
 \ir ../migrations/20261213050022_market_pace_unrounded.sql
 \ir ../migrations/20261213072532_market_pace_house_change.sql
@@ -99,9 +102,23 @@ BEGIN
     jsonb_build_object('through',current_date-2,'house',NULL,'n',19,'usd',100,'median',5,'without_two',81),
     jsonb_build_object('through',current_date-367,'house','A','n',10,'usd',55,'median',5.5,'without_two',36)
   );
-  ASSERT jsonb_array_length(b->'price_windows') = 4;
+  -- The 5Y window is clipped to the first sale, outside the 1Y comparison.
+  ASSERT b->'price_windows' @> jsonb_build_array(
+    jsonb_build_object('through',current_date-397,'house','A','n',20,'usd',210,'median',10.5,'without_two',171)
+  );
+  ASSERT jsonb_array_length(b->'price_windows') = 6;
   ASSERT b->'price_windows' = public.market_pace_series('Exact',NULL)->'price_windows';
   ASSERT public.market_pace_series('Missing')->'price_windows' = '[]'::jsonb;
+  -- Both the year and five-year range start on this family's first sale.
+  -- Count each actual window once and supply the matching per-venue median.
+  b := public.market_pace_series('Short history','first');
+  ASSERT b#>>'{ranges,1y,start}' = (current_date-202)::text;
+  ASSERT b#>>'{ranges,1y,enough}' = 'true';
+  ASSERT jsonb_array_length(b->'price_windows') = 4;
+  ASSERT b->'price_windows' @> jsonb_build_array(
+    jsonb_build_object('through',current_date-202,'house','A','n',10,'usd',55,'median',5.5,'without_two',36),
+    jsonb_build_object('through',current_date-202,'house',NULL,'n',10,'usd',55,'median',5.5,'without_two',36)
+  );
   b := public.market_pace_series('Edge','f');
   ASSERT b->'price_windows' = '[]'::jsonb;
   ASSERT b#>>'{ranges,1y,sample,all_sources}' = '4';

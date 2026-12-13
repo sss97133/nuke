@@ -252,7 +252,7 @@ function PaceContext({ data, r, range, measure, venue }: {
             </tr></tfoot>}
           </table>
         ) : null}
-        <div>One entry per vehicle record. Repeat sales can be missing. A zero can mean missing data.</div>
+        <div>Nuke counts one result per vehicle record. A resale can replace an earlier result. Changes in coverage can move the lines, and a zero can mean missing data.</div>
         {sample && <div>Across the measured venues Nuke counted {count(r.n30End)} of {count(sample.allSources)} dated, priced records in its latest window. The total number of online sales is unknown.</div>}
         <div>Lines show daily averages. Bars show totals for each {range === 'all' || range === '5y' ? 'week' : 'day'}. {data.settlingFrom && <>Results from {dayLabel(data.settlingFrom, true)} are still arriving.</>}</div>
       </div>
@@ -450,7 +450,7 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
       </div>
       <div className="market-line__foot">
         <span>{pts[0] ? dayLabel(pts[0].day, true) : ''}</span>
-        <span>{venue?.house ?? (data?.venues.length ? 'Measured auctions' : data?.houses.join(', '))}{data?.settlingFrom ? ` · settling from ${dayLabel(data.settlingFrom)}` : ''}</span>
+        <span>{venue?.house ?? (data?.venues.length ? `Auction mix · ${data.windowDays}-day ${measure === 'usd' ? 'dollars' : 'records'}` : data?.houses.join(', '))}{data?.settlingFrom ? ` · settling from ${dayLabel(data.settlingFrom)}` : ''}</span>
         <span>{pts.length ? dayLabel(pts[pts.length - 1].day, true) : ''}</span>
       </div>
       {r && data && <PaceContext data={data} r={r} range={range} measure={measure} venue={venue} />}
