@@ -16,7 +16,8 @@ CREATE TABLE public.platform_config (config_key text PRIMARY KEY, config_value j
 INSERT INTO public.platform_config VALUES ('auction_close_yield', '{"jobs": []}');
 CREATE FUNCTION public.auction_close_yield(text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$;
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, model text, year int, is_public boolean DEFAULT true,
-  is_for_sale boolean, auction_end_date timestamptz, deleted_at timestamptz, merged_into_vehicle_id uuid,
+  is_for_sale boolean, auction_end_date timestamptz, deleted_at timestamptz,
+  merged_into_vehicle_id uuid REFERENCES public.vehicles (id),
   canonical_vehicle_type text, search_vector tsvector);
 CREATE INDEX idx_vehicles_lower_make_model_id ON public.vehicles (lower(make), lower(model), id);
 CREATE TABLE public.vehicle_decode_rules (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), rule_key text NOT NULL, make text, model text,
