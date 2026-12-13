@@ -505,17 +505,12 @@ extension EnvironmentValues {
     }
 }
 
-/// Whether a photo is fitted or fills. A card's art window is a window: the photo fills it edge to edge, centred, and
-/// what does not fit is cut off. Only a photo so far from the window's shape that filling would cut away more than
-/// 40% of it (an upright phone shot, a panorama) is fitted whole on the card's stock, so the car is never lost.
+/// Honor the art zone's photo_fit inside the frame's open area. An aspect ratio alone
+/// cannot establish that cropping a photo will keep the whole vehicle.
 enum NukePhotoFit {
-    /// The least share of the photo a filled window may keep.
-    static let keep: CGFloat = 0.6
-
     /// `shot` and `box` are width over height.
     static func fits(whole: Bool, shot: CGFloat, box: CGFloat) -> Bool {
-        guard whole, shot > 0, box > 0 else { return false }
-        return min(shot / box, box / shot) < keep
+        whole && shot.isFinite && box.isFinite && shot > 0 && box > 0
     }
 
     /// The part of a box a frame leaves open. An inset that would leave nothing is ignored.

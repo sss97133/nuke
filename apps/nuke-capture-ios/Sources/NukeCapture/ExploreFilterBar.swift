@@ -88,6 +88,7 @@ struct ExploreFilterBar: View {
 struct ExploreTuningSheet: View {
     @State private var draft: ExploreTuning
     let sample: [ExploreFeedItem]
+    private let privateSample: Bool
     let onApply: (ExploreTuning) -> Void
     @State private var placeText = ""
     @State private var finding = false
@@ -101,6 +102,7 @@ struct ExploreTuningSheet: View {
     init(current: ExploreTuning, sample: [ExploreFeedItem] = [], onApply: @escaping (ExploreTuning) -> Void) {
         _draft = State(initialValue: current)
         self.sample = sample
+        privateSample = current.ebayPrivate
         self.onApply = onApply
     }
 
@@ -116,27 +118,34 @@ struct ExploreTuningSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text(draft.countLine(sample: sample))
+                    Text(draft.ebayPrivate == privateSample ? draft.countLine(sample: sample) : "Count updates after Apply.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .accessibilityLabel(Text(draft.countLine(sample: sample)))
                     Text("Match all groups. Any choice inside a group.")
                         .font(.footnote)
                         .foregroundStyle(.tertiary)
                 }
 
                 Section {
-                    chipRow {
-                        ForEach(ExploreTuning.Phase.allCases, id: \.self) { phase in
-                            toggleChip(title: phase.label, selected: draft.phases.contains(phase)) {
-                                draft.togglePhase(phase)
+                    Toggle(ExploreTuning.privateLabel, isOn: $draft.ebayPrivate)
+                        .accessibilityHint("Show only eBay classifieds that say Private Seller. Pauses listing and source filters.")
+                    if !draft.ebayPrivate {
+                        chipRow {
+                            ForEach(ExploreTuning.Phase.allCases, id: \.self) { phase in
+                                toggleChip(title: phase.label, selected: draft.phases.contains(phase)) {
+                                    draft.togglePhase(phase)
+                                }
                             }
                         }
                     }
                 } header: {
                     Text("Listing")
                 } footer: {
-                    Text("Live auctions and classifieds for sale. This feed has no sold listings.")
+                    if draft.ebayPrivate {
+                        Text("Only eBay ads marked Private Seller. Dealers, unknown sellers and auctions are excluded. Turn off to restore listing and source choices.")
+                    } else {
+                        Text("Live auctions and classifieds for sale. This feed has no sold listings.")
+                    }
                 }
 
                 Section("Make") {
@@ -216,11 +225,13 @@ struct ExploreTuningSheet: View {
                     Text("Narrows classified listings. Auction lots have no location on record, so they are not narrowed by place. The count updates after Apply.")
                 }
 
-                Section("Source") {
-                    chipRow(glass: true) {
-                        ForEach(ExploreTuning.sourceChoices, id: \.self) { name in
-                            toggleChip(title: name, selected: draft.hasSource(name), logo: name) {
-                                draft.toggleSource(name)
+                if !draft.ebayPrivate {
+                    Section("Source") {
+                        chipRow(glass: true) {
+                            ForEach(ExploreTuning.sourceChoices, id: \.self) { name in
+                                toggleChip(title: name, selected: draft.hasSource(name), logo: name) {
+                                    draft.toggleSource(name)
+                                }
                             }
                         }
                     }
@@ -231,7 +242,7 @@ struct ExploreTuningSheet: View {
                 } header: {
                     Text("Recommendations")
                 } footer: {
-                    Text("Which cards you viewed, for how long, how far you swiped, what you opened and your more or less choices, saved to your account to rank Browse. No one else can read them. Off keeps them on this phone only.")
+                    Text("Which cards you viewed, for how long, how far you swiped, what you opened and your more or less choices, saved to your account to rank Browse. No one else can read them. Off keeps them on this phone and stops suggestions based on what you open.")
                 }
 
                 if #available(iOS 26, *) {

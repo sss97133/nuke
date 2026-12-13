@@ -315,6 +315,15 @@ enum ExploreWhyStack {
                 guard let y = item.year, let mk = item.make, !mk.isEmpty, let md = item.model, !md.isEmpty else { return nil }
                 return CohortTarget(year: y, make: mk, model: md)
             }()
+            // Make the actual offer the first door on an unusually low ask.
+            let low = item.lowAsk(at: now)
+            if let low {
+                out.append(ExploreWhyRow(label: "Low ask", value: low))
+                out.append(sourceRow(item))
+            }
+            if let note = item.odometerNote {
+                out.append(ExploreWhyRow(label: "Odometer · listing", value: note))
+            }
             // Keep the existing sales-only breakdown when it is the only evidence.
             if let position = item.position, let asks = position.asked, asks.n > 0 {
                 let comparisons = position.comparisons(ask: item.amount)
@@ -352,7 +361,7 @@ enum ExploreWhyStack {
             } else {
                 out.append(ExploreWhyRow(label: "Cohort", value: ExploreAnalytics.notEnoughSales, cohort: cohortTarget))
             }
-            out.append(sourceRow(item))
+            if low == nil { out.append(sourceRow(item)) }
             if let asOf = item.asOf {
                 out.append(ExploreWhyRow(label: "As of", value: asOf.formatted(date: .abbreviated, time: .shortened)))
             }
@@ -673,14 +682,14 @@ struct ExploreWhySheet: View {
     }
 }
 
-/// Configuration this truck carries, each row named with its origin. Nothing is inferred from photos.
+/// Vehicle configuration, each row named with its origin. Nothing is inferred from photos.
 struct ExploreConfigSection: View {
     let item: ExploreFeedItem
     private var traits: ExploreVehicleTraits { .of(item) }
 
     var body: some View {
         if !traits.isEmpty {
-            Section("This truck") {
+            Section("Vehicle details") {
                 if let d = traits.drive {
                     LabeledContent(d.value.rawValue) { Text(d.origin).foregroundStyle(.secondary) }
                 }
@@ -688,7 +697,7 @@ struct ExploreConfigSection: View {
                     LabeledContent(b.value.rawValue) { Text(b.origin).foregroundStyle(.secondary) }
                 }
                 if let c = traits.condition {
-                    LabeledContent(c.value) { Text(c.origin).foregroundStyle(.secondary) }
+                    LabeledContent(c.origin, value: c.value)
                 }
             }
         }

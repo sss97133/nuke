@@ -58,34 +58,24 @@ struct CardPrintCredit: Decodable {
     }
 }
 
-/// The slab: a clear holder around the card, the publisher's label at its top (where a grader puts theirs), and the
-/// 63 × 88 face drawing below it, which keeps its proportions in whatever room the glass leaves.
+/// The six ordinary frames share an imprint at the foot. The face retains
+/// the 63 × 88 drawing coordinates and never overlaps the footer.
 struct CardImprintLayout {
     let size: CGSize
-    static func stripHeight(width: CGFloat) -> CGFloat { min(24, max(17, width * 0.051)) }
-    var stripHeight: CGFloat { Self.stripHeight(width: size.width) }
-    /// The glass around the card.
-    var rim: CGFloat { size.width * 0.022 }
-    /// Glass between the label and the card.
-    var gap: CGFloat { rim * 0.6 }
-    var labelWidth: CGFloat { max(0, size.width - 2 * rim) }
-    var faceWidth: CGFloat {
-        max(0, min(size.width - 2 * rim, (size.height - stripHeight - gap - 2 * rim) * 63 / 88))
+    var stripHeight: CGFloat { min(size.height, min(24, max(17, size.width * 0.051))) }
+    var faceWidth: CGFloat { max(0, min(size.width, (size.height - stripHeight) * 63 / 88)) }
+    var labelWidth: CGFloat { min(faceWidth, max(118, faceWidth * 0.60)) }
+    var corner: CGFloat { faceWidth * 3.2 / 63 }
+    var origin: CGPoint {
+        CGPoint(x: (size.width - faceWidth) / 2, y: (size.height - faceWidth * 88 / 63 - stripHeight) / 2)
     }
-    /// Where the face's top edge sits in the slab.
-    var faceTop: CGFloat { rim + stripHeight + gap }
-    /// Concentric with the card's own 3.2 mm corner.
-    var slabRadius: CGFloat { faceWidth * 3.2 / 63 + rim }
 
     func box(for layer: CardFrameLayer) -> CGRect {
-        if layer.zone_key == "imprint" {
-            // The registry's footer is the final 3.2 mm on the 88 mm sheet; the label now sits at the top of the slab.
-            let x = labelWidth / 63, y = stripHeight / 3.2
-            return CGRect(x: rim + layer.x_mm * x, y: rim + (layer.y_mm - 84.8) * y,
-                          width: layer.w_mm * x, height: layer.h_mm * y)
-        }
         let unit = faceWidth / 63
-        return CGRect(x: (size.width - faceWidth) / 2 + layer.x_mm * unit, y: faceTop + layer.y_mm * unit,
+        if layer.zone_key == "imprint" {
+            return CGRect(x: origin.x, y: origin.y + 88 * unit, width: labelWidth, height: stripHeight)
+        }
+        return CGRect(x: origin.x + layer.x_mm * unit, y: origin.y + layer.y_mm * unit,
                       width: layer.w_mm * unit, height: layer.h_mm * unit)
     }
 }

@@ -353,7 +353,7 @@ enum FixtureBackend {
     /// reaches the tab bar; they must never show up as writes.
     static func isMarketRead(_ name: String) -> Bool {
         name.hasPrefix("market_") || name.hasPrefix("treemap_") || name.hasPrefix("map_zip_")
-            || ["map_listing_cohort", "map_sale_timing", "classified_ask_board", "live_finish_estimates", "live_finish_episode_estimates", "price_histogram", "vehicles_by_filters",
+            || ["map_listing_cohort", "map_sale_timing", "classified_ask_board", "classified_ask_finds", "live_finish_estimates", "live_finish_episode_estimates", "price_histogram", "vehicles_by_filters",
                 "bat_listing_cohort", "bat_market_baseline", "bat_seller_profile", "vehicle_card_foil"].contains(name)
     }
 
@@ -645,6 +645,34 @@ enum FixtureBackend {
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 guard items.contains(where: { $0.name == "id" && $0.value == "eq.00000000-0000-4000-8000-00000000d301" }) else {
                     return (400, Data(#"{"code":"fixture_read_error","message":"statement id filter missing","details":null,"hint":null}"#.utf8))
+                }
+            }
+            if scenario == "browse-finds" {
+                let env = ProcessInfo.processInfo.environment
+                switch name {
+                case "market_pulse_live": return ok(#"{"auctions":[]}"#)
+                case "card_cabinets": return ok(env["FINDS_CABINETS"] ?? "[]")
+                case "classified_ask_board":
+                    guard args["p_low_ask"] == nil, args["p_ebay_private"] == nil,
+                          args["p_cabinet"] as? Int == 5 else { return (400, Data()) }
+                    return ok(env["FINDS_ORDINARY"] ?? "{}")
+                case "classified_ask_finds":
+                    guard args["p_cabinet"] == nil, let low = args["p_low_ask"] as? Bool,
+                          let sellers = args["p_ebay_private"] as? Bool, low != sellers else { return (400, Data()) }
+                    if low, args["p_limit"] as? Int != 160 || args["p_hours"] as? Int != 72 { return (400, Data()) }
+                    if sellers, let first = env["FINDS_FIRST"] {
+                        guard args["p_offset"] as? Int == 0 else { return (400, Data()) }
+                        if args["p_before_id"] == nil { return ok(first) }
+                        guard args["p_before_id"] as? String == "00000000-0000-4000-9000-000000000199",
+                              args["p_before_listed_at"] is String else { return (400, Data()) }
+                        browseReadLock.lock()
+                        browseAskAttempts += 1
+                        let refreshed = browseAskAttempts > 1
+                        browseReadLock.unlock()
+                        if refreshed, let rows = env["FINDS_REFRESHED"] { return ok(rows) }
+                    }
+                    return ok(env[sellers ? "FINDS_PRIVATE" : "FINDS_LEADS"] ?? "{}")
+                default: break
                 }
             }
             if !isReader(name) {
