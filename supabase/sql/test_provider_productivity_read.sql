@@ -2,7 +2,30 @@
 -- provider_productivity_read: per-day signed rungs, labelled capture span, operations, specs, photos, accepted
 -- completions; accepted day-rate terms vs signed days; public-only for others; no money beyond open rates.
 \ir test_provider_profile_derived_capabilities.sql
+-- Only this day-history contract needs the photo domain. Existing fixtures
+-- represent cleared files. No gallery or file processing is invoked.
+ALTER TABLE public.vehicles ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
+ALTER TABLE public.vehicle_images
+  ADD COLUMN IF NOT EXISTS is_video boolean,
+  ADD COLUMN IF NOT EXISTS is_document boolean,
+  ADD COLUMN IF NOT EXISTS is_duplicate boolean,
+  ADD COLUMN IF NOT EXISTS image_vehicle_match_status text,
+  ADD COLUMN IF NOT EXISTS source text,
+  ADD COLUMN IF NOT EXISTS file_hash text,
+  ADD COLUMN IF NOT EXISTS image_identity_id uuid,
+  ADD COLUMN IF NOT EXISTS work_session_id uuid,
+  ALTER COLUMN image_url SET DEFAULT 'https://example.test/fixture';
+CREATE FUNCTION public.vehicle_image_gallery_eligible(public.vehicle_images) RETURNS boolean LANGUAGE sql AS
+  $$ SELECT ($1).vision_gate_status IS NULL OR ($1).vision_gate_status = 'approved' $$;
+CREATE FUNCTION public.vehicle_image_holds_wrong_bytes(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 
+
+-- The two public examples must explicitly opt in. Keep a private comparison.
+INSERT INTO profiles(id,is_public) VALUES
+ ('10000000-0000-0000-0000-00000000000f',true),
+ ('10000000-0000-0000-0000-000000000008',true),
+ ('11111111-1111-1111-1111-111111111111',false)
+ ON CONFLICT(id) DO UPDATE SET is_public=excluded.is_public;
 -- P (..0f): March work days on WO1's vehicle (one confirmed) and one on the private vehicle 3; photos.
 UPDATE work_sessions SET owner_confirmed_at='2026-03-15 20:00+00' WHERE id='54000000-0000-0000-0000-000000000001';
 INSERT INTO work_sessions(id,user_id,vehicle_id,session_date,duration_minutes,image_count,owner_confirmed_at) VALUES
@@ -68,3 +91,58 @@ SELECT t_assert(NOT (:'pl'::jsonb)::text ~ '("total"|"payout|"payments?"|"paid|a
  'no totals, payouts or payments');
 SELECT t_assert(has_function_privilege('anon','provider_productivity_read(uuid,uuid,date,date)','EXECUTE')
  AND NOT has_function_privilege('service_role','provider_productivity_read(uuid,uuid,date,date)','EXECUTE'),'reader open');
+
+-- Independent current, repeated, metadata-only, withdrawn, unfiled and held
+-- shapes. Test the public and self folds with a synthetic source relation.
+BEGIN;
+ALTER TABLE public.vehicle_images RENAME TO replay_original_files;
+CREATE VIEW public.vehicle_images WITH (security_invoker=true) AS
+ SELECT md5(k)::uuid id,CASE WHEN k='unfiled' THEN NULL ELSE '40000000-0000-0000-0000-000000000001'::uuid END vehicle_id,
+        '10000000-0000-0000-0000-00000000000f'::uuid user_id,
+        '2026-03-15 10:00+00'::timestamptz taken_at, k='external' is_external,
+        CASE WHEN k='meta' THEN '' ELSE 'https://example.test/photo' END image_url,
+        k='private' is_sensitive,k='retired' is_superseded,
+        CASE WHEN k='pending' THEN 'pending' ELSE 'approved' END vision_gate_status,
+        false is_video, k='paper' is_document, k='copy' is_duplicate,
+        CASE WHEN k='unrelated' THEN 'unrelated' END image_vehicle_match_status,
+        'capture_relay_ios'::text AS source, repeat(md5(CASE WHEN k='repeat' THEN 'one' ELSE k END),2) file_hash,NULL::uuid image_identity_id,
+        '54000000-0000-0000-0000-000000000001'::uuid work_session_id
+ FROM unnest(ARRAY['one','repeat','meta','copy','unfiled','retired','private','paper','pending','unrelated','external']) t(k);
+CREATE FUNCTION public.vehicle_image_gallery_eligible(public.vehicle_images) RETURNS boolean LANGUAGE sql AS
+  $$ SELECT ($1).vision_gate_status='approved' $$;
+SET ROLE authenticated;
+SELECT as_user('10000000-0000-0000-0000-00000000000f');
+SELECT prod('10000000-0000-0000-0000-00000000000f',NULL,'2026-03-15','2026-03-15') AS evidence_self \gset
+RESET ROLE;
+SET ROLE anon;
+SELECT as_user(NULL);
+SELECT prod('10000000-0000-0000-0000-00000000000f',NULL,'2026-03-15','2026-03-15') AS evidence_visitor \gset
+SELECT t_assert(t_refused_with($q$SELECT prod('11111111-1111-1111-1111-111111111111',NULL,NULL,NULL)$q$,'Provider unavailable'),
+ 'an absent public profile is never inferred from an absent viewer');
+RESET ROLE;
+SELECT t_assert((:'evidence_self'::jsonb)->'days' @> '[{"image_evidence":1,"vehicles_documented":1,"linked_photo_sessions":1}]',
+ 'one supported photo, one vehicle, one direct session. Repeats and invalid evidence add no work');
+SELECT t_assert((:'evidence_visitor'::jsonb)->'days' @> '[{"image_evidence":1,"vehicles_documented":1,"linked_photo_sessions":null}]',
+ 'visitor gets no session link');
+ROLLBACK;
+
+-- No inference of photographer from the signed-in library. The old
+-- uploader resolution and other intake channels keep their semantics.
+CREATE TEMP TABLE simulated_inbox(source text, user_id uuid, documented_by_user_id uuid,
+  submitted_by uuid, imported_by uuid, ghost_user_id uuid, is_external boolean);
+CREATE TRIGGER resolve BEFORE INSERT ON simulated_inbox FOR EACH ROW
+ EXECUTE FUNCTION public.vehicle_images_default_attribution();
+INSERT INTO simulated_inbox(source, user_id, documented_by_user_id, submitted_by, is_external) VALUES
+ ('capture_relay_ios',md5('sender')::uuid,NULL,NULL,false),
+ ('capture_relay_ios',md5('sender')::uuid,md5('named')::uuid,NULL,false),
+ ('capture_relay_ios',NULL,NULL,md5('submitter')::uuid,false),
+ ('other',md5('sender')::uuid,NULL,NULL,false),
+ ('other',md5('sender')::uuid,NULL,NULL,true);
+SELECT t_assert(
+ (SELECT count(*)=3 AND count(documented_by_user_id)=1 AND count(user_id)=3
+  FROM simulated_inbox WHERE source='capture_relay_ios')
+ AND EXISTS (SELECT FROM simulated_inbox WHERE documented_by_user_id=md5('named')::uuid)
+ AND EXISTS (SELECT FROM simulated_inbox WHERE user_id=md5('submitter')::uuid)
+ AND EXISTS (SELECT FROM simulated_inbox WHERE source='other' AND NOT is_external AND documented_by_user_id=user_id)
+ AND EXISTS (SELECT FROM simulated_inbox WHERE source='other' AND is_external AND documented_by_user_id IS NULL),
+ 'library upload, named claim and account are separate');

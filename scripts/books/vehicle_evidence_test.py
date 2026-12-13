@@ -80,6 +80,22 @@ class T(unittest.TestCase):
         self.assertEqual(r['status'], 'reconciled')
 
 
+class KeyTest(unittest.TestCase):
+    def test_same_cells_after_another_revision_get_a_new_key(self):
+        a = [dict(field_key='vehicle_candidate_1', value_raw='sale 9000 2030-03-01')]
+        b = [dict(field_key='vehicle_candidate_2', value_raw='sale 9500 2030-03-02')]
+        ka, kb = ve.base_key(V, a), ve.base_key(V, b)
+        self.assertNotEqual(ka, kb)
+        # A lands first (nothing to supersede), B supersedes A, then the cells are A's again
+        kb_rev = ve.revision_key(kb, '11111111-0000-0000-0000-000000000000')
+        ka_again = ve.revision_key(ka, '22222222-0000-0000-0000-000000000000')
+        self.assertNotEqual(ka_again, ka)          # not A's first key: the payload now names B's run
+        self.assertFalse(ve.same_cells(kb_rev, ka))  # B is current: A's cells are a change
+        self.assertTrue(ve.same_cells(ka_again, ka))  # once landed, the next run sees no change
+        self.assertTrue(ve.same_cells(ka, ka))
+        # a retry of the same revision keeps its key
+        self.assertEqual(ka_again, ve.revision_key(ka, '22222222-0000-0000-0000-000000000000'))
+
 
 if __name__ == '__main__':
     unittest.main()

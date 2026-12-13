@@ -19,7 +19,8 @@ import { readProfileSourcePage, sourceValueText, physicalRecordedValue, PHYSICAL
   type PhysicalReadingField, type StructuredClaim } from './profileSourceClaims';
 import { currentBidEvidenceAmount } from './auctionEvidenceDisplay';
 import { useProfileRead } from './profileDocument';
-import { ItemList, day, valueText } from '../../kit';
+import { ItemList, valueText } from '../../kit';
+import { priceEvidenceDay } from './priceEvidenceDay';
 import type { FacetItem, TokenItems } from '../../kit/types';
 import { FIELD_TOKEN } from './hooks/facetImageCitations';
 
@@ -863,9 +864,7 @@ const VehicleDossierPanel: React.FC = () => {
                 if (field === 'vin' && !displayValue) displayValue = 'Unknown';
                 let fieldLabel = FIELD_LABELS[field] || field.toUpperCase().replace(/_/g, ' ');
                 if (field === 'sale_price') {
-                  const on = priceFacts?.price_as_of
-                    ? day(priceFacts.price_as_of)
-                    : null;
+                  const on = priceEvidenceDay(priceFacts);
                   displayValue = priceKind && priceFacts ? (priceFacts.price_kind === 'bid'
                     ? currentBidEvidenceAmount(priceFacts, auctionPulse)
                     : fmtVal(field, priceFacts.price_amount)) + (on ? ` · ${on}` : '') : '';
