@@ -95,12 +95,13 @@ final class ExploreFindsTests: XCTestCase {
         var stale = old
         stale.askExpires = now
         let sameVehicle = try ask(29, vehicle: 1)
+        let accessory = try ask(30, "Bronco sunglasses")
         var prefs = ExplorePreferences()
         prefs.hide(hidden.id)
         prefs.avoid("ford|f-100")
         let original = feed
         var picks = ExploreFinds()
-        picks.receive([hidden, less, stale, noPhoto, seen, ordinaryPrice, other, sameVehicle, allowed])
+        picks.receive([hidden, less, stale, noPhoto, seen, ordinaryPrice, other, sameVehicle, accessory, allowed])
         picks.opened(feed[0], kind: .openProfile, now: now)
         let shown: Set = [feed[0].id, seen.id]
         for tune in [ExploreTuning(priceMin: 7000), ExploreTuning(sources: ["KSL"]),

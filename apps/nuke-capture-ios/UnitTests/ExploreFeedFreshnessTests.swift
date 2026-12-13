@@ -99,6 +99,48 @@ final class ExploreFeedFreshnessTests: XCTestCase {
         XCTAssertFalse(out.map(\.id).contains("ask:seen"))
     }
 
+    func testFreshBacklogAndNextPagesUseSamePictureGateWithoutRewindingOffsets() {
+        let missing = item("missing", .classified, ingested: t3, image: nil)
+        let bad = item("bad", ingested: t3, image: "http://[")
+        let good = item("car", .classified, ingested: t2)
+        for cursor in [t0, t3] {
+            let first = ExploreFeedFreshness.firstPage(live: [bad], classified: [missing, good],
+                shown: [], cursor: cursor, liveLimit: 2, askLimit: 2)
+            XCTAssertEqual(first.cards.map(\.id), ["car"])
+            XCTAssertEqual(first.askTaken, 2)
+            XCTAssertEqual(first.liveTaken, 1)
+        }
+        let next = ExploreFeedPaging.nextCards(live: [bad], classified: [missing, good],
+                                               existing: [], prefs: ExplorePreferences())
+        XCTAssertEqual(next.map(\.id), ["car"])
+        let old = item("bad")
+        let refreshed = ExploreFeedPaging.reconcileLive([old], current: [bad.id: bad])
+        XCTAssertEqual(refreshed.first?.image, old.image)
+        XCTAssertTrue(refreshed.first?.liveStatusUnavailable == true)
+    }
+
+    func testBrowseRejectsExplicitAccessoriesAndMismatchedCoversWithoutLosingProjects() {
+        let id = UUID()
+        let root = Config.supabaseURL.absoluteString + "/storage/v1/object/public/vehicle-data/vehicles/"
+        let cover = root + id.uuidString + "/images/car.jpg"
+        func offer(_ model: String, make: String = "Porsche", image: String? = nil) -> ExploreFeedItem {
+            ExploreFeedItem(id: "ask:1", kind: .classified, title: make + " " + model, image: image ?? cover,
+                            amount: 269, amountLabel: "Asking", endsAt: nil, source: "Classified", location: nil,
+                            facts: nil, seen: nil, vehicleId: id, year: nil, make: make, model: model, link: nil)
+        }
+        XCTAssertFalse(offer("Design by Carrera Aviator Sunglasses – Made in Austria").canShowInBrowse)
+        XCTAssertFalse(offer("", make: "Parts And Automobilia").canShowInBrowse)
+        XCTAssertFalse(offer("FW41 F1 Car Engine Cover", make: "Williams").canShowInBrowse)
+        XCTAssertFalse(offer("Aviator sunglasses with case").canShowInBrowse)
+        XCTAssertTrue(offer("911 with engine cover").canShowInBrowse)
+        XCTAssertTrue(offer("911 w/ sunglasses").canShowInBrowse)
+        XCTAssertTrue(offer("911 project, no engine or transmission").canShowInBrowse)
+        XCTAssertFalse(offer("911", image: root + UUID().uuidString + "/images/car.jpg").canShowInBrowse)
+        for invalid in [" ", "unknown", "https://x/bill.pdf", "https://x/offer.html", "file:///tmp/x.jpg"] {
+            XCTAssertFalse(offer("911", image: invalid).canShowInBrowse)
+        }
+    }
+
     func testFirstPageTakesTheLargerRefreshBatchInFreshnessOrder() {
         let live = (0..<100).map { item("live:\($0)", .live, ingested: t0.addingTimeInterval(TimeInterval($0))) }
         let asks = (0..<100).map { item("ask:\($0)", .classified, ingested: t0.addingTimeInterval(TimeInterval($0))) }

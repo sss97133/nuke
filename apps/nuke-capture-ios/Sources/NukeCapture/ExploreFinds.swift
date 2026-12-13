@@ -85,7 +85,7 @@ struct ExploreFinds {
         let eligible = ExplorePreferences.apply(tune.apply(candidates), prefs).filter { item in
             guard !shown.contains(item.id), !excluded.contains(item.id), let vehicle = item.vehicleId,
                   byVehicle[vehicle] == nil || byVehicle[vehicle] == item.id,
-                  let photo = CardArtGate.photoURL(item.image), photo.host != nil, photo.scheme == "https",
+                  item.canShowInBrowse,
                   item.lowAsk(at: now) != nil else { return false }
             return true
         }
