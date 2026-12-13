@@ -1,10 +1,9 @@
 // SupabaseService.swift — auth + storage + vehicle_images writes.
 //
 // PORTED from apps/nuke-capture-mac/Sources/NukeCapture/SupabaseService.swift.
-// The row shape is byte-for-byte the same as the Mac relay (which cloned it
-// from scripts/photo-sync-daemon.mjs uploadPhoto()) so downstream behavior
-// (hero trust, AI pipeline triggers, /inbox) is identical. Only the
-// provenance tags differ: source = 'capture_relay_ios',
+// The iOS relay records the uploader and capture evidence. The camera make
+// establishes neither ownership nor who took the photo. Provenance tags:
+// source = 'capture_relay_ios',
 // exif_data.synced_by = 'capture-relay-ios'.
 //
 // Session persistence: supabase-swift's default AuthLocalStorage on Apple
@@ -16,10 +15,10 @@ import CryptoKit
 import Foundation
 import Supabase
 
-/// One row in public.vehicle_images — mirrors the Mac relay / daemon exactly.
-/// Optionals are omitted from the JSON when nil (Encodable default), so the
-/// DB applies its own defaults (vehicle_id NULL → server pipeline files it).
-struct VehicleImageRow: Encodable {
+/// The same allowlist is used for new inserts and for decoding staged rows from older builds.
+/// In particular, never forward legacy owner_verified or documented_by_user_id claims.
+struct VehicleImageRow: Codable {
+    var id: UUID?                       // absent only on pre-receipt queue items
     let image_url: String               // public URL for pixel rows; "" sentinel for metadata-only (column is NOT NULL)
     let storage_path: String?           // nil for metadata-only rows (no object uploaded)
     let source: String                  // 'capture_relay_ios'
@@ -27,9 +26,9 @@ struct VehicleImageRow: Encodable {
     let file_name: String
     let file_size: Int                  // real original byte count (alibi substrate) even when pixels are skipped
     let is_external: Bool               // false — we hold the bytes
+    let is_sensitive: Bool?             // withhold metadata-only rows from public gallery reads
     let ai_processing_status: String    // 'pending' (pixel) → INSERT trigger + drain cron; 'skipped' (metadata-only) → bypasses it
-    let user_id: String
-    let documented_by_user_id: String
+    let user_id: String                 // uploader only, even if the server defaults documented_by_user_id
     let latitude: Double?
     let longitude: Double?
     let taken_at: String?               // embedded EXIF DateTimeOriginal (raw truth), ISO-8601; falls back to creationDate only if EXIF date absent
@@ -37,14 +36,43 @@ struct VehicleImageRow: Encodable {
     let apple_ml_labels: [String]?      // on-device Apple Vision labels → feeds the server L2 gate (both row kinds)
     let exif_data: ExifData
 
-    struct ExifData: Encodable {
+    struct ExifData: Codable, Equatable {
         let uuid: String                // PHAsset.localIdentifier
         let original_filename: String
         let synced_by: String           // 'capture-relay-ios'
         let camera_make: String?        // TIFF Make (nil = stripped/foreign)
         let camera_model: String?       // TIFF Model
         let source_type: String         // PHAsset.sourceType description
-        let owner_verified: Bool        // true when camera_make == "Apple"
+    }
+
+    /// There is no unique (uploader, source, asset, hash) index for unfiled photos. Use the
+    /// existing primary key to serialize racing retries, including a lost INSERT response.
+    /// Metadata-only keys use just the submitted metadata. No pixel digest leaves the phone.
+    func identified() throws -> Self {
+        var row = self
+        row.id = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let key = try file_hash.map { try encoder.encode([user_id, source, exif_data.uuid, $0]) }
+            ?? encoder.encode(row)
+        var bytes = SHA256.hash(data: Data("nuke.ios.capture.v1/".utf8) + key)
+            .withUnsafeBytes { $0.loadUnaligned(as: uuid_t.self) }
+        bytes.6 = (bytes.6 & 0x0f) | 0x80  // UUIDv8, SHA-256
+        bytes.8 = (bytes.8 & 0x3f) | 0x80
+        row.id = UUID(uuid: bytes)
+        guard id == nil || id == row.id else { throw ImageLandingError.invalidSource }
+        return row
+    }
+}
+
+enum ImageLandingError: LocalizedError {
+    case accountChanged, invalidSource, unconfirmed
+    var errorDescription: String? {
+        switch self {
+        case .accountChanged: return "Upload waiting for the original account."
+        case .invalidSource: return "The staged photo does not match its upload."
+        case .unconfirmed: return "The server did not confirm this capture. It remains pending."
+        }
     }
 }
 
@@ -516,7 +544,9 @@ enum SupabaseService {
     }
 
     static func uploadPhoto(data: Data, meta: PhotoMeta, userId: String,
-                            uploadPixels: Bool, appleMLLabels: [String]) async throws -> String? {
+                            uploadPixels: Bool, appleMLLabels: [String], using client: SupabaseClient = client,
+                            currentUser: () -> String? = { currentUserId }) async throws -> String? {
+        guard currentUser() == userId else { throw ImageLandingError.accountChanged }
         let mime = mimeType(forFilename: meta.filename)
 
         // Metadata-only defaults: no object, empty-string URL sentinel (the
@@ -533,18 +563,17 @@ enum SupabaseService {
                 try await client.storage
                     .from(Config.storageBucket)
                     .upload(path, data: data, options: FileOptions(contentType: mime, upsert: false))
-            } catch {
-                // The path is the bytes' hash, so an object already there is this same photo
-                // (an earlier run, or another device); we still want the row.
-                let msg = String(describing: error).lowercased()
-                guard msg.contains("already exists") || msg.contains("duplicate") else { throw error }
+            } catch let error as StorageError {
+                // Only an existing object at this content-addressed path permits the row attempt.
+                guard UploadResponseClass.existingObject(status: Int(error.statusCode ?? ""),
+                                                         code: error.error, message: error.message) else { throw error }
             }
             fileHash = hash
         }
 
         let row = try buildImageRow(meta: meta, userId: userId, byteCount: data.count,
-                                    sha256: fileHash, appleMLLabels: appleMLLabels)
-        try await insertImageRow(row)
+                                    sha256: fileHash, appleMLLabels: appleMLLabels, using: client)
+        try await insertImageRow(row, using: client, currentUser: currentUser)
         // Operational byte acknowledgement only. The subject reader still resolves an exact,
         // current own image row and its privacy gate before requesting any visual analysis.
         return fileHash
@@ -559,7 +588,7 @@ enum SupabaseService {
     /// metadata-only alibi ('skipped', empty URL sentinel). One builder for the inline path and the
     /// background queue, so both insert the same shape.
     static func buildImageRow(meta: PhotoMeta, userId: String, byteCount: Int, sha256: String?,
-                              appleMLLabels: [String]) throws -> VehicleImageRow {
+                              appleMLLabels: [String], using client: SupabaseClient = client) throws -> VehicleImageRow {
         let mime = mimeType(forFilename: meta.filename)
         var imageURL = ""
         var storagePath: String? = nil
@@ -568,7 +597,7 @@ enum SupabaseService {
             imageURL = try client.storage.from(Config.storageBucket).getPublicURL(path: path).absoluteString
             storagePath = path
         }
-        return VehicleImageRow(
+        return try VehicleImageRow(
             image_url: imageURL,
             storage_path: storagePath,
             source: Config.sourceTag,
@@ -576,9 +605,9 @@ enum SupabaseService {
             file_name: meta.filename,
             file_size: byteCount,
             is_external: false,
+            is_sensitive: sha256 == nil ? true : nil,
             ai_processing_status: sha256 == nil ? "skipped" : "pending",
             user_id: userId,
-            documented_by_user_id: userId,
             latitude: meta.latitude,
             longitude: meta.longitude,
             taken_at: (meta.exifCaptureDate ?? meta.creationDate).map { isoFormatter.string(from: $0) },
@@ -590,31 +619,116 @@ enum SupabaseService {
                 synced_by: Config.syncedByTag,
                 camera_make: meta.cameraMake,
                 camera_model: meta.cameraModel,
-                source_type: meta.sourceType,
-                owner_verified: meta.cameraMake == "Apple"
+                source_type: meta.sourceType
             )
-        )
+        ).identified()
     }
 
-    /// Insert one row. A duplicate (unique constraint) counts as success — parity with the daemon.
-    static func insertImageRow(_ row: VehicleImageRow) async throws {
-        do {
-            try await client.from("vehicle_images").insert(row).execute()
-        } catch {
-            let msg = String(describing: error).lowercased()
-            guard msg.contains("duplicate") || msg.contains("unique") else { throw error }
+    private static func receipts(_ query: PostgrestBuilder) async throws -> [ImageReceipt] {
+        do { return try await query.execute().value }
+        catch is DecodingError { throw ImageLandingError.unconfirmed }
+    }
+
+    /// Proof of this appearance only. Filing, authorship and analysis have their own gates.
+    /// Require explicit JSON nulls for missing pixels and successor fields, never a partial reply.
+    private struct ImageReceipt: Decodable {
+        static let fields = "id,user_id,source,exif_data,file_hash,image_url,storage_path,is_superseded,superseded_at,superseded_by,is_sensitive,is_external,vehicle_id"
+        static let metadata = ",ai_processing_status,file_name,file_size,mime_type,taken_at,latitude,longitude,apple_ml_labels"
+        let id: UUID
+        let user_id, source, image_url: String
+        let exif_data: VehicleImageRow.ExifData
+        let file_hash, storage_path, superseded_at, superseded_by: AnyJSON
+        let is_superseded, is_sensitive, is_external: Bool
+        let vehicle_id: AnyJSON
+        let ai_processing_status, file_name, mime_type, taken_at: String?
+        let file_size: Int?
+        let latitude, longitude: Double?
+        let apple_ml_labels: [String]?
+
+        func matches(_ row: VehicleImageRow, legacy: Bool) -> Bool {
+            guard (legacy || id == row.id), !is_superseded, superseded_at == .null, superseded_by == .null,
+                  !is_external, user_id == row.user_id, source == row.source,
+                  exif_data.uuid == row.exif_data.uuid, image_url == row.image_url else { return false }
+            if let hash = row.file_hash {
+                return !is_sensitive && file_hash == .string(hash) && storage_path.stringValue == row.storage_path
+            }
+            // Older unfiled metadata predated the sensitive flag. It can prevent a replay,
+            // but a new insert or retry must retain the explicit privacy flag.
+            return (is_sensitive || (legacy && id != row.id)) && vehicle_id == .null && file_hash == .null && storage_path == .null
+                && image_url.isEmpty && ai_processing_status == "skipped" && exif_data == row.exif_data
+                && file_name == row.file_name && file_size == row.file_size && mime_type == row.mime_type
+                && apple_ml_labels == row.apple_ml_labels && Self.sameTime(taken_at, row.taken_at)
+                && Self.sameCoordinate(latitude, row.latitude) && Self.sameCoordinate(longitude, row.longitude)
+        }
+
+        // Postgres returns timestamptz in its own zone/precision and stores coordinates at scale 8.
+        private static func sameTime(_ a: String?, _ b: String?) -> Bool {
+            guard let a, let b else { return a == b }
+            guard let date = isoFormatter.date(from: a) ?? ISO8601DateFormatter().date(from: a) else { return false }
+            return date == isoFormatter.date(from: b)
+        }
+
+        private static func sameCoordinate(_ a: Double?, _ b: Double?) -> Bool {
+            a == b.map { ($0 * 1e8).rounded() / 1e8 }
         }
     }
 
-    /// The same insert from a row staged as JSON by the upload queue (a relaunch inserts it without
-    /// rebuilding anything).
-    static func insertImageRow(encoded: Data) async throws {
-        let value = try JSONDecoder().decode(AnyJSON.self, from: encoded)
+    /// Old queue items and filename/size cache hits predate stable IDs. Check the actual asset
+    /// before sending anything. An existing but changed or withdrawn row cannot authorize a replay.
+    static func previouslyLanded(_ row: VehicleImageRow, using client: SupabaseClient = client,
+                                 currentUser: () -> String? = { currentUserId }) async throws -> Bool {
+        guard currentUser() == row.user_id else { throw ImageLandingError.accountChanged }
+        let fields = ImageReceipt.fields + (row.file_hash == nil ? ImageReceipt.metadata : "")
+        let rows = try await receipts(client.from("vehicle_images").select(fields)
+            .eq("user_id", value: row.user_id).eq("source", value: row.source)
+            .eq("exif_data->>uuid", value: row.exif_data.uuid).limit(2))
+        guard currentUser() == row.user_id else { throw ImageLandingError.accountChanged }
+        if rows.isEmpty { return false }
+        guard rows.count == 1, rows[0].matches(row, legacy: true) else { throw ImageLandingError.unconfirmed }
+        return true
+    }
+
+    /// Both paths need one matching receipt from the signed-in uploader's RLS-visible rows.
+    static func insertImageRow(_ staged: VehicleImageRow, using client: SupabaseClient = client,
+                               currentUser: () -> String? = { currentUserId }) async throws {
+        let row = try staged.identified()
+        guard row.source == Config.sourceTag, !row.exif_data.uuid.isEmpty, !row.is_external,
+              row.exif_data.synced_by == Config.syncedByTag else { throw ImageLandingError.invalidSource }
+        if let hash = row.file_hash {
+            let path = Config.storagePath(userId: row.user_id, sha256: hash, filename: row.file_name)
+            let url = try client.storage.from(Config.storageBucket).getPublicURL(path: path)
+            guard row.storage_path == path, row.image_url == url.absoluteString,
+                  row.ai_processing_status == "pending", row.is_sensitive != true,
+                  hash.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil
+            else { throw ImageLandingError.invalidSource }
+        } else {
+            guard row.image_url.isEmpty, row.storage_path == nil, row.ai_processing_status == "skipped",
+                  row.is_sensitive == true else { throw ImageLandingError.invalidSource }
+        }
+        func checkAccount() throws {
+            guard currentUser() == row.user_id else { throw ImageLandingError.accountChanged }
+        }
+        let fields = ImageReceipt.fields + (row.file_hash == nil ? ImageReceipt.metadata : "")
+        func verify(_ rows: [ImageReceipt]) throws {
+            try checkAccount()
+            guard rows.count == 1, rows[0].matches(row, legacy: false) else { throw ImageLandingError.unconfirmed }
+        }
+
+        // Old queue entries may have committed under a server-generated UUID before the app died.
+        if staged.id == nil, row.file_hash != nil,
+           try await previouslyLanded(row, using: client, currentUser: currentUser) { return }
+        try checkAccount()
         do {
-            try await client.from("vehicle_images").insert(value).execute()
-        } catch {
-            let msg = String(describing: error).lowercased()
-            guard msg.contains("duplicate") || msg.contains("unique") else { throw error }
+            let rows = try await receipts(client.from("vehicle_images").insert(row).select(fields))
+            try verify(rows)
+        } catch let error as PostgrestError where error.code == "23505" {
+            // A different constraint (or a trigger) can raise the same code. Never infer a landing.
+            try checkAccount()
+            guard let id = row.id else { throw ImageLandingError.invalidSource }
+            let rows = try await receipts(client.from("vehicle_images").select(fields)
+                .eq("id", value: id).eq("user_id", value: row.user_id).eq("source", value: row.source)
+                .limit(2))
+            try verify(rows)
         }
     }
 

@@ -587,7 +587,25 @@ def build_cells(vid, cs, results):
     return fields
 
 
-def land(owner, per_vehicle, results, dry, sleep=0.0):
+def base_key(vid, fields):
+    """The key of a vehicle's cells as built, before a revision adds what it carries forward."""
+    digest = hashlib.sha256(json.dumps(fields, sort_keys=True, default=str).encode()).hexdigest()[:12]
+    return f'vehicle-evidence-{vid[:8]}-{digest}'
+
+
+def revision_key(base, supersedes_run_id):
+    """A revision's payload names the run it supersedes and carries retired cells forward, so the same cells landed
+    again after a different revision (A, B, A) are a different payload: the key names the superseded run too.
+    Without it the third landing reused A's key with a new payload and ingest_financial_evidence refused it
+    ('idempotency key payload conflict') on every run, which ended the job before its heartbeat."""
+    return f'{base}-{str(supersedes_run_id)[:8]}'
+
+
+def same_cells(current_key, base):
+    """The current run holds exactly these cells: its key is the base key, alone or with a superseded-run suffix."""
+    return current_key == base or (current_key or '').startswith(base + '-')
+
+
     out = []
     for vid, cs in per_vehicle.items():
         if out and sleep:
@@ -595,17 +613,18 @@ def land(owner, per_vehicle, results, dry, sleep=0.0):
         fields = build_cells(vid, cs, [r for r in results if r['vehicle_id'] == vid])
         if not fields:
             continue
-        digest = hashlib.sha256(json.dumps(fields, sort_keys=True, default=str).encode()).hexdigest()[:12]
-        rev = dict(idempotency_key=f'vehicle-evidence-{vid[:8]}-{digest}', method=METHOD, version=VERSION, fields=fields)
+        base = base_key(vid, fields)
+        rev = dict(idempotency_key=base, method=METHOD, version=VERSION, fields=fields)
         body, original = dossier_original(owner, vid)
         original = dict(original)
         # one original per vehicle: its body names the vehicle
         cur = current_run(owner, original['sha256'])
-        if cur and cur['key'] == rev['idempotency_key']:
+        if cur and same_cells(cur['key'], base):
             out.append(dict(vehicle_id=vid, unchanged=True))
             continue
         if cur:
             rev['supersedes_run_id'] = cur['run_id']
+            rev['idempotency_key'] = revision_key(base, cur['run_id'])
             have = {f['field_key'] for f in fields}
             for k in cur['field_keys'] or []:
                 if k not in have:   # a revision is complete: carry a retired candidate forward as a context cell

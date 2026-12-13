@@ -105,6 +105,7 @@ SELECT t_assert(EXISTS(SELECT 1 FROM fixture_calls WHERE kind='http') AND EXISTS
  AND EXISTS(SELECT 1 FROM vehicle_images WHERE id=(:'old'::jsonb->>'image_id')::uuid AND documented_by_user_id IS NOT NULL),
  'prior owner ignores defer and launches normal processing with inferred attribution');
 \ir ../migrations/20261115182056_retained_preview_ingestion.sql
+\ir fixtures/image_identity_before.sql
 SELECT count(*) AS old_events FROM timeline_events \gset
 SELECT count(*) AS old_calls FROM fixture_calls \gset
 SELECT ingest_image_identity_first(fixture_payload()) AS result \gset
@@ -316,3 +317,5 @@ SELECT expect_filing_refusal((:'concurrent_first'::jsonb->>'image_id')::uuid,'30
 SELECT t_assert(NOT has_function_privilege('anon','public.attribute_testimony(uuid,uuid,jsonb)','EXECUTE')
  AND NOT has_function_privilege('authenticated','public.attribute_testimony(uuid,uuid,jsonb)','EXECUTE'), 'source-bound filing is service-only');
 SELECT 'source-bound first filing contract PASS';
+
+\ir fixtures/image_identity_custody.sql

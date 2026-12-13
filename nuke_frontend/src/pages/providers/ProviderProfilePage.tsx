@@ -181,14 +181,22 @@ function ProductivitySection({ d }: { d: JsonObject }) {
       {days.slice(0, 14).map((x, i) => {
         const signed = obj(x.signed);
         const mark = signed?.customer_accepted === true ? 'customer-accepted' : signed?.self_confirmed === true ? 'confirmed by them' : 'not signed';
-        const photos = num(x.image_evidence) ?? 0;
-        return <Row key={i} label={day(str(x.day)) ?? 'Day'}>{`${count(photos)} photo${photos === 1 ? '' : 's'} · ${mark}`}</Row>;
+        const photos = num(x.image_evidence);
+        const vehicles = num(x.vehicles_documented);
+        const sessions = num(x.linked_photo_sessions);
+        const evidence = [
+          photos !== null && `${count(photos)} photo${photos === 1 ? '' : 's'}`,
+          vehicles !== null && vehicles > 0 && `${count(vehicles)} vehicle${vehicles === 1 ? '' : 's'}`,
+          sessions !== null && sessions > 0 && `${count(sessions)} linked session${sessions === 1 ? '' : 's'}`,
+          mark,
+        ].filter(Boolean);
+        return <Row key={i} label={day(str(x.day)) ?? 'Day'}>{evidence.join(' · ')}</Row>;
       })}
     </Rows>
     {dayRate.length > 0 && <Rows title="Day-rate jobs" count={dayRate.length}>
       {dayRate.map((j, i) => <Row key={i} label={str(j.display_title) ?? 'Job'}>{vehicleText(j.vehicle_label) ?? ''}</Row>)}
     </Rows>}
-    <Text role="caption" as="p">Measured from signed days and completion evidence. No inferred minutes; photo spans are not labor time; totals, payouts and payments are never shown.</Text>
+    <Text role="caption" as="p">Photos document vehicles. Photographer credit, work performed and hours worked each require separate evidence. Signed days and completion records are shown separately.</Text>
   </Section>;
 }
 

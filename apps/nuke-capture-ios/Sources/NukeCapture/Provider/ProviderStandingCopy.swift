@@ -33,6 +33,8 @@ enum ProviderStandingCopy {
     static func dayActivity(_ d: ProviderProductivity.Day) -> String {
         var parts: [String] = []
         if let n = d.imageEvidence, n > 0 { parts.append(plural(n, "photo")) }
+        if let n = d.vehiclesDocumented, n > 0 { parts.append(plural(n, "vehicle")) }
+        if let n = d.linkedPhotoSessions, n > 0 { parts.append(plural(n, "linked session")) }
         if let n = d.operationsCompleted, n > 0 { parts.append(plural(n, "operation")) }
         if let n = d.specsReportedPerformed, n > 0 { parts.append(plural(n, "spec reported performed", "specs reported performed")) }
         if let n = d.completionsAccepted, n > 0 { parts.append(plural(n, "completion accepted", "completions accepted")) }

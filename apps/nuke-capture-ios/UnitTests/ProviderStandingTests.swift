@@ -10,6 +10,15 @@ final class ProviderStandingTests: XCTestCase {
         try JobReaders.decode(T.self, from: Data(json.utf8))
     }
 
+    func testPhotoGrainsStayIndependentOfSignedWork() throws {
+        let d = try decode(ProviderProductivity.Day.self,
+          #"{"day":"2026-03-15","image_evidence":4,"vehicles_documented":2,"linked_photo_sessions":1}"#)
+        XCTAssertEqual(ProviderStandingCopy.dayActivity(d), "4 photos · 2 vehicles · 1 linked session")
+        XCTAssertFalse(d.customerAccepted)
+        XCTAssertFalse(d.selfConfirmed)
+        XCTAssertNil(d.captureSpanMinutes)
+    }
+
     // MARK: provider_productivity_read
 
     func testProductivityDecodesTheShippedShape() throws {

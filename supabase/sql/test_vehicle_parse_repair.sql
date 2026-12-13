@@ -1,4 +1,4 @@
--- Contract for 20261213035300_vehicle_parse_repair_queue in a fresh dm_refinement_* database: stub vehicles, events, cron
+-- Contract for 20261213053900_vehicle_parse_repair_queue in a fresh dm_refinement_* database: stub vehicles, events, cron
 -- and the two writers, apply the migration, then check what the rules propose, that the sweep queues each once and
 -- walks to the end, and that the tick records each writer's answer.
 \set ON_ERROR_STOP on
@@ -66,7 +66,7 @@ INSERT INTO public.vehicle_events VALUES
   ('10000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000002', 'mecum', 'https://mecum.com/lots/2/1912-national-cash-register', '{"body_style": "Road Art"}'),
   ('10000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000003', 'mecum', 'https://mecum.com/lots/3/1969-chevrolet-camaro', '{"body_style": "Coupe"}');
 
-\i supabase/migrations/20261213035300_vehicle_parse_repair_queue.sql
+\i supabase/migrations/20261213053900_vehicle_parse_repair_queue.sql
 
 DO $t$
 DECLARE got jsonb; res jsonb;
