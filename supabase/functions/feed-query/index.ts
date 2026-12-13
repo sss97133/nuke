@@ -492,9 +492,15 @@ Deno.serve(async (req) => {
     let rows: any[];
     let queryError: any = null;
     if (splitNewest) {
+      // SOLD ONLY reads the ended stream alone. A sold row is not an open lot: 4 of 433,407 sold rows were also
+      // open on 2026-12-13 (a refresh behind), while the planner expected 4,223, so the open stream walked all
+      // 1,166,517 rows of idx_vvf_created looking for 51 matches and the request took 31.2 s as anon.
+      const noOpenLots = body.sold_only === true;
       const [ended, open] = await Promise.all([
         page(() => buildBase().lte("event_at", nowIso).or("sale_status.is.null,sale_status.neq.auction_live"), "event_at"),
-        page(() => buildBase().or(`event_at.gt.${nowIso},sale_status.eq.auction_live`), "created_at"),
+        noOpenLots
+          ? Promise.resolve({ data: [], error: null })
+          : page(() => buildBase().or(`event_at.gt.${nowIso},sale_status.eq.auction_live`), "created_at"),
       ]);
       queryError = ended.error ?? open.error;
       rows = [...(ended.data ?? []), ...(open.data ?? [])].sort((a, b) => {
