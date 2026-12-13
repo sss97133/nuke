@@ -82,3 +82,27 @@ SELECT pg_temp.ok('a private boundary record is absent from rows and cursor meta
  AND (public.treemap_family_models('Chevrolet','truck',true,(first->>'next_cursor')::uuid)->>'n')::int=3
  FROM (SELECT public.treemap_family_models('Chevrolet','truck',true) first) s));
 RESET ROLE;
+
+-- truck_members_decoded_facts (20261213210700): the decoded facts ride beside the 14-position rows
+UPDATE public.test_scenario SET phase=0;
+-- guardrail-allow(center-key-fk): vehicle_nomenclature.vehicle_id: stub; vehicles is a view in this contract, so no key can point at it
+CREATE TABLE public.vehicle_nomenclature(vehicle_id uuid PRIMARY KEY, source text, decode_scope text, series text, driven_wheels text,
+ weight_class text, bed_length text, bed_style text, cab_style text, trim text, body_designation text, special_edition_name text);
+INSERT INTO public.vehicle_nomenclature VALUES
+ ('00000000-0000-4000-8000-000000000001','gm_truck_decode_v1','in','3100','2WD','1500','short','Stepside','regular',NULL,'pickup',NULL),
+ ('00000000-0000-4000-8000-000000000002','user_input','in','C10','2WD','1500','long',NULL,NULL,NULL,'pickup',NULL),
+ ('00000000-0000-4000-8000-000000000003','gm_truck_decode_v1','in','El Camino',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+\ir ../migrations/20261213210700_truck_members_decoded_facts.sql
+\ir ../migrations/20261213210700_truck_members_decoded_facts.sql
+SELECT pg_temp.ok('decoded facts are served for members only, machine rows only, nulls omitted, rows unchanged',
+ (SELECT j->'decoded'->'00000000-0000-4000-8000-000000000001'
+        = '{"series":"3100","driven_wheels":"2WD","weight_class":"1500","bed_length":"short","bed_style":"Stepside","cab_style":"regular","body":"pickup"}'::jsonb
+   AND NOT j->'decoded' ? '00000000-0000-4000-8000-000000000002' AND NOT j->'decoded' ? '00000000-0000-4000-8000-000000000003'
+   AND (j->>'n')::int=2 AND jsonb_array_length(j->'rows'->0)=14
+  FROM (SELECT public.treemap_family_models('Chevrolet','truck',true) j) s));
+UPDATE public.test_scenario SET phase=3;
+SET ROLE anon;
+SELECT pg_temp.ok('a private vehicle has no decoded facts in the answer',
+ (SELECT j->'decoded'='{}'::jsonb AND (j->>'n')::int=1 FROM (SELECT public.treemap_family_models('Chevrolet','truck',true) j) s));
+RESET ROLE;
+
