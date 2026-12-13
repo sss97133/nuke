@@ -204,3 +204,20 @@ it('lets the default Feed show two rows and compare the fifth car in place witho
     expect(rpc).not.toHaveBeenCalled();
   } finally { viewer.id = 'one'; await act(() => root.unmount()); client.clear(); vi.unstubAllGlobals(); }
 });
+
+it('matches a punctuated model code to its declared family without crossing models or known keys', () => {
+  const interest = remember([], { id: 'lot', make: 'Chevrolet', model: 'C-10', year: 1971 }, now);
+  const sports = ad('sports', 'Chevrolet', 'Corvette', 1972);
+  const pickup = ad('project', 'Chevrolet', 'C10', 1966);
+  pickup.title_status = 'missing';
+  const second = { ...pickup, model: 'c/10' };
+  const top = (row: AskRow) => rankFinds([sports, row], interest, now)[0];
+  expect(top(pickup).row).toBe(pickup);
+  expect(top(second).reason).toBe('More C10');
+  expect(top(second).row.title_status).toBe('missing');
+  for (const model of ['K10', 'C20', 'C100', 'C/10 engine', 'C 1 0']) {
+    expect(top({ ...pickup, model }).row).toBe(sports);
+  }
+  expect(top({ ...pickup, position: { ...pickup.position!, family: 'C20' } }).row).toBe(sports);
+  expect(rankFinds([sports, pickup], [{ ...interest[0], family: 'other' }], now)[0].row).toBe(sports);
+});

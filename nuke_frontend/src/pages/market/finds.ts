@@ -46,6 +46,11 @@ export function currentLead(row: AskRow, now: number) {
       price < p.p25 && p.p25 <= p.p50 && p.p50 <= p.p75 && shownRecently(p.as_of, now, 168)));
 }
 
+// Some opens (including the auction tape) carry only a model label.
+// Compare complete letter/number codes across separators only when the
+// listing's own family label agrees. This affects local affinity only.
+const modelCode = (label: string) => label.replace(/^([a-z]+)[ /](\d+)$/, '$1$2');
+
 function match(row: AskRow, looks: Look[]) {
   const make = clean(row.make), model = clean(row.model), family = clean(row.position?.family_id);
   let same = 0, related = 0, era = 0, modelEra = 0;
@@ -58,7 +63,10 @@ function match(row: AskRow, looks: Look[]) {
     // A shared badge across distant years is weak evidence. Leave these
     // offers available for discovery without boosting them for this open.
     if (row.year && look.year && Math.abs(row.year - look.year) > 15) continue;
-    if ((family && family === look.family) || (model && model === look.model)) {
+    const sameModel = model && (model === look.model || (
+      modelCode(model) === modelCode(look.model) && modelCode(model) === clean(row.position?.family)
+    ));
+    if (family && look.family ? family === look.family : sameModel) {
       same += weight;
       // Use the nearest years only within a model the visitor actually opened.
       // An unrelated open in 2024 should not steer a 1967 Corvette toward a C8.
