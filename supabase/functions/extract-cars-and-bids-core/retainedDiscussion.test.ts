@@ -46,16 +46,26 @@ Deno.test("readback precedes append and only both linked ledgers complete the re
   const held = [entry("high", 6200)];
   const bids = [...held];
   const tables: Record<string, unknown[]> = {
-    auction_events: [a], vehicles: [{ vin }], vehicle_events: [{ event_status: "sold", bid_count: 2 }],
+    auction_events: [a], vehicles: [{ vin }], vehicle_events: [{ source_url: url, event_status: "sold", bid_count: 2 }],
     listing_page_snapshots: [s], auction_comments: held, external_auction_bids: bids,
   };
   const db = { from(table: string) {
     const rows = tables[table];
     const q: any = { select: () => q, eq: () => q, is: () => q, order: () => q,
+      in: (key: string, values: string[]) => { assertEquals(key, "source_url"); assertEquals(values, [url, url + "/"]); return q; },
       range: () => ({ data: rows }), limit: () => ({ data: rows }) };
     return q;
   } };
   const never = async () => { throw Error("unexpected write"); };
+  tables.listing_page_snapshots = [{ ...s, listing_url: url + "/" }];
+  const slash = await recoverThread(db, body, never);
+  assertEquals([slash.missing, slash.complete], [1, false]);
+  tables.auction_events.push({ ...a, source_url: url + "/" });
+  await assertRejects(() => recoverThread(db, { ...body, apply: true }, never), Error, "auction");
+  tables.auction_events.pop();
+  tables.listing_page_snapshots = [{ ...s, listing_url: url + "//" }];
+  await assertRejects(() => recoverThread(db, body, never), Error, "capture URL");
+  tables.listing_page_snapshots = [s];
   const preview = await recoverThread(db, body, never);
   assertEquals([preview.missing, preview.complete], [1, false]);
   await assertRejects(() => recoverThread(db, { ...body, html_sha256: "f".repeat(64), apply: true }, never), Error, "digest");
