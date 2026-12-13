@@ -1,0 +1,104 @@
+-- Disposable PG17 only (database name dm_refinement_*), run from the repository root:
+--   psql -X -v ON_ERROR_STOP=1 -d dm_refinement_pulse_identity -f supabase/sql/test_market_pulse_live_snapshot_identity.sql
+-- Contract for 20261213040100_market_pulse_live_snapshot_identity.sql on the BaT board fixture (applied and
+-- refused identity links; native overlay). Requires: with identity_candidates built from the current state,
+-- market_pulse_live returns what the previous body returned for anon, an untied authenticated user, an owner and
+-- service_role; a row with no identity_candidates gives the same; a snapshot an hour old is served, not rebuilt;
+-- a candidate whose episode clock has passed is dropped; with no snapshot row the board is built in the reader;
+-- grants are unchanged, a visitor cannot write the snapshot or run the refresh; a second apply is a no-op.
+\set ON_ERROR_STOP on
+\ir test_market_pulse_live_anon_plan.sql
+
+DO $copy$
+DECLARE def text:=pg_get_functiondef('public.market_pulse_live()'::regprocedure);
+BEGIN
+ ASSERT strpos(def,'stable_episodes AS MATERIALIZED')>0 AND strpos(def,'market_pulse_live_identity_candidates')=0,
+  'fixture carries the previous body';
+ EXECUTE replace(def,'FUNCTION public.market_pulse_live()','FUNCTION pg_temp.market_pulse_live_before_identity()');
+END $copy$;
+CREATE TEMP TABLE identity_acl AS SELECT proacl FROM pg_proc WHERE oid='public.market_pulse_live()'::regprocedure;
+
+\ir ../migrations/20261213040100_market_pulse_live_snapshot_identity.sql
+\ir ../migrations/20261213040100_market_pulse_live_snapshot_identity.sql
+
+SELECT assert_contract((SELECT proacl FROM pg_proc WHERE oid='public.market_pulse_live()'::regprocedure)
+ IS NOT DISTINCT FROM (SELECT proacl FROM identity_acl),'grants unchanged');
+SELECT assert_contract(strpos(pg_get_functiondef('public.market_pulse_live()'::regprocedure),'stable_episodes')=0
+ AND strpos(pg_get_functiondef('public.market_pulse_live()'::regprocedure),'interval ''5 minutes''')=0,
+ 'the reader no longer probes per lot or rebuilds on age');
+SELECT assert_contract((SELECT identity_candidates IS NULL FROM market_pulse_live_snapshot WHERE id=1),
+ 'the row built before the migration has no candidates');
+
+CREATE OR REPLACE FUNCTION pg_temp.identity_same(p_state text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE r record; a jsonb; b jsonb;
+BEGIN
+ FOR r IN SELECT * FROM plan_viewers LOOP
+  PERFORM set_config('request.jwt.claims',CASE WHEN r.sub IS NULL THEN jsonb_build_object('role',r.role)
+   ELSE jsonb_build_object('role',r.role,'sub',r.sub) END::text,true);
+  PERFORM set_config('request.jwt.claim.sub',coalesce(r.sub,''),true);
+  PERFORM set_config('request.jwt.claim.role',r.role,true);
+  EXECUTE format('SET LOCAL ROLE %I',r.role);
+  SELECT public.market_pulse_live(),pg_temp.market_pulse_live_before_identity() INTO a,b;
+  RESET ROLE;
+  IF a::text IS DISTINCT FROM b::text THEN
+   RAISE EXCEPTION 'market_pulse_live changed for % in state %',r.label,p_state;
+  END IF;
+  IF jsonb_array_length(a->'auctions')=0 THEN RAISE EXCEPTION 'empty board in state %',p_state; END IF;
+ END LOOP;
+END $$;
+GRANT EXECUTE ON FUNCTION pg_temp.market_pulse_live_before_identity() TO anon,authenticated,service_role;
+
+-- A row from before the migration: the reader computes the candidates itself.
+UPDATE market_pulse_live_snapshot SET built_at=now();
+BEGIN; SELECT pg_temp.identity_same('no stored candidates'); COMMIT;
+
+-- The refresh stores them; the reader reads them.
+SELECT public.refresh_market_pulse_live_snapshot();
+SELECT assert_contract((SELECT jsonb_array_length(identity_candidates)>=2 FROM market_pulse_live_snapshot WHERE id=1),
+ 'the refresh stores the candidates');
+SELECT assert_contract((SELECT identity_candidates=public.market_pulse_live_identity_candidates(payload)
+ FROM market_pulse_live_snapshot WHERE id=1),'stored candidates are the function of the stored payload');
+BEGIN; SELECT pg_temp.identity_same('stored candidates, applied alias'); COMMIT;
+DO $$ BEGIN ASSERT public.market_pulse_live()#>>'{identity_links,https://bringatrailer.com/listing/relisted-217,applied}'
+ ='true','an applied link is served from the stored candidates'; END $$;
+
+-- A second locator row for lot 217 in the payload: the refusal still comes from the reader's own test.
+UPDATE market_pulse_live_snapshot SET payload=jsonb_set(payload,'{auctions}',payload->'auctions'||
+ (SELECT jsonb_agg(jsonb_set(a,'{0}','"00000000-0000-0000-0000-000000000399"')) FROM jsonb_array_elements(payload->'auctions') a
+  WHERE a->>10='https://bringatrailer.com/listing/relisted-217'));
+UPDATE market_pulse_live_snapshot SET identity_candidates=public.market_pulse_live_identity_candidates(payload);
+BEGIN; SELECT pg_temp.identity_same('ambiguous inventory locator'); COMMIT;
+DO $$ BEGIN ASSERT public.market_pulse_live()#>>'{identity_links,https://bringatrailer.com/listing/relisted-217,refusal_reason}'
+ ='ambiguous_inventory_locator','the refusal state is reached'; END $$;
+
+-- A snapshot an hour old is served as stored: same board as when fresh, and no build in the reader.
+BEGIN;
+CREATE TEMP TABLE fresh_board ON COMMIT DROP AS SELECT public.market_pulse_live() board;
+UPDATE market_pulse_live_snapshot SET built_at=now()-interval '1 hour',
+ payload=jsonb_set(payload,'{source}','"stored snapshot"');
+SELECT assert_contract(public.market_pulse_live()->>'source'='stored snapshot','an hour-old snapshot is served, not rebuilt');
+SELECT assert_contract((public.market_pulse_live()-'source')::text=((SELECT board FROM fresh_board)-'source')::text,
+ 'and it is the same board');
+ROLLBACK;
+
+-- A candidate whose episode ended after the build drops out of the links.
+BEGIN;
+UPDATE market_pulse_live_snapshot SET identity_candidates=(SELECT jsonb_agg(
+ CASE WHEN x->>1='https://bringatrailer.com/listing/relisted-200' THEN jsonb_set(x,'{6}',to_jsonb(now()-interval '1 second')) ELSE x END)
+ FROM jsonb_array_elements(identity_candidates) x);
+SELECT assert_contract(public.market_pulse_live()->'identity_links'->'https://bringatrailer.com/listing/relisted-200' IS NULL,
+ 'an ended episode is no longer a link');
+ROLLBACK;
+
+-- No snapshot row: the reader builds, as before.
+BEGIN;
+DELETE FROM market_pulse_live_snapshot;
+SELECT assert_contract(jsonb_array_length(public.market_pulse_live()->'auctions')>0,'with no snapshot the board is built now');
+ROLLBACK;
+
+-- A visitor reads the board; the snapshot and the refresh stay closed to them.
+SELECT assert_contract(has_function_privilege('anon','public.market_pulse_live_identity_candidates(jsonb)','EXECUTE')
+ AND NOT has_function_privilege('anon','public.refresh_market_pulse_live_snapshot()','EXECUTE')
+ AND NOT has_table_privilege('anon','public.market_pulse_live_snapshot','INSERT,UPDATE,DELETE'),
+ 'anon can run the candidates function, not the refresh, and cannot write the snapshot');
+SELECT 'market pulse live snapshot identity contract passed' AS result;
