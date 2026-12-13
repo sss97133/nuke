@@ -24,7 +24,7 @@ import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { normalizeVehicleFields } from "../_shared/normalizeVehicle.ts";
 import { qualityGate } from "../_shared/extractionQualityGate.ts";
 import { parseLocation } from "../_shared/parseLocation.ts";
-import { CabMatchConflict, proveCabRepeat, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
+import { CabMatchConflict, inspectRepeatThread, proveCabRepeat, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
 import { pinnedCabClose } from "./pinnedClose.ts";
 import { loadCabObservation } from "./cabObservation.ts";
 import { isServiceCaller, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
@@ -455,7 +455,7 @@ async function trySaveHtmlSnapshot(args: {
   errorMessage: string | null;
   html: string | null;
   metadata?: Record<string, unknown>;
-}): Promise<void> {
+}): Promise<string | null> {
   const { supabase, listingUrl, httpStatus, success, errorMessage, html, metadata } = args;
   try {
     const htmlText = html ?? null;
@@ -480,9 +480,10 @@ async function trySaveHtmlSnapshot(args: {
     };
 
     // Use insert (not upsert) - constraint name differs from expected
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("listing_page_snapshots")
-      .insert(payload);
+      .insert(payload).select("id,listing_url,html_sha256").single();
+    if (!error && success && data?.listing_url === listingUrl && data.html_sha256 === htmlSha) return data.id;
 
     if (error) {
       // Ignore duplicate key errors (just means we already have a snapshot)
@@ -493,6 +494,7 @@ async function trySaveHtmlSnapshot(args: {
   } catch (e: any) {
     console.warn(`⚠️ C&B: Snapshot save failed: ${e?.message}`);
   }
+  return null;
 }
 
 Deno.serve(async (req) => {
@@ -610,6 +612,11 @@ Deno.serve(async (req) => {
 
     console.log(`extract-cars-and-bids-core: Processing ${listingUrlCanonical}`);
 
+    const pin = body?.repeat_pin;
+    if (pin !== undefined && (!pin || body.retained_only !== true || body.require_ended !== true || body.recapture ||
+        !pin.snapshot_id || pin.snapshot_id !== body.retained_snapshot_id || !pin.vehicle_id ||
+        !/^[a-f0-9]{64}$/.test(pin.html_sha256))) throw new CabMatchConflict("Invalid C&B repeat pin");
+
     // Cache-first: check listing_page_snapshots before calling Firecrawl
     // Historical auction pages are immutable once ended — no TTL needed.
     // Use any existing snapshot (no age filter) to avoid re-fetching stripped ended-auction pages.
@@ -618,7 +625,12 @@ Deno.serve(async (req) => {
     cacheRead = body?.retained_snapshot_id
       ? cacheRead.eq("id", body.retained_snapshot_id).in("listing_url", [listingUrlCanonical, listingUrlNorm])
       : cacheRead.eq("listing_url", listingUrlNorm);
-    const { data: cachedSnapshot } = await cacheRead.order("fetched_at", { ascending: false }).limit(1).maybeSingle();
+    const { data: cachedSnapshot, error: cacheError } = await cacheRead.order("fetched_at", { ascending: false }).limit(1).maybeSingle();
+    if (pin && cacheError) throw Error("Cannot verify C&B repeat capture");
+    if (pin && (!cachedSnapshot?.html || pin.snapshot_id !== cachedSnapshot.id ||
+        pin.html_sha256 !== cachedSnapshot.html_sha256 || pin.html_sha256 !== await sha256Hex(cachedSnapshot.html))) {
+      throw new CabMatchConflict("Missing or altered C&B repeat capture");
+    }
 
     let html: string;
     let markdown: string = '';
@@ -627,6 +639,7 @@ Deno.serve(async (req) => {
     let fromCache = false;
 
     let newSnapshotId: string | null = null;
+    let insertedSnapshotId: string | null = null;
     if (cachedSnapshot?.html && body?.recapture !== true) {
       html = cachedSnapshot.html;
       markdown = cachedSnapshot.markdown || '';
@@ -645,8 +658,9 @@ Deno.serve(async (req) => {
       httpStatus = 200;
       responseTimeMs = 0;
       const goneOnArrival = isGonePage(html);
-      await trySaveHtmlSnapshot({ supabase, listingUrl: listingUrlNorm, httpStatus, success: !goneOnArrival, errorMessage: goneOnArrival ? "page gone: no auction DOM (C&B serves its not-found shell with HTTP 200)" : null, html, metadata: { markdown } });
-      if (!goneOnArrival) {
+      insertedSnapshotId = await trySaveHtmlSnapshot({ supabase, listingUrl: listingUrlNorm, httpStatus, success: !goneOnArrival, errorMessage: goneOnArrival ? "page gone: no auction DOM (C&B serves its not-found shell with HTTP 200)" : null, html, metadata: { markdown } });
+      if (insertedSnapshotId) newSnapshotId = insertedSnapshotId;
+      else if (!goneOnArrival) {
         const { data: snapRow } = await supabase.from("listing_page_snapshots").select("id")
           .eq("listing_url", listingUrlNorm).eq("success", true).eq("html_sha256", await sha256Hex(html))
           .order("fetched_at", { ascending: false }).limit(1).maybeSingle();
@@ -965,6 +979,9 @@ Deno.serve(async (req) => {
 
     const { vehicleId: matchedId, vinOnly } = await resolveCabMatch(supabase, listingUrlCanonical, extracted.vin, providedVehicleId);
     let vehicleId = matchedId;
+    if (pin && (!vinOnly || pin.vehicle_id !== vehicleId)) {
+      throw new CabMatchConflict("Changed C&B repeat owner or capture");
+    }
 
     // Identity guard: a URL/VIN match is not proof it is the same car. A different car is refused and raised as a revision
     // item (identity_match / different_car / relink); for the same car, year/make/model/vin are fill-only.
@@ -979,11 +996,15 @@ Deno.serve(async (req) => {
       existingIdentity = (idRow as ExistingIdentity | null) ?? null;
       const conflict = existingIdentity ? identityConflict(existingIdentity, { year: extracted.year, make: extracted.make, model: extracted.model, vin: extracted.vin }) : null;
       if (conflict) {
-        await supabase.rpc("record_revision_item", {
-          p_url: listingUrlCanonical, p_missing: [REVISION_DIFFERENT_CAR.missing], p_reason: REVISION_DIFFERENT_CAR.reason,
-          p_next_action: REVISION_DIFFERENT_CAR.next_action, p_raised_by: "extract-cars-and-bids-core", p_snapshot_id: null,
-          p_detail: { vehicle_id: vehicleId, detail: conflict }, p_vehicle_id: vehicleId,
+        const revision = await supabase.rpc("record_revision_item", {
+          p_url: pin && inputUrl === listingUrlNorm ? listingUrlNorm : listingUrlCanonical,
+          p_missing: [REVISION_DIFFERENT_CAR.missing], p_reason: REVISION_DIFFERENT_CAR.reason,
+          p_next_action: REVISION_DIFFERENT_CAR.next_action, p_raised_by: "extract-cars-and-bids-core", p_snapshot_id: pin?.snapshot_id ?? null,
+          p_detail: { vehicle_id: vehicleId, detail: conflict, ...(pin && { html_sha256: pin.html_sha256 }) },
+          p_vehicle_id: pin ? null : vehicleId,
         });
+        // Only a confirmed relink receipt can suppress the batch's held signal.
+        if (pin && (revision.error || !revision.data)) throw new CabMatchConflict("C&B repeat identity revision failed");
         return new Response(JSON.stringify({ success: false, refused: "different_car", vehicle_id: vehicleId, detail: conflict }), {
           status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
@@ -1000,6 +1021,14 @@ Deno.serve(async (req) => {
     let observationReceipt: Awaited<ReturnType<typeof loadCabObservation>> | null = null;
     let repeat: Awaited<ReturnType<typeof proveCabRepeat>> | null = null;
     if (vinOnly) {
+      // Fresh archive handoff. Never offer an older URL lookup or a
+      // duplicate-insert fallback as the ID of this newly saved page.
+      if (body.recapture === true && body.require_ended === true && !providedVehicleId && vehicleId &&
+          insertedSnapshotId && !fromCache) {
+        return Response.json({ success: false, refused: "repeat_retained_required", listing_url: listingUrlCanonical,
+          snapshot_id: insertedSnapshotId, vehicle_id: vehicleId, html_sha256: await sha256Hex(html) },
+          { status: 409, headers: corsHeaders });
+      }
       // A fresh fetch may have been archived but cannot serve as its own
       // receipt. Only the exact retained post-close page may add a new lot.
       if (!vehicleId || !fromCache || !cachedSnapshot || body.retained_only !== true ||
@@ -1123,7 +1152,7 @@ Deno.serve(async (req) => {
     let photosLanded = 0;
     let imageInsertError: string | null = null;
     if (vehicleId && extracted.images.length > 0) {
-      const gallery = await saveCabGallery(supabase, vehicleId, listingUrlCanonical, extracted.images, depth.photoCountClaimed);
+      const gallery = await saveCabGallery(supabase, vehicleId, listingUrlCanonical, extracted.images, depth.photoCountClaimed, undefined, !!repeat?.eventId);
       imagesInserted = gallery.inserted;
       // An Open Graph fallback is a cover only. It cannot verify the gallery.
       photosLanded = depth.photos.length ? gallery.landed : 0;
@@ -1153,7 +1182,7 @@ Deno.serve(async (req) => {
           platform: "cars_and_bids", handle, profile_url: profile || `https://carsandbids.com/user/${encodeURIComponent(handle)}`,
           last_seen_at: nowIso, updated_at: nowIso,
         }));
-        const { data: idRows, error: idErr } = await supabase.from("external_identities")
+        const { data: idRows, error: idErr } = repeat?.eventId ? { data: [], error: null } : await supabase.from("external_identities")
           .upsert(rows, { onConflict: "platform,handle", ignoreDuplicates: !!repeat }).select("id, handle");
         if (repeat) {
           if (idErr) throw Error("Cannot retain C&B repeat identities");
@@ -1170,6 +1199,7 @@ Deno.serve(async (req) => {
       }
     }
     if (repeat && (!depth.seller || !identityIds.get(depth.seller.name))) throw Error("Missing C&B repeat seller identity");
+    if (repeat?.eventId && repeat.sellerId !== identityIds.get(depth.seller!.name)) throw new CabMatchConflict("Changed C&B repeat seller");
     const reserveStatus = extracted.noReserve ? "no_reserve" : depth.outcome === "sold" ? "reserve_met" : depth.outcome === "reserve_not_met" ? "reserve_not_met" : "unknown";
 
     // Upsert vehicle_event
@@ -1198,6 +1228,8 @@ Deno.serve(async (req) => {
       // Only a sale at auction can inherit the auction clock.
       sold_at: extracted.auctionStatus === 'sold' ? extracted.endDate : null,
       metadata: {
+        ...(repeat && { auction_observation_id: observationReceipt!.observationId,
+          repeat_snapshot_id: cachedSnapshot!.id, html_sha256: cachedSnapshot!.html_sha256 }),
         title: extracted.title,
         ...laterSale,
         seller_id: extracted.sellerId,
@@ -1226,11 +1258,13 @@ Deno.serve(async (req) => {
       .in("source_platform", ["cars_and_bids", "carsandbids", "cars-and-bids"]);
     if (priorError || !priorLots) throw new Error("Cannot verify prior Cars & Bids events");
     const priorId = sameLotEvent(priorLots, lotId);
-    if (repeat && priorId) throw new CabMatchConflict("C&B repeat event already claimed");
-    const eventWrite = priorId
-      ? supabase.from("vehicle_events").update({ ...vehicleEventData, updated_at: new Date().toISOString() }).eq("id", priorId)
-      : supabase.from("vehicle_events").insert(vehicleEventData);
-    const { data: writtenEvent, error: listingError } = await eventWrite.select("id,duplicate_of_event_id").single();
+    if (repeat && priorId !== (repeat.eventId ?? null)) throw new CabMatchConflict("C&B repeat event changed");
+    const { data: writtenEvent, error: listingError } = repeat?.eventId
+      ? { data: { id: repeat.eventId, duplicate_of_event_id: null }, error: null }
+      : await (priorId
+        ? supabase.from("vehicle_events").update({ ...vehicleEventData, updated_at: new Date().toISOString() }).eq("id", priorId)
+        : supabase.from("vehicle_events").insert(vehicleEventData))
+        .select("id,duplicate_of_event_id").single();
     if (repeat && (listingError || !writtenEvent?.id || writtenEvent.duplicate_of_event_id)) throw Error("Missing C&B repeat event receipt");
     if (listingError) console.warn(`C&B: Vehicle event write failed: ${listingError.message}`);
 
@@ -1241,8 +1275,12 @@ Deno.serve(async (req) => {
         const value = extracted.sellerId === "dealer" || extracted.sellerId === "private" ? extracted.sellerId : "unknown";
         const signal = sellerTypeRow({ eventId: evId, value, basis: "declared", field: "Seller Type",
           text: value === "unknown" ? null : `Seller Type: ${repeat?.declared ?? value}`, method: "cab_seller_type_label" });
-        const accepted = await recordSellerTypes(supabase, [signal], "extract-cars-and-bids-core");
-        if (repeat) await verifyRepeatSeller(supabase, signal, accepted);
+        // The seller writer upserts. Never call it again over a retained signal.
+        const held = repeat?.eventId && await verifyRepeatSeller(supabase, signal, repeat.auctionId ? "required" : "if-present");
+        if (!held) {
+          const accepted = await recordSellerTypes(supabase, [signal], "extract-cars-and-bids-core");
+          if (repeat) await verifyRepeatSeller(supabase, signal, accepted);
+        }
       }
     } catch (e) {
       if (repeat) throw e;
@@ -1299,12 +1337,13 @@ Deno.serve(async (req) => {
         watchers: extracted.watchingCount,
         comments_count: extracted.commentCount,
         scraped_at: new Date().toISOString(),
-        raw_data: { ...laterSale, comments_claimed: depth.commentCount, bids_claimed: depth.bidCount, photos_claimed: depth.photoCountClaimed, photos_on_page: depth.photos.length, reserve_status: reserveStatus, snapshot_fetched_at: cachedSnapshot?.fetched_at ?? null, comments_on_page: depth.comments.length },
+        raw_data: { ...(repeat && { repeat_event_id: writtenEvent!.id }), ...laterSale, comments_claimed: depth.commentCount, bids_claimed: depth.bidCount, photos_claimed: depth.photoCountClaimed, photos_on_page: depth.photos.length, reserve_status: reserveStatus, snapshot_fetched_at: cachedSnapshot?.fetched_at ?? null, comments_on_page: depth.comments.length },
       };
       Object.keys(auctionEventData).forEach((key) => {
         if (auctionEventData[key] === null || auctionEventData[key] === undefined) delete auctionEventData[key];
       });
-      const { data: auctionRow, error: auctionError } = await supabase
+      const { data: auctionRow, error: auctionError } = repeat?.auctionId
+        ? { data: { id: repeat.auctionId, duplicate_of: null }, error: null } : await supabase
         .from("auction_events")
         .upsert(auctionEventData, { onConflict: "vehicle_id,source_url", ignoreDuplicates: !!repeat })
         .select("id,duplicate_of")
@@ -1312,10 +1351,13 @@ Deno.serve(async (req) => {
       if (repeat && (auctionError || !auctionRow?.id || auctionRow.duplicate_of)) throw Error("Missing C&B repeat auction receipt");
       if (auctionError) console.warn(`⚠️ C&B: Auction event upsert failed: ${auctionError.message}`);
 
+      const completeThread = repeat?.auctionId
+        ? await inspectRepeatThread(supabase, vehicleId, repeat.auctionId, depth) : null;
       // The BaT recipe (_shared/batAuctionRecord.ts): one builder, dedupe on the platform's own comment id, exact
       // (cars_and_bids, handle) identity link, and a failed write stops the stream and is reported, never skipped.
       // Bids reach external_auction_bids through trg_external_auction_bids_from_comments, as BaT's do.
       if (auctionError || !auctionRow?.id) commentsWriteError = `auction event not written: ${auctionError?.message ?? "missing receipt"}`;
+      else if (completeThread) thread = completeThread;
       else if (auctionRow?.id && depth.comments.length) {
         try {
           const endAt = extracted.endDate ? new Date(extracted.endDate) : null;
@@ -1334,8 +1376,8 @@ Deno.serve(async (req) => {
       throw Error("Incomplete C&B repeat thread receipts");
     }
 
-    // Log success to scraping_health
-    await logScrapingHealth({
+    // A verified, complete retry has no writes.
+    if (!repeat?.auctionId || commentsWritten) await logScrapingHealth({
       supabase,
       url: listingUrlCanonical,
       success: true,
