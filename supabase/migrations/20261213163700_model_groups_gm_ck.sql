@@ -95,6 +95,7 @@ COMMENT ON TABLE public.model_group_market IS
 
 -- The walk of one resolver pass: one row per make and family the rules can reach. A pass is in progress while a row
 -- has done_at NULL.
+-- guardrail-allow(center-key-fk): model_group_cursor.last_vehicle_id: a position in an ordered walk (the last id read), not a link to a car; an FK would move or clear the position when that car is deleted and the unit would be read again from its start.
 CREATE TABLE IF NOT EXISTS public.model_group_cursor (
   unit_no         integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   pass_no         integer NOT NULL,
