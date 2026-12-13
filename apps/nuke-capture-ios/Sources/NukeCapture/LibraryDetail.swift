@@ -9,16 +9,16 @@ import SwiftUI
 import UIKit
 
 struct LibraryDetailView: View {
-    let startIndex: Int
     /// Optional scoped page set (global LibraryStore indices). nil = the whole
     /// library (the grid's behavior); a day drill passes that day's indices so the
     /// pager swipes only within the day. `startIndex` is always a global index.
     let indices: [Int]?
     let localOnly: Bool
     @Environment(\.dismiss) private var dismiss
-    @State private var index: Int
+    @StateObject private var focus: LibraryFocus
+    @ObservedObject private var library = LibraryStore.shared
+    private var index: Int { focus.index }
     @State private var showInfo = false
-    @State private var revealed: String?
     @State private var link: LibraryPhotoLink?
     @EnvironmentObject private var session: SessionStore
     @ObservedObject private var overlay = LibraryOverlayStore.shared
@@ -26,7 +26,7 @@ struct LibraryDetailView: View {
     @AppStorage("personalMode.v2") private var personalMode = PersonalMode.blur
 
     private func cover(_ id: String) -> LibraryPixelVerdict? {
-        LibraryPhotoLink.cover(id: id, revealed: revealed, mode: personalMode,
+        LibraryPhotoLink.cover(id: id, revealed: focus.revealed, mode: personalMode,
                                verdict: overlay.pixelVerdict(id, server: serverPrivacy.reason(for: id)))
     }
 
@@ -36,24 +36,18 @@ struct LibraryDetailView: View {
     }
 
     init(startIndex: Int, indices: [Int]? = nil, localOnly: Bool = false) {
-        self.startIndex = startIndex
         self.indices = indices
         self.localOnly = localOnly
-        _index = State(initialValue: startIndex)
+        _focus = StateObject(wrappedValue: LibraryFocus(startIndex))
     }
-
-    private var pages: [Int] { indices ?? Array(0..<LibraryStore.shared.count) }
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
-            TabView(selection: $index) {
-                ForEach(pages, id: \.self) { idx in
-                    LibraryDetailPage(index: idx, localOnly: localOnly, revealed: $revealed).tag(idx)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea()
+            LibraryPageController(order: LibraryPageOrder(count: library.count, indices: indices),
+                                  focus: focus, localOnly: localOnly)
+                .id(ObjectIdentifier(library.assets))
+                .ignoresSafeArea()
 
             HStack {
                 Button { dismiss() } label: {
@@ -86,9 +80,21 @@ struct LibraryDetailView: View {
                 .id(id)
             }
         }
-        .onChange(of: index) { _, _ in revealed = nil; showInfo = false; link = nil }
+        .onChange(of: library.assets) { previous, current in
+            // A changed fetch can move every global index. Never continue a
+            // reveal, info sheet or album scope against a different asset.
+            guard indices == nil, index >= 0, index < previous.count, index < current.count,
+                  previous.object(at: index).localIdentifier == current.object(at: index).localIdentifier else {
+                focus.revealed = nil
+                showInfo = false
+                link = nil
+                dismiss()
+                return
+            }
+        }
+        .onChange(of: index) { _, _ in focus.revealed = nil; showInfo = false; link = nil }
         .onChange(of: visibleID) { _, id in if id == nil { showInfo = false; link = nil } }
-        .onChange(of: session.viewerId) { _, _ in revealed = nil; showInfo = false; link = nil }
+        .onChange(of: session.viewerId) { _, _ in focus.revealed = nil; showInfo = false; link = nil }
         .sheet(isPresented: $showInfo) {
             if let id = visibleID, let asset = LibraryStore.shared.asset(at: index), id == asset.localIdentifier {
                 LibraryInfoView(asset: asset, localOnly: localOnly,
@@ -119,64 +125,177 @@ struct LibraryPhotoLink {
     }
 }
 
+// The standard page controller asks for a neighbor on demand. A full
+// library never becomes an Array of page indices or a SwiftUI page list.
+struct LibraryPageOrder {
+    let count: Int
+    let indices: [Int]?
+
+    func neighbor(of index: Int, step: Int) -> Int? {
+        if let indices {
+            guard let position = indices.firstIndex(of: index),
+                  indices.indices.contains(position + step) else { return nil }
+            let candidate = indices[position + step]
+            return (0..<count).contains(candidate) ? candidate : nil
+        }
+        let candidate = index + step
+        return (0..<count).contains(candidate) ? candidate : nil
+    }
+}
+
+@MainActor
+private final class LibraryFocus: ObservableObject {
+    @Published var index: Int
+    @Published var revealed: String?
+    init(_ index: Int) { self.index = index }
+}
+
+private struct LibraryPageController: UIViewControllerRepresentable {
+    let order: LibraryPageOrder
+    let focus: LibraryFocus
+    let localOnly: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIPageViewController {
+        let pages = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
+        pages.dataSource = context.coordinator
+        pages.delegate = context.coordinator
+        if let first = context.coordinator.page(focus.index) {
+            pages.setViewControllers([first], direction: .forward, animated: false)
+        }
+        return pages
+    }
+
+    func updateUIViewController(_ controller: UIPageViewController, context: Context) {}
+
+    @MainActor
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+        typealias Host = UIHostingController<LibraryDetailPage>
+        private let source: LibraryPageController
+
+        init(_ source: LibraryPageController) { self.source = source }
+
+        func page(_ index: Int) -> Host? {
+            guard let asset = LibraryStore.shared.asset(at: index) else { return nil }
+            let host = Host(rootView: LibraryDetailPage(index: index, asset: asset,
+                                                        localOnly: source.localOnly, focus: source.focus))
+            host.view.backgroundColor = .black
+            return host
+        }
+
+        func neighbor(_ view: UIViewController, _ step: Int) -> Host? {
+            guard let current = view as? Host,
+                  let next = source.order.neighbor(of: current.rootView.index, step: step) else { return nil }
+            return page(next)
+        }
+
+        func pageViewController(_ pages: UIPageViewController, viewControllerBefore view: UIViewController) -> UIViewController? {
+            neighbor(view, -1)
+        }
+
+        func pageViewController(_ pages: UIPageViewController, viewControllerAfter view: UIViewController) -> UIViewController? {
+            neighbor(view, 1)
+        }
+
+        func pageViewController(_ pages: UIPageViewController, didFinishAnimating finished: Bool,
+                                previousViewControllers: [UIViewController], transitionCompleted completed: Bool) {
+            guard completed, let selected = pages.viewControllers?.first as? Host else { return }
+            source.focus.revealed = nil
+            source.focus.index = selected.rootView.index
+        }
+    }
+}
+
 private struct LibraryDetailPage: View {
     let index: Int
+    let asset: PHAsset
     let localOnly: Bool
-    @State private var image: UIImage?
-    @State private var loaded = false
-    @State private var localID: String?
-    /// The owner tapped "Show this photo" on this page. Not stored: the next open is covered again.
-    @Binding var revealed: String?
+    @ObservedObject var focus: LibraryFocus
+    @State private var displayed = false
+    @StateObject private var pixels = LibraryDetailImage()
+    private var localID: String { asset.localIdentifier }
+    private var selected: Bool { index == focus.index }
     @ObservedObject private var overlay = LibraryOverlayStore.shared
     @ObservedObject private var serverPrivacy = LibraryServerPrivacy.shared
     @AppStorage("personalMode.v2") private var personalMode = PersonalMode.blur
 
     /// The same fail-closed gate as the grid: the fullscreen page never paints what the cell covers.
     private var cover: LibraryPixelVerdict? {
-        guard let localID else { return .unchecked }
-        return LibraryPhotoLink.cover(id: localID, revealed: revealed, mode: personalMode,
+        return LibraryPhotoLink.cover(id: localID, revealed: focus.revealed, mode: personalMode,
                                       verdict: overlay.pixelVerdict(localID, server: serverPrivacy.reason(for: localID)))
     }
 
     var body: some View {
         ZStack {
             if let cover {
+                let unread = cover == .unchecked && overlay.unread.contains(localID)
                 VStack(spacing: 14) {
-                    Image(systemName: cover == .unchecked ? "hourglass" : "eye.slash")
+                    Image(systemName: unread ? "exclamationmark.shield" : (cover == .unchecked ? "hourglass" : "eye.slash"))
                         .font(.largeTitle)
-                    Text(cover.coverText).font(.headline)
-                    Text(cover == .unchecked
-                         ? "Nuke hasn't finished checking this photo for private content."
-                         : "Covered so it doesn't show on screen.")
-                        .font(.footnote).multilineTextAlignment(.center)
-                        .foregroundStyle(.white.opacity(0.7))
-                    Button("Show this photo") { revealed = localID }
+                    Text(unread ? "Privacy check unavailable" : cover.coverText).font(.headline)
+                    if unread {
+                        Text(localOnly ? "Try again when the original is on this device." :
+                                "Try again with Photos. This can download an iCloud preview for the on-device check.")
+                            .font(.footnote).multilineTextAlignment(.center)
+                        Button("Retry privacy check") {
+                            guard selected, displayed else { return }
+                            overlay.recheck(localID, allowNetwork: !localOnly)
+                        }
+                        .buttonStyle(.bordered).tint(.white)
+                    } else {
+                        Text(cover == .unchecked
+                             ? "Nuke is checking this photo on your device."
+                             : "Covered so it doesn't show on screen.")
+                            .font(.footnote).multilineTextAlignment(.center)
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
+                    Button("Show this photo") { focus.revealed = localID }
                         .buttonStyle(.bordered).tint(.white)
                 }
                 .foregroundStyle(.white)
                 .padding(32)
-            } else if let image {
-                FittedZoomableImage(image: image)
-            } else if loaded {
-                Text("Original unavailable on this device")
-                    .foregroundStyle(.secondary)
             } else {
-                ProgressView().tint(.white)
+                if let image = pixels.image {
+                    FittedZoomableImage(image: image)
+                        .accessibilityLabel("Library photo")
+                }
+                if pixels.unavailable {
+                    VStack(spacing: 10) {
+                        if pixels.image != nil { Spacer() }
+                        Text(pixels.image != nil ? "Showing a preview" :
+                                (localOnly ? "Original unavailable on this device" : "Photo unavailable"))
+                        Button("Try again") { load() }.buttonStyle(.bordered)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.bottom, pixels.image != nil ? 90 : 0)
+                } else if pixels.image == nil {
+                    ProgressView().tint(.white).accessibilityLabel(pixels.refining ? "Loading from Photos" : "Opening photo")
+                }
             }
         }
-        .task(id: index) {
-            image = nil; loaded = false; localID = nil
-            guard let asset = LibraryStore.shared.asset(at: index) else { loaded = true; return }
-            localID = asset.localIdentifier
-            overlay.recheck(asset.localIdentifier, allowNetwork: !localOnly)
-            image = await LibraryStore.shared.fullImage(for: asset, allowNetwork: !localOnly, original: localOnly)
-            loaded = true
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            displayed = true
+            if selected { overlay.recheck(localID, allowNetwork: false) }
+            load()
         }
+        .onChange(of: selected) { _, active in
+            if active && displayed { overlay.recheck(localID, allowNetwork: false) }
+            load()
+        }
+        .onChange(of: cover == nil) { _, _ in load() }
+        .onDisappear { displayed = false; pixels.stop() }
+    }
+
+    private func load() {
+        guard displayed, cover == nil else { pixels.stop(); return }
+        pixels.open(asset, localOnly: localOnly, selected: selected)
     }
 }
 
 /// Pinch-zoom / pan / double-tap image — UIScrollView-backed, the Photos pattern.
-/// Scrolling is DISABLED at min zoom so the page-swipe (TabView) takes over; once
+/// Scrolling is DISABLED at min zoom so the page-swipe (the pager) takes over; once
 /// you zoom in, panning moves within the photo. Double-tap toggles 1× ↔ 2.5×.
 struct FittedZoomableImage: UIViewRepresentable {
     let image: UIImage
@@ -191,7 +310,7 @@ struct FittedZoomableImage: UIViewRepresentable {
         scroll.showsHorizontalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.backgroundColor = .clear
-        scroll.isScrollEnabled = false                 // min zoom → TabView pages
+        scroll.isScrollEnabled = false                 // min zoom → the pager pages
 
         let iv = UIImageView(image: image)
         iv.contentMode = .scaleAspectFit

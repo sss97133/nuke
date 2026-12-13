@@ -154,7 +154,8 @@ struct LibraryDaysView: View {
 private struct DayPhotosView: View {
     let day: String          // 'yyyy-MM-dd', the same key dayCounts() grouped on
     let title: String
-    @State private var indices: [Int] = []   // global LibraryStore indices, takenAt-DESC
+    @State private var photos: [(id: String, index: Int)] = []   // takenAt-DESC
+    private var indices: [Int] { photos.map(\.index) }
     @State private var detailIndex: Int?
     @State private var loaded = false
     @State private var receipt: LocalDayReceipt?
@@ -172,16 +173,12 @@ private struct DayPhotosView: View {
                 columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns),
                 spacing: spacing
             ) {
-                ForEach(indices, id: \.self) { gi in
-                    LibraryCell(index: gi)
-                        .matchedTransitionSource(id: gi, in: zoomNS)
-                        .onTapGesture { detailIndex = gi }
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Photo")
-                        .accessibilityAddTraits(.isButton)
+                ForEach(photos, id: \.id) { photo in
+                    LibraryCell(index: photo.index, expectedID: photo.id) { _ in detailIndex = photo.index }
+                        .matchedTransitionSource(id: photo.index, in: zoomNS)
                 }
             }
-            if loaded && indices.isEmpty {
+            if loaded && photos.isEmpty {
                 // Honest: counted rows whose assets left the library. No phantom cells.
                 Text("These photos are no longer in your library.")
                     .foregroundStyle(.secondary)
@@ -196,7 +193,7 @@ private struct DayPhotosView: View {
             // LocalStore only (no network).
             let lids = await Task.detached { LocalStore.shared.localIdentifiers(onDay: day) }.value
             let map = await LibraryStore.shared.indexMap(forLocalIdentifiers: lids)
-            indices = lids.compactMap { map[$0] }
+            photos = lids.compactMap { id in map[id].map { (id, $0) } }
             loaded = true
             await reloadReceipt()
             // Online enrichment: pull THIS day's "Read by Nuke" verdicts so they're
