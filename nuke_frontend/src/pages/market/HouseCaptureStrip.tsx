@@ -116,7 +116,7 @@ export function HouseCaptureStrip({ compact = false, now = Date.now(), fallback 
     <>
       <button type="button" className="house-capture k-caption" aria-haspopup="dialog"
         title="Compare auction house coverage" onClick={() => dialog.current?.showModal()}>
-        <span className="house-capture__action">Coverage{compact && ` · ${fmt(rows.length)} ${rows.length === 1 ? 'house' : 'houses'}`} ›</span>
+        <span className="house-capture__action">{compact ? 'Map coverage' : 'Coverage'} ›</span>
         {!compact && rows.map(r => (
           <span key={r.house} className="house-capture__row">
             <span className="house-capture__house">{r.house}</span>
