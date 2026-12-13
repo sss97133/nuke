@@ -89,3 +89,25 @@ BEGIN
   END LOOP;
   RAISE NOTICE 'model_text_vocab_batch1: % cases pass', n;
 END $vocab$;
+
+DO $tick$
+DECLARE v jsonb;
+BEGIN
+  -- the chunked tick folds every name, including more than one pass worth
+  INSERT INTO public.mv_family_market
+  SELECT 'Acme', 'other', NULL, 'model ' || g, 'Model ' || g || CASE WHEN g % 2 = 0 THEN ' 4x4' ELSE '' END, 1, 100 FROM generate_series(1, 2300) g;
+  v := public.model_name_decode_tick_v1(10000);
+  IF EXISTS (SELECT 1 FROM public.mv_family_market m LEFT JOIN public.model_name_decodes d
+               ON d.brand = m.brand AND d.family_key = m.family_key AND d.model_key = m.model_key
+              WHERE d.brand IS NULL OR d.model_text <> m.model OR d.rules_version <> public.model_text_rules_version_v1()) THEN
+    RAISE EXCEPTION 'chunked tick left names unfolded: %', v;
+  END IF;
+  IF (SELECT count(*) FROM public.model_name_decodes WHERE brand = 'Acme' AND sub_model ~ '4x4') <> 0 THEN
+    RAISE EXCEPTION 'chunked tick mis-aligned names and decodes';
+  END IF;
+  IF (SELECT sub_model FROM public.model_name_decodes WHERE brand = 'Acme' AND model_key = 'model 2222') <> 'Model 2222' THEN
+    RAISE EXCEPTION 'chunked tick wrote the wrong decode to a name';
+  END IF;
+  IF (public.model_name_decode_tick_v1(10000)->>'decoded')::int <> 0 THEN RAISE EXCEPTION 'second chunked tick re-decoded'; END IF;
+  RAISE NOTICE 'chunked tick: ok %', v;
+END $tick$;
