@@ -21,7 +21,7 @@ import { recordRevision } from "../_shared/revision.ts";
 import { htmlToText } from "../_shared/htmlToText.ts";
 import { endedRow } from "../poll-listing-feeds/removal.ts";
 import { aspectFilterFor, BrowseClient, ItemGone, QuotaExceeded, yearAspect } from "./browseApi.ts";
-import { CLASS_RANK, classifySeller, currentEpisodePrice, type EbayItem, type IdentityClaim, linkVin, listingKey, originalPrice, TIERS, toLanding, type SellerClass } from "./browseMap.ts";
+import { CLASS_RANK, classifySeller, currentEpisodePrice, type EbayItem, type IdentityClaim, linkVin, listingKey, originalPrice, tierOfYear, TIERS, toLanding, type SellerClass } from "./browseMap.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { landPlace, newPlaceCtx } from "./browsePlace.ts";
 import { deletedLookup, handleHashes, type Lookup, REDACTED, tombstoneItem } from "./deletedMembers.ts";
@@ -48,6 +48,7 @@ export interface Report {
   by_class: Record<string, number>; landed: number; blips: number; rejected: number; ingest_created: number; ingest_matched: number; linked_by_vin?: number; vin_conflicts?: number;
   places?: Record<string, number>;
   from_held?: number;
+  private_held?: "selected" | "none" | "unavailable";
   rotated?: number;  // acknowledged scheduling-only updates, never a quote or a removal
   errors: string[];
 }
@@ -234,7 +235,7 @@ export async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>
 export type Cand = {
   key: string; id: string; cls: SellerClass; tier: number; endsAt: number | null; area: number; live?: number;
   // Scheduling only. Seller numbers are scoped to one read and never identify a vehicle.
-  capture?: string; seller?: number; model?: string;
+  capture?: string; seller?: number; model?: string; stockYear?: number; vehicleId?: string;
 };
 /** Newest live first (2026-12-03): a fresh search find (-1) before held summaries in classified_asks_live seen_at order, then the rest. */
 export function byLiveThenDetail(a: Cand, b: Cand): number {
@@ -322,9 +323,9 @@ export function selectDetails(candidates: readonly Cand[], limit: number, turn: 
  */
 export async function summaryOnlyCandidates(supabase: any, max: number, now: number): Promise<Cand[]> {
   const soon = new Date(now + 3_600_000).toISOString();
-  const cols = "id,source_listing_id,item_id:metadata->>item_id,tier:metadata->>tier,ends:metadata->>listing_ends_at,opts:metadata->buying_options,loc:metadata->>location,cls:metadata->seller_class_claim->>value,fsb:metadata->page->for_sale_by->>value";
+  const cols = "id,vehicle_id,source_listing_id,item_id:metadata->>item_id,tier:metadata->>tier,ends:metadata->>listing_ends_at,opts:metadata->buying_options,loc:metadata->>location,cls:metadata->seller_class_claim->>value,fsb:metadata->page->for_sale_by->>value";
   const liveCols = cols + ",page_id:metadata->page->search_page->>snapshot_id,observed:metadata->>source_observed_at,seller:metadata->>seller_username"
-    + ",make:metadata->page->category->>make,model:metadata->page->category->>model";
+    + ",year:metadata->page->identity_claims->year->>value,make:metadata->page->category->>make,model:metadata->page->category->>model";
   const open = (fields = cols) => supabase.from("vehicle_events").select(fields)
     .eq("source_platform", PLATFORM).eq("event_type", "listing").eq("metadata->>source", "ebay-browse-search").neq("event_status", "ended");
   const base = () => open().not("metadata->>tier", "is", null);
@@ -354,12 +355,101 @@ export async function summaryOnlyCandidates(supabase: any, max: number, now: num
     const handle = typeof r.seller === "string" ? r.seller.trim().toLowerCase() : "";
     if (handle && handle !== REDACTED.toLowerCase() && !sellers.has(handle)) sellers.set(handle, sellers.size);
     const capture = r.page_id && r.observed && fixedFormat(r.opts) ? JSON.stringify([r.page_id, r.observed]) : undefined;
-    out.set(key, { key, id: r.item_id || `v1|${key}|0`, cls, tier: Number(r.tier) || 9,
+    out.set(key, { key, vehicleId: r.vehicle_id, id: r.item_id || `v1|${key}|0`, cls, tier: Number(r.tier) || 9,
       ...rankOf({ buyingOptions: r.opts, itemEndDate: r.ends, itemLocation: { postalCode: r.loc } }),
       ...(r.id && rank.has(r.id) ? { live: rank.get(r.id)!, capture, seller: sellers.get(handle),
+        stockYear: r.ends == null && /^\d{4}$/.test(r.year) ? Number(r.year) : undefined,
         model: r.make && r.model ? JSON.stringify([r.make, r.model]) : undefined } : {}) });
   }
   return [...out.values()];
+}
+
+// Keep the Dec 3 newest-first queue, including the first of every known seller and model.
+// Only a full batch can lend one spot, at most 5%. Two similar asks are still separate cars.
+export function repeatSlot(todo: readonly Cand[], year: number): Cand | undefined {
+  if (todo.length < 20) return;
+  const seen = new Set<string>();
+  let last: Cand | undefined;
+  for (const c of todo) {
+    // Never wait on a lookup ahead of an auction, including a mixed or undated one.
+    if (c.live != null && c.live < 0) continue; // all fresh dispatches precede held asks
+    if (c.live == null || c.endsAt != null || !c.capture) { last = undefined; continue; }
+    if (c.cls !== "likely_dealer" || c.tier !== 9 || c.seller == null || !c.model ||
+      !c.stockYear || c.stockYear < year - 4 || c.stockYear > year + 1) continue;
+    const group = JSON.stringify([c.capture, c.seller, c.model, c.stockYear, c.area]);
+    if (seen.has(group)) last = c;
+    seen.add(group);
+  }
+  return last;
+}
+
+// Seek one rotating 1/1024 range of the board PK. No metadata scan, OFFSET, extra search or catch-up.
+// An older ask needs a recent matching witness, an explicit private declaration and an unambiguous,
+// unread fixed-price episode. These scheduling hints never enter the writer.
+export async function privateVintage(sb: any, queue: readonly Cand[], now: number, turn: number): Promise<Cand | undefined> {
+  const hour = 3_600_000, n = 16;
+  const start = (turn % 1024) * 64;
+  const prefix = (v: number) => v.toString(16).padStart(4, "0");
+  const signal = AbortSignal.timeout(1500);
+  const read = async (q: any, limit: number): Promise<any[]> => {
+    const { data, error } = await q.limit(limit).abortSignal(signal);
+    if (error || !Array.isArray(data) || signal.aborted) throw new Error("held lookup unavailable");
+    return data;
+  };
+  const board = await read(sb.from("classified_asks_live")
+    .select("vehicle_id,event_id,observation_id,year,seen_at,witnessed_at,live_until,ends_at,url:card->>url")
+    .eq("source_platform", PLATFORM)
+    .gte("vehicle_id", prefix(start) + "0000-0000-0000-0000-000000000000")
+    .lte("vehicle_id", prefix(start + 63) + "ffff-ffff-ffff-ffff-ffffffffffff")
+    .gte("year", 1930).lte("year", 1991).is("ends_at", null)
+    .gte("seen_at", new Date(now - 720 * hour).toISOString()).gte("witnessed_at", new Date(now - 72 * hour).toISOString())
+    .gt("live_until", new Date(now + hour).toISOString()).order("vehicle_id"), n);
+  const asks = board.filter(a => a.vehicle_id && a.event_id && a.observation_id && !queue.some(c => c.vehicleId === a.vehicle_id) &&
+    a.ends_at === null && Date.parse(a.live_until) > now + hour && Date.parse(a.seen_at) >= now - 720 * hour &&
+    Date.parse(a.seen_at) <= now && Date.parse(a.witnessed_at) >= now - 72 * hour && Date.parse(a.witnessed_at) <= now);
+  if (!asks.length) return;
+  const events = await read(sb.from("vehicle_events").select(
+    "id,vehicle_id,source_listing_id,source_url,event_type,event_status,ended_at,sold_at,identity_check,source_suspect,bid_count" +
+    ",src:metadata->>source,item_id:metadata->>item_id,ob:metadata->>observation_id,snap:metadata->>snapshot_id" +
+    ",page:metadata->page->search_page->>snapshot_id,checked:metadata->>last_checked_at,via:metadata->>last_checked_via" +
+    ",fsb:metadata->page->for_sale_by->>value,basis:metadata->page->for_sale_by->>basis,conflict:metadata->page->>identity_conflict" +
+    ",claim_year:metadata->page->identity_claims->year->>value,year_basis:metadata->page->identity_claims->year->>basis,tier:metadata->>tier" +
+    ",opts:metadata->buying_options,price_kind:metadata->>price_kind,ends:metadata->>listing_ends_at,bids:metadata->>bid_count" +
+    ",current_bid:metadata->>current_bid,auction_snapshot:metadata->>auction_snapshot_id,auction_observation:metadata->>auction_observation_id" +
+    ",capture_kind:metadata->>capture_kind").eq("source_platform", PLATFORM).in("vehicle_id", asks.map(a => a.vehicle_id)), n + 1);
+  if (events.length > n) return; // a truncated set cannot prove uniqueness
+
+  const choices: { item: Cand; eventId: string; seen: number }[] = [];
+  for (const a of asks) {
+    const matches = events.filter(e => e.vehicle_id === a.vehicle_id);
+    if (matches.length !== 1) continue;
+    const e = matches[0], key = e.source_listing_id, tier = tierOfYear(a.year);
+    if (e.id !== a.event_id || e.ob !== a.observation_id || !e.page || e.page !== e.snap ||
+      e.event_type !== "listing" || e.event_status !== "active" || e.ended_at !== null || e.sold_at !== null ||
+      e.identity_check === "mismatch" || e.source_suspect?.length || e.conflict != null ||
+      e.src !== "ebay-browse-search" || (e.via != null && e.via !== "ebay_browse_search_page") ||
+      Date.parse(e.checked) !== Date.parse(a.witnessed_at) || !fixedFormat(e.opts) || e.ends != null ||
+      e.price_kind !== "buy_it_now" || e.bid_count != null || e.bids != null || e.current_bid != null ||
+      e.auction_snapshot != null || e.auction_observation != null || e.capture_kind != null ||
+      e.fsb !== "Private Seller" || e.basis !== "ebay For Sale By aspect filter" || !tier || tier > 3 ||
+      e.year_basis !== "ebay Model Year aspect filter" || e.claim_year !== String(a.year) || e.tier !== String(tier) ||
+      typeof key !== "string" || !/^\d+$/.test(key) || e.item_id !== `v1|${key}|0` || e.source_url !== itemUrl(key) ||
+      a.url !== e.source_url || queue.some(c => c.key === key || c.id === e.item_id)) continue;
+    choices.push({ eventId: e.id, seen: Date.parse(a.seen_at),
+      item: { key, id: e.item_id, vehicleId: a.vehicle_id, cls: "likely_private", tier, endsAt: null, area: areaRank(null) } });
+  }
+  // Verify just the best key. No second draw if it already has a capture or another link.
+  const best = choices.sort((a, b) => a.item.tier - b.item.tier || b.seen - a.seen)[0];
+  if (!best) return;
+  const pick = best.item;
+  const [links, snapshots] = await Promise.all([
+    read(sb.from("vehicle_events").select("id,vehicle_id").eq("source_platform", PLATFORM).eq("source_listing_id", pick.key), 2),
+    read(sb.from("listing_page_snapshots").select("listing_url").eq("platform", PLATFORM).eq("success", true)
+      .in("listing_url", [itemUrl(pick.key), `https://ebay.com/itm/${pick.key}`]), 1),
+  ]);
+  if (snapshots.length || links.length !== 1 || links[0].vehicle_id !== pick.vehicleId ||
+    links[0].id !== best.eventId) return;
+  return pick;
 }
 
 export async function sweep(supabase: any, client: BrowseClient, o: SweepOptions = {}): Promise<Report> {
@@ -395,7 +485,7 @@ export async function sweep(supabase: any, client: BrowseClient, o: SweepOptions
         if (fresh.length === 0 || !res.next || (page + 1) * 200 >= 9800) break;   // reached what we already hold
       }
     }
-    // listings the bulk pass landed from search pages (browseBulk.ts) that have no full read yet, vintage first
+    // Listings the bulk pass landed from search pages (browseBulk.ts) that have no full read yet.
     if (o.fromHeld) {
       const more = await summaryOnlyCandidates(supabase, o.fromHeld, Date.now());
       const held = new Set<string>();
@@ -408,13 +498,33 @@ export async function sweep(supabase: any, client: BrowseClient, o: SweepOptions
     // newest first: listings this run's search found unheld, then held summaries live on the feed by seen_at (2026-12-03);
     // within each, and for the rest: tier (the owner's order), auctions ending soonest (a full read after the end may never
     // come), private-first, then the anchor areas (Las Vegas first)
-    const turn = Math.floor(Date.now() / (15 * 60_000)); // one turn per scheduled sweep
-    const todo = selectDetails(cands, Math.min(maxItems, spend()), turn);
-    await pool(todo, conc, async (c) => {
+    const now = Date.now(), turn = Math.floor(now / (15 * 60_000)); // one turn per scheduled sweep
+    const limit = Math.min(maxItems, spend());
+    const todo = selectDetails(cands, limit, turn);
+    const slot = o.fromHeld && !o.tiers && todo.length === limit
+      ? repeatSlot(todo, new Date(now).getUTCFullYear()) : undefined;
+    // Start at the repeat, after dispatching fresh/urgent keys. Workers reaching later asks
+    // share its one bounded lookup so a fallback also keeps the original dispatch order.
+    let lookup: Promise<Cand | undefined> | undefined;
+    await pool(todo, conc, async (original) => {
+      if (original === slot) {
+        lookup = privateVintage(supabase, cands, Date.now(), turn).catch(() => {
+          rep.private_held = "unavailable";
+          return undefined;
+        });
+      }
+      const pick = lookup ? await lookup : undefined;
+      if (original === slot) rep.private_held ??= pick ? "selected" : "none";
+      const c = original === slot && pick ? pick : original;
       if (client.calls >= budget + 2) return;
       try {
         const raw = await client.getItem(c.id);
         (rep.per_tier[c.tier] ??= { seen: 0, held: 0, new: 0, fetched: 0, landed: 0 }).fetched++;
+        if (c !== original && (raw.itemId !== c.id || listingKey(raw) !== c.key || !fixedFormat(raw.buyingOptions) ||
+          raw.currentBidPrice != null || raw.bidCount || (raw.itemEndDate != null && !(Date.parse(raw.itemEndDate) > Date.now())))) {
+          rep.errors.push(`${c.key}: held detail no longer matches an open fixed ask`);
+          return;
+        }
         const r = await landItem(supabase, raw, rep);
         if (r === "landed") rep.per_tier[c.tier].landed++;
       } catch (e) {
@@ -423,7 +533,8 @@ export async function sweep(supabase: any, client: BrowseClient, o: SweepOptions
         rep.errors.push(`${c.key}: ${(e as Error).message}`.slice(0, 300));
       }
     });
-    if (cands.length > todo.length) rep.stopped = `budget: ${cands.length - todo.length} new listings wait for the next run`;
+    const waiting = cands.length - todo.length + (rep.private_held === "selected" ? 1 : 0);
+    if (waiting > 0) rep.stopped = `budget: ${waiting} new listings wait for the next run`;
   } catch (e) {
     if (e instanceof QuotaExceeded) rep.stopped = `quota: ${e.message}`;
     else { rep.ok = false; rep.errors.push((e as Error).message.slice(0, 400)); }
