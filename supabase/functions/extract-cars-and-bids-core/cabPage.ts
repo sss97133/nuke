@@ -102,7 +102,8 @@ function galleryUrls(html: string, foreign: Set<string>): string[] {
   const photosIn = (part: string) =>
     [...part.matchAll(/<img[^>]+\bsrc="(https:\/\/media\.carsandbids\.com\/[^"]+)"/g)]
       .map((m) => decode(m[1]));
-  const preview = photosIn(block).filter((u) => !foreign.has(cabPhotoKey(u)));
+  const thumbnails = photosIn(block);
+  const preview = thumbnails.filter((u) => !foreign.has(cabPhotoKey(u)));
   if (!preview.length) return [];
 
   // The expanded album is a sibling of the nine-photo preview. Its numbered
@@ -120,11 +121,21 @@ function galleryUrls(html: string, foreign: Set<string>): string[] {
     const images = photosIn(balanced(strip, thumb.index!) ?? "");
     if (images.length !== 1) return preview;
     const key = cabPhotoKey(images[0]);
-    if (!key.includes("/photos/") || foreign.has(key) || keys.has(key)) return preview;
+    if (!key.includes("/photos/") || keys.has(key)) return preview;
     keys.add(key);
     album.push(images[0]);
   }
-  return album.length === count && preview.every(u => keys.has(cabPhotoKey(u))) ? album : preview;
+  if (album.length !== count || !preview.every(u => keys.has(cabPhotoKey(u)))) return preview;
+
+  // A single photo may also occur in another lot's card. Exclude that
+  // photo, even if it is in the preview. Require the complete nine-frame
+  // preview to anchor the remaining ordered album in this case.
+  const unshared = album.filter(u => !foreign.has(cabPhotoKey(u)));
+  if (unshared.length === album.length) return album;
+  const anchors = new Set(thumbnails.map(cabPhotoKey));
+  if (album.length - unshared.length !== 1 || thumbnails.length !== 9 ||
+      anchors.size !== 9 || !thumbnails.every(u => keys.has(cabPhotoKey(u)))) return preview;
+  return unshared;
 }
 
 /** Every page photo of this lot: the gallery's, plus any other render of them or photo sharing their set id. Without a gallery, none. */

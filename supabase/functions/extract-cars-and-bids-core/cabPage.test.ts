@@ -148,6 +148,26 @@ Deno.test("expanded album uses ordered seller filenames only with a complete mat
   }
 });
 
+Deno.test("a single cross-listed photo stays out without discarding the other numbered frames", () => {
+  const img = (n: number) => `<img src="${M}/width=100/set/photos/Frame${n}.jpg">`;
+  const order = Array.from({ length: 12 }, (_, i) => i + 1);
+  const album = '<div class="gallery-thumbs ">' + order.map(n =>
+    `<button aria-label="View image ${n}">${img(n)}</button>`).join("") + "</div>";
+  const preview = order.slice(0, 9);
+  const read = (frames: number[], others: number[], strip = album) => {
+    const page = '<div class="gallery-preview">' + frames.map(img).join("") + "</div>All Photos (12)" +
+      strip + card("FOREIGN1", others.map(img).join(""));
+    return parseCabDepth(page, new Date("2026-12-13"), "30RQpBAV").photos.map(keyOf);
+  };
+  const names = (nums: number[]) => nums.map(n => `Frame${n}.jpg`);
+  eq(read(preview, [10]), names(order.filter(n => n !== 10)));
+  eq(read(preview, [1]), names(order.slice(1)));
+  eq(read(preview, [10,11]), names(preview));
+  eq(read(preview.slice(1), [11]), names(preview.slice(1)));
+  eq(read([...preview.slice(1), 13], [13, 11]), names(preview.slice(1)));
+  eq(read(preview, [10], album.replace("image 11", "image 12")), names(preview));
+});
+
 Deno.test("adjacent hidden label, closing bid and later agreement keep distinct amounts", () => {
   const end = (txt: string) => page(`<li class="ended"><span class="tag d-none">Auction Ended</span><span class="value">${txt} <span class="bid-value">$8,100</span></span></li>`);
   const notice = '<li data-id="rNvY5AxP" class="system-comment"><div class="content"><div class="message"><p>Reserve not met, bid to $8,000</p></div></div></li>';
