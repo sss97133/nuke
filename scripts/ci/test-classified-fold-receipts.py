@@ -198,6 +198,90 @@ def fair_turns(run, sql, command):
           and snapshot == (sql("select config_value::text"+STATE), sql(SAVED)))
 
 
+def find_checks(run, sql):
+    """Use the live board contract including its page sizes under anonymous RLS."""
+    up = "supabase/migrations/20261213132631_classified_ask_finds.sql"
+    down = "supabase/rollbacks/20261213132631_classified_ask_finds_down.sql"
+    sql("""create table vehicle_card_claims (
+            vehicle_id uuid primary key references vehicles(id), observation_id uuid, source_url text,
+            seller_type text, title_status text);
+        grant select on vehicle_card_claims to anon;
+        alter table vehicle_card_claims enable row level security;
+        create policy readable_fixture on vehicle_card_claims for select using (true)""")
+    old = sql("select pg_get_functiondef(oid) from pg_proc where proname='classified_ask_board_scoped'")
+    run("-f", up, "-f", up)
+    call = "classified_ask_finds"
+    def board(args):
+        return "set role anon; select b->>'matching',jsonb_array_length(b->'rows'),b#>>'{rows,0,seller_type}' from (select " + call + "(" + args + ",p_hours=>168) b) s"
+    check("legacy response unchanged", sql("""set role anon; select
+        classified_ask_finds(false,false,p_hours=>168)=classified_ask_board(p_hours=>168)""") == "t")
+    sql(board("null,true"), error="Choose true or false")
+    sample = """with specimen as (select vehicle_id from classified_asks_live order by vehicle_id limit 1)
+      update classified_asks_live f set year=1970,source_platform='ebay_motors',current_price=10000,
+        position_share=0.1,sold_positioned=true,asked_positioned=true,
+        family_id='cd575ad8-25aa-4167-8cb1-c5c756cb434e',observation_id=gen_random_uuid(),
+        witnessed_at=now(),seen_at=now()-interval '2 hours',listed_at=now()-interval '2 hours',
+        live_until=now()+interval '1 day' from specimen t where t.vehicle_id=f.vehicle_id;
+      with bands as (select jsonb_build_object('year_from',1970,'year_to',1970,'as_of',now(),
+          'n',10,'at_or_below',1,'p25',13000,'p50',17000,'p75',22000,'thin',false) p)
+      update classified_asks_live f set card=jsonb_build_object(
+        'year',year,'event_id',event_id,'vehicle_id',vehicle_id,'source',source_platform,'observation_id',observation_id,
+        'make','Dodge','model','Charger','asking_price',current_price,'price_kind','buy_it_now',
+        'url','https://www.ebay.com/itm/123456789012','image','https://images.invalid/test',
+        'witnessed_at',witnessed_at,'live_until',live_until,
+        'position',jsonb_build_object('basis','asked','family','Charger','family_id',family_id,
+           'asked',p,'sold',p)) from bands where family_id='cd575ad8-25aa-4167-8cb1-c5c756cb434e';
+      insert into vehicle_card_claims
+      select vehicle_id,observation_id,card->>'url','private seller','clean' from classified_asks_live
+        where family_id='cd575ad8-25aa-4167-8cb1-c5c756cb434e';"""
+    sql(sample)
+    both = board("true,true")
+    check("exact capture on both filters", sql(both) == "1|1|private seller")
+    proof = """set role anon; select
+        (b#>>'{rows,0,low_ask_until}')::timestamptz=(b#>>'{rows,0,live_until}')::timestamptz,
+        b#>'{rows,0,low_ask_until}'=classified_ask_board_scoped('Dodge',p_hours=>168)#>'{rows,0,low_ask_until}'
+        from (select classified_ask_finds(true,true,p_hours=>168) b)s"""
+    check("every reader expires the same offer", sql(proof) == "t|t")
+    check("sales evidence can expire before an offer", sql("""begin;
+        update classified_asks_live set card=jsonb_set(card,'{position,sold,as_of}',to_jsonb(now()-interval '167 hours'))
+         where vehicle_id in (select vehicle_id from vehicle_card_claims);
+        set role anon; select (classified_ask_board_scoped('Dodge',p_hours=>168)#>>'{rows,0,low_ask_until}')::timestamptz
+         =now()+interval '1 hour';rollback""") == "t")
+    check("the unscreened page cannot carry an old verdict", sql("""begin;
+        update classified_asks_live set card=card||jsonb_build_object('price_kind','bid','low_ask_until',now()+interval '1 day')
+         where vehicle_id in (select vehicle_id from vehicle_card_claims);
+        set role anon; select classified_ask_board_scoped('Dodge',p_hours=>168)#>>'{rows,0,low_ask_until}' is null;
+        rollback""") == "t")
+    check("model and paging happen after selection",
+          sql(board("true,true,p_make=>'Ford'")) == "0|0|" and
+          sql(board("true,true,p_make=>'Dodge',p_offset=>1")) == "1|0|")
+    check("source cannot be widened", sql(board("false,true,p_sources=>array['craigslist']")) == "0|0|")
+    check("an old cursor is measured only against selected asks", sql("""set role anon; select
+        (b->>'new_since')::int=1 and (b->>'newest_seen_at')::timestamptz < now()-interval '1 hour'
+        from (select classified_ask_finds(true,true,p_new_since=>now()-interval '3 hours') b)s""") == "t")
+    for clause in ["seller_type='dealer'", "seller_type=null", "seller_type='likely_private'",
+                   "observation_id=gen_random_uuid()", "source_url=source_url||'1'"]:
+        check("reject " + clause, sql("begin; update vehicle_card_claims set " + clause + ";" +
+              board("false,true") + ";rollback") == "0|0|")
+    check("claim hidden by RLS", sql("begin; drop policy readable_fixture on vehicle_card_claims;" +
+          board("false,true") + ";rollback") == "0|0|")
+    check("a specialist dealer remains eligible on price", sql("""begin;
+        update vehicle_card_claims set seller_type='dealer';""" +
+        board("true,false,p_make=>'Dodge'") + ";rollback") == "1|1|dealer")
+    import json
+    for field, value in [("live_until", "2000-01-01"), ("witnessed_at", "2099-01-01"),
+                         ("price_kind", "bid"), ("position,asked,n", 9),
+                         ("position,asked,at_or_below", 2), ("position,sold,thin", True),
+                         ("position,sold,year_from", 1969), ("position,sold,p25", 10000),
+                         ("position,sold,as_of", "bad"), ("position,asked,as_of", "2000-01-01"),
+                         ("position,asked,p50", None), ("asking_price", 10100), ("event_id", "other")]:
+        change = "jsonb_set(card,'{" + field + "}','" + json.dumps(value) + "')"
+        check("exclude " + field, sql("begin; update classified_asks_live set card=" + change +
+              " where vehicle_id in (select vehicle_id from vehicle_card_claims);" + both + ";rollback") == "0|0|")
+    run("-f", down, "-f", down)
+    check("board rollback exact", sql("select pg_get_functiondef(oid) from pg_proc where proname='classified_ask_board_scoped'") == old)
+
+
 def tests(env, ci_service=False):
     client = ["psql" if ci_service else PG / "psql", "-XAtq", "-v", "ON_ERROR_STOP=1"]
 
@@ -447,6 +531,9 @@ def tests(env, ci_service=False):
     check("matching legacy count on read, no write", sql(query) == "20|19|8" and sql(direct) == "")
     run("-f", revert, "-f", revert)
     check("exact function and access rollback", sql(reads) == old and sql(query) == "20||")
+    # Keep the new fixtures independent of the legacy recency rollback checks.
+    run("-f", recency)
+    find_checks(run, sql)
 
 
 if __name__ == "__main__":
