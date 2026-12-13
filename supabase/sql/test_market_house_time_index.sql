@@ -10,7 +10,7 @@ CREATE TABLE public.vehicles AS
   SELECT md5(i::text)::uuid id, i<>2 is_public, CASE WHEN i=3 THEN now() END deleted_at,
          CASE WHEN i=4 THEN md5('1')::uuid END merged_into_vehicle_id FROM generate_series(1,4) i;
 ALTER TABLE public.vehicles ADD PRIMARY KEY(id);
-CREATE TABLE public.vehicle_events(vehicle_id uuid, source_platform text, event_status text, ended_at timestamptz);
+CREATE TABLE public.vehicle_events(vehicle_id uuid REFERENCES public.vehicles(id), source_platform text, event_status text, ended_at timestamptz);
 CREATE VIEW public.v_sale_series_coverage AS SELECT 'Mecum'::text house, 'sold'::text capture_basis,
   true passes, 'not_settled'::text status, 1 expected_12m, 1 captured_12m,
   2 expected_prior_12m, 1 captured_prior_12m, now() as_of;
@@ -47,11 +47,12 @@ FROM (VALUES
   (1,'https://www.bringatrailer','sold','1 minute'), (1,'bat','sold','24 hours'),
   (1,'bat','sold','-1 second'), (1,'bat','live','1 hour'), (1,'bat','sold',null),
   (2,'bat','sold','1 hour'), (3,'bat','sold','2 hours'), (4,'bat','sold','3 hours'),
-  (9,'bat','sold','4 hours'), (1,null,'sold','1 hour'), (1,'other','sold','1 hour'),
+  (null,'bat','sold','4 hours'), (1,null,'sold','1 hour'), (1,'other','sold','1 hour'),
   (2,'Mecum Auctions','sold','1 hour'), (4,'Mecum Auctions','sold','25 hours'),
   (1,'Mecum Auctions','sold','26 hours'), (1,'mecum','sold','24 hours'),
   (1,'bonhams','sold','45 days'), (2,'bonhams','sold','26 hours')
 ) e(i,platform,kind,age);
+ALTER TABLE public.vehicle_events ADD FOREIGN KEY (vehicle_id) REFERENCES public.vehicles(id);
 SELECT replace(pg_get_indexdef('public.idx_vehicle_events_platform_sold_close'::regclass),
                'idx_vehicle_events_platform_sold_close ON public.empty_events',
                'test_sold_close ON public.vehicle_events') \gexec
