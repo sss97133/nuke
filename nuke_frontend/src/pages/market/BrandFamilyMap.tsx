@@ -22,6 +22,9 @@ export type MapRow = {
   brand: string; brand_usd: number; brand_rank: number; family_key: string; family: string | null;
   usd: number | null; sold: number | null; sold_any: number | null; offered: number | null; dated: number | null;
   sold_12m: number | null; sold_prior_12m: number | null; usd_12m: number | null; usd_prior_12m: number | null; families: number;
+  /** The gate's verdict per tile (treemap_brand_family_map, 20261210153100 / 20261210203300): ungated counts, whether the
+   *  like-for-like move is left out, and whether that is only a sale still landing. */
+  raw_sold_12m?: number | null; raw_sold_prior_12m?: number | null; coverage_changed?: boolean | null; not_settled?: boolean | null;
 };
 
 let mapRead: Promise<MapRow[] | null> | null = null;
@@ -48,6 +51,9 @@ export function readBrandFamilyMap(): Promise<MapRow[] | null> {
   return mapRead;
 }
 
+// The gate's verdict is for the 12-month windows (mv_family_market); another window's counts carry none of their own.
+const UNGATED_ROW = { raw_sold_12m: null, raw_sold_prior_12m: null, coverage_changed: null, not_settled: null } as const;
+
 export function groupGmMapFamilies(rows: MapRow[]): MapRow[] {
   const groups = new Map<string, MapRow[]>();
   for (const r of rows) groups.set(r.brand, [...(groups.get(r.brand) ?? []), r]);
@@ -62,6 +68,8 @@ export function groupGmMapFamilies(rows: MapRow[]): MapRow[] {
       sold_any: n.sold_any ?? null, offered: n.offered ?? null, dated: n.dated ?? null,
       sold_12m: n.sold_12m ?? null, sold_prior_12m: n.sold_prior_12m ?? null,
       usd_12m: n.usd_12m ?? null, usd_prior_12m: n.usd_prior_12m ?? null, families: grouped.length,
+      raw_sold_12m: n.raw_sold_12m ?? null, raw_sold_prior_12m: n.raw_sold_prior_12m ?? null,
+      coverage_changed: n.coverage_changed ?? null, not_settled: n.not_settled ?? null,
     }));
   });
 }
@@ -88,7 +96,9 @@ const label = (r: MapRow) => r.family_key === 'more' ? 'more families' : r.famil
 /** A family row as a market tile's node: its name, its sales and dollars both ways, and its BaT counts. */
 function toNode(r: MapRow): MarketNode {
   return { name: label(r), count: r.sold ?? 0, usd: r.usd, sold_any: r.sold_any, offered: r.offered, dated: r.dated,
-    sold_12m: r.sold_12m, sold_prior_12m: r.sold_prior_12m, usd_12m: r.usd_12m, usd_prior_12m: r.usd_prior_12m, familyKey: r.family_key };
+    sold_12m: r.sold_12m, sold_prior_12m: r.sold_prior_12m, usd_12m: r.usd_12m, usd_prior_12m: r.usd_prior_12m, familyKey: r.family_key,
+    raw_sold_12m: r.raw_sold_12m ?? null, raw_sold_prior_12m: r.raw_sold_prior_12m ?? null,
+    coverage_changed: r.coverage_changed ?? null, not_settled: r.not_settled ?? null };
 }
 
 /** The brand frame's header: the name and its dollars when both fit whole, the name alone when only it fits, else
@@ -138,7 +148,7 @@ export function headerParts(brand: string, dollars: string, move: string, width:
   return { name: fits(brand), move: false, dollars: false };
 }
 
-export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamily, focusMake = null, onFocusChange, makeMoves, baseline = null, basis = 'ledger', familyMoves, gateMin = GATE_MIN, horizonShortLabel = '12 mo', windowLabel, houses }: {
+export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamily, focusMake = null, onFocusChange, makeMoves, baseline = null, basis = 'ledger', familyMoves, gateMin = GATE_MIN, horizonShortLabel = '12 mo', windowLabel, houses, plain = false }: {
   width: number; height: number;
   /** Opens a make whole (its full family list), from its header once you are in it or from its "more families". */
   onPickBrand: (brand: string, focusAfterPick?: boolean) => void;
@@ -149,6 +159,8 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
   onFocusChange?: (brand: string | null, how: 'click' | 'gesture') => void;
   /** Each make's own move, the one the flat Makes map colours its tile by and the callouts name (keyed by make). */
   makeMoves?: Record<string, Move>;
+  /** A range under a year: plain figures, no move and no color (owner, 2026-12-10). */
+  plain?: boolean;
   baseline?: Baseline | null; basis?: MapBasis; familyMoves?: Record<string, HorizonMoveCounts>; gateMin?: number; horizonShortLabel?: string; windowLabel?: string;
   /** The measured houses from the refresh receipt; each tile's card names them. */
   houses?: readonly string[];
@@ -161,8 +173,8 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
   const tooltipId = useId();
   const pick = (r: MapRow, focus: boolean) => r.family_key === 'more' || r.family_key === 'other'
     ? onPickBrand(r.brand, focus) : onPickFamily(r.brand, r.family_key, r.family ?? '', focus);
-  const moveFor = useCallback((r: MapRow): Move => r.family_key === 'more' || r.family_key === 'other'
-    ? { kind: 'none' } : relativeMove(toNode(r), baseline, basis === 'ledger', gateMin, houses), [baseline, basis, gateMin, houses]);
+  const moveFor = useCallback((r: MapRow): Move => plain || r.family_key === 'more' || r.family_key === 'other'
+    ? { kind: 'none' } : relativeMove(toNode(r), baseline, basis === 'ledger', gateMin, houses), [baseline, basis, gateMin, houses, plain]);
   const inspected = (r: MapRow) => ({ ...toNode(r), name: `${r.brand} ${label(r)}` });
   useEffect(() => { setTooltip(null); setSheet(null); }, [basis, familyMoves, gateMin, windowLabel, horizonShortLabel]);
   useEffect(() => { let live = true; readBrandFamilyMap().then((r) => { if (live) setRows(r); }); return () => { live = false; }; }, []);
@@ -172,8 +184,8 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
       if (r.family_key === 'more' || r.family_key === 'other') return r;
       const ov = familyMoves[`${r.brand}|${r.family_key}`];
       return ov
-        ? { ...r, sold_12m: ov.sold_12m, sold_prior_12m: ov.sold_prior_12m, usd_12m: ov.usd_12m, usd_prior_12m: ov.usd_prior_12m }
-        : { ...r, sold_12m: 0, sold_prior_12m: 0, usd_12m: 0, usd_prior_12m: 0 };
+        ? { ...r, sold_12m: ov.sold_12m, sold_prior_12m: ov.sold_prior_12m, usd_12m: ov.usd_12m, usd_prior_12m: ov.usd_prior_12m, ...UNGATED_ROW }
+        : { ...r, sold_12m: 0, sold_prior_12m: 0, usd_12m: 0, usd_prior_12m: 0, ...UNGATED_ROW };
     });
     return groupGmMapFamilies(moved);
   }, [rows, familyMoves]);

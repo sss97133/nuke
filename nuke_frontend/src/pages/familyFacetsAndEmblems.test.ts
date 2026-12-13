@@ -316,4 +316,26 @@ describe('familyFacetsAndEmblems', () => {
     expect(resolveTileBadgeSvg('Toyota', 'Land Cruiser', 'FJ40 / BJ40 (J40)', 1978)).toContain('LAND CRUISER');
     expect(resolveTileBadgeSvg('Chevrolet', 'Blazer', 'K5 Blazer (Full-Size)', 1972)).toContain('BLAZER');
   });
+  it('takes the keyed trim badge and sub-model from treemap_family_sales when the server decoded the name', () => {
+    const baseModels: TreemapNode[] = [{ name: 'Mustang', count: 12, value: 600_000, usd: 600_000 }];
+    const sale = (idx: number, model: string, trim: string | null | undefined, subModel?: string | null) => ({
+      vehicle_id: `m-${idx}`, sale_date: '2026-06-15', usd: 50_000, source: 'Bring a Trailer', year: 1968, model,
+      ...(trim === undefined ? {} : { trim }), ...(subModel === undefined ? {} : { subModel }),
+    });
+    const sales = [
+      ...Array.from({ length: 5 }, (_, i) => sale(i, 'Shelby GT500', 'Shelby GT500', 'Mustang Shelby GT500')),
+      ...Array.from({ length: 4 }, (_, i) => sale(10 + i, 'Mustang Fastback 4-Speed', '', 'Mustang')),
+      ...Array.from({ length: 3 }, (_, i) => sale(20 + i, 'Mustang Convertible', undefined)),
+    ];
+    const trimNodes = buildFacetNodes('trim', 'Ford', 'Mustang', baseModels, sales);
+    expect(trimNodes!.find((n) => n.name === 'Shelby GT500')?.count).toBe(5);
+    // '' = decoded and unbadged; a row the server did not decode falls back to the text classifier
+    expect(trimNodes!.find((n) => n.name === 'Base / Unbadged Trim')?.count).toBe(7);
+    // keyed sales are the whole axis: no classifier tile from the all-time names beside the keyed badges
+    const camaro = buildFacetNodes('trim', 'Chevrolet', 'Camaro', [{ name: 'Camaro SS', count: 536, value: 1, usd: 1 }],
+      Array.from({ length: 10 }, (_, i) => sale(40 + i, 'Camaro SS Coupe', 'SS')));
+    expect(camaro!.map((n) => n.name)).toEqual(['SS']);
+    // the sub-model filter takes the server's fold: "Shelby GT500" does not start with "Mustang Shelby GT500"
+    expect(filterSalesBySubModel(sales, 'Mustang Shelby GT500', { brand: 'Ford', family: 'Mustang' })).toHaveLength(5);
+  });
 });

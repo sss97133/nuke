@@ -100,6 +100,13 @@ it('reads the one value, says when it holds back older sales, and refuses any ot
   const bare = value(sales).rows;
   expect(parseFamilySales(bare)).toEqual({ sales, n: sales.length, truncated: false });
   expect(parseFamilySales([...bare, ['x', '2026-01-01']])).toBeNull();
+  // 20261210093300: rows may carry the keyed trim badge [6] and sub-model [7]
+  const keyed = parseFamilySales([['k1', '2026-01-02', 50000, 'Bring a Trailer', 1968, 'Shelby GT500', 'Shelby GT500', 'Mustang Shelby GT500'],
+                                  ['k2', '2026-01-03', 40000, 'Mecum', 1967, 'Mustang Coupe', null]]);
+  expect(keyed?.sales[0]).toMatchObject({ trim: 'Shelby GT500', subModel: 'Mustang Shelby GT500' });
+  expect(keyed?.sales[1]).toMatchObject({ trim: null });
+  expect(keyed?.sales[1].subModel).toBeUndefined();
+  expect(parseFamilySales([['k3', '2026-01-02', 1, null, null, null, null, null, 'extra']])).toBeNull();
   expect(parseFamilySales({ n: 1, rows: [{ vehicle_id: 'x' }] })).toBeNull();
   expect(parseFamilySales(null)).toBeNull();
   fixture.rpc.mockResolvedValue({ data: value(sales, 15000), error: null });
