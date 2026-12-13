@@ -161,13 +161,13 @@ it('opens classifieds: a refresh control instead of a clock, filters folded away
   expect(container.textContent).toContain('Phoenix, AZ'); expect(container.textContent).toContain('256 mi away');
   expect(container.textContent).toContain('88,000 mi'); expect(container.textContent).not.toContain('4WD · SUV');
   expect(container.textContent).not.toContain('original listing'); expect(container.textContent).not.toMatch(/taste 96/);
-  // The source is a quiet mark with its name for screen readers; the age reads in feed terms; the price stands alone.
-  expect(container.querySelector('.market-ask__mark')?.getAttribute('alt')).toBe('Craigslist');
-  expect(container.querySelector('.market-ask__seen')?.textContent).toMatch(/^Posted (just now|\d+ (min|h|d)( \d+ min)? ago)( · first seen .+)?$/);
+  // The visible name identifies the source, so its adjacent icon is decorative.
+  expect(container.querySelector('.market-ask__mark')?.getAttribute('alt')).toBe('');
+  expect(container.querySelector('.market-ask__seen')?.textContent).toMatch(/^Craigslist · Posted (just now|\d+ (min|h|d)( \d+ min)? ago)( · first seen .+)?$/);
   expect(container.querySelectorAll('.market-ask__seen')[1]?.textContent).toContain('First seen');
-  expect(container.querySelector('.market-ask__deal')?.textContent).toContain('$18,800');
+  expect(container.querySelector('.market-ask__summary')?.textContent).toContain('$18,800');
   expect(container.querySelector('.market-asks')?.textContent).not.toContain('asking');
-  expect(container.textContent).toContain('Unpriced'); expect(container.textContent).toContain('Place unrecorded');
+  expect(container.textContent).toContain('Unpriced'); expect(container.textContent).not.toContain('Place unrecorded');
   expect(container.querySelector('a[href="/vehicle/v1"]')).not.toBeNull();
   expect(lastQuery()).toEqual({ privateEbay: false, hours: 24, tier: null, band: false, sort: 'newest', point: null, radius: null });
   await act(async () => button('Load more').click());
@@ -211,7 +211,11 @@ it('says where an ask lands: the word, the price line, then the counts it rests 
   await render('collection=listings');
   const [first, second] = [...container.querySelectorAll('.market-ask')];
   const placed = first.querySelector('.market-ask__position')!;
-  expect(placed.querySelector('.k-label')?.textContent).toBe('top of the market · 1983–85 Blazer');
+  expect(placed.hasAttribute('open')).toBe(false);
+  expect(placed.querySelector('summary')?.textContent).toBe('Compare prices');
+  await act(async () => placed.querySelector('summary')!.click());
+  expect(placed.hasAttribute('open')).toBe(true);
+  expect(placed.querySelector(':scope > .k-label')?.textContent).toBe('top of the market · 1983–85 Blazer');
   // Placed by the other asks (ten or more exist), so they come first; the sales follow.
   expect([...placed.querySelectorAll('.k-caption')].map(n => n.textContent)).toEqual([
     'at or above 40 of 43 asks, median $11K', 'at or above 15 of 16 sales, median $12.5K', 'BaT $13K (12) · Mecum (4)',
@@ -506,4 +510,16 @@ it('keeps an eBay seller selection with the entire market scope and lets a visit
   await act(async () => control().click());
   expect(lastQuery()).toMatchObject({ privateEbay:false, hours:72, scope:{ p_make:'Ford' } });
   expect(new URLSearchParams(location.search).has('seller')).toBe(false);
+});
+
+it('uses one same-year asking comparison and never substitutes auction sales', async () => {
+  const { askComparison } = await import('./ListingSummary');
+  const now = Date.now();
+  const asked = { as_of: new Date(now).toISOString(), year_from: 2011, year_to: 2011, n: 52, p50: 8300, thin: false };
+  const row = { year: 2011, asking_price: 9850, position: { family: 'F-150', asked, sold: { ...asked, n: 24, p50: 32100 } } };
+  expect(askComparison(row as any, now)).toBe('$8,300 median · 52 asks');
+  expect(askComparison(row as any, now + 49 * 3600000)).toBeNull();
+  for (const other of [null, { ...asked, thin: true }, { ...asked, year_from: 2010 }, { ...asked, n: 9 }]) {
+    expect(askComparison({ ...row, position: { ...row.position, asked: other } } as any, now)).toBeNull();
+  }
 });
