@@ -505,4 +505,4 @@ DO $$ BEGIN ASSERT (SELECT price_kind='ask' AND price_amount=18000 FROM vehicle_
 DO $$ BEGIN ASSERT (SELECT price_kind='ask' AND price_amount=40000 FROM vehicle_price_facts(ARRAY['10000000-0000-0000-0000-000000000004'::uuid])), 'a record marked for sale keeps its ask'; END $$;
 SELECT 'ask_needs_offer_v1 checks passed' AS result;
 
-\ir test_ebay_same_item_price.sql
+\ir fixture_ebay_same_item_price.sql
