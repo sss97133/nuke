@@ -30,6 +30,7 @@ CREATE TABLE public.vehicle_nomenclature (
   confidence_score integer DEFAULT 50, source text DEFAULT 'user_input', created_by uuid,
   created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(),
   CONSTRAINT unique_vehicle_nomenclature UNIQUE (vehicle_id));
+-- guardrail-allow(center-key-fk): mv_family_sales.vehicle_id: stub of a materialized view; the test needs a sale whose vehicle row is gone
 CREATE TABLE public.mv_family_sales(vehicle_id uuid, brand text, family_key text, model text, year int, source text, usd bigint, sale_date date);
 
 \ir ../migrations/20261213171300_gm_truck_nomenclature_decode.sql
