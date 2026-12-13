@@ -327,6 +327,9 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let event_id: String
     let vehicle_id: String?
     let source: String
+    /// The finds reader only supplies a seller claim witnessed on this exact eBay ad.
+    let sellerType: String?
+    let observationID: UUID?
     let url: String?
     let seen_at: String
     var low_ask_until: String? = nil
@@ -357,7 +360,7 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let position: AskPosition?
 
     private enum CodingKeys: String, CodingKey {
-        case event_id, vehicle_id, source, url, seen_at, witnessed_at, live_until, low_ask_until, first_seen_at, listed_at, posted_at
+        case event_id, vehicle_id, source, seller_type, observation_id, url, seen_at, witnessed_at, live_until, low_ask_until, first_seen_at, listed_at, posted_at
         case year, make, model, title, ask, asking_price, price_kind
         case miles, mileage, listing_mileage, read_miles
         case odometer, condition, title_status, image, location, city, region, taste, in_band, position
@@ -369,6 +372,8 @@ struct AskRow: Decodable, Equatable, Identifiable {
         self.event_id = try c.decode(String.self, forKey: .event_id)
         self.vehicle_id = try? c.decodeIfPresent(String.self, forKey: .vehicle_id)
         self.source = (try? c.decode(String.self, forKey: .source)) ?? "classified"
+        self.sellerType = try? c.decodeIfPresent(String.self, forKey: .seller_type)
+        self.observationID = try? c.decodeIfPresent(UUID.self, forKey: .observation_id)
         self.url = try? c.decodeIfPresent(String.self, forKey: .url)
         self.listed_at = try? c.decodeIfPresent(String.self, forKey: .listed_at)
         self.posted_at = try? c.decodeIfPresent(String.self, forKey: .posted_at)
@@ -422,6 +427,14 @@ struct AskRow: Decodable, Equatable, Identifiable {
         if !structured.isEmpty { return structured }
         if let t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
         return "Classified listing"
+    }
+
+    /// The reader binds the claim to this ad and observation. Reject partial or
+    /// malformed responses, including links outside the reader's eBay item grammar.
+    var privateEbayAd: Bool {
+        guard source == "ebay_motors", sellerType == "private seller", observationID != nil,
+              let url, sourceLink != nil else { return false }
+        return url.wholeMatch(of: #/https://(www\.)?ebay\.com/itm/[0-9]+/#) != nil
     }
 
     var sourceLink: URL? {
@@ -552,7 +565,12 @@ struct AskBoard: Decodable, Equatable {
         self.new_since = try? c.decodeIfPresent(Int.self, forKey: .new_since)
     }
 
-    /// Optional keys are left out of the request when nil, so a board without the newer arguments still answers.
+    enum Selection {
+        case ordinary, leads, ebayPrivate
+        var rpc: String { self == .ordinary ? "classified_ask_board" : "classified_ask_finds" }
+    }
+
+    /// Omit the new keys on ordinary reads. Both finds reads span cabinets.
     private struct Params: Encodable {
         let p_hours: Int
         let p_lat: Double?
@@ -569,6 +587,8 @@ struct AskBoard: Decodable, Equatable {
         let p_new_since: String?
         /// card_dress_tiers.cabinet 1..5, or 0 for asks with no card_cohort row yet; nil (not sent) is every cabinet.
         let p_cabinet: Int?
+        let p_low_ask: Bool?
+        let p_ebay_private: Bool?
     }
 
     /// `lat`, `lng` and `radiusMiles` narrow the read to a place (the RPC's p_lat / p_lng / p_radius_mi); all
@@ -577,26 +597,26 @@ struct AskBoard: Decodable, Equatable {
     static func fetch(hours: Int = 72, tier: AskTier? = nil, band: Bool = false, sort: AskSort = .newest, limit: Int = 60, offset: Int = 0,
                       lat: Double? = nil, lng: Double? = nil, radiusMiles: Int? = nil,
                       regions: [String]? = nil, before: AskCursor? = nil, newSince: Date? = nil,
-                      cabinet: Int? = nil) async throws -> AskBoard {
-        try await SupabaseService.client
-            .rpc("classified_ask_board", params: Params(
-                p_hours: hours,
-                p_lat: lat,
-                p_lng: lng,
-                p_radius_mi: radiusMiles,
-                p_min_taste: band ? 60 : nil,
-                p_tier: tier?.rawValue,
-                p_sort: sort.rawValue,
-                p_limit: limit,
-                p_offset: before == nil ? offset : 0,
-                p_regions: regions.flatMap { $0.isEmpty ? nil : $0 },
-                p_before_listed_at: before?.listed_at,
-                p_before_id: before?.id,
-                p_new_since: newSince.map { ISO8601DateFormatter().string(from: $0) },
-                p_cabinet: cabinet
-            ))
-            .execute()
-            .value
+                      cabinet: Int? = nil, selection: Selection = .ordinary) async throws -> AskBoard {
+        let params = Params(
+            p_hours: hours,
+            p_lat: lat,
+            p_lng: lng,
+            p_radius_mi: radiusMiles,
+            p_min_taste: band ? 60 : nil,
+            p_tier: tier?.rawValue,
+            p_sort: sort.rawValue,
+            p_limit: limit,
+            p_offset: before == nil ? offset : 0,
+            p_regions: regions.flatMap { $0.isEmpty ? nil : $0 },
+            p_before_listed_at: before?.listed_at,
+            p_before_id: before?.id,
+            p_new_since: newSince.map { ISO8601DateFormatter().string(from: $0) },
+            p_cabinet: selection == .ordinary ? cabinet : nil,
+            p_low_ask: selection == .ordinary ? nil : selection == .leads,
+            p_ebay_private: selection == .ordinary ? nil : selection == .ebayPrivate
+        )
+        return try await SupabaseService.client.rpc(selection.rpc, params: params).execute().value
     }
 }
 
