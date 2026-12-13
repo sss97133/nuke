@@ -3,7 +3,11 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const fixture = vi.hoisted(() => ({ rows: [] as any[], sessions: [] as any[], citedIds: [] as string[], fetch: vi.fn(), queueStats: vi.fn(), requests: [] as any[] }));
+const fixture = vi.hoisted(() => ({
+  rows: [] as any[], sessions: [] as any[], citedIds: [] as string[], fetch: vi.fn(), requests: [] as any[],
+  session: null as { user: { id: string }; access_token: string } | null,
+  authEvent: vi.fn(), count: vi.fn(), add: vi.fn(), resume: vi.fn(),
+}));
 vi.mock('../../pages/vehicle-profile/hooks/useVehicleImageEvidence', async original => ({
   ...await original<typeof import('../../pages/vehicle-profile/hooks/useVehicleImageEvidence')>(),
   useVehicleImageEvidence: () => ({ data: { citedImages: fixture.citedIds.map(id => ({ image: { id }, citations: [] })) }, isPending: false, isError: false }),
@@ -21,13 +25,30 @@ vi.mock('../../lib/supabase', () => {
     return chain;
   };
   return { supabase: { from: query, rpc: (name: string) => name === 'get_vehicle_sessions' ? Promise.resolve({ data: fixture.sessions, error: null }) : query('rpc'), auth: {
-    getSession: async () => ({ data: { session: null } }),
-    onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+    getSession: async () => ({ data: { session: fixture.session } }),
+    onAuthStateChange: (listener: (...args: any[]) => void) => {
+      fixture.authEvent.mockImplementation(listener);
+      return { data: { subscription: { unsubscribe() {} } } };
+    },
   } } };
 });
-vi.mock('../../services/imageUploadService', () => ({ ImageUploadService: {} }));
 vi.mock('../../services/globalUploadStatusService', () => ({ globalUploadStatusService: {} }));
-vi.mock('../../services/uploadQueueService', () => ({ uploadQueueService: { getQueueStats: (...args: any[]) => fixture.queueStats(...args) } }));
+vi.mock('../../services/uploadQueueService', () => ({
+  GalleryUploadQueue: class {
+    controller = new AbortController();
+    signal = this.controller.signal;
+    ownerId: string;
+    vehicleId: string;
+    constructor(ownerId: string, vehicleId: string) {
+      this.ownerId = ownerId;
+      this.vehicleId = vehicleId;
+    }
+    pendingCount() { return fixture.count(this.ownerId, this.vehicleId); }
+    addFiles(files: File[]) { return fixture.add(this.ownerId, files); }
+    resume() { return fixture.resume(this.ownerId, this.signal); }
+    close() { this.controller.abort(); }
+  },
+}));
 vi.mock('../../services/imageDisplayPriority', () => ({ sortImagesByPriority: (rows: any[]) => rows }));
 vi.mock('../../services/imageSetService', () => ({ ImageSetService: {} }));
 vi.mock('../image/ImageLightbox', () => ({ default: ({ imageId, title, onNext, onPrev }: any) => <>
@@ -60,7 +81,11 @@ beforeEach(() => {
     options?.onLoadCoverage?.({ loaded: fixture.rows.length, total: fixture.rows.length });
     return fixture.rows;
   });
-  fixture.queueStats.mockReset().mockResolvedValue({ pending: 0, failed: 0 });
+  fixture.session = null;
+  fixture.authEvent.mockReset();
+  fixture.count.mockReset().mockResolvedValue(0);
+  fixture.add.mockReset().mockResolvedValue(undefined);
+  fixture.resume.mockReset();
   fixture.requests = [];
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   vi.stubGlobal('IntersectionObserver', class {
@@ -91,6 +116,59 @@ async function mount(props: Record<string, any> = {}) {
 
 // Each case renders 399 rows through 20 timer steps (about 0.6 s locally, near 5 s on loaded CI runners; one timed out on 2026-10-13).
 describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
+  it('closes the old login immediately and discards a late upload response on the same vehicle', async () => {
+    fixture.rows = photos(1);
+    fixture.session = { user: { id: 'a' }, access_token: 'fixture-a' };
+    fixture.count.mockImplementation(async id => id === 'a' ? 1 : 0);
+    let finish!: (value: unknown) => void;
+    fixture.resume.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    await mount({ viewerKey: 'a', galleryView: 'GRID' });
+    const resume = () => [...container.querySelectorAll('button')].find(button => /resume upload/i.test(button.textContent || ''));
+    expect(resume()).toBeDefined();
+    await act(async () => resume()!.click());
+    const [ownerId, signal] = fixture.resume.mock.calls[0];
+    expect(ownerId).toBe('a');
+    expect(signal.aborted).toBe(false);
+    fixture.session = { user: { id: 'b' }, access_token: 'fixture-b' };
+    await act(async () => {
+      fixture.authEvent('SIGNED_IN', fixture.session);
+      expect(signal.aborted).toBe(true);
+      root.render(<ImageGallery vehicleId="vehicle-fixture" viewerKey="b" showUpload={false} galleryView="GRID" />);
+    });
+    await act(async () => finish({ errors: ['private refusal'], notes: [], imageIds: [], duplicates: 0 }));
+    expect(fixture.count).toHaveBeenLastCalledWith('b', 'vehicle-fixture');
+    expect(resume()).toBeUndefined();
+    expect(container.textContent).not.toMatch(/private refusal|upload failed|uploading images/i);
+    expect(fixture.resume).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the first photo recoverable in an empty gallery and reports a failed save', async () => {
+    fixture.rows = [];
+    fixture.session = { user: { id: 'a' }, access_token: 'fixture-a' };
+    fixture.count.mockResolvedValue(1);
+    fixture.add.mockRejectedValueOnce(new Error('quota'));
+    await mount({ viewerKey: 'a' });
+    const input = container.querySelector<HTMLInputElement>('input[type=file]')!;
+    const selected = new File(['synthetic'], 'title.png', { type: 'image/png' });
+    Object.defineProperty(input, 'files', { value: [selected] });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(fixture.add).toHaveBeenCalledWith('a', [selected]);
+    expect(fixture.resume).not.toHaveBeenCalled();
+    expect(container.textContent).toMatch(/not saved/i);
+    expect(container.textContent).toMatch(/resume upload \(1 file\)/i);
+  });
+
+  it('does not delay gallery reads for a private count or show it after sign-out', async () => {
+    fixture.rows = photos(1);
+    fixture.session = { user: { id: 'a' }, access_token: 'fixture-a' };
+    let finish!: (count: number) => void;
+    fixture.count.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    await mount({ viewerKey: 'a' });
+    expect(galleryPhotos()).toHaveLength(1);
+    await act(async () => { fixture.authEvent('SIGNED_OUT', null); finish(7); });
+    expect(container.textContent).not.toMatch(/resume upload|7 files/i);
+  });
+
   it('opens an analysis count into the same deduplicated photos and lightbox collection', async () => {
     fixture.rows = photos(4).map((row, index) => ({ ...row,
       ai_classification: index < 2 ? { image_type: 'vehicle_exterior' } : null,
@@ -264,8 +342,8 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
   });
 
   it.each(['FULL', 'INFO'])('pages all399 in %s when its nested column scrolls, with the sentinel after the photos', async (galleryView) => {
-    let finishQueueRead!: (value: unknown) => void;
-    fixture.queueStats.mockReturnValue(new Promise(resolve => { finishQueueRead = resolve; }));
+    let finishImageRead!: (value: unknown) => void;
+    fixture.fetch.mockReturnValueOnce(new Promise(resolve => { finishImageRead = resolve; }));
     container.style.overflowY = 'auto';
     container.style.height = '300px';
     const roots: (Element | Document | null)[] = [];
@@ -291,10 +369,11 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
       unobserve() { this.disconnect(); }
     });
     await mount({ galleryView });
-    // In production the queue read finishes after image state is populated.
-    // The observer must attach when loading finally removes the placeholder.
+    // The observer must attach when the delayed image read removes the placeholder.
+    // A signed-out gallery no longer reads a private queue as part of loading.
     expect(galleryPhotos()).toHaveLength(0);
-    await act(async () => { finishQueueRead({ pending: 0, failed: 0 }); });
+    expect(fixture.count).not.toHaveBeenCalled();
+    await act(async () => { finishImageRead(fixture.rows); });
     const firstCount = galleryPhotos().length;
     expect(firstCount).toBeGreaterThan(0);
     expect(firstCount).toBeLessThan(399);
