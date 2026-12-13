@@ -33,7 +33,19 @@ struct PaceSeries: Equatable {
         let paceUsd: Double?
         var id: String { day }
     }
+    struct Sample: Decodable, Equatable {
+        struct House: Decodable, Equatable {
+            let house: String
+            let recent, base: Int
+        }
+        let from, through, baseFrom: String
+        let allSources: Int
+        let byHouse: [House]
+    }
+
     struct Range: Equatable {
+        let n30Start, n30End: Double?
+        let sample: Sample?
         let start: String
         let end: String
         let paceNStart: Double?, paceNEnd: Double?
@@ -77,7 +89,14 @@ struct PaceSeries: Equatable {
         let rr = v["ranges"] as? [String: Any] ?? [:]
         for key in MarketRange.allCases {
             guard let r = rr[key.rawValue] as? [String: Any], let start = str(r["start"]) else { continue }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let sample = (r["sample"] as? [String: Any])
+                .flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+                .flatMap { try? decoder.decode(Sample.self, from: $0) }
             ranges[key] = Range(
+                n30Start: num(r["n30_start"]), n30End: num(r["n30_end"]),
+                sample: sample?.through == str(r["end"]) ? sample : nil,
                 start: start, end: str(r["end"]) ?? start,
                 paceNStart: num(r["pace_n_start"]), paceNEnd: num(r["pace_n_end"]),
                 paceUsdStart: num(r["pace_usd_start"]), paceUsdEnd: num(r["pace_usd_end"]),
@@ -187,6 +206,14 @@ enum MarketLineText {
         let sub = r.map { "\(range.label) · \(s.windowDays)-day average to \(day($0.end))" } ?? ""
         return Face(value: pace(latest, measure), lead: lead, sub: sub)
     }
+    static func sampleLabel(_ r: PaceSeries.Range, days: Int) -> String? {
+        guard let n = r.n30End else { return nil }
+        if let sample = r.sample {
+            return "\(grouped(n)) of \(grouped(Double(sample.allSources))) priced sales · \(days) days"
+        }
+        return "\(grouped(n)) measured sales · \(days) days"
+    }
+
     static func foot(_ s: PaceSeries) -> String {
         var t = s.houses.isEmpty ? "" : "measured at \(s.houses.joined(separator: ", "))"
         if let from = s.settlingFrom { t += " · settling from \(day(from))" }
@@ -247,6 +274,7 @@ struct MarketLineView: View {
     @State private var failed = false
     @State private var measure: PaceMeasure = .sales
     @State private var pin: Int?
+    @State private var expanded = false
 
     private static let lineHeight: CGFloat = 96
     private static let volumeHeight: CGFloat = 24
@@ -261,6 +289,16 @@ struct MarketLineView: View {
                 face(pts: pts, r: r)
                 Spacer(minLength: 4)
                 pills(PaceMeasure.allCases, selection: $measure, label: \.label, id: "market-line.measure")
+            }
+            if let series, let r, let label = MarketLineText.sampleLabel(r, days: series.windowDays) {
+                DisclosureGroup(isExpanded: $expanded) {
+                    sampleDetail(r, days: series.windowDays)
+                } label: {
+                    Text(label).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 44, alignment: .leading)
+                }
+                .font(.caption.monospacedDigit())
+                .accessibilityIdentifier("market-line.sample")
             }
             plot(pts)
             HStack {
@@ -283,10 +321,10 @@ struct MarketLineView: View {
         .padding(.horizontal, 4)
         .task(id: scopeKey) {
             let key = scopeKey
+            series = nil
             failed = false
             let read = await MarketPaceReader.read(brand: brand, familyKey: familyKey)
             guard key == scopeKey, !Task.isCancelled else { return }
-            // Keep the last line on screen while the next scope reads, so the chart does not jump.
             if let read { series = read } else { failed = true }
         }
         .onChange(of: range) { _, _ in pin = nil }
@@ -294,6 +332,38 @@ struct MarketLineView: View {
         .onChange(of: scopeKey) { _, _ in pin = nil }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("market-line")
+    }
+
+    @ViewBuilder
+    private func sampleDetail(_ r: PaceSeries.Range, days: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Latest \(days)-day average through \(MarketLineText.day(r.end, withYear: true))")
+            if let sample = r.sample {
+                Text("Measured auction houses out of dated, priced vehicle records on this Nuke market chart. Total market share unknown.")
+                    .foregroundStyle(.secondary)
+                if range != .all, let base = r.n30Start {
+                    Text("Compared with \(MarketLineText.grouped(base)) measured sales in the \(days) days through \(MarketLineText.day(r.start, withYear: true))")
+                }
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                    GridRow {
+                        Text("House")
+                        if range != .all { Text("Earlier").gridColumnAlignment(.trailing) }
+                        Text("Latest").gridColumnAlignment(.trailing)
+                    }.foregroundStyle(.secondary)
+                    ForEach(sample.byHouse, id: \.house) { row in
+                        GridRow {
+                            Text(row.house)
+                            if range != .all { Text(row.base.formatted()) }
+                            Text(row.recent.formatted())
+                        }
+                    }
+                }
+            } else {
+                Text("Wider sample unavailable").foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var footText: String {
@@ -313,7 +383,7 @@ struct MarketLineView: View {
                 .font(.title3.weight(.semibold).monospacedDigit())
             HStack(spacing: 4) {
                 if let lead = f?.lead { Text(lead).fontWeight(.semibold) }
-                if let sub = f?.sub, !sub.isEmpty { Text(sub).foregroundStyle(.secondary) }
+                if let sub = f?.sub, !sub.isEmpty { Text(sub).foregroundStyle(.secondary).lineLimit(3) }
             }
             .font(.caption.monospacedDigit())
         }

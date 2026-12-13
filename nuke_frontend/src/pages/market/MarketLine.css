@@ -94,3 +94,17 @@
 @media (prefers-reduced-motion: reduce) {
   .market-line__seg button { transition: none; }
 }
+.market-line__sample {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.market-line__sample summary { width: fit-content; cursor: pointer; font-weight: 500; padding: 4px 0; }
+.market-line__sample summary:focus-visible { outline: 2px solid var(--accent); }
+.market-line__sample div { color: var(--text-secondary); }
+.market-line__sample table { margin: 6px 0 12px; width: min(100%, 400px); border-collapse: collapse; }
+.market-line__sample :is(td, th) { padding: 3px 0; text-align: right; border-bottom: 1px solid var(--border); }
+.market-line__sample th:first-child { text-align: left; font-weight: 500; }
+@media (pointer: coarse) {
+  .market-line__sample summary { box-sizing: border-box; min-height: 44px; padding: 12px 0; }
+}
