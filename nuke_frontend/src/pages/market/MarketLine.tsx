@@ -125,19 +125,47 @@ const dayLabel = (d: string, withYear = false) => {
   return t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
 };
 
-function PaceContext({ r, range, days }: { r: PaceRange; range: MarketRange; days: number }) {
+// Net counts in the two measured windows. Never explain dollars with sale counts.
+export function houseMovement(r: PaceRange, range: MarketRange, measure: PaceMeasure): string | null {
+  const { sample, n30Start: base, n30End: recent } = r;
+  if (range === 'all' || measure !== 'sales' || !r.enough || !sample || base == null || recent == null ||
+      !Number.isSafeInteger(base) || !Number.isSafeInteger(recent) || base <= 0 || recent <= 0 ||
+      base === recent || sample.allSources < recent || sample.byHouse.length < 2) return null;
+  let before = 0, after = 0;
+  const houses = new Set<string>();
+  for (const h of sample.byHouse) {
+    if (!h.house.trim() || houses.has(h.house) || h.base < 0 || h.recent < 0) return null;
+    houses.add(h.house);
+    before += h.base;
+    after += h.recent;
+  }
+  if (before !== base || after !== recent) return null;
+  const net = recent - base;
+  const rows = sample.byHouse.map(h => ({ house: h.house, delta: h.recent - h.base }))
+    .sort((a, b) => Math.sign(net) * (b.delta - a.delta));
+  const top = rows[0];
+  if (top.delta === rows[1].delta) return null;
+  const signed = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US');
+  return `${top.house} ${signed(top.delta)} · Other houses ${signed(net - top.delta)}`;
+}
+
+function PaceContext({ r, range, days, measure }: { r: PaceRange; range: MarketRange; days: number; measure: PaceMeasure }) {
   if (r.n30End == null) return null;
   const { sample } = r;
+  const mix = houseMovement(r, range, measure);
   const compare = range !== 'all' && r.n30Start != null;
   return (
     <details className="market-line__sample">
       <summary>{r.n30End.toLocaleString('en-US')} {sample
         ? `of ${sample.allSources.toLocaleString('en-US')} priced sales`
-        : 'measured sales'} · {days} days</summary>
+        : 'measured sales'} · {days} days
+        {mix && <span className="market-line__mix">{mix}</span>}
+      </summary>
       <strong>Latest {days}-day average through {dayLabel(r.end, true)}</strong>
       {sample ? <>
         <div>Measured auction houses out of dated, priced vehicle records on this Nuke market chart. Total market share unknown.</div>
         {compare && <div>Compared with {r.n30Start!.toLocaleString('en-US')} measured sales in the {days} days through {dayLabel(r.start, true)}</div>}
+        {mix && <div>Change in recorded sales against the earlier window. A zero can mean missing coverage.</div>}
         <table aria-label="Measured sales by house">
           <thead><tr><th>House</th>{compare && <th>Earlier</th>}<th>Latest</th></tr></thead>
           <tbody>{sample.byHouse.map((h) => <tr key={h.house}>
@@ -262,7 +290,7 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
           </div>
         </div>
       </div>
-      {r && data && <PaceContext r={r} range={range} days={data.windowDays} />}
+      {r && data && <PaceContext r={r} range={range} days={data.windowDays} measure={measure} />}
       <div ref={boxRef} className="market-line__plot" tabIndex={0} role="img"
         aria-label={`${scopeLabel}: ${paceText(latest, measure)}${change != null && r?.enough ? `, ${changeText(change)} over ${range.toUpperCase()}` : ''}. Arrow keys read each day.`}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
