@@ -94,6 +94,42 @@ export function personalLibraryStoragePath(userId, scriptSlug, filename) {
   return `users/${userId}/${scriptSlug}/${filename}`;
 }
 
+// A duplicate path is a storage result, not a byte receipt. Only compare
+// the account's exact object, and only on a collision. Distinct content
+// can use a separate immutable key. Never replace the earlier file.
+export async function uploadLibraryBytes(bucket, path, bytes, mimeType, { allowAlternate = true } = {}) {
+  if (!Buffer.isBuffer(bytes) || bytes.length === 0 ||
+      !/^users\/[a-zA-Z0-9-]+\/(?:iphoto-intake|photo-sync)\/[^/\\\0]+$/.test(path) ||
+      ['.', '..'].includes(path.split('/').at(-1))) {
+    return { ok: false, err: 'invalid_library_source' };
+  }
+  const contentSha256 = createHash('sha256').update(bytes).digest('hex');
+  const cut = path.lastIndexOf('/') + 1;
+  const paths = [path];
+  if (allowAlternate) paths.push(path.slice(0, cut) + contentSha256 + '/' + path.slice(cut));
+  try {
+    for (const storagePath of paths) {
+      const result = await bucket.upload(storagePath, bytes, { contentType: mimeType, upsert: false });
+      if (!result?.error) {
+        if (result?.data?.path !== storagePath) return { ok: false, err: 'unexpected_library_object' };
+        return { ok: true, storagePath, contentSha256 };
+      }
+      const error = result.error;
+      if (Number(error.statusCode ?? error.status) !== 409 &&
+          !/already exists/i.test(error.message ?? '') && error.error !== 'Duplicate') {
+        return { ok: false, err: error.message || 'library_upload_failed' };
+      }
+      const existing = await bucket.download(storagePath);
+      if (existing?.error || !existing?.data) return { ok: false, err: 'library_object_unconfirmed' };
+      const stored = Buffer.from(await existing.data.arrayBuffer());
+      if (bytes.equals(stored)) return { ok: true, storagePath, contentSha256 };
+    }
+    return { ok: false, err: 'library_object_conflict' };
+  } catch {
+    return { ok: false, err: 'library_transfer_interrupted' };
+  }
+}
+
 // Recheck the dependencies of an already admitted reviewed filing. This does
 // not authorize a new filing or turn inferred visual correspondence into ownership.
 export function reviewedFilingCurrent({ row, audit, proof, classification, anchors, vehicle, sourceId }) {

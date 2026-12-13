@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildIdentityFirstPayload, personalLibraryStoragePath, ingestReviewedRenditions, reconcileReviewedRenditions, reviewedFilingCurrent } from './ingest-image-identity-payload.mjs';
+import { uploadLibraryBytes, buildIdentityFirstPayload, personalLibraryStoragePath, ingestReviewedRenditions, reconcileReviewedRenditions, reviewedFilingCurrent } from './ingest-image-identity-payload.mjs';
 import { createHash } from 'node:crypto';
 
 function base(overrides = {}) {
@@ -251,4 +251,78 @@ test('withdrawal, foreign anchors, changed classification, deleted vehicle and u
     const f = filingFixture(); mutate(f);
     assert.equal(reviewedFilingCurrent(f), false);
   }
+});
+
+const libraryPath = 'users/u1/iphoto-intake/IMG_0001.jpg';
+const libraryPhoto = Buffer.from('new-image');
+const libraryDigest = createHash('sha256').update(libraryPhoto).digest('hex');
+const digestPath = 'users/u1/iphoto-intake/' + libraryDigest + '/IMG_0001.jpg';
+function objectStore() {
+  const calls = [], files = new Map();
+  return { calls, files,
+    async upload(path, bytes, params) {
+      calls.push(['upload', path, params.upsert]);
+      if (files.has(path)) return { error: { statusCode: '409', message: 'The resource already exists' } };
+      files.set(path, bytes);
+      return { data: { path } };
+    },
+    async download(path) {
+      calls.push(['read', path]);
+      return { data: new Blob([files.get(path)]) };
+    }
+  };
+}
+
+test('library storage only reads on collision and retries the same bytes idempotently', async () => {
+  for (const lane of ['iphoto-intake', 'photo-sync']) {
+    const store = objectStore(), path = libraryPath.replace('iphoto-intake', lane);
+    const send = () => uploadLibraryBytes(store, path, libraryPhoto, 'image/jpeg');
+    const ack = { ok: true, storagePath: path, contentSha256: libraryDigest };
+    assert.deepEqual(await send(), ack);
+    assert.deepEqual(store.calls, [['upload', path, false]]);
+    assert.deepEqual(await send(), ack);
+    assert.deepEqual(store.calls.slice(1), [['upload', path, false], ['read', path]]);
+    assert.equal(store.files.size, 1);
+  }
+});
+
+test('same name and byte count can require a second immutable path', async () => {
+  const store = objectStore(), previous = Buffer.from('old-image');
+  store.files.set(libraryPath, previous);
+  const send = opts => uploadLibraryBytes(store, libraryPath, libraryPhoto, 'image/jpeg', opts);
+  assert.deepEqual(await send({ allowAlternate: false }), { ok: false, err: 'library_object_conflict' });
+  assert.equal(store.files.size, 1);
+  const ack = await send();
+  assert.deepEqual(ack, { ok: true, storagePath: digestPath, contentSha256: libraryDigest });
+  assert.deepEqual(await send(), ack);
+  assert.deepEqual(store.files.get(libraryPath), previous);
+  assert.deepEqual(store.files.get(ack.storagePath), libraryPhoto);
+  assert.equal(store.files.size, 2);
+  assert.ok(store.calls.every(([op, , overwrite]) => op !== 'upload' || overwrite === false));
+  store.files.set(digestPath, previous);
+  assert.deepEqual(await send(), { ok: false, err: 'library_object_conflict' });
+});
+
+test('library does not admit a failed upload, unverifiable conflict or unexpected response', async () => {
+  const store = objectStore();
+  const send = () => uploadLibraryBytes(store, libraryPath, libraryPhoto, 'image/jpeg');
+  store.upload = async () => ({ error: { message: 'denied', status: 403 } });
+  assert.equal((await send()).ok, false);
+  assert.equal(store.calls.length, 0);
+  store.upload = async () => ({ data: { path: libraryPath + 'wrong' } });
+  assert.equal((await send()).ok, false);
+  store.upload = async () => ({ error: { message: 'already exists' } });
+  store.download = async () => ({ error: { message: 'read failed' } });
+  assert.equal((await send()).ok, false);
+  store.download = async () => { throw new Error('dropped'); };
+  assert.equal((await send()).ok, false);
+});
+
+test('refuse empty bytes and paths outside a single owner and filename before calling Storage', async () => {
+  const store = objectStore();
+  for (const path of ['users/u1/iphoto-intake/../a.jpg','users/u1/photo-sync/..','users/u1/other/a.jpg']) {
+    assert.equal((await uploadLibraryBytes(store, path, libraryPhoto, 'image/jpeg')).ok, false);
+  }
+  assert.equal((await uploadLibraryBytes(store, libraryPath, Buffer.alloc(0), 'image/jpeg')).ok, false);
+  assert.deepEqual(store.calls, []);
 });
