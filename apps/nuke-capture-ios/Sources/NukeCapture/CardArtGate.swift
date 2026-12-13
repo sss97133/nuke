@@ -125,7 +125,7 @@ enum CardArtGate {
     /// often supplies a 470x318 server crop. Only replace known resize keys
     /// on the actual CDN. A signature, unknown query or different host is
     /// never evidence of another accessible version of the photo.
-    static func photoURL(_ raw: String?) -> URL? {
+    static func photoURL(_ raw: String?, width requestWidth: Int = requestWidth) -> URL? {
         guard let raw, !raw.isEmpty else { return nil }
         if var parts = URLComponents(string: raw), let host = parts.host?.lowercased(),
            let query = parts.queryItems, !query.isEmpty {

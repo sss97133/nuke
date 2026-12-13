@@ -57,6 +57,29 @@ enum TradingCardFixtures {
 
     static func car(_ key: String) -> Car { cars.first { $0.key == key } ?? cars[0] }
 
+    /// The fixture car in another state of its own lot, for the states no open BaT lot covers: "no_reserve", "unknown"
+    /// (a refresh omitted the lot) and "last_hour" (the bid is stamped with its age). Only the lot's clock and status
+    /// change; the car, venue, price and link stay the captured row's. Any other word is the car as it is. A
+    /// classified is not made here by relabelling an auction row: that case needs a captured classified reader row.
+    static func print(_ car: Car, as state: String) -> TradingCardPrint {
+        let o = car.print.item
+        var item = ExploreFeedItem(id: o.id, kind: .live, title: o.title, image: o.image, amount: o.amount,
+                                   amountLabel: o.amountLabel,
+                                   endsAt: state == "last_hour" ? Date().addingTimeInterval(25 * 60) : o.endsAt,
+                                   source: o.source, location: o.location, facts: o.facts,
+                                   seen: o.seen, vehicleId: o.vehicleId, year: o.year, make: o.make, model: o.model,
+                                   link: o.link, listingTitle: o.listingTitle)
+        switch state {
+        case "no_reserve": item.noReserve = true
+        case "unknown":
+            item.liveStatusUnavailable = true
+            item.recordUpdatedAt = Date().addingTimeInterval(-12 * 60)
+        case "last_hour": item.recordUpdatedAt = Date().addingTimeInterval(-3 * 60)
+        default: item.noReserve = o.noReserve
+        }
+        return TradingCardPrint(item: item, face: car.print.face, foil: car.print.foil, rail: car.print.rail)
+    }
+
     static let sets: [CardFoilSet] = (try? JSONDecoder().decode([CardFoilSet].self, from: Data(setsJSON.utf8))) ?? []
     static let tiers: [CardFoilParallel] =
         (try? JSONDecoder().decode([CardFoilParallel].self, from: Data(tiersJSON.utf8))) ?? []

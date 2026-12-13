@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../supabase', () => ({ supabase: { rpc: vi.fn() } }));
 
-import { mergeSuggestResults, suggestRowsToResults } from './searchSuggest';
+import { makeStatsFromSuggestRows, mergeSuggestResults, suggestRowsToResults } from './searchSuggest';
 
 const rows = [
   { category: 'make', label: 'Chevrolet', value: 'Chevrolet', count: 215016 },
@@ -50,5 +50,27 @@ describe('mergeSuggestResults', () => {
     ];
     expect(mergeSuggestResults(sug, rest).map((r) => r.id)).toEqual([sug[0].id, sug[1].id, 'v1']);
     expect(mergeSuggestResults(sug, rest, 2)).toHaveLength(2);
+  });
+});
+
+describe('makeStatsFromSuggestRows', () => {
+  const porsche = [
+    { category: 'make', label: 'Porsche', value: 'Porsche', count: 69980 },
+    { category: 'model', label: 'Porsche 911', value: 'Porsche\t911', count: 19070 },
+    { category: 'model', label: 'Porsche 911 Carrera', value: 'Porsche\t911\t911 Carrera', count: 4308 },
+    { category: 'model', label: 'Other Porsche Thing', value: 'Other\tPorsche Thing', count: 9 },
+  ];
+
+  it('reads the make count and its families from the fold', () => {
+    const stats = makeStatsFromSuggestRows('porsche', porsche);
+    expect(stats?.make).toBe('Porsche');
+    expect(stats?.total).toBe(69980);
+    expect(stats?.topModels.map((m) => [m.model, m.count])).toEqual([['911', 19070], ['911 Carrera', 4308]]);
+    const url = new URLSearchParams(String(stats?.topModels[1].url).replace(/^\/\?/, ''));
+    expect([url.get('make'), url.get('family'), url.get('model')]).toEqual(['Porsche', '911', '911 Carrera']);
+  });
+
+  it('is null when the text is not a canonical make', () => {
+    expect(makeStatsFromSuggestRows('Chevelle', porsche)).toBeNull();
   });
 });

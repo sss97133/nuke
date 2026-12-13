@@ -1780,6 +1780,21 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
 
     const needsReview = gateResult.action === "flag_for_review";
 
+    // A held Facebook listing whose title the title reader calls a parts advert, and that no vehicle holds, mints no
+    // vehicle (the same rule as resolve_marketplace_listing_vehicle's mint guard). A failed read lets the listing through.
+    const heldFacebookId = platform === "facebook_marketplace" ? listingUrl?.match(/\/marketplace\/item\/(\d+)/)?.[1] ?? null : null;
+    if (heldFacebookId) {
+      const { data: held } = await supabaseAdmin.from("marketplace_listings")
+        .select("title, vehicle_id").eq("facebook_id", heldFacebookId).maybeSingle();
+      if (held?.title && !held.vehicle_id) {
+        const identity = await supabaseAdmin.rpc("marketplace_title_identity", { p_title: held.title });
+        if (identity.error) console.error("marketplace_title_identity error (listing let through):", identity.error.message);
+        else if (Array.isArray(identity.data) && identity.data[0]?.part_ad === true) {
+          return { status: "rejected", reason: "quality_gate_reject: parts advert by listing title", source: platform, external_id: externalId };
+        }
+      }
+    }
+
     // Match or create vehicle with ALL available enrichment data
     const match = await matchOrCreateVehicle({
       ...parsed,

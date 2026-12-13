@@ -16,6 +16,7 @@ final class BrowseCardArtTests: XCTestCase {
         let wanted = URL(string: bat + "?w=1080")
         XCTAssertEqual(CardArtGate.photoURL(bat + "?w=470&h=318&crop=1"), wanted)
         XCTAssertEqual(CardArtGate.photoURL(bat), wanted)
+        XCTAssertEqual(CardArtGate.photoURL(bat + "?w=470&h=318&crop=1", width: 600), URL(string: bat + "?w=600"))
         XCTAssertEqual(CardArtGate.photoURL(bat + "?w=320"), wanted)
         for url in [
             bat + "?w=470&signature=private",

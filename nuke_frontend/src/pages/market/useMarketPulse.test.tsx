@@ -244,6 +244,28 @@ describe('every house on one board', () => {
     expect(b.housesFailed).toBe(true);
     expect(b.houses).toEqual([]);
   });
+  it('retains the available houses without assigning a BaT clock or comparison when BaT times out', async () => {
+    fixture.rpc.mockImplementation(async (name: string) => {
+      if (name === 'market_pulse_live') throw new Error('timeout');
+      if (name === 'fx_usd_rate') return { data: [{ rate: 1.25, rate_date: '2026-10-10' }] };
+      return { data: { auctions: [cc, ['early', ...cc.slice(1, 5), '2026-10-17T00:00:00Z', ...cc.slice(6)]],
+        houses: [{ house: 'collecting-cars', lots: 2, read_at: '2026-10-10T00:00:00Z', on_board: true }] } };
+    });
+    const b = await fetchBoard();
+    expect(b).toMatchObject({ batFailed: true, housesFailed: false, syncedAt: null, sameHour: null,
+      weekAgo: null, thresholds: null, curve: null, backtest: null });
+    expect(b.houses.map(h => h.house)).toEqual(['collecting-cars']);
+    expect(b.auctions.map(a => [a.id, a.currency, a.fx?.rate])).toEqual([['early', 'GBP', 1.25], ['cc-1', 'GBP', 1.25]]);
+  });
+  it('surfaces an unavailable board when BaT fails without usable alternative inventory', async () => {
+    for (const data of [null, {}, { auctions: [] }]) {
+      fixture.rpc.mockImplementation(async (name: string) => name === 'market_pulse_live'
+        ? { error: new Error('unavailable') } : { data });
+      await expect(fetchBoard()).rejects.toThrow('unavailable');
+    }
+    fixture.rpc.mockResolvedValue({ data: null, error: null });
+    await expect(fetchBoard()).rejects.toThrow('Missing Bring a Trailer board');
+  });
   it('adds only dollars without a rate: a foreign bid with no published rate is never a dollar amount, and is its own range', () => {
     expect(usdBid({ currentBid: 100, currency: 'USD' })).toBe(100);
     expect(usdBid({ currentBid: 100, currency: 'GBP' })).toBeNull();
