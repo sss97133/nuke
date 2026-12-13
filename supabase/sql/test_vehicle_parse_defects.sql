@@ -10,7 +10,7 @@ DO $roles$ BEGIN
 END $roles$;
 CREATE TABLE public.vehicles (id serial PRIMARY KEY, year integer, make text, model text, vin text, sale_price numeric,
   discovery_url text, listing_url text, platform_url text, bat_auction_url text, listing_kind text DEFAULT 'vehicle',
-  is_public boolean DEFAULT true, deleted_at timestamptz, merged_into_vehicle_id integer);
+  is_public boolean DEFAULT true, deleted_at timestamptz, merged_into_vehicle_id integer REFERENCES public.vehicles(id));
 CREATE SCHEMA cron;
 CREATE TABLE cron.job (jobid serial, jobname text, schedule text, command text);
 CREATE FUNCTION cron.schedule(p_name text, p_schedule text, p_command text) RETURNS bigint LANGUAGE sql AS $$
