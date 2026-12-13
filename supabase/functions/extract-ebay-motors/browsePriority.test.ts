@@ -1,11 +1,15 @@
 // Synthetic rows. Only the transport is stubbed. No marketplace, writer or production DB access.
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import { ItemGone } from "./browseApi.ts";
-import { type Cand, privateVintage, repeatSlot, sweep, type SweepOptions } from "./browseSweep.ts";
+import { buildPlan, chunkFilter, pageUrl } from "./browseBulk.ts";
+import { type Cand, privatePage, privateVintage, repeatSlot, sweep, type SweepOptions } from "./browseSweep.ts";
 
 const now = Date.parse("2026-12-13T14:00:00Z");
 const at = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
 const key = "123456789012", url = "https://www.ebay.com/itm/" + key, id = "v1|" + key + "|0";
+const turn = Math.floor(now / 900000);
+const page = { id: "page", fetched_at: at(-36), success: true, fetch_method: "ebay_browse_search_page",
+  chunk: { y: "1972", fsb: "Private Seller" }, keys: [key] };
 const board = {
   vehicle_id: "07784800-0000-4000-8000-000000000001", event_id: "event", observation_id: "observation",
   year: 1972, seen_at: at(-200), witnessed_at: at(-36), live_until: at(150), ends_at: null, url,
@@ -41,7 +45,7 @@ Deno.test("only the last same-capture dealer repeat can move, after fresh and ur
   }
 });
 
-type Overrides = { auction?: boolean; asks?: unknown[]; events?: unknown[]; links?: unknown[]; snapshots?: unknown[]; fail?: number };
+type Overrides = { pages?: unknown[]; auction?: boolean; asks?: unknown[]; events?: unknown[]; links?: unknown[]; snapshots?: unknown[]; fail?: number };
 function db(o: Overrides = {}) {
   const calls: any[] = [];
   const rows = Array.from({ length: 40 }, (_, i) => ({
@@ -61,6 +65,7 @@ function db(o: Overrides = {}) {
           calls.push({ table, columns, limit, filters, signal });
           if (o.fail === calls.length) return resolve({ error: { message: "timeout" } });
           const data = table === "classified_asks_live" ? o.asks ?? [board]
+            : filters["eq.listing_url"] ? o.pages ?? [page]
             : table === "listing_page_snapshots" ? o.snapshots ?? []
             : filters["in.vehicle_id"] ? o.events ?? [event] : o.links ?? [event];
           return resolve({ data: data.slice(0, limit) });
@@ -79,26 +84,77 @@ function db(o: Overrides = {}) {
   return { sb, calls };
 }
 
-Deno.test("one bounded board seek, unique vehicle and item links, both successful URL aliases", async () => {
-  for (const [turn, start, end] of [[29, "0740", "077f"], [1023, "ffc0", "ffff"], [1024, "0000", "003f"]] as const) {
-    const { sb, calls } = db();
-    assertEquals((await privateVintage(sb, [], now, turn))?.key, key);
-    assertEquals(calls.map(c => c.limit), [16, 17, 2, 1]);
-    assert(calls.every(c => c.signal === calls[0].signal));
-    assertEquals(calls[0].filters["gte.vehicle_id"], start + "0000-0000-0000-0000-000000000000");
-    assertEquals(calls[0].filters["lte.vehicle_id"], end + "ffff-ffff-ffff-ffff-ffffffffffff");
-    assertEquals(calls[0].filters["gte.witnessed_at"], at(-72));
-    assertEquals(calls[0].filters["gt.live_until"], at(1));
-    assertEquals(calls[1].filters["in.vehicle_id"], [board.vehicle_id]);
-    assertEquals(calls[2].filters["eq.source_listing_id"], key);
-    assertEquals(calls[3].filters["eq.success"], true);
-    assertEquals(calls[3].filters["in.listing_url"], [url, url.replace("www.", "")]);
+Deno.test("private page seek matches bulk storage and cycles the three vintage tiers in priority order", () => {
+  const turns = Array.from({ length: 204 }, (_, i) => privatePage(i));
+  assertEquals(turns.slice(0, 6).map(p => p.year), [1964, 1974, 1965, 1930, 1966, 1975]);
+  assertEquals(new Set(turns.map(p => p.year)).size, 62);
+  for (const { year, url } of turns) {
+    const years = new Map([[String(year), 20]]);
+    const plan = buildPlan(20, "Model Year", years, "For Sale By", years, []);
+    assertEquals(url, pageUrl(chunkFilter(plan, plan.chunks[0]), 0));
   }
+});
+
+Deno.test("one seller-free page projection, both item URL forms and unique bidirectional links", async () => {
+  const { sb, calls } = db();
+  assertEquals((await privateVintage(sb, [], now, turn))?.key, key);
+  assertEquals(calls.map(c => c.limit), [1, 3, 2, 1, 2]);
+  assert(calls.every(c => c.signal === calls[0].signal));
+  assertEquals(calls[0].filters["eq.listing_url"], privatePage(turn).url);
+  assertEquals(calls[0].filters["order.fetched_at"], { ascending: false });
+  assertEquals(calls[0].columns, "id,fetched_at,fetch_method,success,chunk:metadata->chunk,keys:metadata->item_keys");
+  assertEquals(calls[1].filters["eq.success"], true);
+  assertEquals(calls[1].filters["in.listing_url"], [url, url.replace("www.", "")]);
+  assertEquals(calls[2].filters["in.source_listing_id"], [key]);
+  assertEquals(calls[3].filters["in.vehicle_id"], [board.vehicle_id]);
+  assertEquals(calls[4].filters["in.vehicle_id"], [board.vehicle_id]);
+});
+
+Deno.test("a stale, wrong, malformed or missing search page cannot seed reads", async () => {
+  for (const patch of [
+    { fetched_at: at(-73) }, { fetched_at: at(1) }, { fetched_at: "unknown" }, { id: "" }, { success: false },
+    { fetch_method: "ebay_browse_getItem" }, { chunk: { ...page.chunk, fsb: "Dealer" } }, { chunk: { ...page.chunk, y: "1973" } },
+    { keys: [] }, { keys: ["bad", key] }, { keys: Array(201).fill(key) }, { keys: null },
+  ]) {
+    const { sb, calls } = db({ pages: [{ ...page, ...patch }] });
+    assertEquals(await privateVintage(sb, [], now, turn), undefined);
+    assertEquals(calls.length, 1);
+  }
+  assertEquals(await privateVintage(db({ pages: [] }).sb, [], now, turn), undefined);
+});
+
+Deno.test("only eight distinct keys per slice and three uncaptured candidates; a later lap advances", async () => {
+  const keys = Array.from({ length: 17 }, (_, i) => String(100 + i));
+  const found = new Set<string>();
+  for (let i = 0; i < 3; i++) {
+    const { sb, calls } = db({ pages: [{ ...page, keys: [...keys, ...keys] }], links: [] });
+    await privateVintage(sb, [], now, turn + 20 * i);
+    const urls: string[] = calls[1].filters["in.listing_url"];
+    assertEquals(new Set(urls).size, 16);
+    for (const u of urls) found.add(u.split("/").pop()!);
+    assertEquals(calls[2].filters["in.source_listing_id"].length, 3);
+    assertEquals(calls.length, 3);
+  }
+  assertEquals(found.size, keys.length);
+});
+
+Deno.test("three unlinked keys cannot permanently hide a fourth unread ask on a short page", async () => {
+  const keys = ["101", "102", "103", key];
+  let selected = 0;
+  for (let i = 0; i < keys.length; i++) {
+    const { sb, calls } = db({ pages: [{ ...page, keys }] });
+    const got = await privateVintage(sb, [], now, turn + 20 * i);
+    const requested: string[] = calls[2].filters["in.source_listing_id"];
+    assertEquals(requested.length, 3);
+    assertEquals(got?.key, requested.includes(key) ? key : undefined);
+    if (got) selected++;
+  }
+  assertEquals(selected, 3);
 });
 
 Deno.test("stale, duplicate, scheduled, captured, suspect and non-declared asks cannot displace a read", async () => {
   const refused = async (o: Overrides, queue: Cand[] = []) =>
-    assertEquals(await privateVintage(db(o).sb, queue, now, 29), undefined, JSON.stringify(o));
+    assertEquals(await privateVintage(db(o).sb, queue, now, turn), undefined, JSON.stringify(o));
   for (const patch of [
     { live_until: at(1) }, { ends_at: at(-1) }, { seen_at: at(-721) }, { witnessed_at: at(-73) }, { witnessed_at: at(1) },
     { year: 1969 }, { observation_id: null }, { observation_id: "prior" }, { url: "other" }, { event_id: "prior" },
@@ -115,19 +171,27 @@ Deno.test("stale, duplicate, scheduled, captured, suspect and non-declared asks 
   await refused({ events: [event, ...Array(16).fill({ vehicle_id: "other" })] });
   await refused({ links: [event, { ...event, vehicle_id: "other" }] });
   await refused({ links: [] });
+  await refused({ links: [{ ...event, id: "changed" }] });
+  await refused({ events: [{ ...event, page: "older", snap: "older", stamp: "unrelated" }] });
+  await refused({ snapshots: [{ listing_url: "unexpected" }] });
+  await refused({ snapshots: Array(3).fill({ listing_url: url }) });
   for (const listing_url of [url, url.replace("www.", "")]) await refused({ snapshots: [{ listing_url }] });
   for (const overlap of [{ key }, { id }, { vehicleId: board.vehicle_id }]) await refused({}, [{ ...cand(0), ...overlap }]);
 });
 
-Deno.test("owner tiers before recency, then newest seen ask within tier", async () => {
-  const other = { ...board, vehicle_id: "other", seen_at: at(-5), url: url + "1", event_id: "other" };
-  const row = { ...event, id: "other", vehicle_id: "other", source_listing_id: key + "1", item_id: "v1|" + key + "1|0", source_url: other.url };
-  for (const firstTier of [false, true]) {
-    const year = firstTier ? 1970 : 1983;
-    const { sb } = db({ asks: [{ ...other, year }, board], events: [{ ...row, tier: firstTier ? "1" : "2", claim_year: String(year) }, event],
-      links: [firstTier ? row : event] });
-    assertEquals((await privateVintage(sb, [], now, 29))?.key, firstTier ? key + "1" : key);
-  }
+Deno.test("pick the newest eligible ask, including a re-sighting of a prior page, and skip captured keys", async () => {
+  const other = { ...board, vehicle_id: "other", seen_at: at(-50), url: url + "1", event_id: "other" };
+  const row = { ...event, id: "other", vehicle_id: "other", source_listing_id: key + "1", item_id: "v1|" + key + "1|0",
+    source_url: other.url, page: "prior", snap: "prior", stamp: page.id };
+  const both = { pages: [{ ...page, keys: [key, key, key + "1"] }], asks: [board, other], events: [row, event], links: [event, row] };
+  assertEquals((await privateVintage(db(both).sb, [], now, turn))?.key, key + "1");
+  const { sb, calls } = db({ ...both, snapshots: [{ listing_url: other.url }], asks: [board], events: [event], links: [event] });
+  assertEquals((await privateVintage(sb, [], now, turn))?.key, key);
+  assertEquals(calls[2].filters["in.source_listing_id"], [key]);
+  const duplicate = { ...both, links: [event, { ...event, vehicle_id: "changed" }], asks: [board], events: [event] };
+  assertEquals(await privateVintage(db(duplicate).sb, [], now, turn), undefined);
+  const sameCar = { ...both, links: [event, { ...row, vehicle_id: event.vehicle_id }], asks: [board], events: [event] };
+  assertEquals(await privateVintage(db(sameCar).sb, [], now, turn), undefined);
 });
 
 async function drive(o: Overrides, opts: SweepOptions = {}, response?: object) {
@@ -164,7 +228,7 @@ Deno.test("one exchange at the same budget, no lost fresh auction, fallback on a
   assertEquals(result.sent, baseline.sent.map(k => k === "v1|137|0" ? id : k));
   assertEquals(new Set(result.sent).size, 40);
   assertEquals((await drive({ snapshots: [{ listing_url: url }] })).sent, baseline.sent);
-  for (const fail of [1, 2, 3, 4]) {
+  for (const fail of [1, 2, 3, 4, 5]) {
     const r = await drive({ fail });
     assertEquals([r.report.ok, r.report.private_held, r.sent, r.calls], [true, "unavailable", baseline.sent, baseline.calls]);
   }

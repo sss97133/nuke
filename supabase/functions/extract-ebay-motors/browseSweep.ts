@@ -20,7 +20,7 @@ import { identityConflict } from "../_shared/identityMatch.ts";
 import { recordRevision } from "../_shared/revision.ts";
 import { htmlToText } from "../_shared/htmlToText.ts";
 import { endedRow } from "../poll-listing-feeds/removal.ts";
-import { aspectFilterFor, BrowseClient, ItemGone, QuotaExceeded, yearAspect } from "./browseApi.ts";
+import { aspectFilterFor, BrowseClient, CATEGORY_CARS_TRUCKS, ItemGone, QuotaExceeded, yearAspect } from "./browseApi.ts";
 import { CLASS_RANK, classifySeller, currentEpisodePrice, type EbayItem, type IdentityClaim, linkVin, listingKey, originalPrice, tierOfYear, TIERS, toLanding, type SellerClass } from "./browseMap.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { landPlace, newPlaceCtx } from "./browsePlace.ts";
@@ -383,73 +383,110 @@ export function repeatSlot(todo: readonly Cand[], year: number): Cand | undefine
   return last;
 }
 
-// Seek one rotating 1/1024 range of the board PK. No metadata scan, OFFSET, extra search or catch-up.
-// An older ask needs a recent matching witness, an explicit private declaration and an unambiguous,
-// unread fixed-price episode. These scheduling hints never enter the writer.
+// The bulk pass stores a Private Seller search page per vintage year. Give the first
+// three tiers 3, 2 and 1 turns per six sweeps, advancing each tier's years independently.
+export function privatePage(turn: number) {
+  const cadence = [1, 2, 1, 3, 1, 2];
+  const pos = turn % cadence.length, tier = cadence[pos];
+  const visits = (slots: number[]) => slots.filter(id => id === tier).length;
+  const index = Math.floor(turn / cadence.length) * visits(cadence) + visits(cadence.slice(0, pos));
+  const years = TIERS.find(t => t.id === tier)!.years;
+  const year = years[index % years.length];
+  // Exact stored lookup key only. Contract-tested against browseBulk.pageUrl without
+  // importing the bulk writer here (it already imports the sweep).
+  const params = new URLSearchParams({ category_ids: CATEGORY_CARS_TRUCKS,
+    aspect_filter: aspectFilterFor("Model Year", [year]) + ",For Sale By:{Private Seller}",
+    sort: "newlyListed", limit: "200", offset: "0" });
+  return { year, lap: Math.floor(index / years.length), url: `https://api.ebay.com/buy/browse/v1/item_summary/search?${params}` };
+}
+
+function rotatingKeys(keys: string[], offset: number, limit: number): string[] {
+  if (keys.length <= limit) return keys;
+  const start = offset % keys.length;
+  return keys.slice(start).concat(keys.slice(0, start)).slice(0, limit);
+}
+
+// Only use the seller-free list of keys. A page is a lead, never sufficient to
+// identify a car, establish a live ask, or override a successful item capture.
 export async function privateVintage(sb: any, queue: readonly Cand[], now: number, turn: number): Promise<Cand | undefined> {
-  const hour = 3_600_000, n = 16;
-  const start = (turn % 1024) * 64;
-  const prefix = (v: number) => v.toString(16).padStart(4, "0");
+  const hour = 3_600_000, width = 8;
+  const { year, lap, url } = privatePage(turn);
   const signal = AbortSignal.timeout(1500);
   const read = async (q: any, limit: number): Promise<any[]> => {
     const { data, error } = await q.limit(limit).abortSignal(signal);
     if (error || !Array.isArray(data) || signal.aborted) throw new Error("held lookup unavailable");
     return data;
   };
-  const board = await read(sb.from("classified_asks_live")
-    .select("vehicle_id,event_id,observation_id,year,seen_at,witnessed_at,live_until,ends_at,url:card->>url")
-    .eq("source_platform", PLATFORM)
-    .gte("vehicle_id", prefix(start) + "0000-0000-0000-0000-000000000000")
-    .lte("vehicle_id", prefix(start + 63) + "ffff-ffff-ffff-ffff-ffffffffffff")
-    .gte("year", 1930).lte("year", 1991).is("ends_at", null)
-    .gte("seen_at", new Date(now - 720 * hour).toISOString()).gte("witnessed_at", new Date(now - 72 * hour).toISOString())
-    .gt("live_until", new Date(now + hour).toISOString()).order("vehicle_id"), n);
-  const asks = board.filter(a => a.vehicle_id && a.event_id && a.observation_id && !queue.some(c => c.vehicleId === a.vehicle_id) &&
-    a.ends_at === null && Date.parse(a.live_until) > now + hour && Date.parse(a.seen_at) >= now - 720 * hour &&
-    Date.parse(a.seen_at) <= now && Date.parse(a.witnessed_at) >= now - 72 * hour && Date.parse(a.witnessed_at) <= now);
-  if (!asks.length) return;
-  const events = await read(sb.from("vehicle_events").select(
-    "id,vehicle_id,source_listing_id,source_url,event_type,event_status,ended_at,sold_at,identity_check,source_suspect,bid_count" +
-    ",src:metadata->>source,item_id:metadata->>item_id,ob:metadata->>observation_id,snap:metadata->>snapshot_id" +
-    ",page:metadata->page->search_page->>snapshot_id,checked:metadata->>last_checked_at,via:metadata->>last_checked_via" +
-    ",fsb:metadata->page->for_sale_by->>value,basis:metadata->page->for_sale_by->>basis,conflict:metadata->page->>identity_conflict" +
-    ",claim_year:metadata->page->identity_claims->year->>value,year_basis:metadata->page->identity_claims->year->>basis,tier:metadata->>tier" +
-    ",opts:metadata->buying_options,price_kind:metadata->>price_kind,ends:metadata->>listing_ends_at,bids:metadata->>bid_count" +
-    ",current_bid:metadata->>current_bid,auction_snapshot:metadata->>auction_snapshot_id,auction_observation:metadata->>auction_observation_id" +
-    ",capture_kind:metadata->>capture_kind").eq("source_platform", PLATFORM).in("vehicle_id", asks.map(a => a.vehicle_id)), n + 1);
-  if (events.length > n) return; // a truncated set cannot prove uniqueness
+  const [page] = await read(sb.from("listing_page_snapshots")
+    .select("id,fetched_at,fetch_method,success,chunk:metadata->chunk,keys:metadata->item_keys")
+    .eq("platform", PLATFORM).eq("listing_url", url).order("fetched_at", { ascending: false }), 1);
+  if (!page?.id || page.success !== true || page.fetch_method !== "ebay_browse_search_page" ||
+    page.chunk?.y !== String(year) || page.chunk.fsb !== "Private Seller" || !Array.isArray(page.keys) ||
+    !page.keys.length || page.keys.length > 200 || !page.keys.every((k: unknown) => typeof k === "string" && /^\d+$/.test(k)) ||
+    !(Date.parse(page.fetched_at) >= now - 72 * hour && Date.parse(page.fetched_at) <= now)) return;
 
-  const choices: { item: Cand; eventId: string; seen: number }[] = [];
-  for (const a of asks) {
+  // Walk the stored page in bounded slices. Check both URL forms before reading event metadata.
+  const keys = [...new Set<string>(page.keys)];
+  const sample = rotatingKeys(keys, lap * width, width)
+    .filter(k => !queue.some(c => c.key === k || c.id === `v1|${k}|0`));
+  if (!sample.length) return;
+  const urls = sample.flatMap(k => [itemUrl(k), `https://ebay.com/itm/${k}`]);
+  const captures = await read(sb.from("listing_page_snapshots").select("listing_url").eq("platform", PLATFORM)
+    .eq("success", true).in("listing_url", urls), urls.length + 1);
+  if (captures.length > urls.length || captures.some(c => !urls.includes(c.listing_url))) return;
+  const held = new Set(captures.map(c => c.listing_url.split("/").pop()));
+  // Advance within recurring slices too. Three stale first keys must not pin a small page.
+  const walk = Math.floor(lap / Math.ceil(keys.length / width));
+  const unread = rotatingKeys(sample.filter(k => !held.has(k)), walk, 3);
+  if (!unread.length) return;
+
+  // Prove uniqueness in both directions. Never infer absence from a truncated response.
+  const links = await read(sb.from("vehicle_events").select("id,vehicle_id,source_listing_id")
+    .eq("source_platform", PLATFORM).in("source_listing_id", unread), unread.length + 1);
+  if (links.length > unread.length) return;
+  const unique = links.filter(l => l.vehicle_id && unread.includes(l.source_listing_id) &&
+    links.filter(r => r.source_listing_id === l.source_listing_id || r.vehicle_id === l.vehicle_id).length === 1 &&
+    !queue.some(c => c.vehicleId === l.vehicle_id));
+  const ids = unique.map(l => l.vehicle_id);
+  if (!ids.length) return;
+  const [board, events] = await Promise.all([
+    read(sb.from("classified_asks_live")
+      .select("vehicle_id,event_id,observation_id,year,seen_at,witnessed_at,live_until,ends_at,url:card->>url")
+      .eq("source_platform", PLATFORM).in("vehicle_id", ids), ids.length),
+    read(sb.from("vehicle_events")
+      .select("id,vehicle_id,source_listing_id,source_url,event_type,event_status,ended_at,sold_at,identity_check,source_suspect,bid_count" +
+        ",src:metadata->>source,item_id:metadata->>item_id,ob:metadata->>observation_id,snap:metadata->>snapshot_id" +
+        ",page:metadata->page->search_page->>snapshot_id,stamp:metadata->>last_seen_snapshot_id" +
+        ",checked:metadata->>last_checked_at,via:metadata->>last_checked_via" +
+        ",fsb:metadata->page->for_sale_by->>value,basis:metadata->page->for_sale_by->>basis,conflict:metadata->page->>identity_conflict" +
+        ",claim_year:metadata->page->identity_claims->year->>value,year_basis:metadata->page->identity_claims->year->>basis,tier:metadata->>tier" +
+        ",opts:metadata->buying_options,price_kind:metadata->>price_kind,ends:metadata->>listing_ends_at,bids:metadata->>bid_count" +
+        ",current_bid:metadata->>current_bid,auction_snapshot:metadata->>auction_snapshot_id,auction_observation:metadata->>auction_observation_id" +
+        ",capture_kind:metadata->>capture_kind").eq("source_platform", PLATFORM).in("vehicle_id", ids), ids.length + 1),
+  ]);
+  if (events.length > ids.length) return;
+
+  for (const a of board.sort((x, y) => Date.parse(y.seen_at) - Date.parse(x.seen_at))) {
+    const seen = Date.parse(a.seen_at), witness = Date.parse(a.witnessed_at);
+    if (!a.event_id || !a.observation_id || a.year !== year || a.ends_at !== null || !(Date.parse(a.live_until) > now + hour) ||
+      !(seen >= now - 720 * hour && seen <= now && witness >= now - 72 * hour && witness <= now)) continue;
     const matches = events.filter(e => e.vehicle_id === a.vehicle_id);
     if (matches.length !== 1) continue;
     const e = matches[0], key = e.source_listing_id, tier = tierOfYear(a.year);
-    if (e.id !== a.event_id || e.ob !== a.observation_id || !e.page || e.page !== e.snap ||
+    if (!unique.some(l => l.vehicle_id === a.vehicle_id && l.id === e.id && l.source_listing_id === key) ||
+      e.id !== a.event_id || e.ob !== a.observation_id || !e.page || e.page !== e.snap ||
+      (e.page !== page.id && e.stamp !== page.id) ||
       e.event_type !== "listing" || e.event_status !== "active" || e.ended_at !== null || e.sold_at !== null ||
       e.identity_check === "mismatch" || e.source_suspect?.length || e.conflict != null ||
       e.src !== "ebay-browse-search" || (e.via != null && e.via !== "ebay_browse_search_page") ||
-      Date.parse(e.checked) !== Date.parse(a.witnessed_at) || !fixedFormat(e.opts) || e.ends != null ||
+      Date.parse(e.checked) !== witness || !fixedFormat(e.opts) || e.ends != null ||
       e.price_kind !== "buy_it_now" || e.bid_count != null || e.bids != null || e.current_bid != null ||
       e.auction_snapshot != null || e.auction_observation != null || e.capture_kind != null ||
       e.fsb !== "Private Seller" || e.basis !== "ebay For Sale By aspect filter" || !tier || tier > 3 ||
       e.year_basis !== "ebay Model Year aspect filter" || e.claim_year !== String(a.year) || e.tier !== String(tier) ||
-      typeof key !== "string" || !/^\d+$/.test(key) || e.item_id !== `v1|${key}|0` || e.source_url !== itemUrl(key) ||
-      a.url !== e.source_url || queue.some(c => c.key === key || c.id === e.item_id)) continue;
-    choices.push({ eventId: e.id, seen: Date.parse(a.seen_at),
-      item: { key, id: e.item_id, vehicleId: a.vehicle_id, cls: "likely_private", tier, endsAt: null, area: areaRank(null) } });
+      e.item_id !== `v1|${key}|0` || e.source_url !== itemUrl(key) || a.url !== e.source_url) continue;
+    return { key, id: e.item_id, vehicleId: a.vehicle_id, cls: "likely_private", tier, endsAt: null, area: areaRank(null) };
   }
-  // Verify just the best key. No second draw if it already has a capture or another link.
-  const best = choices.sort((a, b) => a.item.tier - b.item.tier || b.seen - a.seen)[0];
-  if (!best) return;
-  const pick = best.item;
-  const [links, snapshots] = await Promise.all([
-    read(sb.from("vehicle_events").select("id,vehicle_id").eq("source_platform", PLATFORM).eq("source_listing_id", pick.key), 2),
-    read(sb.from("listing_page_snapshots").select("listing_url").eq("platform", PLATFORM).eq("success", true)
-      .in("listing_url", [itemUrl(pick.key), `https://ebay.com/itm/${pick.key}`]), 1),
-  ]);
-  if (snapshots.length || links.length !== 1 || links[0].vehicle_id !== pick.vehicleId ||
-    links[0].id !== best.eventId) return;
-  return pick;
 }
 
 export async function sweep(supabase: any, client: BrowseClient, o: SweepOptions = {}): Promise<Report> {
