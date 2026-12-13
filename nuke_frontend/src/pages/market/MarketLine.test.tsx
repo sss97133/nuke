@@ -49,11 +49,11 @@ describe('parsePaceSeries', () => {
 
 describe('text', () => {
   it('formats pace and change', () => {
-    expect(paceText(123.2, 'sales')).toBe('123 sales/day');
-    expect(paceText(3.87, 'sales')).toBe('3.9 sales/day');
+    expect(paceText(123.2, 'sales')).toBe('123 records/day');
+    expect(paceText(3.87, 'sales')).toBe('3.9 records/day');
     expect(paceText(6_340_995, 'usd')).toBe('$6.3M/day');
     expect(changeText(-0.0262)).toBe('▼2.6%');
-    expect(changeText(0.232)).toBe('▲23%');
+    expect(changeText(0.232)).toBe('▲23.2%');
     expect(isShortRange('3m')).toBe(true);
     expect(isShortRange('1y')).toBe(false);
   });
@@ -77,8 +77,8 @@ describe('MarketLine', () => {
     rpc.mockResolvedValue({ data: raw, error: null });
     const onRange = vi.fn();
     await show(<MarketLine brand={null} familyKey={null} scopeLabel="All makes" range="1w" onRange={onRange} />);
-    expect(container.querySelector('.market-line__value')?.textContent).toBe('123 sales/day');
-    expect(container.querySelector('.market-line__change')?.textContent).toBe('▲0.6%');
+    expect(container.querySelector('.market-line__value')?.textContent).toBe('123 records/day');
+    expect(container.querySelector('.market-line__change')?.textContent).toBe('▲0.6% vs Nov 26, 2026');
     expect(rpc).toHaveBeenCalledWith('market_pace_series', { p_brand: null, p_family_key: null });
     act(() => button('1Y').click());
     expect(onRange).toHaveBeenCalledWith('1y');
@@ -95,7 +95,7 @@ describe('MarketLine', () => {
     const plot = container.querySelector('[role="img"]')!;
     act(() => { plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); });
     expect(container.textContent).toContain('Dec 9, 2026');
-    expect(container.textContent).toContain('settling: lots ended and not all landed');
+    expect(container.textContent).toContain('results still arriving');
   });
 
   it('shows the net recorded change only when the reader supplies it', async () => {
@@ -116,9 +116,11 @@ describe('MarketLine', () => {
     rpc.mockResolvedValue({ data: { ...raw, ranges } });
     await show(<MarketLine brand="House test" familyKey={null} scopeLabel="Test" range="1y" onRange={() => {}} />);
     expect(container.querySelector('summary')?.textContent).toContain(answer);
+    expect(container.querySelector('table')?.textContent).toContain('Bonhams');
     await act(async () => { Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Dollars')!.click(); });
     expect(container.querySelector('summary')?.textContent).not.toContain(answer);
-    expect(container.querySelector('table')?.textContent).toContain('Bonhams');
+    // An older stored response supplies no venue amounts for the dollar view.
+    expect(container.querySelector('table')).toBeNull();
   });
 
   it('keeps the sample scoped to the latest average, even for zero venues and sparse comparisons', async () => {
@@ -128,16 +130,54 @@ describe('MarketLine', () => {
     const ranges = { '1y': { ...raw.ranges['1y'], sample, enough: false } };
     rpc.mockResolvedValue({ data: { ...raw, ranges } });
     await show(<MarketLine brand="A" familyKey={null} scopeLabel="A" range="1y" onRange={() => {}} />);
-    expect(container.querySelector('summary')?.textContent).toBe('3,696 of 4,100 priced sales · 30 days');
+    expect(container.querySelector('summary')?.textContent).toContain('3,696 priced vehicle records');
     expect(container.textContent).toContain('too few to tell');
-    expect(container.textContent).toContain('Total market share unknown');
-    expect(container.querySelector('tbody tr:last-child td:last-child')?.textContent).toBe('0');
-    expect(container.querySelector('details')?.textContent).toContain('3,000 measured sales');
+    expect(container.textContent).toContain('Online market coverage unknown');
+    expect(container.querySelector('tbody tr:last-child td:nth-last-child(2)')?.textContent).toBe('0');
+    expect(container.querySelector('details')?.textContent).toContain('3,696 of 4,100 dated, priced records');
     expect(parsePaceSeries({ ranges: { '1y': { ...ranges['1y'], end: '2026-12-01' } } })?.ranges['1y']?.sample).toBeNull();
     rpc.mockReturnValue(new Promise(() => {}));
     await show(<MarketLine brand="B" familyKey={null} scopeLabel="B" range="1y" onRange={() => {}} />);
     expect(container.textContent).not.toContain('3,696');
-    expect(container.textContent).not.toContain('123 sales/day');
+    expect(container.textContent).not.toContain('123 records/day');
+  });
+
+  it('keeps venue, dates, dollars and outlier tests together and falls back on a stale or misaligned response', async () => {
+    const earlier = { through: '2025-12-03', n: 3000, usd: 120504749, median: 22750, without_two: 117604749 };
+    const recent = { through: '2026-12-03', n: 3696, usd: 159964246, median: 23000, without_two: 156012358 };
+    const endpoint = { ...raw.ranges['1y'], usd30_start: earlier.usd, usd30_end: recent.usd, change_usd: 0.3275 };
+    const zero = { n30_start: 0, n30_end: 0, usd30_start: 0, usd30_end: 0, enough: false };
+    const zeros = (points: (string | number | null)[][]) => points.map(([d,,,n]) => [d,0,0,n == null ? null : 0,n == null ? null : 0]);
+    const venues = raw.houses.map((house, i) => ({
+      house, days: i ? zeros(raw.days) : raw.days, weeks: i ? zeros(raw.weeks) : raw.weeks,
+      ranges: { '1y': i ? zero : endpoint },
+    }));
+    const response = { ...raw, by_venue: venues, ranges: { '1y': endpoint },
+      price_windows: [{ ...earlier, house: null }, { ...recent, house: null },
+        { ...earlier, house: 'Bring a Trailer' }, { ...recent, house: 'Bring a Trailer', n: 3695 }] };
+    expect(parsePaceSeries(raw)?.venues).toEqual([]);
+    expect(parsePaceSeries({ ...response, by_venue: venues.slice(1) })?.venues).toEqual([]);
+    expect(parsePaceSeries({ ...response, by_venue: [{ ...venues[0], weeks: [] }, ...venues.slice(1)] })?.venues).toEqual([]);
+    rpc.mockResolvedValue({ data: response });
+    await show(<MarketLine brand="Split" familyKey={null} scopeLabel="Split" range="1y" onRange={() => {}} />);
+    expect(container.querySelectorAll('[data-venue]')).toHaveLength(3);
+    act(() => button('Dollars').click());
+    expect(container.querySelector('.market-line__change')?.textContent).toContain('▲32.75%');
+    expect(container.querySelector('summary')?.textContent).toContain('▲32.66% without the top two in each period');
+    expect(container.querySelector('tbody')?.textContent).toContain('$22,750');
+    const venue = (name: string) => container.querySelector<HTMLButtonElement>(`[aria-label^="${name} "]`)!;
+    act(() => venue('Bring a Trailer').click());
+    expect(container.querySelectorAll('[data-venue]')).toHaveLength(0);
+    expect(container.querySelector('summary')?.textContent).not.toContain('without the top two');
+    const plot = container.querySelector('[role="img"]')!;
+    act(() => { plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); });
+    expect(container.querySelector('.market-line__value')?.textContent).toBe('$5.0M');
+    act(() => venue('Bonhams').click());
+    expect(container.querySelector('.market-line__value')?.textContent).toBe('$0/day');
+    expect(container.querySelector('.market-line__change')).toBeNull();
+    act(() => button('Combined').click());
+    expect(container.querySelectorAll('[data-venue]')).toHaveLength(3);
+    expect(rpc).toHaveBeenCalledTimes(1);
   });
 
   it('retries a failed read on demand without claiming the market was empty', async () => {
@@ -145,17 +185,17 @@ describe('MarketLine', () => {
       .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ data: raw, error: null });
     await show(<MarketLine brand="Nobody" familyKey="small" scopeLabel="Small trucks" range="1y" onRange={() => {}} />);
     expect(container.querySelector('.market-line')).toBeNull();
-    expect(container.textContent).toContain('Small trucks · Sales pace unavailable');
+    expect(container.textContent).toContain('Small trucks · Chart unavailable');
     expect(container.textContent).not.toContain('no measured sales');
     expect(rpc).toHaveBeenCalledTimes(1);
-    await act(async () => button('Retry sales pace').click());
+    await act(async () => button('Retry chart').click());
     expect(rpc).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain('unavailable');
-    await act(async () => button('Retry sales pace').click());
+    await act(async () => button('Retry chart').click());
     expect(rpc).toHaveBeenCalledTimes(3);
     expect(rpc).toHaveBeenLastCalledWith('market_pace_series', { p_brand: 'Nobody', p_family_key: 'small' });
-    expect(container.textContent).toContain('123 sales/day');
-    expect(container.textContent).not.toContain('Sales pace unavailable');
+    expect(container.textContent).toContain('123 records/day');
+    expect(container.textContent).not.toContain('Chart unavailable');
   });
 
   it('discards a late retry when the visitor switches markets and respects a valid empty result', async () => {
@@ -164,13 +204,13 @@ describe('MarketLine', () => {
       .mockResolvedValueOnce({ data: { ...raw, days: [], weeks: [], ranges: {} } });
     const view = (brand: string) => <MarketLine brand={brand} familyKey={null} scopeLabel={brand} range="1y" onRange={() => {}} />;
     await show(view('Late'));
-    await act(async () => button('Retry sales pace').click());
+    await act(async () => button('Retry chart').click());
     expect(container.textContent).toContain('reading');
     await show(view('No results'));
     await act(async () => finish({ data: raw }));
-    expect(container.textContent).not.toContain('123 sales/day');
-    expect(container.textContent).toContain('no measured sales in this range');
-    expect(container.textContent).not.toContain('Retry sales pace');
+    expect(container.textContent).not.toContain('123 records/day');
+    expect(container.textContent).toContain('no priced records in this range');
+    expect(container.textContent).not.toContain('Retry chart');
   });
 
   it('reuses a successful request briefly and fetches a new fold on a later visit', async () => {

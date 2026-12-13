@@ -93,7 +93,6 @@ export type DrillCohortSummary = {
   totalStreamCount: number;
   filteredCount: number;
   soldCount: number;
-  sellThroughPct: number | null;
   medianSoldPrice: number | null;
 };
 
@@ -1411,8 +1410,6 @@ export function computeDrillCohortSummary(
       }
     }
   }
-  const sellThroughPct =
-    filteredCount > 0 ? Math.round((soldCount / filteredCount) * 100) : null;
   let medianSoldPrice: number | null = null;
   if (soldPrices.length > 0) {
     const sorted = [...soldPrices].sort((a, b) => a - b);
@@ -1426,7 +1423,6 @@ export function computeDrillCohortSummary(
     totalStreamCount,
     filteredCount,
     soldCount,
-    sellThroughPct,
     medianSoldPrice,
   };
 }
@@ -1695,10 +1691,8 @@ function SourceLandingInspector({
       ? `last record ${formatTickAgo(lastLanded, tickNow)}`
       : 'idle';
 
-  // The sold figures are the reader's count of every listing captured in the last 24 hours, not of the rows shown.
+  // These are captured status buckets. "Ended" may include withdrawals and sales.
   const windowStats = detail?.window ?? null;
-  const windowConcluded = windowStats ? windowStats.sold + windowStats.ended : 0;
-  const windowSellThrough = windowStats && windowConcluded > 0 ? Math.round((windowStats.sold / windowConcluded) * 100) : null;
 
   const statsHeld = detail?.stats?.held ?? row?.held ?? null;
   // The held count is a daily fold with its own clock; what landed after that clock is counted live beside it.
@@ -1895,14 +1889,11 @@ function SourceLandingInspector({
         />
       </div>
 
-      {windowStats && windowConcluded > 0 ? (
-        <div className="market-sources__sellthrough" data-testid="drill-sellthrough" title="Of the listings captured in the last 24 hours that have concluded">
-          <span className="market-sources__kpi-label">Sell-through</span>
-          <strong>{windowSellThrough}%</strong>
-          <span className="market-sources__sellthrough-bar" aria-hidden="true">
-            <i style={{ width: `${windowSellThrough}%` }} />
-          </span>
-          <small>{count(windowStats.sold)} sold of {count(windowConcluded)} concluded</small>
+      {windowStats && (windowStats.sold > 0 || windowStats.ended > 0) ? (
+        <div className="market-sources__outcomes" data-testid="drill-outcomes">
+          <span className="market-sources__kpi-label">Captured in 24h</span>
+          <strong>{count(windowStats.sold)} marked sold · {count(windowStats.ended)} marked ended</strong>
+          <small>Ended can include sales and withdrawals.</small>
         </div>
       ) : null}
 
