@@ -11,8 +11,15 @@
 import { createHash } from 'node:crypto';
 import { instantMicros } from './image-property-projection.mjs';
 
+// A single-part Storage ETag can independently corroborate the service's
+// SHA-256. Compute both on the same rendition. Never identify by MD5 alone.
+export function libraryObjectMd5(bytes) {
+  return createHash('md5').update(bytes).digest('hex');
+}
+
 export function buildIdentityFirstPayload({
   contentSha256,
+  objectMd5,
   publicUrl,
   storagePath,
   filename,
@@ -43,6 +50,7 @@ export function buildIdentityFirstPayload({
 
   const payload = {
     content_sha256: contentSha256,
+    ...(objectMd5 && { library_object_md5: objectMd5 }),
     image_url: publicUrl,
     storage_path: storagePath,
     source,

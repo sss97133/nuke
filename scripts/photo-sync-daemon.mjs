@@ -34,7 +34,7 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, appendFile
 import { join, extname } from 'path';
 import { homedir, tmpdir } from 'os';
 import dns from 'dns';
-import { uploadLibraryBytes, ingestReviewedRenditions, reconcileReviewedRenditions } from './lib/ingest-image-identity-payload.mjs';
+import { libraryObjectMd5, uploadLibraryBytes, ingestReviewedRenditions, reconcileReviewedRenditions } from './lib/ingest-image-identity-payload.mjs';
 import { isPlistExport } from './photos/reject-plist-export.mjs';
 
 // ─── DNS fix (same as iphoto-intake/hd-intake — some networks break supabase DNS) ─
@@ -247,6 +247,7 @@ async function uploadPhoto(filePath, filename, meta) {
     // on 'sha256:<hex>' until a caller-side perceptual hash exists; leaf
     // file_hash = this sha). Dedup/idempotency ride on it.
     content_sha256: contentSha256,
+    library_object_md5: libraryObjectMd5(bytes),
     image_url: publicUrl,
     storage_path: storagePath,
     // endpoint provenance — classification input, not a stamp

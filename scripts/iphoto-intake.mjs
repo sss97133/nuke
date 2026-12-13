@@ -24,7 +24,7 @@ import { createHash } from 'node:crypto';
 import { isPlistExport } from './photos/reject-plist-export.mjs';
 import os from 'os';
 import dns from 'dns';
-import { uploadLibraryBytes, buildIdentityFirstPayload, personalLibraryStoragePath } from './lib/ingest-image-identity-payload.mjs';
+import { libraryObjectMd5, uploadLibraryBytes, buildIdentityFirstPayload, personalLibraryStoragePath } from './lib/ingest-image-identity-payload.mjs';
 
 // ─── DNS fix: bypass broken macOS system resolver using Google DNS ──────────
 const resolver = new dns.Resolver();
@@ -143,6 +143,10 @@ async function ingestThroughIdentityFirst(item, receipt, albumName, suggestedVeh
   const storagePath = receipt.storagePath;
   const payload = buildIdentityFirstPayload({
     contentSha256: sha,
+    // Match the exact content-addressed album key or its collision alternative.
+    // Other legacy leaf paths retain their existing verified SHA-only route.
+    objectMd5: storagePath === target || storagePath === target.replace('/' + sha + '.', '/' + sha + '/' + sha + '.')
+      ? item.objectMd5 : undefined,
     publicUrl: bucket.getPublicUrl(storagePath).data.publicUrl,
     storagePath, filename, mimeType, fileSize: size, userId: USER_ID, meta,
     albumName, suggestedVehicleId, syncedBy: 'iphoto-intake', sourcePath: filePath,
@@ -445,7 +449,7 @@ function prepareFile(srcDir, destDir, file, metaMap) {
   }
   const bytes = readFileSync(filePath);
   if (!bytes.length || isPlistExport(bytes)) return null;
-  return { filename, filePath, meta, sha: digest(bytes), size: bytes.length,
+  return { filename, filePath, meta, sha: digest(bytes), objectMd5: libraryObjectMd5(bytes), size: bytes.length,
     mimeType: /\.png$/i.test(filename) ? 'image/png' : 'image/jpeg' };
 }
 
@@ -479,7 +483,8 @@ async function uploadPhotos(vehicleId, srcDir, destDir, metaMap, albumName, sync
       const result = await withRetry(async () => {
         const outcome = await ingestThroughIdentityFirst(item, receipt, albumName, vehicleId);
         if (!outcome.ok && !receipt.held && !['export_changed', 'source_receipt_requires_reconciliation',
-          'unconfirmed_existing_object', 'library_object_conflict'].includes(outcome.err)) throw new Error('intake failed');
+          'unconfirmed_existing_object', 'library_object_conflict', 'invalid_library_object_proof',
+          'unconfirmed_library_object', 'library_object_digest_conflict'].includes(outcome.err)) throw new Error('intake failed');
         return outcome;
       }, 'album intake').catch(() => ({ ok: false }));
       if (!result.ok) {
