@@ -201,12 +201,13 @@ struct LibraryPrivacyCover: View {
     let verdict: LibraryPixelVerdict
     var black: Bool
     var compact: Bool = true
+    var unread = false
 
     var body: some View {
         ZStack {
             if black { Color.black } else { Color(.systemGray5) }
             VStack(spacing: 4) {
-                Image(systemName: verdict == .unchecked ? "hourglass" : "eye.slash")
+                Image(systemName: verdict == .unchecked ? (unread ? "exclamationmark.shield" : "hourglass") : "eye.slash")
                     .font(compact ? .caption : .title2)
                 if !compact {
                     Text(verdict.coverText).font(.subheadline.weight(.semibold))

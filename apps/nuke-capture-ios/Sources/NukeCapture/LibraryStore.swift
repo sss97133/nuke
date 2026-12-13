@@ -276,7 +276,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         let o = PHImageRequestOptions()
         o.deliveryMode = .opportunistic
         o.resizeMode = .fast
-        o.isNetworkAccessAllowed = true
+        o.isNetworkAccessAllowed = false  // Preheat cached Photos renditions only, including on cellular.
         return o
     }()
 
@@ -284,7 +284,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// sharp); the caller applies each. Returns the request id so the cell can
     /// cancel it the instant it scrolls off — no wasted decode on a fast flick.
     @discardableResult
-    func requestThumbnail(for asset: PHAsset, allowNetwork: Bool = true, _ completion: @escaping (UIImage?) -> Void) -> PHImageRequestID {
+    func requestThumbnail(for asset: PHAsset, allowNetwork: Bool = false, _ completion: @escaping (UIImage?) -> Void) -> PHImageRequestID {
         let options = PHImageRequestOptions()
         options.deliveryMode = gridOptions.deliveryMode
         options.resizeMode = gridOptions.resizeMode
@@ -301,6 +301,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// prefetch only ever started caching and never stopped — the memory-thrash jank.)
     private var cachedRange: Range<Int> = 0..<0
     func updateCache(around index: Int) {
+        guard index >= 0, index < assets.count else { return }
         let ahead = 60, behind = 24
         let target = max(0, index - behind) ..< min(assets.count, index + ahead)
         guard target != cachedRange else { return }
@@ -317,25 +318,13 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         cachedRange = target
     }
 
-    /// Full-resolution image for the detail pager (large target, not the raw original).
-    func fullImage(for asset: PHAsset, allowNetwork: Bool = true, original: Bool = false) async -> UIImage? {
-        let o = PHImageRequestOptions()
-        if original { o.version = .original }
-        o.deliveryMode = .highQualityFormat
-        o.resizeMode = .fast
-        o.isNetworkAccessAllowed = allowNetwork
-        let side = max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * scale
-        let target = CGSize(width: side, height: side)
-        return await withCheckedContinuation { cont in
-            imageManager.requestImage(
-                for: asset, targetSize: target, contentMode: .aspectFit, options: o
-            ) { image, _ in cont.resume(returning: image) }
-        }
-    }
-
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
         Task { @MainActor in
             if let details = changeInstance.changeDetails(for: assets) {
+                // Indices belong to the old fetch. A deletion can make the old
+                // preheat range out of bounds, and an insertion shifts its contents.
+                imageManager.stopCachingImagesForAllAssets()
+                cachedRange = 0..<0
                 assets = details.fetchResultAfterChanges
                 count = assets.count
             }

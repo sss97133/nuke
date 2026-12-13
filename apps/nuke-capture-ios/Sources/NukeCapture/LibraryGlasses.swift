@@ -46,6 +46,10 @@ final class LibraryOverlayStore: ObservableObject {
     /// A photo absent here has no verdict yet, so the gate keeps it covered.
     @Published private(set) var deviceRead: [String: LibraryDeviceRead] = [:]
 
+    /// A failed local read stays covered. Distinguish it from work still in progress.
+    @Published private(set) var unread = Set<String>()
+    private var pendingUnread = Set<String>()
+    private var inFlight = Set<String>()
     private var seen = Set<String>()        // resolved or in flight (dedup)
     private var queue: [String] = []
     private var running = false
@@ -67,8 +71,9 @@ final class LibraryOverlayStore: ObservableObject {
     private var flushScheduled = false
 
     /// A cell appeared — classify it cheap, on-device, cached, OFF the scroll path.
-    func note(_ localIdentifier: String, allowNetwork: Bool = true) {
-        guard !seen.contains(localIdentifier) else { return }
+    func note(_ localIdentifier: String, allowNetwork: Bool = false) {
+        guard !seen.contains(localIdentifier), !inFlight.contains(localIdentifier) else { return }
+        if unread.contains(localIdentifier) { unread.remove(localIdentifier) }
         if allowNetwork { localOnlyIDs.remove(localIdentifier) } else { localOnlyIDs.insert(localIdentifier) }
         // Bound the dedup set: a long scroll through a large library would otherwise grow it
         // forever. Clearing only re-allows a (cached, cheap) classify of an id seen again.
@@ -80,8 +85,10 @@ final class LibraryOverlayStore: ObservableObject {
 
     /// Read one photo again even if this session already tried it (a failed or iCloud-only read
     /// leaves it covered; opening it fullscreen asks once more).
-    func recheck(_ localIdentifier: String, allowNetwork: Bool = true) {
-        guard deviceRead[localIdentifier] == nil, !queue.contains(localIdentifier) else { return }
+    func recheck(_ localIdentifier: String, allowNetwork: Bool = false) {
+        guard deviceRead[localIdentifier] == nil, pendingDeviceRead[localIdentifier] == nil,
+              !pendingUnread.contains(localIdentifier), !inFlight.contains(localIdentifier),
+              !queue.contains(localIdentifier) else { return }
         seen.remove(localIdentifier)
         note(localIdentifier, allowNetwork: allowNetwork)
     }
@@ -92,6 +99,7 @@ final class LibraryOverlayStore: ObservableObject {
     func forget(_ localIdentifier: String) {
         guard let i = queue.firstIndex(of: localIdentifier) else { return }
         queue.remove(at: i)
+        localOnlyIDs.remove(localIdentifier)
         seen.remove(localIdentifier)
     }
 
@@ -162,11 +170,17 @@ final class LibraryOverlayStore: ObservableObject {
     /// Newest first: the cells on screen now, ahead of ones already scrolled past.
     private func nextLID() -> (lid: String, allowNetwork: Bool)? {
         guard let lid = queue.popLast() else { return nil }
-        return (lid, !localOnlyIDs.contains(lid))
+        inFlight.insert(lid)
+        return (lid, localOnlyIDs.remove(lid) == nil)
     }
 
     private func apply(_ lid: String, _ info: ResolvedRead?) {
-        guard let info else { return }
+        inFlight.remove(lid)
+        guard let info else {
+            pendingUnread.insert(lid)
+            scheduleFlush()
+            return
+        }
         if let read = info.device { pendingDeviceRead[lid] = read }
         if info.isPersonal { pendingPersonal.insert(lid) }
         if info.isJunk { pendingJunk.insert(lid) }
@@ -191,6 +205,11 @@ final class LibraryOverlayStore: ObservableObject {
 
     private func flush() {
         flushScheduled = false
+        if !pendingUnread.isEmpty {
+            if unread.count + pendingUnread.count > Self.seenCap { unread.removeAll() }
+            unread.formUnion(pendingUnread)
+            pendingUnread.removeAll()
+        }
         if !pendingPersonal.isEmpty { personal.formUnion(pendingPersonal); pendingPersonal.removeAll() }
         if !pendingJunk.isEmpty { junk.formUnion(pendingJunk); pendingJunk.removeAll() }
         if !pendingTopLabel.isEmpty { topLabel.merge(pendingTopLabel) { _, new in new }; pendingTopLabel.removeAll() }
