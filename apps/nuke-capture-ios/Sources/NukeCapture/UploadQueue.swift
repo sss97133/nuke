@@ -8,13 +8,13 @@
 // then. The record lands within seconds of the bytes, with the app closed.
 //
 // Order of operations per photo (unchanged gates, see SyncEngine.processAsset):
-//   site gate → settled/dedupe → contributor verdict → original bytes → on-device triage → ownership
+//   site gate → settled/dedupe → contributor verdict → original bytes → on-device triage → camera gate
 //   → (pixels eligible) write the bytes to the queue folder, persist the row the upload will insert,
 //     start the transfer → the pass moves on.
-//   On completion: 200/409 → insert the vehicle_images row → tell SyncEngine (seen-set, counters,
+//   On storage success: persist uploaded → insert and verify vehicle_images → tell SyncEngine (seen-set, counters,
 //   subject acknowledgement) → delete the file. A refused session (401) keeps the item for a retry with
-//   a fresh token; a server or network failure keeps it (iOS retries the transfer itself); any other
-//   4xx drops the item and counts one attempt against the photo.
+//   a fresh token. Storage rejections count toward the photo's attempts. A missing row receipt
+//   keeps the storage checkpoint and the staged file.
 //
 // The queue is a JSON file in Application Support (not UserDefaults: it holds a row per photo). The
 // state machine is a pure value (`UploadQueueState`) so the unit tests cover it without a session.
@@ -40,6 +40,21 @@ struct UploadItem: Codable, Equatable, Sendable {
     var attempts: Int = 0
     var createdAt: Date = Date()
     var lastError: String? = nil
+    var transferID: String?       // legacy tasks used just the asset ID
+
+    func stagedRow() throws -> VehicleImageRow {
+        let payload = try JSONDecoder().decode(VehicleImageRow.self, from: row)
+        guard payload.user_id == userID, payload.source == Config.sourceTag,
+              payload.exif_data.uuid == assetID, payload.file_hash == sha256,
+              payload.storage_path == storagePath, payload.mime_type == mimeType,
+              storagePath == Config.storagePath(userId: userID, sha256: sha256, filename: payload.file_name)
+        else { throw ImageLandingError.invalidSource }
+        if let privacyReceipt {
+            guard privacyReceipt.owner_user_id == userID, privacyReceipt.source_sha256 == sha256,
+                  privacyReceipt.source_byte_length == payload.file_size else { throw ImageLandingError.invalidSource }
+        }
+        return payload
+    }
 }
 
 /// Follow-up work, not a vehicle claim. The server's unfiled image remains the source of truth.
@@ -64,6 +79,8 @@ struct UploadQueueState: Codable, Equatable, Sendable {
     /// Rows inserted today (the Today screen's "landed" count), keyed by local day.
     var landedDay: String = ""
     var landedToday: Int = 0
+    // Older device totals did not identify an account. Retain them without assigning them.
+    var landedByUser: [String: Int]?
 
     /// Enqueue or no-op when the asset is already owed (the next pass finds it pending, never re-reads
     /// the original).
@@ -79,22 +96,49 @@ struct UploadQueueState: Codable, Equatable, Sendable {
     var queued: [UploadItem] { items.filter { $0.state == .queued } }
     var inFlight: [UploadItem] { items.filter { $0.state == .uploading } }
 
-    mutating func markUploading(assetID: String) {
+    mutating func markUploading(assetID: String, transferID: String? = nil) {
         guard let i = items.firstIndex(where: { $0.assetID == assetID }) else { return }
         items[i].state = .uploading
+        items[i].transferID = transferID
         items[i].attempts += 1
     }
 
+    func activeTransfer(_ description: String) -> UploadItem? {
+        items.first { $0.state == .uploading && ($0.transferID ?? $0.assetID) == description }
+    }
+
+    /// Once storage has acknowledged the bytes, a relaunch owes only the row.
+    mutating func markStored(_ item: UploadItem) {
+        guard item.state == .uploading, let i = items.firstIndex(of: item) else { return }
+        items[i].state = .uploaded
+    }
+
+    /// Rotate before the network wait so a timeout or process death cannot pin the first row.
+    /// Only storage-acknowledged items move. The order of pending storage tasks is unchanged.
+    mutating func nextStoredRetry(userID: String, inFlight: Set<String>) -> UploadItem? {
+        guard let index = items.firstIndex(where: {
+            $0.userID == userID && $0.state == .uploaded && !inFlight.contains($0.assetID)
+        }) else { return nil }
+        let item = items.remove(at: index)
+        items.append(item)
+        return item
+    }
+
     /// The transfer finished and the row is in: the item leaves the queue.
-    mutating func complete(assetID: String, dayKey: String, identityMethodVersion: String? = nil) {
-        if let item = item(for: assetID), let method = identityMethodVersion {
+    @discardableResult
+    mutating func complete(_ item: UploadItem, currentUserID: String?, dayKey: String, identityMethodVersion: String? = nil) -> Bool {
+        guard currentUserID == item.userID, item.state == .uploaded, let index = items.firstIndex(of: item) else { return false }
+        if let method = identityMethodVersion {
             let source = IdentityFollowupSource(assetID: item.assetID, sha256: item.sha256, userID: item.userID, methodVersion: method,
                                                privacyReceipt: item.privacyReceipt)
             enqueueIdentity(source)
         }
-        items.removeAll { $0.assetID == assetID }
-        if landedDay != dayKey { landedDay = dayKey; landedToday = 0 }
+        items.remove(at: index)
+        if landedDay != dayKey { landedDay = dayKey; landedToday = 0; landedByUser = nil }
         landedToday += 1
+        if landedByUser == nil { landedByUser = [:] }
+        landedByUser?[item.userID, default: 0] += 1
+        return true
     }
 
     mutating func enqueueIdentity(_ source: IdentityFollowupSource, recovering: Bool = false) {
@@ -125,7 +169,7 @@ struct UploadQueueState: Codable, Equatable, Sendable {
         identityFollowups?.removeAll { completedKeys.contains($0.key) }
     }
 
-    /// The transfer or the insert failed. A retryable failure returns the item to the queue; a final one
+    /// The transfer failed. A retryable failure returns the item to the queue; a final one
     /// drops it. Returns true when the item was dropped.
     @discardableResult
     mutating func fail(assetID: String, error: String, retryable: Bool, maxAttempts: Int) -> Bool {
@@ -141,30 +185,56 @@ struct UploadQueueState: Codable, Equatable, Sendable {
 
     /// Items left `uploading` by a run that ended before its delegate fired (a kill mid-transfer) go back
     /// to `queued` when no task for them exists in the session.
-    mutating func requeueOrphans(liveAssetIDs: Set<String>) {
-        for i in items.indices where items[i].state == .uploading && !liveAssetIDs.contains(items[i].assetID) {
+    mutating func requeueOrphans(liveTaskIDs: Set<String>) {
+        for i in items.indices where items[i].state == .uploading && !liveTaskIDs.contains(items[i].transferID ?? items[i].assetID) {
             items[i].state = .queued
         }
     }
 }
 
-/// How an HTTP status from storage or PostgREST is treated.
+/// Storage only. This never acknowledges a vehicle_images insert.
 enum UploadResponseClass: Equatable {
     case success          // 2xx, or 409 / "already exists" (the path is the bytes' hash: same photo)
     case refusedSession   // 401: retry with a fresh token, then stop
     case transient        // 408, 425, 429, 5xx: iOS or the next pass retries; nothing counts against the photo
     case rejected         // other 4xx: the request itself is wrong; drop after noting one attempt
 
+    static func existingObject(status: Int?, code: String?, message: String) -> Bool {
+        guard status == 400 || status == 409 else { return false }
+        if let code { return ["duplicate", "keyalreadyexists", "resourcealreadyexists"].contains(code.lowercased()) }
+        return ["duplicate", "the resource already exists"].contains(message.lowercased())
+    }
+
     static func classify(status: Int, body: String) -> UploadResponseClass {
         let lower = body.lowercased()
         switch status {
         case 200..<300: return .success
-        case 409: return .success
-        case 400 where lower.contains("already exists") || lower.contains("duplicate"): return .success
+        case 400, 409:
+            struct StorageReply: Decodable { let error: String?; let message: String? }
+            let error = try? JSONDecoder().decode(StorageReply.self, from: Data(body.utf8))
+            return existingObject(status: status, code: error?.error, message: error?.message ?? body) ? .success : .rejected
         case 401: return .refusedSession
         case 408, 425, 429, 500..<600: return .transient
         case 402 where lower.contains("quota") || lower.contains("exceed"): return .transient
         default: return .rejected
+        }
+    }
+}
+
+/// One old receipt attempt per resume, independent of fresh transfer callbacks. Overlapping
+/// wakes for the same account share the bound, even if a request takes the full timeout.
+@MainActor
+final class StoredRowRetries {
+    private var running = Set<String>()
+
+    @discardableResult
+    func schedule(userID: String, next: () -> UploadItem?,
+                  retry: @escaping (UploadItem) async -> Void) -> Task<Void, Never>? {
+        guard !running.contains(userID), let item = next() else { return nil }
+        running.insert(userID)
+        return Task(priority: .utility) {
+            defer { running.remove(userID) }
+            await retry(item)
         }
     }
 }
@@ -189,7 +259,8 @@ final class BackgroundUploader: NSObject, ObservableObject {
     /// iOS hands this over when it relaunches the app for the session's events; called once every
     /// completion (transfer + insert) of that wake has been handled.
     private var relaunchCompletion: (() -> Void)?
-    private var insertsInFlight = 0
+    private var insertsInFlight = Set<String>()
+    private let storedRetries = StoredRowRetries()
     private var identityTask: Task<Void, Never>?
     private var identityRunning = false
     private var identityProgressed = false
@@ -218,14 +289,17 @@ final class BackgroundUploader: NSObject, ObservableObject {
 
     // ─── Enqueue (from the sync pass) ─────────────────────────────────────────
 
-    func isPending(assetID: String) -> Bool { state.isPending(assetID: assetID) }
+    func pendingOutcome(assetID: String, userID: String) -> SyncEngine.AssetOutcome? {
+        guard let item = state.item(for: assetID) else { return nil }
+        return item.userID == userID ? .queued : .handledLocally
+    }
 
     /// Write the bytes beside the queue and start the transfer. Returns false when the asset was already
     /// owed. Never reads PhotoKit; the caller already passed every gate.
     @discardableResult
     func enqueue(assetID: String, data: Data, sha256: String, storagePath: String, mimeType: String,
                  seenKey: String, userID: String, row: Data, privacyReceipt: DevicePrivacyReceipt?) -> Bool {
-        guard !state.isPending(assetID: assetID) else { return false }
+        guard SupabaseService.currentUserId == userID, !state.isPending(assetID: assetID) else { return false }
         let fileName = sha256 + "-" + String(assetID.hashValue.magnitude) + ".bin"
         do {
             try data.write(to: directory.appendingPathComponent(fileName), options: .atomic)
@@ -236,13 +310,18 @@ final class BackgroundUploader: NSObject, ObservableObject {
         let item = UploadItem(assetID: assetID, sha256: sha256, storagePath: storagePath, fileName: fileName,
                               mimeType: mimeType, seenKey: seenKey, userID: userID, row: row, privacyReceipt: privacyReceipt)
         state.enqueue(item)
-        persist()
-        Task { await resume() }
+        guard persist() else {
+            state.items.removeAll { $0 == item }
+            try? fm.removeItem(at: directory.appendingPathComponent(fileName))
+            publish()
+            return false
+        }
+        Task { await resume(retryStored: false) }
         return true
     }
 
     /// Start every queued item that has no live task. Safe to call on every pass, wake and foreground.
-    func resume() async {
+    func resume(retryStored: Bool = true) async {
         guard let userID = SupabaseService.currentUserId else { return }
         if !recoveredIdentityUsers.contains(userID), identityRecoveryTask == nil {
             // Never put a metadata query ahead of starting an original's transfer.
@@ -262,29 +341,48 @@ final class BackgroundUploader: NSObject, ObservableObject {
             }
         }
         requestIdentityFollowup()
+        let observed = Set(state.inFlight.map { $0.transferID ?? $0.assetID })
         let live = await liveTasks()
-        state.requeueOrphans(liveAssetIDs: Set(live.compactMap(\.taskDescription)))
-        let queued = state.queued
-        guard !queued.isEmpty else { persist(); return }
-        guard let token = await SupabaseService.accessToken() else {
-            lastError = "no session for the upload"
-            persist()
-            return
-        }
-        for item in queued {
-            let file = directory.appendingPathComponent(item.fileName)
-            guard fm.fileExists(atPath: file.path) else {
-                state.fail(assetID: item.assetID, error: "staged bytes missing", retryable: false, maxAttempts: Config.maxAttemptsPerAsset)
-                continue
+        guard SupabaseService.currentUserId == userID else { return }
+        // Another resume can have started a transfer while the session was taking its snapshot.
+        let started = Set(state.inFlight.map { $0.transferID ?? $0.assetID }).subtracting(observed)
+        state.requeueOrphans(liveTaskIDs: started.union(live.compactMap(\.taskDescription)))
+        if state.queued.contains(where: { $0.userID == userID }) {
+            guard let token = await SupabaseService.accessToken(), SupabaseService.currentUserId == userID else {
+                lastError = "no session for the upload"
+                persist()
+                return
             }
-            var request = SupabaseService.storageUploadRequest(path: item.storagePath, mimeType: item.mimeType, accessToken: token)
-            request.timeoutInterval = 300
-            let task = session.uploadTask(with: request, fromFile: file)
-            task.taskDescription = item.assetID
-            state.markUploading(assetID: item.assetID)
-            task.resume()
+            var tasks: [URLSessionUploadTask] = []
+            for item in state.queued where item.userID == userID {
+                guard (try? item.stagedRow()) != nil else {
+                    lastError = ImageLandingError.invalidSource.localizedDescription
+                    continue
+                }
+                let file = directory.appendingPathComponent(item.fileName)
+                guard fm.fileExists(atPath: file.path) else {
+                    state.fail(assetID: item.assetID, error: "staged bytes missing", retryable: false, maxAttempts: Config.maxAttemptsPerAsset)
+                    continue
+                }
+                var request = SupabaseService.storageUploadRequest(path: item.storagePath, mimeType: item.mimeType, accessToken: token)
+                request.timeoutInterval = 300
+                let task = session.uploadTask(with: request, fromFile: file)
+                let transferID = UUID().uuidString
+                task.taskDescription = transferID
+                state.markUploading(assetID: item.assetID, transferID: transferID)
+                tasks.append(task)
+            }
+            if persist() { tasks.forEach { $0.resume() } }
+            else { tasks.forEach { $0.cancel() } }
         }
-        persist()
+        if retryStored, !Task.isCancelled, !SyncEngine.shared.isPaused, !SyncEngine.deviceTooHot {
+            storedRetries.schedule(userID: userID, next: {
+                guard let item = state.nextStoredRetry(userID: userID, inFlight: insertsInFlight),
+                      persist() else { return nil }
+                return item
+            }, retry: { [weak self] item in await self?.finishRow(item) })
+        }
+        publish()
     }
 
     /// Called by the app delegate when iOS relaunched us for this session's events.
@@ -294,8 +392,18 @@ final class BackgroundUploader: NSObject, ObservableObject {
 
     // ─── Completion ───────────────────────────────────────────────────────────
 
-    private func handle(assetID: String, status: Int?, body: String, transportError: Error?) async {
-        guard let item = state.item(for: assetID) else { return }
+    private func handle(taskID: String, url: URL?, status: Int?, body: String, transportError: Error?) async {
+        guard let item = state.activeTransfer(taskID),
+              url == SupabaseService.storageUploadRequest(path: item.storagePath, mimeType: item.mimeType, accessToken: "").url
+        else { return }
+        let assetID = item.assetID
+        let response = UploadResponseClass.classify(status: status ?? 0, body: body)
+        if SupabaseService.currentUserId != item.userID && (transportError != nil || response != .success) {
+            // Never charge a different account for this transfer or insert with its token.
+            state.fail(assetID: assetID, error: "waiting for original account", retryable: true, maxAttempts: Int.max)
+            persist()
+            return
+        }
         if let transportError {
             // Network: the background session already waited for connectivity; keep the item for the
             // next resume. Nothing counts against the photo.
@@ -305,34 +413,12 @@ final class BackgroundUploader: NSObject, ObservableObject {
             persist()
             return
         }
-        switch UploadResponseClass.classify(status: status ?? 0, body: body) {
+        switch response {
         case .success:
-            insertsInFlight += 1
-            defer { insertsInFlight -= 1 }
-            do {
-                try await SupabaseService.insertImageRow(encoded: item.row)
-            } catch {
-                if SupabaseService.isAuthFailure(error) {
-                    state.fail(assetID: assetID, error: "session refused at insert", retryable: true, maxAttempts: Int.max)
-                    SyncEngine.shared.noteSessionRefused()
-                } else if SyncEngine.countsAgainstThePhoto(error) {
-                    state.fail(assetID: assetID, error: error.localizedDescription, retryable: false, maxAttempts: Config.maxAttemptsPerAsset)
-                    SyncEngine.shared.uploadRejected(assetID: assetID, message: error.localizedDescription)
-                } else {
-                    state.fail(assetID: assetID, error: error.localizedDescription, retryable: true, maxAttempts: Int.max)
-                }
-                lastError = error.localizedDescription
-                persist()
-                return
-            }
-            let before = state
-            state.complete(assetID: assetID, dayKey: Self.dayKey(Date()), identityMethodVersion: LibraryIngest.identityMethodVersion)
-            // Persist the follow-up before dropping the transfer. A crash replays either stage safely.
-            guard persist() else { state = before; return }
-            try? fm.removeItem(at: directory.appendingPathComponent(item.fileName))
-            lastError = nil
-            SyncEngine.shared.uploadLanded(assetID: assetID, seenKey: item.seenKey, sha256: item.sha256,
-                                           userID: item.userID, privacyReceipt: item.privacyReceipt)
+            state.markStored(item)
+            guard persist(), let stored = state.item(for: assetID) else { return }
+            await finishRow(stored)
+            return
         case .refusedSession:
             // The token staged with the transfer expired before iOS ran it. One retry with a fresh
             // token; a second refusal is the account, not the photo.
@@ -349,6 +435,34 @@ final class BackgroundUploader: NSObject, ObservableObject {
             lastError = text
         }
         persist()
+    }
+
+    /// Re-entered on relaunch. Only this exact persisted item can consume the receipt.
+    private func finishRow(_ item: UploadItem) async {
+        guard item.state == .uploaded, state.item(for: item.assetID) == item,
+              SupabaseService.currentUserId == item.userID, insertsInFlight.insert(item.assetID).inserted else { return }
+        defer {
+            insertsInFlight.remove(item.assetID)
+            finishRelaunchIfIdle()
+        }
+        do {
+            try await SupabaseService.insertImageRow(item.stagedRow())
+        } catch {
+            // A failed receipt read, including a conflict on some other key, proves nothing about
+            // this photo. Keep its file and uploaded checkpoint for the next wake.
+            guard SupabaseService.currentUserId == item.userID else { return }
+            if SupabaseService.isAuthFailure(error) { SyncEngine.shared.noteSessionRefused() }
+            lastError = ImageLandingError.unconfirmed.localizedDescription
+            return
+        }
+        let before = state
+        guard state.complete(item, currentUserID: SupabaseService.currentUserId, dayKey: Self.dayKey(Date()),
+                             identityMethodVersion: LibraryIngest.identityMethodVersion) else { return }
+        guard persist() else { state = before; publish(); return }
+        try? fm.removeItem(at: directory.appendingPathComponent(item.fileName))
+        lastError = nil
+        SyncEngine.shared.uploadLanded(assetID: item.assetID, seenKey: item.seenKey, sha256: item.sha256,
+                                       userID: item.userID, privacyReceipt: item.privacyReceipt)
     }
 
     private func liveTasks() async -> [URLSessionTask] {
@@ -437,9 +551,11 @@ final class BackgroundUploader: NSObject, ObservableObject {
     }
 
     private func publish() {
-        queuedCount = state.queued.count
-        inFlightCount = state.inFlight.count
-        landedToday = state.landedDay == Self.dayKey(Date()) ? state.landedToday : 0
+        let account = SupabaseService.currentUserId
+        let own = state.items.filter { $0.userID == account }
+        inFlightCount = own.filter { $0.state == .uploading }.count
+        queuedCount = own.count - inFlightCount
+        landedToday = state.landedDay == Self.dayKey(Date()) ? account.flatMap { state.landedByUser?[$0] } ?? 0 : 0
     }
 
     nonisolated static func dayKey(_ date: Date) -> String {
@@ -448,7 +564,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
     }
 
     private func finishRelaunchIfIdle() {
-        guard let done = relaunchCompletion, insertsInFlight == 0 else { return }
+        guard let done = relaunchCompletion, insertsInFlight.isEmpty else { return }
         relaunchCompletion = nil
         done()
     }
@@ -466,11 +582,12 @@ extension BackgroundUploader: URLSessionDataDelegate {
 
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         let id = task.taskIdentifier
-        let assetID = task.taskDescription
+        let taskID = task.taskDescription
+        let url = task.originalRequest?.url
         let status = (task.response as? HTTPURLResponse)?.statusCode
         Task { @MainActor in
             let body = String(data: self.bodies.removeValue(forKey: id) ?? Data(), encoding: .utf8) ?? ""
-            if let assetID { await self.handle(assetID: assetID, status: status, body: body, transportError: error) }
+            if let taskID { await self.handle(taskID: taskID, url: url, status: status, body: body, transportError: error) }
             self.finishRelaunchIfIdle()
         }
     }

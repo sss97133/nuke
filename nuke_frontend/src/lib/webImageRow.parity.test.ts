@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { UPLOADER_PICK_BASIS, WEB_IMAGE_SOURCE, webImageRow, type WebImageRowInput } from './webImageRow';
+import { webImageRow, type WebImageRowInput } from './webImageRow';
 
-// The iOS row is the definition: VehicleImageRow in the capture app. This test reads its stored properties and fails
-// when the web row and the iOS row diverge in columns. A difference is allowed only when it is listed here.
+// Compare the client insert payloads before database defaults and triggers run.
+// Check the exact differences in both directions so stale exceptions fail too.
 const swift = readFileSync(resolve(__dirname, '../../../apps/nuke-capture-ios/Sources/NukeCapture/SupabaseService.swift'), 'utf8');
 
 function swiftFields(structName: string): string[] {
@@ -15,7 +15,7 @@ function swiftFields(structName: string): string[] {
   let depth = 0;
   for (const line of body.split('\n')) {
     if (depth === 0) {
-      const m = line.match(/^\s*(?:let|var)\s+([a-z_]+)\s*:/);
+      const m = line.match(/^\s*(?:let|var)\s+(\w+)\s*:/);
       if (m) fields.push(m[1]);
     }
     depth += (line.match(/\{/g) || []).length - (line.match(/\}/g) || []).length;
@@ -24,15 +24,15 @@ function swiftFields(structName: string): string[] {
   return fields;
 }
 
-/** iOS columns the web does not write, with why: the browser cannot witness them. */
-const IOS_ONLY = { apple_ml_labels: 'on-device Apple Vision labels; a browser has no Vision model' };
-/** Columns only the web form writes. */
+// iOS supplies Vision labels and a stable retry ID. Web uses the database's gen_random_uuid() default.
+const IOS_ONLY = ['apple_ml_labels', 'id'];
+// The web form explicitly supplies the legacy uploader attribution. On non-external
+// inserts vehicle_images_default_attribution can fill it even when iOS omits it.
+// Neither path establishes the photographer.
 const WEB_ONLY = [
-  'vehicle_id', 'filename', 'category', 'perceptual_hash', 'dhash', 'duplicate_of', 'is_duplicate', 'is_primary',
-  'is_sensitive', 'variants', 'is_document', 'document_category', 'document_classification', 'organization_status',
+  'documented_by_user_id', 'vehicle_id', 'filename', 'category', 'perceptual_hash', 'dhash', 'duplicate_of',
+  'is_duplicate', 'is_primary', 'variants', 'is_document', 'document_category', 'document_classification', 'organization_status',
 ];
-/** exif_data keys iOS writes that a browser cannot witness. */
-const IOS_ONLY_EXIF = { uuid: 'PHAsset identifier', source_type: 'PHAsset source type', owner_verified: 'read from the iPhone camera make' };
 
 const input = (over: Partial<WebImageRowInput> = {}): WebImageRowInput => ({
   userId: 'u1', vehicleId: null, publicUrl: 'https://x/p.jpg', storagePath: 'users/u1/capture-relay/abc/p.jpg',
@@ -43,32 +43,48 @@ const input = (over: Partial<WebImageRowInput> = {}): WebImageRowInput => ({
   ...over,
 });
 
-describe('web upload row = iOS capture row', () => {
-  it('has every iOS column except the listed ones, and no unlisted column of its own', () => {
+describe('web upload and iOS capture insert contracts', () => {
+  it('shares the receipt and privacy columns and allows only the exact client differences', () => {
     const ios = swiftFields('VehicleImageRow');
-    expect(ios).toContain('documented_by_user_id');
     const web = Object.keys(webImageRow(input()));
-    const missing = ios.filter((c) => !web.includes(c) && !(c in IOS_ONLY));
-    const extra = web.filter((c) => !ios.includes(c) && !WEB_ONLY.includes(c));
-    expect({ missing, extra }).toEqual({ missing: [], extra: [] });
-    for (const c of Object.keys(IOS_ONLY)) expect(ios).toContain(c); // a stale exception fails too
+    for (const fields of [ios, web]) {
+      expect(fields).toEqual(expect.arrayContaining(['source', 'user_id', 'file_hash', 'is_sensitive', 'exif_data']));
+      expect(fields).not.toContain('owner_verified');
+    }
+    expect(ios).not.toContain('documented_by_user_id');
+    expect(ios.filter((c) => !web.includes(c)).sort()).toEqual(IOS_ONLY);
+    expect(web.filter((c) => !ios.includes(c)).sort()).toEqual([...WEB_ONLY].sort());
   });
 
-  it('carries the iOS exif_data keys a browser can witness', () => {
+  it('preserves camera evidence without deriving ownership from an Apple make', () => {
     const iosExif = swiftFields('ExifData');
-    const exif = webImageRow(input()).exif_data as Record<string, unknown>;
-    const missing = iosExif.filter((k) => !(k in exif) && !(k in IOS_ONLY_EXIF));
-    expect(missing).toEqual([]);
-    for (const k of Object.keys(IOS_ONLY_EXIF)) expect(iosExif).toContain(k);
+    const shared = ['camera_make', 'camera_model', 'original_filename', 'synced_by'];
+    // Only PhotoKit supplies the asset identifier and source type.
+    expect(iosExif.sort()).toEqual([...shared, 'uuid', 'source_type'].sort());
+    expect(iosExif).not.toContain('owner_verified');
+    expect(Object.keys(webImageRow(input()).exif_data as object).sort()).toEqual(shared);
+
+    const camera = { make: 'Apple', model: 'iPhone' };
+    const row = webImageRow(input({ cameraMake: camera.make, cameraModel: camera.model, exif: { camera } }));
+    expect(row).not.toHaveProperty('owner_verified');
+    expect(row.exif_data).toStrictEqual({
+      camera, camera_make: 'Apple', camera_model: 'iPhone', original_filename: 'p.jpg', synced_by: 'web-upload',
+    });
+    expect(row.exif_data).not.toHaveProperty('owner_verified');
   });
 
-  it('marks the source, the documenter, and how a picked car was filed', () => {
+  it('retains the web uploader and records a filing only when the uploader picked a car', () => {
     const unfiled = webImageRow(input());
-    expect(unfiled).toMatchObject({ source: WEB_IMAGE_SOURCE, documented_by_user_id: 'u1', is_external: false, vehicle_id: null, organization_status: 'unorganized' });
-    expect((unfiled.exif_data as Record<string, unknown>).filing).toBeUndefined();
+    expect(unfiled).toMatchObject({
+      source: 'user_upload_web', user_id: 'u1', documented_by_user_id: 'u1', is_external: false,
+      is_sensitive: false, vehicle_id: null, organization_status: 'unorganized',
+    });
+    expect(unfiled.exif_data).not.toHaveProperty('filing');
     const picked = webImageRow(input({ vehicleId: 'v1' }));
-    expect(picked.vehicle_id).toBe('v1');
-    expect((picked.exif_data as Record<string, unknown>).filing).toEqual({ basis: UPLOADER_PICK_BASIS, by_user_id: 'u1', at: '2026-11-25T12:00:00.000Z' });
+    expect(picked).toMatchObject({ vehicle_id: 'v1', user_id: 'u1', organization_status: 'organized' });
+    expect(picked.exif_data).toHaveProperty('filing', {
+      basis: 'uploader_pick_at_upload', by_user_id: 'u1', at: '2026-11-25T12:00:00.000Z',
+    });
     expect(webImageRow(input({ isPaper: true, publicUrl: '' })).variants).toBeNull();
   });
 });
