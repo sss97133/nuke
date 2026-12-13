@@ -37,8 +37,12 @@ function reader(changes: Tables = {}, fail = "") {
   const rows: Tables = { vehicles: [owner], vehicle_events: [event], auction_events: [auction], ...changes };
   return { from(name: string) {
     let found = rows[name] ?? [];
+    // Apply filters before the projection, as PostgREST does. Unselected
+    // columns must never be available to the evidence checks.
+    let fields: string[] = [];
+    const project = (row: Record<string, unknown>) => Object.fromEntries(fields.map(key => [key, row[key] ?? null]));
     const q = {
-      select() { return q; },
+      select(columns: string) { fields = columns.split(",").map(key => key.trim()); return q; },
       eq(key: string, value: unknown) { found = found.filter(row => row[key] === value); return q; },
       is(key: string, value: unknown) { found = found.filter(row => (row[key] ?? null) === value); return q; },
       in(key: string, values: unknown[]) { found = found.filter(row => values.includes(row[key])); return q; },
@@ -48,8 +52,8 @@ function reader(changes: Tables = {}, fail = "") {
         return q;
       },
       order() { return q; },
-      range(start: number, end: number) { return { data: found.slice(start, end + 1) }; },
-      limit(size: number) { return { data: found.slice(0, size), error: fail === name ? { message: "offline" } : null }; },
+      range(start: number, end: number) { return { data: found.slice(start, end + 1).map(project) }; },
+      limit(size: number) { return { data: found.slice(0, size).map(project), error: fail === name ? { message: "offline" } : null }; },
     };
     return q;
   } };
@@ -153,12 +157,25 @@ Deno.test("a resumed sale requires its exact retained observation, seller, event
   if (first.eventId !== "new" || first.auctionId || first.existingReceipt !== "obs") throw Error("wrong event checkpoint");
   const second = await proveCabRepeat(reader({ ...tables, auction_events: [auction, currentLot] }), x);
   if (second.auctionId !== "newLot" || second.sellerId !== "seller") throw Error("wrong lot checkpoint");
+  const sameCapture = "2026-07-08T07:23:00.001234-04:00";
+  const exact = { ...x, snapshot: { ...x.snapshot, fetched_at: "2026-07-08T11:23:00.001234+00:00" } };
+  const equivalent = {
+    ...tables, vehicle_observations: [{ ...observation, observed_at: sameCapture }],
+    auction_events: [auction, { ...currentLot, auction_end_date: "2026-07-05T19:21:00.000+00:00",
+      raw_data: { ...currentLot.raw_data, snapshot_fetched_at: sameCapture } }],
+  };
+  if ((await proveCabRepeat(reader(equivalent), exact)).auctionId !== "newLot") throw Error("lost exact microseconds");
+  await refuses(proveCabRepeat(reader(equivalent), { ...exact,
+    snapshot: { ...exact.snapshot, fetched_at: sameCapture.replace("1234", "1235") } }));
   for (const patch of [
     { metadata: null }, { metadata: { ...metadata, html_sha256: "00" } }, { metadata: { ...metadata, repeat_snapshot_id: "other" } },
     { source_listing_id: lot.toLowerCase() }, { final_price: 1 }, { duplicate_of_event_id: "older" }, { bid_count: 2 },
-    { ended_at: "2026-07-05T19:21:00.000123Z" }, { seller_identifier: "other" }, { extraction_source: "other" },
+    { ended_at: "2026-07-05T19:21:00.000123Z" }, { seller_identifier: "other" },
+    { extraction_source: "other" }, { extraction_method: null }, { extractor_version: "other" },
   ]) await refuses(proveCabRepeat(reader({ ...tables, vehicle_events: [event, { ...current, ...patch }] }), x));
-  for (const patch of [{ raw_data: {} }, { duplicate_of: "other" }, { high_bid: 2 }, { seller_type: "dealer" }]) {
+  for (const patch of [{ raw_data: {} }, { duplicate_of: "other" }, { high_bid: 2 }, { seller_type: "dealer" },
+    { raw_data: { ...currentLot.raw_data, snapshot_fetched_at: fetched.replace("Z", ".000001Z") } },
+    { raw_data: { ...currentLot.raw_data, snapshot_fetched_at: null } }]) {
     await refuses(proveCabRepeat(reader({ ...tables, auction_events: [auction, { ...currentLot, ...patch }] }), x));
   }
   for (const change of [

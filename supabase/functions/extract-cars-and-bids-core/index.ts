@@ -933,11 +933,15 @@ Deno.serve(async (req) => {
       existingIdentity = (idRow as ExistingIdentity | null) ?? null;
       const conflict = existingIdentity ? identityConflict(existingIdentity, { year: extracted.year, make: extracted.make, model: extracted.model, vin: extracted.vin }) : null;
       if (conflict) {
-        await supabase.rpc("record_revision_item", {
-          p_url: listingUrlCanonical, p_missing: [REVISION_DIFFERENT_CAR.missing], p_reason: REVISION_DIFFERENT_CAR.reason,
-          p_next_action: REVISION_DIFFERENT_CAR.next_action, p_raised_by: "extract-cars-and-bids-core", p_snapshot_id: null,
-          p_detail: { vehicle_id: vehicleId, detail: conflict }, p_vehicle_id: vehicleId,
+        const revision = await supabase.rpc("record_revision_item", {
+          p_url: pin && inputUrl === listingUrlNorm ? listingUrlNorm : listingUrlCanonical,
+          p_missing: [REVISION_DIFFERENT_CAR.missing], p_reason: REVISION_DIFFERENT_CAR.reason,
+          p_next_action: REVISION_DIFFERENT_CAR.next_action, p_raised_by: "extract-cars-and-bids-core", p_snapshot_id: pin?.snapshot_id ?? null,
+          p_detail: { vehicle_id: vehicleId, detail: conflict, ...(pin && { html_sha256: pin.html_sha256 }) },
+          p_vehicle_id: pin ? null : vehicleId,
         });
+        // Only a confirmed relink receipt can suppress the batch's held signal.
+        if (pin && (revision.error || !revision.data)) throw new CabMatchConflict("C&B repeat identity revision failed");
         return new Response(JSON.stringify({ success: false, refused: "different_car", vehicle_id: vehicleId, detail: conflict }), {
           status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" },
         });

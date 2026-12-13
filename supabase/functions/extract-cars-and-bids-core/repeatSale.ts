@@ -116,13 +116,22 @@ async function onlyClaim(query: any, expected: string | undefined, label: string
   if (expected ? row?.id !== expected : row) throw new CabMatchConflict("Conflicting C&B " + label);
 }
 
+// PostgREST returns timestamptz with offsets and up to six fractional digits.
+// Date.parse alone discards the last three, which can collapse two captures.
+function sameClock(a: string, b: string) {
+  const fraction = (s: string) => typeof s === "string" &&
+    /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.(\d{1,6}))?(?:Z|[+-]\d{2}(?::\d{2})?)$/.exec(s);
+  const x = fraction(a), y = fraction(b);
+  return x && y && Date.parse(a) === Date.parse(b) &&
+    (x[1] ?? "").padEnd(6, "0") === (y[1] ?? "").padEnd(6, "0");
+}
+
 // An existing event can resume only through the exact observation and
 // snapshot keys stamped by this path. Never adopt an older unmarked row.
 function verifyContinuation(x: RepeatInput, receipt: any, event: any, auction: any) {
   if (!event && !auction) return;
   const { vehicleId, lot, depth, snapshot, digest } = x;
-  const sameClose = (clock: string) => Date.parse(clock) === Date.parse(depth.endedAt!) &&
-    !/\.\d{3}\d*[1-9]/.test(clock);
+  const sameClose = (clock: string) => sameClock(clock, depth.endedAt!);
   if (!receipt?.id || !event?.id || event.vehicle_id !== vehicleId ||
       event.source_listing_id !== lot || event.source_platform !== "cars_and_bids" ||
       event.event_type !== "auction" || event.event_status !== "sold" || event.final_price !== depth.amount ||
@@ -140,7 +149,7 @@ function verifyContinuation(x: RepeatInput, receipt: any, event: any, auction: a
       auction.source_listing_id !== lot || auction.outcome !== "sold" || auction.winning_bid !== depth.amount ||
       auction.high_bid !== depth.amount || !sameClose(auction.auction_end_date) || auction.total_bids !== depth.bidCount ||
       auction.seller_name !== depth.seller?.name || auction.seller_type !== x.sellerType ||
-      auction.raw_data?.repeat_event_id !== event.id || auction.raw_data.snapshot_fetched_at !== snapshot.fetched_at ||
+      auction.raw_data?.repeat_event_id !== event.id || !sameClock(auction.raw_data.snapshot_fetched_at, snapshot.fetched_at) ||
       auction.duplicate_of || auction.merged_from_vehicle_id)) {
     throw new CabMatchConflict("Unproven C&B repeat auction");
   }
@@ -180,7 +189,7 @@ export async function proveCabRepeat(db: DB, input: RepeatInput) {
       .select("id,vin,year,make,model,listing_url,discovery_url,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id,owner_id,user_id,uploaded_by,ownership_verified,sale_price,sold_price,winning_bid,sale_date,sale_status,auction_outcome,auction_status")
       .in("vin", [vin, vin.toLowerCase()]).is("deleted_at", null), "repeat vehicle"),
     episodes(db.from("vehicle_events")
-      .select("id,metadata,bid_count,comment_count,seller_identifier,seller_external_identity_id,vehicle_id,source_listing_id,source_url,source_platform,event_type,event_status,final_price,ended_at,sold_at,duplicate_of_event_id,merged_from_vehicle_id,identity_check,sale_truth_role,source_suspect")
+      .select("id,metadata,extraction_method,extraction_source,extractor_version,bid_count,comment_count,seller_identifier,seller_external_identity_id,vehicle_id,source_listing_id,source_url,source_platform,event_type,event_status,final_price,ended_at,sold_at,duplicate_of_event_id,merged_from_vehicle_id,identity_check,sale_truth_role,source_suspect")
       .eq("vehicle_id", vehicleId), url),
     episodes(db.from("auction_events")
       .select("id,raw_data,high_bid,total_bids,seller_name,seller_type,vehicle_id,source_listing_id,source_url,source,outcome,winning_bid,auction_end_date,duplicate_of,merged_from_vehicle_id")
@@ -236,7 +245,7 @@ export async function proveCabRepeat(db: DB, input: RepeatInput) {
     .eq("kind", "listing").in("source_identifier", keys), "listing observation", true);
   if (receipt && (receipt.vehicle_id !== v.id || receipt.source_identifier !== lot || receipt.source_url !== url ||
       receipt.is_superseded || receipt.extraction_method !== "dom_parse" ||
-      Date.parse(receipt.observed_at) !== Date.parse(snapshot.fetched_at))) {
+      !sameClock(receipt.observed_at, snapshot.fetched_at))) {
     throw new CabMatchConflict("Conflicting C&B repeat observation");
   }
   verifyContinuation(input, receipt, event, auction);

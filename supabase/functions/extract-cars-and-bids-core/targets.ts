@@ -156,6 +156,18 @@ export async function repeatRetry(url: string, html: string, status: number, out
   return repeatRequest(url, { snapshot_id: out.snapshot_id, vehicle_id: out.vehicle_id, html_sha256: out.html_sha256 });
 }
 
+// An identity mismatch has its own relink receipt in the extractor. All
+// other second-pass refusals must stay visible without scheduling another
+// attempt or attaching a disputed parent to the queue.
+export function repeatRevision(url: string, pin: RepeatPin, held?: { refused: string; error: string }) {
+  if (held?.refused === "different_car") return null;
+  return {
+    url, missing: ["repeat_sale"], reason: "unlinked_capture", next: held ? "wait" : "reparse_retained",
+    snapshotId: pin.snapshot_id, vehicleId: held ? null : pin.vehicle_id,
+    detail: { repeat_pin: pin, ...held }, raisedBy: "extract-cars-and-bids-core",
+  };
+}
+
 function repeatLanded(pin: RepeatPin, out: any) {
   const c = out?.completeness;
   return out?.success === true && out.snapshot_id === pin.snapshot_id && out.vehicle_id === pin.vehicle_id &&
@@ -250,6 +262,7 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
     const finish = async (status: string, error?: string, vehicleId?: string) =>
       softWrite("import_queue update", await supabase.from("import_queue").update({ status, error_message: error?.slice(0, 500) ?? null, vehicle_id: vehicleId ?? null, processed_at: new Date().toISOString() }).eq("id", row.id), results.errors);
     let repeat: RepeatPin | undefined;
+    let held: { refused: string; error: string } | undefined;
     try {
       const retained = await retainedEndedCapture(supabase, t.listing_url);
       let html = "";
@@ -270,7 +283,9 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
         if (fc.httpStatus === 404) { await finish("skipped", "PAGE_NOT_FOUND"); await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "dead_page", p_detail: { http: 404 } }); streak = 0; await sleep(delayMs); continue; }
         html = fc.data?.html ?? "";
         markdown = fc.data?.markdown ?? "";
-        if (!html || html.length < 1000) throw new Error(fc.error || `insufficient html (${html.length}) status ${fc.httpStatus}`);
+        // The extractor accepts submitted HTML only above 1000 characters.
+        // Never send a short paid response into its cache-miss fetch path.
+        if (html.length <= 1000) throw new Error(fc.error || `insufficient html (${html.length}) status ${fc.httpStatus}`);
       }
       const extract = async (payload: Record<string, unknown>, timeout = 90_000) => {
         const res = await fetch(`${supabaseUrl}/functions/v1/extract-cars-and-bids-core`, {
@@ -290,6 +305,10 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
         const remaining = budgetMs - (Date.now() - started) - 3000;
         if (remaining < 10_000) throw Error("C&B repeat retained replay deferred");
         ({ res, out } = await extract(retry, Math.min(remaining, 90_000)));
+        if (res.status === 409) held = {
+          refused: String(out?.refused ?? "retained_refused").slice(0, 100),
+          error: String(out?.error ?? "C&B retained replay refused").slice(0, 200),
+        };
         if (res.ok && !repeatLanded(repeat, out)) throw Error("Incomplete C&B repeat receipts");
       }
       if (res.status === 410) { await finish("skipped", "page_gone"); await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "dead_page", p_detail: { page: "gone" } }); streak = 0; await sleep(delayMs); continue; }
@@ -314,12 +333,9 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
     } catch (err: any) {
       const msg = String(err?.message || err);
       await finish("failed", msg);
-      if (repeat && !/^extract 409/.test(msg)) {
-        const problem = await recordRevision(supabase, {
-          url: t.listing_url, missing: ["repeat_sale"], reason: "unlinked_capture", next: "reparse_retained",
-          snapshotId: repeat.snapshot_id, vehicleId: repeat.vehicle_id, detail: { repeat_pin: repeat },
-          raisedBy: "extract-cars-and-bids-core",
-        });
+      if (repeat) {
+        const revision = repeatRevision(t.listing_url, repeat, held);
+        const problem = revision && await recordRevision(supabase, revision);
         if (problem) results.errors.push("Repeat revision registration failed: " + problem);
       } else if (!/^extract 409/.test(msg)) { const k = classifyFailure(msg); await recordRevision(supabase, { url: t.listing_url, missing: ["landing"], reason: k.reason, next: k.next, raisedBy: "extract-cars-and-bids-core", detail: { error: msg.slice(0, 300) } }); } // a 409 identity refusal is recorded by the extractor itself
       results.failed++; streak++;

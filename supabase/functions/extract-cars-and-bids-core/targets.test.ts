@@ -1,4 +1,4 @@
-import { retainedEndedCapture, sameLotEvent, unqueuedPage, batchFromTargets, repeatRetry, reviseCab } from "./targets.ts";
+import { retainedEndedCapture, sameLotEvent, unqueuedPage, batchFromTargets, repeatRetry, repeatRevision, reviseCab } from "./targets.ts";
 
 const eq = (a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${JSON.stringify(a)} != ${JSON.stringify(b)}`); };
 
@@ -117,6 +117,19 @@ Deno.test("only a matching fresh archive receipt permits the scheduled retained 
     const held = await repeatRetry(repeatUrl, "abc", 409, { ...output, ...patch }).then(() => false, () => true);
     eq(held, true);
   }
+});
+
+Deno.test("a second-pass refusal is held with the exact receipt and no disputed parent or paid retry", () => {
+  const held = { refused: "listing_conflict", error: "Unproven C&B repeat auction" };
+  const retry = repeatRevision(repeatUrl, pin);
+  eq(retry?.next, "reparse_retained");
+  eq(retry?.vehicleId, pin.vehicle_id);
+  const review = repeatRevision(repeatUrl, pin, held);
+  eq(review?.next, "wait");
+  eq(review?.vehicleId, null);
+  eq(review?.snapshotId, pin.snapshot_id);
+  eq(review?.detail, { repeat_pin: pin, ...held });
+  eq(repeatRevision(repeatUrl, pin, { ...held, refused: "different_car" }), null);
 });
 
 Deno.test("a repeat revision honors the claimed vehicle, digest and snapshot without any URL-only or paid fallback", async () => {
