@@ -3,6 +3,11 @@
 \set ON_ERROR_STOP on
 \ir test_model_text_vocab_batch1.sql
 
+-- Batch 1 just added 2,300 names in one family. Without fresh statistics PG17
+-- estimates one row and joins each label to the entire family before matching
+-- model_key. Give the relabel pass the populated fixture's distribution.
+ANALYZE public.model_name_decodes;
+
 INSERT INTO public.mv_family_market VALUES
   ('Bentley', 'derby', 'Derby', '3½ litre tourer', '3½ Litre Tourer', 3, 600000),
   ('Bentley', 'derby', 'Derby', '3 litre tourer', '3 Litre Tourer', 2, 500000),
