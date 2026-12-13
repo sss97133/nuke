@@ -1,0 +1,214 @@
+-- PG17, empty disposable cluster only. From the repo root:
+-- createdb pricing_v3_picker_test
+-- psql -X -d pricing_v3_picker_test -f supabase/sql/test_pricing_v3_score_next.sql
+\set ON_ERROR_STOP on
+DO $$
+BEGIN
+  IF current_database() <> 'pricing_v3_picker_test' OR inet_server_addr() IS NOT NULL
+     OR EXISTS (SELECT FROM pg_extension WHERE extname = 'pg_cron') THEN
+    RAISE EXCEPTION 'requires a disposable local pricing_v3_picker_test without cron';
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+END $$;
+
+CREATE TABLE public.pricing_config (key text PRIMARY KEY, value text, set_at timestamptz, set_by text, reason text);
+CREATE TABLE public.pricing_runs (run_id text PRIMARY KEY, params jsonb, kind text, result jsonb, finished_at timestamptz);
+CREATE TABLE public.vehicles (
+  id uuid PRIMARY KEY, is_for_sale boolean DEFAULT true, deleted_at timestamptz,
+  asking_price numeric DEFAULT 1, year int DEFAULT 2000, listing_updated_at timestamptz,
+  sale_status text DEFAULT 'for_sale', updated_at timestamptz
+);
+CREATE TABLE public.nuke_estimates_v2 (
+  vehicle_id uuid, run_id text, computed_at timestamptz DEFAULT now(), PRIMARY KEY (vehicle_id, run_id)
+);
+CREATE TABLE public.pricing_v2_skips (
+  vehicle_id uuid, run_id text, skipped_at timestamptz DEFAULT now(), PRIMARY KEY (vehicle_id, run_id)
+);
+-- Record the exact handoff. Simulate one unscoreable ask, never run a model.
+CREATE TEMP TABLE calls (ids uuid[]);
+CREATE FUNCTION pg_temp.uid(i int) RETURNS uuid LANGUAGE sql IMMUTABLE
+  AS $$ SELECT lpad(to_hex(i), 32, '0')::uuid $$;
+CREATE FUNCTION public.pricing_v3_score_vehicles(r text, ids uuid[]) RETURNS int LANGUAGE plpgsql AS $$
+DECLARE n int;
+BEGIN
+  IF r IS DISTINCT FROM 'target' THEN RAISE EXCEPTION 'wrong run'; END IF;
+  INSERT INTO calls VALUES (ids);
+  INSERT INTO public.nuke_estimates_v2 SELECT i, r, now() FROM unnest(ids) i WHERE i <> pg_temp.uid(5)
+    ON CONFLICT (vehicle_id, run_id) DO UPDATE SET computed_at = now();
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $$;
+
+\ir ../migrations/20261209270000_pricing_v3_coverage_and_promote_gate.sql
+CREATE TEMP TABLE before_fix AS
+  SELECT proname, proacl, proconfig, prosrc FROM pg_proc WHERE pronamespace = 'public'::regnamespace;
+\ir ../migrations/20261213032900_pricing_v3_score_next.sql
+
+BEGIN;
+SET LOCAL plpgsql.check_asserts = on;
+INSERT INTO pricing_config (key, value) VALUES ('active_v2_run','source'), ('scoring_v3_run','target');
+INSERT INTO pricing_runs (run_id, params) VALUES ('target','{"src_run":"source"}');
+DO $$
+BEGIN
+  ASSERT NOT EXISTS (
+    SELECT FROM before_fix b LEFT JOIN pg_proc p ON p.proname=b.proname AND p.pronamespace='public'::regnamespace
+    WHERE p.oid IS NULL OR (b.proacl,b.proconfig) IS DISTINCT FROM (p.proacl,p.proconfig)
+       OR (b.proname = 'pricing_v3_score_vehicles' AND b.prosrc <> p.prosrc)
+  ), 'model stub or function settings changed';
+  ASSERT pricing_v3_score_next() = 0 AND NOT EXISTS (SELECT FROM calls), 'uncalibrated';
+END $$;
+UPDATE pricing_runs SET params = params || '{"disp_cut1":1}'::jsonb;
+
+-- A deep fresh prefix, a tie and a NULL clock. All updated_at values are NULL.
+INSERT INTO vehicles (id, listing_updated_at) SELECT pg_temp.uid(i), now() FROM generate_series(100,12100) i;
+INSERT INTO nuke_estimates_v2 SELECT id, 'target', now() FROM vehicles;
+INSERT INTO vehicles (id, listing_updated_at, is_for_sale, deleted_at, asking_price, year) VALUES
+  (pg_temp.uid(1),now(),true,NULL,1,2000),
+  (pg_temp.uid(2),now(),true,NULL,1,2000),
+  (pg_temp.uid(3),now()-interval '1 day',true,NULL,1,2000),
+  (pg_temp.uid(4),now()-interval '1 day',true,NULL,1,2000),
+  (pg_temp.uid(5),NULL,true,NULL,1,2000),
+  (pg_temp.uid(6),now(),false,NULL,1,2000),
+  (pg_temp.uid(7),now(),true,now(),1,2000),
+  (pg_temp.uid(8),now(),true,NULL,0,2000),
+  (pg_temp.uid(9),now(),true,NULL,1,NULL);
+INSERT INTO nuke_estimates_v2 VALUES
+  (pg_temp.uid(1),'target',now()), (pg_temp.uid(3),'target',now()-interval '7 days'),
+  (pg_temp.uid(4),'other',now());
+INSERT INTO pricing_v2_skips VALUES
+  (pg_temp.uid(2),'target',now()), (pg_temp.uid(3),'other',now()),
+  (pg_temp.uid(5),'target',now()-interval '7 days');
+INSERT INTO nuke_estimates_v2 SELECT pg_temp.uid(i), 'source', now() FROM generate_series(10,14) i;
+INSERT INTO nuke_estimates_v2 SELECT pg_temp.uid(i), 'target', now() FROM generate_series(11,13) i;
+-- The coverage branch has always filtered fresh estimates only, not skips.
+INSERT INTO pricing_v2_skips VALUES (pg_temp.uid(10),'target',now());
+
+ANALYZE vehicles;
+ANALYZE nuke_estimates_v2;
+ANALYZE pricing_v2_skips;
+
+CREATE FUNCTION pg_temp.check_page(expected uuid[], scored int, cursor_id int) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE n int;
+BEGIN
+  TRUNCATE calls;
+  n := pricing_v3_score_next(2);
+  ASSERT n = scored, 'wrong score count';
+  ASSERT (SELECT ids FROM calls) IS NOT DISTINCT FROM expected, 'wrong candidate page';
+  ASSERT (SELECT (params->>'score_cursor')::uuid FROM pricing_runs WHERE run_id='target')
+    IS NOT DISTINCT FROM pg_temp.uid(cursor_id), 'wrong cursor';
+END $$;
+SELECT pg_temp.check_page(ARRAY[pg_temp.uid(3),pg_temp.uid(4)],2,NULL);
+SELECT pg_temp.check_page(ARRAY[pg_temp.uid(5)],0,NULL);
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT FROM pricing_v2_skips WHERE vehicle_id=pg_temp.uid(5) AND run_id='target' AND skipped_at=now());
+  ASSERT NOT (SELECT params ? 'score_cursor' FROM pricing_runs WHERE run_id='target');
+END $$;
+SELECT pg_temp.check_page(ARRAY[pg_temp.uid(10)],1,11);
+SELECT pg_temp.check_page(NULL,0,13);
+SELECT pg_temp.check_page(ARRAY[pg_temp.uid(14)],1,14);
+SELECT pg_temp.check_page(NULL,0,NULL);
+SELECT pg_temp.check_page(NULL,0,11);
+DO $$ BEGIN
+  ASSERT (SELECT value FROM pricing_config WHERE key='active_v2_run') = 'source';
+END $$;
+ROLLBACK;
+
+-- No pg_cron extension or actual scheduler. Exercise the success branch with
+-- a transaction-local test double and roll back every simulated switch.
+BEGIN;
+SET LOCAL plpgsql.check_asserts = on;
+CREATE SCHEMA cron;
+CREATE TABLE cron.job (jobid bigint, jobname text);
+INSERT INTO cron.job VALUES (1,'pricing-v3-promote'), (2,'pricing-v3-score');
+CREATE TEMP TABLE unscheduled (id bigint);
+CREATE FUNCTION cron.unschedule(bigint) RETURNS boolean LANGUAGE sql AS $$
+  INSERT INTO unscheduled VALUES ($1) RETURNING true
+$$;
+INSERT INTO pricing_config (key, value) VALUES
+  ('active_estimate_model','v2'), ('active_v2_run','source'), ('scoring_v3_run','target');
+INSERT INTO pricing_runs (run_id, kind, params, result) VALUES
+  ('source','fit','{}',NULL),
+  ('target','backtest','{"src_run":"source"}',
+   '{"calibrate":{"n_oot":12000,"mdape_v2":0.28,"mdape_v3":0.24,"coverage":{"stated_80":0.75}},
+     "calibrate_raw":{"mdape_v2":0.23,"mdape_v3":0.33,"coverage":{"stated_80":0.69}}}');
+
+CREATE FUNCTION pg_temp.refuse(shared bigint DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE before_config jsonb; ev jsonb;
+BEGIN
+  SELECT jsonb_object_agg(key,value) INTO before_config FROM pricing_config;
+  ev := pricing_v3_promote_if_ready('target');
+  ASSERT (ev->>'status' IN ('not_ready','not_calibrated')), ev::text;
+  ASSERT shared IS NULL OR (ev->>'rows_shared')::bigint = shared, ev::text;
+  ASSERT before_config = (SELECT jsonb_object_agg(key,value) FROM pricing_config);
+  ASSERT NOT EXISTS (SELECT FROM pricing_runs WHERE kind='promote');
+  ASSERT NOT EXISTS (SELECT FROM unscheduled);
+END $$;
+
+SELECT pg_temp.refuse(0); -- empty
+INSERT INTO nuke_estimates_v2 SELECT pg_temp.uid(i),'target',now() FROM generate_series(1001,2000) i;
+SELECT pg_temp.refuse(0); -- empty denominator with extra candidate vehicles
+INSERT INTO nuke_estimates_v2 SELECT pg_temp.uid(i),'source',now() FROM generate_series(1,1000) i;
+SELECT pg_temp.refuse(0); -- 1000 vs 1000 disjoint
+UPDATE nuke_estimates_v2 SET vehicle_id=pg_temp.uid(i)
+FROM generate_series(1,979) i WHERE run_id='target' AND vehicle_id=pg_temp.uid(1000+i);
+SELECT pg_temp.refuse(979); -- same row count, only 97.9% shared
+UPDATE nuke_estimates_v2 SET vehicle_id=pg_temp.uid(980) WHERE run_id='target' AND vehicle_id=pg_temp.uid(1980);
+
+SAVEPOINT eligible;
+UPDATE pricing_config SET value='v1' WHERE key='active_estimate_model';
+SELECT pg_temp.refuse();
+ROLLBACK TO eligible;
+UPDATE pricing_config SET value='different' WHERE key='scoring_v3_run';
+SELECT pg_temp.refuse();
+ROLLBACK TO eligible;
+UPDATE pricing_config SET value='other' WHERE key='active_v2_run';
+SELECT pg_temp.refuse();
+UPDATE pricing_config SET value=NULL WHERE key='active_v2_run';
+SELECT pg_temp.refuse();
+ROLLBACK TO eligible;
+DELETE FROM pricing_runs WHERE run_id='source';
+SELECT pg_temp.refuse();
+ROLLBACK TO eligible;
+UPDATE pricing_runs SET params='{"src_run":"different"}' WHERE run_id='target';
+SELECT pg_temp.refuse();
+UPDATE pricing_runs SET params='{"src_run":null}' WHERE run_id='target';
+SELECT pg_temp.refuse();
+UPDATE pricing_runs SET params='{}' WHERE run_id='target';
+SELECT pg_temp.refuse();
+ROLLBACK TO eligible;
+UPDATE pricing_runs SET result=jsonb_set(result,'{calibrate,coverage,stated_80}','null') WHERE run_id='target';
+SELECT pg_temp.refuse();
+UPDATE pricing_runs SET result=jsonb_set(result,'{calibrate,coverage,stated_80}','0.851') WHERE run_id='target';
+SELECT pg_temp.refuse();
+ROLLBACK TO eligible;
+UPDATE pricing_runs SET result=jsonb_set(result,'{calibrate,mdape_v3}','0.28') WHERE run_id='target';
+SELECT pg_temp.refuse();
+UPDATE pricing_runs SET result=result #- '{calibrate,mdape_v3}' WHERE run_id='target';
+SELECT pg_temp.refuse();
+UPDATE pricing_runs SET result=jsonb_set(result,'{calibrate,mdape_v3}','"missing"') WHERE run_id='target';
+SELECT pg_temp.refuse();
+UPDATE pricing_runs SET result=result - 'calibrate' WHERE run_id='target';
+SELECT pg_temp.refuse();
+ROLLBACK TO eligible;
+
+CREATE FUNCTION pg_temp.accept(shared int) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE ev jsonb;
+BEGIN
+  ev := pricing_v3_promote_if_ready('target');
+  ASSERT ev->>'status'='promoted', ev::text;
+  ASSERT ev @> jsonb_build_object('rows_shared',shared,'rows_active',1000,'rows_run',1000,
+                                'src_run','source','mdape_v3',0.24,'n_oot',12000), ev::text;
+  ASSERT (SELECT result = ev - 'status' AND params->>'src_run'='source' FROM pricing_runs WHERE run_id='promote-target');
+  ASSERT (SELECT value='target' FROM pricing_config WHERE key='active_v2_run');
+  ASSERT pricing_v3_promote_if_ready('target')->>'status'='already_active';
+  ASSERT (SELECT array_agg(id) FROM unscheduled) = ARRAY[1::bigint];
+END $$;
+SAVEPOINT boundary;
+SELECT pg_temp.accept(980);
+ROLLBACK TO boundary;
+UPDATE nuke_estimates_v2 SET vehicle_id=pg_temp.uid(981) WHERE run_id='target' AND vehicle_id=pg_temp.uid(1981);
+UPDATE pricing_runs SET result=jsonb_set(result,'{calibrate,coverage,stated_80}','0.85') WHERE run_id='target';
+SELECT pg_temp.accept(981);
+ROLLBACK;
