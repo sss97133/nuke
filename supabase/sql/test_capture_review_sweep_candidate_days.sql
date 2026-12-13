@@ -1,13 +1,17 @@
--- Run from the repo root with psql -X -v ON_ERROR_STOP=1 -d dm_capture_sweep_test -f this-file.
--- Synthetic, empty local PG17 database only. Use both actual parent bodies.
+-- From the repo root: scripts/ci/run-db-contracts.sh test_capture_review_sweep_candidate_days.sql
+-- The PG17 harness uses a local socket or, with --ci-service, localhost TCP.
 \set ON_ERROR_STOP on
 SET client_min_messages = warning;
-DO $$ BEGIN
-  IF current_database() !~ '^dm_capture_sweep_' OR inet_server_addr() IS NOT NULL
-     OR to_regclass('public.vehicle_images') IS NOT NULL THEN
-    RAISE EXCEPTION 'requires an empty local dm_capture_sweep_* database';
-  END IF;
-END $$;
+\set sweep_ci false
+\getenv sweep_ci CI
+SELECT current_database() = 'dm_refinement_capture_review_sweep_candidate_days'
+   AND to_regclass('public.vehicle_images') IS NULL
+   AND (inet_server_addr() IS NULL OR (:'sweep_ci' = 'true' AND :'HOST' = 'localhost'))
+   AS sweep_disposable \gset
+\if :sweep_disposable
+\else
+  DO $$ BEGIN RAISE EXCEPTION 'requires an empty local capture review sweep contract database'; END $$;
+\endif
 
 -- Reuse the coverage, resolution, cross-owner, filing and queue fixture. Its
 -- last step reverts the photo map. Restore it and replace its stub day gate.
