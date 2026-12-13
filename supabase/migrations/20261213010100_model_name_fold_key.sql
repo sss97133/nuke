@@ -19,6 +19,9 @@
 --     the group's spelling with the most sales (then dollars, then names, then text). A curated family's label is its
 --     rule label; canonical_models is not consulted there.
 --  3. model_name_decode_tick_v1 writes 1 and 2: after its upsert it re-labels every key of the families it touched.
+--     It no longer skips family_key 'other' (17,940 of 96,763 mv_family_market names had no fold row for that reason):
+--     a name with no family folds by its own text inside its brand's "other" bucket. Why those names have no family
+--     is upstream (make text mis-parsed, no canonical_models family, families under 3 sales) and is not changed here.
 --  4. model_text_decode_v1: qualifier label_whole (a trim rule whose label is the whole sub-model name, e.g. "300 SL",
 --     not family + badge) and slot lot_text (sale-catalogue text that is not the car: "vin. wbs...", "for Charity",
 --     "w/Trailer"), removed from the name like body and transmission tokens.
@@ -188,7 +191,7 @@ BEGIN
     SELECT m.brand, m.family_key, m.model_key, m.family, m.model
       FROM public.mv_family_market m
       LEFT JOIN public.model_name_decodes d ON d.brand = m.brand AND d.family_key = m.family_key AND d.model_key = m.model_key
-     WHERE m.family_key <> 'other' AND m.family IS NOT NULL AND nullif(btrim(m.model), '') IS NOT NULL
+     WHERE nullif(btrim(m.model), '') IS NOT NULL   -- names with no family (family_key 'other') fold too, by their own text
        AND (d.brand IS NULL OR d.rules_version <> v_ver OR d.model_text IS DISTINCT FROM m.model)
      ORDER BY (EXISTS (SELECT 1 FROM cur WHERE cur.mk = lower(m.brand) AND cur.fm = lower(m.family))) DESC,
               m.usd DESC NULLS LAST, m.brand, m.family_key, m.model_key

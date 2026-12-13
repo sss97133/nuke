@@ -25,6 +25,7 @@ INSERT INTO public.mv_family_market VALUES
   ('Ford', 'f-150', 'F-150', 'raptor', 'Raptor', 1, 50000),
   ('BMW', 'z8', 'Z8', 'z8 vin', 'z8 vin. wbaej13451ah60489', 1, 200000),
   ('BMW', 'z8', 'Z8', 'z8', 'Z8', 6, 1200000),
+  ('Ford', 'other', NULL, 'other thing 4x4', 'Other Thing 4x4', 1, 100),
   ('Bentley', 'derby', 'Derby', '4¼ litre', '4¼ Litre', 6, 1200000),
   ('Bentley', 'derby', 'Derby', '4 1/4 litre', '4 1/4 litre', 1, 100000),
   ('Bentley', 'derby', 'Derby', '4½ litre', '4½ Litre', 4, 900000);
@@ -61,6 +62,7 @@ BEGIN
     ('z8', 'z8 vin', 'Z8'), ('z8', 'z8', 'Z8'),
     ('derby', '4¼ litre', '4¼ Litre'), ('derby', '4 1/4 litre', '4¼ Litre'), ('derby', '4½ litre', '4½ Litre'),  -- fractions are not dropped
     ('bel air', 'bel air 2-door hardtop', 'Bel Air'),
+    ('other', 'other thing', 'Other Thing'), ('other', 'other thing 4x4', 'Other Thing'),   -- no family: folded by its own text
     ('mustang', 'shelby gt500', 'Mustang Shelby GT500'), ('mustang', 'mustang shelby gt500 coupe', 'Mustang Shelby GT500')
   ) AS v(family_key, model_key, label) LOOP
     SELECT d.sub_model INTO v FROM public.model_name_decodes d WHERE d.family_key = r.family_key AND d.model_key = r.model_key;
