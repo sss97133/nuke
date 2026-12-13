@@ -64,7 +64,7 @@ struct ExploreCardDrill: Identifiable, Equatable {
         switch kind {
         case .source: return "Source, \(item.source)"
         case .clock: return "Time left, \(item.timeLeft(now: now) ?? "close time unknown")"
-        case .bid: return "\(item.amountLabel), \(LiveBoardView.bidNumber(item.amount))"
+        case .bid: return "\(item.amountLabel), \(item.displayedAmount)"
         case .county: return "Location, \(item.location ?? "not recorded")"
         }
     }
@@ -120,7 +120,7 @@ struct ExploreCardDrillSheet: View {
     }
 }
 
-/// Only attributes supplied on this event. Never infer condition from an asking price
+/// The board supplies drive from the vehicle and offer evidence separately. Never infer condition from an asking price
 /// or treat a state, a seller rating or an odometer reading as a percentile.
 struct ListingQualifier: Equatable, Identifiable {
     let label: String
@@ -134,12 +134,13 @@ struct ListingQualifier: Equatable, Identifiable {
             let text = row.odometer == "rolled_over" ? "ROLLOVER" : row.odometer == "broken" ? "ODO BROKEN" : "EXEMPT"
             result.append(Self(label: "Odometer", value: note, decal: text))
         }
-        switch row.drivetrain?.lowercased() {
+        let absent = NukeDisplay.text(row.condition)?.lowercased() == "no engine or transmission"
+        switch absent ? nil : row.drivetrain?.lowercased() {
         case "4wd", "4x4", "4×4": result.append(Self(label: "Drive", value: "Four-wheel drive", decal: "4×4"))
         case "awd": result.append(Self(label: "Drive", value: "All-wheel drive", decal: "AWD"))
         default: break
         }
-        switch row.transmission?.lowercased() {
+        switch absent ? nil : row.transmission?.lowercased() {
         case "automatic": result.append(Self(label: "Transmission", value: "Automatic", decal: "AUTO"))
         case "manual": result.append(Self(label: "Transmission", value: "Manual", decal: "MANUAL"))
         default: break
@@ -176,18 +177,16 @@ extension ExploreFeedItem {
               let median = asks.p50, median.isFinite, median > 0,
               let date = ProfileClock.date(asks.as_of), (0...172800).contains(now.timeIntervalSince(date))
         else { return nil }
-        return VenueAsks(family: "\(year) \(family)", count: asks.n, median: median, date: date)
+        guard let total = asks.askDistributionCount else { return nil }
+        return VenueAsks(family: "\(year) \(family)", count: total, median: median, date: date)
     }
 
     func venueAsks(at now: Date) -> VenueAsks? {
-        guard kind == .classified, let position, let asks = position.asked, asks.thin == false,
-              let year, asks.year_from == year, asks.year_to == year,
-              let family = NukeDisplay.text(position.family),
-              let venue = asks.venues?[source], venue.n >= 10, venue.n <= asks.n,
-              let median = venue.p50, median.isFinite, median > 0,
-              let date = ProfileClock.date(asks.as_of), (0...172800).contains(now.timeIntervalSince(date))
-        else { return nil }
-        return VenueAsks(family: "\(year) \(family)", count: venue.n, median: median, date: date)
+        guard let group = comparableAsks(at: now), let asks = position?.asked,
+              let venue = asks.venues?[source], venue.n >= 10, venue.n <= group.count,
+              venue.n == asks.by_source?[source],
+              let median = venue.p50, median.isFinite, median > 0 else { return nil }
+        return VenueAsks(family: group.family, count: venue.n, median: median, date: group.date)
     }
 }
 
@@ -225,11 +224,12 @@ struct ExploreSourceSheet: View {
                         if let price = item.amount, price > 0, !item.liveStatusUnavailable {
                             LabeledContent(item.amountLabel, value: LiveBoardView.bidNumber(price))
                         }
+                        if let disclosure = item.offerDisclosure {
+                            LabeledContent("Listing", value: disclosure)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         ForEach(item.qualifiers.filter { $0.label != "Region" || item.location == nil }) { detail in
                             LabeledContent(detail.label, value: detail.value)
-                        }
-                        if let condition = NukeDisplay.text(item.condition) {
-                            LabeledContent("Listed condition", value: condition)
                         }
                         if let group = item.comparableAsks(at: now) {
                             Divider()

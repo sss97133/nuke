@@ -118,7 +118,7 @@ struct ExploreFinds {
             }
             // Prefer an outright low and a specific private declaration. Unknown stays neutral.
             // A disclosed issue remains attached to the card and its price details.
-            let floor = item.position?.asked?.at_or_below == 0 ? 2 : 0
+            let floor = item.position?.asked?.supportsAskRank == true && item.position?.asked?.at_or_below == 0 ? 2 : 0
             let seller = item.privateEbayAd ? 1 : (item.dealerEbayAd ? -1 : 0)
             let rank: Rank = (group, index, era, floor + seller)
             return (item, rank, opens[index].at.addingTimeInterval(Self.lifetime))
@@ -197,13 +197,27 @@ struct ExploreFinds {
 
 /// A cross-cabinet card has no borrowed cabinet, grade or inventory count.
 struct ExploreFindPlate: View {
-    let make: String?
+    let item: ExploreFeedItem
+
+    private var comparison: String {
+        guard item.lowAsk(at: ServerClock.now()) != nil,
+              let asked = item.position?.asked, let count = asked.at_or_below else {
+            return "Compare this listing"
+        }
+        // A sole low is already printed on the card. Do not duplicate its rank.
+        if count == 0 || !asked.supportsAskRank { return item.make.map { "More " + $0 } ?? "Low ask" }
+        return "\(count) of \(asked.n) sampled asks this low or lower"
+    }
 
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(make.map { "More " + $0 } ?? "Low ask").font(.subheadline.weight(.semibold))
-                Text("Low ask · Check title and condition.").font(.caption).foregroundStyle(.secondary)
+                Text(comparison).font(.subheadline.weight(.semibold))
+                if let report = item.offerDisclosure {
+                    Text("Listing · \(report)").font(.subheadline).foregroundStyle(.primary)
+                } else {
+                    Text("Check title and condition.").font(.caption).foregroundStyle(.secondary)
+                }
             }
         } icon: {
             Image(systemName: "rectangle.stack")

@@ -82,7 +82,7 @@ final class ExploreCardDrillTests: XCTestCase {
          "asking_price":4900,"mileage":179037,"transmission":"automatic","drivetrain":"4wd","condition":"good",
          "position":{"family":"Ranger","family_id":"ranger","basis":"asked",
           "asked":{"year_from":1994,"year_to":1994,"n":91,"thin":false,"p50":2500,
-          "venues":{"Craigslist":{"n":38,"p50":3200}},"as_of":"2026-12-13T08:00:00Z"}}}
+          "by_source":{"Craigslist":38,"Other":54},"venues":{"Craigslist":{"n":38,"p50":3200}},"as_of":"2026-12-13T08:00:00Z"}}}
         """#.utf8)
         let row = try JSONDecoder().decode(AskRow.self, from: data)
         let card = ExploreFeedItem.from(row)
@@ -92,7 +92,14 @@ final class ExploreCardDrillTests: XCTestCase {
         XCTAssertEqual(card.qualifiers.map(\.decal), ["ROLLOVER", "4×4", "AUTO", "MT"])
         let now = try XCTUnwrap(ProfileClock.date("2026-12-13T15:00:00Z"))
         XCTAssertEqual(card.comparableAsks(at: now)?.median, 2500)
-        XCTAssertEqual(card.comparableAsks(at: now)?.count, 91)
+        XCTAssertEqual(card.comparableAsks(at: now)?.count, 92)
+        XCTAssertEqual(card.position?.asked?.n, 91)
+        for total in [52, 55] {
+            let mismatch = String(decoding: data, as: UTF8.self)
+                .replacingOccurrences(of: "\"Other\":54", with: "\"Other\":\(total)")
+            let altered = try JSONDecoder().decode(AskRow.self, from: Data(mismatch.utf8))
+            XCTAssertNil(ExploreFeedItem.from(altered).comparableAsks(at: now))
+        }
         XCTAssertEqual(card.venueAsks(at: now)?.median, 3200)
         XCTAssertEqual(card.venueAsks(at: now)?.count, 38)
         XCTAssertNil(card.venueAsks(at: now.addingTimeInterval(172800)))
@@ -107,5 +114,47 @@ final class ExploreCardDrillTests: XCTestCase {
             let other = try JSONDecoder().decode(AskRow.self, from: Data(altered.utf8))
             XCTAssertNil(ExploreFeedItem.from(other).venueAsks(at: now))
         }
+    }
+    func testOfferDisclosureOverridesConflictingVehicleSpecsInEveryPrint() throws {
+        let data = Data(#"""
+        {"event_id":"project","source":"facebook_marketplace","year":1972,"make":"Chevrolet",
+         "model":"C10","asking_price":2250,"title_status":"Missing","condition":" no engine or transmission ",
+         "transmission":"automatic","drivetrain":"4wd"}
+        """#.utf8)
+        let face = try JSONDecoder().decode(CardFace.self, from: Data(#"""
+        {"vehicle_id":"01ae5121-99fb-4e47-8504-5c36c9416c35","frame_key":"creature","frame_name":"Creature",
+         "frame_rule":"r","headline_value":"240","headline_label":"HP","headline_basis":"record",
+         "stats":[{"label":"Engine","value":"V8","field":"cylinders","basis":"record"},
+                  {"label":"Title","value":"Clean","field":"title_status","basis":"record"},
+                  {"label":"Trans","value":"automatic","field":"transmission","basis":"record"},
+                  {"label":"Body","value":"Truck","field":"body","basis":"record"}],
+         "photos":9,"seen":2,"vin_present":false,"cylinders":8}
+        """#.utf8))
+        let item = ExploreFeedItem.from(try JSONDecoder().decode(AskRow.self, from: data))
+        XCTAssertEqual(item.offerDisclosure, "no title · no engine or transmission")
+        XCTAssertTrue(item.qualifiers.isEmpty)
+        let print = TradingCardPrint(item: item, face: face, foil: nil, rail: nil)
+        XCTAssertNil(print.headline)
+        XCTAssertEqual(print.stats.map(\.label), ["Body"])
+        XCTAssertTrue(print.facts(besides: []).isEmpty)
+        XCTAssertEqual(print.cells(4, claims: 2).map(\.label), ["Body"])
+        XCTAssertEqual(face.cylinders, 8)
+    }
+
+    func testTitleAndConditionRetainSeparateMeanings() throws {
+        let data = Data(#"""
+        {"event_id":"project","source":"craigslist","asking_price":500,
+         "title_status":"clean","condition":"salvage · ad says “frame is shot”"}
+        """#.utf8)
+        let item = ExploreFeedItem.from(try JSONDecoder().decode(AskRow.self, from: data))
+        XCTAssertEqual(item.offerDisclosure, "clean title · salvage condition · ad says “frame is shot”")
+    }
+
+    func testUnknownBidAndHeadlineAreIndependentOfActivity() throws {
+        let data = Data(#"["id",2002,"Jeep","Grand Cherokee",0,null,null,null,null,false,null,"Grand Cherokee 4&#215;4"]"#.utf8)
+        let item = ExploreFeedItem.from(try JSONDecoder().decode(LiveAuction.self, from: data))
+        XCTAssertEqual(item.title, "Grand Cherokee 4×4")
+        XCTAssertEqual(item.displayedAmount, "Amount unavailable")
+        XCTAssertEqual(TradingCardPrint(item: item, face: nil, foil: nil, rail: nil).amount, "Amount unavailable")
     }
 }

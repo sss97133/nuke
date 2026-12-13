@@ -215,6 +215,22 @@ struct AskPosition: Decodable, Equatable {
         var last_on: String? = nil
         var as_of: String? = nil
 
+        /// The median uses the full source population. Rank can use one
+        /// fewer record, without identifying which offer was subtracted.
+        var askDistributionCount: Int? {
+            guard let by_source, n > 0, n < Int.max else { return nil }
+            var total = 0
+            for count in by_source.values {
+                guard count >= 0, count <= n + 1 - total else { return nil }
+                total += count
+            }
+            return total == n || total == n + 1 ? total : nil
+        }
+
+        /// A rank for a smaller pool cannot establish exclusion of this
+        /// particular offer. Keep the distribution and omit the rank.
+        var supportsAskRank: Bool { askDistributionCount == n }
+
         var yearSpan: String? {
             guard let yf = year_from, let yt = year_to else { return nil }
             if yf == yt { return String(yf) }
@@ -765,7 +781,7 @@ struct AskComparison: Identifiable {
     init?(_ basis: Basis, slice: AskPosition.PopulationSlice?, family: String, ask: Double?) {
         guard let s = slice, s.n > 0 else { return nil }
         id = basis
-        let count = NukeDisplay.count(s.n, basis == .asked ? "ask" : "sale")
+        let count = NukeDisplay.count(basis == .asked ? s.askDistributionCount ?? s.n : s.n, basis == .asked ? "ask" : "sale")
         let cohort = [s.yearSpan, family].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         title = [count, cohort].filter { !$0.isEmpty }.joined(separator: " · ")
 
@@ -773,8 +789,9 @@ struct AskComparison: Identifiable {
         let enough = s.thin != true && s.n >= (basis == .asked ? 10 : ExploreAnalytics.minSales)
         // The fold can subtract self from asked.n and at_or_below only. The
         // distribution, mileage and source counts still describe the full pool.
-        let sourceCount = s.by_source?.values.reduce(0, +)
-        let pool = sourceCount.flatMap { $0 != s.n ? "Source sample of \($0.formatted())" : nil }
+        let pool = basis == .asked ? s.askDistributionCount.flatMap {
+            $0 != s.n ? "Source sample of \($0.formatted())" : nil
+        } : nil
         let sources = AskPlacement.formatHouses(s.by_source, limit: .max)
         let miles = s.miles.flatMap { m -> String? in
             guard enough, m.n >= 10, let median = m.p50, median.isFinite, median > 0 else { return nil }
@@ -785,7 +802,7 @@ struct AskComparison: Identifiable {
             let middle = "Median \(AskPlacement.dollars(m))"
             let spread = "Middle half \(AskPlacement.dollars(a))–\(AskPlacement.dollars(b))"
             if let ask, ask.isFinite, ask > 0 {
-                if let k = s.at_or_below, (0...s.n).contains(k) {
+                if (basis == .sold || s.supportsAskRank), let k = s.at_or_below, (0...s.n).contains(k) {
                     facts.append("\(k.formatted()) of \(s.n.formatted()) at or below \(AskPlacement.dollars(ask))")
                 }
                 strip = AskPriceStrip(ask: ask, low: a, median: m, high: b)

@@ -409,12 +409,23 @@ struct TradingCardPrint {
     /// The level (doctrine zone `figure`): horsepower only. The year is the name's, displacement and cylinders the
     /// engine spec's (card_zone_datums: one owner per datum), so they never print here as a second copy.
     var headline: (value: String, label: String)? {
-        guard let v = face?.headlineValue, let l = face?.headlineLabel, l == "HP" else { return nil }
+        guard !item.drivetrainAbsent, let v = face?.headlineValue, let l = face?.headlineLabel, l == "HP" else { return nil }
         return (v, l)
     }
 
+    private func visibleSpec(_ stat: CardFace.Stat) -> Bool {
+        guard item.kind == .classified else { return true }
+        if let status = item.offerTitleStatus, !CardFace.isPlaceholder(status),
+           stat.field == "title_status" || stat.label == "Title" {
+            return stat.value.lowercased() == status
+        }
+        guard item.drivetrainAbsent else { return true }
+        return !["Engine", "Trans", "Cyl", "Drive", "Fuel", "Cond"].contains(stat.label)
+            && !["engine", "transmission", "cylinders", "drivetrain", "fuel", "condition"].contains(stat.field ?? "")
+    }
+
     var stats: [CardFace.Stat] {
-        let facts = face?.stats ?? []
+        let facts = (face?.stats ?? []).filter(visibleSpec)
         guard item.odometerNote != nil else { return facts }
         // Never reintroduce a rolled clock as vehicle mileage through the record spec.
         return facts.filter { $0.field != "mileage" && $0.label != "Miles" }
@@ -439,7 +450,8 @@ struct TradingCardPrint {
         let engine = printed.first { $0.label == "Engine" }?.value
         let engineText = face.headlineBasis == "listing.cylinders" ? "\(face.cylinders ?? 0) cyl" : engine
         return face.listingFacts(engineShown: engineText).filter { f in
-            !printed.contains { $0.field == f.field } && !Self.placeholder(f.value)
+            visibleSpec(f)
+                && !printed.contains { $0.field == f.field } && !Self.placeholder(f.value)
         }
     }
 
@@ -451,10 +463,9 @@ struct TradingCardPrint {
 
     var amount: String? {
         guard let a = item.amount else { return nil }
-        if a <= 0 { return isLive ? "No bids yet" : nil }
-        return LiveBoardView.bidNumber(a)
+        return a > 0 || isLive ? item.displayedAmount : nil
     }
-    /// The amount is a number (not "No bids yet" or missing): drawn large.
+    /// Draw only positive amounts large.
     var hasAmountNumber: Bool { (item.amount ?? 0) > 0 }
     /// The rail's phrase, unless the analysis line prints the range (one statement of it on the face).
     var phrase: String? {
@@ -651,11 +662,11 @@ struct TradingCard<Art: View>: View {
                                                                      notice: credit?.notice ?? CardPrintCredit.installedNotice,
                                                                      hasPrintRecord: issue != nil))
                                 if layout.faceWidth - layout.labelWidth >= 74,
-                                   let count = print.item.lowestAskCount(at: ServerClock.now()) {
-                                    kit.zone("analysis", Text("Lowest of \(count)")
+                                   print.item.showsLowAsk(at: ServerClock.now()) {
+                                    kit.zone("analysis", Text("Low ask")
                                         .font(.caption2.weight(.bold)).lineLimit(1).minimumScaleFactor(0.75)
                                         .frame(maxWidth: .infinity, minHeight: layout.stripHeight)
-                                        .accessibilityLabel("Low ask. Lowest of \(count) asks. Compare asking prices and sales."))
+                                        .accessibilityLabel("Low ask. Compare asking prices and sales."))
                                 } else { Spacer(minLength: 0) }
                             }
                             .frame(width: faceWidth, height: layout.stripHeight)
@@ -2373,7 +2384,7 @@ private struct ArcaneFrame: View {
 
                 rulesBox(p, ink: ink)
                     .overlay(alignment: .bottomTrailing) {
-                        if k.prints("figure"), let hp = p.face?.horsepower, let tq = p.face?.torque {
+                        if k.prints("figure"), !p.item.drivetrainAbsent, let hp = p.face?.horsepower, let tq = p.face?.torque {
                             k.zone("pt", Text("\(hp)/\(tq)")
                                 .font(k.font(2.4, .bold, .serif)).monospacedDigit()
                                 .foregroundStyle(CardInk.black)
@@ -2396,7 +2407,7 @@ private struct ArcaneFrame: View {
                 .font(k.font(1.3, .semibold))
                 .foregroundStyle(.white.opacity(0.85))
                 .frame(minHeight: k.mm(3.2))
-                .padding(.trailing, k.prints("figure") && p.face?.horsepower != nil && p.face?.torque != nil ? k.mm(13) : 0)
+                .padding(.trailing, k.prints("figure") && !p.item.drivetrainAbsent && p.face?.horsepower != nil && p.face?.torque != nil ? k.mm(13) : 0)
             }
             .padding(.top, k.mm(3.8)).padding(.bottom, k.mm(3.2)).padding(.horizontal, k.mm(4.2))
             .frame(width: k.mm(63), height: k.mm(88), alignment: .top)
