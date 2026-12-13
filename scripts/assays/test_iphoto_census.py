@@ -208,5 +208,79 @@ class MetadataSnapshotTests(unittest.TestCase):
             census.local_original_facts(self.path, snapshot, ['a'], root)
 
 
+class CaptureEstimateTests(unittest.TestCase):
+    def test_only_one_to_one_nonempty_stem_and_second_is_strongest(self):
+        def row(name, second):
+            return {"file_name": name, "vehicle_id": "filed",
+                    "taken_at": f"1970-01-01T00:00:0{second}.25Z" if second is not None else None}
+        keys = [("a", 1, True), ("b", 1, False), ("c", 2, True), ("c", 2, False),
+                ("d", 3, True), ("e", 4, True), ("", None, True), ("f", 5, True),
+                ("", 6, True), ("g", 7, True), ("h", 7, False)]
+        rows = [row("A.jpg", 1), row("C.JPG", 2), row("D.mov", 3), row("D.jpg", 3),
+                row("renamed.jpg", 4), row(None, None), row(None, 6), row("x.jpg", 7)]
+        receipt = census.match(keys, rows)
+        self.assertEqual(receipt["captured"], 10)  # legacy approximate series
+        self.assertEqual(receipt["match_quality"], dict(unique_stem_second=1, unique_second_only=2,
+                         ambiguous=6, missing_clock=1, no_candidate=1))
+        self.assertEqual(receipt["unique_stem_second_on_vehicle"], 1)
+        self.assertEqual(receipt["unique_stem_second_vehicle_label"], 1)
+        self.assertNotIn("renamed.jpg", json.dumps(receipt))
+
+    def test_retry_discards_parent_pages_and_paginates_undated(self):
+        stamp = "2003-01-01T00:00:00.250000+00:00"
+        page = [{"id": str(i).zfill(4), "taken_at": stamp} for i in range(1000)]
+        undated = [dict(r, id="a" + r["id"], taken_at=None) for r in page]
+        calls = []
+
+        def read(path):
+            q = census.urllib.parse.unquote(path)
+            calls.append(q)
+            if len(calls) == 1:
+                return page
+            if len(calls) == 2:
+                self.assertIn(f"or=(taken_at.gt.{stamp},id.gt.0999)", q)
+                raise TimeoutError()
+            if "taken_at=is.null" in q:
+                self.assertIn("order=id.asc", q)
+                return undated if "id=gt." not in q else [{"id": "a1000", "taken_at": None}]
+            self.assertIn("order=taken_at.asc,id.asc", q)
+            return page[:2] if len(calls) == 3 else []
+
+        with patch.object(census, "rest", side_effect=read):
+            self.assertEqual(census.owner_rows("owner"), page[:2] + undated + [{"id": "a1000", "taken_at": None}])
+        self.assertLess(len(calls), 40)
+
+    def test_date_move_between_pages_cannot_count_one_row_twice(self):
+        def read(path):
+            if "taken_at=is.null" in path:
+                return [{"id": "moving", "taken_at": None}]
+            if "taken_at=gte.2003" in path:
+                return [{"id": "moving", "taken_at": "2003-01-02T00:00:00Z"}]
+            return []
+        with patch.object(census, "rest", side_effect=read):
+            with self.assertRaisesRegex(RuntimeError, "moved"):
+                census.owner_rows("owner")
+
+    def test_rate_limit_and_exhausted_split_never_return_partial_matches(self):
+        limit = census.urllib.error.HTTPError("url", 429, "busy", {}, None)
+        with patch.object(census, "rest", side_effect=limit) as read:
+            with self.assertRaisesRegex(RuntimeError, "429"):
+                census.owner_rows("owner")
+            read.assert_called_once()
+        with patch.object(census, "rest", side_effect=TimeoutError()) as read:
+            with self.assertRaisesRegex(RuntimeError, "no receipt"):
+                census.owner_rows("owner")
+            self.assertLessEqual(read.call_count, 11)
+
+    def test_native_deadline_cleared_on_library_error_before_remote_work(self):
+        import signal
+        with patch.object(census, "library_census", side_effect=ValueError("test")), \
+                patch.object(signal, "alarm") as alarm, patch.object(signal, "signal") as install:
+            with self.assertRaisesRegex(ValueError, "test"):
+                census.measured_library()
+            self.assertEqual([x.args for x in alarm.call_args_list], [(1800,), (0,)])
+            self.assertEqual(install.call_args_list[-1].args, (signal.SIGALRM, install.return_value))
+
+
 if __name__ == '__main__':
     unittest.main()
