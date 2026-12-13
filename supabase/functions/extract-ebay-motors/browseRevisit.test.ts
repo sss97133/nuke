@@ -284,3 +284,98 @@ Deno.test("initial landing also requires a successful episode before appending a
     assertEquals(rep.errors.length, result === "failed" ? 1 : 0, rep.errors.join(", "));
   }
 });
+
+// A search summary already has a vehicle. Only later does getItem expose a seller-typed identifier.
+// Use the real map, observation and episode writers with an invented check-digit-valid VIN.
+const exampleVin = "1ABCD12E3FG100001";
+async function linkedItem(opts: { holders?: string[]; vin?: string; replay?: boolean; fault?: string; source?: string } = {}) {
+  const rep = emptyReport("sweep");
+  const observations: Row[] = [], receipts: Row[] = [], evidence: Row[] = [], prices: Row[] = [], events: Row[] = [];
+  let lookups = 0, vehicleReads = 0;
+  const db = {
+    rpc(fn: string, args: Row) {
+      assertEquals(fn, "record_revision_item");
+      receipts.push(args);
+      if (opts.fault === "queue") return { error: { message: "queue unavailable" } };
+      return { data: opts.fault === "empty" ? null : "revision-id" };
+    },
+    from(table: string) {
+      let inserted = false;
+      const chain = {
+        select() { return chain; }, eq() { return chain; }, not() { return chain; }, is() { return chain; },
+        in(col: string, values: string[]) {
+          assertEquals([table, col, values], ["vehicles", "vin", [exampleVin]]);
+          return chain;
+        },
+        or(filter: string) { assertEquals(filter, "status.is.null,status.neq.merged"); return chain; },
+        limit(n: number) {
+          if (table === "vehicles") {
+            lookups++;
+            assertEquals(n, 3);
+            if (opts.fault === "lookup") return { error: { message: "lookup unavailable" } };
+            return { data: (opts.holders ?? ["other"]).map((id) => ({ id })) };
+          }
+          if (table === "us_states") return { data: [] };
+          assertEquals(table, "vehicle_events");
+          return { data: [{ id: "event", vehicle_id: "vehicle", metadata: null }] };
+        },
+        maybeSingle() {
+          if (table === "vehicles") { vehicleReads++; return { data: { id: "vehicle" } }; }
+          if (table === "vehicle_observations") return { data: inserted || opts.replay ? { id: "observation" } : null };
+          assertEquals(table, "observation_sources");
+          return { data: { id: "source", supported_observations: ["listing"] } };
+        },
+        insert(row: Row) {
+          if (table === "vehicle_observations") { observations.push(row); inserted = true; }
+          else { assertEquals(table, "vehicle_price_history"); prices.push(row); }
+          return chain;
+        },
+        upsert(rows: Row[]) { assertEquals(table, "field_evidence"); evidence.push(...rows); return chain; },
+        update(row: Row) { assertEquals(table, "vehicle_events"); events.push(row); return chain; },
+      };
+      return chain;
+    },
+  };
+  const raw = { ...quote, localizedAspects: [{ name: "VIN", value: opts.vin ?? exampleVin }, { name: "Year", value: "1993" }] };
+  await landItem(db, raw, rep, past, { source: opts.source, snapshotId: "page", lookup: async () => new Set() });
+  return { rep, observations, receipts, evidence, prices, events, lookups, vehicleReads };
+}
+
+Deno.test("a previously linked item keeps the source's claim and price, with no identity transfer or field promotion", async () => {
+  for (const replay of [false, true]) {
+    const t = await linkedItem({ holders: ["vehicle", "other", "third"], replay });
+    assertEquals(t.rep.errors, []);
+    assertEquals([t.lookups, t.rep.landed, t.rep.linked_vin_conflicts, t.rep.vin_conflicts, t.rep.linked_by_vin], [1, 1, 1, 1, undefined]);
+    assertEquals([t.vehicleReads, t.evidence, t.rep.places], [0, [], undefined]);
+    assertEquals(t.observations.length, replay ? 0 : 1);
+    if (!replay) {
+      assertEquals(t.observations[0].vehicle_id, "vehicle");
+      assertEquals(t.observations[0].structured_data, { year: 1993, vin: exampleVin });
+    }
+    assertEquals(t.receipts, [{
+      p_url: `https://www.ebay.com/itm/${key}`, p_missing: ["identity_match"], p_reason: "duplicate_key", p_next_action: "relink",
+      p_raised_by: "extract-ebay-motors", p_vehicle_id: "vehicle", p_snapshot_id: "page",
+      p_detail: { reason: "listing_identifier_held_elsewhere", holders: ["other", "third"], observation_id: "observation", listing_id: key },
+    }]);
+    assertEquals([t.events[0].metadata.observation_id, t.prices[0].vehicle_id, t.prices[0].value], ["observation", "vehicle", 8500]);
+  }
+});
+
+Deno.test("a missing lookup or revision receipt stays visible without promoting the disputed fields", async () => {
+  for (const fault of ["lookup", "queue", "empty"]) {
+    const t = await linkedItem({ fault });
+    assertEquals(t.rep.errors.length, 1);
+    assert(t.rep.errors[0].includes(fault === "lookup" ? "linked vin lookup" : "linked vin revision"));
+    assertEquals([t.receipts.length, t.observations.length, t.events.length, t.vehicleReads, t.evidence.length],
+      [fault === "lookup" ? 0 : 1, 1, 1, 0, 0]);
+  }
+});
+
+Deno.test("own VIN and no other holder stay eligible, weak claims and archived replays retain existing behavior", async () => {
+  for (const opts of [{ holders: ["vehicle"] }, { holders: [] }, { vin: "1ABCD12E0FG100001" }, { source: "ebay-firecrawl" }]) {
+    const t = await linkedItem(opts);
+    assertEquals(t.rep.errors, []);
+    assertEquals([t.receipts, t.lookups, t.vehicleReads], [[], opts.holders ? 1 : 0, 1]);
+    assertEquals(t.evidence.map((r) => r.field_name), opts.vin ? ["year"] : ["year", "vin"]);
+  }
+});
