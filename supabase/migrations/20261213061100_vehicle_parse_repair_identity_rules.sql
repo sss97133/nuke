@@ -1,4 +1,4 @@
--- Vehicle parse repairs, identity rules (20261213051700): listing words and a repeated make come out of the model text
+-- Vehicle parse repairs, identity rules (20261213061100): listing words and a repeated make come out of the model text
 -- (on arrival and on the rows already stored), and year / make / model are read back from the listing URL where the
 -- extractor left them empty.
 --
@@ -23,7 +23,7 @@
 -- short name; hyphens read as spaces), longest first.
 -- Not touched: body, trim, transmission, engine and edition words in the model (model_text_token rules own those).
 -- Revert: drop trigger trg_03_model_listing_noise; restore vehicle_parse_repair_candidates / _rules_version from
--- 20261213035300; drop the four functions.
+-- 20261213053900; drop the four functions.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -108,13 +108,13 @@ BEGIN
   END IF;
   IF fixed IS DISTINCT FROM NEW.model THEN
     NEW.origin_metadata := coalesce(NEW.origin_metadata, '{}'::jsonb) || jsonb_build_object('model_text_fix',
-       jsonb_build_object('old_model', NEW.model, 'rules', to_jsonb(rules), 'run', 'model_listing_noise_20261213051700'));
+       jsonb_build_object('old_model', NEW.model, 'rules', to_jsonb(rules), 'run', 'model_listing_noise_20261213061100'));
     NEW.model := fixed;
   END IF;
   RETURN NEW;
 END $fn$;
 
-CREATE OR REPLACE FUNCTION public.vehicle_parse_repair_rules_version() RETURNS text LANGUAGE sql IMMUTABLE AS $fn$ SELECT '20261213051700'::text $fn$;
+CREATE OR REPLACE FUNCTION public.vehicle_parse_repair_rules_version() RETURNS text LANGUAGE sql IMMUTABLE AS $fn$ SELECT '20261213061100'::text $fn$;
 
 CREATE OR REPLACE FUNCTION public.vehicle_parse_repair_candidates(p_lo uuid, p_hi uuid)
 RETURNS TABLE (vehicle_id uuid, repair text, writer text, corrections jsonb, source jsonb, reason text)
@@ -235,7 +235,7 @@ DO $trg$
 DECLARE i integer;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.vehicles'::regclass AND tgname = 'trg_03_model_listing_noise') THEN RETURN; END IF;
-  FOR i IN 1..20 LOOP
+  FOR i IN 1..40 LOOP
     BEGIN
       PERFORM set_config('lock_timeout', '2s', true);
       CREATE TRIGGER trg_03_model_listing_noise BEFORE INSERT ON public.vehicles
@@ -245,5 +245,5 @@ BEGIN
       PERFORM pg_sleep(1.5);
     END;
   END LOOP;
-  RAISE EXCEPTION 'trg_03_model_listing_noise: vehicles stayed locked for 20 attempts';
+  RAISE EXCEPTION 'trg_03_model_listing_noise: vehicles stayed locked for 40 attempts';
 END $trg$;

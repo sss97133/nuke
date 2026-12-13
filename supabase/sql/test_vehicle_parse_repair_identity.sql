@@ -1,4 +1,4 @@
--- Contract for 20261213051700_vehicle_parse_repair_identity_rules in a fresh dm_refinement_* database: stub vehicles,
+-- Contract for 20261213061100_vehicle_parse_repair_identity_rules in a fresh dm_refinement_* database: stub vehicles,
 -- canonical_makes and cron, apply the queue migration and this one, then check the two model-text functions on fixed
 -- strings, the insert hook, and what the URL rules propose.
 \set ON_ERROR_STOP on
@@ -54,8 +54,8 @@ INSERT INTO public.vehicles (id, year, make, model, title, auction_source, disco
   ('00000000-0000-0000-0000-00000000000c', 1800, 'Volvo', 'P1800 Race Car', 'Former Solo 2 Champ: Volvo P1800 Race Car', 'unknown', 'https://barnfinds.com/former-solo-2-champ-volvo-p1800-race-car', NULL),
   ('00000000-0000-0000-0000-00000000000d', 1955, 'Chevrolet', 'Bel Air', NULL, 'unknown', NULL, 'https://www.erclassics.com/ford-thunderbird-1955-2001/');
 
-\i supabase/migrations/20261213035300_vehicle_parse_repair_queue.sql
-\i supabase/migrations/20261213051700_vehicle_parse_repair_identity_rules.sql
+\i supabase/migrations/20261213053900_vehicle_parse_repair_queue.sql
+\i supabase/migrations/20261213061100_vehicle_parse_repair_identity_rules.sql
 
 DO $t$
 DECLARE r record; got text; k jsonb;
@@ -137,6 +137,6 @@ BEGIN
      OR (SELECT model FROM public.vehicles WHERE id = '00000000-0000-0000-0000-0000000000f3') NOT LIKE '%OBO' THEN
     RAISE EXCEPTION 'insert hook: %', (SELECT jsonb_agg(to_jsonb(v)) FROM public.vehicles v WHERE id::text LIKE '%f_');
   END IF;
-  IF public.vehicle_parse_repair_rules_version() <> '20261213051700' THEN RAISE EXCEPTION 'rules version not bumped'; END IF;
+  IF public.vehicle_parse_repair_rules_version() <> '20261213061100' THEN RAISE EXCEPTION 'rules version not bumped'; END IF;
 END $t$;
 SELECT 'test_vehicle_parse_repair_identity: ok' AS result;
