@@ -21,7 +21,12 @@ SELECT md5(i::text)::uuid vehicle_id, md5((-i)::text)::uuid event_id, md5(i::tex
 FROM generate_series(1,65) i;
 CREATE TABLE public.classified_ask_board_population(window_hours int PRIMARY KEY, as_of timestamptz,
   newest_at timestamptz, newest_seen_at timestamptz, population jsonb);
-CREATE TABLE public.vehicle_card_cohort(vehicle_id uuid, cabinet smallint, as_of timestamptz);
+CREATE TABLE public.vehicles AS SELECT vehicle_id AS id FROM public.classified_asks_live;
+ALTER TABLE public.vehicles ADD PRIMARY KEY (id);
+CREATE TABLE public.vehicle_card_cohort(
+  vehicle_id uuid NOT NULL REFERENCES public.vehicles(id), cabinet smallint, as_of timestamptz);
+INSERT INTO public.vehicle_card_cohort (vehicle_id, cabinet, as_of)
+SELECT id, 1, now() FROM public.vehicles WHERE id = md5('1')::uuid;
 CREATE TABLE public.listing_exit_models(active boolean, version text, horizon_days int, base_rate numeric);
 CREATE TABLE public.mv_family_year_prices(family_id uuid, year int, basis text, n_miles int, miles int[]);
 CREATE TABLE public.classified_ask_sources(source_platform text);
@@ -68,6 +73,10 @@ SET LOCAL ROLE anon;
 SELECT pg_temp.ok('fresh uses stored clock',
   (public.classified_ask_board(p_hours=>72,p_limit=>60,p_sort=>'newest')->>'population_as_of')::timestamptz
     = now()-interval '14 minutes');
+SELECT pg_temp.ok('cabinet selects the keyed vehicle from the same population',
+  (b->>'matching')::int=1 AND b#>>'{rows,0,vehicle_id}'=md5('1')::uuid::text
+  AND (b#>>'{population,asks}')::int=65)
+FROM (SELECT public.classified_ask_board(p_hours=>72,p_cabinet=>1::smallint) b) x;
 RESET ROLE;
 SELECT pg_temp.ok('fresh adds no calls', (
   SELECT calls=1 FROM pg_stat_xact_user_functions
