@@ -578,7 +578,8 @@ private struct LibraryGridTile: View {
                 if let cover = coverVerdict {
                     // Fail closed: no pixels of a blocked or not-yet-checked photo, in either mode.
                     // "Hide" = blacked out; "Blur" = a neutral frosted tile. Layout stays intact.
-                    LibraryPrivacyCover(verdict: cover, black: personalMode == .black)
+                    LibraryPrivacyCover(verdict: cover, black: personalMode == .black,
+                                        unread: overlay.unread.contains(localID))
                 } else if let image = loader.image {
                     Image(uiImage: image).resizable().scaledToFill()
                         .blur(radius: gatedJunk ? 14 : 0)
