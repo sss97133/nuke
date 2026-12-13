@@ -18,6 +18,33 @@ final class CaptureIngestStatusTests: XCTestCase {
         return row("{" + parts.joined(separator: ",") + "}")
     }
 
+    func testRealTerminalShapeDoesNotPretendToUploadPixels() {
+        let meta = row(#"{"image_id":"m","stage":"uploaded","current_step":"done","stage_detail":{"terminal":"metadata_only"},"filename":"IMG_4.jpg"}"#)
+        let dup = row(#"{"image_id":"d","stage":"uploaded","current_step":"done","step_detail":{"terminal":"duplicate"},"appearance_id":"00000000-0000-0000-0000-000000000001"}"#)
+        let file = row(#"{"image_id":"f","stage":"classified","current_step":"done","attached":false,"appearance_id":"00000000-0000-0000-0000-000000000001"}"#)
+        let summary = CaptureIngestSummary(rows: [file, dup, meta])
+        XCTAssertEqual(summary.text, "1 uploaded · 1 metadata only · 1 repeat · 1 classified")
+        XCTAssertEqual(summary.linkedItems, 1)
+        XCTAssertFalse(meta.hasOriginal)
+        XCTAssertFalse(meta.isAnalysisWork)
+        XCTAssertFalse(dup.isAnalysisWork)
+        XCTAssertEqual(meta.stageLabel(names: [:]), "Metadata only")
+        XCTAssertEqual(dup.stageLabel(names: [:]), "Photo already received")
+        XCTAssertTrue(meta.liveLine(names: [:]).contains("stayed on the phone"))
+        XCTAssertTrue(file.stageLabel(names: [:]).contains("no vehicle linked"))
+        XCTAssertEqual([meta, dup, file].filter(CaptureReceiptFilter.unfiled.includes), [file])
+        XCTAssertFalse(CaptureIngestSummary(rows: [meta]).isEmpty)
+        XCTAssertEqual(CaptureIngestSummary(rows: [meta]).text, "1 metadata only")
+    }
+
+    func testStaleTerminalDetailNeverOverridesFiledOrFailed() {
+        for stage in ["attached","failed"] {
+            let item = make("x", stage: stage, extra: #""stage_detail":{"terminal":"duplicate"}"#)
+            XCTAssertNil(item.terminal)
+        }
+        XCTAssertTrue(make("x", stage: "uploaded", extra: #""step_detail":{"terminal":"unknown"}"#).isAnalysisWork)
+    }
+
     // MARK: Stage mapping
 
     func testStageWordsMapToStages() {

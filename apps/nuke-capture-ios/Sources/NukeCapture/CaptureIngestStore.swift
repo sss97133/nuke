@@ -28,8 +28,32 @@ final class CaptureIngestStore: ObservableObject {
     private var lookedUp: Set<String> = []
     private var lookedUpPhotos: Set<String> = []
 
+    @Published private(set) var recentUnavailable = false
+    @Published private(set) var loadingRecent = false
+
+    // A separate store for the on-demand sheet. Historical rows never restart the Live Activity.
+    func loadRecent() async {
+        guard !loadingRecent else { return }
+        loadingRecent = true
+        defer { loadingRecent = false }
+        resetRows()
+        guard let uid = SupabaseService.currentUserId else { recentUnavailable = true; return }
+        userId = uid
+        since = Date().addingTimeInterval(-7 * 86400)
+        recentUnavailable = false
+        await seed(recent: true)
+    }
+
     var summary: CaptureIngestSummary { CaptureIngestSummary(rows: rows, names: vehicleNames) }
     var isHidden: Bool { rows.isEmpty }
+
+    private func resetRows() {
+        rows = []
+        vehicleNames = [:]
+        photos = [:]
+        lookedUp = []
+        lookedUpPhotos = []
+    }
 
     /// Hide everything shot so far; the bar returns when the next photo arrives.
     func clear() {
@@ -39,6 +63,7 @@ final class CaptureIngestStore: ObservableObject {
 
     /// Runs until the calling task is cancelled (sign-out, account change, view gone).
     func run(userId: String) async {
+        if self.userId != userId { resetRows() }
         self.userId = userId
         if rows.isEmpty { since = Date().addingTimeInterval(-Self.sessionWindow) }
         await seed()
@@ -48,7 +73,7 @@ final class CaptureIngestStore: ObservableObject {
                                             filter: "\(CaptureColumns.userId)=eq.\(userId)")
         await channel.subscribe()
         for await action in stream {
-            if Task.isCancelled { break }
+            if Task.isCancelled || self.userId != userId || SupabaseService.currentUserId != userId { break }
             apply(action)
         }
         await SupabaseService.client.removeChannel(channel)
@@ -59,7 +84,7 @@ final class CaptureIngestStore: ObservableObject {
 
     // MARK: Seeding
 
-    private func seed() async {
+    private func seed(recent: Bool = false) async {
         guard let userId else { return }
         let sinceISO = CaptureParse.isoString(since)
         var fetched: [CaptureUploadRow]?
@@ -68,14 +93,18 @@ final class CaptureIngestStore: ObservableObject {
                 .from(CaptureColumns.table).select()
                 .eq(CaptureColumns.userId, value: userId)
                 .gte(CaptureColumns.createdAt, value: sinceISO)
-                .order(CaptureColumns.updatedAt, ascending: false)
+                .order(recent ? CaptureColumns.createdAt : CaptureColumns.updatedAt, ascending: false)
                 .limit(Self.seedLimit)
                 .execute()
             fetched = CaptureUploadRow.parseList(response.data)
         } catch {
             NSLog("NukeCapture ingest status select unavailable: %@", String(describing: error))
         }
-        guard let fetched else { return }
+        guard !Task.isCancelled, self.userId == userId, SupabaseService.currentUserId == userId else { return }
+        guard let fetched else {
+            if recent { recentUnavailable = true }
+            return
+        }
         for row in fetched { merge(row) }
         await lookUpVehicleNames()
         await lookUpPhotos()
@@ -131,12 +160,14 @@ final class CaptureIngestStore: ObservableObject {
         })
             .subtracting(lookedUp).subtracting(vehicleNames.keys)
         guard !ids.isEmpty else { return }
+        let account = userId
         lookedUp.formUnion(ids)
         do {
             let response = try await SupabaseService.client
                 .from("vehicles").select("id,year,make,model")
                 .in("id", values: Array(ids))
                 .execute()
+            guard !Task.isCancelled, account == userId, account == SupabaseService.currentUserId else { return }
             guard let list = (try? JSONSerialization.jsonObject(with: response.data)) as? [[String: Any]] else { return }
             for v in list {
                 if let id = CaptureParse.string(v["id"]), let title = CaptureParse.vehicleTitle(v) { vehicleNames[id] = title }
@@ -150,7 +181,7 @@ final class CaptureIngestStore: ObservableObject {
 
     /// The photo behind a row, once it is on file; nil while only the status row exists.
     func photo(for row: CaptureUploadRow) -> VehicleGalleryImage? {
-        photos[row.id.lowercased()]
+        row.hasOriginal ? photos[row.id.lowercased()] : nil
     }
 
     /// One quiet lookup per photo id, so a row can show its photo and open it full-screen.
@@ -159,19 +190,29 @@ final class CaptureIngestStore: ObservableObject {
     /// upload, still in motion — exactly the photos that predicate would exclude — and the
     /// row policy on vehicle_images is the gate.
     private func lookUpPhotos() async {
-        let ids = Set(rows.map { $0.id }).subtracting(lookedUpPhotos).subtracting(photos.keys)
+        let ids = Set(rows.filter { $0.hasOriginal }.map { $0.id.lowercased() }).subtracting(lookedUpPhotos).subtracting(photos.keys)
         guard !ids.isEmpty else { return }
         lookedUpPhotos.formUnion(ids)
         do {
-            let fetched: [VehicleGalleryImage] = try await SupabaseService.client
-                .from("vehicle_images")
-                .select("id,image_url,thumbnail_url,is_primary,taken_at,labels,ai_processing_status,image_category,created_at,vision_gate_agent_reasoning")
-                .in("id", values: Array(ids))
-                .execute().value
-            for photo in fetched where photo.image_url != nil {
-                photos[photo.id.uuidString.lowercased()] = photo
+            guard let account = userId else { return }
+            // Keep each request below URL length limits even for the full seed window.
+            let keys = Array(ids)
+            for start in stride(from: 0, to: keys.count, by: 60) {
+                guard !Task.isCancelled, account == userId, account == SupabaseService.currentUserId else { return }
+                let fetched: [VehicleGalleryImage] = try await SupabaseService.client
+                    .from("vehicle_images")
+                    .select("id,image_url,thumbnail_url,is_primary,taken_at,labels,ai_processing_status,image_category,created_at,vision_gate_agent_reasoning")
+                    .eq("user_id", value: account)
+                    .or("is_superseded.is.null,is_superseded.eq.false")
+                    .in("id", values: Array(keys[start..<min(start + 60, keys.count)]))
+                    .execute().value
+                guard !Task.isCancelled, account == userId, account == SupabaseService.currentUserId else { return }
+                for photo in fetched where CaptureParse.string(photo.image_url) != nil {
+                    photos[photo.id.uuidString.lowercased()] = photo
+                }
             }
         } catch {
+            lookedUpPhotos.subtract(ids)
             NSLog("NukeCapture ingest photos unavailable: %@", String(describing: error))
         }
     }

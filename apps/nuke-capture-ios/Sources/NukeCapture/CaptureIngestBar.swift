@@ -92,6 +92,84 @@ struct CaptureIngestBar: View {
     }
 }
 
+/// The same owner-only receipts after the Live Activity has ended. Count deliveries,
+/// linked library items and vehicle filings separately. Nothing here requests an upload.
+struct RecentCaptureHistory: View {
+    @StateObject private var store = CaptureIngestStore()
+    @State private var viewer: CapturePhotoViewerContext?
+    @State private var filter = CaptureReceiptFilter.all
+    @State private var requested = false
+
+    var body: some View {
+        let visible = store.rows.filter(filter.includes)
+        Group {
+            if !requested || store.loadingRecent {
+                ProgressView("Reading photo deliveries")
+            } else if store.recentUnavailable {
+                ContentUnavailableView {
+                    Label("Photo deliveries unavailable", systemImage: "wifi.exclamationmark")
+                } actions: {
+                    Button("Try again") { Task { await store.loadRecent() } }
+                }
+            } else if store.rows.isEmpty {
+                ContentUnavailableView("No deliveries in seven days", systemImage: "photo.stack",
+                    description: Text("This list starts when Nuke receives a record from the phone."))
+            } else {
+                List {
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(store.summary.text).font(.subheadline.weight(.medium))
+                            if store.summary.linkedItems > 0 {
+                                Text("Linked photo versions · \(store.summary.linkedItems)")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        Picker("Show", selection: $filter) {
+                            ForEach(CaptureReceiptFilter.allCases, id: \.self) { option in
+                                Text("\(option.rawValue) (\(store.rows.count(where: option.includes)))").tag(option)
+                            }
+                        }
+                    } header: {
+                        Text("Last 7 days · \(store.rows.count) shown")
+                    } footer: {
+                        Text("Up to 200 recent deliveries, timed by arrival. Retries can link to one photo version. Metadata only means the image stayed on the phone.")
+                    }
+                    Section {
+                        if visible.isEmpty {
+                            Text("No deliveries in this filter").foregroundStyle(.secondary)
+                        }
+                        ForEach(visible) { row in
+                            VStack(alignment: .leading, spacing: 0) {
+                                CaptureIngestRowView(row: row, names: store.vehicleNames,
+                                    photo: store.photo(for: row), onInspect: {
+                                        guard let lineup = CapturePhotoLineup.lineup(rows: visible, photos: store.photos,
+                                                                                     selectedId: row.id) else { return }
+                                        viewer = CapturePhotoViewerContext(photos: lineup.photos, startIndex: lineup.startIndex)
+                                    })
+                                if let date = row.createdAt {
+                                    Text(date, format: .dateTime.month(.abbreviated).day().hour().minute())
+                                        .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 8)
+                                }
+                            }.listRowInsets(EdgeInsets())
+                        }
+                    }
+                }
+                .refreshable { await store.loadRecent() }
+            }
+        }
+        .navigationTitle("Photo deliveries")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard !requested else { return }
+            await store.loadRecent()
+            requested = true
+        }
+        .fullScreenCover(item: $viewer) { context in
+            FullScreenGalleryView(photos: context.photos, startIndex: context.startIndex)
+        }
+    }
+}
+
 /// The full per-photo list as a sheet: what the Live Activity's tap opens.
 struct CaptureIngestListSheet: View {
     @ObservedObject var store: CaptureIngestStore
@@ -213,6 +291,9 @@ struct CaptureIngestRowView: View {
 
     private var symbol: String {
         if row.stage == .failed { return "exclamationmark.triangle.fill" }
+        if row.terminal == .metadata { return "iphone" }
+        if row.terminal == .duplicate { return "square.on.square" }
+        if row.isUnfiled { return "car.side" }
         if row.isOnVehicle { return "checkmark.circle.fill" }
         switch row.stage {
         case .uploaded: return "arrow.up.circle"

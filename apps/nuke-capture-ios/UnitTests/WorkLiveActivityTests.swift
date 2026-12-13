@@ -22,6 +22,17 @@ final class WorkLiveActivityTests: XCTestCase {
         return CaptureUploadRow(json: json)!
     }
 
+    func testTerminalDeliveriesNeverStartOrInflateAnalysis() {
+        let stopped = ["metadata_only","duplicate"].map { reason in
+            CaptureUploadRow(json: ["image_id": reason, "created_at": iso(1),
+                "stage": "uploaded", "current_step": "done", "stage_detail": ["terminal": reason]])!
+        }
+        XCTAssertNil(WorkLiveProgress.state(rows: stopped, names: [:], uploads: .idle, since: nil, now: now))
+        let mixed = stopped + [row("new", stage: "classifying", createdMinAgo: 3)]
+        let state = WorkLiveProgress.state(rows: mixed, names: [:], uploads: .idle, since: nil, now: now)
+        XCTAssertEqual(state?.total, 1)
+    }
+
     func testFinishedRowsShowNothing() {
         // The old bar's bug: settled rows from the last six hours kept it up.
         let rows = [row("a", stage: "classified", createdMinAgo: 30), row("b", stage: "attached", createdMinAgo: 20, attached: true)]

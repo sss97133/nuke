@@ -79,6 +79,8 @@ struct CaptureSections: View {
             }
         }
         Section {
+            NavigationLink("Recent photo deliveries") { RecentCaptureHistory() }
+                .accessibilityIdentifier("capture.recentDeliveries")
             NavigationLink("Photo filter decisions") { VisionDecisionCountsView() }
                 .font(.footnote)
         }
