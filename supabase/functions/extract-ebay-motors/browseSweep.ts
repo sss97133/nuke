@@ -49,6 +49,7 @@ export interface Report {
   places?: Record<string, number>;
   from_held?: number;
   private_held?: "selected" | "none" | "unavailable";
+  linked_vin_conflicts?: number; // existing item link preserved, seller fields held for identity review
   rotated?: number;  // acknowledged scheduling-only updates, never a quote or a removal
   errors: string[];
 }
@@ -138,9 +139,27 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
   if (linked.error) { rep.errors.push(`listing lookup ${landing.listingKey}: ${linked.error.message}`); return "skipped"; }
   const linkedIds = [...new Set((linked.data ?? []).map((r: any) => r.vehicle_id))];
   if (linkedIds.length === 1) vehicleId = linkedIds[0] as string;
-  const strong = vehicleId ? null : linkVin(landing.vin.vin, landing.year);
-  const heldVin = strong ? landing.vin.vin : null;
-  if (strong && heldVin) {
+  const strong = linkVin(landing.vin.vin, landing.year);
+  const heldVin = landing.vin.vin;
+  let holdFields = false;
+  let otherHolders: string[] = [];
+  if (vehicleId && strong && (opts.source ?? "ebay-browse-api") === "ebay-browse-api") {
+    // A summary may already have linked the item before getItem reveals the seller's VIN.
+    // Keep that link. A second live holder blocks derived fields even on observation replay.
+    const held = await supabase.from("vehicles").select("id").in("vin", strong.keys)
+      .or("status.is.null,status.neq.merged").limit(3);
+    if (held.error || !Array.isArray(held.data)) {
+      holdFields = true;
+      rep.errors.push(`linked vin lookup ${landing.listingKey}: ${held.error?.message ?? "missing result"}`);
+    } else {
+      otherHolders = held.data.map((r: { id: string }) => r.id).filter((id: string) => id !== vehicleId);
+      if (otherHolders.length) {
+        holdFields = true;
+        rep.linked_vin_conflicts = (rep.linked_vin_conflicts ?? 0) + 1;
+        rep.vin_conflicts = (rep.vin_conflicts ?? 0) + 1;
+      }
+    }
+  } else if (!vehicleId && strong && heldVin) {
     const held = await supabase.from("vehicles").select("id,year,make,model,vin").in("vin", strong.keys).limit(3);
     if (held.error) { rep.errors.push(`vin lookup ${landing.listingKey}: ${held.error.message}`); return "skipped"; }
     const rows = held.data ?? [];
@@ -176,7 +195,7 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
     fields: landing.obsFields, observationKind: "listing", extractionMethod: opts.method ?? METHOD, observedAt: now,
     ...(opts.hashRawData ? { hashRawData: true } : {}),
     // a VIN too weak to pick a vehicle is too weak to write onto one: it stays a claim on this row
-    ...(landing.vin.vin && !linkVin(landing.vin.vin, landing.year) ? { testimonyOnly: ["vin"] } : {}),
+    testimonyOnly: holdFields ? Object.keys(landing.obsFields) : heldVin && !strong ? ["vin"] : undefined,
     contentText: landing.descriptionText || raw.title,
     rawData: {
       snapshot_id: snapshotId, item_id: raw.itemId, title: raw.title, category_path: raw.categoryPath ?? null, condition: raw.condition ?? null,
@@ -186,6 +205,19 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
     },
   } as any);
   if (obs.errors?.length) rep.errors.push(`observation ${landing.listingKey}: ${obs.errors.slice(0, 2).join("; ")}`);
+  if (vehicleId && otherHolders.length) {
+    // Require a revision receipt even when the observation is a duplicate. The RPC owns
+    // URL deduplication and preserves resolved decisions. No automatic transfer or merge.
+    const receipt = await supabase.rpc("record_revision_item", {
+      p_url: landing.url, p_missing: ["identity_match"], p_reason: "duplicate_key", p_next_action: "relink",
+      p_raised_by: "extract-ebay-motors", p_snapshot_id: snapshotId, p_vehicle_id: vehicleId,
+      p_detail: { reason: "listing_identifier_held_elsewhere", holders: otherHolders,
+        observation_id: obs.observationId ?? null, listing_id: landing.listingKey },
+    });
+    if (receipt.error || !receipt.data) {
+      rep.errors.push(`linked vin revision ${landing.listingKey}: ${receipt.error?.message ?? "missing receipt"}`);
+    }
+  }
 
   // 4. the listing episode, and the asking price in the price log
   if (vehicleId && obs.observationId) {
@@ -211,7 +243,7 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
   }
 
   // 5. where the listing says the car is (browsePlace.ts), on the capture's clock; Browse captures only (getItem or a search page)
-  if (vehicleId && ["ebay-browse-api", "ebay-browse-search"].includes(opts.source ?? "ebay-browse-api")) {
+  if (vehicleId && !holdFields && ["ebay-browse-api", "ebay-browse-search"].includes(opts.source ?? "ebay-browse-api")) {
     try {
       const p = await landPlace(supabase, placeCtx, { vehicleId, url: landing.url, observedAt: now, loc: raw.itemLocation,
         description: landing.descriptionText, observationId: obs.observationId ?? null, snapshotId });
