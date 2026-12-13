@@ -222,6 +222,7 @@ private struct SourcePhotoRow: View {
 struct SourcePhotoDetail: View {
     let userId: String
     let imageId: UUID
+    var previewCache: RemoteImageCache = .shared
     @EnvironmentObject private var session: SessionStore
     @State private var read: SourceInboxRead?
     @State private var savedAt: Date?
@@ -235,7 +236,7 @@ struct SourcePhotoDetail: View {
             VStack(alignment: .leading, spacing: 16) {
                 if allowed, let photo = read?.photos.first(where: { $0.id == imageId }) {
                     if savedAt == nil, let url = photo.image_url {
-                        CachedAsyncImage(url: NukeImage.thumb(url, width: 1600)) { image in image.resizable().scaledToFit() }
+                        CachedAsyncImage(url: NukeImage.thumb(url, width: 1600), cache: previewCache) { image in image.resizable().scaledToFit() }
                             placeholder: { ProgressView() }
                             .id("qualified-source-photo")
                     }
