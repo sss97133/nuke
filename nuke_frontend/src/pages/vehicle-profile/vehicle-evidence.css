@@ -15,7 +15,8 @@
 .ev-hero > img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: contain; }
 .ev-hero-unavailable { aspect-ratio: 3 / 2; display: grid; place-items: center; }
 .ev-hero figcaption { display: flex; justify-content: space-between; gap: 12px; padding: 12px; border-top: 2px solid var(--border); font-size: 11px; align-items: center; }
-.ev-image-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 9px 0; font: 10px 'Courier New', monospace; color: var(--text-secondary); }
+.ev-image-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; padding: 6px 0; font: 12px/1.4 var(--font-family); font-variant-numeric: tabular-nums; color: var(--text); }
+.ev-image-meta a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .ev-contact-strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin: 8px 0 24px; }
 .ev-contact-strip button { border: 2px solid transparent; background: var(--surface); padding: 0; }
 .ev-contact-strip button[aria-pressed='true'] { border-color: var(--text); }
@@ -26,11 +27,13 @@
 .ev-coverage { border-top: 2px solid var(--text); padding-top: 18px; }
 .ev-coverage-dots { display: grid; grid-template-columns: repeat(auto-fill, minmax(11px, 1fr)); gap: 4px; margin: 16px 0; }
 .ev-coverage-dots span { height: 12px; padding: 0; border: 2px solid var(--border); background: transparent; }
-.ev-coverage-dots span.analyzed { border-color: var(--text); background: var(--text); }
+.ev-coverage-dots span.cited { border-color: var(--text); background: var(--text); }
 .ev-coverage-dots span:hover { border-color: var(--text); }
 .ev-coverage-stats { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 2px solid var(--border); border-bottom: 2px solid var(--border); }
 .ev-coverage-stats > * { background: transparent; border: 0; border-right: 2px solid var(--border); padding: 16px 8px 16px 0; text-align: left; }
 .ev-coverage-stats > * + * { padding-left: 16px; }
+.ev-coverage-stats button:disabled { cursor: default; }
+.ev-coverage-stats button:enabled .ev-label { text-decoration: underline; text-underline-offset: 3px; }
 .ev-coverage-stats > *:last-child { border-right: 0; }
 .ev-coverage-stats strong { display: block; font: 32px 'Courier New', monospace; margin-bottom: 8px; }
 .ev-coverage-stats small { font-size: 13px; color: var(--text-secondary); }
