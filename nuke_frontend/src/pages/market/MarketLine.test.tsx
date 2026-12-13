@@ -82,6 +82,11 @@ describe('MarketLine', () => {
     expect(rpc).toHaveBeenCalledWith('market_pace_series', { p_brand: null, p_family_key: null });
     act(() => button('1Y').click());
     expect(onRange).toHaveBeenCalledWith('1y');
+    const picker = container.querySelector<HTMLSelectElement>('select[aria-label="Chart range"]')!;
+    expect(picker.value).toBe('1w');
+    expect([...picker.options].map(x => x.value)).toEqual(['1w', '1m', '3m', '1y', '5y', 'all']);
+    act(() => { picker.value = '5y'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(onRange).toHaveBeenLastCalledWith('5y');
     await show(<MarketLine brand={null} familyKey={null} scopeLabel="All makes" range="all" onRange={onRange} />);
     expect(container.querySelector('.market-line__few')?.textContent).toBe('too few to tell');
     act(() => button('Dollars').click());

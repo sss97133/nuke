@@ -396,6 +396,10 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
               <button key={m} type="button" aria-pressed={measure === m} onClick={() => setMeasure(m)}>{m === 'sales' ? 'Records' : 'Dollars'}</button>
             ))}
           </div>
+          <select className="market-line__range" aria-label="Chart range" value={range}
+            onChange={event => { if (isMarketRange(event.currentTarget.value)) onRange(event.currentTarget.value); }}>
+            {MARKET_RANGES.map(x => <option key={x.key} value={x.key}>{x.label}</option>)}
+          </select>
           <div className="market-line__seg" role="group" aria-label="Range">
             {MARKET_RANGES.map((x) => (
               <button key={x.key} type="button" aria-pressed={range === x.key} onClick={() => onRange(x.key)}>{x.label}</button>
