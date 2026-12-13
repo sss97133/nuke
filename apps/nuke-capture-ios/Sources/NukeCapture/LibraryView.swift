@@ -21,7 +21,7 @@ struct LibraryView: View {
     @AppStorage("personalMode.v2") private var personalMode = PersonalMode.blur
     @AppStorage("showVisionTags") private var showVisionTags = false
     @Namespace private var zoomNS
-    @ObservedObject private var overlay = LibraryOverlayStore.shared
+    @State private var preheater = LibraryGridPreheater()
     @State private var selectMode = false
     @State private var selected: Set<String> = []
     @State private var showDays = false
@@ -63,23 +63,15 @@ struct LibraryView: View {
                     spacing: spacing
                 ) {
                     ForEach(0..<store.count, id: \.self) { idx in
-                        let localIdentifier = store.asset(at: idx)?.localIdentifier
-                        LibraryCell(index: idx, selecting: selectMode,
-                                    isSelected: localIdentifier.map { selected.contains($0) } ?? false)
-                            .id(localIdentifier)
-                            .matchedTransitionSource(id: idx, in: zoomNS)
-                            .onTapGesture {
-                                if selectMode {
-                                    guard let localIdentifier else { return }
-                                    if selected.contains(localIdentifier) { selected.remove(localIdentifier) }
-                                    else { selected.insert(localIdentifier) }
-                                } else {
-                                    detailIndex = idx
-                                }
+                        LibraryCell(index: idx, selecting: selectMode, selected: selected, preheater: preheater) { id in
+                            if selectMode {
+                                if selected.contains(id) { selected.remove(id) }
+                                else { selected.insert(id) }
+                            } else {
+                                detailIndex = idx
                             }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Photo")
-                            .accessibilityAddTraits(selectMode && (localIdentifier.map { selected.contains($0) } ?? false) ? [.isButton, .isSelected] : .isButton)
+                        }
+                        .matchedTransitionSource(id: idx, in: zoomNS)
                     }
                 }
             }
@@ -163,7 +155,7 @@ struct LibraryView: View {
     }
 
     private func applyVerdict(approved: Bool) {
-        overlay.setVerdict(selected.sorted(), approved: approved)
+        LibraryOverlayStore.shared.setVerdict(selected.sorted(), approved: approved)
         withAnimation { selected.removeAll() }
     }
 }
@@ -417,8 +409,7 @@ private struct LibraryAlbumPhotosView: View {
                     ForEach(scopedPhotos, id: \.localIdentifier) { photo in
                         if let index = indices[photo.localIdentifier] {
                             VStack(spacing: 2) {
-                                LibraryCell(index: index, selecting: false, isSelected: false, localOnly: true)
-                                    .onTapGesture { detailIndex = index }
+                                LibraryCell(index: index, expectedID: photo.localIdentifier) { _ in detailIndex = index }
                                     .contextMenu {
                                         Button("Find work photos near this source") { selectedSeedId = photo.localIdentifier }
                                     }
@@ -530,59 +521,57 @@ struct IndexBox: Identifiable { let id: Int }
 
 // ─── One cell — pure PhotoKit, decorated async ───────────────────────────────
 
-/// Per-cell thumbnail loader: owns the PhotoKit request so it can be cancelled
-/// the instant the cell scrolls off, and receives the opportunistic low-res→sharp
-/// updates. A class (not @State) so the escaping PhotoKit handler updates real state.
-@MainActor
-final class LibraryThumbLoader: ObservableObject {
-    @Published var image: UIImage?
-    private var requestID: PHImageRequestID?
+/// Keep the outer ForEach cheap. Resolve PhotoKit inside a lazy cell, using
+/// the same asset for the privacy verdict and the image request.
+struct LibraryCell: View {
+    let index: Int
+    var expectedID: String?
+    var selecting = false
+    var selected: Set<String> = []
+    var preheater: LibraryGridPreheater?
+    let onTap: (String) -> Void
+    @ObservedObject private var store = LibraryStore.shared
 
-    func load(index: Int, allowNetwork: Bool = true) {
-        guard image == nil else { return }            // already have it → instant on re-appear
-        cancel()
-        guard let asset = LibraryStore.shared.asset(at: index) else { return }
-        requestID = LibraryStore.shared.requestThumbnail(for: asset, allowNetwork: allowNetwork) { [weak self] img in
-            self?.image = img
+    var body: some View {
+        if let asset = store.asset(at: index),
+           let key = LibraryGridKey(identifier: asset.localIdentifier, modified: asset.modificationDate,
+                                    expectedID: expectedID) {
+            let isSelected = selecting && selected.contains(key.identifier)
+            LibraryGridTile(asset: asset, selecting: selecting, isSelected: isSelected)
+                .id(key)
+                .onAppear {
+                    guard store.asset(at: index)?.localIdentifier == key.identifier else { return }
+                    preheater?.advance(to: index, in: store.assets, update: store.updateCache)
+                }
+                .onTapGesture {
+                    guard store.asset(at: index)?.localIdentifier == key.identifier else { return }
+                    onTap(key.identifier)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Photo")
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        } else {
+            Color(.secondarySystemFill).aspectRatio(1, contentMode: .fill)
+                .accessibilityLabel("Photo unavailable")
         }
-    }
-
-    func cancel() {
-        if let id = requestID { LibraryStore.shared.cancel(id); requestID = nil }
     }
 }
 
-/// Non-private: the day-receipt drill (LibraryDaysView → DayPhotosView) reuses this
-/// cell over a day's global indices.
-struct LibraryCell: View {
-    let index: Int
-    var selecting: Bool = false
-    var isSelected: Bool = false
-    var localOnly: Bool = false
+private struct LibraryGridTile: View {
+    let asset: PHAsset
+    let selecting: Bool
+    let isSelected: Bool
     @ObservedObject private var overlay = LibraryOverlayStore.shared
     @ObservedObject private var serverPrivacy = LibraryServerPrivacy.shared
     @StateObject private var loader = LibraryThumbLoader()
-    @State private var localID: String?
+    private var localID: String { asset.localIdentifier }
     @AppStorage("personalMode.v2") private var personalMode = PersonalMode.blur
     @AppStorage("showVisionTags") private var showVisionTags = false
 
-    /// The privacy gate's verdict for this cell (LibraryPrivacyGate): owner, server and device
-    /// signals, failing closed. No local id yet = unchecked.
-    private var pixelVerdict: LibraryPixelVerdict {
-        guard let localID else { return .unchecked }
-        return overlay.pixelVerdict(localID, server: serverPrivacy.reason(for: localID))
-    }
-    /// Pixels paint only when the owner chose Show, or the gate says the photo is clear.
-    private var coverVerdict: LibraryPixelVerdict? {
-        personalMode == .show || pixelVerdict.paintsPixels ? nil : pixelVerdict
-    }
-    /// The on-device vision label for this cell, once the live classifier read it.
-    private var visionTag: String? { localID.flatMap { overlay.label(for: $0) } }
-    /// Unnecessary clutter (screenshot/doc/shopping) — the Vision gate softens it out
-    /// of the way by DEFAULT (independent of the personal toggle). Owner-approve reveals.
-    private var gatedJunk: Bool { localID.map { overlay.isGatedJunk($0) } ?? false }
-
     var body: some View {
+        let verdict = overlay.pixelVerdict(localID, server: serverPrivacy.reason(for: localID))
+        let coverVerdict = personalMode == .show || verdict.paintsPixels ? nil : verdict
+        let gatedJunk = overlay.isGatedJunk(localID)
         Color(.secondarySystemFill)
             .aspectRatio(1, contentMode: .fill)
             .overlay {
@@ -620,7 +609,7 @@ struct LibraryCell: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if let localID, let deco = overlay.decoration(for: localID), deco.known {
+                if let deco = overlay.decoration(for: localID), deco.known {
                     Image(systemName: deco.glyph)
                         .font(.caption2)
                         .foregroundStyle(.white)
@@ -634,6 +623,7 @@ struct LibraryCell: View {
                 // label appears the instant the live classifier reads the photo; a dim dot
                 // means "not read yet". Toggle in the toolbar menu.
                 if showVisionTags && !selecting {
+                    let visionTag = overlay.label(for: localID)
                     Text(visionTag ?? "·")
                         .font(.system(.caption2, weight: .semibold))
                         .lineLimit(1)
@@ -646,17 +636,15 @@ struct LibraryCell: View {
             .clipped()
             .contentShape(Rectangle())
             .onAppear {
-                let asset = LibraryStore.shared.asset(at: index)
-                localID = asset?.localIdentifier
-                if !localOnly { LibraryStore.shared.updateCache(around: index) }
-                // Every surface asks for a verdict, or its cells would stay covered; a local-only
-                // surface reads on the device and never pulls from iCloud.
-                if let lid = asset?.localIdentifier { overlay.note(lid, allowNetwork: !localOnly) }
-                loader.load(index: index, allowNetwork: !localOnly)
+                loader.load { receive in
+                    LibraryStore.shared.requestThumbnail(for: asset, allowNetwork: false, receive)
+                }
+                // Retry a missing verdict when a cloud-only photo becomes local.
+                overlay.recheck(localID, allowNetwork: false)
             }
             .onDisappear {
-                loader.cancel()
-                if let lid = localID { overlay.forget(lid) }
+                loader.cancel(using: LibraryStore.shared.cancel)
+                overlay.forget(localID)
             }
     }
 }
