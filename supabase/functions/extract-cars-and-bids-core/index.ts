@@ -33,7 +33,6 @@ import { cleanCabText, extractCabFacets } from "./cabFacets.ts";
 import { mileageFromCabTitle } from "./titleMileage.ts";
 import { recordSellerTypes, sellerTypeRow } from "../_shared/sellerType.ts";
 import { saveCabGallery } from "./cabGallery.ts";
-import { replayCabGallery } from "./cabArchiveGallery.ts";
 import { cabThreadReceipt } from "./cabThread.ts";
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from "../_shared/identityMatch.ts";
 import { buildCabAuctionCommentRows, legacyCabCommentId, linkAuctionCommentIdentities } from "../_shared/batAuctionRecord.ts";
@@ -515,15 +514,6 @@ Deno.serve(async (req) => {
     });
 
     const body = await req.json().catch(() => ({}));
-    if (body?.action === "replay_archived_gallery") {
-      try {
-        const receipt = await replayCabGallery(supabase, body.retained_snapshot_id, body.commit === true);
-        return Response.json(receipt, { status: receipt.success ? 200 : 409, headers: corsHeaders });
-      } catch (e) {
-        return Response.json({ success: false, error: e instanceof Error ? e.message : "Archive refused" },
-          { status: 409, headers: corsHeaders });
-      }
-    }
     if (body?.action === "batch_from_targets" || body?.action === "batch_all_ended") {
       const run = await batchFromTargets(supabase, supabaseUrl, serviceRoleKey, firecrawlApiKey, body);
       return new Response(JSON.stringify(run), {

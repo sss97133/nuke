@@ -1,4 +1,4 @@
-import { replayCabGallery } from "./cabArchiveGallery.ts";
+import { replayCabGallery } from "../ingest-observation/cabArchiveGallery.ts";
 import { saveCabGallery } from "./cabGallery.ts";
 import { parseCabDepth } from "./cabPage.ts";
 
@@ -119,6 +119,7 @@ Deno.test("case-sensitive auction IDs keep another sale's linked thumbnail out o
   equal(parseCabDepth(html, new Date(), "AbCd1234").photos, [image(0)]);
 });
 
+const obsId = "22222222-3333-4444-5555-666666666666";
 const snapshotId = "11111111-2222-3333-4444-555555555555";
 async function archived() {
   const memory = store();
@@ -143,6 +144,8 @@ async function archived() {
   await sign();
   const records = {
     listing_page_snapshots: [snap],
+    observation_sources: [{ id: "source" }],
+    vehicle_observations: [{ id: obsId, source_id: "source", source_url: listing, vehicle_id: "vehicle", source_identifier: id, cab_id: id }],
     auction_events: [{ vehicle_id: "vehicle", source_listing_id: id, outcome: "sold" }],
     vehicle_events: [{ vehicle_id: "vehicle", source_url: listing, event_status: "sold" }],
     vehicles: [{ vin, listing_kind: "vehicle", is_public: true }],
@@ -158,17 +161,22 @@ async function archived() {
 
 Deno.test("verified retained archive preview, append only the mechanical tail, rerun unchanged", async () => {
   const { db, rows } = await archived();
-  const preview = await replayCabGallery(db, snapshotId, false);
+  const preview = await replayCabGallery(db, snapshotId, obsId, false);
   equal([preview.archived, preview.eligible, preview.landed, preview.inserted, rows.length], [305, 303, 300, 0, 300]);
-  const receipt = await replayCabGallery(db, snapshotId, true);
+  const receipt = await replayCabGallery(db, snapshotId, obsId, true);
   equal([receipt.success, receipt.inserted, receipt.landed], [true, 3, 303]);
+  equal(rows[300].exif_data.source_observation_id, obsId);
   equal(rows.slice(300).map(r => [r.exif_data.category, r.exif_data.photo_id, r.exif_data.snapshot_id]),
     [300, 301, 302].map(n => ["mechanical", n, snapshotId]));
-  equal((await replayCabGallery(db, snapshotId, true)).inserted, 0);
+  equal((await replayCabGallery(db, snapshotId, obsId, true)).inserted, 0);
 });
 
 Deno.test("refuse damaged, mismatched, misattributed and restricted archive replays", async () => {
   for (const change of [
+    (s: Case) => { s.records.vehicle_observations.length = 0; },
+    (s: Case) => { s.records.vehicle_observations[0].vehicle_id = "other"; },
+    (s: Case) => { s.records.vehicle_observations[0].source_id = "other"; },
+    (s: Case) => { s.records.vehicle_observations[0].cab_id = "abcd1234"; },
     (s: Case) => { s.snap.html += " "; },
     (s: Case) => { s.snap.metadata.auction_id = "abcd1234"; },
     (s: Case) => { s.records.vehicles[0].is_public = false; },
@@ -184,7 +192,7 @@ Deno.test("refuse damaged, mismatched, misattributed and restricted archive repl
   ]) {
     const s = await archived();
     await change(s);
-    const result = await replayCabGallery(s.db, snapshotId, true).catch(() => ({ success: false }));
+    const result = await replayCabGallery(s.db, snapshotId, obsId, true).catch(() => ({ success: false }));
     equal([result.success, s.rows.length, s.batches.length], [false, 300, 0]);
   }
 });

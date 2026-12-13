@@ -1,4 +1,4 @@
-import { type ArchivedGallery, saveCabGallery } from "./cabGallery.ts";
+import { type ArchivedGallery, saveCabGallery } from "../extract-cars-and-bids-core/cabGallery.ts";
 
 type Client = Parameters<typeof saveCabGallery>[0];
 
@@ -11,9 +11,9 @@ async function one(query: any, label: string) {
 // The v2 archive is JSON framed as HTML, never a rendered page. Repair only
 // the truncation in cab-api-sync:v2. Nothing in this path fetches a source,
 // rewrites the result, merges vehicles or takes caller-supplied media URLs.
-export async function replayCabGallery(db: Client, snapshotId: string, commit: boolean) {
-  if (typeof snapshotId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(snapshotId)) {
-    throw new Error("Expected retained snapshot ID");
+export async function replayCabGallery(db: Client, snapshotId: string, observationId: string, commit: boolean) {
+  if (![snapshotId, observationId].every(v => typeof v === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(v))) {
+    throw new Error("Expected retained snapshot and observation IDs");
   }
   const s = await one(db.from("listing_page_snapshots")
     .select("id,listing_url,metadata,html,html_sha256").eq("id", snapshotId).eq("success", true)
@@ -69,9 +69,18 @@ export async function replayCabGallery(db: Client, snapshotId: string, commit: b
   if (!parent.is_public || parent.deleted_at || parent.merged_into_vehicle_id || parent.status === "merged" ||
     parent.listing_kind !== "vehicle" || parent.vin?.toUpperCase() !== vin) throw new Error("Conflicting vehicle identity");
 
+  const source = await one(db.from("observation_sources").select("id").eq("slug", "cars-and-bids"), "source");
+  const observation = await one(db.from("vehicle_observations")
+    .select("id,vehicle_id,source_id,source_identifier,source_url,cab_id:structured_data->>cab_auction_id")
+    .eq("id", observationId).eq("kind", "listing").eq("is_superseded", false).eq("extraction_method", "cab_v2_api"),
+    "admitted listing observation");
+  if (observation.id !== observationId || observation.source_id !== source.id ||
+    observation.vehicle_id !== lot.vehicle_id || observation.source_identifier !== id ||
+    observation.cab_id !== id || observation.source_url !== url) throw new Error("Unbound listing observation");
+
   const receipt = await saveCabGallery(db, lot.vehicle_id, url, [...byUrl.keys()], held.size, {
-    snapshot_id: s.id, html_sha256: sha, byUrl, preview: !commit,
+    snapshot_id: s.id, source_observation_id: observation.id, html_sha256: sha, byUrl, preview: !commit,
   });
   return { success: !receipt.error, preview: !commit, lot: id, vehicle_id: lot.vehicle_id, snapshot_id: s.id,
-    categories, eligible: byUrl.size, archived: held.size, ...receipt };
+    source_observation_id: observation.id, categories, eligible: byUrl.size, archived: held.size, ...receipt };
 }

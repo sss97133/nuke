@@ -4,6 +4,7 @@ import { cabPhotoKey } from "./cabPage.ts";
 type Client = Parameters<typeof insertMissingVehicleImages>[0];
 
 export type ArchivedGallery = {
+  source_observation_id: string;
   snapshot_id: string;
   html_sha256: string;
   byUrl: Map<string, { category: string; photo_id: string | number | null }>;
@@ -92,7 +93,7 @@ export async function saveCabGallery(
         ai_scan_metadata: {
           image_intake: {
             version: 1,
-            producer: "extract-cars-and-bids-core",
+            producer: archive ? "ingest-observation:cab_archived_gallery_v1" : "extract-cars-and-bids-core",
             mode: "source_link_only",
             analysis_requested: false,
             reason: "external_link_analysis_requires_explicit_request",
@@ -113,6 +114,7 @@ export async function saveCabGallery(
           photos_claimed: claimed,
           ...(archive && {
             ...archive.byUrl.get(url),
+            source_observation_id: archive.source_observation_id,
             snapshot_id: archive.snapshot_id,
             html_sha256: archive.html_sha256,
           }),

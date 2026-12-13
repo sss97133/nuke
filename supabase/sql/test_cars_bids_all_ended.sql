@@ -20,9 +20,13 @@ CREATE VIEW public.source_targets AS
   (435,'Uncertain/car',NULL,now()-interval '7 days'),
   (436,'test/2026-b',now()-interval '4 days',now()),
   (437,'Test/older-title',now()-interval '3 days',now()),
+  (439,'Renamed/new-title',now()-interval '2 days',now()),
   (438,'Archived/new-slug',now()-interval '3 days',now())) v(i,slug,closed,seen);
 CREATE VIEW public.import_queue AS SELECT listing_url||CASE WHEN id%2=0 THEN '/' ELSE '' END AS listing_url
-  FROM public.source_targets WHERE id<=430;
+  FROM public.source_targets WHERE id<=430
+  UNION ALL VALUES ('https://carsandbids.com/auctions/Renamed/old-title/'),
+                   ('https://carsandbids.com/auctions/OLDlonger/other-title'),
+                   ('https://carsandbids.com/auctions/old/different-case');
 CREATE VIEW public.vehicle_events(source_platform,source_listing_id,event_status) AS
   VALUES ('cars_and_bids','test','sold'),('bat','OLD','sold');
 CREATE VIEW public.listing_page_snapshots(listing_url,platform,fetch_method,success) AS

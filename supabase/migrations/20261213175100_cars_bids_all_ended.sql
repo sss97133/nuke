@@ -35,7 +35,12 @@ AS $fn$
     ORDER BY sale_at DESC NULLS LAST, first_discovered_at DESC, id OFFSET 0
   ) r
   WHERE (
-    SELECT 1 FROM public.import_queue i WHERE i.listing_url IN (r.url, r.url || '/')
+    -- Queue rows can predate a title change, even when the previous slug
+    -- is no longer among the source targets. Preserve the case of the ID.
+    SELECT 1 FROM public.import_queue i
+    WHERE i.listing_url >= 'https://carsandbids.com/auctions/' || r.lot
+      AND i.listing_url < 'https://carsandbids.com/auctions/' || r.lot || 'zzzz'
+      AND split_part(split_part(split_part(i.listing_url, '/', 5), '?', 1), '#', 1) = r.lot
     LIMIT 1
   ) IS NULL AND (
     SELECT 1 FROM public.vehicle_events e
