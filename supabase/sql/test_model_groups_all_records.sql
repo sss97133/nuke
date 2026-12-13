@@ -69,7 +69,9 @@ INSERT INTO fx VALUES
   (13, 'Chevrolet', 'Corvette',  'Corvette Stingray',            1975, 20000, false, false, true,  false),   -- never walked
   (14, 'Chevrolet', 'Bel Air',   'Custom Hot Rod',               1966, NULL,  true,  false, true,  false),   -- only the decode places it
   (15, 'Chevrolet', 'Silverado', 'Silverado 1500 LT',            2004, 9000,  false, false, true,  false),
-  (16, 'GMC',       'Sierra',    'Sierra 2500 SLE',              1995, NULL,  true,  false, true,  false);
+  (16, 'GMC',       'Sierra',    'Sierra 2500 SLE',              1995, NULL,  true,  false, true,  false),
+  (17, 'Chevrolet', 'Silverado', 'Silverado 1500 LT',            2016, 25000, false, false, true,  false),   -- after 2006: same platform, K2XX
+  (18, 'Chevrolet', 'Pickup',    'Pickup',                       1938, NULL,  false, false, true,  false);   -- before the platform's years
 INSERT INTO public.vehicles (id, make, model, year, is_public, is_for_sale, auction_end_date, deleted_at)
 SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid, make, model, year, pub, fs,
        CASE WHEN live THEN now() + interval '2 days' END, CASE WHEN del THEN now() END FROM fx;
@@ -99,7 +101,7 @@ CREATE FUNCTION pg_temp.edge(p_n int, p_axis text) RETURNS text LANGUAGE sql STA
 DO $t$
 DECLARE r jsonb; calls int := 0; k record; p jsonb;
 BEGIN
-  IF (SELECT count(*) FROM public.vehicle_decode_rules WHERE rule_key = 'model_group_alias') <> 97 THEN
+  IF (SELECT count(*) FROM public.vehicle_decode_rules WHERE rule_key = 'model_group_alias') <> 102 THEN
     RAISE EXCEPTION 'aliases inserted once: %', (SELECT count(*) FROM public.vehicle_decode_rules WHERE rule_key = 'model_group_alias'); END IF;
   IF pg_get_functiondef('public.search_suggest_refresh()'::regprocedure) NOT LIKE '%s.category IN (''make'', ''model'') AND NOT EXISTS%' THEN
     RAISE EXCEPTION 'refresh not patched'; END IF;
@@ -127,22 +129,25 @@ BEGIN
   -- edges for records that were never auctioned, in either spelling of the make
   IF pg_temp.edge(2, 'generation') <> 'gm_ck_gen3' OR pg_temp.edge(3, 'series') <> 'gm_ck_series_c10' OR pg_temp.edge(4, 'platform') <> 'gm_ck'
      OR pg_temp.edge(7, 'body') <> 'gm_ck_body_blazer' OR pg_temp.edge(9, 'series') <> 'gm_ck_series_k20' OR pg_temp.edge(16, 'generation') <> 'gm_ck_gmt400'
-     OR pg_temp.edge(14, 'series') <> 'gm_ck_series_c10' THEN RAISE EXCEPTION 'edges'; END IF;
+     OR pg_temp.edge(14, 'series') <> 'gm_ck_series_c10' OR pg_temp.edge(17, 'generation') <> 'gm_ck_k2xx'
+     OR pg_temp.edge(17, 'body') <> 'gm_ck_body_pickup' OR pg_temp.edge(15, 'generation') <> 'gm_ck_gmt800' THEN RAISE EXCEPTION 'edges'; END IF;
   IF pg_temp.edge(5, 'platform') IS NOT NULL OR pg_temp.edge(10, 'platform') IS NOT NULL OR pg_temp.edge(11, 'platform') IS NOT NULL
-     OR pg_temp.edge(12, 'platform') IS NOT NULL OR pg_temp.edge(13, 'platform') IS NOT NULL THEN RAISE EXCEPTION 'no edge expected'; END IF;
+     OR pg_temp.edge(12, 'platform') IS NOT NULL OR pg_temp.edge(13, 'platform') IS NOT NULL OR pg_temp.edge(18, 'platform') IS NOT NULL THEN RAISE EXCEPTION 'no edge expected'; END IF;
 
-  -- the platform row: 11 records (1-4, 6-9, 14-16), 10 public, 4 sold, 6 for sale, 1 live
+  -- the platform row: 12 records (1-4, 6-9, 14-17), 11 public, 5 sold, 6 for sale
   p := public.model_group_page('gm_ck');
-  IF (p ->> 'records')::int <> 11 OR (p ->> 'public_records')::int <> 10 OR (p ->> 'sold')::int <> 4 OR (p ->> 'usd')::int <> 94000
-     OR (p ->> 'for_sale')::int <> 6 OR (p ->> 'live_auction')::int <> 1 OR p ->> 'as_of' IS NULL THEN RAISE EXCEPTION 'platform page: %', p - 'groups' - 'families'; END IF;
+  IF (p ->> 'records')::int <> 12 OR (p ->> 'public_records')::int <> 11 OR (p ->> 'sold')::int <> 5 OR (p ->> 'usd')::int <> 119000
+     OR (p ->> 'for_sale')::int <> 6 OR p ? 'live_auction' OR p ->> 'as_of' IS NULL OR p ->> 'year_to' IS NOT NULL THEN RAISE EXCEPTION 'platform page: %', p - 'groups' - 'families'; END IF;
   -- member families across both makes, summing to the records
-  IF (SELECT sum((f ->> 'records')::int) FROM jsonb_array_elements(p -> 'families') f) <> 11
+  IF (SELECT sum((f ->> 'records')::int) FROM jsonb_array_elements(p -> 'families') f) <> 12
      OR NOT (p -> 'families') @> '[{"make": "Chevrolet", "family": "C10", "records": 4, "sold": 1}]'
      OR NOT (p -> 'families') @> '[{"make": "GMC", "family": "Jimmy", "records": 1}]' THEN RAISE EXCEPTION 'families: %', p -> 'families'; END IF;
-  -- coverage: Chevrolet read 10 records under its names (1-4, 6, 9-12, 15; the deleted one is not a record; 13 and 14
-  -- are not under a walked name): 7 on the platform by name, 1 excluded, 1 no year, 1 unresolved; 1 more by decode only
+  -- coverage: Chevrolet read 12 records under its names (1-4, 6, 9-12, 15, 17, 18; the deleted one is expected but is
+  -- not a record; 13 and 14 are not under a walked name): 8 on the platform by name, 1 excluded, 1 no year, 1 out of
+  -- the platform's years, 1 unresolved; 1 more by decode only
   SELECT * INTO k FROM public.model_group_coverage WHERE brand = 'Chevrolet';
-  IF k.records_read <> 10 OR k.on_platform <> 7 OR k.excluded <> 1 OR k.no_year <> 1 OR k.unresolved <> 1 OR k.by_decode_only <> 1 THEN
+  IF k.expected <> 13 OR k.records_read <> 12 OR k.on_platform <> 8 OR k.excluded <> 1 OR k.no_year <> 1 OR k.out_of_years <> 1
+     OR k.unresolved <> 1 OR k.by_decode_only <> 1 THEN
     RAISE EXCEPTION 'coverage: %', k; END IF;
   SELECT * INTO k FROM public.model_group_coverage WHERE brand = 'GMC';
   IF k.records_read <> 3 OR k.on_platform <> 3 OR k.unresolved <> 0 THEN RAISE EXCEPTION 'coverage gmc: %', k; END IF;
@@ -169,7 +174,7 @@ DO $a$
 DECLARE k record;
 BEGIN
   SELECT * INTO k FROM public.search_autocomplete('gm trucks', 6) LIMIT 1;
-  IF k.category <> 'group' OR k.value <> 'gm_ck' OR k.count <> 11 THEN RAISE EXCEPTION 'gm trucks: %', k; END IF;
+  IF k.category <> 'group' OR k.value <> 'gm_ck' OR k.count <> 12 THEN RAISE EXCEPTION 'gm trucks: %', k; END IF;
   SELECT * INTO k FROM public.search_autocomplete('Squarebody', 6) LIMIT 1;
   IF k.category <> 'group' OR k.value <> 'gm_ck_gen3' OR k.count <> 6 THEN RAISE EXCEPTION 'squarebody: %', k; END IF;
   SELECT * INTO k FROM public.search_autocomplete('c10', 6) LIMIT 1;
@@ -181,7 +186,10 @@ BEGIN
     RAISE EXCEPTION 'c/k'; END IF;
   IF (SELECT category FROM public.search_autocomplete('gmc', 6) LIMIT 1) NOT IN ('group', 'make')
      OR NOT EXISTS (SELECT 1 FROM public.search_autocomplete('gmc', 6) WHERE category = 'make' AND value = 'GMC') THEN RAISE EXCEPTION 'gmc'; END IF;
-  IF (public.model_group_page('gm_ck') ->> 'records')::int <> 11 THEN RAISE EXCEPTION 'anon page'; END IF;
+  IF (public.model_group_page('gm_ck') ->> 'records')::int <> 12 THEN RAISE EXCEPTION 'anon page'; END IF;
+  -- one or two letters do not put truck groups above the makes
+  IF EXISTS (SELECT 1 FROM public.search_autocomplete('c', 6) WHERE category = 'group')
+     OR EXISTS (SELECT 1 FROM public.search_autocomplete('gm', 6) WHERE category = 'group') THEN RAISE EXCEPTION 'short prefix'; END IF;
   IF public.model_group_page('nope') IS NOT NULL THEN RAISE EXCEPTION 'unknown group'; END IF;
 END
 $a$;
