@@ -3,7 +3,9 @@
 -- The private stage contains the entire previous refold body, with three
 -- conditional calls. Undo those and the board predicate, then verify both
 -- previous body hashes before committing any change. Never rerun old seed SQL.
-BEGIN;
+-- The scheduler owner can SELECT cron.job and use cron.alter_job, but
+-- has no table UPDATE privilege. Refuse concurrent job edits at write time.
+BEGIN ISOLATION LEVEL REPEATABLE READ;
 SET LOCAL statement_timeout = '9s';
 SET LOCAL lock_timeout = '2s';
 
@@ -24,7 +26,7 @@ BEGIN
   IF NOT pg_try_advisory_xact_lock(hashtext('classified_asks_live_refold')) THEN
     RAISE EXCEPTION 'Classified job busy';
   END IF;
-  SELECT * INTO STRICT job FROM cron.job WHERE jobname = 'classified-asks-live-fold' FOR UPDATE;
+  SELECT * INTO STRICT job FROM cron.job WHERE jobname = 'classified-asks-live-fold';
   SELECT prosrc INTO STRICT src FROM pg_proc WHERE oid=stage AND NOT prosecdef;
   IF md5(job.command) IS DISTINCT FROM 'c4ce208c08b58170a0640cc1018ce16e'
      OR md5(src) IS DISTINCT FROM 'bddc299fb30124ba8f5ba8b4bb8c9150'

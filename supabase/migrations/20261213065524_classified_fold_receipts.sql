@@ -4,7 +4,9 @@
 -- Requires the phase change in 20261213051647 and the reader in 20261213055200.
 -- Revert with supabase/rollbacks/20261213065524_classified_fold_receipts_down.sql.
 -- Contract: python3 scripts/ci/test-classified-fold-receipts.py
-BEGIN;
+-- The scheduler owner can SELECT cron.job and use cron.alter_job, but
+-- has no table UPDATE privilege. Refuse concurrent job edits at write time.
+BEGIN ISOLATION LEVEL REPEATABLE READ;
 SET LOCAL statement_timeout = '9s';
 SET LOCAL lock_timeout = '2s';
 
@@ -50,7 +52,7 @@ BEGIN
 END
 $publish$;$job$;
 BEGIN
-  SELECT * INTO STRICT job FROM cron.job WHERE jobname = 'classified-asks-live-fold' FOR UPDATE;
+  SELECT * INTO STRICT job FROM cron.job WHERE jobname = 'classified-asks-live-fold';
   IF job.schedule IS DISTINCT FROM '7-59/10 * * * *' OR job.username IS DISTINCT FROM 'postgres'
      OR coalesce(current_setting('cron.use_background_workers', true),'off') <> 'off'
      OR NOT EXISTS (SELECT FROM pg_proc WHERE oid='public.classified_ask_board_population_refresh()'::regprocedure
