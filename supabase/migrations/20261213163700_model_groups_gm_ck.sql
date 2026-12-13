@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS public.model_group_cursor (
   unit_no        integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   pass_no        integer NOT NULL,
   brand          text NOT NULL,
+  kind           text NOT NULL DEFAULT 'family' CHECK (kind IN ('family', 'nomenclature')),
   family_id      uuid,
   family         text,
   ids            uuid[],
@@ -114,7 +115,7 @@ CREATE TABLE IF NOT EXISTS public.model_group_cursor (
   finalized_at   timestamptz
 );
 COMMENT ON TABLE public.model_group_cursor IS
-  'Resolver walk state: the (make, family) units of the latest pass of model_group_resolve(). ids = the unit''s vehicle ids read once, pos = how many are resolved, vehicles = cars read, platform_edges = cars that got a platform edge. finalized_at is set on every row when the pass has published.';
+  'Resolver walk state: the units of the latest pass of model_group_resolve(): kind family = a make and family (family NULL = the make''s no-family cars), kind nomenclature = the make''s cars with an in-scope vehicle_nomenclature decode. ids = the unit''s vehicle ids read once, pos = how many are resolved, vehicles = cars read, platform_edges = cars that got a platform edge. finalized_at is set on every row when the pass has published.';
 
 ALTER TABLE public.model_groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.model_group_members ENABLE ROW LEVEL SECURITY;
@@ -301,7 +302,8 @@ SELECT 'model_group_member', r.make, r.code, r.year_min, r.year_max, r.qualifier
 --     after it started. Starting = listing the (make, family) units the rules can reach from the (brand, family_id)
 --     index of mv_family_outcomes, one index probe per family of the make, plus the make's cars with no family.
 --     A rule reaches the families it names; a rule with only a name pattern is asked of the families the make's
---     rules name and of the no-family cars, never of the whole make.
+--     rules name and of the no-family cars, never of the whole make. One more unit per make: the cars whose
+--     vehicle_nomenclature decode is in scope; such a decode puts a car on the platform whatever its title says.
 --   * each call takes the next open unit. On first touch it reads the unit's vehicle ids once by that index and
 --     keeps them on the cursor row; then it resolves p_batch ids at a time, one rule per statement (rule outside,
 --     cars inside: each regex is compiled once per batch). Every call does at least one batch; after that it stops
@@ -352,7 +354,7 @@ BEGIN
     -- New pass: list the units. Loose scan of (brand, family_id): one probe per family of each make with rules.
     v_pass := coalesce(v_pass, 0) + 1;
     DELETE FROM public.model_group_cursor;
-    INSERT INTO public.model_group_cursor (pass_no, brand, family_id, family)
+    INSERT INTO public.model_group_cursor (pass_no, brand, family_id, family, kind)
     WITH RECURSIVE mk AS (
       SELECT DISTINCT d.make FROM public.vehicle_decode_rules d
        WHERE d.rule_key = 'model_group_member' AND d.superseded_at IS NULL AND d.make IS NOT NULL
@@ -374,11 +376,11 @@ BEGIN
              (SELECT o.family FROM public.mv_family_outcomes o WHERE o.brand = w.make AND o.family_id = w.family_id LIMIT 1) AS family
         FROM walk w WHERE w.family_id IS NOT NULL
     )
-    SELECT v_pass, f.make, f.family_id, f.family FROM fam f
+    SELECT v_pass, f.make, f.family_id, f.family, 'family' FROM fam f
      WHERE EXISTS (SELECT 1 FROM named n WHERE n.make = f.make AND n.family = f.family)
     UNION ALL
-    SELECT v_pass, m.make, NULL::uuid, NULL::text FROM mk m
-     ORDER BY 2, 4 NULLS LAST;
+    SELECT v_pass, m.make, NULL::uuid, NULL::text, k.kind FROM mk m CROSS JOIN (VALUES ('family'), ('nomenclature')) k(kind)
+     ORDER BY 2, 5, 4 NULLS LAST;
     INSERT INTO public.model_group_market (group_id) SELECT g.id FROM public.model_groups g ON CONFLICT (group_id) DO NOTHING;
     UPDATE public.model_group_market SET next_vehicles = 0, next_sold = 0, next_usd = 0
      WHERE next_vehicles <> 0 OR next_sold <> 0 OR next_usd <> 0;
@@ -403,7 +405,12 @@ BEGIN
     IF u.ids IS NULL THEN
       -- first touch: the unit's ids, once, by the (brand, family_id) index
       v_units := v_units + 1;
-      IF u.family_id IS NULL THEN
+      IF u.kind = 'nomenclature' THEN
+        -- cars the per-vehicle decode places in scope, whatever their title or family says
+        SELECT coalesce(array_agg(vn.vehicle_id ORDER BY vn.vehicle_id), '{}') INTO u.ids
+          FROM public.vehicle_nomenclature vn
+         WHERE to_jsonb(vn) ->> 'decode_scope' = 'in' AND lower(to_jsonb(vn) ->> 'make') = lower(u.brand);
+      ELSIF u.family_id IS NULL THEN
         SELECT coalesce(array_agg(o.vehicle_id ORDER BY o.vehicle_id), '{}') INTO u.ids
           FROM public.mv_family_outcomes o WHERE o.brand = u.brand AND o.family_id IS NULL;
       ELSE
@@ -425,6 +432,23 @@ BEGIN
     INSERT INTO mg_cand
     SELECT o.vehicle_id, o.brand, o.family, lower(o.model), o.year, o.sold_amount
       FROM public.mv_family_outcomes o WHERE o.vehicle_id = ANY (v_ids);
+
+    -- an in-scope decode whose series or body is one a rule of the platform lists puts the car on the platform by
+    -- itself: the title does not have to say truck
+    INSERT INTO mg_hit
+    SELECT DISTINCT ON (c.id, g.platform_id) c.id, g.platform_id, 'platform', g.platform_id, d.id, 'nomenclature'
+      FROM mg_cand c
+      JOIN public.vehicle_nomenclature vn ON vn.vehicle_id = c.id
+      JOIN public.vehicle_decode_rules d ON d.rule_key = 'model_group_member' AND d.superseded_at IS NULL
+       AND d.make = c.brand AND c.year BETWEEN d.year_min AND d.year_max
+      JOIN public.model_groups g ON g.group_key = d.code AND g.axis IN ('series', 'body')
+     WHERE to_jsonb(vn) ->> 'decode_scope' = 'in'
+       AND NOT coalesce((to_jsonb(vn) -> 'conflicts') ?| ARRAY['year', 'make'], false)
+       AND ((g.axis = 'series' AND vn.series IS NOT NULL
+             AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(d.qualifiers -> 'series', '[]'::jsonb)) x WHERE lower(x) = lower(btrim(vn.series))))
+         OR (g.axis = 'body' AND vn.body_designation IS NOT NULL
+             AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(d.qualifiers -> 'body', '[]'::jsonb)) x WHERE lower(x) = lower(btrim(vn.body_designation)))))
+     ORDER BY c.id, g.platform_id, d.id;
 
     -- platform rules first; every other axis is only asked of that platform's members.
     -- A rule has years: a car with no year gets no edge.
@@ -476,7 +500,7 @@ BEGIN
            NOT EXISTS (SELECT 1 FROM public.model_group_members m WHERE m.vehicle_id = h.id AND m.platform_id = h.platform_id
                           AND m.axis = h.axis AND m.pass_no = v_pass)
       FROM mg_hit h
-     WHERE h.evidence = 'nomenclature'
+     WHERE h.evidence = 'nomenclature' OR h.axis = 'platform'   -- platform: evidence is name+year when the name says it too
         OR NOT EXISTS (SELECT 1 FROM mg_hit n WHERE n.id = h.id AND n.platform_id = h.platform_id
                           AND n.axis = h.axis AND n.evidence = 'nomenclature')
      GROUP BY h.id, h.platform_id, h.axis;

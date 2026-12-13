@@ -23,7 +23,7 @@ CREATE TABLE public.vehicle_decode_rules (id uuid PRIMARY KEY DEFAULT gen_random
   created_at timestamptz DEFAULT now());
 CREATE TABLE public.vehicle_nomenclature (id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   vehicle_id uuid NOT NULL UNIQUE REFERENCES public.vehicles (id), series text, body_designation text,
-  decode_scope text, conflicts jsonb);
+  decode_scope text, conflicts jsonb, make text);
 CREATE TABLE public.mv_family_outcomes (vehicle_id uuid NOT NULL REFERENCES public.vehicles (id), brand text, family_id uuid, family text,
   model text, year int, outcome text, sold_amount numeric);
 CREATE UNIQUE INDEX mv_family_outcomes_vehicle ON public.mv_family_outcomes (vehicle_id);
@@ -54,20 +54,26 @@ INSERT INTO fx VALUES
   (20, 'GMC',       'Sierra',    'Sierra 2500 SLE',               1995,  7000),
   (21, 'Chevrolet', 'Pickup',    'Pickup',                        1984, 16000),   -- nomenclature says K10
   (22, 'Ford',      'F-100',     'F-100 Custom K10',              1978, 13000),
-  (23, 'GMC',       NULL,        'High Sierra K25 Fleetside',     1979,  6000);   -- last unit of the walk: GMC, no family
+  (23, 'GMC',       NULL,        'High Sierra K25 Fleetside',     1979,  6000),   -- GMC, no family
+  (24, 'Chevrolet', NULL,        'Custom',                        1971,  5000),   -- nothing truck-like in the title: the decode places it
+  (25, 'Chevrolet', 'Bel Air',   'Custom Hot Rod',                1966,  7000);   -- and in a family no rule names
 INSERT INTO public.vehicles (id, make, model, year)
 SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid, brand, model, year FROM fx;
 INSERT INTO public.mv_family_outcomes (vehicle_id, brand, family_id, family, model, year, outcome, sold_amount)
 SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid, brand,
        CASE WHEN family IS NOT NULL THEN md5(brand || '/' || family)::uuid END, family, model, year,
        CASE WHEN sold > 0 THEN 'sold' ELSE 'unsold' END, sold FROM fx;
-INSERT INTO public.vehicle_nomenclature (vehicle_id, series, body_designation, decode_scope, conflicts)
-VALUES ('00000000-0000-0000-0000-000000000021', ' K10 ', 'Pickup', 'in', '{}'),
+INSERT INTO public.vehicle_nomenclature (vehicle_id, series, body_designation, decode_scope, conflicts, make)
+VALUES ('00000000-0000-0000-0000-000000000021', ' K10 ', 'Pickup', 'in', '{}', 'Chevrolet'),
        -- the decode's own words: a K5 Blazer is series K10, body utility
-       ('00000000-0000-0000-0000-000000000004', 'K10', 'utility', 'in', NULL),
+       ('00000000-0000-0000-0000-000000000004', 'K10', 'utility', 'in', NULL, 'Chevrolet'),
        -- out of scope, or the VIN disagrees with the stored year: no edge from these rows
-       ('00000000-0000-0000-0000-000000000005', 'K20', 'pickup', 'excluded', NULL),
-       ('00000000-0000-0000-0000-000000000020', 'C2500', 'pickup', 'in', '{"year": {"vin": 1996, "title": 1995}}');
+       ('00000000-0000-0000-0000-000000000005', 'K20', 'pickup', 'excluded', NULL, 'GMC'),
+       ('00000000-0000-0000-0000-000000000020', 'C2500', 'pickup', 'in', '{"year": {"vin": 1996, "title": 1995}}', 'GMC'),
+       ('00000000-0000-0000-0000-000000000024', 'C10', 'pickup', 'in', NULL, 'Chevrolet'),
+       ('00000000-0000-0000-0000-000000000025', 'C10', 'pickup', 'in', NULL, 'Chevrolet'),
+       -- a decode marked excluded (an El Camino): never walked as a decoded truck, no edge
+       ('00000000-0000-0000-0000-000000000015', 'C10', 'pickup', 'excluded', NULL, 'Chevrolet');
 ANALYZE public.mv_family_outcomes;
 
 \ir ../migrations/20261213163700_model_groups_gm_ck.sql
@@ -110,7 +116,8 @@ BEGIN
   IF (r ->> 'units_listed')::int <> (SELECT count(*) FROM public.model_group_cursor) OR r ? 'batches' THEN RAISE EXCEPTION 'listing: %', r; END IF;
   IF EXISTS (SELECT 1 FROM public.model_group_cursor WHERE brand = 'Ford' OR family IN ('El Camino', 'Corvette')) THEN
     RAISE EXCEPTION 'a family no rule names must not be walked'; END IF;
-  IF (SELECT count(*) FROM public.model_group_cursor WHERE family_id IS NULL) <> 2
+  IF (SELECT count(*) FROM public.model_group_cursor WHERE family_id IS NULL AND kind = 'family') <> 2
+     OR (SELECT count(*) FROM public.model_group_cursor WHERE kind = 'nomenclature') <> 2
      OR (SELECT count(*) FROM public.model_group_cursor WHERE family = 'C10' AND brand = 'Chevrolet') <> 1 THEN
     RAISE EXCEPTION 'units: %', (SELECT jsonb_agg(brand || '/' || coalesce(family, '-')) FROM public.model_group_cursor); END IF;
 
@@ -153,11 +160,16 @@ BEGIN
   PERFORM pg_temp.want(20, 'gm_ck', 'gm_ck_gmt400',         NULL,                  NULL);
   PERFORM pg_temp.want(21, 'gm_ck', 'gm_ck_gen3',           'gm_ck_series_k10',    'gm_ck_body_pickup');
   PERFORM pg_temp.want(22, NULL, NULL, NULL, NULL);
+  PERFORM pg_temp.want(24, 'gm_ck', 'gm_ck_gen2',           'gm_ck_series_c10',    'gm_ck_body_pickup');
+  PERFORM pg_temp.want(25, 'gm_ck', 'gm_ck_gen1',           'gm_ck_series_c10',    'gm_ck_body_pickup');
   PERFORM pg_temp.want(23, 'gm_ck', 'gm_ck_gen3',           'gm_ck_series_k20',    'gm_ck_body_pickup');
 
   IF (SELECT evidence FROM public.model_group_members WHERE vehicle_id = '00000000-0000-0000-0000-000000000021' AND axis = 'series') <> 'nomenclature'
      OR (SELECT evidence FROM public.model_group_members WHERE vehicle_id = '00000000-0000-0000-0000-000000000021' AND axis = 'platform') <> 'name+year' THEN
     RAISE EXCEPTION 'evidence'; END IF;
+  -- platform edges that exist only because of the decode
+  IF (SELECT count(*) FROM public.model_group_members WHERE axis = 'platform' AND evidence = 'nomenclature') <> 2 THEN
+    RAISE EXCEPTION 'nomenclature-only platform edges: %', (SELECT count(*) FROM public.model_group_members WHERE axis = 'platform' AND evidence = 'nomenclature'); END IF;
   IF (SELECT count(*) FROM public.model_group_conflicts) <> 1
      OR (SELECT cardinality(group_ids) FROM public.model_group_conflicts
           WHERE vehicle_id = '00000000-0000-0000-0000-000000000018' AND axis = 'series') <> 2 THEN
@@ -165,14 +177,14 @@ BEGIN
 
   -- stored counts: the platform has every member once; generations of a platform never sum past it
   SELECT * INTO k FROM public.model_group_rows('platform', 'gm_ck');
-  IF k.vehicles <> 17 OR k.sold <> 16 OR k.usd <> 287000 OR k.as_of IS NULL THEN RAISE EXCEPTION 'platform row: %', k; END IF;
-  IF (SELECT sum(vehicles) FROM public.model_group_rows('generation', 'gm_ck')) <> 17 THEN RAISE EXCEPTION 'generation sum'; END IF;
+  IF k.vehicles <> 19 OR k.sold <> 18 OR k.usd <> 299000 OR k.as_of IS NULL THEN RAISE EXCEPTION 'platform row: %', k; END IF;
+  IF (SELECT sum(vehicles) FROM public.model_group_rows('generation', 'gm_ck')) <> 19 THEN RAISE EXCEPTION 'generation sum'; END IF;
   IF (SELECT vehicles FROM public.model_group_rows('series') WHERE group_key = 'gm_ck_series_k10') <> 4 THEN RAISE EXCEPTION 'k10'; END IF;
   -- the finished pass stays readable per family: cars read and cars that got a platform edge; the id lists are gone
   IF EXISTS (SELECT 1 FROM public.model_group_cursor WHERE finalized_at IS NULL OR done_at IS NULL OR ids IS NOT NULL) THEN RAISE EXCEPTION 'cursor after the pass'; END IF;
   IF (SELECT (vehicles, platform_edges) FROM public.model_group_cursor WHERE brand = 'Chevrolet' AND family = 'Pickup') <> (3, 2)
      OR (SELECT (vehicles, platform_edges) FROM public.model_group_cursor WHERE brand = 'Chevrolet' AND family = 'Blazer') <> (2, 1)
-     OR (SELECT sum(platform_edges) FROM public.model_group_cursor) <> 17 THEN
+     OR (SELECT (vehicles, platform_edges) FROM public.model_group_cursor WHERE brand = 'Chevrolet' AND kind = 'nomenclature') <> (4, 4) THEN
     RAISE EXCEPTION 'per-family counts: %', (SELECT jsonb_agg(jsonb_build_array(brand, family, vehicles, platform_edges)) FROM public.model_group_cursor); END IF;
   -- the published count of every group is its number of edges
   IF EXISTS (SELECT 1 FROM public.model_group_market mk
@@ -200,7 +212,7 @@ BEGIN
   PERFORM pg_temp.want(18, 'gm_ck', 'gm_ck_gen3', 'gm_ck_series_k10', 'gm_ck_body_pickup');
   IF (SELECT count(*) FROM public.model_group_conflicts) <> 0 THEN RAISE EXCEPTION 'conflict must clear'; END IF;
   SELECT * INTO k FROM public.model_group_rows('platform', 'gm_ck');
-  IF k.vehicles <> 16 OR k.sold <> 15 OR k.usd <> 257000 THEN RAISE EXCEPTION 'platform row after pass 2: %', k; END IF;
+  IF k.vehicles <> 18 OR k.sold <> 17 OR k.usd <> 269000 THEN RAISE EXCEPTION 'platform row after pass 2: %', k; END IF;
   IF (SELECT vehicles FROM public.model_group_rows('line') WHERE group_key = 'gm_ck_line_apache') <> 0 THEN RAISE EXCEPTION 'apache'; END IF;
 
   -- a rule that names a group that does not exist stops the resolver

@@ -4421,6 +4421,9 @@ How the resolver reads (the instance is I/O-bound; one wide regex join over a ma
 
 - A pass walks `mv_family_outcomes` by its `(brand, family_id)` index: only the families the make's rules name, plus
   the make's cars with no family. A rule with only a name pattern is asked of those, never of the whole make.
+- One more unit per make: the cars whose `vehicle_nomenclature` decode is in scope. Such a decode, with a series or
+  body a rule of the platform lists, puts the car on the platform by itself (platform edge evidence `nomenclature`):
+  a title that says only "Pickup" or "Custom" does not have to say truck.
 - One call takes the next (make, family) unit, reads its vehicle ids once onto the cursor row, resolves 300 cars at a
   time with one rule per statement, always does one batch, then stops after its time budget. Position, cars read and
   cars that got a platform edge stay in `model_group_cursor` per family. Statement limit 30 s; yields to closing
