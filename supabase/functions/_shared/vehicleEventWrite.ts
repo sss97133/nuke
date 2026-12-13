@@ -35,6 +35,8 @@ type LiveRow = { id: string; metadata: Record<string, unknown> | null; sold_at?:
 /** Opt-in retained-listing policy. Existing auction landers keep their current behavior. */
 export interface VehicleEventWritePolicy {
   preserveEventStatus?: boolean;
+  /** Update only the still-active episode selected before a remote revisit. Never recreate it. */
+  expectedListing?: { id: string; updatedAt: string; currentPrice: number | null; currency: string | null; bidCount: number | null; digest: string };
   /** Opt-in native active-auction projection; scheduled ends may advance under exact row guards. */
   activeAuction?: { sourceUrl: string; now: string };
   /** Existing service-only digest retains full metadata CAS without placing galleries in request URLs. */
@@ -95,7 +97,7 @@ export function patchForLiveRow(live: LiveRow, row: VehicleEventRow): { patch: R
 async function readByKey(supabase: Client, row: VehicleEventRow, policy: VehicleEventWritePolicy) {
   return await supabase
     .from('vehicle_events')
-    .select('id, metadata, sold_at, ended_at' + (policy.activeAuction ? ',event_status,event_type,source_url,identity_check,source_suspect' : '') + (policy.compactMetadataCas ? ',vehicle_event_metadata_digest' : ''))
+    .select('id, metadata, sold_at, ended_at' + (policy.activeAuction || policy.expectedListing ? ',event_status,event_type,source_url,identity_check,source_suspect' : '') + (policy.compactMetadataCas ? ',vehicle_event_metadata_digest' : ''))
     .eq('vehicle_id', row.vehicle_id)
     .eq('source_platform', row.source_platform)
     .eq('source_listing_id', row.source_listing_id)
@@ -109,6 +111,12 @@ function err(e: { message?: string; code?: string } | string): VehicleEventWrite
 }
 
 async function updateLive(supabase: Client, live: LiveRow, row: VehicleEventRow, policy: VehicleEventWritePolicy): Promise<VehicleEventWriteResult> {
+  const expected = policy.expectedListing;
+  if (expected && (expected.id !== live.id || live.sold_at != null || live.ended_at != null || clocksLocked(live.metadata)
+    || live.identity_check === 'mismatch' || (live.source_suspect?.length ?? 0) > 0
+    || expected.digest !== live.vehicle_event_metadata_digest)) {
+    return { action: 'skipped', reason: 'listing changed before revisit' };
+  }
   if (policy.activeAuction) {
     const clock = Date.parse(policy.activeAuction.now);
     if (!Number.isFinite(clock) || live.event_type !== 'auction' || !['active', 'live'].includes(live.event_status ?? '')
@@ -139,9 +147,19 @@ async function updateLive(supabase: Client, live: LiveRow, row: VehicleEventRow,
     update = policy.compactMetadataCas ? update.eq('vehicle_event_metadata_digest', live.vehicle_event_metadata_digest)
       : live.metadata == null ? update.is('metadata', null) : update.eq('metadata', JSON.stringify(live.metadata));
   }
+  if (expected) {
+    update = update.eq('updated_at', expected.updatedAt).eq('event_status', 'active').eq('event_type', 'listing')
+      .eq('vehicle_id', row.vehicle_id).eq('source_platform', row.source_platform).eq('source_listing_id', row.source_listing_id)
+      .eq('source_url', row.source_url).is('sold_at', null).is('ended_at', null);
+    update = expected.currency == null ? update.is('currency_code', null) : update.eq('currency_code', expected.currency);
+    update = expected.bidCount == null ? update.is('bid_count', null) : update.eq('bid_count', expected.bidCount);
+    update = expected.currentPrice == null ? update.is('current_price', null) : update.eq('current_price', expected.currentPrice);
+  }
   if (policy.activeAuction) {
     update = update.eq('event_status', live.event_status).eq('event_type', 'auction').eq('source_url', live.source_url).is('sold_at', null);
     update = live.ended_at == null ? update.is('ended_at', null) : update.eq('ended_at', live.ended_at);
+  }
+  if (policy.activeAuction || expected) {
     update = live.identity_check == null ? update.is('identity_check', null) : update.eq('identity_check', live.identity_check);
     update = live.source_suspect == null ? update.is('source_suspect', null) : update.eq('source_suspect', '{}');
   }
@@ -164,10 +182,13 @@ export async function writeVehicleEventByKey(supabase: Client, row: VehicleEvent
     || !['active', 'live'].includes(String(row.event_status)) || !Number.isFinite(Date.parse(policy.activeAuction.now))
     || !Number.isFinite(Date.parse(String(row.ended_at))) || Date.parse(String(row.ended_at)) <= Date.parse(policy.activeAuction.now)))
     return { action: 'skipped', reason: 'invalid active auction projection' };
+  if (policy.expectedListing && (!policy.compactMetadataCas || !policy.expectedListing.updatedAt || row.event_type !== 'listing' || !row.source_url))
+    return { action: 'skipped', reason: 'invalid listing revisit' };
   const sel = await readByKey(supabase, row, policy);
   if (sel.error) return err(sel.error);
   if (Array.isArray(sel.data) && sel.data.length > 0) return await updateLive(supabase, sel.data[0] as LiveRow, row, policy);
 
+  if (policy.expectedListing) return { action: 'skipped', reason: 'listing disappeared before revisit' };
   const ins = await supabase.from('vehicle_events').insert(withProvenance(row, policy)).select('id').limit(1);
   if (!ins.error) {
     const id = Array.isArray(ins.data) && ins.data.length > 0 ? (ins.data[0] as { id?: string }).id ?? null : null;

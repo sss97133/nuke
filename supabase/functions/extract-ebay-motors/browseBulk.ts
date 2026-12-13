@@ -44,7 +44,7 @@ import { normalizeMake } from "../_shared/normalizeVehicle.ts";
 import { parseVehicleTitle } from "../ingest/vehicleTitle.ts";
 import { aspectFilterFor, type BrowseClient, CATEGORY_CARS_TRUCKS, QuotaExceeded, type SearchPage, type SearchSummary } from "./browseApi.ts";
 import { VINTAGE_MAX_YEAR, zip3Of } from "./browseCensus.ts";
-import { type IdentityClaim, currentEpisodePrice, listingKey, priceOf, tierOfYear } from "./browseMap.ts";
+import { type IdentityClaim, currentEpisodePrice, listingKey, originalPrice, priceOf, tierOfYear } from "./browseMap.ts";
 import { emptyReport, landItem, PLATFORM, pool, type Report } from "./browseSweep.ts";
 import { auctionLedger, type CallLedger } from "./browseAuctions.ts";
 import { deletedLookup, handleHash, handleHashes, type Lookup, tombstoneItem } from "./deletedMembers.ts";
@@ -223,18 +223,7 @@ export type Held =
 const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 export const itemUrl = (key: string) => `https://www.ebay.com/itm/${key}`;
 
-/**
- * The seller's own price. A listing in another currency (EBAY_CA, read 2026-10-20) comes back with price.value converted to USD
- * at the day's rate and the seller's amount in convertedFromValue / convertedFromCurrency; its USD value moves with the rate
- * while the seller's price stays put, so the seller's amount is what is compared.
- */
-export function originalPrice(s: SearchSummary): { amount: number | null; currency: string | null; converted: boolean } {
-  const src = (s.buyingOptions?.includes("AUCTION") && s.currentBidPrice?.value ? s.currentBidPrice : s.price) as
-    { value?: string; currency?: string; convertedFromValue?: string; convertedFromCurrency?: string } | undefined;
-  const converted = src?.convertedFromValue != null && !!src?.convertedFromCurrency;
-  const n = Number(converted ? src!.convertedFromValue : src?.value);
-  return { amount: Number.isFinite(n) && n > 0 ? n : null, currency: (converted ? src!.convertedFromCurrency : src?.currency) ?? null, converted };
-}
+export { originalPrice };
 
 export async function heldListings(supabase: any, keys: string[], sourceId: string): Promise<Map<string, Held>> {
   const held = new Map<string, Held>();
