@@ -131,10 +131,10 @@ BEGIN
   IF calls < 4 THEN RAISE EXCEPTION 'several bounded calls expected, took %', calls; END IF;
 
   -- edges for records that were never auctioned, in either spelling of the make
-  IF pg_temp.edge(2, 'generation') <> 'gm_ck_gen3' OR pg_temp.edge(3, 'series') <> 'gm_ck_series_c10' OR pg_temp.edge(4, 'platform') <> 'gm_ck'
-     OR pg_temp.edge(7, 'body') <> 'gm_ck_body_blazer' OR pg_temp.edge(9, 'series') <> 'gm_ck_series_k20' OR pg_temp.edge(16, 'generation') <> 'gm_ck_gmt400'
-     OR pg_temp.edge(14, 'series') <> 'gm_ck_series_c10' OR pg_temp.edge(17, 'generation') <> 'gm_ck_k2xx'
-     OR pg_temp.edge(17, 'body') <> 'gm_ck_body_pickup' OR pg_temp.edge(15, 'generation') <> 'gm_ck_gmt800' THEN RAISE EXCEPTION 'edges'; END IF;
+  IF pg_temp.edge(2, 'generation') IS DISTINCT FROM 'gm_ck_gen3' OR pg_temp.edge(3, 'series') IS DISTINCT FROM 'gm_ck_series_c10' OR pg_temp.edge(4, 'platform') IS DISTINCT FROM 'gm_ck'
+     OR pg_temp.edge(7, 'body') IS DISTINCT FROM 'gm_ck_body_blazer' OR pg_temp.edge(9, 'series') IS DISTINCT FROM 'gm_ck_series_k20' OR pg_temp.edge(16, 'generation') IS DISTINCT FROM 'gm_ck_gmt400'
+     OR pg_temp.edge(14, 'series') IS DISTINCT FROM 'gm_ck_series_c10' OR pg_temp.edge(17, 'generation') IS DISTINCT FROM 'gm_ck_k2xx'
+     OR pg_temp.edge(17, 'body') IS DISTINCT FROM 'gm_ck_body_pickup' OR pg_temp.edge(15, 'generation') IS DISTINCT FROM 'gm_ck_gmt800' THEN RAISE EXCEPTION 'edges'; END IF;
   IF pg_temp.edge(5, 'platform') IS NOT NULL OR pg_temp.edge(10, 'platform') IS NOT NULL OR pg_temp.edge(11, 'platform') IS NOT NULL
      OR pg_temp.edge(12, 'platform') IS NOT NULL OR pg_temp.edge(13, 'platform') IS NOT NULL OR pg_temp.edge(18, 'platform') IS NOT NULL THEN RAISE EXCEPTION 'no edge expected'; END IF;
 
