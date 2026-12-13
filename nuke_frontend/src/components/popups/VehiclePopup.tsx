@@ -29,6 +29,7 @@ import './vehicle-popup.css';
 import PrefetchLink from '../PrefetchLink';
 import type { CompScope } from '../../pages/vehicle-profile/hooks/useVehicleIntel';
 import { formatSoldPrice } from '../../lib/market/soldPriceBasis';
+import { vehicleSourceKey } from './vehicleSourceKey';
 
 interface Props {
   vehicle: Pick<FeedVehicle, 'id'> & Partial<FeedVehicle>;
@@ -161,9 +162,21 @@ export function VehiclePopup({ vehicle, showRelatedSales = true }: Props) {
   };
   // platform_source is the venue popup_source_intel counts by; discovery_source says how the row arrived
   // ("manual_entry" on 162,533 eBay cars), which names no source and opened a popup of 0 vehicles.
-  const sourceKey = vehicle.platform_source || vehicle.discovery_source || vehicle.profile_origin;
-  const handleSourceClick = () => {
-    const src = sourceKey;
+  // A caller's row may not carry platform_source (feed cards): it is read by id when the link is clicked, so
+  // opening the popup costs no extra request.
+  const sourceKey = vehicleSourceKey(vehicle.platform_source, vehicle.discovery_source, vehicle.profile_origin);
+  const sourceUnread = vehicle.platform_source === undefined && Boolean(vehicle.discovery_source || vehicle.profile_origin);
+  const handleSourceClick = async () => {
+    let src = sourceKey;
+    if (vehicle.platform_source === undefined) {
+      try {
+        const { data } = await supabase.from('vehicles').select('platform_source').eq('id', vehicle.id).maybeSingle();
+        src = vehicleSourceKey((data as { platform_source?: string | null } | null)?.platform_source,
+          vehicle.discovery_source, vehicle.profile_origin);
+      } catch {
+        // the read failed: keep the key the row came with
+      }
+    }
     if (src) openPopup(<SourcePopup source={src} />, src.toUpperCase(), 420);
   };
   const handleCompClick = (comp: CompSale) => {
@@ -471,10 +484,10 @@ export function VehiclePopup({ vehicle, showRelatedSales = true }: Props) {
       {/* Source + listing */}
       <div style={{ padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
-          {sourceKey && (
+          {(sourceKey || sourceUnread) && (
             <ClickableText onClick={handleSourceClick}>
               <span style={{ fontFamily: MONO, fontSize: 'var(--text-caption)', fontWeight: 700, padding: '2px 5px', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
-                {sourceKey}
+                {sourceKey ?? 'SOURCE'}
               </span>
             </ClickableText>
           )}

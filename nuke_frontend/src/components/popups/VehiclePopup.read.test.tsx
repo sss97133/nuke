@@ -105,7 +105,7 @@ it('preserves complete retained score values and confidence', async () => {
   expect(reads).toHaveLength(1); rpc();
 });
 it('preserves supplied asking price/specs and captured make/model/source actions through actual usePopup', async () => {
-  const current = Object.freeze({ ...vehicle, series: 'S1', is_for_sale: true, asking_price: 12500, mileage: 12345.9, transmission: 'Manual', drivetrain: 'RWD', engine_size: '2.0 L', body_style: 'Coupe', fuel_type: 'Gasoline', vin: 'SYNTHETIC12345678', location: 'Synthetic place' });
+  const current = Object.freeze({ ...vehicle, platform_source: 'synthetic-source', discovery_source: 'manual_entry', series: 'S1', is_for_sale: true, asking_price: 12500, mileage: 12345.9, transmission: 'Manual', drivetrain: 'RWD', engine_size: '2.0 L', body_style: 'Coupe', fuel_type: 'Gasoline', vin: 'SYNTHETIC12345678', location: 'Synthetic place' });
   const raw = structuredClone(current); await draw(current); await settle(empty);
   expect(text()).toBe('2000 Ford Coupe S1$12,500For saleMileage12,345 miTransmissionManualDrivetrainRWDEngine2.0 LBodyCoupeFuelGasolineVIN...12345678LocationSynthetic placesynthetic-sourceView listingOpen full profile');
   const buttons = [...host.querySelectorAll('.vehicle-popup-text-action')]; await click(buttons[0]); await click(buttons[1]); await click(buttons[2]);
@@ -114,6 +114,17 @@ it('preserves supplied asking price/specs and captured make/model/source actions
     { type: MakePopup, props: { make: 'Ford' }, title: 'Ford', width: 480 }, { type: ModelPopup, props: { make: 'Ford', model: 'Coupe' }, title: 'Coupe', width: 420 },
     { type: SourcePopup, props: { source: 'synthetic-source' }, title: 'SYNTHETIC-SOURCE', width: 420 },
   ]); expect(current).toEqual(raw); expect(links()).toEqual(expectedLinks); expect(reads).toHaveLength(1); rpc();
+});
+it('reads the venue by id when the supplied row has none, and opens the source popup on it', async () => {
+  await draw({ ...vehicle, discovery_source: 'manual_entry' }); await settle(empty);
+  const buttons = [...host.querySelectorAll('.vehicle-popup-text-action')]; expect(buttons[2].textContent).toBe('SOURCE');
+  await click(buttons[2]); expect(reads).toHaveLength(2); expect(push).not.toHaveBeenCalled();
+  expect(reads[1].method).toBe('GET'); expect(reads[1].url.pathname).toBe('/rest/v1/vehicles');
+  expect([...reads[1].url.searchParams]).toEqual([['select', 'platform_source'], ['id', 'eq.' + vehicle.id]]);
+  await settle({ platform_source: 'ebay-motors' }, 200, 1);
+  const calls = push.mock.calls as unknown as [React.ReactElement<any>, string, number][];
+  expect(calls.map(([element, title]) => ({ type: element.type, props: element.props, title }))).toEqual([
+    { type: SourcePopup, props: { source: 'ebay-motors' }, title: 'EBAY-MOTORS' }]);
 });
 it('preserves qualified sold context, recorded dates/apparitions and the existing comparable followup', async () => {
   const date = '2026-09-13T12:00:00Z'; await draw(); await settle({ ...empty,
