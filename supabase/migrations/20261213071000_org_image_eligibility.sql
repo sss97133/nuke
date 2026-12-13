@@ -2,9 +2,11 @@
 -- Keep #3969/#3971, existing parent and independent paths, and every function ACL. No storage changes.
 -- Rehearsal: scripts/ci/run-db-contracts.sh test_org_image_eligibility.sql (PG17).
 BEGIN;
-SET LOCAL lock_timeout = '2s';
-SET LOCAL statement_timeout = '20s';
 SET LOCAL search_path = public, pg_temp;
+-- Keep any shorter caller limits. No media or image-row backfill.
+SELECT set_config(name,least(nullif(setting::int,0),
+       CASE name WHEN 'statement_timeout' THEN 5000 ELSE 900 END)::text,true)
+FROM pg_settings WHERE name IN ('statement_timeout','lock_timeout');
 
 DO $repair$
 DECLARE
