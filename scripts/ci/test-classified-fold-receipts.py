@@ -315,6 +315,32 @@ def marketplace_screen_checks(run, sql, board):
         change = "begin; update classified_asks_live set card=" + marker + " where vehicle_id in (select vehicle_id from vehicle_card_claims);"
         check("no promotion with " + marker, sql(change + board("true,false,p_make=>'Dodge'") + ";rollback") == "0|0|")
         check("keep in ordinary inventory", sql(change + board("false,false,p_make=>'Dodge'") + ";rollback") == "1|1|")
+    numeric = "supabase/migrations/20261213163010_classified_numeric_family.sql"
+    restore = "supabase/rollbacks/20261213163010_classified_numeric_family_down.sql"
+    previous = sql(functions)
+    run("-f", numeric, "-f", numeric)
+    for make, label, model, eligible in [
+        ("Porsche", "911", "Taycan Turbo S", False), ("Porsche", "911", "911 Turbo S", True),
+        ("Porsche", "Taycan", "Taycan Turbo S", True), ("Porsche", "911", "9110", False),
+        ("RAM", "1500", "ProMaster 2500", False), ("RAM", "1500", "ProMaster 1500", False),
+        ("Ram", "1500", "2500", False), ("RAM", "1500", "RAM 1500 Tradesman", True),
+        ("RAM", "ProMaster", "ProMaster 2500", True), ("Ford", "F-250", "F550 Super Duty Box Truck", False),
+        ("Ford", "F-250", "Super Duty F", False), ("Ford", "F-250", "Super Duty F250", True),
+        ("Ford", "F-350", "F 350 Super", True), ("Ford", "F-150", "F150 4X4", True),
+        ("Chevrolet", "C10", "c/10", True), ("Dodge", "Charger", "Charger project", True),
+    ]:
+        tweak = f"""begin; update classified_asks_live
+          set card=jsonb_set(card,'{{position,family}}',to_jsonb('{label}'::text))
+            ||jsonb_build_object('make','{make}','model','{model}')
+          where vehicle_id in (select vehicle_id from vehicle_card_claims);"""
+        read = """set role anon; select count(*), count(*) filter(where r->>'low_ask_until' is not null)
+          from jsonb_array_elements(classified_ask_finds(false,false,p_hours=>168)->'rows') r
+          where r->>'vehicle_id' in (select vehicle_id::text from vehicle_card_claims)"""
+        check("ordinary listing " + model + " versus " + label, sql(tweak + read + ";rollback") == ("1|1" if eligible else "1|0"))
+        check("comparison " + model + " versus " + label,
+              sql(tweak + board("true,false") + ";rollback") == ("1|1|" if eligible else "0|0|"))
+    run("-f", restore, "-f", restore)
+    check("restore original family eligibility and grants", sql(functions) == previous)
     terms = "supabase/migrations/20261213154810_marketplace_payment_terms.sql"
     revert = "supabase/rollbacks/20261213154810_marketplace_payment_terms_down.sql"
     definition = f"select oid,md5(prosrc),proacl,prosecdef,provolatile,proconfig from pg_proc where proname='{screen}'"
