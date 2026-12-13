@@ -1,4 +1,5 @@
 import { supabase } from '../../lib/supabase';
+import { parseFamilyIndex } from '../../pages/market/FamilyPriceIndex';
 import { moveText, relativeMove } from '../../pages/market/mapScale';
 
 type Member = { vehicle_id: string; brand: string | null; family_id: string | null; family: string | null };
@@ -67,4 +68,64 @@ export function comparisonFor(rows: Comparison[], key: string) {
   const move = relativeMove({ ...row, count: sold_12m }, null);
   const label = row.not_settled ? 'Results still arriving' : moveText(move) || 'No comparable sales';
   return { ...row, label };
+}
+
+const percent = new Intl.NumberFormat('en-US', {
+  style: 'percent', signDisplay: 'exceptZero', minimumFractionDigits: 1, maximumFractionDigits: 1,
+});
+const priceDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'medium' });
+const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+
+// The rolling counts are pre-trim. They can explain a missing fit but must never
+// fill a hole in the fitted sample. The RPC dates the fit and the read separately.
+export function priceEvidence(raw: unknown, { brand, id }: Pick<Family, 'brand' | 'id'>) {
+  if (!raw || typeof raw !== 'object') return null;
+  const v = raw as Record<string, unknown>;
+  if (v.brand !== brand || v.family_key !== id) return null;
+  if (!('change' in v)) return null;
+  const fitted = v.change !== null;
+  const sample = (fitted ? v.change : v.counts) as Record<string, unknown> | undefined;
+  const floor = v.floor as Record<string, unknown> | undefined;
+  const each = floor?.sales_each_year, total = floor?.sales_total;
+  if (!count(sample?.n_prior12) || !count(sample.n_last12) || !count(each) || !each || !count(total) || !total) return null;
+  const prior = sample.n_prior12, latest = sample.n_last12;
+  const clock = fitted ? v.fitted_at : v.as_of;
+  const date = typeof clock === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(clock)
+    && Number.isFinite(Date.parse(clock)) ? priceDay.format(new Date(clock)) : null;
+  const base = { fitted, date, prior, latest, range: null };
+  const thin = prior < each || latest < each;
+  if (!fitted) {
+    if (!count(sample.n_total) || !date) return null;
+    return { ...base, answer: thin || sample.n_total < total
+      ? `Too few sales · needs ${each} per year and ${total} since 2016` : 'No fitted estimate yet' };
+  }
+  if (v.stale === true) return { ...base, answer: 'Update overdue · last fit is stale' };
+  if (!date || v.stale !== false) return { ...base, answer: 'Fit freshness unknown' };
+  if (thin) return { ...base, answer: `Too few sales · needs ${each} per year` };
+
+  // Check the published verdict against its interval. Never promote an
+  // unresolved fit or use the raw median or repeat-sales check in its place.
+  const ix = parseFamilyIndex(v);
+  if (!ix || ix.change == null || ix.lo == null || ix.hi == null || ix.lo > ix.change || ix.change > ix.hi) {
+    return { ...base, answer: 'No reliable price range' };
+  }
+  const { verdict, change, lo, hi } = ix;
+  const spansZero = lo <= 0 && hi >= 0;
+  const flat = verdict === 'flat' && spansZero && typeof floor?.flat_within === 'number'
+    && hi - lo <= 2 * floor.flat_within + Number.EPSILON;
+  const supported = (verdict === 'up' && lo > 0) || (verdict === 'down' && hi < 0);
+  if (!supported && !flat && !(verdict === 'too few to tell' && spansZero)) return null;
+  return {
+    ...base,
+    answer: supported ? percent.format(change) : flat ? 'Roughly flat' : 'Direction unclear',
+    range: `95% interval ${percent.format(lo)} to ${percent.format(hi)}`,
+  };
+}
+
+export async function readFavoritePrice(family: Family, signal: AbortSignal) {
+  const { data, error } = await supabase.rpc('family_price_index_read', {
+    p_brand: family.brand, p_family_key: family.id,
+  }).abortSignal(signal);
+  if (error) throw new Error('Price read failed');
+  return priceEvidence(data, family);
 }
