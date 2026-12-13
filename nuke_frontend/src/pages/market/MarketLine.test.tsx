@@ -117,9 +117,52 @@ describe('MarketLine', () => {
     expect(container.textContent).not.toContain('123 sales/day');
   });
 
-  it('renders nothing when the reader fails', async () => {
-    rpc.mockResolvedValue({ data: null, error: { message: 'x' } });
-    await show(<MarketLine brand="Nobody" familyKey={null} scopeLabel="Nobody" range="1y" onRange={() => {}} />);
+  it('retries a failed read on demand without claiming the market was empty', async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: { code: '57014' } })
+      .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ data: raw, error: null });
+    await show(<MarketLine brand="Nobody" familyKey="small" scopeLabel="Small trucks" range="1y" onRange={() => {}} />);
     expect(container.querySelector('.market-line')).toBeNull();
+    expect(container.textContent).toContain('Small trucks · Sales pace unavailable');
+    expect(container.textContent).not.toContain('no measured sales');
+    expect(rpc).toHaveBeenCalledTimes(1);
+    await act(async () => button('Retry sales pace').click());
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('unavailable');
+    await act(async () => button('Retry sales pace').click());
+    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(rpc).toHaveBeenLastCalledWith('market_pace_series', { p_brand: 'Nobody', p_family_key: 'small' });
+    expect(container.textContent).toContain('123 sales/day');
+    expect(container.textContent).not.toContain('Sales pace unavailable');
+  });
+
+  it('discards a late retry when the visitor switches markets and respects a valid empty result', async () => {
+    let finish!: (value: unknown) => void;
+    rpc.mockRejectedValueOnce(new Error('unavailable')).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ data: { ...raw, days: [], weeks: [], ranges: {} } });
+    const view = (brand: string) => <MarketLine brand={brand} familyKey={null} scopeLabel={brand} range="1y" onRange={() => {}} />;
+    await show(view('Late'));
+    await act(async () => button('Retry sales pace').click());
+    expect(container.textContent).toContain('reading');
+    await show(view('No results'));
+    await act(async () => finish({ data: raw }));
+    expect(container.textContent).not.toContain('123 sales/day');
+    expect(container.textContent).toContain('no measured sales in this range');
+    expect(container.textContent).not.toContain('Retry sales pace');
+  });
+
+  it('reuses a successful request briefly and fetches a new fold on a later visit', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(2000000000000);
+    try {
+      const view = (brand: string) => <MarketLine brand={brand} familyKey={null} scopeLabel={brand} range="1y" onRange={() => {}} />;
+      rpc.mockResolvedValue({ data: raw });
+      await show(view('Dated'));
+      await show(view('Another'));
+      await show(view('Dated'));
+      expect(rpc).toHaveBeenCalledTimes(2);
+      await show(view('Another'));
+      clock.mockReturnValue(2000000300001);
+      await show(view('Dated'));
+      expect(rpc).toHaveBeenCalledTimes(3);
+    } finally { clock.mockRestore(); }
   });
 });
