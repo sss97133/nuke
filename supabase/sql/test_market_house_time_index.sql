@@ -29,15 +29,16 @@ SET statement_timeout='5s';
 SET lock_timeout='1s';
 \ir ../migrations/20261213074900_market_house_time_index.sql
 DO $$ BEGIN
-  ASSERT current_setting('statement_timeout')='5s';
-  ASSERT current_setting('lock_timeout')='1s';
+  -- A shorter inherited deadline must not cap the concurrent build (run 49083839496 was cancelled at 60 s).
+  ASSERT current_setting('statement_timeout')='30min';
+  ASSERT current_setting('lock_timeout')='10min';
 END $$;
 RESET statement_timeout;
 RESET lock_timeout;
 \ir ../migrations/20261213074900_market_house_time_index.sql
 DO $$ BEGIN
-  ASSERT (SELECT 0 < setting::int AND setting::int<=60000 FROM pg_settings WHERE name='statement_timeout');
-  ASSERT (SELECT 0 < setting::int AND setting::int<=20000 FROM pg_settings WHERE name='lock_timeout');
+  ASSERT current_setting('statement_timeout')='30min';
+  ASSERT current_setting('lock_timeout')='10min';
 END $$;
 
 BEGIN;
