@@ -315,7 +315,24 @@ def marketplace_screen_checks(run, sql, board):
         change = "begin; update classified_asks_live set card=" + marker + " where vehicle_id in (select vehicle_id from vehicle_card_claims);"
         check("no promotion with " + marker, sql(change + board("true,false,p_make=>'Dodge'") + ";rollback") == "0|0|")
         check("keep in ordinary inventory", sql(change + board("false,false,p_make=>'Dodge'") + ";rollback") == "1|1|")
+    terms = "supabase/migrations/20261213154810_marketplace_payment_terms.sql"
+    revert = "supabase/rollbacks/20261213154810_marketplace_payment_terms_down.sql"
+    definition = f"select oid,md5(prosrc),proacl,prosecdef,provolatile,proconfig from pg_proc where proname='{screen}'"
+    old = sql(definition)
+    ad = "DOWN DESDE $700 PAGOS DESDE $400 POR MES WAC"
+    call = f"select {screen}(vehicle_id,url,current_price,last_seen_at) from marketplace_listings"
+    check("reproduce a financing ad under the prior rule", sql(f"set fixture.text='{ad}';" + call) == "t")
+    run("-c", f"set fixture.text='{ad}'", "-f", terms, "-f", terms)
+    check("preserve clocks and unrelated fields", sql(snapshot) == prior)
+    check("payment withdrawn from comparisons", sql(board("true,false,p_make=>'Dodge'")) == "0|0|")
+    check("keep payment ad in inventory", sql(board("false,false,p_make=>'Dodge'")) == "1|1|")
+    check("retain access", sql(definition).split("|")[2:] == old.split("|")[2:])
     for phrase, want in [
+        (ad, "f"), ("SÓLO $500 POR MES", "f"), ("Pago mensual $550", "f"),
+        ("Pagos semanales", "f"), ("Pagos quincenales", "f"), ("PAGOS   DESDE 450", "f"),
+        ("Down desde $1200", "f"), ("Down from $5000 to $4200", "t"), ("Down as low as $500", "f"),
+        ("Proyecto. Desde 1970 en la familia. Motor desarmado.", "t"),
+        ("Top down for summer. New tires.", "t"), ("Rebuilt this month", "t"),
         ("Mustang wheels and tires\n5x114.3 lug pattern", "f"),
         ("CORSA Xtreme Cat-Back 2024 Ford Mustang", "f"),
         ("24x12 on 35s trade", "f"), ("parting out my 1969 Camaro", "f"),
@@ -324,13 +341,15 @@ def marketplace_screen_checks(run, sql, board):
         ("No motor, no transmission. Project.", "t"), ("Parts truck, take the whole truck.", "t"),
         ("New wheels and tires. Starts and runs.", "t"), ("Top down driving", "t")
     ]:
-        call = f"select {screen}(vehicle_id,url,current_price,last_seen_at) from marketplace_listings"
         check("screen " + repr(phrase), sql("set fixture.text='" + phrase + "';" + call) == want)
     for args in ["gen_random_uuid(),url,current_price,last_seen_at", "vehicle_id,url||'9',current_price,last_seen_at",
                  "vehicle_id,url,current_price+1,last_seen_at", "vehicle_id,url,current_price,last_seen_at+interval '1 hour'"]:
         check("no cross-ad evidence " + args, sql(f"select {screen}({args}) from marketplace_listings") == "f")
     check("new fold compiles on current schema", sql("""select count(*)>0 from classified_asks_live_compute(
         array['00000000-0000-4000-8000-000000000004'::uuid])""") == "t")
+    run("-f", revert, "-f", revert)
+    check("restore payment evaluator exactly", sql(definition) == old and sql(snapshot) == prior)
+    check("rollback does not grant eligibility without a fresh check", sql(board("true,false,p_make=>'Dodge'")) == "0|0|")
     run("-f", down, "-f", down)
     check("seller text rollback exact", sql(functions) == before and sql(snapshot) == prior)
 
