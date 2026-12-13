@@ -2373,6 +2373,15 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     : levelType === 'years' ? 'year' : 'vehicle';
   const browseOptions = (isLoading ? [] : activeData ?? []).filter(node => node.count > 0);
 
+  const atRoot = drillStack.length === 1;
+  const displaySwitch = isNarrow && (
+    <div role="group" aria-label="Browse display" className="home-phone-display">
+      {(['list', 'map'] as const).map(view => <button type="button" key={view} aria-pressed={phoneBrowseView === view} onClick={() => { setPhoneBrowseView(view); if (view === 'list') setFamilyView('names'); }}>
+        <Text role="label">{view === 'list' ? 'List' : 'Map'}</Text>
+      </button>)}
+    </div>
+  );
+
   return (
     <div
       style={{
@@ -2526,16 +2535,17 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       {/* ─── BREADCRUMB / NAVIGATION BAR ─── (one row on a desktop; on a phone the caption and the view switch wrap
           to a second row instead of being clipped) */}
       <div
+        className="home-map-toolbar"
         style={{
           display: 'flex',
           alignItems: 'center',
           // On the phone's zoom canvas the row stays one line (the caption truncates) for the same reason.
           flexWrap: canvasMode && isNarrow ? 'nowrap' : 'wrap',
-          padding: '2px 16px',
+          padding: isNarrow ? '2px 8px' : '3px 14px',
           // On the zoom canvas the row keeps the market's height (the view switch's) inside a make too, so the map
           // does not move under the pointer when the camera's make reaches the URL.
           minHeight: canvasMode && !isNarrow ? 36.5 : 32,
-          borderBottom: '2px solid var(--border)',
+          borderBottom: '1px solid var(--border)',
           background: 'var(--surface)',
           flexShrink: 0,
           gap: 4,
@@ -2547,7 +2557,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           return (
             <React.Fragment key={i}>
               {i > 0 && (
-                <span style={{ fontSize: 9, color: 'var(--text-disabled)', margin: '0 2px' }}>/</span>
+                <span style={{ fontSize: 'var(--text-callout)', color: 'var(--text-disabled)', margin: '0 2px' }}>/</span>
               )}
               <button
                 ref={isLast ? currentCrumb : undefined}
@@ -2555,16 +2565,16 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
                 aria-current={isLast ? 'location' : undefined}
                 onClick={() => !isLast && goBack(i)}
                 style={{
-                  fontSize: 9,
+                  fontSize: 'var(--text-callout)',
                   fontWeight: isLast ? 700 : 600,
-                  letterSpacing: '0.08em',
-                  textTransform: 'uppercase',
+                  letterSpacing: 'normal',
+                  textTransform: 'none',
                   color: isLast ? 'var(--text)' : 'var(--text-secondary)',
                   background: 'transparent',
                   border: 'none',
                   cursor: isLast ? 'default' : 'pointer',
                   padding: '4px 6px',
-                  fontFamily: 'Arial, sans-serif',
+                  fontFamily: 'var(--font-family)',
                   textDecoration: 'none',
                   whiteSpace: 'nowrap',
                 }}
@@ -2575,7 +2585,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
                   if (!isLast) e.currentTarget.style.color = 'var(--text-secondary)';
                 }}
               >
-                {level.label}
+                {level.label === 'ALL MAKES' ? 'All makes' : level.label}
               </button>
             </React.Fragment>
           );
@@ -2593,7 +2603,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           ) : activeData && (
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
               {levelType === 'brands' && horizon === '1y' && !isCustomBase
-                ? <HouseCaptureStrip compact={isNarrow} fallback={isNarrow ? mapCaptionShort(levelType, totalCount, refresh) : mapCaption(levelType, totalCount, refresh)} />
+                ? <HouseCaptureStrip compact fallback={isNarrow ? mapCaptionShort(levelType, totalCount, refresh) : mapCaption(levelType, totalCount, refresh)} />
                 : isNarrow ? (isLoading ? 'Reading sales…' : mapCaptionShort(levelType, totalCount, refresh))
                 : mapCaption(levelType, totalCount, refresh, Date.now(), levelType === 'families' ? captionBridge + familyCoverage(activeData)
                   : levelType === 'models' ? captionBridge + familyNamesShown(
@@ -2664,24 +2674,21 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           {!isNarrow && levelType === 'brands' && <MapViewSwitch label="Map view" value={brandView} onChange={setBrandView}
             options={[{ value: 'brands', label: 'Brands' }, { value: 'nested', label: 'Families inside' }]} />}
           {!isNarrow && !truckMode && levelType === 'models' && currentLevel.family && <FamilyViewSwitch value={familyView} onChange={setFamilyView} />}
-          <span style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-disabled)', display: canvasMode && isNarrow ? 'none' : undefined }}>
-            {truckMode ? (truckNavigation.axis === 'vehicles' ? 'VEHICLES' : TRUCK_AXIS_LABELS[truckNavigation.axis].toUpperCase()) : levelType === 'brands' ? 'MAKES' : levelType === 'families' ? (familiesData ? 'FAMILIES' : 'MODELS') : levelType === 'models' ? 'MODELS' : levelType === 'years' ? 'YEARS' : 'VEHICLES'}
-          </span>
+          {(truckMode || levelType !== 'brands') && <span style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'var(--text-disabled)', display: canvasMode && isNarrow ? 'none' : undefined }}>
+            {truckMode ? (truckNavigation.axis === 'vehicles' ? 'VEHICLES' : TRUCK_AXIS_LABELS[truckNavigation.axis].toUpperCase()) : levelType === 'families' ? (familiesData ? 'FAMILIES' : 'MODELS') : levelType === 'models' ? 'MODELS' : levelType === 'years' ? 'YEARS' : 'VEHICLES'}
+          </span>}
         </div>
+        {atRoot && displaySwitch}
       </div>
 
-      {isNarrow && <section className="home-phone-browse" aria-label="Browse vehicles">
-        <div className="home-phone-browse-actions">
-          {drillStack.length > 1 && <button type="button" onClick={() => { focusAfterDrill.current = true; goBack(drillStack.length - 2); }}>
+      {isNarrow && (!atRoot || phoneList) && <section className="home-phone-browse" aria-label="Browse vehicles">
+        {!atRoot && <div className="home-phone-browse-actions">
+          <button type="button" onClick={() => { focusAfterDrill.current = true; goBack(drillStack.length - 2); }}>
             <Text role="label">← Back to {drillStack[drillStack.length - 2].label}</Text>
-          </button>}
-          <div role="group" aria-label="Browse display" className="home-phone-display">
-            {(['list', 'map'] as const).map(view => <button type="button" key={view} aria-pressed={phoneBrowseView === view} onClick={() => { setPhoneBrowseView(view); if (view === 'list') setFamilyView('names'); }}>
-              <Text role="label">{view === 'list' ? 'List' : 'Map'}</Text>
-            </button>)}
-          </div>
-        </div>
-        {phoneBrowseView === 'list' && <label className="home-phone-browse-picker"><Text role="label">Choose a {browseKind}</Text>
+          </button>
+          {displaySwitch}
+        </div>}
+        {phoneBrowseView === 'list' && <label className="home-phone-browse-picker">
           <select className="k-body" aria-label={`Choose a ${browseKind}`} value="" disabled={isLoading || !browseOptions.length} onChange={event => {
             const node = browseOptions.find(option => (option.id ?? option.name) === event.target.value);
             if (node) { focusAfterDrill.current = true; drillInto(node); }
@@ -3356,9 +3363,20 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         .home-map-refine > summary, .home-family-history > summary, .home-family-comparisons > summary { display: none; }
         .home-phone-browse { display: grid; gap: 16px; padding: 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
         .home-phone-browse-actions, .home-phone-display { display: flex; gap: 4px; align-items: center; justify-content: space-between; }
-        .home-phone-display { margin-left: auto; padding: 3px; border-radius: var(--radius); background: var(--surface-hover); }
+        .home-phone-display { margin-left: auto; }
         .home-phone-browse button, .home-phone-browse select, .home-phone-browse-list > button { min-height: var(--control-height); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 10px 12px; font-family: var(--font-family); cursor: pointer; }
-        .home-phone-display button { border: 0; background: transparent; }
+        .home-map-toolbar .map-view-switch, .home-phone-display {
+          padding: 3px; border-radius: var(--radius); background: var(--surface-hover); gap: 2px;
+        }
+        .home-map-toolbar .map-view-switch__option, .home-phone-display button {
+          min-height: var(--control-height); min-width: var(--control-height);
+          padding: 0 10px; font-family: var(--font-family); cursor: pointer; color: var(--text);
+          border: 0; border-radius: calc(var(--radius) - 3px); background: transparent;
+        }
+        .home-map-toolbar .map-view-switch__option[aria-pressed="true"] .k-label { color: inherit; }
+        .home-map-toolbar .house-capture { min-height: var(--control-height); }
+        .home-map-toolbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+        .home-map-toolbar .map-view-switch__option[aria-pressed="true"],
         .home-phone-display button[aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px rgb(0 0 0 / 10%); }
         .home-phone-browse-picker { display: grid; gap: 6px; }
         .home-phone-browse-picker select { min-width: 0; width: 100%; font-size: max(16px, var(--text-body)); }
@@ -3543,7 +3561,6 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 // ────────────────────────────────────────────────────────────
 
 const FeedPage = lazy(() => import('../feed/components/FeedPage'));
-const MarketFinds = lazy(() => import('./market/MarketFinds'));
 const MarketPulse = lazy(() => import('./market/MarketInventory'));
 const SourcesBoard = lazy(() => import('./market/SourcesBoard'));
 const GarageTab = lazy(() => import('../components/garage/GarageTab'));
@@ -3630,8 +3647,6 @@ export default function HomePage() {
         ))}
       </nav>
 
-      {activeTab === 'market' && !['collection','view','source','lot','make','model','family','era','year','day','inspect']
-        .some(key => searchParams.has(key)) && <Suspense fallback={null}><MarketFinds /></Suspense>}
       <Suspense fallback={<TabSkeleton />}>
         {activeTab === 'market' && (searchParams.get('view')==='sales' || searchParams.get('collection')==='listings'
           ? [marketPanels[2],marketPanels[0],marketPanels[1]] : marketPanels)}
