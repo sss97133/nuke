@@ -80,29 +80,39 @@ export function parsePaceSeries(value: unknown): PaceSeries | null {
   };
 }
 
-const cache = new Map<string, Promise<PaceSeries | null>>();
+// Keep simultaneous callers on one request. A later visit to the same scope
+// can pick up a new fold without reloading the whole site. No retry loop.
+const cache = new Map<string, { read: Promise<PaceSeries | null>; expires: number }>();
+const scopeKey = (brand: string | null, family: string | null) => JSON.stringify([brand, family]);
+const reuseMs = 5 * 60_000;
 export function readPaceSeries(brand: string | null, familyKey: string | null): Promise<PaceSeries | null> {
-  const key = `${brand ?? ''}|${familyKey ?? ''}`;
-  let read = cache.get(key);
-  if (!read) {
-    read = Promise.resolve().then(() => supabase.rpc('market_pace_series', { p_brand: brand, p_family_key: familyKey }))
-      .then(({ data, error }) => (error ? null : parsePaceSeries(data)), () => null);
-    read.then((r) => { if (!r) cache.delete(key); });
-    cache.set(key, read);
-  }
+  const key = scopeKey(brand, familyKey);
+  const now = Date.now();
+  for (const [k, item] of cache) if (item.expires <= now) cache.delete(k);
+  const cached = cache.get(key);
+  if (cached) return cached.read;
+  const read = Promise.resolve().then(() => supabase.rpc('market_pace_series', { p_brand: brand, p_family_key: familyKey }))
+    .then(({ data, error }) => (error ? null : parsePaceSeries(data)))
+    .catch(() => null);
+  const entry = { read, expires: now + reuseMs };
+  cache.set(key, entry);
+  void read.then((r) => { if (!r && cache.get(key) === entry) cache.delete(key); });
   return read;
 }
 
 export function useMarketPace(brand: string | null, familyKey: string | null) {
-  const [state, setState] = useState<{ key: string; data: PaceSeries | null; done: boolean }>({ key: '', data: null, done: false });
-  const key = `${brand ?? ''}|${familyKey ?? ''}`;
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{ key: string; data: PaceSeries | null } | null>(null);
+  const key = JSON.stringify([brand, familyKey, attempt]);
   useEffect(() => {
     let live = true;
-    readPaceSeries(brand, familyKey).then((data) => { if (live) setState({ key, data, done: true }); });
+    setState(null);
+    readPaceSeries(brand, familyKey).then((data) => { if (live) setState({ key, data }); });
     return () => { live = false; };
   }, [brand, familyKey, key]);
   // Never label a previous scope with the newly selected make or family.
-  return { data: state.key === key ? state.data : null, loading: state.key !== key };
+  return { data: state?.key === key ? state.data : null, loading: state?.key !== key,
+    retry: () => setAttempt((n) => n + 1) };
 }
 
 /** The points a range draws: daily up to a year, weekly beyond; settling days included (shaded), before the start not. */
@@ -156,7 +166,7 @@ const heights = (width: number) => (width < 520 ? { H_LINE: 96, H_VOL: 24 } : { 
 export default function MarketLine({ brand, familyKey, scopeLabel, range, onRange }: {
   brand: string | null; familyKey: string | null; scopeLabel: string; range: MarketRange; onRange: (r: MarketRange) => void;
 }) {
-  const { data, loading } = useMarketPace(brand, familyKey);
+  const { data, loading, retry } = useMarketPace(brand, familyKey);
   const [measure, setMeasure] = useState<PaceMeasure>('sales');
   const [pin, setPin] = useState<number | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -221,7 +231,12 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
     } else if (e.key === 'Escape') setPin(null);
   };
 
-  if (!data && !loading) return null;
+  if (!data && !loading) return (
+    <section className="market-line__retry" aria-label={`${scopeLabel} market line`}>
+      <span role="status">{scopeLabel} · Sales pace unavailable</span>
+      <button type="button" onClick={retry}>Retry sales pace</button>
+    </section>
+  );
   const r = data?.ranges[range];
   const latest = r ? (measure === 'usd' ? r.paceUsdEnd : r.paceNEnd) : null;
   const change = r ? (measure === 'usd' ? r.changeUsd : r.changeN) : null;
