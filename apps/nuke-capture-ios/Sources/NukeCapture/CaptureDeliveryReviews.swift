@@ -1,12 +1,12 @@
 import Foundation
-import Supabase
 
-/// Owner-only, on-demand explanation for a delivery. A review is not a filing.
+/// Joins authenticated receipts to the ledger. Only the server decides a frame's state.
 struct CaptureDeliveryReviews {
+    typealias Record = CaptureLedgerDelivery
     enum Reason: CaseIterable {
         case noLead, belowThreshold, other
 
-        init(_ value: String) {
+        init(_ value: String?) {
             switch value {
             case "no_clear_lead": self = .noLead
             case "score_below_threshold", "score_below_2.5": self = .belowThreshold
@@ -23,21 +23,12 @@ struct CaptureDeliveryReviews {
         }
     }
 
-    struct Record: Decodable {
-        let id: UUID
-        let user_id: UUID
-        let status: String
-        let reason: String
-        let image_ids: [UUID]
-    }
-
     struct Hold: Equatable {
         let review: UUID
         let reason: Reason
     }
 
-    /// Only the concrete status key can join a review, never a fallback
-    /// receipt ID, a linked appearance, an asset name or a proposed vehicle.
+    /// Require the owner and the concrete status key before the tolerant receipt parser runs.
     static func deliveries(_ data: Data, account: String) -> [CaptureUploadRow]? {
         guard let owner = UUID(uuidString: account),
               let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
@@ -50,24 +41,68 @@ struct CaptureDeliveryReviews {
         }
     }
 
-    private var holds: [UUID: Hold] = [:]
+    private var frames: [UUID: Record] = [:]
     private(set) var incomplete = false
-    var count: Int { holds.count }
-    func count(_ reason: Reason) -> Int { holds.values.count { $0.reason == reason } }
 
-    func hold(for row: CaptureUploadRow) -> Hold? {
-        guard let id = row.reviewImageID else { return nil }
-        return holds[id]
+    @MainActor
+    static func read(rows: [CaptureUploadRow], account: UUID, current: () -> Bool,
+                     fetch: ([UUID]) async throws -> [Record]) async -> Self {
+        var seen = Set<UUID>()
+        let ids = rows.prefix(Record.limit).compactMap { UUID(uuidString: $0.id) }
+            .filter { seen.insert($0).inserted }
+        guard !ids.isEmpty, current(), !Task.isCancelled else { return Self() }
+        var result = Self()
+        do {
+            let records = try await fetch(ids)
+            guard current(), !Task.isCancelled else { return Self() }
+            // One exact answer per requested key. Never choose between conflicting answers.
+            let byID = Dictionary(grouping: records, by: \.image_id)
+            for id in ids {
+                guard let matches = byID[id], matches.count == 1, let frame = matches.first,
+                      frame.user_id == account else { continue }
+                if (frame.state == .held && frame.review_id == nil) ||
+                    (frame.state == .onVehicle && frame.vehicle_id == nil) { continue }
+                result.frames[id] = frame
+            }
+            result.incomplete = result.frames.count != ids.count || records.count != ids.count
+        } catch {
+            guard current(), !Task.isCancelled else { return Self() }
+            result.incomplete = true
+        }
+        return result
     }
 
-    /// The gallery is a subset of the *current* authorized receipt photos. Never
-    /// fetch the rest of an array, follow a duplicate or borrow a related set.
+    private func frame(_ row: CaptureUploadRow) -> Record? {
+        UUID(uuidString: row.id).flatMap { frames[$0] }
+    }
+
+    func hold(for row: CaptureUploadRow) -> Hold? {
+        guard let frame = frame(row), frame.state == .held, let review = frame.review_id else { return nil }
+        return Hold(review: review, reason: Reason(frame.reason))
+    }
+
+    func vehicleID(for row: CaptureUploadRow) -> UUID? {
+        guard let frame = frame(row), frame.state == .onVehicle else { return nil }
+        return frame.vehicle_id
+    }
+
+    /// No duplicate reason is exposed. Even a repeat with a URL may copy a private original.
+    func permitsPhoto(_ row: CaptureUploadRow) -> Bool {
+        guard row.hasOriginal, let frame = frame(row) else { return false }
+        switch frame.state {
+        case .held: return frame.review_id != nil
+        case .onVehicle: return frame.vehicle_id != nil
+        case .nonVehicle, .unsorted: return true
+        case .keptPrivate, .pulled, .noFile, .duplicate, .junk, .unverified, .waiting, .failed: return false
+        }
+    }
+
     func photosByReview(rows: [CaptureUploadRow], available: [String: VehicleGalleryImage])
         -> [UUID: [VehicleGalleryImage]] {
         var groups: [UUID: [VehicleGalleryImage]] = [:]
         var seen = Set<UUID>()
         for row in rows {
-            guard let id = row.reviewImageID, let hold = holds[id],
+            guard permitsPhoto(row), let hold = hold(for: row), let id = UUID(uuidString: row.id),
                   let photo = available[row.id.lowercased()], photo.id == id,
                   seen.insert(id).inserted else { continue }
             groups[hold.review, default: []].append(photo)
@@ -75,60 +110,66 @@ struct CaptureDeliveryReviews {
         return groups
     }
 
-    static let batchSize = 50
-    static let reviewLimit = 200
+    var count: Int { frames.values.count { $0.state == .held && $0.review_id != nil } }
+    func count(_ reason: Reason) -> Int {
+        frames.values.count { $0.state == .held && $0.review_id != nil && Reason($0.reason) == reason }
+    }
 
-    @MainActor
-    static func read(rows: [CaptureUploadRow], account: UUID,
-                     current: () -> Bool, fetch: (UUID, [UUID]) async throws -> [Record]) async -> Self {
-        var result = Self()
-        var seen = Set<UUID>()
-        let ids = rows.prefix(CaptureIngestStore.seedLimit).compactMap(\.reviewImageID)
-            .filter { seen.insert($0).inserted }
-        for start in stride(from: 0, to: ids.count, by: batchSize) {
-            guard current(), !Task.isCancelled else { return Self() }
-            let batch = Array(ids.dropFirst(start).prefix(batchSize))
-            let requested = Set(batch)
-            do {
-                let records = try await fetch(account, batch)
-                guard current(), !Task.isCancelled else { return Self() }
-                // capture_ledger_frames uses the newest open review per image.
-                // Keep server order (including subsecond precision) and break ties by ID.
-                for record in records.prefix(reviewLimit) where record.user_id == account && record.status == "open" {
-                    let hold = Hold(review: record.id, reason: Reason(record.reason))
-                    for id in record.image_ids where requested.contains(id) && result.holds[id] == nil {
-                        result.holds[id] = hold
-                    }
-                }
-                if records.count >= reviewLimit { result.incomplete = true }
-            } catch {
-                guard current(), !Task.isCancelled else { return Self() }
-                // A failed read is not proof that the remaining photos lack reviews.
-                result.incomplete = true
-                break
-            }
+    func includes(_ row: CaptureUploadRow, filter: CaptureReceiptFilter) -> Bool {
+        switch filter {
+        case .all, .metadata, .duplicate: return filter.includes(row)
+        case .onVehicle: return vehicleID(for: row) != nil
+        case .failed: return frame(row)?.state == .failed
+        case .unfiled: return frame(row)?.state == .held || frame(row)?.state == .unsorted
         }
-        return result
     }
 
-    static func fetch(account: UUID, ids: [UUID]) async throws -> [Record] {
-        try await SupabaseService.client.from("capture_set_review")
-            .select("id,user_id,status,reason,image_ids")
-            .eq("user_id", value: account).eq("status", value: "open")
-            .overlaps("image_ids", value: ids)
-            .order("created_at", ascending: false).order("id", ascending: false)
-            .limit(reviewLimit).execute().value
-    }
-}
-
-extension CaptureUploadRow {
-    var reviewImageID: UUID? {
-        guard isUnfiled, attachedFlag == false, step != .failed else { return nil }
-        return UUID(uuidString: id)
+    /// Delivery totals describe files and receipts. Only ledger frames can add a filing count.
+    func summary(_ receipts: CaptureIngestSummary) -> String {
+        var parts: [String] = []
+        if receipts.uploaded > 0 { parts.append("\(receipts.uploaded) uploaded") }
+        if receipts.metadataOnly > 0 { parts.append("\(receipts.metadataOnly) metadata only") }
+        if receipts.duplicates > 0 { parts.append(receipts.duplicates == 1 ? "1 repeat" : "\(receipts.duplicates) repeats") }
+        let filed = frames.values.count { $0.state == .onVehicle && $0.vehicle_id != nil }
+        if filed > 0 { parts.append("\(filed) on a vehicle") }
+        let failed = frames.values.count { $0.state == .failed }
+        if failed > 0 { parts.append("\(failed) failed") }
+        return parts.joined(separator: " · ")
     }
 
-    var filedVehicleID: UUID? {
-        guard attachedFlag == true, CaptureReceiptFilter.onVehicle.includes(self), let vehicleId else { return nil }
-        return UUID(uuidString: vehicleId)
+    struct Display {
+        let title: String
+        let detail: String
+        let state: Record.State?
+    }
+
+    func display(_ row: CaptureUploadRow, names: [String: String]) -> Display {
+        let state = frame(row)?.state
+        let title: String
+        switch state {
+        case .onVehicle:
+            if let vehicle = vehicleID(for: row) {
+                title = "On \(names[vehicle.uuidString.lowercased()] ?? "a vehicle")"
+            } else { title = "Vehicle unavailable" }
+        case .held: title = hold(for: row)?.reason.label ?? "Held for review"
+        case .keptPrivate: title = "Kept private"
+        case .pulled: title = "Taken back off"
+        case .waiting: title = "Waiting on a check"
+        case .unverified: title = "Not yet verified"
+        case .failed: title = "Processing failed"
+        case .unsorted: title = "Not sorted yet"
+        case .nonVehicle: title = "Not a vehicle photo"
+        case .junk: title = "Placeholder"
+        case .duplicate: title = "Duplicate photo"
+        case .noFile: title = "No file on record"
+        case nil: title = "Delivery status unavailable"
+        }
+        let detail: String
+        switch row.terminal {
+        case .metadata: detail = "Metadata only · image stayed on the phone"
+        case .duplicate: detail = "Repeat delivery"
+        case nil: detail = "Uploaded"
+        }
+        return Display(title: title, detail: "\(row.shortName) · \(detail)", state: state)
     }
 }

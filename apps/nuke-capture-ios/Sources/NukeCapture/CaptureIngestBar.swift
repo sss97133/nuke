@@ -114,24 +114,23 @@ private struct AccountDeliveryHistory: View {
     @State private var viewer: CapturePhotoViewerContext?
     @State private var filter = CaptureReceiptFilter.all
     @State private var requested = false
-    @State private var reviews = CaptureDeliveryReviews()
-    @State private var readingReviews = false
     @State private var requests = ReadRequestGuard()
+    private var reviews: CaptureDeliveryReviews { store.deliveries }
 
     private var current: Bool {
         session.viewerId == account && SupabaseService.currentUserId == account
     }
 
     var body: some View {
-        let visible = store.rows.filter(filter.includes)
+        let visible = store.rows.filter { reviews.includes($0, filter: filter) }
         let groups = reviews.photosByReview(rows: visible, available: store.photos)
         // A refresh belongs to this List. Replacing it with a loading view
         // cancels the read as soon as the previous receipts are cleared.
         List {
-            if requested && !store.loadingRecent && !store.recentUnavailable && !store.rows.isEmpty {
+            if current && requested && !store.loadingRecent && !store.recentUnavailable && !store.rows.isEmpty {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(store.summary.text).font(.subheadline.weight(.medium))
+                        Text(reviews.summary(store.summary)).font(.subheadline.weight(.medium))
                         if store.summary.linkedItems > 0 {
                             Text("Linked photo versions · \(store.summary.linkedItems)")
                                 .font(.footnote).foregroundStyle(.secondary)
@@ -139,7 +138,9 @@ private struct AccountDeliveryHistory: View {
                     }
                     Picker("Show", selection: $filter) {
                         ForEach(CaptureReceiptFilter.allCases, id: \.self) { option in
-                            Text("\(option.rawValue) (\(store.rows.count(where: option.includes)))").tag(option)
+                            let name = option == .unfiled ? "Held or unsorted" : option.rawValue
+                            let count = store.rows.count { reviews.includes($0, filter: option) }
+                            Text("\(name) (\(count))").tag(option)
                         }
                     }
                 } header: {
@@ -147,7 +148,11 @@ private struct AccountDeliveryHistory: View {
                 } footer: {
                     Text("Up to 200 recent deliveries, timed by arrival. Retries can link to one photo version. Metadata only means the image stayed on the phone.")
                 }
-                if (filter == .all || filter == .unfiled), store.rows.contains(where: { $0.isUnfiled }) {
+                if reviews.incomplete || store.recentPhotosUnavailable {
+                    Button("Some delivery details are unavailable. Try again") { Task { await reload() } }
+                        .accessibilityIdentifier("capture.retryDeliveryStatuses")
+                }
+                if (filter == .all || filter == .unfiled), reviews.count > 0 {
                     reviewSummary
                 }
                 Section {
@@ -178,7 +183,7 @@ private struct AccountDeliveryHistory: View {
         }
         .navigationTitle("Photo deliveries")
         .navigationBarTitleDisplayMode(.inline)
-        .task { if !requested || readingReviews { await reload() } }
+        .task { if !requested { await reload() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await reload() } }
         }
@@ -190,35 +195,19 @@ private struct AccountDeliveryHistory: View {
     }
 
     @MainActor private func reload() async {
-        guard current, !store.loadingRecent, let uid = UUID(uuidString: account) else { return }
+        guard current, !store.loadingRecent else { return }
         let request = requests.begin()
         viewer = nil
-        reviews = CaptureDeliveryReviews()
-        readingReviews = true
-        await store.loadRecent(account: account)
+        await store.loadRecent(account: account) { current && requests.isCurrent(request) }
         guard current, requests.isCurrent(request), !Task.isCancelled else { return }
         requested = true
-        let result = await CaptureDeliveryReviews.read(rows: store.rows, account: uid,
-            current: { current && requests.isCurrent(request) }, fetch: CaptureDeliveryReviews.fetch)
-        guard current, requests.isCurrent(request), !Task.isCancelled else { return }
-        reviews = result
-        readingReviews = false
     }
 
     private var reviewSummary: some View {
         Section {
-            if readingReviews {
-                ProgressView("Checking open reviews")
-            } else {
-                ForEach(CaptureDeliveryReviews.Reason.allCases, id: \.self) { reason in
-                    let count = reviews.count(reason)
-                    if count > 0 { LabeledContent(reason.label, value: count.formatted()) }
-                }
-                if reviews.incomplete {
-                    Button("Review details incomplete. Try again") { Task { await reload() } }
-                } else if reviews.count == 0 {
-                    Text("No open reviews found for these deliveries.").foregroundStyle(.secondary)
-                }
+            ForEach(CaptureDeliveryReviews.Reason.allCases, id: \.self) { reason in
+                let count = reviews.count(reason)
+                if count > 0 { LabeledContent(reason.label, value: count.formatted()) }
             }
         } header: {
             Text("Unfiled deliveries in review")
@@ -234,13 +223,13 @@ private struct AccountDeliveryHistory: View {
                 photo: store.photo(for: row), onInspect: {
                     guard current else { return }
                     if hold != nil {
-                        guard let index = members.firstIndex(where: { $0.id == row.reviewImageID }) else { return }
+                        guard let index = members.firstIndex(where: { $0.id == UUID(uuidString: row.id) }) else { return }
                         viewer = CapturePhotoViewerContext(photos: members, startIndex: index)
                     } else if let lineup = CapturePhotoLineup.lineup(rows: visible, photos: store.photos,
                                                                      selectedId: row.id) {
                         viewer = CapturePhotoViewerContext(photos: lineup.photos, startIndex: lineup.startIndex)
                     }
-                }, deliveryDetail: hold?.reason.label ?? (row.stepDetail.hasMatch ? row.shortName : nil))
+                }, delivery: reviews.display(row, names: store.vehicleNames))
             if let date = row.createdAt {
                 Text(date, format: .dateTime.month(.abbreviated).day().hour().minute())
                     .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 8)
@@ -259,7 +248,7 @@ private struct AccountDeliveryHistory: View {
                     }
                     .buttonStyle(.borderless).padding(.horizontal, 16)
                 }
-            } else if let vehicle = row.filedVehicleID {
+            } else if let vehicle = reviews.vehicleID(for: row) {
                 NavigationLink {
                     if current {
                         VehicleDetailView(vehicleId: vehicle.uuidString.lowercased(), embedInNavigationStack: false)
@@ -333,7 +322,7 @@ struct CaptureIngestRowView: View {
     var photo: VehicleGalleryImage? = nil
     /// Opens the photo full-screen; with no photo on file yet the row stays inert.
     var onInspect: (() -> Void)? = nil
-    var deliveryDetail: String? = nil
+    var delivery: CaptureDeliveryReviews.Display? = nil
 
     var body: some View {
         if let onInspect, photo != nil {
@@ -349,9 +338,9 @@ struct CaptureIngestRowView: View {
         HStack(alignment: .top, spacing: 12) {
             leading
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.stageLabel(names: names))
+                Text(delivery?.title ?? row.stageLabel(names: names))
                     .font(.headline)
-                Text(deliveryDetail ?? row.liveLine(names: names))
+                Text(delivery?.detail ?? row.liveLine(names: names))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -394,6 +383,16 @@ struct CaptureIngestRowView: View {
     }
 
     private var symbol: String {
+        if let delivery {
+            switch delivery.state {
+            case .onVehicle: return "car"
+            case .held, .waiting, .unverified: return "clock"
+            case .keptPrivate, .pulled: return "lock"
+            case .failed, nil: return "exclamationmark.triangle"
+            case .duplicate: return "square.on.square"
+            default: return "doc"
+            }
+        }
         if row.stage == .failed { return "exclamationmark.triangle.fill" }
         if row.terminal == .metadata { return "iphone" }
         if row.terminal == .duplicate { return "square.on.square" }
@@ -408,6 +407,7 @@ struct CaptureIngestRowView: View {
     }
 
     private var tint: Color {
+        if let delivery { return delivery.state == .onVehicle ? .green : .secondary }
         if row.stage == .failed { return .orange }
         return row.isOnVehicle ? .green : .secondary
     }
