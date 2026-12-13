@@ -46,8 +46,11 @@ AS $fn$
     -- API archives have separate replay rules. Do not spend on them even
     -- when the URL slug has changed or an event association is missing.
     SELECT 1 FROM public.listing_page_snapshots s
-    WHERE s.listing_url >= 'https://carsandbids.com/auctions/' || r.lot || '/'
-      AND s.listing_url < 'https://carsandbids.com/auctions/' || r.lot || '0'
+    -- Bound the lookup by the native ID and keep the exact split below.
+    -- en_US orders /2005 after 0. Incrementing slash as a byte would miss
+    -- every retained year-prefixed slug under that database collation.
+    WHERE s.listing_url >= 'https://carsandbids.com/auctions/' || r.lot
+      AND s.listing_url < 'https://carsandbids.com/auctions/' || r.lot || 'zzzz'
       AND s.platform = 'carsandbids' AND s.fetch_method = 'cab_v2_api'
       AND s.success AND split_part(s.listing_url, '/', 5) = r.lot
     LIMIT 1

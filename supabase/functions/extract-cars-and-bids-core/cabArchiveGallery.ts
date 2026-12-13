@@ -56,12 +56,12 @@ export async function replayCabGallery(db: Client, snapshotId: string, commit: b
   }
   if (held.size !== s.metadata.photos_count || byUrl.size <= 300) throw new Error("No verified truncation");
 
-  const lot = await one(db.from("auction_events").select("vehicle_id,outcome,duplicate_of,merged_from_vehicle_id")
+  const lot = await one(db.from("auction_events").select("vehicle_id,source_listing_id,outcome,duplicate_of,merged_from_vehicle_id")
     .eq("source", "cars_and_bids").eq("source_url", url), "lot");
   const event = await one(db.from("vehicle_events")
     .select("vehicle_id,source_url,event_status,duplicate_of_event_id,merged_from_vehicle_id")
     .in("source_platform", ["cars_and_bids", "carsandbids", "cars-and-bids"]).eq("source_listing_id", id), "event");
-  if (!lot.vehicle_id || lot.vehicle_id !== event.vehicle_id || event.source_url !== url ||
+  if (lot.source_listing_id !== id || !lot.vehicle_id || lot.vehicle_id !== event.vehicle_id || event.source_url !== url ||
     lot.outcome !== d.status || event.event_status !== d.status || lot.duplicate_of || lot.merged_from_vehicle_id ||
     event.duplicate_of_event_id || event.merged_from_vehicle_id) throw new Error("Conflicting auction attribution");
   const parent = await one(db.from("vehicles").select("vin,status,listing_kind,is_public,deleted_at,merged_into_vehicle_id")

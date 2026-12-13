@@ -143,7 +143,7 @@ async function archived() {
   await sign();
   const records = {
     listing_page_snapshots: [snap],
-    auction_events: [{ vehicle_id: "vehicle", outcome: "sold" }],
+    auction_events: [{ vehicle_id: "vehicle", source_listing_id: id, outcome: "sold" }],
     vehicle_events: [{ vehicle_id: "vehicle", source_url: listing, event_status: "sold" }],
     vehicles: [{ vin, listing_kind: "vehicle", is_public: true }],
   };
@@ -174,6 +174,7 @@ Deno.test("refuse damaged, mismatched, misattributed and restricted archive repl
     (s: Case) => { s.records.vehicles[0].is_public = false; },
     (s: Case) => { s.records.vehicles[0].vin = "DIFFERENT"; },
     (s: Case) => { s.records.vehicle_events[0].source_url = earlier; },
+    (s: Case) => { s.records.auction_events[0].source_listing_id = "abcd1234"; },
     (s: Case) => { s.records.auction_events.push(s.records.auction_events[0]); },
     (s: Case) => { s.records.vehicle_events[0].event_status = "reserve_not_met"; },
     (s: Case) => { s.rows[12].superseded_by = "withdrawn"; },
