@@ -1,4 +1,5 @@
 import React from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -41,6 +42,11 @@ import VehicleBasicInfo from './VehicleBasicInfo';
 import VehicleBadgeBar from './VehicleBadgeBar';
 import { supabase } from '../../lib/supabase';
 
+function Dossier() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return <QueryClientProvider client={client}><VehicleDossierPanel /></QueryClientProvider>;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   fixture.loading = false;
@@ -67,7 +73,7 @@ it('shows distinct engine claims with units without repeating the structured eng
   for (const [field, value] of [['engine_configuration', 'I6'], ['engine_displacement_l', '2.5']]) {
     fixture.engineReads[field] = { data: { canonical: { status: 'resolved', value }, observations: [] }, isLoading: false };
   }
-  const dom = new JSDOM(renderToStaticMarkup(<VehicleDossierPanel />));
+  const dom = new JSDOM(renderToStaticMarkup(<Dossier />));
   expect(dom.window.document.querySelector('[data-field="engine_configuration"]')?.textContent).toContain('I6');
   expect(dom.window.document.querySelector('[data-field="engine_displacement_l"]')?.textContent).toContain('2.5 L');
   expect(dom.window.document.querySelector('[data-field="engine_size"]')).toBeNull();
@@ -76,17 +82,17 @@ it('shows distinct engine claims with units without repeating the structured eng
 
 it('withholds failed engine values and states a read failure rather than absence', () => {
   fixture.engineReads.engine_configuration = { data: { canonical: { status: 'unavailable' }, observations: [{ value: 'I6' }] }, isLoading: false };
-  const html = renderToStaticMarkup(<VehicleDossierPanel />);
+  const html = renderToStaticMarkup(<Dossier />);
   expect(html).toContain('Engine source claims could not be read completely');
   expect(html).not.toContain('ENGINE CONFIGURATION');
   fixture.engineReads.engine_configuration.data = { observations: [], coverage: { status: 'refused_input_limit' } };
-  expect(renderToStaticMarkup(<VehicleDossierPanel />)).toContain('Their absence has not been established');
+  expect(renderToStaticMarkup(<Dossier />)).toContain('Their absence has not been established');
 });
 
 it('provides a named keyboard control with the actual field drawer and expanded state', () => {
   const primary = { ...fixture.evidence.mileage.primary, field_name: 'fuel_type', field_value: 'Gasoline' };
   fixture.evidence.fuel_type = { primary, sources: [primary], totalSources: 1, agreementCount: 1, hasConflict: false };
-  const dom = new JSDOM(renderToStaticMarkup(<VehicleDossierPanel />));
+  const dom = new JSDOM(renderToStaticMarkup(<Dossier />));
   const control = dom.window.document.querySelector('[data-field="fuel_type"] button[aria-controls]');
   expect(control?.getAttribute('type')).toBe('button');
   expect(control?.getAttribute('aria-label')).toBe('Show FUEL TYPE source claims');
@@ -96,7 +102,7 @@ it('provides a named keyboard control with the actual field drawer and expanded 
 });
 
 const surfaces = [
-  ['dossier', () => <VehicleDossierPanel />],
+  ['dossier', () => <Dossier />],
   ['basic info', () => <VehicleBasicInfo vehicle={fixture.vehicle} session={null} permissions={{ canEdit: false } as any} />],
   ['badge bar', () => <VehicleBadgeBar />],
 ] as const;
@@ -127,7 +133,7 @@ it('preserves the engagement badge when a coverage score is unknown', () => {
 
 describe('dossier claim coverage does not assert verification', () => {
   function panel() {
-    return new JSDOM(renderToStaticMarkup(<VehicleDossierPanel />)).window.document;
+    return new JSDOM(renderToStaticMarkup(<Dossier />)).window.document;
   }
 
   it('retains repeated matching and differing claims without counting source types as independent support', () => {
@@ -187,7 +193,7 @@ describe('dossier claim coverage does not assert verification', () => {
 });
 
 describe('dossier sold badge uses only the settled typed price outcome', () => {
-  const hasSoldBadge = () => renderToStaticMarkup(<VehicleDossierPanel />).includes('>SOLD</span>');
+  const hasSoldBadge = () => renderToStaticMarkup(<Dossier />).includes('>SOLD</span>');
 
   it.each([
     ['estimate with a positive amount', { price_kind: 'estimate', price_amount: 40000 }],
