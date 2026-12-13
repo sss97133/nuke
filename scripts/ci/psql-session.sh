@@ -8,7 +8,9 @@
 set -euo pipefail
 st="$1"; lt="$2"; url="$3"; shift 3
 [[ "$st" =~ ^[0-9]+(ms|s|min)$ ]] || { echo "bad statement_timeout: $st" >&2; exit 2; }
-args=(-c "SET statement_timeout = '$st'")
+# The session names itself (the pooler reports every session as 'Supavisor' otherwise) so ops_session_guard
+# (20261213162300) reads it as the deploy: rule row 'supabase_deploy' is exempt, never cancelled or logged.
+args=(-c "SET application_name = 'supabase_deploy'" -c "SET statement_timeout = '$st'")
 if [ "$lt" != "-" ]; then
   [[ "$lt" =~ ^[0-9]+(ms|s|min)$ ]] || { echo "bad lock_timeout: $lt" >&2; exit 2; }
   args+=(-c "SET lock_timeout = '$lt'")
