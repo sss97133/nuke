@@ -52,7 +52,8 @@ INSERT INTO fx VALUES
   (19, 'Chevrolet', 'Tahoe',     'Tahoe LT',                      1997, 14000),
   (20, 'GMC',       'Sierra',    'Sierra 2500 SLE',               1995,  7000),
   (21, 'Chevrolet', 'Pickup',    'Pickup',                        1984, 16000),   -- nomenclature says K10
-  (22, 'Ford',      'F-100',     'F-100 Custom K10',              1978, 13000);
+  (22, 'Ford',      'F-100',     'F-100 Custom K10',              1978, 13000),
+  (23, 'GMC',       NULL,        'High Sierra K25 Fleetside',     1979,  6000);   -- last unit of the walk: GMC, no family
 INSERT INTO public.vehicles (id, make, model, year)
 SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid, brand, model, year FROM fx;
 INSERT INTO public.mv_family_outcomes (vehicle_id, brand, family_id, family, model, year, outcome, sold_amount)
@@ -90,8 +91,10 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.vehicle_decode_rules WHERE citation_class <> 'web_reference' OR citation_url !~ '^https://') THEN
     RAISE EXCEPTION 'every rule is cited'; END IF;
   IF (SELECT count(*) FROM public.model_group_members) <> 0 THEN RAISE EXCEPTION 'the migration itself resolves nothing'; END IF;
+  IF (SELECT count(*) FROM pg_constraint WHERE conname IN ('model_group_members_vehicle_id_fkey', 'model_group_conflicts_vehicle_id_fkey')
+         AND convalidated AND confrelid = 'public.vehicles'::regclass) <> 2 THEN RAISE EXCEPTION 'vehicle keys'; END IF;
   SELECT * INTO k FROM cron.job WHERE jobname = 'model-group-resolve';
-  IF k.schedule <> '9,23,39,53 * * * *' OR k.command NOT LIKE 'SET client_min_messages = error; SET statement_timeout = ''30s''%'
+  IF k.schedule <> '7,21,37,51 * * * *' OR k.command NOT LIKE 'SET client_min_messages = error; SET statement_timeout = ''30s''%'
      OR k.command NOT LIKE '%auction_close_yield(''model-group-resolve'')%' THEN RAISE EXCEPTION 'cron: %', k; END IF;
   IF (SELECT config_value -> 'jobs' FROM public.platform_config WHERE config_key = 'auction_close_yield')
        <> '["other-job", "model-group-resolve"]'::jsonb THEN RAISE EXCEPTION 'yield list'; END IF;
@@ -105,9 +108,11 @@ BEGIN
      OR (SELECT count(*) FROM public.model_group_cursor WHERE family = 'C10' AND brand = 'Chevrolet') <> 1 THEN
     RAISE EXCEPTION 'units: %', (SELECT jsonb_agg(brand || '/' || coalesce(family, '-')) FROM public.model_group_cursor); END IF;
 
-  -- a budget of 1 ms does one batch of two cars and keeps its place
+  -- a budget of 1 ms still does one batch of two cars, exactly one, and keeps its place
+  PERFORM pg_sleep(0.005);
   r := public.model_group_resolve(2, 1, 24);
-  IF (r ->> 'batches')::int > 1 OR (r ->> 'pass_done')::boolean THEN RAISE EXCEPTION 'budget: %', r; END IF;
+  IF (r ->> 'batches')::int <> 1 OR (r ->> 'vehicles')::int NOT BETWEEN 1 AND 2 OR (r ->> 'pass_done')::boolean THEN RAISE EXCEPTION 'budget: %', r; END IF;
+  IF (SELECT sum(pos) FROM public.model_group_cursor) <> (r ->> 'vehicles')::int THEN RAISE EXCEPTION 'position'; END IF;
   IF (SELECT mk.as_of FROM public.model_group_market mk JOIN public.model_groups g ON g.id = mk.group_id WHERE g.group_key = 'gm_ck') IS NOT NULL THEN
     RAISE EXCEPTION 'counts publish only when the pass ends'; END IF;
   LOOP
@@ -116,6 +121,8 @@ BEGIN
     IF calls > 200 THEN RAISE EXCEPTION 'the pass never ends: %', r; END IF;
   END LOOP;
   IF calls < 5 THEN RAISE EXCEPTION 'the pass must take several bounded calls, took %', calls; END IF;
+  IF (SELECT mk.as_of FROM public.model_group_market mk JOIN public.model_groups g ON g.id = mk.group_id WHERE g.group_key = 'gm_ck') IS NULL THEN
+    RAISE EXCEPTION 'the call that ends the last unit must publish'; END IF;
 
   --                    platform  generation              series                 body                      line
   PERFORM pg_temp.want( 1, 'gm_ck', 'gm_ck_gen2',           'gm_ck_series_c10',    'gm_ck_body_pickup');
@@ -140,6 +147,7 @@ BEGIN
   PERFORM pg_temp.want(20, 'gm_ck', 'gm_ck_gmt400',         NULL,                  NULL);
   PERFORM pg_temp.want(21, 'gm_ck', 'gm_ck_gen3',           'gm_ck_series_k10',    'gm_ck_body_pickup');
   PERFORM pg_temp.want(22, NULL, NULL, NULL, NULL);
+  PERFORM pg_temp.want(23, 'gm_ck', 'gm_ck_gen3',           'gm_ck_series_k20',    'gm_ck_body_pickup');
 
   IF (SELECT evidence FROM public.model_group_members WHERE vehicle_id = '00000000-0000-0000-0000-000000000021' AND axis = 'series') <> 'nomenclature'
      OR (SELECT evidence FROM public.model_group_members WHERE vehicle_id = '00000000-0000-0000-0000-000000000021' AND axis = 'platform') <> 'name+year' THEN
@@ -151,23 +159,34 @@ BEGIN
 
   -- stored counts: the platform has every member once; generations of a platform never sum past it
   SELECT * INTO k FROM public.model_group_rows('platform', 'gm_ck');
-  IF k.vehicles <> 16 OR k.sold <> 15 OR k.usd <> 281000 OR k.as_of IS NULL THEN RAISE EXCEPTION 'platform row: %', k; END IF;
-  IF (SELECT sum(vehicles) FROM public.model_group_rows('generation', 'gm_ck')) <> 16 THEN RAISE EXCEPTION 'generation sum'; END IF;
+  IF k.vehicles <> 17 OR k.sold <> 16 OR k.usd <> 287000 OR k.as_of IS NULL THEN RAISE EXCEPTION 'platform row: %', k; END IF;
+  IF (SELECT sum(vehicles) FROM public.model_group_rows('generation', 'gm_ck')) <> 17 THEN RAISE EXCEPTION 'generation sum'; END IF;
   IF (SELECT vehicles FROM public.model_group_rows('series') WHERE group_key = 'gm_ck_series_k10') <> 3 THEN RAISE EXCEPTION 'k10'; END IF;
-  IF (SELECT count(*) FROM public.model_group_cursor) <> 1 OR (SELECT done_at FROM public.model_group_cursor) IS NULL THEN RAISE EXCEPTION 'cursor after the pass'; END IF;
+  -- the finished pass stays readable per family: cars read and cars that got a platform edge; the id lists are gone
+  IF EXISTS (SELECT 1 FROM public.model_group_cursor WHERE finalized_at IS NULL OR done_at IS NULL OR ids IS NOT NULL) THEN RAISE EXCEPTION 'cursor after the pass'; END IF;
+  IF (SELECT (vehicles, platform_edges) FROM public.model_group_cursor WHERE brand = 'Chevrolet' AND family = 'Pickup') <> (3, 2)
+     OR (SELECT (vehicles, platform_edges) FROM public.model_group_cursor WHERE brand = 'Chevrolet' AND family = 'Blazer') <> (2, 1)
+     OR (SELECT sum(platform_edges) FROM public.model_group_cursor) <> 17 THEN
+    RAISE EXCEPTION 'per-family counts: %', (SELECT jsonb_agg(jsonb_build_array(brand, family, vehicles, platform_edges)) FROM public.model_group_cursor); END IF;
+  -- the published count of every group is its number of edges
+  IF EXISTS (SELECT 1 FROM public.model_group_market mk
+              WHERE mk.vehicles <> (SELECT count(*) FROM public.model_group_members m WHERE m.group_id = mk.group_id)) THEN
+    RAISE EXCEPTION 'market counts differ from the edges'; END IF;
 
   -- the pass is done: the next call does nothing until a day has gone by
   r := public.model_group_resolve(300, 6000, 24);
   IF r ->> 'skipped' IS NULL THEN RAISE EXCEPTION 'must idle after a pass: %', r; END IF;
 
-  -- next pass: a superseded rule drops its edges, a car that left the outcomes loses its edges, counts follow
-  UPDATE public.vehicle_decode_rules SET superseded_at = now() WHERE rule_key = 'model_group_member' AND code = 'gm_ck_line_apache';
+  -- a rule change starts the next pass without waiting the day: a superseded rule drops its edges, a car that left
+  -- the outcomes loses its edges, counts follow
+  UPDATE public.vehicle_decode_rules SET superseded_at = clock_timestamp() WHERE rule_key = 'model_group_member' AND code = 'gm_ck_line_apache';
   DELETE FROM public.mv_family_outcomes WHERE vehicle_id = '00000000-0000-0000-0000-000000000001';
   UPDATE public.mv_family_outcomes SET model = 'K10 Pickup' WHERE vehicle_id = '00000000-0000-0000-0000-000000000018';
   calls := 0;
   LOOP
-    r := public.model_group_resolve(300, 6000, 0); calls := calls + 1;
+    r := public.model_group_resolve(300, 6000, 24); calls := calls + 1;
     EXIT WHEN (r ->> 'pass_done')::boolean;
+    IF r ? 'skipped' THEN RAISE EXCEPTION 'a changed rule must start a pass: %', r; END IF;
     IF calls > 50 THEN RAISE EXCEPTION 'second pass never ends: %', r; END IF;
   END LOOP;
   PERFORM pg_temp.want( 1, NULL, NULL, NULL, NULL);
@@ -175,7 +194,7 @@ BEGIN
   PERFORM pg_temp.want(18, 'gm_ck', 'gm_ck_gen3', 'gm_ck_series_k10', 'gm_ck_body_pickup');
   IF (SELECT count(*) FROM public.model_group_conflicts) <> 0 THEN RAISE EXCEPTION 'conflict must clear'; END IF;
   SELECT * INTO k FROM public.model_group_rows('platform', 'gm_ck');
-  IF k.vehicles <> 15 OR k.sold <> 14 OR k.usd <> 251000 THEN RAISE EXCEPTION 'platform row after pass 2: %', k; END IF;
+  IF k.vehicles <> 16 OR k.sold <> 15 OR k.usd <> 257000 THEN RAISE EXCEPTION 'platform row after pass 2: %', k; END IF;
   IF (SELECT vehicles FROM public.model_group_rows('line') WHERE group_key = 'gm_ck_line_apache') <> 0 THEN RAISE EXCEPTION 'apache'; END IF;
 
   -- a rule that names a group that does not exist stops the resolver

@@ -4421,9 +4421,12 @@ How the resolver reads (the instance is I/O-bound; one wide regex join over a ma
 
 - A pass walks `mv_family_outcomes` by its `(brand, family_id)` index: only the families the make's rules name, plus
   the make's cars with no family. A rule with only a name pattern is asked of those, never of the whole make.
-- One call takes the next (make, family) unit, resolves 300 cars at a time with one rule per statement, stops after its
-  time budget and leaves its position in `model_group_cursor`. Statement limit 30 s; yields to closing auctions.
-- One pass a day. Edges and conflicts the pass did not see are dropped at its end.
+- One call takes the next (make, family) unit, reads its vehicle ids once onto the cursor row, resolves 300 cars at a
+  time with one rule per statement, always does one batch, then stops after its time budget. Position, cars read and
+  cars that got a platform edge stay in `model_group_cursor` per family. Statement limit 30 s; yields to closing
+  auctions.
+- A pass starts once a day, or when a `model_group_member` rule is added or superseded. Edges and conflicts the pass
+  did not see are dropped at its end, in the call that finishes the last unit.
 
 ### First case: GM full-size trucks 1947-2006 (platform `gm_ck`)
 

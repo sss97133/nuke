@@ -18,8 +18,9 @@
 --   model_group_conflicts a car whose rules name two groups on one axis: no edge there, one row here
 --   model_group_resolve() the only writer. A pass walks mv_family_outcomes by its (brand, family_id) index, only
 --                         the families the rules name plus the make's no-family cars, 300 cars at a time, one rule
---                         per statement, 3 s a call, position kept in model_group_cursor; one pass a day. Cron
---                         model-group-resolve at :09 :23 :39 :53, 30 s limit, yields to closing auctions.
+--                         per statement, 3 s a call, position kept in model_group_cursor; one pass a day or
+--                         when a rule changes. Cron
+--                         model-group-resolve at :07 :21 :37 :51, 30 s limit, yields to closing auctions.
 --                         vehicle_nomenclature (series, body_designation) decides series and body ahead of the
 --                         name; a car with no year gets no edge.
 --   model_group_market    one row per group: cars, sold, dollars; summed during the pass, published at its end
@@ -52,7 +53,8 @@ COMMENT ON TABLE public.model_groups IS
 
 CREATE TABLE IF NOT EXISTS public.model_group_members (
   group_id    uuid NOT NULL,
-  vehicle_id  uuid NOT NULL REFERENCES public.vehicles (id) ON DELETE CASCADE,
+  -- guardrail-allow(center-key-fk): model_group_members.vehicle_id: keyed to vehicles(id) by the ALTER TABLE at the end of this file, with short lock waits
+  vehicle_id  uuid NOT NULL,
   platform_id uuid NOT NULL,
   axis        text NOT NULL,
   rule_id     uuid NOT NULL REFERENCES public.vehicle_decode_rules (id),
@@ -68,7 +70,8 @@ COMMENT ON TABLE public.model_group_members IS
 
 -- Rules that disagree: the car gets no edge on that axis and one row here, so the rule can be fixed.
 CREATE TABLE IF NOT EXISTS public.model_group_conflicts (
-  vehicle_id  uuid NOT NULL REFERENCES public.vehicles (id) ON DELETE CASCADE,
+  -- guardrail-allow(center-key-fk): model_group_conflicts.vehicle_id: keyed to vehicles(id) by the ALTER TABLE at the end of this file, with short lock waits
+  vehicle_id  uuid NOT NULL,
   platform_id uuid NOT NULL REFERENCES public.model_groups (id) ON DELETE CASCADE,
   axis        text NOT NULL,
   group_ids   uuid[] NOT NULL,
@@ -93,22 +96,25 @@ CREATE TABLE IF NOT EXISTS public.model_group_market (
 COMMENT ON TABLE public.model_group_market IS
   'Per model group: cars with an edge that are in mv_family_outcomes (one row per car there), how many sold (sold_amount > 0) and the dollars. next_* are the running sums of the pass in progress; they become the published columns when the pass ends. Written only by model_group_resolve().';
 
--- The walk of one resolver pass: one row per make and family the rules can reach. A pass is in progress while a row
--- has done_at NULL.
--- guardrail-allow(center-key-fk): model_group_cursor.last_vehicle_id: a position in an ordered walk (the last id read), not a link to a car; an FK would move or clear the position when that car is deleted and the unit would be read again from its start.
+-- The walk of one resolver pass: one row per make and family the rules can reach. The rows of a finished pass stay
+-- until the next one starts, so what each family resolved to is a read of this table.
+-- guardrail-allow(center-key-fk): model_group_cursor.ids: the unit's vehicle ids as read once from mv_family_outcomes, a work list for this pass, not links; a car deleted meanwhile is simply not found when its batch is read.
 CREATE TABLE IF NOT EXISTS public.model_group_cursor (
-  unit_no         integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  pass_no         integer NOT NULL,
-  brand           text NOT NULL,
-  family_id       uuid,
-  family          text,
-  last_vehicle_id uuid,
-  vehicles        integer NOT NULL DEFAULT 0,
-  started_at      timestamptz NOT NULL DEFAULT now(),
-  done_at         timestamptz
+  unit_no        integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  pass_no        integer NOT NULL,
+  brand          text NOT NULL,
+  family_id      uuid,
+  family         text,
+  ids            uuid[],
+  pos            integer NOT NULL DEFAULT 0,
+  vehicles       integer NOT NULL DEFAULT 0,
+  platform_edges integer NOT NULL DEFAULT 0,
+  started_at     timestamptz NOT NULL DEFAULT now(),
+  done_at        timestamptz,
+  finalized_at   timestamptz
 );
 COMMENT ON TABLE public.model_group_cursor IS
-  'Resolver walk state: the (make, family) units of the current pass of model_group_resolve() and how far each has been read. last_vehicle_id is a position, not a reference.';
+  'Resolver walk state: the (make, family) units of the latest pass of model_group_resolve(). ids = the unit''s vehicle ids read once, pos = how many are resolved, vehicles = cars read, platform_edges = cars that got a platform edge. finalized_at is set on every row when the pass has published.';
 
 ALTER TABLE public.model_groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.model_group_members ENABLE ROW LEVEL SECURITY;
@@ -279,16 +285,18 @@ SELECT 'model_group_member', r.make, r.code, r.year_min, r.year_max, r.qualifier
       AND d.year_min = r.year_min AND d.year_max = r.year_max AND d.qualifiers = r.qualifiers);
 
 -- The only writer. One call does a bounded piece of a pass and returns:
---   * a pass starts at most every p_pass_hours: the (make, family) units the rules can reach are listed from the
---     (brand, family_id) index of mv_family_outcomes, one index probe per family of the make, plus the make's
---     cars with no family. A rule reaches the families it names; a rule with only a name pattern is asked of
---     the families the make's rules name and of the no-family cars, never of the whole make.
---   * each call takes the next unit, reads its remaining vehicle ids by that index, and resolves them p_batch at
---     a time, one rule per statement (rule outside, cars inside: each regex is compiled once per batch), until
---     p_budget_ms has passed. The cursor row keeps the position.
---   * when the last unit is done: edges and conflicts this pass did not see are dropped and the running sums
---     become the published model_group_market.
-CREATE OR REPLACE FUNCTION public.model_group_resolve(p_batch integer DEFAULT 300, p_budget_ms integer DEFAULT 6000,
+--   * a pass starts when the last one is p_pass_hours old, or a model_group_member rule was added or superseded
+--     after it started. Starting = listing the (make, family) units the rules can reach from the (brand, family_id)
+--     index of mv_family_outcomes, one index probe per family of the make, plus the make's cars with no family.
+--     A rule reaches the families it names; a rule with only a name pattern is asked of the families the make's
+--     rules name and of the no-family cars, never of the whole make.
+--   * each call takes the next open unit. On first touch it reads the unit's vehicle ids once by that index and
+--     keeps them on the cursor row; then it resolves p_batch ids at a time, one rule per statement (rule outside,
+--     cars inside: each regex is compiled once per batch). Every call does at least one batch; after that it stops
+--     when p_budget_ms has passed.
+--   * when no unit is open: edges and conflicts this pass did not see are dropped and the running sums become the
+--     published model_group_market, in the same call that finished the last unit.
+CREATE OR REPLACE FUNCTION public.model_group_resolve(p_batch integer DEFAULT 300, p_budget_ms integer DEFAULT 3000,
                                                       p_pass_hours integer DEFAULT 24)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -296,12 +304,12 @@ CREATE OR REPLACE FUNCTION public.model_group_resolve(p_batch integer DEFAULT 30
 AS $function$
 DECLARE
   v_start timestamptz := clock_timestamp();
-  v_pass integer; v_last_start timestamptz; v_open boolean;
+  v_pass integer; v_pass_start timestamptz; v_open boolean; v_rules_at timestamptz;
   u public.model_group_cursor;
   r record;
-  v_all uuid[]; v_ids uuid[]; v_pos integer;
+  v_ids uuid[]; v_total integer;
   v_batches integer := 0; v_seen integer := 0; v_written integer := 0; v_deleted integer := 0; v_conflicts integer := 0;
-  v_units integer := 0; v_orphans integer; n integer; v_done boolean := false; v_new_pass boolean := false;
+  v_units integer := 0; v_orphans integer; n integer; v_plat integer; v_done boolean := false;
 BEGIN
   IF p_batch IS NULL OR p_batch NOT BETWEEN 1 AND 2000 OR p_budget_ms IS NULL OR p_budget_ms NOT BETWEEN 1 AND 20000
      OR p_pass_hours IS NULL OR p_pass_hours < 0 THEN
@@ -318,17 +326,19 @@ BEGIN
     RAISE EXCEPTION 'model_group_resolve: % model_group_member rules name a group_key that is not in model_groups', v_orphans;
   END IF;
 
-  SELECT max(c.pass_no), min(c.started_at) FILTER (WHERE c.pass_no = (SELECT max(pass_no) FROM public.model_group_cursor)),
-         coalesce(bool_or(c.done_at IS NULL), false)
-    INTO v_pass, v_last_start, v_open
+  SELECT max(c.pass_no), min(c.started_at), coalesce(bool_or(c.finalized_at IS NULL), false)
+    INTO v_pass, v_pass_start, v_open
     FROM public.model_group_cursor c;
 
   IF NOT v_open THEN
-    IF v_last_start IS NOT NULL AND v_last_start > now() - make_interval(hours => p_pass_hours) THEN
-      RETURN jsonb_build_object('skipped', 'pass ' || v_pass || ' is done; the next starts ' || (v_last_start + make_interval(hours => p_pass_hours))::text);
+    SELECT max(greatest(d.created_at, d.superseded_at)) INTO v_rules_at
+      FROM public.vehicle_decode_rules d WHERE d.rule_key = 'model_group_member';
+    IF v_pass_start IS NOT NULL AND v_pass_start > now() - make_interval(hours => p_pass_hours)
+       AND (v_rules_at IS NULL OR v_rules_at <= v_pass_start) THEN
+      RETURN jsonb_build_object('skipped', 'pass ' || v_pass || ' is done; the next starts ' || (v_pass_start + make_interval(hours => p_pass_hours))::text || ' or when a rule changes');
     END IF;
     -- New pass: list the units. Loose scan of (brand, family_id): one probe per family of each make with rules.
-    v_pass := coalesce(v_pass, 0) + 1; v_new_pass := true;
+    v_pass := coalesce(v_pass, 0) + 1;
     DELETE FROM public.model_group_cursor;
     INSERT INTO public.model_group_cursor (pass_no, brand, family_id, family)
     WITH RECURSIVE mk AS (
@@ -366,128 +376,132 @@ BEGIN
   END IF;
 
   CREATE TEMP TABLE IF NOT EXISTS mg_cand (
-    vehicle_id uuid PRIMARY KEY, brand text, family text, model_l text, year integer, sold_amount numeric) ON COMMIT DROP;
+    id uuid PRIMARY KEY, brand text, family text, model_l text, year integer, sold_amount numeric) ON COMMIT DROP;
   CREATE TEMP TABLE IF NOT EXISTS mg_hit (
-    vehicle_id uuid, platform_id uuid, axis text, group_id uuid, rule_id uuid, evidence text) ON COMMIT DROP;
+    id uuid, platform_id uuid, axis text, group_id uuid, rule_id uuid, evidence text) ON COMMIT DROP;
   CREATE TEMP TABLE IF NOT EXISTS mg_edge (
-    vehicle_id uuid, platform_id uuid, axis text, group_ids uuid[], rule_ids uuid[], evidence text) ON COMMIT DROP;
+    id uuid, platform_id uuid, axis text, group_ids uuid[], rule_ids uuid[], evidence text, fresh boolean) ON COMMIT DROP;
 
-  <<units>>
   LOOP
-    EXIT WHEN clock_timestamp() - v_start > make_interval(secs => p_budget_ms / 1000.0);
     SELECT * INTO u FROM public.model_group_cursor c WHERE c.done_at IS NULL ORDER BY c.unit_no LIMIT 1;
     IF NOT FOUND THEN v_done := true; EXIT; END IF;
-    v_units := v_units + 1;
-    -- the unit's remaining ids, by the (brand, family_id) index; OFFSET 0 keeps the id filter out of the index choice
-    IF u.family_id IS NULL THEN
-      SELECT array_agg(s.vehicle_id ORDER BY s.vehicle_id) INTO v_all
-        FROM (SELECT o.vehicle_id FROM public.mv_family_outcomes o WHERE o.brand = u.brand AND o.family_id IS NULL OFFSET 0) s
-       WHERE u.last_vehicle_id IS NULL OR s.vehicle_id > u.last_vehicle_id;
-    ELSE
-      SELECT array_agg(s.vehicle_id ORDER BY s.vehicle_id) INTO v_all
-        FROM (SELECT o.vehicle_id FROM public.mv_family_outcomes o WHERE o.brand = u.brand AND o.family_id = u.family_id OFFSET 0) s
-       WHERE u.last_vehicle_id IS NULL OR s.vehicle_id > u.last_vehicle_id;
-    END IF;
-    v_pos := 1;
-    LOOP
-      IF v_all IS NULL OR v_pos > cardinality(v_all) THEN
-        UPDATE public.model_group_cursor SET done_at = now() WHERE unit_no = u.unit_no;
-        EXIT;
+    -- at least one batch a call, then the budget decides
+    EXIT WHEN v_batches > 0 AND clock_timestamp() - v_start > make_interval(secs => p_budget_ms / 1000.0);
+
+    IF u.ids IS NULL THEN
+      -- first touch: the unit's ids, once, by the (brand, family_id) index
+      v_units := v_units + 1;
+      IF u.family_id IS NULL THEN
+        SELECT coalesce(array_agg(o.vehicle_id ORDER BY o.vehicle_id), '{}') INTO u.ids
+          FROM public.mv_family_outcomes o WHERE o.brand = u.brand AND o.family_id IS NULL;
+      ELSE
+        SELECT coalesce(array_agg(o.vehicle_id ORDER BY o.vehicle_id), '{}') INTO u.ids
+          FROM public.mv_family_outcomes o WHERE o.brand = u.brand AND o.family_id = u.family_id;
       END IF;
-      EXIT units WHEN clock_timestamp() - v_start > make_interval(secs => p_budget_ms / 1000.0);
-      v_ids := v_all[v_pos : v_pos + p_batch - 1];
-      v_pos := v_pos + p_batch;
-      v_batches := v_batches + 1; v_seen := v_seen + cardinality(v_ids);
+      UPDATE public.model_group_cursor SET ids = u.ids WHERE unit_no = u.unit_no;
+    END IF;
+    v_total := cardinality(u.ids);
+    IF u.pos >= v_total THEN
+      UPDATE public.model_group_cursor SET done_at = now(), ids = NULL WHERE unit_no = u.unit_no;
+      CONTINUE;
+    END IF;
 
-      TRUNCATE mg_cand, mg_hit, mg_edge;
-      -- a rule has years: a car with no year gets no edge
-      INSERT INTO mg_cand
-      SELECT o.vehicle_id, o.brand, o.family, lower(o.model), o.year, o.sold_amount
-        FROM public.mv_family_outcomes o WHERE o.vehicle_id = ANY (v_ids);
+    v_ids := u.ids[u.pos + 1 : u.pos + p_batch];
+    v_batches := v_batches + 1; v_seen := v_seen + cardinality(v_ids);
 
-      -- platform rules first; every other axis is only asked of that platform's members
-      FOR r IN
-        SELECT d.id AS rule_id, g.id AS group_id, g.platform_id, g.axis, d.make, d.year_min, d.year_max,
-               ARRAY(SELECT jsonb_array_elements_text(coalesce(d.qualifiers -> 'families', '[]'::jsonb))) AS families,
-               d.qualifiers ->> 'name_pattern' AS name_pattern, d.qualifiers ->> 'name_require' AS name_require,
-               d.qualifiers ->> 'name_exclude' AS name_exclude
-          FROM public.vehicle_decode_rules d
-          JOIN public.model_groups g ON g.group_key = d.code
-         WHERE d.rule_key = 'model_group_member' AND d.superseded_at IS NULL AND d.make = u.brand
-           AND d.year_min IS NOT NULL AND d.year_max IS NOT NULL
-           AND (d.qualifiers ? 'families' OR d.qualifiers ? 'name_pattern')
-         ORDER BY (g.axis = 'platform') DESC, d.id
-      LOOP
-        INSERT INTO mg_hit
-        SELECT c.vehicle_id, r.platform_id, r.axis, r.group_id, r.rule_id, 'name+year'
-          FROM mg_cand c
-         WHERE c.brand = r.make AND c.year BETWEEN r.year_min AND r.year_max AND c.model_l IS NOT NULL
-           AND (c.family = ANY (r.families) OR (r.name_pattern IS NOT NULL AND c.model_l ~ r.name_pattern))
-           AND (r.name_require IS NULL OR c.model_l ~ r.name_require)
-           AND (r.name_exclude IS NULL OR c.model_l !~ r.name_exclude)
-           AND (r.axis = 'platform' OR EXISTS (SELECT 1 FROM mg_hit h WHERE h.vehicle_id = c.vehicle_id
-                                                  AND h.platform_id = r.platform_id AND h.axis = 'platform'));
-      END LOOP;
+    TRUNCATE mg_cand, mg_hit, mg_edge;
+    INSERT INTO mg_cand
+    SELECT o.vehicle_id, o.brand, o.family, lower(o.model), o.year, o.sold_amount
+      FROM public.mv_family_outcomes o WHERE o.vehicle_id = ANY (v_ids);
 
-      -- vehicle_nomenclature (per-vehicle facts, written by its own lane) decides series and body when it has them
+    -- platform rules first; every other axis is only asked of that platform's members.
+    -- A rule has years: a car with no year gets no edge.
+    FOR r IN
+      SELECT d.id AS rule_id, g.id AS group_id, g.platform_id, g.axis, d.make, d.year_min, d.year_max,
+             ARRAY(SELECT jsonb_array_elements_text(coalesce(d.qualifiers -> 'families', '[]'::jsonb))) AS families,
+             d.qualifiers ->> 'name_pattern' AS name_pattern, d.qualifiers ->> 'name_require' AS name_require,
+             d.qualifiers ->> 'name_exclude' AS name_exclude
+        FROM public.vehicle_decode_rules d
+        JOIN public.model_groups g ON g.group_key = d.code
+       WHERE d.rule_key = 'model_group_member' AND d.superseded_at IS NULL AND d.make = u.brand
+         AND d.year_min IS NOT NULL AND d.year_max IS NOT NULL
+         AND (d.qualifiers ? 'families' OR d.qualifiers ? 'name_pattern')
+       ORDER BY (g.axis = 'platform') DESC, d.id
+    LOOP
       INSERT INTO mg_hit
-      SELECT c.vehicle_id, g.platform_id, g.axis, g.id, d.id, 'nomenclature'
+      SELECT c.id, r.platform_id, r.axis, r.group_id, r.rule_id, 'name+year'
         FROM mg_cand c
-        JOIN public.vehicle_nomenclature n ON n.vehicle_id = c.vehicle_id
-        JOIN public.vehicle_decode_rules d ON d.rule_key = 'model_group_member' AND d.superseded_at IS NULL
-         AND d.make = c.brand AND c.year BETWEEN d.year_min AND d.year_max
-        JOIN public.model_groups g ON g.group_key = d.code AND g.axis IN ('series', 'body')
-       WHERE EXISTS (SELECT 1 FROM mg_hit h WHERE h.vehicle_id = c.vehicle_id AND h.platform_id = g.platform_id AND h.axis = 'platform')
-         AND ((g.axis = 'series' AND n.series IS NOT NULL
-               AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(d.qualifiers -> 'series', '[]'::jsonb)) x WHERE lower(x) = lower(btrim(n.series))))
-           OR (g.axis = 'body' AND n.body_designation IS NOT NULL
-               AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(d.qualifiers -> 'body', '[]'::jsonb)) x WHERE lower(x) = lower(btrim(n.body_designation)))));
-
-      -- one row per car, platform and axis: nomenclature hits replace name hits on the same axis
-      INSERT INTO mg_edge
-      SELECT h.vehicle_id, h.platform_id, h.axis, array_agg(DISTINCT h.group_id), array_agg(DISTINCT h.rule_id), min(h.evidence)
-        FROM mg_hit h
-       WHERE h.evidence = 'nomenclature'
-          OR NOT EXISTS (SELECT 1 FROM mg_hit n WHERE n.vehicle_id = h.vehicle_id AND n.platform_id = h.platform_id
-                            AND n.axis = h.axis AND n.evidence = 'nomenclature')
-       GROUP BY h.vehicle_id, h.platform_id, h.axis;
-
-      DELETE FROM public.model_group_members m
-       WHERE m.vehicle_id = ANY (v_ids)
-         AND NOT EXISTS (SELECT 1 FROM mg_edge e WHERE e.vehicle_id = m.vehicle_id AND e.platform_id = m.platform_id
-                            AND e.axis = m.axis AND cardinality(e.group_ids) = 1);
-      GET DIAGNOSTICS n = ROW_COUNT; v_deleted := v_deleted + n;
-      INSERT INTO public.model_group_members AS m (group_id, vehicle_id, platform_id, axis, rule_id, evidence, pass_no)
-      SELECT e.group_ids[1], e.vehicle_id, e.platform_id, e.axis, e.rule_ids[1], e.evidence, v_pass
-        FROM mg_edge e WHERE cardinality(e.group_ids) = 1
-      ON CONFLICT (vehicle_id, platform_id, axis) DO UPDATE
-        SET group_id = EXCLUDED.group_id, rule_id = EXCLUDED.rule_id, evidence = EXCLUDED.evidence, pass_no = EXCLUDED.pass_no,
-            resolved_at = CASE WHEN m.group_id = EXCLUDED.group_id AND m.rule_id = EXCLUDED.rule_id THEN m.resolved_at ELSE now() END;
-      GET DIAGNOSTICS n = ROW_COUNT; v_written := v_written + n;
-
-      DELETE FROM public.model_group_conflicts k
-       WHERE k.vehicle_id = ANY (v_ids)
-         AND NOT EXISTS (SELECT 1 FROM mg_edge e WHERE e.vehicle_id = k.vehicle_id AND e.platform_id = k.platform_id
-                            AND e.axis = k.axis AND cardinality(e.group_ids) > 1);
-      INSERT INTO public.model_group_conflicts AS k (vehicle_id, platform_id, axis, group_ids, rule_ids, pass_no)
-      SELECT e.vehicle_id, e.platform_id, e.axis, e.group_ids, e.rule_ids, v_pass FROM mg_edge e WHERE cardinality(e.group_ids) > 1
-      ON CONFLICT (vehicle_id, platform_id, axis) DO UPDATE
-        SET group_ids = EXCLUDED.group_ids, rule_ids = EXCLUDED.rule_ids, pass_no = EXCLUDED.pass_no, seen_at = now();
-      GET DIAGNOSTICS n = ROW_COUNT; v_conflicts := v_conflicts + n;
-
-      UPDATE public.model_group_market k
-         SET next_vehicles = k.next_vehicles + a.vehicles, next_sold = k.next_sold + a.sold, next_usd = k.next_usd + a.usd
-        FROM (SELECT e.group_ids[1] AS group_id, count(*) AS vehicles, count(*) FILTER (WHERE c.sold_amount > 0) AS sold,
-                     coalesce(sum(c.sold_amount) FILTER (WHERE c.sold_amount > 0), 0)::bigint AS usd
-                FROM mg_edge e JOIN mg_cand c ON c.vehicle_id = e.vehicle_id
-               WHERE cardinality(e.group_ids) = 1 GROUP BY 1) a
-       WHERE k.group_id = a.group_id;
-
-      UPDATE public.model_group_cursor
-         SET last_vehicle_id = v_ids[cardinality(v_ids)], vehicles = vehicles + cardinality(v_ids)
-       WHERE unit_no = u.unit_no;
+       WHERE c.brand = r.make AND c.year BETWEEN r.year_min AND r.year_max AND c.model_l IS NOT NULL
+         AND (c.family = ANY (r.families) OR (r.name_pattern IS NOT NULL AND c.model_l ~ r.name_pattern))
+         AND (r.name_require IS NULL OR c.model_l ~ r.name_require)
+         AND (r.name_exclude IS NULL OR c.model_l !~ r.name_exclude)
+         AND (r.axis = 'platform' OR EXISTS (SELECT 1 FROM mg_hit h WHERE h.id = c.id
+                                                AND h.platform_id = r.platform_id AND h.axis = 'platform'));
     END LOOP;
-  END LOOP units;
+
+    -- vehicle_nomenclature (per-vehicle facts, written by its own lane) decides series and body when it has them
+    INSERT INTO mg_hit
+    SELECT c.id, g.platform_id, g.axis, g.id, d.id, 'nomenclature'
+      FROM mg_cand c
+      JOIN public.vehicle_nomenclature n ON n.vehicle_id = c.id
+      JOIN public.vehicle_decode_rules d ON d.rule_key = 'model_group_member' AND d.superseded_at IS NULL
+       AND d.make = c.brand AND c.year BETWEEN d.year_min AND d.year_max
+      JOIN public.model_groups g ON g.group_key = d.code AND g.axis IN ('series', 'body')
+     WHERE EXISTS (SELECT 1 FROM mg_hit h WHERE h.id = c.id AND h.platform_id = g.platform_id AND h.axis = 'platform')
+       AND ((g.axis = 'series' AND n.series IS NOT NULL
+             AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(d.qualifiers -> 'series', '[]'::jsonb)) x WHERE lower(x) = lower(btrim(n.series))))
+         OR (g.axis = 'body' AND n.body_designation IS NOT NULL
+             AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(coalesce(d.qualifiers -> 'body', '[]'::jsonb)) x WHERE lower(x) = lower(btrim(n.body_designation)))));
+
+    -- one row per car, platform and axis: nomenclature hits replace name hits on the same axis.
+    -- fresh = this pass has not counted the car on this axis yet (a car can sit in two units if its family changed mid-pass)
+    INSERT INTO mg_edge
+    SELECT h.id, h.platform_id, h.axis, array_agg(DISTINCT h.group_id), array_agg(DISTINCT h.rule_id), min(h.evidence),
+           NOT EXISTS (SELECT 1 FROM public.model_group_members m WHERE m.vehicle_id = h.id AND m.platform_id = h.platform_id
+                          AND m.axis = h.axis AND m.pass_no = v_pass)
+      FROM mg_hit h
+     WHERE h.evidence = 'nomenclature'
+        OR NOT EXISTS (SELECT 1 FROM mg_hit n WHERE n.id = h.id AND n.platform_id = h.platform_id
+                          AND n.axis = h.axis AND n.evidence = 'nomenclature')
+     GROUP BY h.id, h.platform_id, h.axis;
+
+    DELETE FROM public.model_group_members m
+     WHERE m.vehicle_id = ANY (v_ids)
+       AND NOT EXISTS (SELECT 1 FROM mg_edge e WHERE e.id = m.vehicle_id AND e.platform_id = m.platform_id
+                          AND e.axis = m.axis AND cardinality(e.group_ids) = 1);
+    GET DIAGNOSTICS n = ROW_COUNT; v_deleted := v_deleted + n;
+    INSERT INTO public.model_group_members AS m (group_id, vehicle_id, platform_id, axis, rule_id, evidence, pass_no)
+    SELECT e.group_ids[1], e.id, e.platform_id, e.axis, e.rule_ids[1], e.evidence, v_pass
+      FROM mg_edge e WHERE cardinality(e.group_ids) = 1
+    ON CONFLICT (vehicle_id, platform_id, axis) DO UPDATE
+      SET group_id = EXCLUDED.group_id, rule_id = EXCLUDED.rule_id, evidence = EXCLUDED.evidence, pass_no = EXCLUDED.pass_no,
+          resolved_at = CASE WHEN m.group_id = EXCLUDED.group_id AND m.rule_id = EXCLUDED.rule_id THEN m.resolved_at ELSE now() END;
+    GET DIAGNOSTICS n = ROW_COUNT; v_written := v_written + n;
+
+    DELETE FROM public.model_group_conflicts k
+     WHERE k.vehicle_id = ANY (v_ids)
+       AND NOT EXISTS (SELECT 1 FROM mg_edge e WHERE e.id = k.vehicle_id AND e.platform_id = k.platform_id
+                          AND e.axis = k.axis AND cardinality(e.group_ids) > 1);
+    INSERT INTO public.model_group_conflicts AS k (vehicle_id, platform_id, axis, group_ids, rule_ids, pass_no)
+    SELECT e.id, e.platform_id, e.axis, e.group_ids, e.rule_ids, v_pass FROM mg_edge e WHERE cardinality(e.group_ids) > 1
+    ON CONFLICT (vehicle_id, platform_id, axis) DO UPDATE
+      SET group_ids = EXCLUDED.group_ids, rule_ids = EXCLUDED.rule_ids, pass_no = EXCLUDED.pass_no, seen_at = now();
+    GET DIAGNOSTICS n = ROW_COUNT; v_conflicts := v_conflicts + n;
+
+    UPDATE public.model_group_market k
+       SET next_vehicles = k.next_vehicles + a.vehicles, next_sold = k.next_sold + a.sold, next_usd = k.next_usd + a.usd
+      FROM (SELECT e.group_ids[1] AS group_id, count(*) AS vehicles, count(*) FILTER (WHERE c.sold_amount > 0) AS sold,
+                   coalesce(sum(c.sold_amount) FILTER (WHERE c.sold_amount > 0), 0)::bigint AS usd
+              FROM mg_edge e JOIN mg_cand c ON c.id = e.id
+             WHERE cardinality(e.group_ids) = 1 AND e.fresh GROUP BY 1) a
+     WHERE k.group_id = a.group_id;
+
+    SELECT count(*) INTO v_plat FROM mg_edge e WHERE e.axis = 'platform' AND cardinality(e.group_ids) = 1;
+    UPDATE public.model_group_cursor
+       SET pos = pos + cardinality(v_ids), vehicles = vehicles + (SELECT count(*) FROM mg_cand),
+           platform_edges = platform_edges + v_plat
+     WHERE unit_no = u.unit_no;
+  END LOOP;
 
   IF v_done THEN
     -- end of the pass: what it did not see goes (cars that left the outcomes or the rules' families), sums publish
@@ -497,8 +511,7 @@ BEGIN
     UPDATE public.model_group_market
        SET vehicles = next_vehicles, sold = next_sold, usd = next_usd, as_of = now(),
            next_vehicles = 0, next_sold = 0, next_usd = 0;
-    -- one closed row keeps the pass number and its start; the next pass starts p_pass_hours after it
-    DELETE FROM public.model_group_cursor c WHERE c.unit_no <> (SELECT min(unit_no) FROM public.model_group_cursor);
+    UPDATE public.model_group_cursor SET finalized_at = now();
   END IF;
 
   RETURN jsonb_build_object('pass', v_pass, 'units', v_units, 'batches', v_batches, 'vehicles', v_seen,
@@ -529,7 +542,7 @@ $function$;
 GRANT EXECUTE ON FUNCTION public.model_group_rows(text, text) TO anon, authenticated, service_role;
 
 -- No resolve in the migration: the job does it in pieces. Odd minutes, clear of the two-minute and quarter-hour jobs.
-SELECT cron.schedule('model-group-resolve', '9,23,39,53 * * * *',
+SELECT cron.schedule('model-group-resolve', '7,21,37,51 * * * *',
   $cmd$SET client_min_messages = error; SET statement_timeout = '30s'; SET lock_timeout = '5s'; SELECT public.model_group_resolve(300, 3000, 24) WHERE NOT public.auction_close_yield('model-group-resolve');$cmd$);
 
 UPDATE public.platform_config
@@ -538,3 +551,27 @@ UPDATE public.platform_config
    AND NOT (config_value -> 'jobs') ? 'model-group-resolve';
 
 COMMIT;
+
+-- the edges' and conflicts' key to vehicles, added with short lock waits: the constraint needs a brief lock on vehicles
+-- that any open write on it holds off, and a long wait here would queue every other writer behind this statement.
+-- Both tables are empty here, so VALIDATE reads nothing.
+DO $fk$
+DECLARE i integer; t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['model_group_members', 'model_group_conflicts'] LOOP
+    CONTINUE WHEN EXISTS (SELECT 1 FROM pg_constraint WHERE conname = t || '_vehicle_id_fkey');
+    FOR i IN 1..40 LOOP
+      BEGIN
+        PERFORM set_config('lock_timeout', '2s', true);
+        EXECUTE format('ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY (vehicle_id) REFERENCES public.vehicles (id) ON DELETE CASCADE NOT VALID',
+                       t, t || '_vehicle_id_fkey');
+        EXIT;
+      EXCEPTION WHEN lock_not_available THEN
+        IF i = 40 THEN RAISE EXCEPTION '%: vehicles stayed locked for 40 attempts; the foreign key is not added', t; END IF;
+        PERFORM pg_sleep(2);
+      END;
+    END LOOP;
+  END LOOP;
+END $fk$;
+ALTER TABLE public.model_group_members VALIDATE CONSTRAINT model_group_members_vehicle_id_fkey;
+ALTER TABLE public.model_group_conflicts VALIDATE CONSTRAINT model_group_conflicts_vehicle_id_fkey;
