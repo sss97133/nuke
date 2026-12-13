@@ -3,7 +3,7 @@
 // table a fact came from; the shape (kit/types.ts) is the contract, and the read's own contract
 // (supabase/sql/test_vehicle_profile_read.sql) proves the values. Two things happen on this side of
 // the wire, both presentation: the title's identity tokens (display hygiene over the raw identity
-// columns the read ships) and the rule that a live auction's banner owns the headline price.
+// columns the read ships) and the headline price (calendar day and live banner precedence).
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
@@ -60,6 +60,18 @@ function listingFrom(read: ProfileRead, listing?: ListingDisplayContext): Listin
   };
 }
 
+// vehicle_profile_read runs in UTC. For completed bids and sales the price
+// reader serializes bid_on / sold_on as UTC midnight. Keep its exact clock
+// and distinguish the event day before displayPriceLabel renames High bid.
+// An ask, live bid or real observation remains in the viewer’s timezone.
+function withPriceDay({ price, priceLabel }: Pick<MastheadRead, 'price' | 'priceLabel'>): Masthead['price'] {
+  if (!price?.observed_at) return price ?? null;
+  const kind = price.source.method;
+  if (!((kind === 'bid' && priceLabel === 'High bid') || (kind === 'sold' && priceLabel === 'Last recorded sale'))) return price;
+  const on = /^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.0+)?(?:Z|\+00:00))?$/.exec(price.observed_at)?.[1];
+  return on ? { ...price, priceEvent: { kind, on } } : price;
+}
+
 /** The read's document as the kit renders it. */
 export function profileDocumentFrom(read: ProfileRead, priceOwnedByLiveStack: boolean, listing?: ListingDisplayContext): ProfileDocument {
   const context = listingFrom(read, listing);
@@ -83,7 +95,7 @@ export function profileDocumentFrom(read: ProfileRead, priceOwnedByLiveStack: bo
         identity: { primary: tokens.primary, differentiators },
         model: tokens.primary.find(t => t.kind === 'model')?.value ?? rest.model ?? null,
         transmissionModel: identity_source.transmission_model?.trim() || null,
-        price: priceOwnedByLiveStack ? null : rest.price ?? null,
+        price: priceOwnedByLiveStack ? null : withPriceDay(rest),
         priceLabel: priceOwnedByLiveStack ? null : displayPriceLabel(rest.priceLabel ?? null, context) ?? null,
       };
     }),

@@ -69,6 +69,7 @@ function MakeSales({ userId, families, selected, select }: {
         const quote = comparisonFor(sales.data ?? [], f.id);
         const name = quote?.family ?? f.name;
         const params = new URLSearchParams({ tab: 'market', make: brand, family: f.id, family_name: name, family_view: 'sales' });
+        const listings = new URLSearchParams({ tab: 'market', collection: 'listings', make: brand, family: f.id, family_name: name, window: '72' });
         const key = brand + ':' + f.id;
         const open = selected === key;
         return (
@@ -97,7 +98,10 @@ function MakeSales({ userId, families, selected, select }: {
                 Adjusted price <ChevronDown size={16} aria-hidden />
               </button>
               <Link prefetch="intent" to={'/?' + params} aria-label={`Sales and pace for ${brand} ${name}`}>
-                Sales &amp; pace <ChevronRight size={16} aria-hidden />
+                <span>Sales<span className="fm-pace"> &amp; pace</span></span> <ChevronRight size={16} aria-hidden />
+              </Link>
+              <Link className="fm-asks" to={'/?' + listings} aria-label={`Classifieds for ${brand} ${name}`}>
+                Classifieds <ChevronRight size={16} aria-hidden />
               </Link>
             </div>
             {open && <FavoritePrice family={f} userId={userId} />}

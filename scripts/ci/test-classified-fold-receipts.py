@@ -55,6 +55,108 @@ def check(label, result):
     print("PASS", label)
 
 
+def fair_turns(run, sql, command):
+    up = "supabase/migrations/20261213071715_classified_fold_fair_turns.sql"
+    down = "supabase/rollbacks/20261213071715_classified_fold_fair_turns_down.sql"
+    stage = "'public.classified_asks_live_refold_stage(boolean)'::regprocedure"
+    definition = "select pg_get_functiondef(" + stage + ")"
+    metadata = "select oid,proacl,prosecdef,provolatile,proconfig from pg_proc where oid=" + stage
+    old, attrs = sql(definition), sql(metadata)
+    # Five ordered, overdue sources. Reset only clocks in this disposable database.
+    backlog = """update classified_ask_sources set measured_at=now();
+        with due as (select source_platform, row_number() over(order by source_platform) i
+          from classified_ask_sources where admitted order by source_platform limit 5)
+        update classified_ask_sources s set measured_at=now()-interval '2 days'+i*interval '1 minute'
+          from due where due.source_platform=s.source_platform;
+        update platform_config set config_value=config_value||jsonb_build_object(
+          'cursor_at',now()-interval '90 days') where config_key='classified_asks_live_fold_state'"""
+    due = """select source_platform from classified_ask_sources
+        where admitted and (measured_at is null or measured_at<now()-interval '1 day')
+        order by measured_at nulls first,source_platform"""
+    cursor = "select config_value->>'cursor_at'" + STATE
+    sql(backlog)
+    runs, start = int(sql(RUNS)), sql(cursor)
+    for _ in range(5):
+        sql(command)
+    check("original five measurements starve replay despite publication", sql(due) == ""
+          and int(sql(RUNS)) == runs and sql(cursor) == start and sql(AGREEMENT) == "t")
+
+    sql("update cron.job set schedule='3-59/10 * * * *' where jobname='classified-asks-live-fold'")
+    run("-f", up, error="Check classified phase")
+    sql("update cron.job set schedule='7-59/10 * * * *' where jobname='classified-asks-live-fold'")
+    run("-f", up, "-f", up)
+    real = sql(definition)
+    check("same private stage, job and privileges", sql(metadata) == attrs and sql(JOB) == command)
+    sql(command)
+    check("actual clock, nothing due always folds", int(sql(RUNS)) == runs+1 and sql(AGREEMENT) == "t")
+
+    # Substitute only the slot instant in this disposable copy. The real job,
+    # transaction timestamps, evidence cutoffs and shared budget stay intact.
+    def at(hhmm):
+        stamp = "timestamptz '2026-12-13 " + hhmm + ":01+00'"
+        sql(real.replace("statement_timestamp()", stamp))
+
+    sql(backlog)
+    order = sql(due).splitlines()
+    runs, start, saved = int(sql(RUNS)), sql(cursor), sql(SAVED)
+    at("07:07")
+    sql("""create trigger slow_measure after update of measured_at on classified_ask_sources
+        for each statement execute function pause_test('1')""")
+    scaled = command.replace("'50s'", "'300ms'").replace("'50 seconds'", "'300 milliseconds'")
+    sql(scaled, "canceling statement due to statement timeout")
+    check("failed measurement keeps all five due and both clocks", len(order) == 5
+          and sql(due).splitlines() == order and sql(cursor) == start and sql(SAVED) == saved)
+    # Keep the failing trigger in place on the next reserved turn.
+    at("07:17")
+    sql(scaled)
+    sql("drop trigger slow_measure on classified_ask_sources")
+    check("next slot replays past failed measurement", int(sql(RUNS)) == runs+1
+          and sql(cursor) != start and sql(due).splitlines() == order and sql(AGREEMENT) == "t")
+
+    # A late population failure must not undo the measurement or force a retry.
+    sql("""create trigger fault after update on classified_ask_board_population
+        for each row execute function fault()""")
+    at("07:27")
+    saved, start = sql(SAVED), sql(cursor)
+    sql(command, "population fault")
+    check("measurement survives publication failure without claiming replay",
+          sql(due).splitlines() == order[1:] and sql(cursor) == start and sql(SAVED) == saved
+          and int(sql(RUNS)) == runs+1 and sql(BOARD) == "t")
+    sql("drop trigger fault on classified_ask_board_population")
+    for i, hhmm in enumerate(("07:37", "07:47", "07:57", "08:07", "08:17", "08:27", "08:37", "08:47")):
+        at(hhmm)
+        sql(command)
+        check(hhmm + " UTC fair replay, oldest first, six windows",
+              int(sql(RUNS)) == runs+2+i//2 and sql(due).splitlines() == order[1+(i+1)//2:]
+              and sql(AGREEMENT) == "t")
+    # Conversely a lost replay cannot prevent the next daily input.
+    at("08:57")
+    sql("""update classified_ask_sources set measured_at=null where source_platform='craigslist';
+        create trigger slow_expiry after delete on classified_asks_live
+          for each statement execute function pause_test('1')""")
+    runs, start, saved = sql(RUNS), sql(cursor), sql(SAVED)
+    sql(scaled, "canceling statement due to statement timeout")
+    check("replay timeout preserves clocks and outstanding lifetime", sql(RUNS) == runs
+          and sql(cursor) == start and sql(SAVED) == saved and sql(due) == "craigslist")
+    at("09:07")
+    sql(scaled)
+    sql("drop trigger slow_expiry on classified_asks_live")
+    check("measurement still gets its turn after failed replay", sql(due) == ""
+          and sql(RUNS) == runs and sql(cursor) == start and sql(AGREEMENT) == "t")
+    at("09:17")
+    sql("update classified_ask_sources set measured_at=null where source_platform='craigslist'")
+    check("direct caller still measures on a reserved slot", sql(
+        "select classified_asks_live_refold()->'measured'->>'platform'") == "craigslist"
+        and sql(AGREEMENT) == "t")
+    run("-f", down, error="Classified stage drifted")
+    sql(real)
+    snapshot = sql("select config_value::text"+STATE), sql(SAVED)
+    run("-f", down, "-f", down)
+    check("fair rollback preserves state and restores exact stage", sql(definition) == old
+          and sql(metadata) == attrs and sql(JOB) == command
+          and snapshot == (sql("select config_value::text"+STATE), sql(SAVED)))
+
+
 def tests(env, ci_service=False):
     client = ["psql" if ci_service else PG / "psql", "-XAtq", "-v", "ON_ERROR_STOP=1"]
 
@@ -194,6 +296,7 @@ def tests(env, ci_service=False):
     check("intervening fold wins, earlier clock cannot overwrite it",
           proc.returncode != 0 and "superseded before population" in err
           and sql(SAVED) == saved and sql(AGREEMENT) == "t")
+    fair_turns(run, sql, command)
     sql("""update platform_config set config_value=config_value||'{"enabled":false}'::jsonb
         where config_key='classified_asks_live_fold'""")
     snapshot = sql("select config_value::text"+STATE), sql(SAVED)

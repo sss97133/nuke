@@ -105,8 +105,8 @@ export const ORDER_BOOK_STACK: StackDefinition = {
     },
     {
       id: 'outcome', name: 'Outcome', state: 'reader',
-      holds: 'The hammer: the result joined back to the lot by key and clock.',
-      reader: 'auction_events outcome and winning bid for this lot, as of its last source read',
+      holds: 'The auction close and any separately reported sale for the same listing.',
+      reader: 'Auction record, with a matching BaT listing snapshot or catalog result when available',
       missing: null,
     },
   ],

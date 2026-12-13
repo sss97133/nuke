@@ -3,7 +3,7 @@ import { supabase } from '../../../lib/supabase';
 import { isEndedBatBid } from '../auctionEvidenceDisplay';
 import type { PriceFacts } from './useVehiclePriceFacts';
 
-// Optional, only for the dossier. A missing reader or failed refresh leaves
+// Shared by the dossier and headline for one price read. A missing reader or failed refresh leaves
 // the typed price visible without reusing a previous currency.
 export function useEndedBidCurrency(vehicleId: string | undefined, fact: PriceFacts | null, priceReadAt: number) {
   const enabled = !!vehicleId && vehicleId === fact?.vehicle_id && isEndedBatBid(fact);
@@ -17,7 +17,8 @@ export function useEndedBidCurrency(vehicleId: string | undefined, fact: PriceFa
     },
     retry: false,
     gcTime: 0,
-    staleTime: 0,
+    // Match useVehiclePriceFacts. A refreshed priceReadAt always starts a new read.
+    staleTime: 60_000,
   });
   return enabled && query.isSuccess && !query.isFetching && !query.isPlaceholderData ? query.data : null;
 }

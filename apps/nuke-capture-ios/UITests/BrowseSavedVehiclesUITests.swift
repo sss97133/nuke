@@ -51,8 +51,11 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
         let vehicle = app.buttons["saved.vehicle.00000000-0000-4000-8000-00000000c001"]
         XCTAssertTrue(vehicle.waitForExistence(timeout: 10))
         XCTAssertTrue(vehicle.label.contains("Fixture Coupe"))
+        XCTAssertTrue(waitForHittable(vehicle, timeout: 10))
         vehicle.press(forDuration: 1.2)
-        app.buttons["Remove from saved vehicles"].tap()
+        let remove = app.buttons["Remove from saved vehicles"]
+        XCTAssertTrue(waitForHittable(remove, timeout: 10))
+        remove.tap()
         XCTAssertTrue(app.staticTexts["No saved vehicles"].waitForExistence(timeout: 10))
         XCTAssertFalse(vehicle.exists)
         app.navigationBars["Saved vehicles"].buttons.element(boundBy: 0).tap()

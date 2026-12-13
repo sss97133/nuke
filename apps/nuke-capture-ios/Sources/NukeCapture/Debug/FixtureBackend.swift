@@ -1250,6 +1250,12 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func startLoading() {
+        if FixtureBackend.scenario == "source-inspection",
+           ProcessInfo.processInfo.environment["NUKE_FIXTURE_SESSION_PORTRAIT"] == "1",
+           request.url == FixtureBackend.baseURL.appendingPathComponent("photo.png") {
+            deliver(status: 200, data: CardImprintFixtures.artBytes, contentType: "image/png")
+            return
+        }
         if FixtureBackend.scenario == "research-photo", request.url == ResearchPhotoFixtures.assetURL {
             deliver(status: 200, data: ResearchPhotoFixtures.png, contentType: "image/png")
             return

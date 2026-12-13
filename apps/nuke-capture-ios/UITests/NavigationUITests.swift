@@ -191,6 +191,8 @@ final class NavigationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
         app.launchEnvironment["NUKE_FIXTURE_SCENARIO"] = "source-inspection"
+        // A decoded portrait extends beyond its clipped grid cell.
+        app.launchEnvironment["NUKE_FIXTURE_SESSION_PORTRAIT"] = "1"
         app.launch()
         let garage = app.tabBars.buttons["Garage"].firstMatch
         XCTAssertTrue(garage.waitForExistence(timeout: 12)); garage.tap()
@@ -200,10 +202,20 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(day.waitForExistence(timeout: 10)); day.tap()
         let inspect = app.buttons["session.source.inspect.00000000-0000-4000-8000-00000000e001"]
         XCTAssertTrue(inspect.waitForExistence(timeout: 10)); inspect.tap()
+        XCTAssertTrue(app.navigationBars["Source photo"].waitForExistence(timeout: 5))
+        let portrait = XCTAttachment(screenshot: app.screenshot())
+        portrait.name = "inspected-session-portrait"
+        portrait.lifetime = .keepAlways
+        add(portrait)
+        app.swipeUp()
         XCTAssertTrue(app.staticTexts["This reading remains unresolved."].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Retained interpretations · this read does not establish identity"].exists)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "session-source-inspection"; shot.lifetime = .keepAlways; add(shot)
         app.navigationBars.buttons["Which vehicle?"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["0 selected · 1 shown of 1 session photos"].waitForExistence(timeout: 5))
+        app.buttons["Select displayed"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["1 selected · 1 shown of 1 session photos"].waitForExistence(timeout: 5))
+        app.buttons["Clear selection"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["0 selected · 1 shown of 1 session photos"].waitForExistence(timeout: 5))
         let log = app.descendants(matching: .any)["fixture.writes"]
         XCTAssertTrue(log.waitForExistence(timeout: 5))
