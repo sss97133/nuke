@@ -94,7 +94,11 @@ final class BrowseDiscussionUITests: XCTestCase {
         app.segmentedControls.buttons["Nuke"].tap()
         XCTAssertTrue(app.staticTexts["No Nuke comments yet."].waitForExistence(timeout: 10))
         let field = app.textFields["discussion-composer"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText("My fixture thought")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        field.typeText("My fixture thought")
         app.buttons["Post Nuke comment"].tap()
         XCTAssertTrue(app.staticTexts["Nuke didn't accept that comment. Your draft is still here."].waitForExistence(timeout: 10))
         XCTAssertEqual(field.value as? String, "My fixture thought")

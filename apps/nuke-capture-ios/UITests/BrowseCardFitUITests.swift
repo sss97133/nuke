@@ -34,7 +34,9 @@ final class BrowseCardFitUITests: XCTestCase {
         let search = app.buttons["Search"].firstMatch
         let density = app.buttons["browse-density"].firstMatch
         XCTAssertTrue(search.isHittable && density.isHittable)
-        for (left, right) in [(search.frame, density.frame), (density.frame, tune.frame)] {
+        // Toolbar placement order varies by OS. Measure adjacent controls in screen order.
+        let frames = [search.frame, density.frame, tune.frame].sorted { $0.minX < $1.minX }
+        for (left, right) in zip(frames, frames.dropFirst()) {
             XCTAssertEqual(left.midY, right.midY, accuracy: 1)
             XCTAssertLessThanOrEqual(left.maxX, right.minX)
             XCTAssertLessThan(right.midX - left.midX, 80)
