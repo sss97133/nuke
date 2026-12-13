@@ -2,7 +2,7 @@
 //   node --test scripts/ci/merge-train.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { definedObjects, plainIndexes, isMergeFromMain, lockHeld } from './merge-train.mjs';
+import { definedObjects, plainIndexes, isMergeFromMain, lockHeld, pickLoggedOut } from './merge-train.mjs';
 
 test('functions, views, policies and triggers are named the same way across files', () => {
   const sql = `-- create function public.ignored()
@@ -63,4 +63,17 @@ test('a lock holds only while its tick is alive and young', () => {
   assert.equal(lockHeld(`${now - 50 * 60e3}`, now, () => false).held, false);
   assert.equal(lockHeld(`${now - 60e3}`, now, () => false).held, true);
   assert.equal(lockHeld('garbage', now).held, false);
+});
+
+test('a live check run that replaced the one the train dispatched still answers', () => {
+  // 2026-12-13 after #4726: the dispatched run was cancelled by the next deploy's run, which passed.
+  const runs = [
+    { databaseId: 49060266070, status: 'completed', conclusion: 'success', createdAt: '2026-12-13T03:11:50Z' },
+    { databaseId: 49059839888, status: 'completed', conclusion: 'cancelled', createdAt: '2026-12-13T03:06:53Z' },
+    { databaseId: 49059655989, status: 'completed', conclusion: 'failure', createdAt: '2026-12-13T03:04:50Z' },
+  ];
+  assert.equal(pickLoggedOut(runs, '2026-12-13T03:06:52Z').databaseId, 49060266070);
+  assert.equal(pickLoggedOut(runs, '2026-12-13T03:04:00Z').conclusion, 'failure');
+  assert.equal(pickLoggedOut([{ ...runs[0], status: 'queued', conclusion: '' }], '2026-12-13T03:06:52Z').status, 'queued');
+  assert.equal(pickLoggedOut(runs.slice(1, 2), '2026-12-13T03:06:52Z'), null);
 });
