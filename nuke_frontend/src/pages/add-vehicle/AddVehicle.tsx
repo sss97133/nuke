@@ -80,6 +80,28 @@ interface AddVehicleProps {
   onSuccess?: (vehicleId: string) => void;
 }
 
+interface SavedVehiclePhotos {
+  ownerId: string;
+  vehicleId: string;
+  vehicleName: string;
+  files: File[];
+  busy: boolean;
+}
+
+// A rejected handoff has no durable receipt. Keep the originals in this tab
+// across form remounts and login changes, never in the shared form autosave.
+const savedPhotos = new Map<string, SavedVehiclePhotos>();
+const photoListeners = new Set<() => void>();
+function subscribeToPhotos(listener: () => void) {
+  photoListeners.add(listener);
+  return () => { photoListeners.delete(listener); };
+}
+function setSavedPhotos(ownerId: string, selection?: SavedVehiclePhotos) {
+  if (selection) savedPhotos.set(ownerId, selection);
+  else savedPhotos.delete(ownerId);
+  photoListeners.forEach(listener => listener());
+}
+
 const AddVehicle: React.FC<AddVehicleProps> = props => {
   // File selections belong to the account that opened this form.
   const { user } = useAuth();
@@ -114,6 +136,15 @@ const AccountAddVehicle: React.FC<AddVehicleProps> = ({
   const [showPreview, setShowPreview] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const submitLock = useRef(false);
+  const pending = React.useSyncExternalStore(subscribeToPhotos,
+    () => user?.id ? savedPhotos.get(user.id) : undefined, () => undefined);
+  useEffect(() => {
+    if (!pending) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [pending]);
   const [autoFilledFields, setAutoFilledFields] = useState<string[]>([]);
   const [lastScrapedData, setLastScrapedData] = useState<any | null>(null);
   const [emailDraft, setEmailDraft] = useState<{ subject: string; body: string } | null>(null);
@@ -140,6 +171,19 @@ const AccountAddVehicle: React.FC<AddVehicleProps> = ({
   const [uploadStatus, setUploadStatus] = useState<ImageUploadStatus>({});
   const [uploadingImages, setUploadingImages] = useState(false);
   const [extractedImages, setExtractedImages] = useState<File[]>([]);
+  const [verifiedOriginals, setVerifiedOriginals] = useState<File[]>();
+  useEffect(() => {
+    // The selecting form already has these files. After remounting, a cached
+    // user ID alone cannot unlock filenames or downloads from an earlier login.
+    if (!pending || pending.busy || pending.files === extractedImages) return;
+    let active = true;
+    void supabase.auth.getUser().then(({ data, error }) => {
+      if (active && !error && data.user?.id === pending.ownerId && !data.user.is_anonymous) {
+        setVerifiedOriginals(pending.files);
+      }
+    }).catch(() => { /* Keep originals hidden until verification succeeds. */ });
+    return () => { active = false; };
+  }, [pending, extractedImages]);
   const [imageMetadata, setImageMetadata] = useState<Map<string, ImageMetadata>>(new Map());
   const [extracting, setExtracting] = useState(false);
   const [extractProgress, setExtractProgress] = useState<{current: number, total: number} | null>(null);
@@ -924,14 +968,14 @@ Redirecting to vehicle profile...`);
 
   // Watch for import_url changes
   React.useEffect(() => {
-    if (formData.import_url) {
+    if (!pending && formData.import_url) {
       // Debounce URL scraping
       const timeoutId = setTimeout(() => {
         handleUrlScraping(formData.import_url!);
       }, 1000);
       return () => clearTimeout(timeoutId);
     }
-  }, [formData.import_url, handleUrlScraping]);
+  }, [pending, formData.import_url, handleUrlScraping]);
 
   // VIN live dedup: check DB when user types a full VIN
   React.useEffect(() => {
@@ -960,13 +1004,44 @@ Redirecting to vehicle profile...`);
     setShowPreview(true);
   };
 
+  const finishVehicle = (vehicleId: string) => {
+    if (!formActive.current) return;
+    try {
+      clearAutosave();
+    } catch {
+      // Storage may be disabled. Never retry a confirmed write to clear a draft.
+      window.alert('Vehicle saved. This browser could not clear the form draft.');
+    }
+    onSuccess?.(vehicleId);
+    if (mode === 'modal' && onClose) onClose();
+    else navigate(`/vehicle/${vehicleId}`);
+  };
+
+  const queueSavedPhotos = async (selection: SavedVehiclePhotos) => {
+    const { ownerId, vehicleId, vehicleName, files } = selection;
+    if (savedPhotos.get(ownerId)?.busy) return;
+    setSavedPhotos(ownerId, { ...selection, busy: true });
+    let accepted = false;
+    try {
+      accepted = await uploadQueue.addFiles(vehicleId, vehicleName, files, ownerId);
+    } catch {
+      // An interrupted call gives no confirmation that the files were saved.
+    }
+    if (!accepted) {
+      setSavedPhotos(ownerId, { ...selection, busy: false });
+      return;
+    }
+    setSavedPhotos(ownerId);
+    finishVehicle(vehicleId);
+  };
+
   // Handle final submission after preview
   const handleSubmit = async () => {
-
     if (!user) {
       setSubmitError('You must be logged in to add a vehicle');
       return;
     }
+    if (submitLock.current || savedPhotos.has(user.id)) return;
 
     // Final VIN dedup guard before creating
     if (vinMatchedVehicle) {
@@ -976,7 +1051,9 @@ Redirecting to vehicle profile...`);
       return;
     }
 
+    let saved: SavedVehiclePhotos | undefined;
     try {
+      submitLock.current = true;
       setSubmitting(true);
       setSubmitError(null);
 
@@ -1101,7 +1178,7 @@ Redirecting to vehicle profile...`);
         enrich: true,
       });
 
-      if (ingestResult.status === 'error') {
+      if (ingestResult.status === 'error' || ingestResult.status === 'rejected') {
         throw new Error(ingestResult.error || 'Failed to create vehicle');
       }
 
@@ -1109,11 +1186,22 @@ Redirecting to vehicle profile...`);
       if (!vehicleId) {
         throw new Error('Failed to create vehicle - no vehicle_id returned');
       }
+      if (extractedImages.length) {
+        saved = { ownerId: user.id, vehicleId, vehicleName: 'Vehicle', files: extractedImages, busy: false };
+        if (!formActive.current) {
+          setSavedPhotos(user.id, saved);
+          return;
+        }
+      }
 
       // Fetch the created vehicle record for downstream use (as the caller may see it; a
       // select('*') on vehicles is not granted)
       const { data: vehicle } = await supabase.rpc('vehicle_row_read', { p_vehicle_id: vehicleId });
 
+      if (saved && !formActive.current) {
+        setSavedPhotos(user.id, saved);
+        return;
+      }
 
       if (vehicle) {
         
@@ -1273,32 +1361,25 @@ Redirecting to vehicle profile...`);
           }
         }
         
-        // A submitted upload can outlive this form. Only the original account can queue it.
-        if (extractedImages.length > 0) {
-          const vehicleName = `${vehicle.year || ''} ${vehicle.make || ''} ${vehicle.model || ''}`.trim() || 'Vehicle';
-          await uploadQueue.addFiles(vehicleId, vehicleName, extractedImages, user.id);
-        }
-        if (!formActive.current) return;
-        
-        // Clear autosave data
-        clearAutosave();
-
-        // Call success callback (for modal mode)
-        if (onSuccess) {
-          onSuccess(vehicleId);
-        }
-
-        // Close modal or navigate
-        if (mode === 'modal' && onClose) {
-          onClose();
+        if (saved) {
+          saved.vehicleName = `${vehicle.year || ''} ${vehicle.make || ''} ${vehicle.model || ''}`.trim() || 'Vehicle';
+          const selection = saved;
+          saved = undefined;
+          await queueSavedPhotos(selection);
         } else {
-          // Navigate immediately - uploads continue in background
-          navigate(`/vehicle/${vehicleId}`);
+          finishVehicle(vehicleId);
         }
       } else {
         throw new Error('Failed to create vehicle - no data returned');
       }
     } catch (error: any) {
+      // The primary write has already returned an ID. A later read or write
+      // failure must not send the person back through vehicle creation.
+      if (saved) {
+        setSavedPhotos(saved.ownerId, saved);
+        return;
+      }
+      submitLock.current = false;
       console.error('Error creating vehicle:', error);
       setSubmitError(error.message || 'Failed to create vehicle. Please try again.');
     } finally {
@@ -1546,7 +1627,41 @@ Redirecting to vehicle profile...`);
   }
 
   // Main form content
-  const formContent = (
+  const canAccessOriginals = pending && (pending.files === extractedImages || pending.files === verifiedOriginals);
+  const formContent = pending ? (
+    <div className="container">
+      <div className="card">
+        <div className="card-header"><h2>Vehicle saved</h2></div>
+        <div className="card-body">
+          {pending.busy ? <p role="status">Queuing photos for the saved vehicle…</p> : (
+            <div role="alert">
+              <p>We couldn’t confirm that {pending.files.length === 1 ? '1 photo was' : `${pending.files.length} photos were`} queued.</p>
+              <p>Keep this tab open. Reconnect with this account and retry just the photos. Closing or reloading this tab loses this selection.</p>
+            </div>
+          )}
+          <button type="button" className="button button-primary" disabled={pending.busy}
+            onClick={() => void queueSavedPhotos(pending)}>Retry photos only</button>
+          {canAccessOriginals && <details>
+            <summary>Save the originals to your device</summary>
+            {pending.files.map((file, index) => (
+              <button type="button" className="button" key={index} onClick={() => {
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(file);
+                link.download = file.name;
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+              }}>Save {index + 1}. {file.name}</button>
+            ))}
+          </details>}
+          <button type="button" className="button button-secondary" disabled={pending.busy || !canAccessOriginals} onClick={() => {
+            if (!window.confirm('Finish without retrying these photos? Save any originals you need first. This removes the selection from this tab.')) return;
+            setSavedPhotos(pending.ownerId);
+            finishVehicle(pending.vehicleId);
+          }}>Finish without retrying photos</button>
+        </div>
+      </div>
+    </div>
+  ) : (
     <>
       {/* Verification Progress Bar */}
       <div style={{
@@ -2159,7 +2274,7 @@ Redirecting to vehicle profile...`);
                 >
                   {submitting 
                     ? (extractedImages.length > 0 
-                        ? `Creating Vehicle (${extractedImages.length} images will upload in background)...` 
+                        ? `Saving vehicle before queuing ${extractedImages.length} photos…`
                         : 'Creating Vehicle...'
                       )
                     : '✓ Confirm & Create Vehicle'}
