@@ -263,7 +263,10 @@ private struct VehiclePickerSheet: View {
                                 CachedAsyncImage(url: NukeImage.thumb(photo.image_url, width: 240), maxPixel: 480, cache: review.previews) { image in
                                     image.resizable().scaledToFill()
                                 } placeholder: { Rectangle().fill(Color(.secondarySystemFill)) }
-                                .frame(height: 90).frame(maxWidth: .infinity).clipped()
+                                // Accept the grid width even for a wide source. Clipping alone
+                                // leaves a portrait's selection hit area over Inspect source.
+                                .frame(height: 90).frame(minWidth: 0, maxWidth: .infinity).clipped()
+                                .contentShape(Rectangle())
                                 .overlay(alignment: .topTrailing) {
                                     Image(systemName: selectedIDs.contains(photo.id) ? "checkmark.circle.fill" : "circle")
                                         .foregroundStyle(.white).shadow(radius: 2).padding(5)
@@ -290,7 +293,9 @@ private struct VehiclePickerSheet: View {
                             Button("Select displayed") { selectedIDs.formUnion(reviewPhotos.map(\.id)) }
                             Spacer()
                             Button("Clear selection") { selectedIDs.removeAll() }
-                        }.font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.caption)
                     }
                     if let photoError {
                         Text(photoError).font(.caption).foregroundStyle(.secondary)
