@@ -42,7 +42,11 @@ echo "${{1##*/}}" >> "$LOG"
             exe.write_text("""#!/bin/bash
 echo "${0##*/}" >> "$LOG"
 if [[ "${0##*/}" == "node" && "$SUSPEND" == 1 ]]; then exec sleep 15; fi
-if [[ "${0##*/}" == "duckdb" && "$FAIL_SQL" == 1 ]]; then exit 12; fi
+if [[ "${0##*/}" == "duckdb" ]]; then
+    # Match the CLI's read of the complete query before returning a status.
+    if [[ "$*" != *" -c "* ]]; then cat >/dev/null; fi
+    if [[ "$FAIL_SQL" == 1 ]]; then exit 12; fi
+fi
 """)
             exe.chmod(0o755)
         self.command = ["/bin/bash", str(SCRIPT)]
