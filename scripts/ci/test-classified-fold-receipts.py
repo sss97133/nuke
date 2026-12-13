@@ -237,6 +237,21 @@ def find_checks(run, sql):
     sql(sample)
     both = board("true,true")
     check("exact capture on both filters", sql(both) == "1|1|private seller")
+    proof = """set role anon; select
+        (b#>>'{rows,0,low_ask_until}')::timestamptz=(b#>>'{rows,0,live_until}')::timestamptz,
+        b#>'{rows,0,low_ask_until}'=classified_ask_board_scoped('Dodge',p_hours=>168)#>'{rows,0,low_ask_until}'
+        from (select classified_ask_finds(true,true,p_hours=>168) b)s"""
+    check("every reader expires the same offer", sql(proof) == "t|t")
+    check("sales evidence can expire before an offer", sql("""begin;
+        update classified_asks_live set card=jsonb_set(card,'{position,sold,as_of}',to_jsonb(now()-interval '167 hours'))
+         where vehicle_id in (select vehicle_id from vehicle_card_claims);
+        set role anon; select (classified_ask_board_scoped('Dodge',p_hours=>168)#>>'{rows,0,low_ask_until}')::timestamptz
+         =now()+interval '1 hour';rollback""") == "t")
+    check("the unscreened page cannot carry an old verdict", sql("""begin;
+        update classified_asks_live set card=card||jsonb_build_object('price_kind','bid','low_ask_until',now()+interval '1 day')
+         where vehicle_id in (select vehicle_id from vehicle_card_claims);
+        set role anon; select classified_ask_board_scoped('Dodge',p_hours=>168)#>>'{rows,0,low_ask_until}' is null;
+        rollback""") == "t")
     check("model and paging happen after selection",
           sql(board("true,true,p_make=>'Ford'")) == "0|0|" and
           sql(board("true,true,p_make=>'Dodge',p_offset=>1")) == "1|0|")
