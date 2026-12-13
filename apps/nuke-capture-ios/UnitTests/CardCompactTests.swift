@@ -146,4 +146,16 @@ final class CardCompactTests: XCTestCase {
             XCTAssertLessThanOrEqual(fitted(fit.stack), fit.room, frame.rawValue)
         }
     }
+
+    /// The graded slab in a two-across cell: its label prints the state, the venue's mark, the price and the grade
+    /// box, and leaves the certificate and the specs to the full card (GradedFrame's compact label).
+    func testTheGradedSlabInATwoAcrossCellPrintsTheThumbZonesOnly() {
+        let small = kit(TradingCardFixtures.car("tech").print, frame: .graded, width: 189)
+        XCTAssertFalse(small.printsEveryZone)
+        for zone in ["state", "source", "price", "name", "art", "analysis"] { XCTAssertTrue(small.prints(zone), zone) }
+        for zone in ["imprint", "specs", "set"] { XCTAssertFalse(small.prints(zone), zone) }
+        let full = kit(TradingCardFixtures.car("tech").print, frame: .graded, width: 380)
+        XCTAssertTrue(full.printsEveryZone)
+        XCTAssertTrue(full.prints("imprint"))
+    }
 }

@@ -165,6 +165,9 @@ final class ExploreBrowseGridTests: XCTestCase {
         XCTAssertEqual(ExploreBrowseDensity.rows(count: 6, columns: 3), [0..<3, 3..<6])
         XCTAssertEqual(ExploreBrowseDensity.rows(count: 0, columns: 2), [])
         XCTAssertEqual(ExploreBrowseDensity.rows(count: 2, columns: 0), [0..<1, 1..<2])
+        // A card that opens a cabinet starts a row, so its plate can run the grid's width above it.
+        XCTAssertEqual(ExploreBrowseDensity.rows(count: 6, columns: 2, breaks: [0, 3]), [0..<2, 2..<3, 3..<5, 5..<6])
+        XCTAssertEqual(ExploreBrowseDensity.rows(count: 5, columns: 3, breaks: [1]), [0..<1, 1..<4, 4..<5])
     }
 
     func testAJumpAsksForTheCardOrItsRow() {
@@ -175,6 +178,9 @@ final class ExploreBrowseGridTests: XCTestCase {
         XCTAssertEqual(ExploreBrowseDensity.scrollTarget(card: "e", ids: ids, columns: 2), ExploreBrowseDensity.rowID("e"))
         XCTAssertEqual(ExploreBrowseDensity.scrollTarget(card: "c", ids: ids, columns: 3), ExploreBrowseDensity.rowID("a"))
         XCTAssertEqual(ExploreBrowseDensity.scrollTarget(card: "zz", ids: ids, columns: 2), "zz")
+        // With a row broken at "d" (a cabinet opens there), "e" sits in d's row and "c" is alone in its own.
+        XCTAssertEqual(ExploreBrowseDensity.scrollTarget(card: "e", ids: ids, columns: 2, breaks: [3]), ExploreBrowseDensity.rowID("d"))
+        XCTAssertEqual(ExploreBrowseDensity.scrollTarget(card: "c", ids: ids, columns: 2, breaks: [3]), ExploreBrowseDensity.rowID("c"))
         XCTAssertNotEqual(ExploreBrowseDensity.rowID("a"), "a")
     }
 }

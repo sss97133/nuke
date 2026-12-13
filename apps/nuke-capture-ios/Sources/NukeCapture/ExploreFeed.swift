@@ -307,6 +307,11 @@ struct ExploreFeedView: View {
     @State private var browseJump: ExploreBrowseJump?
     private var browseMax: Int { ExploreBrowseDensity.maxColumns(width: viewport.width, floor: browseFloor) }
     private var browseColumns: Int { ExploreBrowseDensity.columns(stored: browseStored, width: viewport.width, floor: browseFloor) }
+    /// The cards that open a cabinet: each starts a grid row, under its cabinet's plate (CardCabinets.opens).
+    private var browseBreaks: Set<Int> {
+        guard !cabinetOf.isEmpty else { return [] }
+        return Set(feed.indices.filter { CardCabinets.opens($0, feed: feed, cabinetOf: cabinetOf) != nil })
+    }
     /// The filter chips' height above the first card (zero while no filter is on).
     @State private var headerHeight: CGFloat = 0
 
@@ -318,7 +323,8 @@ struct ExploreFeedView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 ExploreBrowseDensityButton(shown: browseColumns, max: browseMax, columns: $browseStored,
-                                           ids: feed.map(\.id), anchors: browseAnchors, jump: $browseJump)
+                                           ids: feed.map(\.id), breaks: browseBreaks, anchors: browseAnchors,
+                                           jump: $browseJump)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 ExploreFilterButton(tuning: tuning, onOpen: { showTune = true })
@@ -454,7 +460,7 @@ struct ExploreFeedView: View {
                         }
                         if browseColumns > 1 {
                             // Squeezed: more cards on the screen, each the printed card at the cell's width.
-                            ExploreBrowseRows(columns: browseColumns, items: feed) { idx, item in
+                            ExploreBrowseRows(columns: browseColumns, items: feed, breaks: browseBreaks) { idx, item in
                                 ExploreBrowseCell(item: item,
                                                   finish: item.lotId.flatMap { finish?.currentEstimate(for: $0, bid: item.amount, now: estimateClock) },
                                                   finishFresh: finish?.fresh == true, onOpen: openProfile)
@@ -468,8 +474,12 @@ struct ExploreFeedView: View {
                                             Task { await loadMore() }
                                         }
                                     }
-                                    .cardCabinetPlate(CardCabinets.opens(idx, feed: feed, cabinetOf: cabinetOf)
-                                        .flatMap { c in cabinets.first { $0.cabinet == c } })
+                            } plate: { first in
+                                // The cabinet's plate at the grid's width, over the row its first card starts.
+                                if let c = CardCabinets.opens(first, feed: feed, cabinetOf: cabinetOf),
+                                   let opened = cabinets.first(where: { $0.cabinet == c }) {
+                                    CardCabinetPlate(cabinet: opened)
+                                }
                             }
                         } else {
                         ForEach(Array(feed.enumerated()), id: \.element.id) { idx, item in
@@ -500,7 +510,8 @@ struct ExploreFeedView: View {
                     }
                     .padding(.top, NukeSpace.sm)
                     .exploreBrowsePinch(columns: $browseStored, shown: browseColumns, max: browseMax,
-                                        ids: feed.map(\.id), anchors: browseAnchors, jump: $browseJump)
+                                        ids: feed.map(\.id), breaks: browseBreaks, anchors: browseAnchors,
+                                        jump: $browseJump)
                 }
                 .refreshable { await load(bypassCache: true) }
                 // The scroll's frame is already the space between the bars (measured on the Duo on its side: 553 pt

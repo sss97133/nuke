@@ -23,7 +23,7 @@ struct DebugCardHost: View {
     private func fixtureSheet(_ key: String) -> some View {
         let car = TradingCardFixtures.car(key)
         // NUKE_DEBUG_CARD_CASE prints the same car as another feed row (TradingCardFixtures.print(_:as:)):
-        // no_reserve, unknown, last_hour or ask.
+        // no_reserve, unknown or last_hour.
         let print = TradingCardFixtures.print(car, as: env["NUKE_DEBUG_CARD_CASE"] ?? "")
         let width = CGFloat(Double(env["NUKE_DEBUG_CARD_WIDTH"] ?? "") ?? 189)
         let frames = TradingCardFrame(rawValue: env["NUKE_DEBUG_CARD_FRAME"] ?? "").map { [$0] } ?? TradingCardFrame.allCases

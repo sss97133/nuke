@@ -62,19 +62,29 @@ enum ExploreBrowseDensity {
     /// The bar button walks the same ladder without a gesture, and wraps back to one across.
     static func next(after columns: Int, max: Int) -> Int { columns >= max ? 1 : columns + 1 }
 
-    /// The feed cut into rows of `columns` cards (the last row may be short).
-    static func rows(count: Int, columns: Int) -> [Range<Int>] {
+    /// The feed cut into rows of `columns` cards. A card in `breaks` starts a row (the card that opens a cabinet:
+    /// its plate runs the grid's width above that row), so the row before it, and the last row, may be short.
+    static func rows(count: Int, columns: Int, breaks: Set<Int> = []) -> [Range<Int>] {
         let n = Swift.max(columns, 1)
-        return stride(from: 0, to: Swift.max(count, 0), by: n).map { $0..<Swift.min($0 + n, count) }
+        var out: [Range<Int>] = []
+        var start = 0
+        for i in 0..<Swift.max(count, 0) where i > start && (i - start == n || breaks.contains(i)) {
+            out.append(start..<i)
+            start = i
+        }
+        if start < count { out.append(start..<count) }
+        return out
     }
 
     /// The scroll identity of the row that starts with this card.
     static func rowID(_ first: String) -> String { "browse-row:" + first }
 
     /// What the scroll is asked for to bring `card` back: the card itself one across, its row in the grid.
-    static func scrollTarget(card: String, ids: [String], columns: Int) -> String {
-        guard columns > 1, let at = ids.firstIndex(of: card) else { return card }
-        return rowID(ids[at - at % columns])
+    static func scrollTarget(card: String, ids: [String], columns: Int, breaks: Set<Int> = []) -> String {
+        guard columns > 1, let at = ids.firstIndex(of: card),
+              let row = rows(count: ids.count, columns: columns, breaks: breaks).first(where: { $0.contains(at) })
+        else { return card }
+        return rowID(ids[row.lowerBound])
     }
 }
 
@@ -144,7 +154,8 @@ final class ExploreBrowseAnchors {
     /// With no card frame known, the feed returns to its top rather than to an empty stretch. The bar button
     /// (no pinch) keeps the top while the feed's first card is on the screen, so stepping 1, 2, 1 there ends
     /// where it began (it ended two cards down: measured 2026-12-04).
-    func jump(from shown: Int, to next: Int, pinch: CGPoint? = nil, ids: [String]) -> ExploreBrowseJump? {
+    func jump(from shown: Int, to next: Int, pinch: CGPoint? = nil, ids: [String],
+              breaks: Set<Int> = []) -> ExploreBrowseJump? {
         let top = pinch == nil ? ids.first.flatMap { self.shown(columns: shown)[$0] == nil ? nil : $0 } : nil
         let kept = top ?? card(pinch: pinch, columns: shown) ?? ids.first
         // The cards of the layout being left are torn down where they stand, on the screen: their frames would
@@ -152,7 +163,7 @@ final class ExploreBrowseAnchors {
         frames.removeAll()
         guard let card = kept else { return nil }
         return ExploreBrowseJump(card: card, columns: next,
-                                 target: ExploreBrowseDensity.scrollTarget(card: card, ids: ids, columns: next))
+                                 target: ExploreBrowseDensity.scrollTarget(card: card, ids: ids, columns: next, breaks: breaks))
     }
 
     /// Whether `card`, drawn at `columns`, has landed in the middle half of the screen.
@@ -194,14 +205,14 @@ extension View {
     /// The pinch outranks the cards' own buttons: run beside them, a squeeze that began with one finger on the
     /// card's listing button also opened the listing (measured 2026-12-04, the feed left for Safari). It needs two
     /// fingers, so one-finger taps, the photo swipe and the scroll are untouched.
-    func exploreBrowsePinch(columns: Binding<Int>, shown: Int, max: Int, ids: [String],
+    func exploreBrowsePinch(columns: Binding<Int>, shown: Int, max: Int, ids: [String], breaks: Set<Int> = [],
                             anchors: ExploreBrowseAnchors, jump: Binding<ExploreBrowseJump?>) -> some View {
         id(shown)
             .onGeometryChange(for: CGPoint.self, of: { $0.frame(in: .global).origin }) { anchors.origin = $0 }
             .highPriorityGesture(MagnifyGesture().onEnded { value in
                 let next = ExploreBrowseDensity.step(from: shown, magnification: value.magnification, max: max)
                 guard next != shown else { return }
-                let keep = anchors.jump(from: shown, to: next, pinch: value.startLocation, ids: ids)
+                let keep = anchors.jump(from: shown, to: next, pinch: value.startLocation, ids: ids, breaks: breaks)
                 columns.wrappedValue = next
                 jump.wrappedValue = keep
             })
@@ -253,10 +264,14 @@ struct ExploreBrowseScroll<Content: View>: View {
 /// The grid as rows of the feed's own lazy stack, not a grid nested in it: each row is a child the scroll can be
 /// sent to by id (a card inside a nested lazy grid cannot be: measured 2026-12-04, the feed went blank after a squeeze
 /// far down the list).
-struct ExploreBrowseRows<Cell: View>: View {
+struct ExploreBrowseRows<Cell: View, Plate: View>: View {
     let columns: Int
     let items: [ExploreFeedItem]
+    /// The cards that start a row (ExploreBrowseDensity.rows).
+    var breaks: Set<Int> = []
     @ViewBuilder let cell: (Int, ExploreFeedItem) -> Cell
+    /// What runs the grid's width above the row that starts with this card (a cabinet's plate), if anything.
+    @ViewBuilder let plate: (Int) -> Plate
 
     private struct Row: Identifiable {
         let id: String
@@ -264,7 +279,7 @@ struct ExploreBrowseRows<Cell: View>: View {
     }
 
     private var rows: [Row] {
-        ExploreBrowseDensity.rows(count: items.count, columns: columns).map {
+        ExploreBrowseDensity.rows(count: items.count, columns: columns, breaks: breaks).map {
             Row(id: ExploreBrowseDensity.rowID(items[$0.lowerBound].id), cards: $0)
         }
     }
@@ -272,13 +287,16 @@ struct ExploreBrowseRows<Cell: View>: View {
     var body: some View {
         let gap = ExploreBrowseDensity.gap
         ForEach(rows) { row in
-            HStack(alignment: .top, spacing: gap) {
-                ForEach(Array(row.cards), id: \.self) { idx in
-                    cell(idx, items[idx]).frame(maxWidth: .infinity)
-                }
-                // A short last row keeps its cards at the grid's width.
-                ForEach(0..<(columns - row.cards.count), id: \.self) { _ in
-                    Color.clear.frame(maxWidth: .infinity).frame(height: 0)
+            VStack(spacing: gap) {
+                plate(row.cards.lowerBound)
+                HStack(alignment: .top, spacing: gap) {
+                    ForEach(Array(row.cards), id: \.self) { idx in
+                        cell(idx, items[idx]).frame(maxWidth: .infinity)
+                    }
+                    // A short row keeps its cards at the grid's width.
+                    ForEach(0..<(columns - row.cards.count), id: \.self) { _ in
+                        Color.clear.frame(maxWidth: .infinity).frame(height: 0)
+                    }
                 }
             }
             .padding(.horizontal, gap)
@@ -297,7 +315,10 @@ struct ExploreBrowseCell: View {
 
     @State private var foil: CardFoilRecipe?
     @State private var face: CardFace?
-    @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.rule
+    /// The same default the pager card reads (the graded slab), so a squeeze shows the card it was showing, smaller.
+    @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.standard
+    /// The graded card's art: the photo its gate chose, with its treatment and crop (ExplorePagerCard reads the same).
+    @State private var artChoice: (url: String, treatment: CardArtGate.Treatment, crop: CGRect)?
 
     private var cover: URL? { NukeImage.thumb(item.image, width: 600) }
 
@@ -305,7 +326,21 @@ struct ExploreBrowseCell: View {
         Group {
             if let frame = TradingCardChoice.frame(pinned: pinnedFrame, face: face) {
                 TradingCard(frame: frame, print: cardPrint) {
-                    NukePhoto(url: cover, maxPixel: 600)
+                    Group {
+                        if frame == .graded {
+                            // The slab's square window never cuts a car: the gate's photo from its vehicle box, else
+                            // the cover fitted whole over its own blur (the pager card's first page, ExplorePagerCard).
+                            if let art = artChoice {
+                                CardArtPhoto(url: NukeImage.thumb(art.url, width: 600), treatment: art.treatment,
+                                             crop: art.crop, maxPixel: 600)
+                            } else {
+                                CardArtPhoto(url: cover, treatment: .fit, crop: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                             maxPixel: 600)
+                            }
+                        } else {
+                            NukePhoto(url: cover, maxPixel: 600)
+                        }
+                    }
                         .cardFoil(foil, live: item.kind == .live ? CardFoilLive.strength(endsAt: item.endsAt) : nil, sheet: 0)
                 }
             } else {
@@ -318,6 +353,14 @@ struct ExploreBrowseCell: View {
         }
         .task(id: item.vehicleId) { foil = await CardFoilReads.recipe(item.vehicleId) }
         .task(id: item.vehicleId) { face = await CardFaceReads.face(item.vehicleId) }
+        .task(id: item.vehicleId) {
+            guard TradingCardChoice.frame(pinned: pinnedFrame, face: face) == .graded,
+                  let vid = item.vehicleId?.uuidString.lowercased(), let frames = await CardArtReads.frames(vid),
+                  !Task.isCancelled else { return }
+            if let pick = CardArtGate.choose(frames), let url = frames[pick.index].image_url {
+                artChoice = (url, pick.treatment, pick.crop)
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(item.title))
         .accessibilityAddTraits(.isButton)
@@ -338,13 +381,14 @@ struct ExploreBrowseDensityButton: View {
     let max: Int
     @Binding var columns: Int
     let ids: [String]
+    var breaks: Set<Int> = []
     let anchors: ExploreBrowseAnchors
     @Binding var jump: ExploreBrowseJump?
 
     var body: some View {
         Button {
             let next = ExploreBrowseDensity.next(after: shown, max: max)
-            let keep = anchors.jump(from: shown, to: next, ids: ids)
+            let keep = anchors.jump(from: shown, to: next, ids: ids, breaks: breaks)
             columns = next
             jump = keep
         } label: {

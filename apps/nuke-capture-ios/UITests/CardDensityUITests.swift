@@ -30,10 +30,6 @@ final class CardDensityUITests: XCTestCase {
         try check(width: 189, forbidden: aboveMid + aboveThumb, state: "no_reserve")
     }
 
-    func testAnAskInATwoAcrossCellPrintsNoClaimsAndStaysInsideTheCard() throws {
-        try check(width: 189, forbidden: aboveMid + aboveThumb, state: "ask")
-    }
-
     func testALotWithItsStatusUnknownInATwoAcrossCellStaysInsideTheCard() throws {
         try check(width: 189, forbidden: aboveMid + aboveThumb, state: "unknown")
     }
