@@ -131,3 +131,33 @@ Deno.test("older native comment markup and a bid without an explicit sale", () =
     .replace(' id="comment-c1"', ''), new Date("2026-12-13T00:00:00Z"));
   eq([d.comments[0].id, d.outcome, d.amount, d.postAuctionSale], ["c1", "ended", 5100, null]);
 });
+
+Deno.test("expanded album uses ordered seller filenames only with a complete matching preview and count", () => {
+  const img = (file: string) => `<img src="${M}/width=100/9004/photos/${file}.jpg?t=1">`;
+  const anchor = (file: string) => `<div class="gallery-preview">${img(file)}</div>`;
+  const make = (...files: string[]) => `<div class="gallery-thumbs ">${files.map((f, i) =>
+    `<button aria-label="View image ${i+1}" class="thumb"><div>${img(f)}</div></button>`).join("")}</div>`;
+  const preview = anchor("Corvette8") + "All Photos (3)";
+  const full = make("Corvette1", "Corvette6", "Corvette8");
+  const read = (h: string) => parseCabDepth(h, new Date("2026-12-13"), "37D7O1q0").photos.map(keyOf);
+  eq(read(preview + full + img("outside")), ["Corvette1.jpg","Corvette6.jpg","Corvette8.jpg"]);
+  eq(read(full), []);
+  for (const bad of [make("A","B","C"), make("A","Corvette8","A"), make("A","Corvette8"),
+    full.replace("image 2","image 4"), full + full, full + card("FOREIGN1",img("Corvette6"))]) {
+    eq(read(preview + bad), ["Corvette8.jpg"]);
+  }
+});
+
+Deno.test("adjacent hidden label, closing bid and later agreement keep distinct amounts", () => {
+  const end = (txt: string) => page(`<li class="ended"><span class="tag d-none">Auction Ended</span><span class="value">${txt} <span class="bid-value">$8,100</span></span></li>`);
+  const notice = '<li data-id="rNvY5AxP" class="system-comment"><div class="content"><div class="message"><p>Reserve not met, bid to $8,000</p></div></div></li>';
+  const read = (h: string) => {
+    const d = parseCabDepth(h, new Date("2026-12-13"), "r4BgkBox");
+    return [d.outcome, d.amount, d.postAuctionSale?.price ?? null];
+  };
+  eq(read(end("Sold After for")+notice), ["reserve_not_met",8000,8100]);
+  eq(read(end("Sold After for")+notice.replace("system-comment","comment")), ["ended",null,8100]);
+  eq(read(end("Bid to")+notice), ["ended",8100,null]);
+  eq(read(end("Bid to")+notice.replace("8,000","8,100")), ["reserve_not_met",8100,null]);
+  eq(read(end("Sold for")+notice), ["sold",8100,null]);
+});

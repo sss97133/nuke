@@ -99,8 +99,32 @@ function galleryUrls(html: string, foreign: Set<string>): string[] {
   const gAt = html.search(/<div class="gallery-preview\b[^"]*"/);
   const block = gAt >= 0 ? balanced(html, gAt) : null;
   if (!block) return [];
-  return [...block.matchAll(/<img[^>]+src="(https:\/\/media\.carsandbids\.com\/[^"]+)"/g)]
-    .map((m) => decode(m[1])).filter((u) => !foreign.has(cabPhotoKey(u)));
+  const photosIn = (part: string) =>
+    [...part.matchAll(/<img[^>]+\bsrc="(https:\/\/media\.carsandbids\.com\/[^"]+)"/g)]
+      .map((m) => decode(m[1]));
+  const preview = photosIn(block).filter((u) => !foreign.has(cabPhotoKey(u)));
+  if (!preview.length) return [];
+
+  // The expanded album is a sibling of the nine-photo preview. Its numbered
+  // buttons also identify seller-named files with no media-set prefix.
+  // Never infer membership from filenames, host or a shared CDN directory.
+  const count = Number(html.match(/All Photos \(([\d,]+)\)/)?.[1]?.replaceAll(",", ""));
+  const strips = [...html.matchAll(/<div class="gallery-thumbs(?:\s[^"]*)?"/g)];
+  if (!Number.isSafeInteger(count) || count <= preview.length || strips.length !== 1) return preview;
+  const strip = balanced(html, strips[0].index!);
+  if (!strip) return preview;
+  const album: string[] = [];
+  const keys = new Set<string>();
+  for (const thumb of strip.matchAll(/<button\b[^>]*\baria-label="View image (\d+)"[^>]*>/g)) {
+    if (Number(thumb[1]) !== album.length + 1) return preview;
+    const images = photosIn(balanced(strip, thumb.index!) ?? "");
+    if (images.length !== 1) return preview;
+    const key = cabPhotoKey(images[0]);
+    if (!key.includes("/photos/") || foreign.has(key) || keys.has(key)) return preview;
+    keys.add(key);
+    album.push(images[0]);
+  }
+  return album.length === count && preview.every(u => keys.has(cabPhotoKey(u))) ? album : preview;
 }
 
 /** Every page photo of this lot: the gallery's, plus any other render of them or photo sharing their set id. Without a gallery, none. */
@@ -213,16 +237,23 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
 
   // Outcome and price from the stats band
   const band = html.match(/<ul class="bid-stats">([\s\S]*?)<\/ul>/)?.[1] ?? "";
-  const bandText = textOf(band).replace(/\n/g, " ");
+  const bandText = textOf(band.replace(/<\/span>/g, "</span> ")).replace(/\s+/g, " ");
   const ended = /class="bid-bar\s+ended/.test(html) || /<li class="ended"/.test(band);
   const displayed = num(band.match(/class="bid-value">\$?([\d,]+)/)?.[1]);
   // "Sold After for" describes a later agreement. Its price is neither
   // the last bid nor the hammer, and the auction clock cannot date it.
   const postAuctionSale: CabDepth["postAuctionSale"] = ended && /\bSold\s+After\b/i.test(bandText)
     ? { kind: "post_auction_sale", price: displayed, occurred_at: null } : null;
-  const amount = postAuctionSale ? null : displayed;
-  const outcome: CabDepth["outcome"] = !ended ? "active" : postAuctionSale ? "ended" :
-    /Sold\s+for/i.test(bandText) ? "sold" : /reserve not met/i.test(bandText) ? "reserve_not_met" : "ended";
+  // The auction site's close notice can survive a later change to "Sold After".
+  // A member's comment, an unrelated price or "Bid to" alone proves no reserve result.
+  const notices = [...stream.matchAll(/<li data-id="[^"]+" class="system-comment"><div class="content"><div class="message"><p>Reserve not met, bid to \$([\d,]+)<\/p>/gi)];
+  const reserveBid = notices.length === 1 ? num(notices[0][1]) : null;
+  const reserveClose = ended && reserveBid != null && reserveBid > 0 &&
+    (postAuctionSale != null || (/Bid to/i.test(bandText) && displayed === reserveBid)) &&
+    !comments.some(c => c.bidAmount != null && c.bidAmount > reserveBid);
+  const amount = postAuctionSale ? (reserveClose ? reserveBid : null) : displayed;
+  const outcome: CabDepth["outcome"] = !ended ? "active" : reserveClose ? "reserve_not_met" :
+    postAuctionSale ? "ended" : /Sold\s+for/i.test(bandText) ? "sold" : /reserve not met/i.test(bandText) ? "reserve_not_met" : "ended";
   const phrase = html.match(/class="end-time">([^<]*)</)?.[1] ?? null;
   const shortDate = band.match(/class="time-ended">([^<]*)</)?.[1] ?? null;
 
@@ -248,6 +279,6 @@ export function parseCabDepth(html: string, fetchedAt: Date, lotId: string | nul
     bidCount: num(band.match(/num-bids[\s\S]*?class="value">([\d,]+)/)?.[1]),
     commentCount: num(band.match(/num-comments[\s\S]*?class="value">([\d,]+)/)?.[1]),
     viewCount: statLabel("Views"), watchingCount: statLabel("Watching"),
-    photos, photoCountClaimed: num(html.match(/All Photos \((\d+)\)/)?.[1]),
+    photos, photoCountClaimed: num(html.match(/All Photos \(([\d,]+)\)/)?.[1]),
   };
 }

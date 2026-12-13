@@ -7,7 +7,7 @@
 // Each target tried gets an import_queue row (extractor_version TARGETS_TAG, raw_data.target_id): that row is the cursor.
 // Hard cap: max_total lots landed by this tag (default 5000) so the monthly credit pool is never drained.
 
-import { firecrawlScrape } from "../_shared/firecrawl.ts";
+import { firecrawlScrape, firecrawlRemainingCredits } from "../_shared/firecrawl.ts";
 import { softWrite } from "../_shared/writeResult.ts";
 import { classifyFailure, recordRevision, reviseRetained } from "../_shared/revisionWorker.ts";
 
@@ -39,7 +39,7 @@ export const auctionId = (url: string) => url.match(/\/auctions\/([^/?#]+)/)?.[1
 export async function discoverTargets(supabase: any, firecrawlApiKey: string) {
   const res = await firecrawlScrape(
     { url: SITEMAP, formats: ["rawHtml"] },
-    { apiKey: firecrawlApiKey, timeoutMs: 60_000, maxAttempts: 1 },
+    { apiKey: firecrawlApiKey, freshV2: true, timeoutMs: 60_000, maxAttempts: 1 },
   );
   const xml: string = res.raw?.data?.rawHtml ?? "";
   // The sitemap covers the last 12 months, unordered; take it newest lastmod first so recent auctions get the low target ids.
@@ -126,8 +126,7 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
   // Credit floor: the account is shared across lanes (FIRECRAWL-BUDGET.md). Stop when the balance is at or under min_balance.
   const minBalance = Math.max(scheduled ? 100 : 0, Math.floor(Number(body.min_balance)) || 0);
   if (minBalance > 0) {
-    const cu = await fetch("https://api.firecrawl.dev/v1/team/credit-usage", { headers: { Authorization: `Bearer ${firecrawlApiKey}` }, signal: AbortSignal.timeout(15_000) }).then((r) => r.json()).catch(() => null); // guardrail-allow: raw-fetch
-    const remaining = Number(cu?.data?.remaining_credits ?? NaN);
+    const remaining = await firecrawlRemainingCredits(firecrawlApiKey);
     if (!Number.isFinite(remaining)) return { success: false, stopped: "credit_balance_unreadable" };
     batchSize = Math.min(batchSize, Math.floor(remaining - minBalance));
     if (batchSize < 1) return { success: true, stopped: "credit_floor_reached", remaining, min_balance: minBalance };
@@ -211,7 +210,7 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
             // "All Photos" opens the full gallery. Without these a sold page shows 19 of 51 comments and 9 of 75 photos.
             actions: DEEP_ACTIONS,
           },
-          { apiKey: firecrawlApiKey, timeoutMs: 45_000, maxAttempts: 1 },
+          { apiKey: firecrawlApiKey, freshV2: true, timeoutMs: 45_000, maxAttempts: 1 },
         );
         results.credits += Number(fc.raw?.data?.metadata?.creditsUsed ?? 1);
         if (fc.httpStatus === 404) { await finish("skipped", "PAGE_NOT_FOUND"); await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "dead_page", p_detail: { http: 404 } }); streak = 0; await sleep(delayMs); continue; }
@@ -291,8 +290,7 @@ export async function recaptureCab(supabase: any, supabaseUrl: string, key: stri
   const urls: string[] = (Array.isArray(body.urls) ? body.urls : []).filter((u: unknown) => typeof u === "string" && /^https:\/\/carsandbids\.com\/auctions\//.test(u)).slice(0, 8);
   const minBalance = Math.floor(Number(body.min_balance)) || 0;
   if (minBalance > 0) {
-    const cu = await fetch("https://api.firecrawl.dev/v1/team/credit-usage", { headers: { Authorization: `Bearer ${firecrawlApiKey}` }, signal: AbortSignal.timeout(15_000) }).then((r) => r.json()).catch(() => null); // guardrail-allow: raw-fetch
-    const remaining = Number(cu?.data?.remaining_credits);
+    const remaining = await firecrawlRemainingCredits(firecrawlApiKey);
     if (!Number.isFinite(remaining)) return { success: false, stopped: "credit_balance_unreadable" };
     if (remaining <= minBalance) return { success: true, stopped: "credit_floor_reached", remaining, min_balance: minBalance, results: [] };
   }
@@ -302,14 +300,14 @@ export async function recaptureCab(supabase: any, supabaseUrl: string, key: stri
     if (retained) { results.push({ url, fetched: false, cache_hit: true, snapshot_id: retained }); continue; } // an ended capture is final: no credit
     let fc = await firecrawlScrape(
       { url, formats: ["html", "markdown"], onlyMainContent: false, waitFor: 2500, actions: DEEP_ACTIONS },
-      { apiKey: firecrawlApiKey, timeoutMs: 45_000, maxAttempts: 1 },
+      { apiKey: firecrawlApiKey, freshV2: true, timeoutMs: 45_000, maxAttempts: 1 },
     );
     // A lot with no comment filter or gallery link fails the click actions ("Element not found"): the sale facts are still on
     // the page, so take it without actions (one more credit) rather than lose the lot.
     if (/ActionError|Element not found/i.test(String(fc.error)) && !(fc.data?.html && fc.data.html.length > 1000)) {
       fc = await firecrawlScrape(
         { url, formats: ["html", "markdown"], onlyMainContent: false, waitFor: 2500 },
-        { apiKey: firecrawlApiKey, timeoutMs: 45_000, maxAttempts: 1 },
+        { apiKey: firecrawlApiKey, freshV2: true, timeoutMs: 45_000, maxAttempts: 1 },
       );
     }
     if (fc.httpStatus === 404) {

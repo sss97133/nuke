@@ -617,6 +617,7 @@ Deno.serve(async (req) => {
         },
         {
           apiKey: firecrawlApiKey,
+          freshV2: true,
           timeoutMs: 30000,
           maxAttempts: 2,  // Retry once on transient failure (was 1, too fragile)
         }
@@ -683,7 +684,7 @@ Deno.serve(async (req) => {
       });
     }
     extracted.auctionStatus = depth.outcome;
-    if (depth.postAuctionSale) extracted.currentBid = null;
+    if (depth.postAuctionSale) extracted.currentBid = depth.amount;
     else if (depth.amount) extracted.currentBid = depth.amount;
     const laterSale = depth.postAuctionSale ? { post_auction_sale: depth.postAuctionSale } : {};
     if (depth.bidCount != null) extracted.bidCount = depth.bidCount;

@@ -11,10 +11,24 @@
 import { meterAllowance, meterRecord, type MeterClient } from './firecrawlMeter.ts';
 
 export const FIRECRAWL_SCRAPE_URL = 'https://api.firecrawl.dev/v1/scrape';
-// Use the current documented v2 original-byte contract. Existing HTML/extract callers stay on v1.
-const FIRECRAWL_BYTES_URL = 'https://api.firecrawl.dev/v2/scrape';
+// Use the current documented v2 original-byte contract. Other callers must opt in explicitly.
+const FIRECRAWL_V2_URL = 'https://api.firecrawl.dev/v2/scrape';
 export const FIRECRAWL_MAP_URL = 'https://api.firecrawl.dev/v1/map';
  
+// The v1 endpoint intermittently returned 410. Fail closed on any invalid
+// response, including a null balance (Number(null) would read it as zero).
+export async function firecrawlRemainingCredits(key: string): Promise<number> {
+  try {
+    const response = await fetch("https://api.firecrawl.dev/v2/team/credit-usage", {
+      headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000), redirect: "error",
+    });
+    if (!response.ok) return NaN;
+    const body = await response.json();
+    const remaining = body?.data?.remainingCredits;
+    return body?.success === true && typeof remaining === "number" && remaining >= 0 ? remaining : NaN;
+  } catch { return NaN; }
+}
+
 export type FirecrawlProxyMode = 'stealth' | 'auto' | 'basic' | string;
  
 export interface FirecrawlScrapeRequest {
@@ -71,6 +85,8 @@ export interface FirecrawlClientOptions {
   caller?: string;
   /** Test seam: an rpc client for the allowance and spend functions (default: the project's service client). */
   meterClient?: MeterClient;
+  /** Opt into v2 for fresh pages. A cached open listing cannot prove the final result. */
+  freshV2?: boolean;
   apiKey?: string;
   timeoutMs?: number;
   maxAttempts?: number;
@@ -202,13 +218,13 @@ async function firecrawlScrapeRaw(
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
  
       const originalBytes = request.formats.length === 1 && request.formats[0] === 'rawBase64';
-      const response = await fetch(originalBytes ? FIRECRAWL_BYTES_URL : FIRECRAWL_SCRAPE_URL, {
+      const response = await fetch(originalBytes || options.freshV2 ? FIRECRAWL_V2_URL : FIRECRAWL_SCRAPE_URL, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(request),
+        body: JSON.stringify(options.freshV2 && !originalBytes ? { ...request, maxAge: 0 } : request),
         signal: controller.signal,
       });
  

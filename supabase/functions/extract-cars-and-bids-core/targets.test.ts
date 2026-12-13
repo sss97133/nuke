@@ -73,8 +73,8 @@ Deno.test("scheduled requests respect the floor, distinguish contention, and ref
   };
   const old = globalThis.fetch;
   globalThis.fetch = async (input) => {
-    eq(String(input), "https://api.firecrawl.dev/v1/team/credit-usage");
-    return Response.json({ data: { remaining_credits: remaining } });
+    eq(String(input), "https://api.firecrawl.dev/v2/team/credit-usage");
+    return Response.json({ success: true, data: { remainingCredits: remaining } });
   };
   const run = () => batchFromTargets(db, "", "", "", { action: "batch_all_ended", min_balance: 1, limit: 80, max_total: 20000 });
   try {
