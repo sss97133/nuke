@@ -31,6 +31,9 @@ CREATE TABLE public.classified_asks_live (vehicle_id uuid, current_price numeric
 \ir ../migrations/20261213184700_gm_truck_cohort_reader.sql
 \ir ../migrations/20261213184700_gm_truck_cohort_reader.sql
 
+\ir ../migrations/20261213191900_gm_truck_acceptance_read_only.sql
+\ir ../migrations/20261213191900_gm_truck_acceptance_read_only.sql
+
 DO $test$
 DECLARE p uuid := gen_random_uuid(); g3 uuid := gen_random_uuid(); g2 uuid := gen_random_uuid(); r jsonb; v uuid; i int; priv uuid;
 BEGIN
@@ -119,3 +122,8 @@ BEGIN
   ASSERT (SELECT count(*) FROM cron.job WHERE jobname IN ('gm-truck-cohort-refresh', 'gm-truck-acceptance')) = 2;
   RAISE NOTICE 'gm_truck_cohort_reader contract: ok';
 END $test$;
+
+-- the check is readable from a read-only transaction (scripts/data/q.sh runs one)
+BEGIN READ ONLY;
+DO $ro$ BEGIN ASSERT (SELECT count(*) = 9 FROM public.gm_truck_collector_acceptance()), 'nine items, read only'; END $ro$;
+COMMIT;
