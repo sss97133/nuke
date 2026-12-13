@@ -3072,6 +3072,13 @@ struct CardZoneTap: Equatable, Identifiable {
 
 /// A card's visual encoding is explained on demand; its first label names the vehicle information.
 enum CardZonePresentation {
+    /// This clock belongs to the confirmed sale fold, never to the tap.
+    static func salesClock(_ receipt: LedgerRefreshReceipt?, now: Date) -> String {
+        guard let receipt, receipt.isConfirmedSaleMeasure, let raw = receipt.refreshed_at,
+              let date = ProfileClock.date(raw), date <= now else { return "Sales refresh date unknown" }
+        return "Sales refreshed " + date.formatted(date: .abbreviated, time: .shortened)
+    }
+
     static func title(_ zone: String) -> String {
         switch CardZoneKey(rawValue: zone) {
         case .state: return "Listing status"
@@ -3289,6 +3296,7 @@ struct CardZonePanel: View {
     /// The make zone's reader (get_make_market_stats); nil until read or when the read fails.
     @State private var makeStats: MakeMarketStats?
     @State private var makeModels: [LedgerNode] = []
+    @State private var salesReceipt: LedgerRefreshReceipt?
     /// Explore's search, when the panel sits inside Explore: a model row searches the make and model.
     @Environment(\.exploreSearch) private var exploreSearch
 
@@ -3567,6 +3575,9 @@ struct CardZonePanel: View {
     private var modelSales: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Recorded sales · all years").font(.headline)
+            Text(CardZonePresentation.salesClock(salesReceipt, now: ServerClock.now()))
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("card-sales-clock")
             Text("Model · sales · median price").font(.caption).foregroundStyle(.secondary)
             ForEach(makeModels, id: \.name) { model in
                 let row = HStack {
@@ -3621,12 +3632,16 @@ struct CardZonePanel: View {
         provFailed = false
         makeStats = nil
         makeModels = []
+        salesReceipt = nil
         let rules = await CardZoneRules.all()
         guard !Task.isCancelled, requested == readKey, account == SupabaseService.currentUserId else { return }
         rule = CardZoneRules.rule(tap.zone, frame: frame, in: rules)
         if tap.zone == "make", let make = printed("make"), !make.isEmpty {
+            async let receipt = LedgerMap.refreshReceipt()
             let models = (try? await LedgerMap.models(make: make)) ?? []
+            let clock = await receipt
             guard !Task.isCancelled, requested == readKey, account == SupabaseService.currentUserId else { return }
+            salesReceipt = clock
             let subject = identitySubject?.model?.lowercased() ?? ""
             let matches = models.filter { $0.count > 0 && !$0.name.isEmpty }
             let current = matches.first { $0.name.lowercased() == subject }
