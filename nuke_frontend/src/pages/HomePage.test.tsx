@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: null, loading: false }) }));
 vi.mock('../hooks/useVehiclesDashboard', () => ({ useVehiclesDashboard: () => ({}) }));
 vi.mock('../components/onboarding/OnboardingSlideshow', () => ({ OnboardingSlideshow: () => null }));
+vi.mock('./market/MarketFinds', () => ({ default: () => <section aria-label="Market finds" /> }));
 vi.mock('./market/MarketInventory', () => ({ default: () => {
   if (fixture.pendingPanel === 'market') throw fixture.pending;
   return <div role="region" aria-label="Market screen" />;
@@ -60,6 +61,7 @@ describe('public market navigation', () => {
     localStorage.setItem('nuke_hub_tab_v2', 'garage');
     await render();
     expect(screen()).toBe('Market screen');
+    expect(container.querySelector('[aria-label="Market finds"]')).not.toBeNull();
     expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe('Market');
   });
   it('updates the displayed screen for header navigation and history changes', async () => {
@@ -406,6 +408,7 @@ it('opens explicit sales links on the outcome panel and preserves all panels whe
  const tile=()=>container.querySelector('button.market-tile[aria-label="Porsche"]')!;
  expect(tile().compareDocumentPosition(market)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  await navigate('/?tab=market&view=sales');
+ expect(container.querySelector('[aria-label="Market finds"]')).toBeNull();
  expect(market.compareDocumentPosition(tile())&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  expect(market.compareDocumentPosition(sources)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  expect(container.querySelector('[aria-label="Market screen"]')).toBe(market);
