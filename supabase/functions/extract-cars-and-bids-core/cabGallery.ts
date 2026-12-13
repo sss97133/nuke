@@ -3,6 +3,13 @@ import { cabPhotoKey } from "./cabPage.ts";
 
 type Client = Parameters<typeof insertMissingVehicleImages>[0];
 
+export type ArchivedGallery = {
+  snapshot_id: string;
+  html_sha256: string;
+  byUrl: Map<string, { category: string; photo_id: string | number | null }>;
+  preview: boolean;
+};
+
 function lotId(url: string | null): string | null {
   return url?.match(/^https?:\/\/(?:www\.)?carsandbids\.com\/auctions\/([A-Za-z0-9]+)(?:[/?#]|$)/i)?.[1] ?? null;
 }
@@ -15,6 +22,7 @@ export async function saveCabGallery(
   listingUrl: string,
   images: string[],
   claimed: number | null,
+  archive?: ArchivedGallery,
 ) {
   let inserted = 0;
   let landed = 0;
@@ -37,7 +45,7 @@ export async function saveCabGallery(
     let position = 0;
     for (;;) {
       let query = db.from("vehicle_images")
-        .select("id,image_url,is_superseded,position,display_order,imported:exif_data->>imported_from,listing:exif_data->>source_url,discovery:exif_data->>discovery_url")
+        .select("id,image_url,is_superseded,superseded_by,position,display_order,imported:exif_data->>imported_from,listing:exif_data->>source_url,discovery:exif_data->>discovery_url")
         .eq("vehicle_id", vehicleId).order("id").limit(500);
       if (cursor) query = query.gt("id", cursor);
       const { data, error } = await query;
@@ -50,7 +58,7 @@ export async function saveCabGallery(
         if (!gallery.has(key)) continue;
         missing.delete(key);
         const sources = [row.listing, row.discovery].filter(Boolean);
-        if (!row.is_superseded && row.imported === "cars_and_bids" && sources.length &&
+        if (!row.is_superseded && !row.superseded_by && row.imported === "cars_and_bids" && sources.length &&
           sources.every((url) => lotId(url) === lot)) attributed.add(key);
       }
       const last = data[data.length - 1].id;
@@ -59,6 +67,15 @@ export async function saveCabGallery(
       if (data.length < 500) break;
     }
     landed = attributed.size;
+    if (archive) {
+      // Only extend the proven, formerly capped gallery. Never fill a hole
+      // inside its first 300 or recreate a previously withdrawn association.
+      if (gallery.size <= 300 || [...gallery.keys()].slice(0, 300).some(key => !attributed.has(key)) ||
+        landed + missing.size !== gallery.size || images.some(url => !archive.byUrl.has(url))) {
+        throw new Error("Unproven archive gallery prefix or conflicting image attribution");
+      }
+      if (archive.preview) return { inserted, landed, error: null };
+    }
 
     // Keep requests small, preserving order across batches. On a partial write
     // return only confirmed receipts. Replaying skips the already retained keys.
@@ -69,8 +86,8 @@ export async function saveCabGallery(
         image_url: url,
         source: "external_import",
         source_url: url,
-        // Match BaT source-link intake. The DB default 'pending' would
-        // dispatch a paid photo-pipeline request per external image.
+        // Match BaT source-link intake. External links are not pending
+        // analysis, even on a reader that only checks processing status.
         ai_processing_status: "skipped",
         ai_scan_metadata: {
           image_intake: {
@@ -94,6 +111,11 @@ export async function saveCabGallery(
           imported_from: "cars_and_bids",
           photos_on_page: gallery.size,
           photos_claimed: claimed,
+          ...(archive && {
+            ...archive.byUrl.get(url),
+            snapshot_id: archive.snapshot_id,
+            html_sha256: archive.html_sha256,
+          }),
         },
       }));
       const result = await insertMissingVehicleImages(db, vehicleId, rows, { select: "id" });

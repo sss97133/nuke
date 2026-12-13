@@ -1,3 +1,4 @@
+import { replayCabGallery } from "./cabArchiveGallery.ts";
 import { saveCabGallery } from "./cabGallery.ts";
 import { parseCabDepth } from "./cabPage.ts";
 
@@ -117,3 +118,73 @@ Deno.test("case-sensitive auction IDs keep another sale's linked thumbnail out o
   const html = `<div class="gallery-preview"><img src="${image(0)}"><a href="${earlier}"><img src="${image(1)}"></a></div>`;
   equal(parseCabDepth(html, new Date(), "AbCd1234").photos, [image(0)]);
 });
+
+const snapshotId = "11111111-2222-3333-4444-555555555555";
+async function archived() {
+  const memory = store();
+  const id = "AbCd1234";
+  const vin = "TESTCAR1234567890";
+  const file = (i: number) => "a".repeat(40) + "/photos/set00001-" + i + ".jpg";
+  const photo = (n: number) => "https://media.carsandbids.com/cdn-cgi/image/width=2080,quality=80/" + file(n);
+  const pictures = Array.from({ length: 305 }, (_, i) => ({ id: i, link: file(i) + "?t=5" }));
+  const photos = {
+    base_url: "media.carsandbids.com", exterior: pictures.slice(0, 100), interior: pictures.slice(100, 300),
+    mechanical: pictures.slice(300, 303), docs: [pictures[303]], other: [pictures[304]],
+  };
+  const detail = { id, status: "sold", listing: { vin, photos } };
+  const snap = { listing_url: listing, id: snapshotId, html: "", html_sha256: "",
+    metadata: { auction_id: id, photos_count: pictures.length, extractor: "cab-api-sync:v2" } };
+  const sign = async () => {
+    snap.html = `<!-- cab-v2-api-json:${id} class="bid-bar ended" -->\n<script id="cab-v2-json" type="application/json">` +
+      JSON.stringify({ detail }) + "</script>";
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(snap.html)));
+    snap.html_sha256 = Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
+  };
+  await sign();
+  const records = {
+    listing_page_snapshots: [snap],
+    auction_events: [{ vehicle_id: "vehicle", outcome: "sold" }],
+    vehicle_events: [{ vehicle_id: "vehicle", source_url: listing, event_status: "sold" }],
+    vehicles: [{ vin, listing_kind: "vehicle", is_public: true }],
+  };
+  for (let i = 0; i < 300; i++) memory.add(photo(i), listing);
+  const db = { from(table: string) {
+    if (table === "vehicle_images") return memory.db.from(table);
+    const q: any = { select: () => q, eq: () => q, in: () => q, limit: () => ({ data: records[table as keyof typeof records] }) };
+    return q;
+  } };
+  return { ...memory, db, records, snap, detail, sign };
+}
+
+Deno.test("verified retained archive preview, append only the mechanical tail, rerun unchanged", async () => {
+  const { db, rows } = await archived();
+  const preview = await replayCabGallery(db, snapshotId, false);
+  equal([preview.archived, preview.eligible, preview.landed, preview.inserted, rows.length], [305, 303, 300, 0, 300]);
+  const receipt = await replayCabGallery(db, snapshotId, true);
+  equal([receipt.success, receipt.inserted, receipt.landed], [true, 3, 303]);
+  equal(rows.slice(300).map(r => [r.exif_data.category, r.exif_data.photo_id, r.exif_data.snapshot_id]),
+    [300, 301, 302].map(n => ["mechanical", n, snapshotId]));
+  equal((await replayCabGallery(db, snapshotId, true)).inserted, 0);
+});
+
+Deno.test("refuse damaged, mismatched, misattributed and restricted archive replays", async () => {
+  for (const change of [
+    (s: Case) => { s.snap.html += " "; },
+    (s: Case) => { s.snap.metadata.auction_id = "abcd1234"; },
+    (s: Case) => { s.records.vehicles[0].is_public = false; },
+    (s: Case) => { s.records.vehicles[0].vin = "DIFFERENT"; },
+    (s: Case) => { s.records.vehicle_events[0].source_url = earlier; },
+    (s: Case) => { s.records.auction_events.push(s.records.auction_events[0]); },
+    (s: Case) => { s.records.vehicle_events[0].event_status = "reserve_not_met"; },
+    (s: Case) => { s.rows[12].superseded_by = "withdrawn"; },
+    (s: Case) => { s.rows[299].listing = earlier; },
+    async (s: Case) => { s.detail.listing.photos.mechanical[0].link = "../wrong.jpg"; await s.sign(); },
+    async (s: Case) => { s.detail.listing.photos.docs[0] = s.detail.listing.photos.interior[0]; await s.sign(); },
+  ]) {
+    const s = await archived();
+    await change(s);
+    const result = await replayCabGallery(s.db, snapshotId, true).catch(() => ({ success: false }));
+    equal([result.success, s.rows.length, s.batches.length], [false, 300, 0]);
+  }
+});
+type Case = Awaited<ReturnType<typeof archived>>;
