@@ -55,6 +55,23 @@ it('learns from an open, deduplicates the car and forgets old examples', () => {
   expect(rankFinds(rows,history,now+2*3600000)).toEqual([]);
 });
 
+it('recognizes the era of the opened car while keeping condition warnings and exploration', () => {
+  const corvette = (year: number) => ad(String(year), 'Chevrolet', 'Corvette', year);
+  const project: AskRow = { ...corvette(1972), odometer: 'rolled_over' };
+  const newer = corvette(1999), modern = corvette(2024);
+  const pool = [newer, modern, project, charger];
+  const open = (year: number) => remember([], { id: 'lot', make: 'Chevrolet', model: 'Corvette', year }, now);
+  const first = (year: number) => rankFinds(pool, open(year), now, 3)[0].row;
+  expect(first(1967)).toBe(project);
+  expect(first(2001)).toBe(newer);
+  expect(first(2023)).toBe(modern);
+  expect(rankFinds(pool, [], now, 3)[0].row).toBe(newer);
+  const mixed = remember(open(1967), { id: 'another', make: 'Toyota', year: 2024 }, now);
+  expect(rankFinds(pool, mixed, now, 3)[0].row).toBe(project);
+  expect(rankFinds(pool, open(1967), now, 3).map(p => p.row)).toContain(charger);
+  expect(first(1967).odometer).toBe('rolled_over');
+});
+
 it('keeps a different source in view even after a strong run of interest', () => {
   const pool = [charger,ad('5','Dodge','Dart'),ad('6','Dodge','Coronet'),ad('7','Ford','Bronco',1968,'facebook_marketplace')];
   expect(rankFinds(pool,remember([],{ id:'make', make:'Dodge' },now),now,3).map(x=>x.row.model)).toEqual(['Charger','Dart','Bronco']);
@@ -100,6 +117,14 @@ it('personalizes in place without another request and isolates history and selle
     expect(host.querySelector('article button')?.ariaLabel).toContain('Charger');
     await click('article button');
     expect(host.textContent).toContain('20 recorded sales');
+    expect(host.querySelector('article button')?.textContent).toContain('No ad details');
+    expect(host.textContent).toContain('Check Craigslist for damage');
+    client.setQueryData(['live-ask-finds','nuke:finds:1:one',false], {
+      ...board, rows: rows.map(r => ({ ...r, observation_id:'detail' })),
+    });
+    await draw();
+    expect(host.textContent).toContain('20 recorded sales');
+    expect(host.textContent).not.toContain('No ad details');
     expect(host.querySelector('article button')?.getAttribute('aria-expanded')).toBe('true');
     viewer.id='two';
     await draw();
