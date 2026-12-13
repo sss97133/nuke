@@ -105,6 +105,7 @@ struct ExplorePriceRail: Equatable {
     static func cohort(ask: Double?, position: AskPosition?) -> ExplorePriceRail {
         guard let ask, ask.isFinite, ask > 0 else { return .plain(caption: nil) }
         guard let b = ExploreAnalytics.soldBracket(position) else {
+            if let context = ExploreAnalytics.askContext(position) { return .plain(caption: context) }
             var out = ExplorePriceRail.plain(caption: noOpinion)
             out.rough = roughBand(ask: ask, position: position)
             return out
@@ -116,7 +117,8 @@ struct ExplorePriceRail: Equatable {
 
     /// A thin sold slice drawn only as a rough hint: at least two sales and a real p25..p75.
     static func roughBand(ask: Double, position: AskPosition?) -> RoughBand? {
-        guard let s = position?.sold, s.n >= 2, let a = s.p25, let b = s.p75, a > 0, b >= a else { return nil }
+        guard let s = position?.sold, s.n >= 2, s.thin == true || s.n < ExploreAnalytics.minSales,
+              let a = s.p25, let b = s.p75, a > 0, b >= a else { return nil }
         let r = build(basis: .cohort, caption: "", low: a, high: b, at: ask)
         return RoughBand(n: s.n, low: a, high: b, bandStart: r.bandStart, bandEnd: r.bandEnd, marker: r.marker)
     }
@@ -201,7 +203,7 @@ struct ExplorePriceRailView: View {
         .frame(maxWidth: 210, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibility))
-        .accessibilityHint(Text(rail.hasBand || item.kind == .classified ? "Tap for why this range." : ""))
+        .accessibilityHint(Text(rail.hasBand ? "Tap for why this range." : (item.kind == .classified ? "Tap for price details." : "")))
     }
 
     /// "$5,800 · Likely $7.5k – $11.8k": the amount, small, always with what it means against the range.
@@ -313,7 +315,17 @@ enum ExploreWhyStack {
                 guard let y = item.year, let mk = item.make, !mk.isEmpty, let md = item.model, !md.isEmpty else { return nil }
                 return CohortTarget(year: y, make: mk, model: md)
             }()
-            if let b = ExploreAnalytics.soldBracket(item.position), let pos = ExploreAnalytics.usableCohort(item.position) {
+            // Keep the existing sales-only breakdown when it is the only evidence.
+            if let position = item.position, let asks = position.asked, asks.n > 0 {
+                let comparisons = position.comparisons(ask: item.amount)
+                for comparison in comparisons {
+                    out.append(ExploreWhyRow(label: comparison.title, value: comparison.lines.joined(separator: "\n")))
+                }
+                out.append(ExploreWhyRow(label: "Comparison limits", value: AskComparison.caution))
+                if let cohortTarget {
+                    out.append(ExploreWhyRow(label: "Explore separately", value: "Open model history", cohort: cohortTarget))
+                }
+            } else if let b = ExploreAnalytics.soldBracket(item.position), let pos = ExploreAnalytics.usableCohort(item.position) {
                 let name = [pos.cohort, pos.family].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
                 out.append(ExploreWhyRow(label: "Cohort", value: name.isEmpty ? "Recorded sales" : name, cohort: cohortTarget))
                 out.append(ExploreWhyRow(label: "Sales", value: b.n.formatted()))
@@ -327,12 +339,16 @@ enum ExploreWhyStack {
                 if let ask = item.amount, let place = AskPlacement.placement(pos: pos, ask: ask) {
                     out.append(ExploreWhyRow(label: "This ask", value: place.headline))
                 }
-                if let venues = AskPlacement.formatHouses(b.slice?.by_source ?? pos.houses) {
+                if let day = ProfileClock.day(b.slice?.as_of) {
+                    out.append(ExploreWhyRow(label: "Sales updated", value: day))
+                }
+                if let venues = AskPlacement.formatHouses(b.slice?.by_source ?? pos.houses, limit: .max) {
                     out.append(ExploreWhyRow(label: "By venue", value: venues))
                 }
                 if let m = ExploreAnalytics.mileage(miles: item.miles, cohort: pos) {
                     out.append(ExploreWhyRow(label: "Mileage", value: m))
                 }
+                out.append(ExploreWhyRow(label: "Comparison limits", value: AskComparison.caution))
             } else {
                 out.append(ExploreWhyRow(label: "Cohort", value: ExploreAnalytics.notEnoughSales, cohort: cohortTarget))
             }
