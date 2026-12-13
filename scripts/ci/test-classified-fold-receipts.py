@@ -149,7 +149,48 @@ def fair_turns(run, sql, command):
         "select classified_asks_live_refold()->'measured'->>'platform'") == "craigslist"
         and sql(AGREEMENT) == "t")
     run("-f", down, error="Classified stage drifted")
+    page_up = "supabase/migrations/20261213103618_classified_place_pages.sql"
+    page_down = "supabase/rollbacks/20261213103618_classified_place_pages_down.sql"
+    run("-f", page_up, error="Classified stage drifted")
     sql(real)
+    run("-f", page_up, "-f", page_up)
+    # Tied timestamps. A private point, a different listing, then a late
+    # matching point. All three are behind the normal place cursor.
+    pages = sql("""begin;
+        update classified_ask_sources set measured_at=now(),swept_at=now();
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'cursor_at',now(),'place_cursor_at',now()) where config_key='classified_asks_live_fold_state';
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'place_drain_vehicles',2,'reverify_vehicles',0) where config_key='classified_asks_live_fold';
+        update classified_asks_live set folded_at=now()+interval '1 minute';
+        update classified_asks_live f set folded_at=now()-interval '1 day', latitude=null
+            from vehicle_place_search p where p.vehicle_id=f.vehicle_id;
+        update vehicle_place_search set is_public=false where vehicle_id='00000000-0000-4000-8000-000000000004';
+        update vehicle_place_search set listing_url='https://wrong.example' where vehicle_id='00000000-0000-4000-8000-000000000006';
+        select r->>'last_place_examined',r->>'last_drained',right(r->>'drain_after_id',1)
+            from classified_asks_live_refold() r;
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'place_drain_vehicles',0) where config_key='classified_asks_live_fold';
+        select r->>'last_place_examined',r->>'last_drained',right(r->>'drain_after_id',1)
+            from classified_asks_live_refold() r;
+        update platform_config set config_value=config_value||jsonb_build_object(
+            'place_drain_vehicles',2) where config_key='classified_asks_live_fold';
+        savepoint retry;
+        select r->>'last_place_examined',r->>'last_drained',r?'drain_stop_at'
+            from classified_asks_live_refold() r;
+        rollback to retry;
+        select r->>'last_place_examined',r->>'last_drained',r?'drain_after_id'
+            from classified_asks_live_refold() r;
+        select latitude=36.02 from classified_asks_live where vehicle_id='00000000-0000-4000-8000-000000000014';
+        update vehicle_place_search set is_public=true where vehicle_id='00000000-0000-4000-8000-000000000004';
+        select r->>'last_place_examined',r->>'last_drained',right(r->>'drain_after_id',1)
+            from classified_asks_live_refold() r;
+        rollback""")
+    check("place pages skip wrong and private points, pause, replay on abort and wrap: " + pages,
+          pages.splitlines() == ["2|0|6", "0|0|6", "1|1|f", "1|1|f", "t", "2|1|6"])
+    check("new stage keeps private privileges and cron", sql(metadata) == attrs and sql(JOB) == command)
+    run("-f", page_down, "-f", page_down)
+    check("place rollback restores exact stage", sql(definition) == real)
     snapshot = sql("select config_value::text"+STATE), sql(SAVED)
     run("-f", down, "-f", down)
     check("fair rollback preserves state and restores exact stage", sql(definition) == old
