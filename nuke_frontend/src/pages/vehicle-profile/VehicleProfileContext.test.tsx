@@ -900,14 +900,14 @@ it.each([['collecting_cars', 'AUD', 'A$15,000'], ['purplewave', 'USD', '$15,000'
     await render();
     expect(frames.find(frame => frame.pulse === url)).toMatchObject({ pulseCurrency: currency, pulseSourceAt: sourceRead });
     expect(current.auctionPulse).toMatchObject({ currency_code: currency, source_observed_at: sourceRead });
-    expect(currentBidEvidenceAmount({ price_amount: 15000, source_url: url }, current.auctionPulse)).toBe(formatted);
+    expect(currentBidEvidenceAmount({ price_live: true, price_amount: 15000, source_url: url }, current.auctionPulse)).toBe(formatted);
     sourceRead = '2026-11-08T02:06:03.523Z';
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
     expect(current.auctionPulse).toMatchObject({ currency_code: currency, source_observed_at: sourceRead });
     code = null;
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
     expect(current.auctionPulse?.currency_code).toBeNull();
-    expect(currentBidEvidenceAmount({ price_amount: 15000, source_url: url }, current.auctionPulse)).toBe('15,000 (currency unrecorded)');
+    expect(currentBidEvidenceAmount({ price_live: true, price_amount: 15000, source_url: url }, current.auctionPulse)).toBe('15,000 (currency unrecorded)');
   },
 );
 

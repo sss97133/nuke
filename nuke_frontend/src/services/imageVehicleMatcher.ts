@@ -42,12 +42,13 @@ export class ImageVehicleMatcher {
    */
   static async matchImage(
     imageId: string,
-    options: MatchOptions = {}
+    options: MatchOptions = {},
+    client = supabase
   ): Promise<ImageMatchResult | null> {
     const opts = { ...this.DEFAULT_OPTIONS, ...options };
 
     // Get the unorganized image
-    const { data: image, error: imageError } = await supabase
+    const { data: image, error: imageError } = await client
       .from('vehicle_images')
       .select('id, filename, latitude, longitude, taken_at, user_id, exif_data')
       .eq('id', imageId)
@@ -60,7 +61,7 @@ export class ImageVehicleMatcher {
     }
 
     // Get user's vehicles
-    const { data: vehicles, error: vehiclesError } = await supabase
+    const { data: vehicles, error: vehiclesError } = await client
       .from('vehicles')
       .select('id, year, make, model, user_id')
       .eq('user_id', image.user_id);
@@ -79,7 +80,7 @@ export class ImageVehicleMatcher {
     }> = [];
 
     for (const vehicle of vehicles) {
-      const match = await this.scoreVehicleMatch(image, vehicle, opts);
+      const match = await this.scoreVehicleMatch(image, vehicle, opts, client);
       if (match.score >= opts.minConfidence) {
         scores.push({
           vehicleId: vehicle.id,
@@ -171,7 +172,8 @@ export class ImageVehicleMatcher {
   private static async scoreVehicleMatch(
     image: any,
     vehicle: any,
-    options: Required<MatchOptions>
+    options: Required<MatchOptions>,
+    client: typeof supabase
   ): Promise<{ score: number; reasons: string[] }> {
     let score = 0;
     const reasons: string[] = [];
@@ -182,7 +184,8 @@ export class ImageVehicleMatcher {
         image.latitude,
         image.longitude,
         vehicle.id,
-        options.maxGpsDistanceMeters
+        options.maxGpsDistanceMeters,
+        client
       );
       if (gpsScore > 0) {
         score += gpsScore * 0.4;
@@ -195,7 +198,8 @@ export class ImageVehicleMatcher {
       const dateScore = await this.scoreDateMatch(
         image.taken_at,
         vehicle.id,
-        options.maxDateDifferenceDays
+        options.maxDateDifferenceDays,
+        client
       );
       if (dateScore > 0) {
         score += dateScore * 0.3;
@@ -231,11 +235,12 @@ export class ImageVehicleMatcher {
     imageLat: number,
     imageLon: number,
     vehicleId: string,
-    maxDistanceMeters: number
+    maxDistanceMeters: number,
+    client: typeof supabase
   ): Promise<number> {
     try {
       // Use RPC function for efficient PostGIS-based matching
-      const { data: nearbyImages, error } = await supabase
+      const { data: nearbyImages, error } = await client
         .rpc('find_images_near_location', {
           p_latitude: imageLat,
           p_longitude: imageLon,
@@ -246,7 +251,7 @@ export class ImageVehicleMatcher {
       if (error) {
         console.warn('RPC function not available, using fallback:', error);
         // Fallback: Manual distance calculation
-        return this.scoreGpsMatchFallback(imageLat, imageLon, vehicleId, maxDistanceMeters);
+        return this.scoreGpsMatchFallback(imageLat, imageLon, vehicleId, maxDistanceMeters, client);
       }
 
       if (!nearbyImages || nearbyImages.length === 0) {
@@ -264,7 +269,7 @@ export class ImageVehicleMatcher {
       return (distanceScore * 0.5) + (countScore * 0.5);
     } catch (error) {
       console.error('GPS match error:', error);
-      return this.scoreGpsMatchFallback(imageLat, imageLon, vehicleId, maxDistanceMeters);
+      return this.scoreGpsMatchFallback(imageLat, imageLon, vehicleId, maxDistanceMeters, client);
     }
   }
 
@@ -275,9 +280,10 @@ export class ImageVehicleMatcher {
     imageLat: number,
     imageLon: number,
     vehicleId: string,
-    maxDistanceMeters: number
+    maxDistanceMeters: number,
+    client: typeof supabase
   ): Promise<number> {
-    const { data: images, error } = await supabase
+    const { data: images, error } = await client
       .from('vehicle_images')
       .select('latitude, longitude')
       .eq('vehicle_id', vehicleId)
@@ -315,12 +321,13 @@ export class ImageVehicleMatcher {
   private static async scoreDateMatch(
     imageDate: string,
     vehicleId: string,
-    maxDaysDifference: number
+    maxDaysDifference: number,
+    client: typeof supabase
   ): Promise<number> {
     const imageTimestamp = new Date(imageDate).getTime();
 
     // Find images of this vehicle with taken_at dates
-    const { data: images, error } = await supabase
+    const { data: images, error } = await client
       .from('vehicle_images')
       .select('taken_at')
       .eq('vehicle_id', vehicleId)

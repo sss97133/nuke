@@ -831,6 +831,9 @@ enum FixtureBackend {
             }
             return ok(ReceiptDepthFixtures.sessionReadings)
         case "get_orphan_sessions" where scenario == "source-inspection":
+            guard args["p_user_id"] as? String == clientId, userId == clientId else {
+                return (400, Data(#"{"message":"second account unavailable"}"#.utf8))
+            }
             return ok("""
             [{"session_day":"2026-10-31","gps_cell":"fixture","photo_count":1,"image_ids":["00000000-0000-4000-8000-00000000e001"],"sample_url":null,"suggested_vehicle_id":null,"suggested_vehicle_label":null}]
             """)

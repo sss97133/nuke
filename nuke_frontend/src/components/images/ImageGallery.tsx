@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../../lib/supabase';
 import { fetchVehicleImages } from '../../lib/fetchVehicleImages';
-import { ImageUploadService } from '../../services/imageUploadService';
+import { ViewerReadInvalidatedError } from '../../lib/viewerScopedInflight';
+import type { Session } from '@supabase/supabase-js';
 import { globalUploadStatusService } from '../../services/globalUploadStatusService';
-import { uploadQueueService } from '../../services/uploadQueueService';
+import { GalleryUploadQueue } from '../../services/uploadQueueService';
 import { sortImagesByPriority } from '../../services/imageDisplayPriority';
 import ImageLightbox from '../image/ImageLightbox';
 import { SensitiveImageOverlay } from './SensitiveImageOverlay';
@@ -157,9 +158,13 @@ const rehydrateGalleryRows = (rows: any[]): any[] =>
   });
 
 type LoadCoverage = { loaded: number; total: number };
-const fetchGalleryImages = async (vehicleId: string, onLoadCoverage?: (coverage: LoadCoverage) => void): Promise<any[]> =>
+const fetchGalleryImages = async (
+  vehicleId: string,
+  onLoadCoverage?: (coverage: LoadCoverage) => void,
+  onFirstPage?: (page: { rows: any[]; coverage: LoadCoverage }) => void,
+): Promise<any[]> =>
   rehydrateGalleryRows(
-    await fetchVehicleImages<any>(vehicleId, GALLERY_IMAGE_SELECT, { includeMismatchFilter: true, onLoadCoverage }),
+    await fetchVehicleImages<any>(vehicleId, GALLERY_IMAGE_SELECT, { includeMismatchFilter: true, onLoadCoverage, onFirstPage }),
   );
 const UNKNOWN_DEVICE_FINGERPRINT = 'Unknown-Unknown-Unknown-Unknown';
 
@@ -394,6 +399,7 @@ const ImageGallery = ({
   // How much of what the database admits actually loaded (fetchVehicleImages reports it). The count
   // label says "n of N" only when a cap or the deadline left rows behind; what loaded is never the whole.
   const [loadCoverage, setLoadCoverage] = useState<LoadCoverage | null>(null);
+  const [preview, setPreview] = useState(false);
   const partialLoad = !!loadCoverage && loadCoverage.total > loadCoverage.loaded;
   const countLabel = (shown: number, noun: string) =>
     partialLoad ? `${shown} of ${loadCoverage!.total.toLocaleString('en-US')} ${noun}` : `${shown} ${noun}`;
@@ -442,11 +448,14 @@ const ImageGallery = ({
   const [autoLoad, setAutoLoad] = useState(false);
   const [infiniteScrollEnabled, setInfiniteScrollEnabled] = useState(true);
   const [uploadProgress, setUploadProgress] = useState<{total: number, completed: number, uploading: boolean}>({total: 0, completed: 0, uploading: false});
-  const [queueStats, setQueueStats] = useState<{pending: number, failed: number} | null>(null);
-  const [uploadNotice, setUploadNotice] = useState<{ kind: 'success' | 'error'; message: string; details?: string[] } | null>(null);
+  const [galleryQueue, setGalleryQueue] = useState<GalleryUploadQueue | null>(null);
+  const [pendingCount, setPendingCount] = useState<number | null>(0);
+  const uploading = useRef<GalleryUploadQueue | null>(null);
+  const [notice, setUploadNotice] = useState<{
+    queue: GalleryUploadQueue | null; kind: 'success' | 'error'; message: string; details?: string[];
+  } | null>(null);
   const [showUploadNoticeDetails, setShowUploadNoticeDetails] = useState(false);
   const [recentUploadIds, setRecentUploadIds] = useState<string[]>([]);
-  const recentUploadSet = useMemo(() => new Set(recentUploadIds), [recentUploadIds]);
   const [imageCommentCounts, setImageCommentCounts] = useState<Record<string, number>>({});
   const [imageUploaderNames, setImageUploaderNames] = useState<Record<string, string>>({});
   const [imageTagTextsById, setImageTagTextsById] = useState<Record<string, string[]>>({});
@@ -459,7 +468,11 @@ const ImageGallery = ({
   const [usingFallback, setUsingFallback] = useState(false);
   const [importingFallback, setImportingFallback] = useState(false);
   // NOTE: Must be declared before any hooks/callbacks reference it (avoids TDZ crashes in production builds).
-  const [session, setSession] = useState<any>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const queue = galleryQueue?.ownerId === viewerKey && galleryQueue.vehicleId === vehicleId &&
+    !galleryQueue.signal.aborted ? galleryQueue : null;
+  const uploadNotice = notice?.queue === queue ? notice : null;
+  const recentUploadSet = useMemo(() => new Set(queue ? recentUploadIds : []), [queue, recentUploadIds]);
   const allImagesById = useMemo(() => {
     const next = new Map<string, any>();
     for (const image of allImages || []) {
@@ -490,6 +503,8 @@ const ImageGallery = ({
     setCurrentImageId(null);
     setUsingFallback(false);
     setError(null);
+    setPreview(false);
+    setLoadCoverage(null);
     setLoading(true);
     setRecentUploadIds([]);
     setUploadNotice(null);
@@ -1435,9 +1450,9 @@ const ImageGallery = ({
     });
   }, [onAnalysisRead, vehicleId, viewerKey, allImages, usingFallback, loading, error, partialLoad, loadCoverage]);
   useEffect(() => {
-    if (!loading) onReadCount?.({ vehicleId, filterKey, shown: galleryFilteredImages.length, partial: partialLoad,
-      ...(error ? { failed: true } : {}) });
-  }, [onReadCount, vehicleId, filterKey, galleryFilteredImages.length, loading, partialLoad, error]);
+    if (!loading || preview) onReadCount?.({ vehicleId, filterKey, shown: galleryFilteredImages.length, partial: partialLoad || preview,
+      ...(error && !preview ? { failed: true } : {}) });
+  }, [onReadCount, vehicleId, filterKey, galleryFilteredImages.length, loading, partialLoad, preview, error]);
   const matchingImageIds = useMemo(() => new Set(galleryFilteredImages.map(image => image.id)), [galleryFilteredImages]);
   const scopedSessions = galleryFilter ? sessions.map(session => ({ ...session,
     image_ids: (session.image_ids || []).filter((id: string) => matchingImageIds.has(id)),
@@ -1803,39 +1818,61 @@ const ImageGallery = ({
     return () => observer.disconnect();
   }, [loading, infiniteScrollEnabled, loadingMore, displayedImages.length, galleryFilteredImages.length, showImages, viewMode, loadMoreImages]);
 
-  // Check authentication and permissions
+  // Invalidate the old transfer synchronously with the auth event. A later
+  // getSession response must not restore a signed-out viewer or their controls.
   useEffect(() => {
-    const checkAuth = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      setSession(session);
-
-      if (session?.user?.id) {
-        // Any logged in user can create tags - you can adjust this logic as needed
-        setCanCreateTags(true);
-        // Load user's tool inventory (dedup by userId)
-        if (loadedToolsForUserRef.current !== session.user.id) {
-          loadedToolsForUserRef.current = session.user.id;
-          loadUserTools(session.user.id);
-        }
+    let current = true;
+    let receivedEvent = false;
+    let active: GalleryUploadQueue | null = null;
+    let token: string | undefined;
+    const apply = (next: Session | null) => {
+      if (!current) return;
+      setSession(next);
+      const id = next?.user?.id;
+      setCanCreateTags(!!id);
+      if (id && loadedToolsForUserRef.current !== id) {
+        loadedToolsForUserRef.current = id;
+        loadUserTools(id);
       }
+      if (active && active.ownerId === id && token === next?.access_token) return;
+      active?.close();
+      token = next?.access_token;
+      active = id && id === viewerKey && token && !next?.user.is_anonymous
+        ? new GalleryUploadQueue(id, vehicleId, token) : null;
+      setGalleryQueue(active);
+      setPendingCount(0);
+      setUploadProgress({ total: 0, completed: 0, uploading: false });
+      setUploadNotice(null);
+      setShowUploadNoticeDetails(false);
+      setRecentUploadIds([]);
     };
-
-    checkAuth();
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      setSession(session);
-      setCanCreateTags(!!session?.user?.id);
-      if (session?.user?.id) {
-        if (loadedToolsForUserRef.current !== session.user.id) {
-          loadedToolsForUserRef.current = session.user.id;
-          loadUserTools(session.user.id);
-        }
-      }
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!receivedEvent) apply(error ? null : data.session);
+    }).catch(() => { if (!receivedEvent) apply(null); });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, next) => {
+      receivedEvent = true;
+      apply(event === 'SIGNED_OUT' ? null : next);
     });
+    return () => {
+      current = false;
+      active?.close();
+      subscription.unsubscribe();
+    };
+  }, [vehicleId, viewerKey]);
 
-    return () => subscription.unsubscribe();
-  }, []);
-  
+  // A locked queue or offline identity check must not block reading the gallery.
+  useEffect(() => {
+    if (!queue || uploadProgress.uploading) return;
+    let current = true;
+    const refresh = async () => {
+      const count = await queue.pendingCount().catch(() => null);
+      if (current && !queue.signal.aborted) setPendingCount(count);
+    };
+    void refresh();
+    window.addEventListener('online', refresh);
+    return () => { current = false; window.removeEventListener('online', refresh); };
+  }, [queue, uploadProgress.uploading]);
+
   // Load user's tool inventory
   const loadUserTools = async (userId: string) => {
     try {
@@ -1890,9 +1927,12 @@ const ImageGallery = ({
   }, [selectedTagType, activeTagId, tagText]);
 
   useEffect(() => {
+    let current = true;
     const fetchImages = async () => {
       try {
         setLoading(true);
+        setError(null);
+        setPreview(false);
 
         // Ensure we have vehicle meta before setting images so BaT imports don't briefly render wrong images.
         let meta = vehicleMeta;
@@ -1902,6 +1942,7 @@ const ImageGallery = ({
             .select('id, year, make, model, profile_origin, discovery_url, bat_auction_url, origin_metadata')
             .eq('id', vehicleId)
             .maybeSingle();
+          if (!current) return;
           if (!vmErr) {
             meta = vm || null;
             setVehicleMeta(meta);
@@ -1910,7 +1951,19 @@ const ImageGallery = ({
 
         // Fetch images and duplicate count in parallel
         const [rawImages, dupCountResult] = await Promise.all([
-          fetchGalleryImages(vehicleId, setLoadCoverage),
+          fetchGalleryImages(vehicleId, coverage => {
+            if (current) setLoadCoverage(coverage);
+          }, onAnalysisRead && viewerKey === 'anonymous' ? ({ rows, coverage }) => {
+            // The public page passed the same admission checks as the final rows.
+            // Keep analysis pending until the separate redacted readings arrive.
+            if (!current) return;
+            const photos = applyQuarantinePolicy(dedupeFetchedImages(rehydrateGalleryRows(rows)));
+            if (!photos.length) return;
+            setUsingFallback(false);
+            setAllImages(photos);
+            setLoadCoverage(coverage);
+            setPreview(true);
+          } : undefined),
           // Count duplicates filtered out (for "dupes removed" display)
           supabase
             .from('vehicle_images')
@@ -1920,6 +1973,8 @@ const ImageGallery = ({
             .not('is_document', 'is', true),
         ]);
 
+        if (!current) return;
+        setPreview(false);
         setDuplicateCount(dupCountResult.count || 0);
         const deduped = dedupeFetchedImages(rawImages || []);
         const cleaned = applyQuarantinePolicy(deduped);
@@ -1958,22 +2013,23 @@ const ImageGallery = ({
           const hasBat = Array.isArray(images) && images.some((img: any) => getImageSource(img).type === 'bat');
           if (!hasBat) setSourceFilter('all');
         }
-        
-        // Check for pending uploads in queue
-        const stats = await uploadQueueService.getQueueStats(vehicleId);
-        if (stats.pending > 0 || stats.failed > 0) {
-          setQueueStats(stats);
-        }
       } catch (err) {
+        if (!current) return;
+        if (err instanceof ViewerReadInvalidatedError) {
+          setPreview(false);
+          setAllImages([]);
+          setDisplayedImages([]);
+        }
         console.error('Error fetching vehicle images:', err);
         setError('Failed to load vehicle images. Please try again.');
       } finally {
-        setLoading(false);
+        if (current) setLoading(false);
       }
     };
 
     fetchImages();
-  }, [vehicleId, fallbackLabel, JSON.stringify((fallbackImageUrls || []).slice(0, 50)), Object.keys(batListingMetaByUrl || {}).length]);
+    return () => { current = false; };
+  }, [vehicleId, viewerKey, fallbackLabel, JSON.stringify((fallbackImageUrls || []).slice(0, 50)), Object.keys(batListingMetaByUrl || {}).length]);
 
   // Listen for image processing completion events to refresh gallery
   useEffect(() => {
@@ -2099,166 +2155,87 @@ const ImageGallery = ({
     document.getElementById(inputId)?.click();
   };
 
-  const handleFileUpload = async (files: FileList) => {
-    if (!files.length) return;
-
-    // Validate user is logged in (double-check)
+  const uploadFromQueue = async (selection?: FileList) => {
     if (!session?.user?.id) {
       setShowOnboardingModal(true);
       return;
     }
-
-    // Reset any prior upload notice (fresh run)
-    setUploadNotice(null);
-    setShowUploadNoticeDetails(false);
-
-    const fileArray = Array.from(files);
-    
-    // Get existing images for deduplication check
-    const { data: existingImages } = await supabase
-      .from('vehicle_images')
-      .select('file_name, file_size, file_hash')
-      .eq('vehicle_id', vehicleId);
-    
-    // Save files to persistent queue FIRST (with dedup check)
-    const result = await uploadQueueService.addFiles(vehicleId, fileArray, existingImages || []);
-    
-    if (result.skipped > 0) {
-      console.log(`Skipped ${result.skipped} duplicate files`);
-      alert(`${result.skipped} files were skipped (already uploaded). ${result.added} new files added to queue.`);
-    } else {
-      console.log(`Saved ${result.added} files to upload queue`);
-    }
-    
-    // Start upload from queue
-    if (result.added > 0) {
-      await uploadFromQueue();
-    }
-  };
-
-  const uploadFromQueue = async () => {
-    if (!session?.user?.id) return;
-    
-    // Get pending files from queue
-    const pendingFiles = await uploadQueueService.getPendingFiles(vehicleId);
-    if (pendingFiles.length === 0) {
-      console.log('No pending files in queue');
-      setQueueStats(null);
+    if (!queue) {
+      setUploadNotice({ queue, kind: 'error', message: 'Not saved. Confirm your account and select the originals again.' });
       return;
     }
-    
-    console.log(`Uploading ${pendingFiles.length} files from queue`);
-    
-    // Create global upload job for header status bar
-    const jobId = globalUploadStatusService.createJob(vehicleId, pendingFiles.length);
-    
-    // Keep local progress for component-specific UI
-    setUploadProgress({total: pendingFiles.length, completed: 0, uploading: true});
-
-    const errors: string[] = [];
-    const uploadedImageIds: string[] = [];
-
+    if (uploading.current === queue) return;
+    const files = Array.from(selection ?? []);
+    if (selection && !files.length) return;
+    uploading.current = queue;
+    setUploadNotice(null);
+    setShowUploadNoticeDetails(false);
+    setRecentUploadIds([]);
+    setUploadProgress({ total: files.length, completed: 0, uploading: true });
+    let saved = false;
+    let jobId: string | undefined;
+    const clearJob = () => { if (jobId) globalUploadStatusService.removeJob(jobId); };
+    queue.signal.addEventListener('abort', clearJob, { once: true });
     try {
-      for (let i = 0; i < pendingFiles.length; i++) {
-        const queuedFile = pendingFiles[i];
-        
-        if (!queuedFile.file) {
-          console.warn(`File object missing for ${queuedFile.name}, skipping`);
-          await uploadQueueService.updateStatus(queuedFile.id, 'failed', { error: 'File object missing' });
-          continue;
-        }
-        
-        // Mark as uploading
-        await uploadQueueService.updateStatus(queuedFile.id, 'uploading');
-        
-        // Use centralized upload service (handles EXIF, variants, timeline, AI)
-        const result = await ImageUploadService.uploadImage(
-          vehicleId,
-          queuedFile.file,
-          'general'
-        );
-        
-        if (!result.success) {
-          console.error('Upload failed:', result.error);
-          errors.push(`${queuedFile.name}: ${result.error}`);
-          await uploadQueueService.updateStatus(queuedFile.id, 'failed', { error: result.error });
-        } else if (result.imageId) {
-          // Track successful uploads for AI processing
-          uploadedImageIds.push(result.imageId);
-          await uploadQueueService.updateStatus(queuedFile.id, 'completed', { imageId: result.imageId });
-        }
-
-        // Update both local and global progress
-        setUploadProgress(prev => ({...prev, completed: i + 1}));
-        globalUploadStatusService.updateJobProgress(jobId, i + 1, errors.length, errors);
+      if (files.length) {
+        await queue.addFiles(files);
+        saved = true;
+      }
+      if (queue.signal.aborted) return;
+      if (!navigator.onLine) {
+        setUploadNotice({ queue, kind: 'success', message: 'Saved in this browser. Reconnect and resume with this account.' });
+        return;
       }
 
-      // Create AI processing job for successfully uploaded images
-      if (uploadedImageIds.length > 0) {
-        globalUploadStatusService.createProcessingJob(vehicleId, uploadedImageIds);
-      }
-
-      // For discoverability, default to newest-first after an upload.
-      const sortAfterUpload: 'quality' | 'date_desc' | 'date_asc' = 'date_desc';
-      setSortBy(sortAfterUpload);
-
-      // Refresh images and notify parent. Same fetch path as initial load —
-      // the old inline query here was unpaginated (capped at the REST row
-      // limit) and skipped the vision-gate + superseded filters the shared
-      // fetch applies (see fetchVehicleImages.ts).
-      const refreshedImages = await fetchGalleryImages(vehicleId);
-
-      const refreshedDeduped = dedupeFetchedImages(refreshedImages || []);
-      const refreshedCleaned = applyQuarantinePolicy(refreshedDeduped);
-      const refreshedFiltered = refreshedCleaned;
-      setAllImages(refreshedFiltered);
-      
-      // Always show images after upload and refresh the display
-      setShowImages(true);
-      
-      // Refresh displayed images with the new uploads
-      const sortedImages = sortRows(refreshedFiltered || [], sortAfterUpload);
-      
-      setDisplayedImages(sortedImages.slice(0, Math.max(displayedImages.length, imagesPerPage)));
-      
+      const result = await queue.resume((completed, total, failed) => {
+        jobId ??= globalUploadStatusService.createJob(vehicleId, total);
+        globalUploadStatusService.updateJobProgress(jobId, completed - failed, failed);
+        setUploadProgress({ completed, total, uploading: true });
+      });
+      if (queue.signal.aborted) return;
+      const { imageIds, duplicates, errors, notes } = result;
+      const summary = [
+        imageIds.length && `${imageIds.length} uploaded`,
+        duplicates && `${duplicates} already uploaded, left in place`,
+        errors.length && `${errors.length} failed, saved for retry`,
+      ].filter(Boolean).join(' · ');
+      const heading = !errors.length ? 'Upload complete' : imageIds.length || duplicates ? 'Some uploads need retry' : 'Upload failed';
+      setUploadNotice({
+        queue,
+        kind: errors.length ? 'error' : 'success',
+        message: summary ? [`${heading}. ${summary}.`, ...new Set(notes)].join(' ') : 'No saved uploads for this vehicle.',
+        details: errors,
+      });
+      if (!imageIds.length) return;
+      const processing = globalUploadStatusService.createProcessingJob(vehicleId, imageIds);
+      queue.signal.addEventListener('abort', () => globalUploadStatusService.removeProcessingJob(processing), { once: true });
+      setRecentUploadIds(imageIds);
       onImagesUpdated?.();
-
-      // Highlight freshly uploaded images briefly so users can find them.
-      if (uploadedImageIds.length > 0) {
-        setRecentUploadIds(uploadedImageIds);
-      }
-
-      // Surface a clear result message (so "where did it go?" has an answer).
-      setShowUploadNoticeDetails(false);
-      if (errors.length > 0) {
-        const uploaded = uploadedImageIds.length;
-        const failed = errors.length;
-        const message =
-          uploaded > 0
-            ? `Upload finished: ${uploaded} uploaded, ${failed} failed.`
-            : `Upload failed: ${failed} ${failed === 1 ? 'file' : 'files'}.`;
-        setUploadNotice({ kind: 'error', message, details: errors });
-      } else if (uploadedImageIds.length > 0) {
-        const uploaded = uploadedImageIds.length;
-        setUploadNotice({
-          kind: 'success',
-          message: `Upload complete: ${uploaded} ${uploaded === 1 ? 'image' : 'images'} added.`
-        });
-      }
-      
-      // Clear completed files from queue
-      await uploadQueueService.clearCompleted(vehicleId);
-      
-      // Update queue stats
-      const stats = await uploadQueueService.getQueueStats(vehicleId);
-      setQueueStats(stats.pending > 0 || stats.failed > 0 ? stats : null);
-
-    } catch (error) {
-      console.error('Upload failed:', error);
+      // A gallery read can fail independently of an acknowledged delivery.
+      const refreshed = await fetchGalleryImages(vehicleId).catch(() => null);
+      if (queue.signal.aborted || !refreshed) return;
+      const images = applyQuarantinePolicy(dedupeFetchedImages(refreshed));
+      setSortBy('date_desc');
+      setAllImages(images);
+      setShowImages(true);
+      setDisplayedImages(sortRows(images, 'date_desc').slice(0, Math.max(displayedImages.length, imagesPerPage)));
+    } catch {
+      if (!queue.signal.aborted) setUploadNotice({ queue, kind: 'error', message: files.length && !saved
+        ? 'Not saved. Keep the originals, check this account and browser storage, then select them again.'
+        : 'Upload interrupted. Reconnect with this account and retry saved uploads.' });
     } finally {
-      setUploadProgress({total: 0, completed: 0, uploading: false});
+      clearJob();
+      queue.signal.removeEventListener('abort', clearJob);
+      if (uploading.current === queue) uploading.current = null;
+      if (!queue.signal.aborted) setUploadProgress({ total: 0, completed: 0, uploading: false });
     }
   };
+
+  const resumeButton = queue && !uploadProgress.uploading && pendingCount !== 0 && (
+    <button className="button button-secondary" onClick={() => void uploadFromQueue()}>
+      {pendingCount === null ? 'Retry saved uploads' : `Resume upload (${pendingCount} ${pendingCount === 1 ? 'file' : 'files'})`}
+    </button>
+  );
 
   // Thumbnail paging must not limit the viewer's navigation. Keep selection by
   // identity so appending or sorting thumbnails cannot change the open photo.
@@ -2619,11 +2596,11 @@ const ImageGallery = ({
     setActiveTagId(null);
   };
 
-  if (loading) {
+  if (loading && !preview) {
     return <div className="text-center p-8">Loading vehicle images...</div>;
   }
 
-  if (error) {
+  if (error && !preview) {
     return <div className="text-center p-8 text-red-500">{error}</div>;
   }
 
@@ -2638,7 +2615,8 @@ const ImageGallery = ({
         textAlign: 'center',
         letterSpacing: '0.3px',
       }}>
-        {galleryFilter.field && fieldEvidence.isPending ? 'Reading cited images…'
+        {preview ? (error ? 'The gallery could not finish loading. Matches may be missing.' : 'Checking the rest of the gallery…')
+          : galleryFilter.field && fieldEvidence.isPending ? 'Reading cited images…'
           : galleryFilter.field && fieldEvidence.isError ? 'Cited images could not be read.'
             : partialLoad ? 'No matching images in the loaded gallery. More admitted images remain.'
               : 'No images match this filter'}
@@ -2661,19 +2639,23 @@ const ImageGallery = ({
           <p className="text-small text-muted" style={{ marginBottom: 'var(--space-3)' }}>
             Upload the first image to get started
           </p>
+          {queue && uploadProgress.uploading && <p role="status">Saving and uploading images…</p>}
+          {uploadNotice && <p role="status">{uploadNotice.message} {uploadNotice.details?.[0]}</p>}
+          {resumeButton}
           <input
+            key={viewerKey}
             type="file"
             multiple
             accept="image/*"
             onChange={(e) => {
-              if (e.target.files) {
-                handleFileUpload(e.target.files);
-              }
+              if (e.target.files) void uploadFromQueue(e.target.files);
+              e.target.value = '';
             }}
             style={{ display: 'none' }}
             id={`image-upload-${vehicleId}`}
           />
           <button
+            disabled={uploadProgress.uploading}
             onClick={handleUploadClick}
             className="button button-primary"
             style={{ 
@@ -2720,6 +2702,9 @@ const ImageGallery = ({
 
   return (
     <div>
+      {preview && <p role={error ? 'alert' : 'status'}>
+        {error ? 'The gallery could not finish loading. Showing the photos received.' : 'Reading image analysis and remaining photos…'}
+      </p>}
       {usingFallback && (
         <div style={{ marginBottom: 'var(--space-2)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: '11px' }}>
           <span className="text-muted">Listing images · read-only until imported</span>
@@ -2738,7 +2723,7 @@ const ImageGallery = ({
         </div>
       )}
       {/* Upload Progress Bar */}
-      {uploadProgress.uploading && (
+      {queue && uploadProgress.uploading && (
         <div className="card" style={{ marginBottom: 'var(--space-4)' }}>
           <div className="card-body">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-2)' }}>
@@ -2752,7 +2737,7 @@ const ImageGallery = ({
               border: '1px inset var(--border-medium)'
             }}>
               <div style={{
-                width: `${(uploadProgress.completed / uploadProgress.total) * 100}%`,
+                width: `${(uploadProgress.completed / Math.max(1, uploadProgress.total)) * 100}%`,
                 height: '100%',
                 backgroundColor: 'var(--grey-600)'
               }}></div>
@@ -3209,40 +3194,23 @@ const ImageGallery = ({
           )}
 
           {/* Upload Button */}
-          {queueStats && (queueStats.pending > 0 || queueStats.failed > 0) && session?.user?.id && (
-            <button
-              onClick={uploadFromQueue}
-              className="button cursor-button"
-              style={{ 
-                fontSize: '11px', 
-                padding: '4px 12px',
-                height: '24px',
-                minHeight: '24px',
-                border: '2px solid var(--warning)',
-                background: 'var(--warning-light)',
-                color: 'var(--warning-dark)',
-                fontWeight: 700,
-                whiteSpace: 'nowrap',
-                flexShrink: 0
-              }}
-            >
-              RESUME UPLOAD ({queueStats.pending + queueStats.failed} files)
-            </button>
-          )}
+          {resumeButton}
           <input
+            key={viewerKey}
             id={`gallery-upload-${vehicleId}`}
             type="file"
             multiple
             accept="image/*"
             onChange={(e) => {
               if (e.target.files) {
-                handleFileUpload(e.target.files);
+                void uploadFromQueue(e.target.files);
                 e.target.value = '';
               }
             }}
             style={{ display: 'none' }}
           />
           <button
+            disabled={uploadProgress.uploading}
             onClick={handleUploadClick}
             className="button button-primary"
             style={{ 

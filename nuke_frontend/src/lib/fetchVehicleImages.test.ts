@@ -13,6 +13,7 @@ vi.mock('./supabase', async () => {
 // Expose the hook's query without rendering React or changing its production API.
 vi.mock('@tanstack/react-query', () => ({ useQuery: (options: unknown) => options }));
 
+import { resolveVehicleImages } from '../pages/vehicle-profile/resolveVehicleImages';
 import { fetchVehicleImages } from './fetchVehicleImages';
 import { supabase } from './supabase';
 import { hasImageAnalysis, useVehicleImageEvidence } from '../pages/vehicle-profile/hooks/useVehicleImageEvidence';
@@ -47,6 +48,16 @@ function expectCanonicalAdmission(url: URL) {
 beforeEach(() => { transport.fetch.mockReset(); });
 
 describe('gallery database admission', () => {
+  it('keeps hero order and admission without asking the database to count the entire gallery', async () => {
+    transport.fetch.mockResolvedValueOnce(response([{ ...photo(1), is_primary: true }, photo(2)], 2400));
+    const result = await resolveVehicleImages(vehicleId);
+    expect(result).toEqual({ leadUrl: photo(1).image_url, urls: [photo(1).image_url, photo(2).image_url] });
+    expectCanonicalAdmission(requests()[0]);
+    expect(requests()[0].searchParams.get('limit')).toBe('500');
+    expect(new Headers(transport.fetch.mock.calls[0][1].headers).get('Prefer')).toBeFalsy();
+    expect(requests()).toHaveLength(1);
+  });
+
   it('reports identical coverage to every coalesced caller', async () => {
     transport.fetch.mockResolvedValueOnce(response([photo(0)], 10));
     const first = vi.fn(), second = vi.fn();
@@ -255,6 +266,31 @@ describe('signed out: the page is cut without the photo reading, then the readin
 
     expect(requests()[0].searchParams.get('select')).toBe('id,image_url');
     expect(rows).toEqual([{ image_url: 'https://images.example/7.jpg', ai_legacy_phase: 'paint' }]);
+  });
+
+  it('shares only admitted first-page rows before slow readings, then aborts at the original deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const first = vi.fn(), joined = vi.fn(), final = vi.fn();
+      transport.fetch.mockResolvedValueOnce(response([photo(0)], 1329))
+        .mockReturnValueOnce(new Promise(() => {}));
+      const start = (onFirstPage: typeof first) => fetchVehicleImages(vehicleId, SELECT, { onFirstPage, onLoadCoverage: final });
+      const a = start(first);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(first).toHaveBeenCalledWith({ rows: [photo(0)], coverage: { loaded: 1, total: 1329 } });
+      const b = start(joined);
+      const rejected = Promise.all([a, b].map(p => expect(p).rejects.toThrow('timed out')));
+      await vi.advanceTimersByTimeAsync(11899);
+      expect(joined.mock.calls).toEqual(first.mock.calls);
+      const signal = transport.fetch.mock.calls[1][1].signal;
+      expect(signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await rejected;
+      expect(signal.aborted).toBe(true);
+      expect(final).not.toHaveBeenCalled();
+      expectCanonicalAdmission(requests()[0]);
+      expect(requests().map(r => r.pathname)).toEqual(['/rest/v1/vehicle_images_public', SCAN_READER]);
+    } finally { vi.useRealTimers(); }
   });
 
   it('fails the read when the readings fail, instead of showing rows without them', async () => {

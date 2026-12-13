@@ -20,7 +20,7 @@ export const isShortRange = (r: MarketRange) => r === '1w' || r === '1m' || r ==
 /** [day, sales, dollars, pace sales/day, pace $/day]; a settling day carries counts and no pace. */
 export type PacePoint = { day: string; n: number; usd: number; paceN: number | null; paceUsd: number | null };
 type HouseCount = { house: string; recent: number; base: number };
-type PaceSample = { allSources: number; byHouse: HouseCount[] };
+type PaceSample = { allSources: number; byHouse: HouseCount[]; movement: { house: string; change: number; others: number } | null };
 export type PaceRange = {
   n30Start: number | null; n30End: number | null; sample: PaceSample | null;
   start: string; end: string; paceNStart: number | null; paceNEnd: number | null;
@@ -44,7 +44,10 @@ function sampleOf(raw: unknown, end: unknown): PaceSample | null {
     if (!str(row?.house) || !Number.isSafeInteger(row.recent) || !Number.isSafeInteger(row.base)) return null;
     byHouse.push(row);
   }
-  return { allSources: s.all_sources as number, byHouse };
+  const m = s.movement as Record<string, unknown> | null;
+  const movement = m && typeof m.house === 'string' && m.house.trim() && Number.isSafeInteger(m.change) && Number.isSafeInteger(m.others)
+    ? { house: m.house, change: m.change as number, others: m.others as number } : null;
+  return { allSources: s.all_sources as number, byHouse, movement };
 }
 
 function points(raw: unknown): PacePoint[] {
@@ -80,29 +83,39 @@ export function parsePaceSeries(value: unknown): PaceSeries | null {
   };
 }
 
-const cache = new Map<string, Promise<PaceSeries | null>>();
+// Keep simultaneous callers on one request. A later visit to the same scope
+// can pick up a new fold without reloading the whole site. No retry loop.
+const cache = new Map<string, { read: Promise<PaceSeries | null>; expires: number }>();
+const scopeKey = (brand: string | null, family: string | null) => JSON.stringify([brand, family]);
+const reuseMs = 5 * 60_000;
 export function readPaceSeries(brand: string | null, familyKey: string | null): Promise<PaceSeries | null> {
-  const key = `${brand ?? ''}|${familyKey ?? ''}`;
-  let read = cache.get(key);
-  if (!read) {
-    read = Promise.resolve().then(() => supabase.rpc('market_pace_series', { p_brand: brand, p_family_key: familyKey }))
-      .then(({ data, error }) => (error ? null : parsePaceSeries(data)), () => null);
-    read.then((r) => { if (!r) cache.delete(key); });
-    cache.set(key, read);
-  }
+  const key = scopeKey(brand, familyKey);
+  const now = Date.now();
+  for (const [k, item] of cache) if (item.expires <= now) cache.delete(k);
+  const cached = cache.get(key);
+  if (cached) return cached.read;
+  const read = Promise.resolve().then(() => supabase.rpc('market_pace_series', { p_brand: brand, p_family_key: familyKey }))
+    .then(({ data, error }) => (error ? null : parsePaceSeries(data)))
+    .catch(() => null);
+  const entry = { read, expires: now + reuseMs };
+  cache.set(key, entry);
+  void read.then((r) => { if (!r && cache.get(key) === entry) cache.delete(key); });
   return read;
 }
 
 export function useMarketPace(brand: string | null, familyKey: string | null) {
-  const [state, setState] = useState<{ key: string; data: PaceSeries | null; done: boolean }>({ key: '', data: null, done: false });
-  const key = `${brand ?? ''}|${familyKey ?? ''}`;
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{ key: string; data: PaceSeries | null } | null>(null);
+  const key = JSON.stringify([brand, familyKey, attempt]);
   useEffect(() => {
     let live = true;
-    readPaceSeries(brand, familyKey).then((data) => { if (live) setState({ key, data, done: true }); });
+    setState(null);
+    readPaceSeries(brand, familyKey).then((data) => { if (live) setState({ key, data }); });
     return () => { live = false; };
   }, [brand, familyKey, key]);
   // Never label a previous scope with the newly selected make or family.
-  return { data: state.key === key ? state.data : null, loading: state.key !== key };
+  return { data: state?.key === key ? state.data : null, loading: state?.key !== key,
+    retry: () => setAttempt((n) => n + 1) };
 }
 
 /** The points a range draws: daily up to a year, weekly beyond; settling days included (shaded), before the start not. */
@@ -125,19 +138,31 @@ const dayLabel = (d: string, withYear = false) => {
   return t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}), timeZone: 'UTC' });
 };
 
-function PaceContext({ r, range, days }: { r: PaceRange; range: MarketRange; days: number }) {
+// The SQL reader supplies both deltas and chooses the house. Never explain dollars with counts.
+export function houseMovement(r: PaceRange, range: MarketRange, measure: PaceMeasure): string | null {
+  const item = r.sample?.movement;
+  if (!item || range === 'all' || measure !== 'sales' || !r.enough) return null;
+  const signed = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toLocaleString('en-US');
+  return `${item.house} ${signed(item.change)} · Other houses ${signed(item.others)}`;
+}
+
+function PaceContext({ r, range, days, measure }: { r: PaceRange; range: MarketRange; days: number; measure: PaceMeasure }) {
   if (r.n30End == null) return null;
   const { sample } = r;
+  const mix = houseMovement(r, range, measure);
   const compare = range !== 'all' && r.n30Start != null;
   return (
     <details className="market-line__sample">
       <summary>{r.n30End.toLocaleString('en-US')} {sample
         ? `of ${sample.allSources.toLocaleString('en-US')} priced sales`
-        : 'measured sales'} · {days} days</summary>
+        : 'measured sales'} · {days} days
+        {mix && <span className="market-line__mix">{mix}</span>}
+      </summary>
       <strong>Latest {days}-day average through {dayLabel(r.end, true)}</strong>
       {sample ? <>
         <div>Measured auction houses out of dated, priced vehicle records on this Nuke market chart. Total market share unknown.</div>
         {compare && <div>Compared with {r.n30Start!.toLocaleString('en-US')} measured sales in the {days} days through {dayLabel(r.start, true)}</div>}
+        {mix && <div>Change in recorded sales against the earlier window. A zero can mean missing coverage.</div>}
         <table aria-label="Measured sales by house">
           <thead><tr><th>House</th>{compare && <th>Earlier</th>}<th>Latest</th></tr></thead>
           <tbody>{sample.byHouse.map((h) => <tr key={h.house}>
@@ -156,7 +181,7 @@ const heights = (width: number) => (width < 520 ? { H_LINE: 96, H_VOL: 24 } : { 
 export default function MarketLine({ brand, familyKey, scopeLabel, range, onRange }: {
   brand: string | null; familyKey: string | null; scopeLabel: string; range: MarketRange; onRange: (r: MarketRange) => void;
 }) {
-  const { data, loading } = useMarketPace(brand, familyKey);
+  const { data, loading, retry } = useMarketPace(brand, familyKey);
   const [measure, setMeasure] = useState<PaceMeasure>('sales');
   const [pin, setPin] = useState<number | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -221,7 +246,12 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
     } else if (e.key === 'Escape') setPin(null);
   };
 
-  if (!data && !loading) return null;
+  if (!data && !loading) return (
+    <section className="market-line__retry" aria-label={`${scopeLabel} market line`}>
+      <span role="status">{scopeLabel} · Sales pace unavailable</span>
+      <button type="button" onClick={retry}>Retry sales pace</button>
+    </section>
+  );
   const r = data?.ranges[range];
   const latest = r ? (measure === 'usd' ? r.paceUsdEnd : r.paceNEnd) : null;
   const change = r ? (measure === 'usd' ? r.changeUsd : r.changeN) : null;
@@ -262,7 +292,7 @@ export default function MarketLine({ brand, familyKey, scopeLabel, range, onRang
           </div>
         </div>
       </div>
-      {r && data && <PaceContext r={r} range={range} days={data.windowDays} />}
+      {r && data && <PaceContext r={r} range={range} days={data.windowDays} measure={measure} />}
       <div ref={boxRef} className="market-line__plot" tabIndex={0} role="img"
         aria-label={`${scopeLabel}: ${paceText(latest, measure)}${change != null && r?.enough ? `, ${changeText(change)} over ${range.toUpperCase()}` : ''}. Arrow keys read each day.`}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}

@@ -13,14 +13,20 @@ export class ViewerReadInvalidatedError extends Error {
 }
 
 /** Coalesce pending reads only while their viewer remains unchanged; never retain settled data. */
-export function createViewerScopedInflight<T>() {
-  type Entry = { promise: Promise<T>; isCurrent: () => boolean };
+export function createViewerScopedInflight<T, Preview = never>() {
+  type Listener = (preview: Preview) => void;
+  type Entry = { promise: Promise<T>; isCurrent: () => boolean; listeners: Set<Listener>; preview?: Preview };
   const clients = new WeakMap<ReaderClient, Map<string, Entry>>();
 
-  return async (client: ReaderClient, key: string, read: (assertCurrent: () => void) => PromiseLike<T>): Promise<T> => {
+  return async (
+    client: ReaderClient,
+    key: string,
+    read: (assertCurrent: () => void, publish: Listener) => PromiseLike<T>,
+    onPreview?: Listener,
+  ): Promise<T> => {
     const auth = client.auth;
     // Injected readers without auth cannot establish a shared scope. Read afresh.
-    if (!auth?.getSession || !auth.onAuthStateChange) return read(() => {});
+    if (!auth?.getSession || !auth.onAuthStateChange) return read(() => {}, onPreview ?? (() => {}));
 
     let sampled: string | null | undefined;
     let observed: string | null | undefined;
@@ -39,6 +45,7 @@ export function createViewerScopedInflight<T>() {
       observed = next;
     });
 
+    let subscribed: Entry | undefined;
     try {
       const result = await whileCurrent(auth.getSession().catch(() => { throw new ViewerReadInvalidatedError(); }));
       if (result.error || result.data?.session === undefined) throw new ViewerReadInvalidatedError();
@@ -53,17 +60,33 @@ export function createViewerScopedInflight<T>() {
         const ownerEntries = entries;
         const created: Entry = {
           isCurrent: () => !changed,
-          promise: Promise.resolve().then(() => { assertCurrent(); return read(assertCurrent); })
+          listeners: new Set(),
+          promise: Promise.resolve().then(() => {
+            assertCurrent();
+            return read(assertCurrent, preview => {
+              assertCurrent();
+              created.preview = preview;
+              for (const listener of created.listeners) listener(preview);
+            });
+          })
             .then(value => { assertCurrent(); return value; })
             .finally(() => { if (ownerEntries.get(scopedKey) === created) ownerEntries.delete(scopedKey); }),
         };
         entries.set(scopedKey, created);
         entry = created;
       }
+      // A second mount can join after the page arrived but before its readings.
+      // Replay only within this pending request and viewer.
+      if (onPreview) {
+        subscribed = entry;
+        entry.listeners.add(onPreview);
+        if (entry.preview !== undefined) onPreview(entry.preview);
+      }
       const value = await whileCurrent(entry.promise);
       assertCurrent();
       return value;
     } finally {
+      if (onPreview) subscribed?.listeners.delete(onPreview);
       subscription.unsubscribe();
     }
   };

@@ -7,6 +7,8 @@ import { supabase } from '../../../lib/supabase';
 export type PriceKind = 'sold' | 'bid' | 'ask' | 'estimate';
 
 export interface PriceFacts {
+  vehicle_id?: string;
+  bid_from?: string | null;
   price_kind: PriceKind | null;
   price_amount: number | null;
   price_as_of: string | null;
@@ -28,7 +30,7 @@ const money = (x: unknown): number | null => {
 };
 
 export function useVehiclePriceFacts(vehicleId: string | undefined) {
-  const { data, isLoading, isError } = useQuery({
+  const { data, dataUpdatedAt, isLoading, isError } = useQuery({
     queryKey: ['vehicle-price-facts', vehicleId],
     queryFn: async (): Promise<PriceFacts | null> => {
       if (!vehicleId) return null;
@@ -50,6 +52,7 @@ export function useVehiclePriceFacts(vehicleId: string | undefined) {
 
   return {
     priceFacts: data ?? null,
+    priceReadAt: dataUpdatedAt,
     // settled = answered or failed; until then a reader shows no price rather than a raw one
     priceSettled: !!vehicleId && (!isLoading || isError),
     priceFailed: isError,

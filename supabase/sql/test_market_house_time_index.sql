@@ -25,8 +25,21 @@ SELECT :'previous' \gexec
 ALTER FUNCTION public.market_house_capture() RENAME TO house_before;
 SELECT :'previous' \gexec
 REVOKE ALL ON FUNCTION public.market_house_capture() FROM PUBLIC;
+SET statement_timeout='5s';
+SET lock_timeout='1s';
 \ir ../migrations/20261213074900_market_house_time_index.sql
+DO $$ BEGIN
+  -- A shorter inherited deadline must not cap the concurrent build (run 49083839496 was cancelled at 60 s).
+  ASSERT current_setting('statement_timeout')='30min';
+  ASSERT current_setting('lock_timeout')='10min';
+END $$;
+RESET statement_timeout;
+RESET lock_timeout;
 \ir ../migrations/20261213074900_market_house_time_index.sql
+DO $$ BEGIN
+  ASSERT current_setting('statement_timeout')='30min';
+  ASSERT current_setting('lock_timeout')='10min';
+END $$;
 
 BEGIN;
 DO $$ BEGIN

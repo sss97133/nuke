@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
-import { Text } from '../../kit';
 
-// What a family's car is worth, same car and same miles (family_price_index_read): a hedonic time-dummy index fitted
+// The recorded family price model (family_price_index_read) is a hedonic time-dummy index fitted
 // nightly per family (scripts/market/family-price-index.py), so the family's price move is read with its mix of
 // variants, gearboxes, miles, model years and venues held fixed. Owner, 2026-10-16, on the rolling median: "median
 // doesnt matter... a graph that actually says nothing". The headline is the like-for-like 12-month change with its
@@ -68,18 +67,52 @@ export function parseFamilyIndex(value: unknown): FamilyIndex | null {
   };
 }
 
-export function useFamilyIndex(brand: string | null, familyKey: string | null): FamilyIndex | null {
-  const [data, setData] = useState<FamilyIndex | null>(null);
+// Counts outside change are live and untrimmed. Only a counts-only response
+// can use those numbers, and it has a read clock rather than a fit clock.
+function chartIndex(value: unknown, brand: string, key: string) {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  if (v.brand !== brand || v.family_key !== key) return null;
+  const fitted = v.change !== null;
+  const sample = (fitted ? v.change : v.counts) as Record<string, unknown> | null;
+  const floor = v.floor as Record<string, unknown> | null;
+  const each = num(floor?.sales_each_year), total = num(floor?.sales_total);
+  const validCount = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  if (!each || !total || !validCount(sample?.n_prior12) || !validCount(sample?.n_last12)) return null;
+  if (!fitted && !validCount(sample?.n_total)) return null;
+  // Keep the eligible-but-unfitted state visible here. The garage reader
+  // intentionally omits an index in that case.
+  const ix = parseFamilyIndex(fitted ? v : { counts: v.counts });
+  if (!ix) return null;
+  const clock = fitted ? v.fitted_at : v.as_of;
+  const date = typeof clock === 'string' && Number.isFinite(Date.parse(clock))
+    ? new Date(clock).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' }) : null;
+  const thin = ix.nPrior < each || ix.nLast < each || (!fitted && Number(sample?.n_total) < total);
+  const hold = fitted && ix.stale ? 'Update overdue'
+    : thin ? 'Too few sales' : !fitted ? 'No fitted estimate yet'
+    : !date || v.stale !== false ? 'Fit freshness unknown' : null;
+  const flatWithin = num(floor?.flat_within);
+  const chipMin = num(floor?.chip_sales_each_year);
+  return { ...ix, fitted, date, hold, flatWithin, chipMin,
+    series: hold ? [] : ix.series, segments: hold ? [] : ix.segments };
+}
+
+type ChartIndex = NonNullable<ReturnType<typeof chartIndex>>;
+
+export function useFamilyIndex(brand: string | null, familyKey: string | null) {
+  const [data, setData] = useState<{ brand: string; familyKey: string; ix: ChartIndex | null } | null>(null);
   useEffect(() => {
     setData(null);
     if (!brand || !familyKey) return undefined;
     let live = true;
     Promise.resolve().then(() => supabase.rpc('family_price_index_read', { p_brand: brand, p_family_key: familyKey }))
-      .then(({ data: value, error }) => { if (live && !error) setData(parseFamilyIndex(value)); })
+      .then(({ data: value, error }) => {
+        if (live && !error) setData({ brand, familyKey, ix: chartIndex(value, brand, familyKey) });
+      })
       .catch(() => {});
     return () => { live = false; };
   }, [brand, familyKey]);
-  return data;
+  return data && data.brand === brand && data.familyKey === familyKey ? data.ix : null;
 }
 
 const pct = (v: number) => `${v > 0 ? '▲' : v < 0 ? '▼' : ''}${Math.abs(Math.round(v * 100))}%`;
@@ -105,22 +138,52 @@ export function evidenceOf(ix: FamilyIndex): string {
   return parts.join(' · ');
 }
 
-/** The head block: the plain question's answer, its evidence, and the segments that move apart, as chips. */
-export function LikeForLike({ ix, narrow }: { ix: FamilyIndex; narrow: boolean }) {
-  // Segments earn their row when at least two carry a number: a row of "too few" says nothing.
-  const readable = ix.segments.filter((s) => s.verdict !== 'too few to tell' && s.change != null).length;
-  const repeat = ix.pairs && ix.repeatChange != null ? `same cars sold twice: ${pct(ix.repeatChange)} (${ix.pairs} pairs, a check, not the headline)` : undefined;
+const signed = new Intl.NumberFormat('en-US', {
+  style: 'percent', signDisplay: 'exceptZero', minimumFractionDigits: 1, maximumFractionDigits: 1,
+});
+
+// Report the reader's verdict only when its bounds support it. An unresolved
+// estimate still has a useful interval, even though it has no direction.
+function estimate({ change, lo, hi, verdict }: Pick<Segment, 'change' | 'lo' | 'hi' | 'verdict'>, flatWithin: number | null) {
+  if (change == null || lo == null || hi == null || lo > change || hi < change) return null;
+  const spansZero = lo <= 0 && hi >= 0;
+  const direction = (verdict === 'up' && lo > 0) || (verdict === 'down' && hi < 0);
+  const flat = verdict === 'flat' && spansZero && flatWithin != null && hi - lo <= 2 * flatWithin + Number.EPSILON;
+  if (!direction && !flat && !(verdict === 'too few to tell' && spansZero)) return null;
+  return {
+    label: direction ? signed.format(change) : flat ? 'Roughly flat' : 'Direction unclear',
+    interval: `95% interval ${signed.format(lo)} to ${signed.format(hi)}`,
+  };
+}
+
+export function LikeForLike({ ix, narrow }: { ix: ChartIndex; narrow: boolean }) {
+  const result = ix.hold ? null : estimate(ix, ix.flatWithin);
+  const tone = result ? ix.verdict.replace(/ /g, '-') : 'too-few-to-tell';
+  const chips = ix.segments.map(s => ({
+    ...s, result: ix.chipMin && s.nPrior >= ix.chipMin && s.nLast >= ix.chipMin ? estimate(s, ix.flatWithin) : null,
+  }));
+  const readable = chips.filter(s => s.result && s.verdict !== 'too few to tell').length;
   return (
     <div className="family-index">
-      <span className="family-index__kicker">Same car, same miles</span>
-      <span className={`family-index__answer family-index__answer--${ix.verdict.replace(/ /g, '-')}`} title={repeat}>{answerOf(ix)}</span>
-      <span className="family-index__evidence">{evidenceOf(ix)}</span>
+      <span className="family-index__kicker">Adjusted family prices · 12 months</span>
+      <span className={`family-index__answer family-index__answer--${tone}`}>{ix.hold ?? result?.label ?? 'No reliable price range'}</span>
+      {result && <span className="family-index__evidence">{result.interval}</span>}
+      <span className="family-index__evidence">
+        {ix.fitted ? 'Model sample' : 'Recorded prices ($500+)'} · {ix.nPrior.toLocaleString('en-US')} sales in the prior 365 days
+        {' → '}{ix.nLast.toLocaleString('en-US')} in the latest 365
+      </span>
+      <span className="family-index__evidence">
+        All model years and tracked venues{ix.date && ` · ${ix.fitted ? 'Fitted' : 'Checked'} ${ix.date} UTC`}
+      </span>
+      <span className="family-index__evidence">
+        Coverage can change. Individual cars can differ.
+      </span>
       {readable >= 2 && !narrow && (
         <div className="family-index__chips" aria-label="By variant or generation">
-          {ix.segments.map((s) => (
-            <span key={s.key} className={`family-index__chip${s.verdict === 'too few to tell' || s.change == null ? ' family-index__chip--few' : ''}`}
-              title={`${s.label}: ${(s.nPrior + s.nLast).toLocaleString('en-US')} sales in the two years${s.lo != null && s.hi != null ? `, 95% ${pct(s.lo)} to ${pct(s.hi)}` : ''}`}>
-              {s.label} <b>{s.verdict === 'too few to tell' || s.change == null ? 'too few' : s.verdict === 'flat' ? 'flat' : pct(s.change)}</b>
+          {chips.map(s => (
+            <span key={s.key} className={`family-index__chip${!s.result || s.verdict === 'too few to tell' ? ' family-index__chip--few' : ''}`}
+              title={`${s.label} · prior ${s.nPrior} → latest ${s.nLast} sales${s.result ? ' · ' + s.result.interval : ''}`}>
+              {s.label} <b>{s.result?.label ?? 'unclear'}</b>
             </span>
           ))}
         </div>

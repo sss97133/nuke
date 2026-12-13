@@ -103,3 +103,21 @@ it('reads afresh when an injected reader cannot establish viewer scope', async (
   const first = read(client, 'vehicle', loader), second = read(client, 'vehicle', loader);
   pending.resolve('fresh'); await Promise.all([first, second]); expect(loader).toHaveBeenCalledTimes(2);
 });
+
+it('never replays a pending preview across viewers or after settlement', async () => {
+  const f = clientFixture(), read = createViewerScopedInflight<string, string>();
+  const pending = deferred<string>(), first = vi.fn(), next = vi.fn();
+  const prior = read(f.client, 'photos', (_, publish) => {
+    publish('first viewer');
+    return pending.promise;
+  }, first);
+  const rejected = expect(prior).rejects.toBeInstanceOf(ViewerReadInvalidatedError);
+  await vi.waitFor(() => expect(first).toHaveBeenCalledWith('first viewer'));
+  f.change('B');
+  await rejected;
+  pending.resolve('old readings');
+  await read(f.client, 'photos', async (_, publish) => { publish('second viewer'); return 'new readings'; }, next);
+  await read(f.client, 'photos', async () => 'fresh read', next);
+  expect(next.mock.calls).toEqual([['second viewer']]);
+  expect(f.listeners.size).toBe(0);
+});

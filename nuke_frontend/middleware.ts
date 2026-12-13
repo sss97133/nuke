@@ -397,6 +397,23 @@ async function anonRpc(fn: string, args: Record<string, unknown>, ms = 4000): Pr
   return r.ok ? r.value : null;
 }
 
+// Only the two public HTML reports use this anonymous, year-grain read.
+// Share the pending JSON in this worker, never a vehicle record or a settled
+// result. A new registration, visibility change or retry must see a new read.
+const pendingYears = new Map<string, ReturnType<typeof anonRpc>>();
+function readPublicYear(make: string, model: string, year: number) {
+  const args = { p_make: make, p_model: model, p_year: year, p_grain: 'year' };
+  const key = JSON.stringify(args);
+  const pending = pendingYears.get(key);
+  if (pending) return pending;
+  const read = anonRpc('get_make_model_terminal', args);
+  // Bound bookkeeping even on a burst of distinct crawler URLs.
+  if (pendingYears.size >= 64) return read;
+  const shared = read.finally(() => { pendingYears.delete(key); });
+  pendingYears.set(key, shared);
+  return shared;
+}
+
 /** An anon PostgREST read of rows the row policies already open; null on any failure. */
 async function anonRows(path: string, ms = 4000): Promise<Record<string, unknown>[] | null> {
   const r = await anonRowsRead(path, ms);
@@ -628,12 +645,7 @@ export default async function middleware(request: Request): Promise<Response | u
     if (accept && !accept.includes('text/html') && !accept.includes('*/*')) return undefined;
     const [html, terminal] = await Promise.all([
       getBaseHtml(request.url),
-      anonRpc('get_make_model_terminal', {
-        p_make: displayToken(cohort.make),
-        p_model: displayToken(cohort.model),
-        p_year: cohort.year,
-        p_grain: 'year',
-      }),
+      readPublicYear(displayToken(cohort.make), displayToken(cohort.model), cohort.year),
     ]);
     if (!html) return undefined;
     return new Response(injectPage(html, cohortFace(cohort.make, cohort.model, cohort.year, terminal)), {
@@ -792,8 +804,8 @@ export default async function middleware(request: Request): Promise<Response | u
   const [html, eventsRead, terminal] = await Promise.all([
     getBaseHtml(request.url),
     fetchVehicleEvents(String(vehicle.id)),
-    Number.isFinite(year) && make && model
-      ? anonRpc('get_make_model_terminal', { p_make: make, p_model: model, p_year: year, p_grain: 'year' })
+    vehicle.year != null && Number.isFinite(year) && make && model
+      ? readPublicYear(make, model, year)
       : Promise.resolve(null),
   ]);
   const pageHtml = injectVehicleData(html, vehicle, eventsRead.ok ? eventsRead.value : null, terminal);

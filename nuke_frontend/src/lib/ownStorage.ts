@@ -47,8 +47,8 @@ export function isSameBytesConflict(error: { message?: string; statusCode?: stri
 }
 
 /** Upload one object to the caller's own folder. Resolves to null on success (or same bytes), else the refusal. */
-export async function uploadOwnObject(bucket: string, path: string, body: Blob, contentType?: string): Promise<string | null> {
-  const { error } = await supabase.storage.from(bucket).upload(path, body, { cacheControl: '3600', upsert: false, contentType });
+export async function uploadOwnObject(bucket: string, path: string, body: Blob, contentType?: string, client = supabase): Promise<string | null> {
+  const { error } = await client.storage.from(bucket).upload(path, body, { cacheControl: '3600', upsert: false, contentType });
   if (!error || isSameBytesConflict(error)) return null;
   return error.message || 'refused';
 }

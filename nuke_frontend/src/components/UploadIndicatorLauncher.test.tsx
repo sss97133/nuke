@@ -4,6 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./GlobalUploadIndicator', () => ({ default: () => <div data-testid="indicator">uploading</div> }));
+vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: null }) }));
+vi.mock('../lib/uploadQueueStorage', () => ({ UPLOAD_STORE: 'queue', openUploadDb: vi.fn() }));
+import { openUploadDb } from '../lib/uploadQueueStorage';
 import UploadIndicatorLauncher, { UPLOAD_QUEUE_EVENT, hasPersistedUploads } from './UploadIndicatorLauncher';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -21,6 +24,22 @@ async function mount() {
 }
 
 describe('UploadIndicatorLauncher', () => {
+  it('only counts the current account and skips the store while signed out', async () => {
+    const count = vi.fn((id: string) => {
+      const req = { result: id === 'A' ? 1 : 0, onsuccess: () => {} };
+      queueMicrotask(() => req.onsuccess());
+      return req;
+    });
+    const index = vi.fn(() => ({ count }));
+    const db = { transaction: () => ({ objectStore: () => ({ index }) }), close: vi.fn() };
+    vi.mocked(openUploadDb).mockResolvedValue(db as unknown as IDBDatabase);
+    expect(await hasPersistedUploads()).toBe(false);
+    expect(count).not.toHaveBeenCalled();
+    expect(await hasPersistedUploads('B')).toBe(false);
+    expect(await hasPersistedUploads('A')).toBe(true);
+    expect(index).toHaveBeenCalledWith('owner');
+    expect(count.mock.calls).toEqual([['B'], ['A']]);
+  });
   it('loads nothing when no upload exists', async () => {
     expect(await hasPersistedUploads()).toBe(false);
     const el = await mount();

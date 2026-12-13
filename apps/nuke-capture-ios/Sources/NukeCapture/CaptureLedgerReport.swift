@@ -72,6 +72,24 @@ struct CaptureLedgerPayload: Decodable {
 }
 struct CaptureRescanRequest: Decodable { let id: String; let from_date: String?; let requested_at: String }
 
+/// One server-resolved frame for an exact upload receipt. No image URLs or candidate vehicles.
+struct CaptureLedgerDelivery: Decodable {
+    static let limit = 200
+    enum RequestError: Error { case tooManyReceipts }
+
+    enum State: String, Decodable, CaseIterable {
+        case onVehicle = "on_vehicle", unverified, held, waiting, failed, unsorted
+        case keptPrivate = "private", pulled, duplicate, noFile = "no_file", nonVehicle = "non_vehicle", junk
+    }
+
+    let image_id: UUID
+    let user_id: UUID
+    let state: State
+    let reason: String?
+    let review_id: UUID?
+    let vehicle_id: UUID?
+}
+
 @MainActor
 final class CaptureLedgerReporter {
     static let shared = CaptureLedgerReporter()
@@ -147,6 +165,15 @@ final class CaptureLedgerReporter {
     }
 
     // MARK: The ledger, read the way the website reads it
+
+    static func deliveries(_ ids: [UUID], client: SupabaseClient = SupabaseService.client) async throws
+        -> [CaptureLedgerDelivery] {
+        guard !ids.isEmpty else { return [] }
+        guard ids.count <= CaptureLedgerDelivery.limit else { throw CaptureLedgerDelivery.RequestError.tooManyReceipts }
+        struct Params: Encodable { let p_image_ids: [UUID] }
+        return try await client.rpc("get_capture_ledger_deliveries", params: Params(p_image_ids: ids))
+            .execute().value
+    }
 
     func summaryLine(days: Int = 30) async -> String? {
         guard SupabaseService.currentUserId != nil else { return nil }

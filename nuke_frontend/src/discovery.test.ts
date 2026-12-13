@@ -279,6 +279,63 @@ describe('discovery faces', () => {
     expect(out!.body).not.toContain('<link rel="canonical" href="https://nuke.ag" />');
   });
 
+  it('shares a pending anonymous year read across both HTML routes, then reads afresh', async () => {
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon');
+    const { default: middleware } = await import('../middleware');
+    const pending: Array<{ args: Record<string, unknown>, key: string | null }> = [];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let eventReads = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/rpc/get_make_model_terminal')) {
+        const args = JSON.parse(String(init?.body));
+        pending.push({ args, key: new Headers(init?.headers).get('apikey') });
+        await gate;
+        return Response.json({ resolved: true, price_distribution: { populated: true, median: args.p_year, n: 1 } });
+      }
+      if (url.includes('/vehicles?')) return Response.json([{ id: VEH, make: 'Sample', model: 'Alpha', year: 1980 }]);
+      if (url.includes('/vehicle_events?')) { eventReads++; return Response.json([]); }
+      return new Response(SHELL);
+    }));
+
+    const read = async (path: string, accept = 'text/html') =>
+      (await middleware(new Request('https://nuke.ag' + path, { headers: { Accept: accept } })))!.text();
+    await read(`/api/v1/vehicle/${VEH}`);
+    await read(`/vehicle/${VEH}`, 'application/json');
+    expect(pending).toHaveLength(0);
+
+    const cohort = '/cohort/sample/alpha/1980';
+    const group = Promise.all([...Array.from({ length: 8 }, () => read(cohort)), read(`/vehicle/${VEH}`)]);
+    const otherYear = read('/cohort/sample/alpha/1981');
+    const otherModel = read('/cohort/sample/beta/1980');
+    await vi.waitFor(() => expect(eventReads).toBe(1));
+    release();
+    const bodies = await group;
+    expect(bodies.every(body => body.includes('$1,980'))).toBe(true);
+    expect(await otherYear).toContain('$1,981');
+    await otherModel;
+    expect(pending).toHaveLength(3);
+    expect(pending[0]).toEqual({
+      key: 'anon', args: { p_make: 'Sample', p_model: 'Alpha', p_year: 1980, p_grain: 'year' },
+    });
+    await read(cohort);
+    expect(pending).toHaveLength(4);
+  });
+
+  it('does not retain an unavailable or unresolved terminal or send a missing vehicle year as zero', async () => {
+    const path = '/cohort/sample/alpha/1980';
+    await call(path, {});
+    await call(path, { get_make_model_terminal: { resolved: false } });
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/rpc/get_make_model_terminal'))).toHaveLength(1);
+    const good = await call(path, { get_make_model_terminal: {
+      resolved: true, price_distribution: { populated: true, median: 3500, n: 1 },
+    } });
+    expect(good!.body).toContain('$3,500');
+    await call(`/vehicle/${VEH}`, { 'rest:vehicles': [{ id: VEH, make: 'Sample', model: 'Alpha', year: null }] });
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/rpc/get_make_model_terminal'))).toBe(false);
+  });
+
   it('/cohort hubs list makes, models and years from make_model_profiles and self-canonicalize', async () => {
     const profiles = [
       { canonical_make: 'Chevrolet', canonical_model: 'Chevelle', year: 1967, updated_at: '2026-11-20' },

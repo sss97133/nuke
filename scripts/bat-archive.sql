@@ -26,26 +26,33 @@ SET TimeZone = 'UTC';
 
 -- ── sales: one row per BaT lot, from BaT's own listings-filter data ─────────────────────────
 CREATE OR REPLACE TABLE sales AS
+-- BEGIN catalog query (also read-only in bat-archive-append.sh)
 WITH raw AS (
   SELECT fetched_at, unnest(items) AS it
   FROM read_json(['scripts/data/bat-catalog/y*/p*.json', 'scripts/data/bat-catalog/feed-*/p*.json',
                   'scripts/data/bat-catalog/cat-*/p*.json'],
                  format = 'auto', union_by_name = true, maximum_object_size = 67108864)
+), expanded AS (
+  SELECT fetched_at, it.* FROM raw
+  -- Sparse catalog slices can still feed the queue without implying USD or closure.
+  UNION ALL BY NAME SELECT NULL::BOOLEAN AS active, NULL::VARCHAR AS currency WHERE false
 ), d AS (
-  SELECT DISTINCT ON (it.url) * FROM raw ORDER BY it.url, fetched_at DESC
+  SELECT DISTINCT ON (url) url, id, title, current_bid, sold_text, sold_text_timestamp,
+         timestamp_end, noreserve, premium, country_code, currency, active, fetched_at
+  FROM expanded ORDER BY url, fetched_at DESC
 )
-SELECT regexp_extract(it.url, '/listing/([^/]+)', 1)       AS slug,
-       it.url                                               AS url,
-       it.id                                                AS bat_id,
-       it.title::VARCHAR                                    AS title,
-       try_cast(it.current_bid AS BIGINT)                   AS final_bid,
-       it.sold_text LIKE 'Sold for%'                        AS sold,
-       to_timestamp(coalesce(try_cast(it.sold_text_timestamp AS BIGINT),
-                             try_cast(it.timestamp_end AS BIGINT))) AS end_ts,
-       it.noreserve                                         AS no_reserve,
-       it.premium                                           AS premium,
-       it.country_code                                      AS country
+SELECT regexp_extract(url, '/listing/([^/]+)', 1) AS slug,
+       url, id AS bat_id, title::VARCHAR AS title,
+       try_cast(current_bid AS BIGINT) AS final_bid,
+       sold_text LIKE 'Sold for%' AS sold,
+       to_timestamp(coalesce(try_cast(sold_text_timestamp AS BIGINT),
+                             try_cast(timestamp_end AS BIGINT))) AS end_ts,
+       noreserve AS no_reserve, premium, country_code AS country,
+       -- Keep the queue and finish-model inputs above, including the legacy result-first end_ts.
+       currency, active, sold_text, timestamp_end, sold_text_timestamp, fetched_at,
+       current_bid AS raw_current_bid
 FROM d;
+-- END catalog query
 
 -- ── lots: parsed lot pages + BaT taxonomy ───────────────────────────────────────────────────
 CREATE OR REPLACE MACRO vin_checkdigit_ok(v) AS (
@@ -123,7 +130,8 @@ ORDER BY slug, comment_id;
 -- ── bids: each bid with its distance to BaT's close ─────────────────────────────────────────
 CREATE OR REPLACE VIEW bids AS
 SELECT e.slug, e.author, e.bid_amount, e.posted_at, s.end_ts,
-       epoch(s.end_ts) - epoch(e.posted_at) AS secs_to_close
+       epoch(s.end_ts) - epoch(e.posted_at) AS secs_to_close,
+       s.currency
 FROM events e JOIN sales s USING (slug)
 WHERE e.kind = 'bid' AND e.bid_amount > 0;
 
@@ -163,22 +171,58 @@ SELECT c.*, b.n_bids, b.unique_bidders, b.serious_bidders, b.high_bid,
        round(100.0 * (b.high_bid - t.opening_bid) / nullif(t.opening_bid, 0), 1) AS appreciation_pct
 FROM c LEFT JOIN b USING (slug) LEFT JOIN t USING (slug);
 
+-- ── v_catalog_results: descriptive amounts, independent of parsed pages and forecast inputs ──
+CREATE OR REPLACE VIEW v_catalog_results AS
+-- Match the publisher line as a whole (batCatalogTerms.mjs). A reported price may
+-- differ from the high bid. It proves neither the hammer nor a settlement date.
+WITH labels AS (
+  SELECT *, regexp_extract(sold_text,
+    '^\s*(Sold for|Bid to) (USD \$|GBP £|EUR €)([1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\s+<span>\s*on \d{1,2}/\d{1,2}/\d{2,4}\s*</span>)?\s*$',
+    ['outcome', 'unit', 'amount']) AS result
+  FROM sales
+), terms AS (
+  SELECT *, left(result.unit, 3) AS result_currency,
+         try_cast(replace(result.amount, ',', '') AS INTEGER) AS result_amount,
+         -- JSON false only. A string or missing flag cannot establish closure.
+         coalesce(to_json(active)::VARCHAR = 'false', false) AS closed,
+         CASE WHEN regexp_matches(timestamp_end::VARCHAR, '^\d{1,10}$') AND try_cast(timestamp_end AS BIGINT) > 0
+              THEN to_timestamp(try_cast(timestamp_end AS BIGINT)) END AS close_ts
+  FROM labels
+)
+SELECT s.* EXCLUDE (sold, result, result_currency, result_amount, closed, close_ts),
+       s.closed AND coalesce(s.result.outcome = 'Sold for', false) AS sold,
+       s.closed, s.close_ts, timezone('UTC', s.close_ts)::DATE AS close_day,
+       nullif(s.result_currency, '') AS result_currency,
+       CASE WHEN s.closed AND s.result.outcome = 'Sold for' THEN s.result_amount END AS reported_sale_amount,
+       CASE WHEN s.closed AND s.result.outcome = 'Sold for' AND s.currency = 'USD' AND s.result_currency = 'USD'
+            THEN s.result_amount END AS reported_sale_usd,
+       -- A bid-only result is neither a sale nor an asking price.
+       CASE WHEN s.closed AND s.result.outcome = 'Bid to' THEN s.result_amount END AS reported_bid_to_amount,
+       CASE WHEN s.closed AND s.result.outcome = 'Bid to' AND s.currency = 'USD' AND s.result_currency = 'USD'
+            THEN s.result_amount END AS reported_bid_to_usd
+FROM terms s;
+
 -- ── lot: the joined per-lot record everything else reads ────────────────────────────────────
 CREATE OR REPLACE VIEW lot AS
-SELECT s.slug, s.url, s.title, s.sold, s.final_bid, s.end_ts, s.end_ts::DATE AS end_day, s.no_reserve,
+SELECT s.slug, s.url, s.title, s.sold,
+       s.final_bid, s.end_ts, s.end_ts::DATE AS end_day, s.no_reserve,
        l.cohort, l.bat_model, l.bat_make, l.kind, l.year, l.seller, l.location_state, l.vin, l.vin_checkdigit_ok,
        l.mileage, l.page_views, l.page_watchers, l.page_comment_count, l.n_images,
        ls.* EXCLUDE (slug),
-       ls.slug IS NOT NULL AS has_detail
-FROM sales s LEFT JOIN lots l USING (slug) LEFT JOIN lot_stats ls USING (slug);
+       ls.slug IS NOT NULL AS has_detail,
+       s.currency, s.active, s.sold_text, s.timestamp_end, s.sold_text_timestamp, s.fetched_at, s.raw_current_bid,
+       s.closed, s.close_ts, s.close_day, s.result_currency, s.reported_sale_amount,
+       s.reported_sale_usd, s.reported_bid_to_amount, s.reported_bid_to_usd
+FROM v_catalog_results s LEFT JOIN lots l USING (slug) LEFT JOIN lot_stats ls USING (slug);
 
--- ── v_integrity: invariants between BaT's catalog and the parsed pages (all should be ~0) ────
+-- ── v_integrity: catalog vs page checks. A sale above the bid can be legitimate. ────
 CREATE OR REPLACE VIEW v_integrity AS
 SELECT count(*) FILTER (WHERE has_detail)                                                 AS lots_with_detail,
        count(*) FILTER (WHERE has_detail AND sold AND buyer IS NULL)                      AS sold_no_sale_record,
        count(*) FILTER (WHERE has_detail AND NOT sold AND buyer IS NOT NULL
                           AND NOT sold_after_reserve_not_met)                             AS unsold_with_sale_record,
-       count(*) FILTER (WHERE has_detail AND sold AND sale_record_amount <> final_bid)    AS sale_record_price_mismatch,
+       count(*) FILTER (WHERE has_detail AND sale_record_amount <> reported_sale_usd)    AS sale_record_price_mismatch,
+       count(*) FILTER (WHERE reported_sale_usd <> final_bid)                            AS reported_sale_differs_from_bid,
        count(*) FILTER (WHERE has_detail AND high_bid IS NOT NULL AND high_bid <> final_bid
                           AND NOT sold_after_reserve_not_met)                             AS high_bid_mismatch,
        count(*) FILTER (WHERE has_detail AND n_bids IS NULL AND final_bid > 0)            AS priced_but_no_bids_parsed,
@@ -187,12 +231,13 @@ FROM lot;
 
 -- ── v_daily_pulse: the market's day, every day on record ────────────────────────────────────
 CREATE OR REPLACE VIEW v_daily_pulse AS
-SELECT end_day AS day,
+-- Attribute lots to UTC auction close. Sold counts include other currencies.
+SELECT close_day AS day,
        count(*)                                              AS closed,
        count(*) FILTER (WHERE sold)                          AS sold,
        round(count(*) FILTER (WHERE sold) / count(*), 3)     AS sell_through,
-       sum(final_bid) FILTER (WHERE sold)                    AS gross_usd,
-       quantile_disc(final_bid, [0.1, 0.25, 0.5, 0.75, 0.9]) FILTER (WHERE sold) AS price_p10_p25_p50_p75_p90,
+       sum(reported_sale_usd)                                AS gross_usd,
+       quantile_disc(reported_sale_usd, [0.1, 0.25, 0.5, 0.75, 0.9]) AS price_p10_p25_p50_p75_p90,
        round(count(*) FILTER (WHERE has_detail) / count(*), 3) AS detail_coverage,
        median(n_comments)                                    AS med_comments,
        median(n_bids)                                        AS med_bids,
@@ -202,40 +247,45 @@ SELECT end_day AS day,
        round(avg((serious_bidders = 2)::INT)  FILTER (WHERE sold), 3)  AS sold_share_duopoly,      -- 2 serious: widest overpay risk
        round(avg((serious_bidders <= 1)::INT) FILTER (WHERE sold), 3)  AS sold_share_uncontested,  -- 1 serious: the deal zone
        median(page_watchers)                                 AS med_watchers,
-       median(page_views)                                    AS med_views
-FROM lot
-GROUP BY ALL;
+       median(page_views)                                    AS med_views,
+       count(reported_sale_usd) AS priced_usd, count(reported_bid_to_amount) AS bid_to
+FROM lot WHERE closed AND close_day IS NOT NULL
+GROUP BY close_day;
 
 -- ── v_cohort_month: the pulse one level down — BaT model page × month ───────────────────────
 CREATE OR REPLACE VIEW v_cohort_month AS
-SELECT cohort, any_value(bat_model) AS bat_model, date_trunc('month', end_ts)::DATE AS month,
+SELECT cohort, any_value(bat_model) AS bat_model, date_trunc('month', close_day)::DATE AS month,
        count(*) AS closed, count(*) FILTER (WHERE sold) AS sold,
        round(count(*) FILTER (WHERE sold) / count(*), 3) AS sell_through,
-       quantile_disc(final_bid, [0.25, 0.5, 0.75]) FILTER (WHERE sold) AS price_p25_p50_p75,
+       quantile_disc(reported_sale_usd, [0.25, 0.5, 0.75]) AS price_p25_p50_p75,
        median(serious_bidders) AS med_serious_bidders, median(n_comments) AS med_comments,
-       median(page_watchers) AS med_watchers
-FROM lot WHERE cohort IS NOT NULL
+       median(page_watchers) AS med_watchers,
+       count(reported_sale_usd) AS priced_usd, count(reported_bid_to_amount) AS bid_to
+FROM lot WHERE closed AND close_day IS NOT NULL AND cohort IS NOT NULL
 GROUP BY ALL;
 
 -- ── users: every participant, mapped from what they did (shape of bat_user_profiles, plus) ───
 CREATE OR REPLACE TABLE users AS
 WITH snap AS (SELECT max(end_ts) AS t FROM sales),
 per_lot AS (
-  SELECT b.author, b.slug, count(*) AS n, max(b.bid_amount) AS mx
+  SELECT b.author, b.slug, count(*) AS n, max(b.bid_amount) AS mx,
+         max(b.bid_amount) FILTER (WHERE b.currency = 'USD') AS mx_usd
   FROM bids b GROUP BY ALL
 ), bid_stats AS (
   SELECT b.author,
          count(*) AS total_bids,
          count(*) FILTER (WHERE b.secs_to_close < 7200)  AS bids_last_2h,
          count(*) FILTER (WHERE b.secs_to_close < 86400) AS bids_last_24h,
-         avg(b.bid_amount) AS avg_bid_amount, max(b.bid_amount) AS max_bid_amount, min(b.bid_amount) AS min_bid_amount
+         avg(b.bid_amount) FILTER (WHERE b.currency = 'USD') AS avg_bid_amount,
+         max(b.bid_amount) FILTER (WHERE b.currency = 'USD') AS max_bid_amount,
+         min(b.bid_amount) FILTER (WHERE b.currency = 'USD') AS min_bid_amount
   FROM bids b GROUP BY ALL
 ), entry AS (
   SELECT p.author,
          count(*) AS auctions_bid,
          count(*) FILTER (WHERE p.n = 1) AS one_bid_auctions,
          count(*) FILTER (WHERE p.mx >= 0.7 * ls.high_bid) AS serious_entries,
-         quantile_disc(p.mx, [0.25, 0.5, 0.75]) AS price_band_p25_p50_p75
+         quantile_disc(p.mx_usd, [0.25, 0.5, 0.75]) AS price_band_p25_p50_p75
   FROM per_lot p JOIN lot_stats ls USING (slug) GROUP BY ALL
 ), talk AS (
   SELECT author,
@@ -251,11 +301,14 @@ per_lot AS (
   FROM events WHERE author IS NOT NULL AND author <> 'Anonymous' AND kind IN ('comment', 'bid')
   GROUP BY ALL
 ), wins AS (
-  SELECT buyer AS author, count(*) AS total_wins, sum(sale_record_amount) AS bought_usd
-  FROM lot_stats WHERE buyer IS NOT NULL GROUP BY ALL
+  -- Preserve page-record win counts. Only a catalog sale can supply dollar volume.
+  SELECT ls.buyer AS author, count(*) AS total_wins, sum(l.reported_sale_usd) AS bought_usd,
+         count(l.reported_sale_usd) AS wins_priced_usd
+  FROM lot_stats ls LEFT JOIN v_catalog_results l USING (slug)
+  WHERE ls.buyer IS NOT NULL GROUP BY ALL
 ), selling AS (
   SELECT seller AS author, count(*) AS lots_listed, count(*) FILTER (WHERE sold) AS lots_sold,
-         sum(final_bid) FILTER (WHERE sold) AS sold_usd
+         sum(reported_sale_usd) AS sold_usd, count(reported_sale_usd) AS sales_priced_usd
   FROM lot WHERE seller IS NOT NULL GROUP BY ALL
 ), makes AS (
   SELECT author, list(bat_make ORDER BY n DESC)[1:5] AS preferred_makes
@@ -296,7 +349,8 @@ SELECT t.author AS username,
             WHEN (t.acts_90d - t.acts_prev_90d) / t.acts_prev_90d > 0.15 THEN 'rising'
             WHEN (t.acts_90d - t.acts_prev_90d) / t.acts_prev_90d >= -0.15 THEN 'stable'
             WHEN (t.acts_90d - t.acts_prev_90d) / t.acts_prev_90d >= -0.5 THEN 'declining'
-            ELSE 'fading' END AS trajectory
+            ELSE 'fading' END AS trajectory,
+       coalesce(w.wins_priced_usd, 0) AS wins_priced_usd, coalesce(s.sales_priced_usd, 0) AS sales_priced_usd
 FROM talk t
 LEFT JOIN bid_stats bs USING (author) LEFT JOIN entry e USING (author) LEFT JOIN wins w USING (author)
 LEFT JOIN selling s USING (author) LEFT JOIN makes m USING (author);
@@ -304,29 +358,36 @@ LEFT JOIN selling s USING (author) LEFT JOIN makes m USING (author);
 -- ── v_resales: the same car sold on BaT more than once — flips and the turn ─────────────────
 CREATE OR REPLACE VIEW v_resales AS
 WITH s AS (
-  SELECT slug, vin, bat_make, cohort, end_ts, final_bid, seller, buyer
+  -- Sequence first. An intervening foreign or unpriced sale must not be skipped
+  -- to manufacture an adjacent pair of dollar sales.
+  SELECT slug, vin, bat_make, cohort, close_ts, close_day, reported_sale_usd, seller, buyer
   FROM lot
-  WHERE sold AND final_bid > 0 AND kind = 'car' AND vin IS NOT NULL
+  WHERE closed AND (sold OR regexp_matches(sold_text, '^\s*Sold for')) AND kind = 'car' AND vin IS NOT NULL
     AND (length(vin) = 17 OR (length(vin) >= 8 AND regexp_matches(vin, '[0-9]{4}')))
+  -- Without a close, or with a tie, the order for this VIN cannot be established.
+  WINDOW g AS (PARTITION BY vin, bat_make)
+  QUALIFY count(close_ts) OVER g = count(*) OVER g
+      AND count(DISTINCT close_ts) OVER g = count(*) OVER g
 ), seq AS (
-  SELECT *, lag(slug) OVER w AS prev_slug, lag(end_ts) OVER w AS prev_end, lag(final_bid) OVER w AS prev_price,
-         lag(buyer) OVER w AS prev_buyer, lag(seller) OVER w AS prev_seller
-  FROM s WINDOW w AS (PARTITION BY vin, bat_make ORDER BY end_ts)
+  SELECT *, lag(slug) OVER w AS prev_slug, lag(close_day) OVER w AS bought_day,
+         lag(reported_sale_usd) OVER w AS prev_price, lag(buyer) OVER w AS prev_buyer
+  FROM s WINDOW w AS (PARTITION BY vin, bat_make ORDER BY close_ts, slug)
 )
-SELECT vin, bat_make, cohort, prev_slug, slug, prev_end::DATE AS bought_day, end_ts::DATE AS resold_day,
-       date_diff('day', prev_end, end_ts) AS turn_days,
-       prev_price, final_bid AS resale_price,
-       round(100.0 * (final_bid - prev_price) / prev_price, 1) AS change_pct,
+SELECT vin, bat_make, cohort, prev_slug, slug, bought_day, close_day AS resold_day,
+       date_diff('day', bought_day, close_day) AS turn_days,
+       prev_price, reported_sale_usd AS resale_price,
+       round(100.0 * (reported_sale_usd - prev_price) / prev_price, 1) AS change_pct,
        prev_buyer, seller AS resold_by,
-       lower(prev_buyer) = lower(seller) AS flip          -- the buyer of the first sale listed it again
-FROM seq WHERE prev_slug IS NOT NULL;
+       lower(prev_buyer) = lower(seller) AS flip
+FROM seq WHERE bought_day IS NOT NULL AND close_day IS NOT NULL
+  AND prev_price IS NOT NULL AND reported_sale_usd IS NOT NULL;
 
 -- ── Harness: the library's own tests, re-run on the archive ─────────────────────────────────
 -- Test 3 (revised): serious bidders vs price deviation from cohort median (cohorts with 20+ sales).
 CREATE OR REPLACE VIEW v_test_cbt AS
 WITH sold AS (
-  SELECT cohort, final_bid AS price, serious_bidders, n_comments
-  FROM lot WHERE sold AND final_bid > 0 AND kind = 'car' AND cohort IS NOT NULL AND serious_bidders IS NOT NULL
+  SELECT cohort, reported_sale_usd AS price, serious_bidders, n_comments
+  FROM lot WHERE reported_sale_usd IS NOT NULL AND kind = 'car' AND cohort IS NOT NULL AND serious_bidders IS NOT NULL
 ), cm AS (
   SELECT cohort, median(price) AS med FROM sold GROUP BY ALL HAVING count(*) >= 20
 ), d AS (
@@ -341,8 +402,8 @@ FROM d GROUP BY ALL ORDER BY min(d.serious_bidders);
 -- Test 2: comment count vs price deviation from cohort median. Pass: 100+ comments deviate > +20%.
 CREATE OR REPLACE VIEW v_test_comments AS
 WITH sold AS (
-  SELECT cohort, final_bid AS price, n_comments
-  FROM lot WHERE sold AND final_bid > 0 AND kind = 'car' AND cohort IS NOT NULL AND n_comments IS NOT NULL
+  SELECT cohort, reported_sale_usd AS price, n_comments
+  FROM lot WHERE reported_sale_usd IS NOT NULL AND kind = 'car' AND cohort IS NOT NULL AND n_comments IS NOT NULL
 ), cm AS (
   SELECT cohort, median(price) AS med FROM sold GROUP BY ALL HAVING count(*) >= 20
 ), d AS (

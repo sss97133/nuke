@@ -12,6 +12,8 @@ const MAX_PARALLEL_PAGES = 6;
 
 interface FetchVehicleImagesOptions {
   includeMismatchFilter?: boolean;
+  /** Admitted first-page rows before the separate scan read. Never a completed analysis. */
+  onFirstPage?: (page: ImageRead<any>) => void;
   /**
    * Stop paginating once this many rows are collected. The hero/lead resolver only
    * needs the first page (ordered is_primary first), so it passes a small cap rather
@@ -46,7 +48,7 @@ interface FetchVehicleImagesOptions {
 // (StrictMode double-mount + gallery/profile both resolving images). Concurrent
 // callers share one promise; entries clear on settle — coalescing, not caching.
 type ImageRead<T> = { rows: T[]; coverage: { loaded: number; total: number } };
-const coalesceImages = createViewerScopedInflight<ImageRead<any>>();
+const coalesceImages = createViewerScopedInflight<ImageRead<any>, ImageRead<any>>();
 
 /**
  * Fetch all matching vehicle images even when a vehicle exceeds the REST row cap.
@@ -68,8 +70,8 @@ export async function fetchVehicleImages<T = any>(
 
   const key = `${vehicleId}|${selectClause}|${options.includeMismatchFilter ? 1 : 0}|${options.maxRows ?? 0}|${options.timeoutMs ?? 0}`
     + `|${options.order ?? 'gallery'}|${options.offset ?? 0}|${options.angle ?? ''}|${options.count === false ? 0 : 1}`;
-  const result = await coalesceImages(supabase, key, assertCurrent =>
-    fetchVehicleImagesUncached<T>(vehicleId, selectClause, options, assertCurrent));
+  const result = await coalesceImages(supabase, key, (assertCurrent, publish) =>
+    fetchVehicleImagesUncached<T>(vehicleId, selectClause, options, assertCurrent, publish), options.onFirstPage);
   options.onLoadCoverage?.(result.coverage);
   return result.rows;
 }
@@ -78,7 +80,8 @@ async function fetchVehicleImagesUncached<T = any>(
   vehicleId: string,
   selectClause: string,
   options: FetchVehicleImagesOptions = {},
-  assertCurrent: () => void = () => {},
+  assertCurrent: () => void,
+  publish: (page: ImageRead<T>) => void,
 ): Promise<ImageRead<T>> {
   const { maxRows, timeoutMs = DEFAULT_TIMEOUT_MS } = options;
   const base = Math.max(0, Math.floor(options.offset ?? 0));
@@ -96,10 +99,16 @@ async function fetchVehicleImagesUncached<T = any>(
   // rows without it, then the readings of exactly its rows (one redaction each). A read naming the reading goes to the view for every viewer, signed in too.
   const scan = (source as string) === 'vehicle_images_public' ? splitScanReadingColumns(viewerColumns) : null;
   const columns = scan && scan.readings.length > 0 ? scan.page : viewerColumns;
-  const fetchPage = async (from: number, withCount: boolean) => {
-    const result = await fetchPageRows(from, withCount);
+  const fetchPage = async (from: number, withCount: boolean, signal: AbortSignal) => {
+    const result = await fetchPageRows(from, withCount).abortSignal(signal);
     if (result.error || !scan || scan.readings.length === 0) return result;
-    const read = await withScanReadings((result.data || []) as unknown as Array<{ id: string }>, scan.readings, { dropId: scan.addedId });
+    if (signal.aborted) return result;
+    assertCurrent();
+    if (from === 0 && result.data?.length && !scan.addedId) {
+      const loaded = result.data.length;
+      publish({ rows: result.data as unknown as T[], coverage: { loaded, total: Math.max(loaded, (result.count ?? 0) - base) } });
+    }
+    const read = await withScanReadings((result.data || []) as unknown as Array<{ id: string }>, scan.readings, { dropId: scan.addedId, signal });
     return read.error ? { ...result, data: null, error: read.error } : { ...result, data: read.data };
   };
   const fetchPageRows = (from: number, withCount: boolean) => {
@@ -132,12 +141,16 @@ async function fetchVehicleImagesUncached<T = any>(
   ): Promise<{ data: T[] | null; count?: number | null; timedOut: boolean }> => {
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) return { data: null, timedOut: true };
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeoutPromise = new Promise<{ __timeout: true }>((resolve) => {
-      timer = setTimeout(() => resolve({ __timeout: true }), remainingMs);
+      timer = setTimeout(() => {
+        resolve({ __timeout: true });
+        controller.abort();
+      }, remainingMs);
     });
-    const result: any = await Promise.race([fetchPage(from, withCount), timeoutPromise]);
-    if (timer) clearTimeout(timer);
+    const result: any = await Promise.race([fetchPage(from, withCount, controller.signal), timeoutPromise])
+      .finally(() => clearTimeout(timer));
     if (result?.__timeout) return { data: null, timedOut: true };
     if (result.error) throw result.error;
     return { data: (result.data || []) as T[], count: result.count, timedOut: false };
