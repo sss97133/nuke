@@ -1083,7 +1083,14 @@ struct FamilySalesData: Equatable {
         let source: String?
         let year: Int?
         let model: String?
-        var id: String { "\(vehicle_id)|\(sale_date)|\(Int(usd))" }
+        let day: Date
+        let trimBadge: String?
+        let subModel: String?
+        var id: String { "\(vehicle_id)|\(sale_date)|\(usd)" }
+        var displayModel: String {
+            let name = model?.components(separatedBy: " · ").first ?? subModel ?? "Vehicle"
+            return [year.map(String.init), name].compactMap { $0 }.joined(separator: " ")
+        }
     }
     let sales: [Sale]
     let n: Int
@@ -1094,27 +1101,28 @@ struct FamilySalesData: Equatable {
     static func parse(_ data: Data) -> FamilySalesData? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let n = obj["n"] as? Int,
-              let rows = obj["rows"] as? [[Any]] else { return nil }
+              let rows = obj["rows"] as? [[Any]], n >= rows.count,
+              obj["returned"] == nil || obj["returned"] as? Int == rows.count else { return nil }
         var out: [Sale] = []
+        let dates = Date.ISO8601FormatStyle().year().month().day()
+        var ids = Set<String>()
         out.reserveCapacity(rows.count)
         for r in rows {
-            guard r.count == 6,
-                  let vid = r[0] as? String,
-                  let date = r[1] as? String else { return nil }
-            let usd: Double?
-            if let d = r[2] as? Double { usd = d }
-            else if let i = r[2] as? Int { usd = Double(i) }
-            else { usd = nil }
-            guard let price = usd else { return nil }
-            let source = r[3] as? String
-            let year: Int?
-            if let y = r[4] as? Int { year = y }
-            else if let d = r[4] as? Double { year = Int(d) }
-            else { year = nil }
-            let model = r[5] as? String
-            out.append(Sale(vehicle_id: vid, sale_date: date, usd: price, source: source, year: year, model: model))
+            // The deployed reader appends trim_badge and sub_model. Older responses
+            // omit one or both. Do not silently drop a malformed row from the denominator.
+            guard (6...8).contains(r.count), let vid = r[0] as? String, UUID(uuidString: vid) != nil,
+                  let date = r[1] as? String, date.count == 10, let day = try? dates.parse(date),
+                  dates.format(day) == date,
+                  let amount = r[2] as? NSNumber, CFGetTypeID(amount) != CFBooleanGetTypeID(),
+                  amount.doubleValue.isFinite, amount.doubleValue > 0 else { return nil }
+            let sale = Sale(vehicle_id: vid, sale_date: date, usd: amount.doubleValue,
+                            source: r[3] as? String, year: r[4] as? Int, model: r[5] as? String,
+                            day: day, trimBadge: r.count > 6 ? r[6] as? String : nil,
+                            subModel: r.count > 7 ? r[7] as? String : nil)
+            guard ids.insert(sale.id).inserted else { return nil }
+            out.append(sale)
         }
-        let truncated = (obj["truncated"] as? Bool) == true
+        let truncated = n > rows.count || (obj["truncated"] as? Bool) == true
         return FamilySalesData(sales: out, n: n, truncated: truncated)
     }
 }
@@ -1237,40 +1245,6 @@ struct FamilyIndex: Equatable {
             fittedAt: (v["fitted_at"] as? String) ?? (c["fitted_at"] as? String),
             stale: (v["stale"] as? Bool) == true
         )
-    }
-
-    var answerText: String {
-        if verdict == "too few to tell" || change == nil { return "Too few sales to tell" }
-        if verdict == "flat", let c = change {
-            let w: Double
-            if let lo, let hi { w = max(abs(lo), abs(hi)) } else { w = abs(c) }
-            return "Flat: within ±\(max(1, Int((w * 100.0).rounded())))% in 12 months"
-        }
-        guard let c = change else { return "Too few sales to tell" }
-        return "\(LedgerMapScale.pct(c)) in 12 months"
-    }
-
-    var evidenceText: String {
-        var parts: [String] = []
-        if let lo, let hi, verdict != "too few to tell" {
-            let pts = Int((((hi - lo) / 2.0) * 100.0).rounded())
-            parts.append("±\(pts) points (95%)")
-        }
-        parts.append("\((nPrior + nLast).formatted()) sales in the two years")
-        if verdict == "too few to tell" && change == nil {
-            parts.append("needs 30 a year")
-        }
-        if let rc = rawChange {
-            parts.append("plain median said \(LedgerMapScale.pct(rc))")
-        }
-        if stale, let fa = fittedAt, let d = ProfileClock.date(fa) {
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.timeZone = TimeZone(secondsFromGMT: 0)
-            f.dateFormat = "MMM d"
-            parts.append("measured \(f.string(from: d))")
-        }
-        return parts.joined(separator: " · ")
     }
 }
 
@@ -3092,37 +3066,7 @@ struct LedgerMapView: View {
         if let salesData = familySalesData, !salesData.sales.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 if let ix = familyIndex {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text("SAME CAR, SAME MILES")
-                                .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text(ix.answerText)
-                                .font(.system(.footnote, design: .monospaced).weight(.bold))
-                                .foregroundStyle(ix.verdict == "up" ? .green : ix.verdict == "down" ? .red : .primary)
-                        }
-                        Text(ix.evidenceText)
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                        let readableSegs = ix.segments.filter { $0.verdict != "too few to tell" && $0.change != nil }
-                        if readableSegs.count >= 2 {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
-                                    ForEach(ix.segments) { seg in
-                                        let val = (seg.verdict == "too few to tell" || seg.change == nil)
-                                            ? "too few"
-                                            : (seg.verdict == "flat" ? "flat" : LedgerMapScale.pct(seg.change ?? 0))
-                                        Text("\(seg.label) \(val)")
-                                            .font(.system(.caption2, design: .monospaced))
-                                            .padding(.horizontal, 7)
-                                            .padding(.vertical, 3)
-                                            .background(Color(.tertiarySystemFill), in: Capsule())
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    FamilyPriceReadout(index: ix, family: selectedFamilyName ?? "family models")
                 }
 
                 let activeFilterModel = facetAxis != .raw ? (selectedFacetLabel ?? selectedModel) : selectedModel
@@ -3154,22 +3098,9 @@ struct LedgerMapView: View {
                     }
                 }
 
-                if #available(iOS 16.0, *), !scopedSales.isEmpty {
-                    Chart {
-                        ForEach(scopedSales.prefix(600)) { s in
-                            if let d = ProfileClock.date(s.sale_date.count <= 10 ? "\(s.sale_date)T00:00:00Z" : s.sale_date) {
-                                PointMark(
-                                    x: .value("Date", d),
-                                    y: .value("Price", s.usd)
-                                )
-                                .symbolSize(18)
-                                .foregroundStyle(venueColor(s.source).opacity(0.65))
-                            }
-                        }
-                    }
-                    .chartYScale(type: .log)
-                    .frame(height: 130)
-                    Text("Plot: \(min(scopedSales.count, 600).formatted()) of \(scopedSales.count.formatted()) matching loaded sales. Family reader loaded \(salesData.sales.count.formatted()) of \(salesData.n.formatted()) records\(salesData.truncated ? " · truncated" : ""). This five-year cohort differs from the all-time ledger.")
+                if !scopedSales.isEmpty {
+                    FamilySaleDots(sales: scopedSales, color: venueColor, onSelectVehicle: onSelectVehicle)
+                    Text("Showing \(min(scopedSales.count, 600).formatted()) of \(scopedSales.count.formatted()) matching loaded sales. Family reader loaded \(salesData.sales.count.formatted()) of \(salesData.n.formatted()) records\(salesData.truncated ? " · truncated" : ""). This five-year cohort differs from the all-time ledger.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
