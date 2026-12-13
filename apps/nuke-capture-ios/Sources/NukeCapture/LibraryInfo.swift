@@ -16,6 +16,7 @@ import SwiftUI
 struct LibraryInfoView: View {
     let asset: PHAsset
     var localOnly: Bool = false
+    var currentLink: String?
     @Environment(\.dismiss) private var dismiss
     @State private var ledger: ImageLedger?
     @State private var isAnalyzing = false
@@ -89,21 +90,20 @@ struct LibraryInfoView: View {
                 //    climbed, from a real value. No "in process", no implied progress;
                 //    an empty rung is simply absent.
                 Section("Nuke") {
+                    if !localOnly, let record = currentLink, UUID(uuidString: record) != nil {
+                        NavigationLink {
+                            VehicleDetailView(vehicleId: record, embedInNavigationStack: false)
+                        } label: {
+                            Label("Open linked vehicle", systemImage: "car")
+                        }
+                    }
                     if let l = ledger, l.classified {
                         row("Type", l.isVehicle ? "Vehicle / work" : (l.isPersonal ? "Personal" : "Unclassified"))
                         if !l.labels.isEmpty {
                             row("Apple tags", l.labels.prefix(8).joined(separator: ", "))
                         }
-                        if let record = l.vehicleId, UUID(uuidString: record) != nil {
-                            if localOnly {
-                                row("Vehicle", "Linked record")
-                            } else {
-                                NavigationLink {
-                                    VehicleDetailView(vehicleId: record, embedInNavigationStack: false)
-                                } label: {
-                                    Label("Open linked vehicle", systemImage: "car")
-                                }
-                            }
+                        if localOnly, let record = l.vehicleId, UUID(uuidString: record) != nil {
+                            row("Vehicle", "Linked record on device")
                         }
                         if let fingerprint = l.phashHex {
                             DisclosureGroup("Image fingerprint") {
