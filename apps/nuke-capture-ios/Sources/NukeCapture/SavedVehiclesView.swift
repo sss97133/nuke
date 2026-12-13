@@ -8,6 +8,8 @@ struct SavedVehiclesView: View {
     var onRemove: (UUID) -> Void = { _ in }
     @EnvironmentObject private var session: SessionStore
     @Environment(\.scenePhase) private var scenePhase
+    @State private var showMarkets = false
+    @State private var marketStart = 0
     @State private var rows: [SavedRow] = []
     @State private var next: SavedRow?
     @State private var loading = true
@@ -44,37 +46,29 @@ struct SavedVehiclesView: View {
                 ContentUnavailableView("No saved vehicles", systemImage: "bookmark",
                     description: Text("Save a vehicle from its card in Browse."))
             } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: NukeSpace.md)],
-                              alignment: .leading, spacing: NukeSpace.lg) {
-                        ForEach(rows) { row in
-                            NavigationLink {
-                                VehicleDetailView(vehicleId: row.id.uuidString.lowercased(), embedInNavigationStack: false)
-                                    .environment(\.savedVehicleBeingViewed, row.id)
-                            } label: {
-                                let car = row.vehicles
-                                NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(car.primary_image_url, width: 600),
-                                    name: NukeDisplay.joined([NukeDisplay.vehicleName(year: car.year, make: car.make, model: car.model), car.trim], separator: " ") ?? "Vehicle",
-                                    year: car.year, make: car.make, model: car.model,
-                                    detail: NukeDisplay.joined([car.city, car.state], separator: ", "), vehicleId: row.id.uuidString)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("saved.vehicle.\(row.id.uuidString.lowercased())")
-                            .contextMenu {
-                                Button("Remove from saved vehicles", systemImage: "bookmark.slash") {
-                                    Task { await remove(row.id) }
-                                }.disabled(removing != nil || loading)
-                            }
-                        }
+                VStack(spacing: NukeSpace.sm) {
+                    Picker("Saved", selection: $showMarkets) {
+                        Text("Vehicles").tag(false)
+                        Text("Markets").tag(true)
                     }
-                    if let next {
-                        if let failure { Text(failure).font(.footnote).foregroundStyle(.secondary) }
-                        if loading {
-                            ProgressView()
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("saved.section")
+                    .onChange(of: showMarkets) { marketStart = 0 }
+                    ScrollView {
+                        if showMarkets {
+                            marketPage
                         } else {
-                            Button(failure == nil ? "Load more vehicles" : "Retry") {
-                                Task { await load(after: next) }
-                            }.disabled(removing != nil)
+                            vehicleGrid
+                        }
+                        if let next, !showMarkets || marketEnd == rows.count {
+                            if let failure { Text(failure).font(.footnote).foregroundStyle(.secondary) }
+                            if loading {
+                                ProgressView()
+                            } else {
+                                Button(failure == nil ? (showMarkets ? "Next saved vehicles" : "Load more vehicles") : "Retry") {
+                                    Task { await load(after: next) }
+                                }.disabled(removing != nil)
+                            }
                         }
                     }
                 }
@@ -94,11 +88,56 @@ struct SavedVehiclesView: View {
         } message: { Text(removalError ?? "") }
     }
 
+    private var marketEnd: Int { min(marketStart + SavedMarket.pageSize, rows.count) }
+
+    @ViewBuilder private var marketPage: some View {
+        let ids = rows.dropFirst(marketStart).prefix(SavedMarket.pageSize).map(\.id)
+        if rows.count > SavedMarket.pageSize {
+            HStack {
+                Button("Previous") { marketStart -= SavedMarket.pageSize }
+                    .disabled(marketStart == 0)
+                Spacer()
+                Text("Saves \(marketStart + 1)–\(marketEnd)").font(.subheadline.monospacedDigit())
+                Spacer()
+                Button("Next") { marketStart = marketEnd }
+                    .disabled(marketEnd == rows.count)
+            }
+            .frame(minHeight: NukeSize.minTap)
+        }
+        SavedCohortMarkets(accountID: accountID, ids: ids)
+            .id(ids)
+    }
+
+    private var vehicleGrid: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: NukeSpace.md)],
+                  alignment: .leading, spacing: NukeSpace.lg) {
+            ForEach(rows) { row in
+                NavigationLink {
+                    VehicleDetailView(vehicleId: row.id.uuidString.lowercased(), embedInNavigationStack: false)
+                        .environment(\.savedVehicleBeingViewed, row.id)
+                } label: {
+                    let car = row.vehicles
+                    NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(car.primary_image_url, width: 600),
+                        name: NukeDisplay.joined([NukeDisplay.vehicleName(year: car.year, make: car.make, model: car.model), car.trim], separator: " ") ?? "Vehicle",
+                        year: car.year, make: car.make, model: car.model,
+                        detail: NukeDisplay.joined([car.city, car.state], separator: ", "), vehicleId: row.id.uuidString)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("saved.vehicle.\(row.id.uuidString.lowercased())")
+                .contextMenu {
+                    Button("Remove from saved vehicles", systemImage: "bookmark.slash") {
+                        Task { await remove(row.id) }
+                    }.disabled(removing != nil || loading)
+                }
+            }
+        }
+    }
+
     @MainActor
     private func load(after cursor: SavedRow?) async {
         if cursor != nil && loading { return }
         let request = requests.begin()
-        if cursor == nil { rows = []; next = nil }
+        if cursor == nil { rows = []; next = nil; marketStart = 0 }
         failure = nil
         guard ownAccount else { loading = false; return }
         loading = true
@@ -126,13 +165,17 @@ struct SavedVehiclesView: View {
             }
         }
         do {
-            let pageSize = 32
+            let pageSize = SavedMarket.pageSize
             let page: [SavedRow] = try await query.order("updated_at", ascending: false, nullsFirst: false)
                 .order("vehicle_id").limit(pageSize + 1).execute().value
             guard ownAccount, requests.isCurrent(request), !Task.isCancelled else { return }
             let visible = page.prefix(pageSize)
             let shown = Set(rows.map(\.id))
+            let previousCount = rows.count
             rows.append(contentsOf: visible.filter { !shown.contains($0.id) })
+            if showMarkets, cursor != nil, rows.count > previousCount {
+                marketStart = previousCount / pageSize * pageSize
+            }
             next = page.count > pageSize ? visible.last : nil
         } catch {
             guard ownAccount, requests.isCurrent(request), !Task.isCancelled else { return }
@@ -149,6 +192,7 @@ struct SavedVehiclesView: View {
             try await VehicleSaves.set(false, vehicleID: id, accountID: accountID)
             guard ownAccount else { return }
             rows.removeAll { $0.id == id }
+            marketStart = 0
             onRemove(id)
             if rows.isEmpty || loading { await load(after: nil) }
         } catch {
