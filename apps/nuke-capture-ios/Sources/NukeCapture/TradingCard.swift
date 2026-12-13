@@ -1303,6 +1303,11 @@ private struct BattleFrame: View {
         let metal = CardMetal.tinted(ink)
         // Below the figure's rank the gem and the power go, and the art rises to the band.
         let crowned = k.prints("figure")
+        // The gem reaches 1.4 mm into the window. Without a gem the state plate
+        // moves here and needs room for its single line even at the type floor.
+        let topClearance = crowned ? k.mm(1.9) : max(k.mm(4.5), k.mm(2) + 14)
+        let opening = EdgeInsets(top: topClearance, leading: k.mm(crowned ? 1.1 : 0.2),
+                                 bottom: k.mm(5), trailing: k.mm(0.2))
         ZStack(alignment: .topLeading) {
             // Board: night ink with the era's pattern reversed out, and the burst printed in the field's ink.
             CardInk.night
@@ -1319,7 +1324,7 @@ private struct BattleFrame: View {
                 // is laid into the square part of the window, above the slant's rise, so a fitted photo keeps its
                 // lower corner.
                 art
-                    .environment(\.nukePhotoInset, EdgeInsets(top: 0, leading: 0, bottom: k.mm(4.5), trailing: 0))
+                    .environment(\.nukePhotoInset, opening)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(CardWindowShade(u: k.u))
                     .clipShape(FootSlant(rise: k.mm(4.5)))
@@ -1637,7 +1642,9 @@ private struct StagesFrame: View {
             if k.prints("make"), let m = p.make { k.makeMark(m, height: 2.6, maxWidth: 14).foregroundStyle(.white) }
         }
         .padding(.leading, k.mm(figured ? 10 : 2)).padding(.trailing, k.mm(2)).padding(.vertical, k.mm(0.6))
-        .frame(maxWidth: .infinity, minHeight: k.mm(6.4))
+        // With the level in print, clear its lower edge (11.8 mm from the top)
+        // before the photo begins at 3.6 mm + bar height + 0.8 mm spacing.
+        .frame(maxWidth: .infinity, minHeight: k.mm(figured ? 7.8 : 6.4))
         .background(
             Rectangle().fill(LinearGradient(colors: [ink.mix(with: .black, by: 0.05), ink.mix(with: .black, by: 0.6)],
                                             startPoint: .leading, endPoint: .trailing))
@@ -1804,7 +1811,7 @@ private struct StagesFrame: View {
 
 // MARK: Tech (2014 anime CCG revival grammar)
 
-/// A bevelled metal frame with cut corners over full-bleed art, a hex level, the name on a chamfered plate, a two-cell
+/// A bevelled metal frame with cut corners around the art, a hex level, the name on a chamfered plate, a two-cell
 /// panel for the price and the clock, and the stats as a row of hex cells, all on a night stock screened with the
 /// era's pattern.
 private struct TechFrame: View {
@@ -1812,7 +1819,7 @@ private struct TechFrame: View {
     let art: AnyView
     /// Where the bevel's inner keyline ends, in mm from the card's edge (the band at 1 to 2.5, the keyline to 2.9).
     static let bevel: CGFloat = 2.9
-    /// The name plate's least height in mm; it rides the art's lower edge.
+    /// The name plate's least height in mm; it follows the art.
     static let namePlate: CGFloat = 10.4
 
     // The zones stack from the foot up in the doctrine's order (card_frame_layers 'tech', run card-zone-doctrine-20261204,
@@ -1826,27 +1833,25 @@ private struct TechFrame: View {
         // The stock takes the venue's ink (card_venue_inks); a monochrome mark keeps the night stock.
         let stock = TradingCardFrame.tech.stock(venue: venue)
         let cells = p.cells(4, claims: 2)
+        let hasPower = k.prints("figure") && p.headline?.label == "HP"
+        // The hex ends at 11.2 mm. The clock is centred at 6.2 mm and can
+        // extend past its nominal box on small cards at the type floor.
+        let clockBottom = max(k.mm(9), k.mm(7) + 7)
+        let opening = EdgeInsets(top: hasPower ? max(k.mm(11.8), clockBottom) : clockBottom,
+                                 leading: k.mm(Self.bevel), bottom: 0, trailing: k.mm(Self.bevel))
         ZStack(alignment: .topLeading) {
             stock
                 .printField(k, contrast: -0.06, center: CGPoint(x: 31.5, y: 70))
                 .printInk(k, mottle: 0.05, tooth: 0.06)
             VStack(spacing: k.mm(0.8)) {
-                // art: the whole car, in the height the zones leave; the name plate rides its lower edge. The photo is
-                // laid into what the frame leaves open (clear of the bevel at the sides and top, and of the name plate
-                // at the foot), so a fitted photo is whole where it can be seen; the stock shows in the rest.
-                art.environment(\.nukePhotoInset, EdgeInsets(top: k.mm(TechFrame.bevel), leading: k.mm(TechFrame.bevel),
-                                                              bottom: k.mm(TechFrame.namePlate), trailing: k.mm(TechFrame.bevel)))
-                    .frame(width: k.mm(63)).frame(maxHeight: .infinity).clipped()
-                    .overlay(alignment: .bottom) {
-                        LinearGradient(colors: [.clear, stock.opacity(0.7), stock], startPoint: .top, endPoint: .bottom)
-                            .frame(height: k.mm(12))
-                            .allowsHitTesting(false)
-                    }
-                    .overlay(alignment: .bottom) {
-                        // 10.4 mm, or the height the type floor needs on a small card: the name is never cut.
-                        namePlate(p).frame(minHeight: k.mm(TechFrame.namePlate)).fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, k.mm(3.4))
-                    }
+                // The name can wrap. Give it its actual height before fitting the
+                // picture so an extra line never covers part of the vehicle.
+                VStack(spacing: 0) {
+                    art.environment(\.nukePhotoInset, opening)
+                        .frame(width: k.mm(63)).frame(maxHeight: .infinity).clipped()
+                    namePlate(p).frame(minHeight: k.mm(Self.namePlate)).fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, k.mm(3.4))
+                }
                 Group {
                     // spec_row (3.6 mm): whole specs while the lower row prints engagement; otherwise where the car is.
                     if k.prints("specs"), e != nil, !cells.isEmpty {
@@ -1903,7 +1908,7 @@ private struct TechFrame: View {
                 .box(k, 2.55, 2.55, 57.9, 82.9)
 
             // level (2.6, 2.6): horsepower only; displacement is the engine spec's, the year the name's (doctrine: figure).
-            if k.prints("figure"), let h = p.headline, h.label == "HP" {
+            if hasPower, let h = p.headline {
                 k.zone("figure", VStack(spacing: -k.mm(0.4)) {
                     Text(h.value).font(k.font(2.6, .black, width: .condensed)).monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.8)
@@ -1921,7 +1926,7 @@ private struct TechFrame: View {
             }
             // state_plate: the mark and the clock on one plate (doctrine: state); an ask's plate takes the venue's ink.
             statePlate(p, venue: venue)
-                .box(k, k.prints("figure") && p.headline?.label == "HP" ? 13.5 : 3.6, 3.9, 40, 4.6, .leading)
+                .box(k, hasPower ? 13.5 : 3.6, 3.9, 40, 4.6, .leading)
         }
     }
 

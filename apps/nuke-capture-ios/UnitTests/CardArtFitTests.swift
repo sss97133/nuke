@@ -111,6 +111,29 @@ final class CardArtFitTests: XCTestCase {
         XCTAssertEqual(filled?.0, false)
     }
 
+    private struct OpeningProbe: View {
+        @Environment(\.nukePhotoInset) private var inset
+        let read: (EdgeInsets) -> Void
+        var body: some View { Color.clear.onAppear { read(inset) } }
+    }
+
+    func testFrameDecorationsLeaveThePhotoCornersClear() throws {
+        let car = TradingCardFixtures.print(TradingCardFixtures.cars[0])
+        let unit = CardImprintLayout(size: CGSize(width: 252, height: 352)).faceWidth / 63
+        var opening: EdgeInsets?
+        host(TradingCard(frame: .tech, print: car) { OpeningProbe { opening = $0 } })
+        let tech = try XCTUnwrap(opening)
+        XCTAssertGreaterThan(tech.top, unit * 11.2, "HP hex")
+        XCTAssertGreaterThanOrEqual(tech.leading, unit * 2.9, "bevel")
+        XCTAssertEqual(tech.leading, tech.trailing)
+        opening = nil
+        host(TradingCard(frame: .battle, print: car) { OpeningProbe { opening = $0 } })
+        let battle = try XCTUnwrap(opening)
+        XCTAssertGreaterThan(battle.top, unit * 1.4, "gem")
+        XCTAssertGreaterThan(battle.leading, unit * 0.8, "rotated state tab")
+        XCTAssertGreaterThan(battle.bottom, unit * 4.5, "slanted foot and keyline")
+    }
+
     /// A test photo with a ruled edge and a mark in each corner: when it is drawn whole, all four show.
     private func photo(_ w: CGFloat, _ h: CGFloat) -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: w, height: h)).image { c in
