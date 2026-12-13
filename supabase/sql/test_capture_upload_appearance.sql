@@ -1,4 +1,4 @@
--- Fresh disposable PostgreSQL 17 only. Synthetic rows behind a read-only source view.
+-- Fresh disposable PostgreSQL 17 only. Synthetic rows materialized in an isolated source fixture.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
  IF current_database() NOT LIKE 'dm_refinement_%' OR current_setting('server_version_num')::int/10000 <> 17
@@ -27,13 +27,14 @@ INSERT INTO mock_deliveries VALUES
  ('wrong_size','u','g','1','1','storage_unconfirmed'),('held','u','h','2','2','insufficient_file_evidence'),
  ('retired','u','i','3','3','no_current_receipt'),('mismatch','u','j','4','4','no_current_receipt'),
  ('multi','u','k','5','5','storage_unconfirmed'),('bad','u','l','Z','6','insufficient_file_evidence');
-CREATE VIEW public.vehicle_images WITH (security_invoker=true) AS
+CREATE TABLE public.vehicle_images AS
  SELECT md5(item)::uuid id,md5(who)::uuid user_id,'capture_relay_ios'::text AS source,repeat(h,64) file_hash,
   'users/' || upper(md5(who)::uuid::text) || '/capture-relay/' || repeat(h,64) || '/file.jpg' storage_path,
   17::bigint file_size,jsonb_build_object('uuid',asset,'owner_verified',true) exif_data,
   CASE WHEN h IS NULL THEN '' ELSE 'https://example.test/x' END image_url,item='retired' is_superseded,
-  NULL::uuid image_identity_id FROM mock_deliveries OFFSET 0;
-CREATE TABLE public.capture_upload_status(image_id uuid PRIMARY KEY,user_id uuid NOT NULL,storage_path text,
+  NULL::uuid image_identity_id FROM mock_deliveries;
+ALTER TABLE public.vehicle_images ADD PRIMARY KEY(id);
+CREATE TABLE public.capture_upload_status(image_id uuid PRIMARY KEY REFERENCES public.vehicle_images(id),user_id uuid NOT NULL,storage_path text,
   stage text DEFAULT 'uploaded',created_at timestamptz DEFAULT now());
 CREATE FUNCTION public.vehicle_image_holds_wrong_bytes(uuid) RETURNS boolean LANGUAGE sql AS
   $$SELECT $1 = md5('held')::uuid$$;
