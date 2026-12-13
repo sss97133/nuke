@@ -26,7 +26,7 @@ CREATE TABLE public.nuke_estimates_v2 (
 CREATE TABLE public.pricing_v2_skips (
   vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE CASCADE, run_id text, skipped_at timestamptz DEFAULT now(), PRIMARY KEY (vehicle_id, run_id)
 );
--- Record the exact handoff. Simulate one unscoreable ask, never run a model.
+-- Record the exact handoff. Simulate two unscoreable asks, never run a model.
 CREATE TEMP TABLE calls (ids uuid[]);
 CREATE FUNCTION pg_temp.uid(i int) RETURNS uuid LANGUAGE sql IMMUTABLE
   AS $$ SELECT lpad(to_hex(i), 32, '0')::uuid $$;
@@ -35,7 +35,7 @@ DECLARE n int;
 BEGIN
   IF r IS DISTINCT FROM 'target' THEN RAISE EXCEPTION 'wrong run'; END IF;
   INSERT INTO calls VALUES (ids);
-  INSERT INTO public.nuke_estimates_v2 SELECT i, r, now() FROM unnest(ids) i WHERE i <> pg_temp.uid(5)
+  INSERT INTO public.nuke_estimates_v2 SELECT i, r, now() FROM unnest(ids) i WHERE i NOT IN (pg_temp.uid(5), pg_temp.uid(15))
     ON CONFLICT (vehicle_id, run_id) DO UPDATE SET computed_at = now();
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
@@ -65,6 +65,7 @@ UPDATE pricing_runs SET params = params || '{"disp_cut1":1}'::jsonb;
 INSERT INTO vehicles (id, listing_updated_at) SELECT pg_temp.uid(i), now() FROM generate_series(100,12100) i;
 INSERT INTO nuke_estimates_v2 SELECT id, 'target', now() FROM vehicles;
 INSERT INTO vehicles (id, listing_updated_at, is_for_sale, deleted_at, asking_price, year) VALUES
+  (pg_temp.uid(15),now(),true,NULL,1,2000),
   (pg_temp.uid(1),now(),true,NULL,1,2000),
   (pg_temp.uid(2),now(),true,NULL,1,2000),
   (pg_temp.uid(3),now()-interval '1 day',true,NULL,1,2000),
@@ -75,6 +76,8 @@ INSERT INTO vehicles (id, listing_updated_at, is_for_sale, deleted_at, asking_pr
   (pg_temp.uid(8),now(),true,NULL,0,2000),
   (pg_temp.uid(9),now(),true,NULL,1,NULL);
 INSERT INTO nuke_estimates_v2 VALUES
+  (pg_temp.uid(15),'target',now()-interval '8 days'),
+  (pg_temp.uid(15),'other',now()),
   (pg_temp.uid(1),'target',now()), (pg_temp.uid(3),'target',now()-interval '7 days'),
   (pg_temp.uid(4),'other',now());
 INSERT INTO pricing_v2_skips VALUES
@@ -100,8 +103,17 @@ BEGIN
   ASSERT (SELECT (params->>'score_cursor')::uuid FROM pricing_runs WHERE run_id='target')
     IS NOT DISTINCT FROM pg_temp.uid(cursor_id), 'wrong cursor';
 END $$;
-SELECT pg_temp.check_page(ARRAY[pg_temp.uid(3),pg_temp.uid(4)],2,NULL);
-SELECT pg_temp.check_page(ARRAY[pg_temp.uid(5)],0,NULL);
+-- The newest ask keeps its stale estimate when scoring returns no row.
+-- Skip it for one interval so the next page, then coverage, can proceed.
+SELECT pg_temp.check_page(ARRAY[pg_temp.uid(15),pg_temp.uid(3)],1,NULL);
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT FROM pricing_v2_skips WHERE vehicle_id=pg_temp.uid(15) AND run_id='target'
+                 AND skipped_at=now()), 'stale estimate hid a missed refresh';
+  ASSERT EXISTS (SELECT FROM nuke_estimates_v2 WHERE vehicle_id=pg_temp.uid(15) AND run_id='target'
+                 AND computed_at=now()-interval '8 days'), 'old estimate changed';
+  ASSERT NOT EXISTS (SELECT FROM pricing_v2_skips WHERE vehicle_id=pg_temp.uid(3) AND run_id='target');
+END $$;
+SELECT pg_temp.check_page(ARRAY[pg_temp.uid(4),pg_temp.uid(5)],1,NULL);
 DO $$ BEGIN
   ASSERT EXISTS (SELECT FROM pricing_v2_skips WHERE vehicle_id=pg_temp.uid(5) AND run_id='target' AND skipped_at=now());
   ASSERT NOT (SELECT params ? 'score_cursor' FROM pricing_runs WHERE run_id='target');
@@ -111,6 +123,10 @@ SELECT pg_temp.check_page(NULL,0,13);
 SELECT pg_temp.check_page(ARRAY[pg_temp.uid(14)],1,14);
 SELECT pg_temp.check_page(NULL,0,NULL);
 SELECT pg_temp.check_page(NULL,0,11);
+-- The exact seven-day boundary makes the stale ask eligible again.
+UPDATE pricing_v2_skips SET skipped_at=now()-interval '7 days' WHERE vehicle_id=pg_temp.uid(15) AND run_id='target';
+SELECT pg_temp.check_page(ARRAY[pg_temp.uid(15)],0,11);
+SELECT pg_temp.check_page(NULL,0,13);
 DO $$ BEGIN
   ASSERT (SELECT value FROM pricing_config WHERE key='active_v2_run') = 'source';
 END $$;

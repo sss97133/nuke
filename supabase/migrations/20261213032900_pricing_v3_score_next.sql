@@ -14,7 +14,7 @@ BEGIN
     AND md5(pg_get_functiondef(oid)) IN ('b8b578cf5fbae508fd3181b284758fc1', '628f23d8ea169d4fba5537a8acedbd3c')
   ) OR NOT EXISTS (
     SELECT FROM pg_proc WHERE oid = 'public.pricing_v3_score_next(integer)'::regprocedure
-    AND md5(pg_get_functiondef(oid)) IN ('373cfcaa0ae06c79c5682b99d8c313b6', 'a95ff848ec089c5686136b8fa138ca8e')
+    AND md5(pg_get_functiondef(oid)) IN ('373cfcaa0ae06c79c5682b99d8c313b6', '0bdfe5d63b3a9a521b63386b5b655bd5')
   ) THEN
     RAISE EXCEPTION 'pricing v3 gate or picker changed since 20261209270000, recheck both before replacing';
   END IF;
@@ -150,9 +150,12 @@ BEGIN
   END IF;
 
   v_n := public.pricing_v3_score_vehicles(v_run, v_ids);
+  -- An attempted refresh can produce no row while an old estimate remains.
+  -- Apply the same seven-day retry window as for a missing estimate.
   INSERT INTO public.pricing_v2_skips (vehicle_id, run_id)
   SELECT i, v_run FROM unnest(v_ids) i
-  WHERE NOT EXISTS (SELECT 1 FROM public.nuke_estimates_v2 e WHERE e.vehicle_id = i AND e.run_id = v_run)
+  WHERE NOT EXISTS (SELECT 1 FROM public.nuke_estimates_v2 e WHERE e.vehicle_id = i AND e.run_id = v_run
+                    AND e.computed_at > now() - interval '7 days')
   ON CONFLICT (vehicle_id, run_id) DO UPDATE SET skipped_at = now();
   RETURN v_n;
 END $fn$;
