@@ -163,7 +163,8 @@ it('opens classifieds: a refresh control instead of a clock, filters folded away
   expect(container.textContent).not.toContain('original listing'); expect(container.textContent).not.toMatch(/taste 96/);
   // The source is a quiet mark with its name for screen readers; the age reads in feed terms; the price stands alone.
   expect(container.querySelector('.market-ask__mark')?.getAttribute('alt')).toBe('Craigslist');
-  expect(container.querySelector('.market-ask__seen')?.textContent).toMatch(/^(just now|\d+ (min|h|d)( \d+ min)? ago)$/);
+  expect(container.querySelector('.market-ask__seen')?.textContent).toMatch(/^Posted (just now|\d+ (min|h|d)( \d+ min)? ago)( · first seen .+)?$/);
+  expect(container.querySelectorAll('.market-ask__seen')[1]?.textContent).toContain('First seen');
   expect(container.querySelector('.market-ask__deal')?.textContent).toContain('$18,800');
   expect(container.querySelector('.market-asks')?.textContent).not.toContain('asking');
   expect(container.textContent).toContain('Unpriced'); expect(container.textContent).toContain('Place unrecorded');
@@ -367,6 +368,20 @@ describe('how a feed says time', () => {
     fixture.boardQuery.data = undefined; fixture.boardQuery.isError = true;
     await render('collection=listings');
     expect(container.querySelector('.k-masthead__result button')?.textContent).toBe('↻ retry');
+  });
+
+  it('distinguishes an older post, a new capture, conflicting clocks and an unknown posting date', async () => {
+    const { listingAgeLabel } = await import('./ClassifiedArrivals');
+    const now = Date.parse('2026-12-13T11:30:00Z');
+    const row = { first_seen_at: '2026-12-13T09:59:00Z', posted_at: '2026-12-01T01:48:00Z' };
+    expect(listingAgeLabel(row, now)).toBe('Posted 12 d ago · first seen 1 h 31 min ago');
+    expect(listingAgeLabel({ ...row, posted_at: row.first_seen_at }, now)).toBe('Posted 1 h 31 min ago');
+    for (const posted_at of [undefined, 'bad', '2026-12-13T10:00:00Z', '2030-01-01T01:00:00Z']) {
+      expect(listingAgeLabel({ ...row, listed_at: row.posted_at, posted_at }, now)).toBe('First seen 1 h 31 min ago');
+    }
+    expect(listingAgeLabel({ first_seen_at: '2026-12-13T11:29:55Z' }, now)).toBe('First seen just now');
+    expect(listingAgeLabel({ first_seen_at: '2026-12-15T00:00:00Z' }, now)).toBe('Age unknown');
+    expect(listingAgeLabel({ first_seen_at: '', posted_at: row.posted_at }, now)).toBe('Posted 12 d ago');
   });
 
   it('knows its newest arrival from the reader, else from its rows, and counts what came after it', async () => {

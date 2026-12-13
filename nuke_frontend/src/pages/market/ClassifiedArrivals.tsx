@@ -69,6 +69,21 @@ export function listedAt(row: Timed): string {
   const posted = row.posted_at ? Date.parse(row.posted_at) : NaN;
   return Number.isFinite(posted) && posted < Date.parse(row.first_seen_at) ? row.posted_at as string : row.first_seen_at;
 }
+// The board admits a row by first sighting but sorts it by listedAt. Neither a
+// missing post nor a post later than the first sighting can establish a posting age.
+export function listingAgeLabel(row: Timed, now: number): string {
+  const sighting = Date.parse(row.first_seen_at);
+  const post = Date.parse(row.posted_at ?? '');
+  const ago = (at: string) => {
+    const age = ageOf(at, now);
+    return age === 'now' ? 'just now' : age + ' ago';
+  };
+  const seen = Number.isFinite(sighting) && sighting <= now ? ago(row.first_seen_at) : null;
+  const posted = row.posted_at && Number.isFinite(post) && post <= now && (!Number.isFinite(sighting) || post <= sighting)
+    ? ago(row.posted_at) : null;
+  if (!posted) return seen ? 'First seen ' + seen : 'Age unknown';
+  return 'Posted ' + posted + (seen && seen !== posted ? ' · first seen ' + seen : '');
+}
 // The newest listing a board knows: the reader's newest_at, else its newest row.
 export function newestOf(board: { newest_at?: string | null; rows: Timed[] } | undefined): string | null {
   if (!board) return null;
@@ -320,7 +335,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
       <button type="button" className="market-control" aria-busy={query.isFetching} onClick={() => void refresh()}
         title={pollFailed ? 'Latest check failed. Select to retry.'
           : scope && capturedAt ? 'Time since the newest matching arrival was first recorded. Select to read again.'
-          : capturedAt ? 'Live when our intake captured a listing in the last 20 minutes; otherwise how long since it last did. Select to read the newest.'
+          : capturedAt ? 'Live within 20 minutes of a first sighting. The arrival window uses first sightings. Select to read the newest.'
           : 'Read the newest listings; the read clock does not establish source capture freshness.'}>
         <Text role="label">{control}</Text>
       </button>
@@ -345,7 +360,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
       )}
     </div>
     {scope && first && <Text role="caption" as="p" className="k-section" aria-live="polite">
-      {count(first.matching)} matching · {count(first.population.asks)} total arrivals in the {WINDOW_NAMES[hours]}. Asking prices only. Availability unverified.
+      {count(first.matching)} matching · {count(first.population.asks)} total arrivals in the {WINDOW_NAMES[hours]} by first sighting. Asking prices only. Availability unverified.
     </Text>}
     <details className="k-section market-filters">
       <summary><Text role="label">Filters</Text></summary>
@@ -398,8 +413,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
       // The photo says the body and drive; the card says what it cannot: what the listing states about its miles and
       // title, where it is, what it asks, and how long it has been up.
       const said = listingFacts(row);
-      const age = ageOf(listedAt(row), now);
-      const seen = age ? (age === 'now' ? 'just now' : `${age} ago`) : '';
+      const seen = listingAgeLabel(row, now);
       const mark = SOURCE_MARKS[row.source];
       const place = [row.city, row.region].filter(Boolean).join(', ');
       return <article key={row.event_id} role="listitem" className="market-ask">
