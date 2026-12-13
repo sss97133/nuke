@@ -25,6 +25,30 @@ private let rows = """
 final class CardCabinetsTests: XCTestCase {
     private var cabinets: [CardCabinet] { try! JSONDecoder().decode([CardCabinet].self, from: Data(rows.utf8)) }
 
+    func testFastReadPreservesMembership() async throws {
+        let expected = cabinets
+        let actual = try await CardCabinets.withinBrowseBudget { expected }
+        XCTAssertEqual(actual, expected)
+    }
+
+    func testStalledLookupCancelsAndUsesFailurePath() async {
+        let cancelled = expectation(description: "cabinet request cancelled")
+        do {
+            _ = try await CardCabinets.withinBrowseBudget(.milliseconds(50)) {
+                do { try await Task.sleep(for: .seconds(5)) }
+                catch is CancellationError {
+                    cancelled.fulfill()
+                    throw CancellationError()
+                }
+                return []
+            }
+            XCTFail("Expected timeout")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+        }
+        await fulfillment(of: [cancelled], timeout: 1)
+    }
+
     func testTheWalkGoesTopCaseDownAndSkipsEmptyCabinets() {
         XCTAssertEqual(CardCabinets.next(after: 1, in: cabinets), 2)
         XCTAssertEqual(CardCabinets.next(after: 2, in: cabinets), 4, "the foil case holds nothing today")
