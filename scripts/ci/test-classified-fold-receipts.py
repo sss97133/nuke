@@ -25,7 +25,7 @@ CREATE FUNCTION cron.alter_job(job_id bigint,command text) RETURNS void LANGUAGE
 UPDATE cron.job SET schedule='7-59/10 * * * *' WHERE jobname='classified-asks-live-fold';
 GRANT SELECT ON public.platform_config TO anon,authenticated;
 CREATE TABLE public.vehicle_card_cohort(vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles(id), cabinet smallint, as_of timestamptz);
-GRANT SELECT ON public.vehicle_card_cohort TO anon;
+GRANT SELECT ON public.vehicle_card_cohort TO anon,authenticated;
 \set board `sed -n '/^CREATE OR REPLACE FUNCTION public.classified_ask_board(/,/^\$function\$$/p' supabase/migrations/20261204203500_card_cabinets_and_county.sql`
 :board
 ;
@@ -296,9 +296,10 @@ def project_terms_checks(run, sql, board, numeric, restore):
           'https://x.craigslist.org/101'::text source_url,
           current_setting('fixture.obsolete',true) is not distinct from 'yes' as is_superseded,
           coalesce(current_setting('fixture.ad',true),'Project (Does not run ) new paint') content_text,
-          '{"condition":"good","listing_asking_price":10000}'::jsonb structured_data
+          jsonb_build_object('condition','good','listing_asking_price',10000,
+            'title_status',current_setting('fixture.title',true)) structured_data
         from vehicle_card_claims where current_setting('fixture.ad',true) is not null;
-        grant select on vehicle_observations to anon;
+        grant select on vehicle_observations, vehicle_card_claims to anon, authenticated;
         create table saved_project_card as select vehicle_id,card from classified_asks_live
           where vehicle_id in (select vehicle_id from vehicle_card_claims);
         update classified_asks_live set card=card||'{"marketplace_ask_screened":true}'
@@ -370,6 +371,10 @@ def project_terms_checks(run, sql, board, numeric, restore):
         update classified_asks_live set source_platform='craigslist',
           card=card||'{"source":"craigslist","url":"https://x.craigslist.org/101"}'
         where vehicle_id in (select vehicle_id from vehicle_card_claims);"""
+    frame_up = "supabase/migrations/20261213181627_classified_frame_disclosures.sql"
+    frame_down = "supabase/rollbacks/20261213181627_classified_frame_disclosures_down.sql"
+    before_frame = sql(definitions)
+    run("-f", frame_up, "-f", frame_up)
     public = read.replace("LOW", "true")
     check("seller condition retained beside the warning",
           sql(switch + public + ";rollback") == "|good · ad says “does not run”|t|t")
@@ -379,6 +384,32 @@ def project_terms_checks(run, sql, board, numeric, restore):
     check("include frame warning", sql(switch +
           "set fixture.ad='Body needs work, frame is shot.';" + public +
           ";rollback") == "|good · ad says “frame is shot”|t|t")
+    # Keep both the selected condition and the qualification on the same offer.
+    prefix = switch + """set fixture.title='clean';
+        set fixture.ad='Starts fine, needs frame work for sticker, Text only.';"""
+    expected = "clean|good · ad reports frame work needed|t|t"
+    for label, query in [("low ask", public), ("inventory", ordinary),
+                         ("signed in", public.replace("role anon", "role authenticated"))]:
+        check("frame warning on " + label, sql(prefix + query + ";rollback") == expected)
+    for text, warning in [
+        ("Needs frame work.", "ad reports frame work needed"),
+        ("Runs. The frame needs repair.", "ad reports frame work needed"),
+        ("Frame needs welding.", "ad reports frame work needed"),
+        ("NEEDS FRAME REPAIRS TO PASS INSPECTION", "ad reports frame work needed"),
+        ("Body rust and the frame is shot.", "ad says “frame is shot”"),
+        ("Does not run. Needs frame work.", "ad says “does not run” · ad reports frame work needed"),
+        ("No frame work needed.", ""), ("It never needs frame work.", ""),
+        ("Frame needs no repairs.", ""), ("Doesn't need frame repair.", ""),
+        ("Frame needs work? No.", ""), ("Needs frame work for the convertible top.", ""),
+        ("Window frame is shot.", ""), ("Not saying the frame is shot.", ""),
+        ("If it needs frame work, I will pass.", ""), ("Frame work completed.", ""),
+        ("Needs frame repair. Update: frame repaired.", ""),
+        ("Needs frame work. Update: no longer needs frame work.", ""),
+        ("Frame is shot? No.", ""), ("Needs framework for the tent.", ""),
+    ]:
+        condition = "good" + (" · " + warning if warning else "")
+        check("frame clause " + repr(text), sql(switch + "set fixture.ad=$ad$" + text +
+              "$ad$;" + public + ";rollback") == "|" + condition + "|t|t")
     for body, eligible in [
         ("This add is for Motor only (NOT the car)", False), ("Motor only", False),
         ("Wheels only. No trades.", False), ("Selling the transmission, not the car.", False),
@@ -392,6 +423,8 @@ def project_terms_checks(run, sql, board, numeric, restore):
         check("comparison " + body, sql(switch + tweak + public + ";rollback") ==
               (expected if eligible else ""))
         check("inventory " + body, sql(switch + tweak + ordinary + ";rollback") == expected)
+    # Neither warning can outlive or cross the source checks.
+    switch += "set fixture.ad='Does not run. Needs frame work.';"
     for tweak in ["set fixture.obsolete='yes'",
                   "update classified_asks_live set card=card||'{\"url\":\"https://x.craigslist.org/102\"}'",
                   "update classified_asks_live set current_price=9000,card=card||'{\"asking_price\":9000}'"]:
@@ -400,8 +433,16 @@ def project_terms_checks(run, sql, board, numeric, restore):
     check("search-only ad cannot borrow the body", sql(switch +
           "update classified_asks_live set card=card-'observation_id',observation_id=null;" +
           public + ";rollback") == "||t|t")
+    check("different observation on card withholds warnings", sql(switch +
+          "update classified_asks_live set card=card||jsonb_build_object('observation_id',gen_random_uuid());" +
+          ordinary + ";rollback") == "|good|f|t")
+    check("oversized body withholds warnings", sql(switch +
+          "select set_config('fixture.ad','Needs frame work.' || repeat('x',32768),true) is not null;" +
+          ordinary + ";rollback") == "t\n|good|f|t")
     check("RLS hides the condition and warning", sql(switch +
           "drop policy readable_fixture on vehicle_card_claims;" + ordinary + ";rollback") == "||f|t")
+    run("-f", frame_down, "-f", frame_down)
+    check("exact frame rollback", sql(definitions) == before_frame)
     check("complete fold compiles", sql("""select count(*)>0 from classified_asks_live_compute(
         array['00000000-0000-4000-8000-000000000004'::uuid])""") == "t")
     run("-f", down, "-f", down)
